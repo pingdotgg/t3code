@@ -9,12 +9,16 @@ import {
   EnvironmentHttpApi,
   EnvironmentId,
   EventId,
+  MessageId,
   NodeId,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ProviderThread,
   OrchestrationV2Run,
   OrchestrationV2ShellHttpSnapshot,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadHistoryPage,
@@ -23,10 +27,14 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import { restoreHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
@@ -54,6 +62,10 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import {
+  encodeThreadHistoryCursor,
+  THREAD_HISTORY_DETACH_MIN_ROWS,
+} from "./threadHistoryPaging.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 class TranscriptTestApi extends HttpApi.make("environment").add(
@@ -866,5 +878,972 @@ it.effect(
       expect("resultOmitted" in (subagentDetail.item ?? {})).toBe(false);
       expect(checkpointDetail.item).toMatchObject({ files: checkpointFiles });
       expect("filesOmitted" in (checkpointDetail.item ?? {})).toBe(false);
+    }),
+);
+
+const decodeRun = Schema.decodeEffect(OrchestrationV2Run);
+const decodeProviderThread = Schema.decodeEffect(OrchestrationV2ProviderThread);
+const decodeConversationMessage = Schema.decodeEffect(OrchestrationV2ConversationMessage);
+const decodeSubagent = Schema.decodeEffect(OrchestrationV2Subagent);
+const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItem);
+const decodeBoundedSnapshot = Schema.decodeUnknownEffect(
+  Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot),
+);
+
+it.effect(
+  "prunes off-window running messages only when opted in and preserves pending task references across bounded snapshots and history pages",
+  () =>
+    Effect.gen(function* () {
+      const { eventSink, handler } = yield* serveOrchestrationHttp(() => true);
+      const runId = RunId.make("run-compact");
+      const settledTaskRunId = RunId.make("run-bg-task");
+      const userMessageId = MessageId.make("msg-compact-user");
+      const bgTaskUserMessageId = MessageId.make("msg-bg-task-user");
+      const bgTaskAssistantMessageId = MessageId.make("msg-bg-task-assistant");
+      const subagentId = NodeId.make("sub-compact");
+      const earlier = DateTime.makeUnsafe("2026-09-28T23:59:00.000Z");
+      const settledTaskRun = yield* decodeRun({
+        id: settledTaskRunId,
+        threadId: thread.id,
+        ordinal: 1,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        providerThreadId: null,
+        userMessageId: bgTaskUserMessageId,
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "completed",
+        requestedAt: earlier,
+        startedAt: earlier,
+        completedAt: earlier,
+        checkpointId: null,
+        contextHandoffId: null,
+      });
+      const runningRun = yield* decodeRun({
+        id: runId,
+        threadId: thread.id,
+        ordinal: 2,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        providerThreadId: null,
+        userMessageId,
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      });
+      const activeProviderThread = yield* decodeProviderThread({
+        id: ProviderThreadId.make("pt-active"),
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerSessionId: null,
+        appThreadId: thread.id,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 2,
+        handoffIds: [],
+        forkedFrom: null,
+        pendingBackgroundTasks: [
+          {
+            kind: "command",
+            taskId: "bg_task_1",
+            description: "tail -f dev.log",
+            runId: settledTaskRunId,
+          },
+        ],
+        contextUsage: null,
+        nativeMetadata: null,
+        goal: null,
+        createdAt: earlier,
+        updatedAt: now,
+      });
+      const bgTaskUserMsg = yield* decodeConversationMessage({
+        id: bgTaskUserMessageId,
+        threadId: thread.id,
+        runId: settledTaskRunId,
+        nodeId: null,
+        role: "user",
+        text: "Start background log tail",
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: earlier,
+        updatedAt: earlier,
+      });
+      const bgTaskAssistantMsg = yield* decodeConversationMessage({
+        id: bgTaskAssistantMessageId,
+        threadId: thread.id,
+        runId: settledTaskRunId,
+        nodeId: null,
+        role: "assistant",
+        text: "Started tail in background.",
+        attachments: [],
+        streaming: false,
+        createdBy: "agent",
+        creationSource: "provider",
+        createdAt: DateTime.makeUnsafe("2026-09-28T23:59:10.000Z"),
+        updatedAt: DateTime.makeUnsafe("2026-09-28T23:59:10.000Z"),
+      });
+      const userMsg = yield* decodeConversationMessage({
+        id: userMessageId,
+        threadId: thread.id,
+        runId,
+        nodeId: null,
+        role: "user",
+        text: "Run a long turn",
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: now,
+        updatedAt: now,
+      });
+      const subagentRecord = yield* decodeSubagent({
+        id: subagentId,
+        threadId: thread.id,
+        runId,
+        parentNodeId: NodeId.make("node-root"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: {
+          driver: ProviderDriverKind.make("codex"),
+          nativeId: "native-task-1",
+          strength: "strong",
+        },
+        prompt: "Prompt ".repeat(400),
+        title: "Inspect history",
+        model: null,
+        status: "completed",
+        result: "Result ".repeat(500),
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      });
+      const nativeRef = {
+        driver: ProviderDriverKind.make("codex"),
+        nativeId: "toolu_compact",
+        strength: "strong" as const,
+      };
+      const pendingTaskCommandItem = yield* decodeTurnItem({
+        id: TurnItemId.make("item-bg-task-1"),
+        threadId: thread.id,
+        runId: settledTaskRunId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: {
+          driver: ProviderDriverKind.make("codex"),
+          nativeId: "bg_task_1",
+          strength: "strong",
+        },
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: "tail -f dev.log",
+        type: "command_execution",
+        input: "tail -f dev.log",
+        exitCode: 0,
+        startedAt: earlier,
+        completedAt: earlier,
+        updatedAt: earlier,
+      });
+      const offWindowMessages = yield* Effect.forEach(
+        Array.from({ length: 20 }, (_, index) => index),
+        (index) => {
+          const msgId = MessageId.make(`msg-early-${index}`);
+          const at = DateTime.makeUnsafe(Date.UTC(2026, 8, 29, 0, 0, index + 1));
+          return Effect.all({
+            message: decodeConversationMessage({
+              id: msgId,
+              threadId: thread.id,
+              runId,
+              nodeId: null,
+              role: "assistant",
+              text: `Early assistant step ${index}: ${"x".repeat(400)}`,
+              attachments: [],
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "provider",
+              createdAt: at,
+              updatedAt: at,
+            }),
+            item: decodeTurnItem({
+              id: TurnItemId.make(`item-early-${index}`),
+              threadId: thread.id,
+              runId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: nativeRef,
+              parentItemId: null,
+              ordinal: index + 1,
+              status: "completed",
+              title: null,
+              type: "assistant_message",
+              messageId: msgId,
+              text: `Early assistant step ${index}: ${"x".repeat(400)}`,
+              streaming: false,
+              startedAt: at,
+              completedAt: at,
+              updatedAt: at,
+            }),
+          });
+        },
+      );
+      const subagentTurnItem = yield* decodeTurnItem({
+        id: TurnItemId.make("item-sub-compact"),
+        threadId: thread.id,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: nativeRef,
+        parentItemId: null,
+        ordinal: 21,
+        status: "completed",
+        title: "Inspect history",
+        type: "subagent",
+        subagentId,
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        childThreadId: null,
+        prompt: subagentRecord.prompt,
+        result: subagentRecord.result,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      });
+      const checkpointTurnItem = yield* decodeTurnItem({
+        id: TurnItemId.make("item-cp-compact"),
+        threadId: thread.id,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: nativeRef,
+        parentItemId: null,
+        ordinal: 22,
+        status: "completed",
+        title: null,
+        type: "checkpoint",
+        checkpointId: CheckpointId.make("cp-compact"),
+        scopeId: CheckpointScopeId.make("scope-compact"),
+        files: Array.from({ length: 10 }, (_, index) => ({
+          path: `src/file-${index}.ts`,
+          kind: "modified",
+          additions: 2,
+          deletions: 1,
+        })),
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      });
+      const trailingCommands = yield* Effect.forEach(
+        Array.from({ length: 85 }, (_, index) => index),
+        (index) =>
+          decodeTurnItem({
+            id: TurnItemId.make(`item-tail-${index}`),
+            threadId: thread.id,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: nativeRef,
+            parentItemId: null,
+            ordinal: 30 + index,
+            status: "completed",
+            title: null,
+            type: "command_execution",
+            input: `echo ${index}`,
+            exitCode: 0,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          }),
+      );
+
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("ev-settled-run"),
+            type: "run.created",
+            threadId: thread.id,
+            occurredAt: earlier,
+            payload: settledTaskRun,
+          },
+          {
+            id: EventId.make("ev-bg-user-msg"),
+            type: "message.updated",
+            threadId: thread.id,
+            occurredAt: earlier,
+            payload: bgTaskUserMsg,
+          },
+          {
+            id: EventId.make("ev-bg-asst-msg"),
+            type: "message.updated",
+            threadId: thread.id,
+            occurredAt: earlier,
+            payload: bgTaskAssistantMsg,
+          },
+          {
+            id: EventId.make("ev-bg-cmd"),
+            type: "turn-item.updated",
+            threadId: thread.id,
+            occurredAt: earlier,
+            payload: pendingTaskCommandItem,
+          },
+          {
+            id: EventId.make("ev-run"),
+            type: "run.created",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: runningRun,
+          },
+          {
+            id: EventId.make("ev-provider-thread"),
+            type: "provider-thread.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: activeProviderThread,
+          },
+          {
+            id: EventId.make("ev-user-msg"),
+            type: "message.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: userMsg,
+          },
+          {
+            id: EventId.make("ev-sub-rec"),
+            type: "subagent.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: subagentRecord,
+          },
+          ...offWindowMessages.flatMap(({ message, item }, index) => [
+            {
+              id: EventId.make(`ev-m-${index}`),
+              type: "message.updated" as const,
+              threadId: thread.id,
+              occurredAt: now,
+              payload: message,
+            },
+            {
+              id: EventId.make(`ev-i-${index}`),
+              type: "turn-item.updated" as const,
+              threadId: thread.id,
+              occurredAt: now,
+              payload: item,
+            },
+          ]),
+          {
+            id: EventId.make("ev-sub-item"),
+            type: "turn-item.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: subagentTurnItem,
+          },
+          {
+            id: EventId.make("ev-cp-item"),
+            type: "turn-item.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: checkpointTurnItem,
+          },
+          ...trailingCommands.map((item, index) => ({
+            id: EventId.make(`ev-tail-${index}`),
+            type: "turn-item.updated" as const,
+            threadId: thread.id,
+            occurredAt: now,
+            payload: item,
+          })),
+        ],
+      });
+
+      const getJson = (path: string) =>
+        Effect.promise(async () => {
+          const response = await handler(
+            new Request(`http://localhost${path}`, {
+              headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+            }),
+          );
+          expect(response.status).toBe(200);
+          const text = await response.text();
+          return { text, json: JSON.parse(text) as Record<string, unknown> };
+        });
+
+      const legacyBounded = yield* getJson(
+        `/api/orchestration/threads/${thread.id}/bounded?compactTurnItems=1&dedupeBodies=1&compactIds=1`,
+      );
+      const prunedBounded = yield* getJson(
+        `/api/orchestration/threads/${thread.id}/bounded?compactTurnItems=1&dedupeBodies=1&compactIds=1&pruneOffWindowMessages=1`,
+      );
+      expect(prunedBounded.json).not.toHaveProperty("cw");
+      expect(Array.isArray(prunedBounded.json.ids)).toBe(true);
+      expect(prunedBounded.text.length).toBeLessThan(legacyBounded.text.length);
+
+      const decodedLegacyBounded = yield* decodeBoundedSnapshot(legacyBounded.json);
+      const decodedPrunedBounded = yield* decodeBoundedSnapshot(prunedBounded.json);
+      expect(decodedLegacyBounded.projection.messages.length).toBe(21);
+      // Prunes off-window completed assistant prose while preserving pending-task run messages,
+      // active user prompt, and latest assistant message.
+      expect(decodedPrunedBounded.projection.messages.map((message) => message.id)).toEqual([
+        bgTaskUserMessageId,
+        bgTaskAssistantMessageId,
+        userMessageId,
+        MessageId.make("msg-early-19"),
+      ]);
+      const restoredBounded = boundedSnapshotProjection(decodedPrunedBounded);
+      expect(restoredBounded.visibleTurnItems).toHaveLength(
+        decodedLegacyBounded.projection.visibleTurnItems.length,
+      );
+      expect(restoredBounded.turnItems).toHaveLength(restoredBounded.visibleTurnItems.length);
+
+      const cursor = decodedPrunedBounded.historyCursor!;
+      const historyPage = yield* getJson(
+        `/api/orchestration/threads/${thread.id}/history?cursor=${encodeURIComponent(cursor)}&compactIds=1`,
+      );
+      const decodedHistory = decodeHistoryPage(historyPage.json);
+      const historyBgTask = decodedHistory.items.find(
+        (row) => row.sourceItemId === pendingTaskCommandItem.id,
+      )?.item;
+      expect(historyBgTask?.nativeItemRef).toEqual(pendingTaskCommandItem.nativeItemRef);
+      const historySubagent = decodedHistory.items.find(
+        (row) => row.item.type === "subagent",
+      )?.item;
+      expect(historySubagent?.type).toBe("subagent");
+      if (historySubagent?.type === "subagent") {
+        // Subagent bodies stay unclipped here because history rows have no separate preview-fetch path.
+        expect(historySubagent.prompt).toBe(subagentRecord.prompt);
+        expect(historySubagent.result).toBe(subagentRecord.result);
+      }
+    }),
+);
+
+it.effect(
+  "gates turn deferral behind additive deferWork=1&deferTurns=1 for old/new client compatibility",
+  () =>
+    Effect.gen(function* () {
+      const { eventSink, handler } = yield* serveOrchestrationHttp(() => true);
+      const driver = ProviderDriverKind.make("codex");
+      const runId = "run:compat-turn" as OrchestrationV2Run["id"];
+      const nodeId = "node:compat-turn" as never;
+      const promptMsgId = "msg:compat-prompt" as never;
+      const midMsgId = "msg:compat-mid" as never;
+      const finalMsgId = "msg:compat-final" as never;
+      const events: Parameters<typeof eventSink.write>[0]["events"] = [
+        {
+          id: EventId.make("compat-run"),
+          type: "run.created",
+          threadId: thread.id,
+          runId,
+          nodeId,
+          driver,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId: thread.id,
+            ordinal: 1,
+            providerInstanceId: thread.providerInstanceId,
+            modelSelection: thread.modelSelection,
+            providerThreadId: null,
+            userMessageId: promptMsgId,
+            rootNodeId: nodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make("compat-prompt"),
+          type: "turn-item.updated",
+          threadId: thread.id,
+          runId,
+          nodeId,
+          driver,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: "item:compat:u" as never,
+            type: "user_message",
+            threadId: thread.id,
+            runId,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            createdBy: "user",
+            creationSource: "web",
+            messageId: promptMsgId,
+            inputIntent: "turn_start",
+            text: "Do work",
+            attachments: [],
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        },
+        ...Array.from({ length: 80 }, (_, index) => ({
+          id: EventId.make(`compat-work-a-${index}`),
+          type: "turn-item.updated" as const,
+          threadId: thread.id,
+          runId,
+          nodeId,
+          driver,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: `item:compat:wa:${index}` as never,
+            type: "command_execution" as const,
+            threadId: thread.id,
+            runId,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2 + index,
+            status: "completed" as const,
+            title: `step ${index}`,
+            input: `echo ${index}`,
+            output: "ok",
+            exitCode: 0,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        })),
+        {
+          id: EventId.make("compat-mid-msg"),
+          type: "message.updated",
+          threadId: thread.id,
+          runId,
+          nodeId,
+          driver,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: midMsgId,
+            threadId: thread.id,
+            runId,
+            nodeId,
+            role: "assistant",
+            text: "Mid-turn progress update",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+            createdBy: "agent",
+            creationSource: "web",
+          },
+        },
+        {
+          id: EventId.make("compat-mid"),
+          type: "turn-item.updated",
+          threadId: thread.id,
+          runId,
+          nodeId,
+          driver,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: "item:compat:mid" as never,
+            type: "assistant_message",
+            threadId: thread.id,
+            runId,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 82,
+            status: "completed",
+            title: null,
+            messageId: midMsgId,
+            text: "Mid-turn progress update",
+            streaming: false,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        },
+        ...Array.from({ length: 80 }, (_, index) => ({
+          id: EventId.make(`compat-work-b-${index}`),
+          type: "turn-item.updated" as const,
+          threadId: thread.id,
+          runId,
+          nodeId,
+          driver,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: `item:compat:wb:${index}` as never,
+            type: "command_execution" as const,
+            threadId: thread.id,
+            runId,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 83 + index,
+            status: "completed" as const,
+            title: `step b ${index}`,
+            input: `echo b ${index}`,
+            output: "ok",
+            exitCode: 0,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        })),
+        {
+          id: EventId.make("compat-final"),
+          type: "turn-item.updated",
+          threadId: thread.id,
+          runId,
+          nodeId,
+          driver,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: "item:compat:final" as never,
+            type: "assistant_message",
+            threadId: thread.id,
+            runId,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 163,
+            status: "completed",
+            title: null,
+            messageId: finalMsgId,
+            text: "All done.",
+            streaming: false,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        },
+      ];
+      yield* eventSink.write({ events });
+
+      const bounded = (query: string) =>
+        Effect.promise(async () => {
+          const response = await handler(
+            new Request(`http://localhost/api/orchestration/threads/${thread.id}/bounded${query}`, {
+              headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+            }),
+          );
+          expect(response.status).toBe(200);
+          return (await response.json()) as {
+            readonly projection: {
+              readonly visibleTurnItems: ReadonlyArray<{
+                readonly sourceItemId: string;
+                readonly item: { readonly deferredWork?: { readonly deferredTurn?: true } };
+              }>;
+            };
+          };
+        });
+
+      // Old client (deferWork=1 only): defers work items, keeps mid-turn reply inline, no deferredTurn.
+      const workOnly = yield* bounded("?deferWork=1");
+      expect(
+        workOnly.projection.visibleTurnItems.some((r) => r.sourceItemId === "item:compat:mid"),
+      ).toBe(true);
+      const workOnlyAnchor = workOnly.projection.visibleTurnItems.find(
+        (r) => r.item.deferredWork !== undefined,
+      );
+      expect(workOnlyAnchor?.item.deferredWork).toBeDefined();
+      expect(workOnlyAnchor?.item.deferredWork?.deferredTurn).toBeUndefined();
+
+      // New client (deferWork=1&deferTurns=1): defers work + mid-turn reply with deferredTurn=true.
+      const turnDefer = yield* bounded("?deferWork=1&deferTurns=1");
+      expect(
+        turnDefer.projection.visibleTurnItems.some((r) => r.sourceItemId === "item:compat:mid"),
+      ).toBe(false);
+      const turnAnchor = turnDefer.projection.visibleTurnItems.find(
+        (r) => r.item.deferredWork !== undefined,
+      ) as
+        | {
+            readonly sourceItemId: string;
+            readonly item: {
+              readonly deferredWork?: { readonly cursor: string; readonly deferredTurn?: true };
+            };
+          }
+        | undefined;
+      expect(turnAnchor?.item.deferredWork?.deferredTurn).toBe(true);
+
+      // view=work&dedupeBodies=1 marks deferredTurn=true and omits duplicated assistant_message.text
+      // in page.items while preserving full text in page.messages and restoring losslessly.
+      const fetchWorkPage = (extraQuery: string) =>
+        Effect.promise(async () => {
+          const response = await handler(
+            new Request(
+              `http://localhost/api/orchestration/threads/${thread.id}/history?cursor=${encodeURIComponent(turnAnchor!.item.deferredWork!.cursor)}&view=work&throughEntryId=${encodeURIComponent(turnAnchor!.sourceItemId)}${extraQuery}`,
+              {
+                headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+              },
+            ),
+          );
+          expect(response.status).toBe(200);
+          return decodeHistoryPage(await response.json());
+        });
+      const dedupedWork = yield* fetchWorkPage("&dedupeBodies=1");
+      expect(dedupedWork.deferredTurn).toBe(true);
+      const dedupedMid = dedupedWork.items.find((r) => r.sourceItemId === "item:compat:mid")?.item;
+      expect(dedupedMid?.type === "assistant_message" && dedupedMid.text).toBe("");
+      expect(dedupedMid?.type === "assistant_message" && dedupedMid.textOmitted).toBe(true);
+      expect(dedupedWork.messages?.find((m) => m.id === midMsgId)?.text).toBe(
+        "Mid-turn progress update",
+      );
+      const restoredMid = restoreHistoryPageBodies(dedupedWork).items.find(
+        (r) => r.sourceItemId === "item:compat:mid",
+      )?.item;
+      expect(restoredMid?.type === "assistant_message" && restoredMid.text).toBe(
+        "Mid-turn progress update",
+      );
+      expect(restoredMid?.type === "assistant_message" && restoredMid.textOmitted).toBeUndefined();
+      // Without dedupeBodies=1, older parsers still receive inline text on both items and messages.
+      const legacyWork = yield* fetchWorkPage("");
+      expect(legacyWork.deferredTurn).toBe(true);
+      const legacyMid = legacyWork.items.find((r) => r.sourceItemId === "item:compat:mid")?.item;
+      expect(legacyMid?.type === "assistant_message" && legacyMid.text).toBe(
+        "Mid-turn progress update",
+      );
+      expect(legacyMid?.type === "assistant_message" && legacyMid.textOmitted).toBeUndefined();
+
+      // Without deferWork=1, deferTurns=1 alone does not defer.
+      const turnsAlone = yield* bounded("?deferTurns=1");
+      expect(
+        turnsAlone.projection.visibleTurnItems.some((r) => r.item.deferredWork !== undefined),
+      ).toBe(false);
+
+      const historyCursor = encodeThreadHistoryCursor({
+        snapshotSequence: 0,
+        sourceThreadId: thread.id,
+        sourceItemId: "item:compat:final",
+        position: 162,
+        ordinal: 163,
+      });
+      const historyPage = (query: string, cursor = historyCursor) =>
+        Effect.promise(async () => {
+          const response = await handler(
+            new Request(
+              `http://localhost/api/orchestration/threads/${thread.id}/history?cursor=${encodeURIComponent(cursor)}${query}`,
+              {
+                headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+              },
+            ),
+          );
+          expect(response.status).toBe(200);
+          return (await response.json()) as {
+            readonly detached?: true;
+            readonly items: ReadonlyArray<{
+              readonly sourceItemId: string;
+              readonly item: {
+                readonly runId?: string | null;
+                readonly deferredWork?: { readonly deferredTurn?: true };
+              };
+            }>;
+          };
+        });
+
+      // Conversation history must use work-only folding even when deferTurns=1 (and detach=1) are set,
+      // because the conversation filter strips command anchors needed to expand deferred replies.
+      for (const extra of ["", "&detach=1"]) {
+        const conversation = yield* historyPage(
+          `&view=conversation&deferWork=1&deferTurns=1${extra}`,
+        );
+        expect(conversation.items.some((r) => r.sourceItemId === "item:compat:mid")).toBe(true);
+        expect(conversation.items.some((r) => r.item.deferredWork !== undefined)).toBe(false);
+
+        const activity = yield* historyPage(`&deferWork=1&deferTurns=1${extra}`);
+        expect(activity.items.some((r) => r.sourceItemId === "item:compat:mid")).toBe(false);
+        const activityAnchor = activity.items.find((r) => r.item.deferredWork !== undefined);
+        expect(activityAnchor?.item.deferredWork?.deferredTurn).toBe(true);
+      }
+
+      // Detached conversation history (throughEntryId past THREAD_HISTORY_DETACH_MIN_ROWS)
+      // must also stay work-only so intermediate replies are not dropped behind stripped anchors.
+      const tailRunId = "run:compat-detached-tail" as OrchestrationV2Run["id"];
+      const tailNodeId = "node:compat-detached-tail" as never;
+      const tailPromptMsgId = "msg:compat-detached-tail-prompt" as never;
+      const tailFinalMsgId = "msg:compat-detached-tail-final" as never;
+      const detachedGapRows = THREAD_HISTORY_DETACH_MIN_ROWS + 20;
+      const tailBaseOrdinal = 164;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("compat-detached-tail-run"),
+            type: "run.created",
+            threadId: thread.id,
+            runId: tailRunId,
+            nodeId: tailNodeId,
+            driver,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: tailRunId,
+              threadId: thread.id,
+              ordinal: 2,
+              providerInstanceId: thread.providerInstanceId,
+              modelSelection: thread.modelSelection,
+              providerThreadId: null,
+              userMessageId: tailPromptMsgId,
+              rootNodeId: tailNodeId,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make("compat-detached-tail-prompt"),
+            type: "turn-item.updated",
+            threadId: thread.id,
+            runId: tailRunId,
+            nodeId: tailNodeId,
+            driver,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: "item:compat:tail-u" as never,
+              type: "user_message",
+              threadId: thread.id,
+              runId: tailRunId,
+              nodeId: tailNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: tailBaseOrdinal,
+              status: "completed",
+              title: null,
+              createdBy: "user",
+              creationSource: "web",
+              messageId: tailPromptMsgId,
+              inputIntent: "turn_start",
+              text: "Later work",
+              attachments: [],
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+          ...Array.from({ length: detachedGapRows }, (_, index) => ({
+            id: EventId.make(`compat-detached-tail-w-${index}`),
+            type: "turn-item.updated" as const,
+            threadId: thread.id,
+            runId: tailRunId,
+            nodeId: tailNodeId,
+            driver,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: `item:compat:tail-w:${index}` as never,
+              type: "command_execution" as const,
+              threadId: thread.id,
+              runId: tailRunId,
+              nodeId: tailNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: tailBaseOrdinal + 1 + index,
+              status: "completed" as const,
+              title: `later step ${index}`,
+              input: `echo later ${index}`,
+              output: "ok",
+              exitCode: 0,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          })),
+          {
+            id: EventId.make("compat-detached-tail-final"),
+            type: "turn-item.updated",
+            threadId: thread.id,
+            runId: tailRunId,
+            nodeId: tailNodeId,
+            driver,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: "item:compat:tail-final" as never,
+              type: "assistant_message",
+              threadId: thread.id,
+              runId: tailRunId,
+              nodeId: tailNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: tailBaseOrdinal + 1 + detachedGapRows,
+              status: "completed",
+              title: null,
+              messageId: tailFinalMsgId,
+              text: "Later done.",
+              streaming: false,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      const detachedCursor = encodeThreadHistoryCursor({
+        snapshotSequence: 0,
+        sourceThreadId: thread.id,
+        sourceItemId: "item:compat:tail-final",
+        position: tailBaseOrdinal + detachedGapRows,
+        ordinal: tailBaseOrdinal + 1 + detachedGapRows,
+      });
+      const detachedQuery = `&deferWork=1&deferTurns=1&detach=1&throughEntryId=${encodeURIComponent(promptMsgId)}`;
+      const detachedConversation = yield* historyPage(
+        `&view=conversation${detachedQuery}`,
+        detachedCursor,
+      );
+      expect(detachedConversation.detached).toBe(true);
+      expect(detachedConversation.items.some((r) => r.sourceItemId === "item:compat:mid")).toBe(
+        true,
+      );
+      expect(detachedConversation.items.some((r) => r.item.deferredWork !== undefined)).toBe(false);
+
+      const detachedActivity = yield* historyPage(detachedQuery, detachedCursor);
+      expect(detachedActivity.detached).toBe(true);
+      expect(detachedActivity.items.some((r) => r.sourceItemId === "item:compat:mid")).toBe(false);
+      const detachedActivityAnchor = detachedActivity.items.find(
+        (r) => r.item.runId === runId && r.item.deferredWork !== undefined,
+      );
+      expect(detachedActivityAnchor?.item.deferredWork?.deferredTurn).toBe(true);
     }),
 );

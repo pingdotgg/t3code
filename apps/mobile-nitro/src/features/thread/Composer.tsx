@@ -20,6 +20,7 @@ import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  type ComposerContextRecord,
   type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ScopedThreadRef,
@@ -560,6 +561,11 @@ export function Composer(props: {
     replaceDraft("");
     clearComposerDraft(composerKey);
   };
+  // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
+  const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
+    restoreComposerDraft(composerKey, text, records);
+    replaceDraft(text);
+  };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
   useLayoutEffect(() => {
@@ -781,8 +787,7 @@ export function Composer(props: {
       }
       setError(failure);
       if (restoreText) {
-        replaceDraft(text);
-        restoreComposerDraft(composerKey, text, records);
+        restoreDraft(text, records);
       }
       restoreDraftAttachments(composerKey, environmentId, sending);
     };
@@ -834,8 +839,7 @@ export function Composer(props: {
       }
       if (!declined) {
         release();
-        replaceDraft(text);
-        restoreComposerDraft(composerKey, text, records);
+        restoreDraft(text, records);
         restoreDraftAttachments(composerKey, environmentId, sending);
         return;
       }
