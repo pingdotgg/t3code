@@ -485,6 +485,7 @@ export function IssueDetailPanel({
   const scrollRef = useRef<HTMLDivElement>(null);
   const restoringScroll = useRef(false);
   const editTitleButtonRef = useRef<HTMLButtonElement>(null);
+  const titleFormRef = useRef<HTMLFormElement>(null);
   const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
@@ -585,7 +586,11 @@ export function IssueDetailPanel({
       return;
     }
     refreshIssueLists(environmentId);
-    setEditing(null);
+    // The disabled input drops focus to body while saving; don't steal it if the user moved on.
+    const active = document.activeElement;
+    const focusHeld = active === document.body || titleFormRef.current?.contains(active) === true;
+    if (patch.title !== undefined && focusHeld) cancelEditing("title");
+    else setEditing(null);
   };
 
   const moveTo = async (state: string) => {
@@ -731,12 +736,13 @@ export function IssueDetailPanel({
 
           {editing === "title" ? (
             <form
+              ref={titleFormRef}
               className="mt-1 flex items-center gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
                 const next = titleDraft.trim();
                 if (next.length > 0 && next !== detail.title) void save({ title: next });
-                else setEditing(null);
+                else cancelEditing("title");
               }}
             >
               <Input
