@@ -303,7 +303,8 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     </Card>
   );
   const ended = run.endedAt !== null;
-  const resultLines = workflowResultLines(run.result);
+  // A list sends a large result cut short; the run itself has all of it.
+  const resultLines = workflowResultLines(detail?.run.result ?? run.result);
   // A result worth showing says more than the last answer it may only repeat.
   const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
@@ -453,6 +454,8 @@ export function WorkflowRunScreen() {
           AsyncResult.getOrElse(detailResult, () => null),
         );
   const liveError = liveResult._tag === "Failure" ? workflowQueryError(liveResult.cause, m) : null;
+  const unlistedError =
+    detailResult._tag === "Failure" ? workflowQueryError(detailResult.cause, m) : null;
   const node =
     snapshot === null
       ? undefined
@@ -469,7 +472,7 @@ export function WorkflowRunScreen() {
       ) : node === undefined ? (
         <CenteredMessage
           title={m(msg("This run is not in the list"))}
-          detail={m(msg("It may be older than the runs this server still lists."))}
+          detail={unlistedError ?? m(msg("It may be older than the runs this server still lists."))}
         />
       ) : (
         <RunBody key={node.run.runId} environmentId={environmentId} node={node} />

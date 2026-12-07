@@ -388,4 +388,45 @@ describe("CDP relay reconnects", () => {
     expect(await connect()).toEqual(expected);
     expect(await connect()).toEqual(expected);
   });
+
+  it("skips Network and Runtime events for extra page sessions that never enabled those domains", async () => {
+    const written: Array<Record<string, unknown>> = [];
+    const send = vi.fn(async () => ({}));
+    const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
+    relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
+    relay.receive(
+      JSON.stringify({
+        id: 2,
+        method: "Target.attachToTarget",
+        params: { targetId: "GUEST-TARGET" },
+      }),
+    );
+    relay.receive(
+      JSON.stringify({
+        id: 3,
+        method: "Target.attachToTarget",
+        params: { targetId: "GUEST-TARGET" },
+      }),
+    );
+    await settle();
+    const extraA = written.find((m) => m["id"] === 2)?.["result"] as { sessionId: string };
+    const extraB = written.find((m) => m["id"] === 3)?.["result"] as { sessionId: string };
+    relay.receive(JSON.stringify({ id: 4, method: "Network.enable", sessionId: extraA.sessionId }));
+    await settle();
+    written.length = 0;
+
+    relay.event("Network.requestWillBeSent", { requestId: "r1" }, "");
+    relay.event("Runtime.consoleAPICalled", { args: [] }, "");
+    relay.event("Page.loadEventFired", { timestamp: 1 }, "");
+
+    const bySession = (method: string) =>
+      written.filter((m) => m["method"] === method).map((m) => m["sessionId"]);
+    expect(bySession("Network.requestWillBeSent")).toEqual(["t3-preview-page", extraA.sessionId]);
+    expect(bySession("Runtime.consoleAPICalled")).toEqual(["t3-preview-page"]);
+    expect(bySession("Page.loadEventFired")).toEqual([
+      "t3-preview-page",
+      extraA.sessionId,
+      extraB.sessionId,
+    ]);
+  });
 });

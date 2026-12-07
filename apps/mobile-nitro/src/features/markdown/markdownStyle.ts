@@ -11,6 +11,7 @@ import {
   flattenThemeColor,
   isDarkThemeColor,
   themeAccentWithContrast,
+  themeColorWithContrast,
 } from "@t3tools/shared/mobileTheme";
 
 import { msg } from "gt-i18n";
@@ -105,6 +106,9 @@ function hostLinkVariants(linkColor: string) {
   });
 }
 
+/** `userBubble` is apps/mobile's user message style: every text role in the bubble's foreground. */
+export type MarkdownStyleVariant = "userBubble";
+
 // Keyed by theme, resolver, and typography key so mounting a row costs no serialization.
 const styleJsons = new WeakMap<Theme, WeakMap<MessageResolver, Map<string, string>>>();
 
@@ -133,6 +137,7 @@ export function markdownStyleJson(
   resolve: MessageResolver,
   typography?: AppearanceTypography,
   options: MarkdownStyleOptions = "plain",
+  variant?: MarkdownStyleVariant,
 ): string {
   let byResolver = styleJsons.get(theme);
   if (byResolver === undefined) {
@@ -144,11 +149,11 @@ export function markdownStyleJson(
     byTypography = new Map();
     byResolver.set(resolve, byTypography);
   }
-  const cacheKey = `${typography?.key ?? "default"}:${styleOptionsKey(options)}`;
+  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}:${styleOptionsKey(options)}`;
   let json = byTypography.get(cacheKey);
   if (json === undefined) {
     if (byTypography.size >= 32) byTypography.clear();
-    json = buildStyleJson(theme, resolve, typography, options);
+    json = buildStyleJson(theme, resolve, typography, options, variant);
     byTypography.set(cacheKey, json);
   }
   return json;
@@ -159,6 +164,7 @@ function buildStyleJson(
   resolve: MessageResolver,
   typography?: AppearanceTypography,
   options: MarkdownStyleOptions = "plain",
+  variant?: MarkdownStyleVariant,
 ): string {
   const mode = typeof options === "string" ? options : options.mode;
   const framedTable = mode === "framed-table";
@@ -175,12 +181,19 @@ function buildStyleJson(
   const uiBoldFamily = typography?.nativeUiFonts.bold ?? "";
   const monoFamily = typography?.nativeMonoFont ?? MONOSPACE;
   const v = theme.variables;
-  const bodyColor = hex(theme, v["--color-md-body"]);
-  const strongColor = hex(theme, v["--color-md-strong"]);
-  const linkColor = hex(theme, v["--color-md-link"]);
-  const dividerColor = hex(theme, v["--color-md-hr"]);
+  const bubble = variant === "userBubble";
+  const surface = hex(theme, v[bubble ? "--color-user-bubble" : "--color-screen"]);
+  const on = (color: string) => flattenThemeColor(color, surface);
+  const bodyColor = on(v[bubble ? "--color-user-bubble-foreground" : "--color-md-body"]);
+  const strongColor = bubble ? bodyColor : on(v["--color-md-strong"]);
+  const linkColor = bubble
+    ? themeColorWithContrast(on(v["--color-md-link"]), surface)
+    : on(v["--color-md-link"]);
+  const dividerColor = bubble ? bodyColor : on(v["--color-md-hr"]);
   const codeBlockSurface = theme.surfaceTokens.codeBlockSurface;
-  const codeBackground = hex(theme, codeBlockSurface.backgroundColor);
+  const codeBackground = bubble
+    ? on(v["--color-md-user-fence-bg"])
+    : hex(theme, codeBlockSurface.backgroundColor);
   // Zero-alpha dark/light RGB preserves ENRMColorIsDark() polarity for iOS scroll indicator contrast.
   const framedCodeBackground = theme.appearance === "dark" ? "#00000000" : "#ffffff00";
   const codeBorderColor =
@@ -190,13 +203,14 @@ function buildStyleJson(
   const table = theme.surfaceTokens.table;
   const mutedColor = bodyColor;
   const body = {
-    FontSize: sizes.body,
+    // The bubble's plain text is 16/22 at every base size, so its markdown matches it.
+    FontSize: bubble ? 16 : sizes.body,
     FontFamily: uiFamily,
     FontWeight: "",
     Color: bodyColor,
     MarginTop: 0,
     MarginBottom: 8,
-    LineHeight: sizes.bodyLineHeight,
+    LineHeight: bubble ? 22 : sizes.bodyLineHeight,
   };
   const paragraph =
     tableCell === null
@@ -251,7 +265,9 @@ function buildStyleJson(
     code: {
       FontFamily: monoFamily,
       FontSize: tableCell === null ? sizes.inlineCode : Math.min(sizes.inlineCode, tableFontSize),
-      Color: hex(theme, v["--color-foreground-secondary"]),
+      Color: on(
+        v[bubble ? "--color-user-bubble-foreground-muted" : "--color-foreground-secondary"],
+      ),
       BackgroundColor: TRANSPARENT,
       BorderColor: TRANSPARENT,
     },
@@ -266,7 +282,7 @@ function buildStyleJson(
       FontFamily: monoFamily,
       FontSize: sizes.codeBlock,
       LineHeight: sizes.codeBlockLineHeight,
-      Color: hex(theme, v["--color-md-code-text"]),
+      Color: on(v[bubble ? "--color-md-user-code-text" : "--color-md-code-text"]),
       BackgroundColor: framedCode ? framedCodeBackground : codeBackground,
       Padding: 12,
     },
@@ -274,7 +290,7 @@ function buildStyleJson(
       ...body,
       Color: mutedColor,
       BackgroundColor: TRANSPARENT,
-      BorderColor: hex(theme, v["--color-md-blockquote-border"]),
+      BorderColor: bubble ? bodyColor : on(v["--color-md-blockquote-border"]),
       BorderWidth: 2,
       GapWidth: 12,
       BorderRadius: 0,

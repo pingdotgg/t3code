@@ -1,3 +1,4 @@
+import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import {
@@ -205,7 +206,9 @@ function ForgeMediaAttachment(props: {
   }
 
   if (kind === "video") {
-    return <VideoFilePreview url={media.uri} inline />;
+    const mimeType =
+      videoMimeType({ name: props.url.split(/[?#]/)[0] ?? props.url, mimeType: "" }) ?? "video/mp4";
+    return <VideoFilePreview url={media.uri} inline media={{ name, mimeType }} />;
   }
 
   return (

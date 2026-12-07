@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
+  ProviderAuthInteraction,
   ProviderAuthRespondInput,
   ProviderAuthResponse,
   ProviderInstanceId,
@@ -34,6 +35,7 @@ import { Text } from "../ui/text";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
 import { providerClients } from "./providerDriverMeta";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
+import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 import { SettingsRow } from "./settingsLayout";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
@@ -194,6 +196,7 @@ export function ProviderAuthenticationSection({
         environmentId,
         input: {
           instanceId,
+          callbackMode: readProviderAuthCallbackMode(environmentId),
           ...(selectedMethodId ? { methodId: selectedMethodId } : {}),
         },
       }),
@@ -868,5 +871,56 @@ export function ProviderAuthenticationSection({
         </Dialog>
       ) : null}
     </>
+  );
+}
+
+type CredentialsInteraction = Extract<ProviderAuthInteraction, { type: "credentials" }>;
+
+/**
+ * The fields a provider asks for to sign in, such as an API key. Mount it with a key per
+ * interaction so a new request starts empty. `onSubmit` resolves true once the provider took
+ * the values, which clears the form.
+ */
+export function ProviderAuthCredentialsForm({
+  fields,
+  disabled,
+  submitLabel,
+  onSubmit,
+}: {
+  readonly fields: CredentialsInteraction["fields"];
+  readonly disabled: boolean;
+  // Defaults to Connect.
+  readonly submitLabel?: string;
+  readonly onSubmit: (values: Record<string, string>) => Promise<boolean>;
+}) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  return (
+    <form
+      className="grid gap-2 py-2 text-sm leading-normal"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onSubmit(values).then((sent) => {
+          if (sent) setValues({});
+        });
+      }}
+    >
+      {fields.map((field) => (
+        <label key={field.name} className="grid gap-1">
+          {field.label}
+          <Input
+            size="sm"
+            type={field.secret ? "password" : "text"}
+            autoComplete="off"
+            value={values[field.name] ?? ""}
+            disabled={disabled}
+            maxLength={16_384}
+            onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
+          />
+        </label>
+      ))}
+      <Button type="submit" size="sm" variant="secondary" className="w-fit" disabled={disabled}>
+        {submitLabel ?? <T>Connect</T>}
+      </Button>
+    </form>
   );
 }

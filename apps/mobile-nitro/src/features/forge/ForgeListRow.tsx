@@ -87,7 +87,8 @@ function themeRowStyles(theme: Theme) {
   let styles = themeRowStylesCache.get(theme);
   if (styles === undefined) {
     styles = {
-      screenBg: { background: theme.screen },
+      // Clear, so the row sits on its list's surface: the screen, or a split view's drawer.
+      screenBg: { background: theme.screenClear },
       selectedBg: { background: theme.splitSelection },
       separatorBg: { background: theme.separator },
       fallbackLabelBg: { background: theme.subtle, cornerRadius: 6 },
