@@ -86,6 +86,7 @@ import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import {
+  type DraftContext,
   StashEntry,
   StoredDraft,
   type StoredDraftFile,
@@ -343,6 +344,7 @@ export class ComposerApi extends Context.Service<
       readonly attachments: ReadonlyArray<UploadedAttachment>;
       readonly previews?: Readonly<Record<string, string>> | undefined;
       readonly files?: ReadonlyArray<StoredDraftFile> | undefined;
+      readonly context?: DraftContext | undefined;
     }) => Effect.Effect<ReadonlyArray<StashEntry>>;
     readonly removeStash: (id: string) => Effect.Effect<ReadonlyArray<StashEntry>>;
     /**
@@ -1007,6 +1009,7 @@ export const makeStashEntry = Effect.fn("ComposerApi.makeStashEntry")(function* 
   readonly attachments: ReadonlyArray<UploadedAttachment>;
   readonly previews?: Readonly<Record<string, string>> | undefined;
   readonly files?: ReadonlyArray<StoredDraftFile> | undefined;
+  readonly context?: DraftContext | undefined;
 }) {
   const id = yield* nextId("stash");
   const createdAt = DateTime.formatIso(yield* DateTime.now);
@@ -1017,6 +1020,7 @@ export const makeStashEntry = Effect.fn("ComposerApi.makeStashEntry")(function* 
     attachments: [...input.attachments],
     ...(input.previews === undefined ? {} : { previews: { ...input.previews } }),
     ...(input.files === undefined ? {} : { files: [...input.files] }),
+    ...(input.context === undefined ? {} : { context: input.context }),
   };
 });
 

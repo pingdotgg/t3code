@@ -19,13 +19,14 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { DraftContext } from "../../components/composer/draftContext.ts";
 import { ReviewCommentContext } from "../../components/panel/reviewCommentContext.ts";
 import { previewAnnotationContextRecord } from "../../components/preview/previewAnnotation.ts";
 import { terminalContextRecord } from "../../components/terminal/terminalContext.ts";
 import { UploadedAttachment } from "../../model.ts";
 import { attachmentReference } from "./composerLogic.ts";
 import {
+  CitedContextRecord,
+  type DraftContext,
   InteractionModeValue,
   ModelChoice,
   RuntimeModeValue,
@@ -110,6 +111,24 @@ const contextOf = (input: {
   })),
   replyTo: Option.getOrNull(decodeResponse(input.replyTo)),
 });
+
+const decodeCited = Schema.decodeUnknownOption(CitedContextRecord);
+
+/** apps/web's stash entry `records`, which hold the cited context as sent records. */
+const stashContextOf = (records: unknown): DraftContext => {
+  const list = each(records, (record) => Option.some(record));
+  return {
+    annotations: list.flatMap((record) => Option.toArray(decodeCited(record))),
+    threadMentions: list.flatMap((record) =>
+      Option.toArray(decodeThreadContext(record)).map((thread) => ({
+        threadId: thread.threadId,
+        title: thread.title,
+        environmentId: thread.environmentId,
+      })),
+    ),
+    replyTo: list.flatMap((record) => Option.toArray(decodeResponse(record))).at(-1) ?? null,
+  };
+};
 
 const hasContext = (context: DraftContext) =>
   context.annotations.length > 0 || context.threadMentions.length > 0 || context.replyTo !== null;
@@ -408,6 +427,7 @@ const AppsWebStashEntry = Schema.Struct({
   prompt: Schema.String,
   attachments: Schema.optional(Schema.Unknown),
   files: Schema.optional(Schema.Unknown),
+  records: Schema.optional(Schema.Unknown),
 });
 const decodeStashEntry = Schema.decodeUnknownOption(AppsWebStashEntry);
 const decodeStash = Schema.decodeUnknownOption(
@@ -418,8 +438,7 @@ const decodeStash = Schema.decodeUnknownOption(
 
 /**
  * apps/web's `t3code:prompt-stash:v2` (`{ version, state: { entries } }`); apps/web deletes its
- * v1 key unread. This app's stash keeps text and attachments only, so the context records an
- * apps/web entry carries don't come along.
+ * v1 key unread. An entry's context records come along as the context its chips cite.
  */
 export const convertAppsWebPromptStash = (raw: string): ReadonlyArray<StashEntry> =>
   Option.match(decodeStash(raw), {
@@ -428,13 +447,17 @@ export const convertAppsWebPromptStash = (raw: string): ReadonlyArray<StashEntry
       state.entries.flatMap((value) =>
         Option.match(decodeStashEntry(value), {
           onNone: () => [],
-          onSome: (entry) => [
-            {
-              id: entry.id,
-              createdAt: entry.createdAt,
-              ...convertPrompt(entry.prompt, entry.attachments, entry.files),
-            },
-          ],
+          onSome: (entry) => {
+            const context = stashContextOf(entry.records);
+            return [
+              {
+                id: entry.id,
+                createdAt: entry.createdAt,
+                ...convertPrompt(entry.prompt, entry.attachments, entry.files),
+                ...(hasContext(context) ? { context } : {}),
+              },
+            ];
+          },
         }),
       ),
   });

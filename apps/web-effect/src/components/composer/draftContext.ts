@@ -1,22 +1,9 @@
-import { ResponseContextRecord } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Subscription } from "effect/ui";
 
-import { CitedContextRecord, ThreadMention } from "../../domain/composer/composerSchemas.ts";
+import { DraftContext } from "../../domain/composer/composerSchemas.ts";
 import { storedJson } from "../../lib/storage.ts";
-
-/**
- * apps/web's draft `terminalContexts`, `previewAnnotations`, `threadContexts` and `replyTo`: the
- * context a draft's chips stand for, kept beside its text so a reload still sends it.
- */
-export const DraftContext = Schema.Struct({
-  annotations: Schema.Array(CitedContextRecord),
-  threadMentions: Schema.Array(ThreadMention),
-  replyTo: Schema.NullOr(ResponseContextRecord),
-});
-export type DraftContext = typeof DraftContext.Type;
 
 export const draftContextStorageKey = (key: string) => `t3code.effect.draftContext.${key}`;
 const store = (key: string) => storedJson(draftContextStorageKey(key), DraftContext);

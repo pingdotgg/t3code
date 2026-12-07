@@ -241,6 +241,7 @@ import {
   type ComposerCatalogProvider,
   type ComposerEnvironmentNotices,
   DEFAULT_COMPOSER_SETTINGS,
+  DraftContext,
   type PullRequestMention,
   RuntimeModeValue,
   SendPromptInput,
@@ -732,16 +733,16 @@ class ReadDraftImage extends Command.Service<ReadDraftImage>()("t3/ComposerReadD
 }
 
 class SaveStash extends Command.Service<SaveStash>()("t3/ComposerSaveStash", {
-  args: { draft: StoredDraft },
+  args: { draft: StoredDraft, context: Schema.optional(DraftContext) },
   success: ComposerMessage,
   mode: "queue",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      return ({ draft }) =>
+      return ({ draft, context }) =>
         api
-          .saveStash(draft)
+          .saveStash(context === undefined ? draft : { ...draft, context })
           .pipe(Effect.map((entries) => ComposerMessage.StoredStash({ entries: [...entries] })));
     }),
   );
@@ -6260,8 +6261,13 @@ const stashDraft = ($: ComposerStep) => {
   const files = draftFiles($.model, text);
   const stashed = new Set(files.map((file) => file.id));
   const draft = storedDraft(text, $.model.attachments, $.model.previews, $.model.imageBytes, files);
+  // apps/web's stash entry keeps the context its chips cite, and the composer starts over.
+  const context = draftContextOf($.model);
   return writeDraft($, "", 0, { stored: { attachments: [], previews: {} } })
     .evolve({
+      annotations: [],
+      threadMentions: [],
+      replyTo: null,
       stashPulse: (pulse) => pulse + 1,
       attachments: [],
       previews: {},
@@ -6271,8 +6277,19 @@ const stashDraft = ($: ComposerStep) => {
       reattach: [],
       pending: (list) => list.filter((entry) => !stashed.has(entry.id)),
     })
-    .run(SaveStash.make({ draft }));
+    .run(SaveStash.make(context === null ? { draft } : { draft, context }));
 };
+
+const draftContextOf = (
+  model: Pick<ComposerModel, "annotations" | "threadMentions" | "replyTo">,
+): DraftContext | null =>
+  model.annotations.length === 0 && model.threadMentions.length === 0 && model.replyTo === null
+    ? null
+    : {
+        annotations: model.annotations,
+        threadMentions: model.threadMentions,
+        replyTo: model.replyTo,
+      };
 
 const startVoice = ($: ComposerStep) =>
   $.evolve({
@@ -7974,6 +7991,7 @@ export const ComposerNoDeps = ComposerDef.make({
       if (!entry) return $.model;
       const commands: Array<DraftCommand> = [];
       if ($.model.draft.trim().length > 0 || $.model.attachments.length > 0) {
+        const context = draftContextOf($.model);
         commands.push(
           SaveStash.make({
             draft: storedDraft(
@@ -7983,6 +8001,7 @@ export const ComposerNoDeps = ComposerDef.make({
               $.model.imageBytes,
               draftFiles($.model, $.model.draft),
             ),
+            ...(context === null ? {} : { context }),
           }),
         );
       }
@@ -8000,6 +8019,9 @@ export const ComposerNoDeps = ComposerDef.make({
               previews,
               imageBytes,
               reattach: files,
+              annotations: entry.context?.annotations ?? [],
+              threadMentions: entry.context?.threadMentions ?? [],
+              replyTo: entry.context?.replyTo ?? null,
               screenshots: {},
               imageKeys: {},
               panel: "none",

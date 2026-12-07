@@ -14,6 +14,7 @@ import {
   imageDataUrl,
   lostFileChip,
   reviewComment,
+  stashedTerminalRecord,
   terminalContext,
 } from "./appsWebDrafts.test-fixtures.ts";
 import { terminalContextRecord } from "../../components/terminal/terminalContext.ts";
@@ -169,6 +170,13 @@ it("carries apps/web's stashed prompts over with their images and uploads", () =
           dataUrl: imageDataUrl,
         },
       ],
+      context: {
+        annotations: [stashedTerminalRecord],
+        threadMentions: [
+          { threadId: ThreadId.make("thread-9"), title: "Fix the build", environmentId },
+        ],
+        replyTo: null,
+      },
     },
     { id: "stash-2", createdAt: "2026-12-01T09:00:00.000Z", text: "older", attachments: [] },
   ]);

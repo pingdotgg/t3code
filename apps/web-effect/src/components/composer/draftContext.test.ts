@@ -9,7 +9,7 @@ import {
 } from "../../domain/composer/appsWebDrafts.test-fixtures.ts";
 import { DraftUploads } from "../../services/AttachmentUploads.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
-import { ComposerNoDeps } from "../Composer.ts";
+import { ComposerMessage, ComposerNoDeps } from "../Composer.ts";
 import { terminalContextRecord } from "../terminal/terminalContext.ts";
 import { CodexFeedbackSubmissions } from "./codexFeedback.ts";
 import { readDraftContext, writeDraftContext } from "./draftContext.ts";
@@ -38,6 +38,7 @@ const start = () => {
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
   for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
   return s;
 };
 
@@ -64,3 +65,42 @@ it.effect("a reloaded draft still holds the terminal excerpt and thread its chip
     assert.deepStrictEqual(readDraftContext("other").annotations, []);
   }),
 );
+
+it("a stashed prompt keeps the context its chips cite, and brings it back", () => {
+  const record = terminalContextRecord(terminalContext);
+  const mention = { threadId: ThreadId.make("thread-9"), title: "Fix the build" };
+  const s = start();
+  s.given((model) => ({
+    ...model,
+    draft: "Look at this",
+    annotations: [record],
+    threadMentions: [mention],
+  }));
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(ComposerMessage.PressedStashShortcut());
+  const saved = s.current.pending.find((pending) => pending.command.name === "t3/ComposerSaveStash")
+    ?.command.args as { readonly context?: unknown } | undefined;
+  assert.deepStrictEqual(saved?.context, {
+    annotations: [record],
+    threadMentions: [mention],
+    replyTo: null,
+  });
+  assert.deepStrictEqual(s.current.model.annotations, []);
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+
+  s.send(
+    ComposerMessage.StoredStash({
+      entries: [
+        {
+          id: "stash-1",
+          createdAt: "2026-12-01T00:00:00.000Z",
+          text: "Look at this",
+          attachments: [],
+          context: { annotations: [record], threadMentions: [mention], replyTo: null },
+        },
+      ],
+    }),
+  ).send(ComposerMessage.RestoredStash({ id: "stash-1" }));
+  assert.deepStrictEqual(s.current.model.annotations, [record]);
+  assert.deepStrictEqual(s.current.model.threadMentions, [mention]);
+});

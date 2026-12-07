@@ -202,17 +202,6 @@ export const StoredDraft = Schema.Struct({
 });
 export type StoredDraft = typeof StoredDraft.Type;
 
-export const StashEntry = Schema.Struct({
-  id: Schema.String,
-  createdAt: Schema.String,
-  text: Schema.String,
-  attachments: Schema.Array(UploadedAttachment),
-  previews: AttachmentPreviews,
-  imageBytes: AttachmentImageBytes,
-  files: Schema.optional(Schema.Array(StoredDraftFile)),
-});
-export type StashEntry = typeof StashEntry.Type;
-
 /** A provider instance and one of its models. */
 export const ModelChoice = Schema.Struct({ provider: ProviderInstanceId, model: Schema.String });
 export type ModelChoice = typeof ModelChoice.Type;
@@ -234,6 +223,30 @@ export const ThreadMention = Schema.Struct({
   sideChat: Schema.optional(Schema.Boolean),
 });
 export type ThreadMention = typeof ThreadMention.Type;
+
+/**
+ * apps/web's draft `terminalContexts`, `previewAnnotations`, `threadContexts` and `replyTo`: the
+ * context a draft's chips stand for, kept beside its text so a reload still sends it.
+ */
+export const DraftContext = Schema.Struct({
+  annotations: Schema.Array(CitedContextRecord),
+  threadMentions: Schema.Array(ThreadMention),
+  replyTo: Schema.NullOr(ResponseContextRecord),
+});
+export type DraftContext = typeof DraftContext.Type;
+
+export const StashEntry = Schema.Struct({
+  id: Schema.String,
+  createdAt: Schema.String,
+  text: Schema.String,
+  attachments: Schema.Array(UploadedAttachment),
+  previews: AttachmentPreviews,
+  imageBytes: AttachmentImageBytes,
+  files: Schema.optional(Schema.Array(StoredDraftFile)),
+  /** apps/web's stash entry `records`: the context its chips cite. */
+  context: Schema.optional(DraftContext),
+});
+export type StashEntry = typeof StashEntry.Type;
 
 /** Another project on the thread's machine, which `@` inserts as its folder. */
 export const ProjectMention = Schema.Struct({

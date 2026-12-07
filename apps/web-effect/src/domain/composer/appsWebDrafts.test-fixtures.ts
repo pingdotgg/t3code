@@ -1,4 +1,6 @@
 import { ThreadId } from "@t3tools/contracts";
+
+import { terminalContextRecord } from "../../components/terminal/terminalContext.ts";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -43,6 +45,9 @@ const mentionedThread = threadContextRecord(
   { environmentId, threadId: ThreadId.make("thread-9") },
   "Fix the build",
 );
+
+/** A terminal excerpt as apps/web's stash keeps it: the record it sends. */
+export const stashedTerminalRecord = terminalContextRecord(terminalContext);
 
 export const reviewComment = {
   id: "review-1",
@@ -169,7 +174,7 @@ export const appsWebPromptStash = {
           },
         ],
         droppedImageNames: [],
-        records: [],
+        records: [mentionedThread, stashedTerminalRecord],
       },
       {
         id: "stash-2",
