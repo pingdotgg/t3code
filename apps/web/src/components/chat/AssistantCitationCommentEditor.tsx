@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react";
 
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
 import { textDirection } from "~/textDirection";
 
@@ -42,6 +43,7 @@ export function AssistantCitationCommentEditor({
   dictationRef?: Ref<AssistantCitationCommentDictation>;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const [comment, setComment] = useState(citation.comment ?? "");
   const localInputRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = inputRef ?? localInputRef;
@@ -106,12 +108,10 @@ export function AssistantCitationCommentEditor({
       <textarea
         ref={textareaRef}
         readOnly={speech.freezesEditor}
-        aria-label={gt("Comment on selected text")}
-        aria-description={gt(
-          "Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.",
-        )}
+        aria-label={gt`Comment on selected text`}
+        aria-description={gt`Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.`}
         aria-invalid={commentTooLong || undefined}
-        placeholder={gt("Add an optional comment...")}
+        placeholder={gt`Add an optional comment...`}
         rows={2}
         dir={textDirection(comment)}
         className="field-sizing-content block max-h-40 min-h-16 w-full resize-none bg-transparent px-1 py-1.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
@@ -121,6 +121,7 @@ export function AssistantCitationCommentEditor({
           if (
             event.key === "Enter" &&
             !event.shiftKey &&
+            !event.altKey &&
             !event.nativeEvent.isComposing &&
             event.keyCode !== 229
           ) {
@@ -137,7 +138,7 @@ export function AssistantCitationCommentEditor({
         <p role="status" className="pt-1 text-xs text-destructive">
           <T>
             Comments can contain up to{" "}
-            <Var>{ASSISTANT_CITATION_MAX_COMMENT_LENGTH.toLocaleString()}</Var> characters.
+            <Var>{ASSISTANT_CITATION_MAX_COMMENT_LENGTH.toLocaleString(locale)}</Var> characters.
           </T>
         </p>
       ) : null}
@@ -162,8 +163,8 @@ export function AssistantCitationCommentEditor({
             onClick={submit}
           >
             {commentTooLong
-              ? gt("Shorten comment")
-              : gt("Save", { $context: "verb, saves the comment" })}
+              ? gt`Shorten comment`
+              : gt({ context: "verb, saves the comment" })`Save`}
           </Button>
         </div>
       </div>
