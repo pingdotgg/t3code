@@ -560,8 +560,10 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   pullRequest: shellPullRequest(thread.linkedPullRequest ?? thread.branchPullRequest),
   pullRequests: thread.pullRequests ?? [],
   issues: thread.issues ?? [],
-  runningSubagents: (thread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "subagent")
-    .length,
+  // The server's count covers subagents a Working thread runs, which pending tasks leave out.
+  runningSubagents:
+    thread.runningSubagentCount ??
+    (thread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "subagent").length,
   linkOrigin: thread.linkOrigin?.label ?? null,
 });
 
