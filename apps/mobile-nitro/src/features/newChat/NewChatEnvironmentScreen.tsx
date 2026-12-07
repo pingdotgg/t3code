@@ -79,7 +79,13 @@ function EnvironmentRow(props: {
             color={theme.iconMuted}
           />
           <View layout={{ flex: 1, gap: 4 }}>
-            <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+            <Text
+              fontSize={16}
+              fontWeight="medium"
+              color={theme.foreground}
+              numberOfLines={1}
+              iosRenderer="core-text"
+            >
               {props.title}
             </Text>
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>

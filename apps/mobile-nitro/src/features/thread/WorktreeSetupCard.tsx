@@ -231,6 +231,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
           fontSize={14}
           color={failed ? theme.danger : running ? theme.working : theme.secondary}
           numberOfLines={1}
+          iosRenderer="core-text"
           layout={{ flex: 1 }}
         >
           {label}
@@ -297,7 +298,7 @@ export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps) {
       style={{ borderColor: theme.border, cornerRadius: 999 }}
     >
       <ActivityIndicator />
-      <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+      <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
         {m(msg("Background setup"))}
       </Text>
     </Pressable>
@@ -333,7 +334,13 @@ function WorktreeSetupSummaryRow(props: WorktreeSetupCardProps) {
       <View layout={{ width: 20, alignItems: "center" }}>
         <Icon name="xmark" size={14} color={theme.danger} />
       </View>
-      <Text fontSize={14} color={theme.danger} numberOfLines={1} layout={{ flex: 1 }}>
+      <Text
+        fontSize={14}
+        color={theme.danger}
+        numberOfLines={1}
+        iosRenderer="core-text"
+        layout={{ flex: 1 }}
+      >
         {label}
       </Text>
       {duration ? (
@@ -373,7 +380,13 @@ export function WorktreePreparingHeader() {
           paddingRight: 4,
         }}
       >
-        <Text fontSize={14} color={theme.working} numberOfLines={1} layout={{ flex: 1 }}>
+        <Text
+          fontSize={14}
+          color={theme.working}
+          numberOfLines={1}
+          iosRenderer="core-text"
+          layout={{ flex: 1 }}
+        >
           {m(msg("Setting up worktree…"))}
         </Text>
       </View>
@@ -512,12 +525,19 @@ function StageRow(props: {
               : theme.secondary
         }
         numberOfLines={1}
+        iosRenderer="core-text"
         layout={{ flex: 1 }}
       >
         {label}
       </Text>
       {detail ? (
-        <Text fontSize={11} color={theme.secondary} numberOfLines={1} layout={{ flexShrink: 1 }}>
+        <Text
+          fontSize={11}
+          color={theme.secondary}
+          numberOfLines={1}
+          iosRenderer="core-text"
+          layout={{ flexShrink: 1 }}
+        >
           {detail}
         </Text>
       ) : null}
@@ -558,6 +578,7 @@ function OutputTail(props: { readonly lines: ReadonlyArray<string>; readonly fai
           lineHeight={18}
           color={props.failed ? theme.danger : theme.secondary}
           numberOfLines={1}
+          iosRenderer="core-text"
         >
           {props.lines[props.lines.length - OUTPUT_TAIL_SLOTS.length + slot] || "\u00a0"}
         </Text>

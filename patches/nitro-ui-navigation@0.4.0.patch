@@ -1,5 +1,5 @@
 diff --git a/Sources/NitroUINavigation/HybridNavigationScreen.swift b/Sources/NitroUINavigation/HybridNavigationScreen.swift
-index 4f57d30cf4068244b6e737486e198e021a1b5325..819a87cb6bcd9702c833235f2322f1c8a24e5884 100644
+index 4f57d30cf4068244b6e737486e198e021a1b5325..5b74ecab78876aceefb0cac93c4a74fe047cfde5 100644
 --- a/Sources/NitroUINavigation/HybridNavigationScreen.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationScreen.swift
 @@ -15,6 +15,10 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
@@ -13,15 +13,7 @@ index 4f57d30cf4068244b6e737486e198e021a1b5325..819a87cb6bcd9702c833235f2322f1c8
    }
  
    var onAndroidBackPress: (any Callback<(), Void>)? {
-@@ -30,6 +34,7 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
-   var headerShown = true {
-     didSet {
-       let controller = viewController.viewController
-+      if !headerShown { T3Diag.log("screen headerShown=false inNav=\(controller.navigationController != nil)") }
-       guard let stack = controller.navigationController, stack.topViewController === controller else { return }
-       stack.setNavigationBarHidden(!headerShown, animated: false)
-       if stack.transitionCoordinator == nil, let delegate = stack.delegate as? NavigationControllerDelegate {
-@@ -189,7 +194,7 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
+@@ -189,7 +193,7 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
      }
      switch tabBarImage {
      case .first(let image):
@@ -30,7 +22,7 @@ index 4f57d30cf4068244b6e737486e198e021a1b5325..819a87cb6bcd9702c833235f2322f1c8
      case .second(let loader):
        try loadTabBarIcon(from: loader, into: item)
      case nil:
-@@ -197,13 +202,25 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
+@@ -197,13 +201,25 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
      }
    }
  
@@ -58,54 +50,10 @@ index 4f57d30cf4068244b6e737486e198e021a1b5325..819a87cb6bcd9702c833235f2322f1c8
          UIErrorHandler.report(error)
        }
 diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d738bbe467a 100644
+index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cdfa275ac2 100644
 --- a/Sources/NitroUINavigation/HybridNavigationSplit.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-@@ -17,13 +17,43 @@ private final class SplitViewController: UISplitViewController {
-   var onWillAppear: (() -> Void)?
-   var onDidLayout: (() -> Void)?
- 
-+  private var diagLast = ""
-+  private func diag(_ what: String) {
-+    let primary = viewController(for: .primary)?.viewIfLoaded
-+    let top = Int(view.safeAreaInsets.top)
-+    let prim = Int(primary?.safeAreaInsets.top ?? -1)
-+    let primWin = primary?.window != nil
-+    let win = view.window != nil
-+    var tabHid = "-"
-+    if #available(iOS 18.0, *), let tabs = tabBarController { tabHid = tabs.isTabBarHidden ? "1" : "0" }
-+    var rootHid = "-"
-+    if let root = tabBarController?.navigationController { rootHid = root.isNavigationBarHidden ? "1" : "0" }
-+    let tabsTop = Int(tabBarController?.view.safeAreaInsets.top ?? -1)
-+    let line = "top=\(top) prim=\(prim) primWin=\(primWin) win=\(win) tabHid=\(tabHid) rootBarHid=\(rootHid) tabsTop=\(tabsTop)"
-+    if what == "layout", line == diagLast { return }
-+    diagLast = line
-+    T3Diag.log("split \(what) \(line)")
-+  }
-+
-   override func viewWillAppear(_ animated: Bool) {
-     super.viewWillAppear(animated)
-+    diag("willAppear")
-     onWillAppear?()
-   }
- 
-+  override func viewDidAppear(_ animated: Bool) {
-+    super.viewDidAppear(animated)
-+    diag("didAppear")
-+  }
-+
-+  override func viewSafeAreaInsetsDidChange() {
-+    super.viewSafeAreaInsetsDidChange()
-+    diag("safeAreaChange")
-+  }
-+
-   override func viewDidLayoutSubviews() {
-     super.viewDidLayoutSubviews()
-+    diag("layout")
-     onDidLayout?()
-   }
- }
-@@ -57,6 +87,15 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -57,6 +57,15 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    private var updatesInspectorSoon = false
    // UIKit tells of no change for a split's first layout as it appears, and the window can have another width than the split last had.
    private var checksCollapsedOnLayout = true
@@ -121,7 +69,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d73
  
    private(set) var isCollapsed: Bool
  
-@@ -79,7 +118,10 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -79,7 +88,10 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    var showsSidebarToggle = true {
@@ -133,7 +81,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d73
    }
  
    var preferredSidebarWidth: Double? {
-@@ -99,20 +141,14 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -99,20 +111,14 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    var preferredInspectorWidth: Double? {
@@ -156,7 +104,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d73
      }
    }
  
-@@ -120,6 +156,19 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -120,6 +126,19 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      isCollapsed = splitController.traitCollection.horizontalSizeClass == .compact
      try super.init()
      splitController.delegate = delegate
@@ -176,7 +124,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d73
      splitController.setViewController(primary.navigation, for: .primary)
      splitController.setViewController(secondary.navigation, for: .secondary)
      splitController.setViewController(compact.navigation, for: .compact)
-@@ -129,7 +178,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -129,7 +148,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
        splitController.hide(.inspector)
      }
      delegate.onCollapsedChanged = { [weak self] collapsed in self?.setCollapsed(collapsed) }
@@ -191,7 +139,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d73
      splitController.onDidLayout = { [weak self] in self?.didLayout() }
      delegate.onDidHideInspector = { [weak self] in self?.didHideInspector() }
      inspectorSheetDelegate.onDidDismiss = { [weak self] _ in self?.didCloseInspector() }
-@@ -140,10 +195,16 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -140,10 +165,16 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
          guard let screen = screens.first(where: { $0.viewController.viewController === controller }) else { return }
          column.navigation.setNavigationBarHidden(!screen.headerShown, animated: animated)
          updateBarTint(for: controller, in: column.navigation)
@@ -208,7 +156,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d73
        }
      }
    }
-@@ -245,11 +306,17 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -245,11 +276,17 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
  
    func showSidebar() throws {
      if isCollapsed { return }
@@ -226,7 +174,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d73
      splitController.hide(.primary)
    }
  
-@@ -313,8 +380,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -313,8 +350,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    private func setCollapsed(_ collapsed: Bool) {
      guard isCollapsed != collapsed else { return }
      isCollapsed = collapsed
@@ -240,7 +188,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d73
      let currentListeners = Array(collapsedListeners.values)
      for listener in currentListeners {
        do {
-@@ -374,6 +446,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -374,6 +416,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      if animated, !isCollapsed, !details.isEmpty, detail.last !== shownDetail, splitController.displayMode == .oneOverSecondary {
        splitController.hide(.primary)
      }
@@ -248,7 +196,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d73
    }
  
    private func setControllers(_ controllers: [UIViewController], in column: SplitColumn, animated: Bool) {
-@@ -413,15 +486,51 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -413,15 +456,51 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -301,7 +249,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d73
        }
        return
      }
-@@ -437,9 +546,14 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -437,9 +516,14 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func didHideInspector() {
@@ -319,7 +267,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d73
      didCloseInspector()
    }
  
-@@ -457,14 +571,199 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -457,14 +541,199 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -519,7 +467,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d73
    // A layout can be one of several in a row, and React must not change the split in the middle of one.
    private func reportDisplayModeSoon() {
      if reportsDisplayModeSoon { return }
-@@ -477,9 +776,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -477,9 +746,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func reportDisplayMode() {
@@ -533,49 +481,10 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..0b623567d16f50f28ca139b4787a1d73
      for listener in currentListeners {
        do {
 diff --git a/Sources/NitroUINavigation/HybridNavigationStack.swift b/Sources/NitroUINavigation/HybridNavigationStack.swift
-index 51580e66246f5ea95e3b413670181c6a99f0ae7e..9c0f3e5bbe66ad59053a31337993ad2ca81e9f35 100644
+index 51580e66246f5ea95e3b413670181c6a99f0ae7e..607eb8bfeac6b46120e2e62bd90e41483aeccec3 100644
 --- a/Sources/NitroUINavigation/HybridNavigationStack.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationStack.swift
-@@ -3,6 +3,38 @@ internal import NitroModules
- internal import NitroUIRenderer
- internal import UIKit
- 
-+/// TEMPORARY launch diagnostics, drawn on screen because pool devices expose no logs.
-+enum T3Diag {
-+  nonisolated(unsafe) static var lines: [String] = []
-+  nonisolated(unsafe) static var installed = false
-+  static let start = CACurrentMediaTime()
-+  static func log(_ line: String) {
-+    if !installed {
-+      installed = true
-+      NotificationCenter.default.addObserver(forName: Notification.Name("T3DiagLine"), object: nil, queue: nil) { note in
-+        let text = note.object as? String ?? ""
-+        T3Diag.log(text)
-+      }
-+      DispatchQueue.main.asyncAfter(deadline: .now() + 7) { MainActor.assumeIsolated { show() } }
-+    }
-+    guard lines.count < 90 else { return }
-+    lines.append(String(format: "%5.0f ", (CACurrentMediaTime() - start) * 1000) + line)
-+  }
-+  @MainActor static func show() {
-+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-+    guard let window = scenes.compactMap({ $0.keyWindow }).first else { return }
-+    let frame = CGRect(x: 346, y: 150, width: window.bounds.width - 352, height: window.bounds.height - 260)
-+    let label = UILabel(frame: frame)
-+    label.numberOfLines = 0
-+    label.font = .monospacedSystemFont(ofSize: 9, weight: .regular)
-+    label.textColor = .white
-+    label.backgroundColor = UIColor.black.withAlphaComponent(0.88)
-+    label.isUserInteractionEnabled = false
-+    label.text = lines.joined(separator: "\n")
-+    window.addSubview(label)
-+  }
-+}
-+
- final class HybridNavigationStack: HybridNavigationStackSpec {
-   typealias AllowedChildrenType = HybridNavigationScreen
- 
-@@ -18,7 +50,9 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
+@@ -18,7 +18,9 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
    // Each presented modal sits in its own navigation controller, which shows its title bar.
    private var presentedModals: [(screen: HybridNavigationScreen, controller: UINavigationController)] = []
    private var isClosingModals = false
@@ -586,15 +495,7 @@ index 51580e66246f5ea95e3b413670181c6a99f0ae7e..9c0f3e5bbe66ad59053a31337993ad2c
    private var listeners: [UUID: any Callback<Double, Void>] = [:]
  
    override init() throws {
-@@ -27,6 +61,7 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
-     delegate.onWillShow = { [weak self] controller, animated in
-       guard let self else { return }
-       guard let screen = screens.first(where: { $0.viewController.viewController === controller }) else { return }
-+      T3Diag.log("stack willShow hide=\(!screen.headerShown) anim=\(animated) wasHidden=\(navigationController.isNavigationBarHidden) inWin=\(navigationController.view.window != nil)")
-       navigationController.setNavigationBarHidden(!screen.headerShown, animated: animated)
-       updateBarTint(for: controller)
-     }
-@@ -110,13 +145,41 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
+@@ -110,13 +112,35 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
      navigationController.applyHeaderTint(tint, for: controller)
    }
  
@@ -627,18 +528,12 @@ index 51580e66246f5ea95e3b413670181c6a99f0ae7e..9c0f3e5bbe66ad59053a31337993ad2c
      let animated = navigationController.view.window != nil
 -    navigationController.setViewControllers(controllers, animated: animated)
 +    if navigationController.viewControllers != controllers {
-+      let first = navigationController.viewControllers.isEmpty
-+      let fix = !UserDefaults.standard.bool(forKey: "T3DiagNoFix")
-+      T3Diag.log("stack apply first=\(first) inWin=\(animated) n=\(controllers.count) topHeader=\(cards.last?.headerShown ?? true) fix=\(fix)")
-+      if fix, first, let top = cards.last {
-+        navigationController.setNavigationBarHidden(!top.headerShown, animated: false)
-+      }
 +      navigationController.setViewControllers(controllers, animated: animated)
 +    }
      updateModals(animated: animated)
    }
  
-@@ -170,8 +233,8 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
+@@ -170,8 +194,8 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
  
    private func didShow() {
      let count = navigationController.viewControllers.count
@@ -649,26 +544,9 @@ index 51580e66246f5ea95e3b413670181c6a99f0ae7e..9c0f3e5bbe66ad59053a31337993ad2c
      guard removedCount > 0 else { return }
      notifyPop(removedCount)
    }
-diff --git a/Sources/NitroUINavigation/HybridNavigationTabs.swift b/Sources/NitroUINavigation/HybridNavigationTabs.swift
-index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..1450e46320c0295ff58c96997fcb548bc61bf1a5 100644
---- a/Sources/NitroUINavigation/HybridNavigationTabs.swift
-+++ b/Sources/NitroUINavigation/HybridNavigationTabs.swift
-@@ -28,6 +28,12 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
- 
-   func attachTo(parent: any HybridViewControllerSpec) throws {
-     let parentController = parent.viewController
-+    if #available(iOS 18.0, *) {
-+      if UserDefaults.standard.bool(forKey: "T3DiagHideTabs") {
-+        tabBarController.setTabBarHidden(true, animated: false)
-+      }
-+      T3Diag.log("tabs attach hidden=\(tabBarController.isTabBarHidden) children=\(tabBarController.viewControllers?.count ?? 0)")
-+    }
-     parentController.addChild(tabBarController)
-     tabBarController.view.frame = view.bounds
-     tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..5834de51813fe229808ed8b08c0d21025cf782df
+index 0000000000000000000000000000000000000000..407f4130da3c80e923e03b513c44984088ac4a28
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 @@ -0,0 +1,339 @@
@@ -1192,7 +1070,7 @@ index 55b13fcb840b4628175df882ef69dc7fa9d548c5..74219274276fd055f518aaaeb2e655ac
        screen.title, screen.headerTintArgb, screen.headerShown, canGoBack, action,
      )
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..556e9d4a4e4b896d346fb58cad69ce1548e59f52 100644
+index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc3562d2226b7 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 @@ -1,25 +1,68 @@

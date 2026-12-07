@@ -20,7 +20,8 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
 
   func presentSheet(
     content: any HybridViewControllerSpec, title: String, searchPlaceholder: String,
-    onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>
+    onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>,
+    onConfirm: (any Callback<(), Void>)?
   ) throws {
     guard let hybrid = content as? HybridViewController else {
       throw RuntimeError("presentSheet needs a nitro-ui-renderer ViewController")
@@ -28,7 +29,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     DispatchQueue.main.async { MainActor.assumeIsolated {
       let sheet = SheetController(
         root: hybrid.viewController, title: title, searchPlaceholder: searchPlaceholder,
-        onSearchTextChanged: onSearchTextChanged, onDismiss: onDismiss
+        onSearchTextChanged: onSearchTextChanged, onDismiss: onDismiss, onConfirm: onConfirm
       ) { closed in
         // Closing a sheet takes the ones above it along, and UIKit reports only the one asked.
         guard let index = Self.sheets.firstIndex(where: { $0 === closed }) else { return }
@@ -85,9 +86,11 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       let cursor = color("inputCursor")
     else { return }
     let searchCursor = color("searchCursor") ?? cursor
+    let prominentAction = color("prominentAction")
     DispatchQueue.main.async {
       TextInputTheme.colors = TextInputColors(text: text, placeholder: placeholder, cursor: cursor)
       SearchFieldTint.color = searchCursor
+      SheetController.confirmTint = prominentAction
     }
   }
 
@@ -663,8 +666,8 @@ func topViewController() -> UIViewController? {
 
 /// The sheet's bars stay horizontal on the iPhone Duo, like `HybridModalScreen`'s sheets: with the
 /// system's vertical rail the close and search buttons leave the sheet for the rail's column and
-/// the content is inset beside it. The window follows while the sheet is up, because the
-/// renderer's root controller defers to what it presents.
+/// the content is inset beside it. As with react-native-screens' sheets, the screen under it keeps
+/// its rail and only the status bar moves to the top.
 private final class SheetNavigationController: UINavigationController {
   #if canImport(UIKit, _version: 9127.0.85)
   @available(iOS 27.1, *)
@@ -682,6 +685,9 @@ private final class SheetNavigationController: UINavigationController {
 private final class SheetController: NSObject, UISearchResultsUpdating,
   UIAdaptivePresentationControllerDelegate
 {
+  /// The theme's prominent action color, from `setAndroidNavigationStyle`; nil keeps the tint.
+  nonisolated(unsafe) static var confirmTint: UIColor?
+
   private let root: UIViewController
   private let navigation: UINavigationController
   private let search = UISearchController(searchResultsController: nil)
@@ -694,7 +700,7 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   init(
     root: UIViewController, title: String, searchPlaceholder: String,
     onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>,
-    onClosed: @escaping (SheetController) -> Void
+    onConfirm: (any Callback<(), Void>)?, onClosed: @escaping (SheetController) -> Void
   ) {
     self.root = root
     // A controller can sit in one navigation stack at a time; reopening reuses the content.
@@ -707,8 +713,22 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     super.init()
     root.title = title
     navigation.setNavigationBarHidden(title.isEmpty, animated: false)
+    // A sheet that applies its changes on confirm cancels them on close, as in apps/mobile. On
+    // iOS 26 the system draws Done as a prominent checkmark and Cancel as an X.
     root.navigationItem.leftBarButtonItem = UIBarButtonItem(
-      systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.dismiss() })
+      systemItem: onConfirm == nil ? .close : .cancel,
+      primaryAction: UIAction { [weak self] _ in self?.dismiss() })
+    root.navigationItem.rightBarButtonItem = onConfirm.map { onConfirm in
+      let done = UIBarButtonItem(
+        systemItem: .done,
+        primaryAction: UIAction { [weak self] _ in
+          onConfirm.callAndForget(())
+          self?.dismiss()
+        })
+      // apps/mobile's prominent actions (Merge, a sheet's checkmark) take the theme's color.
+      done.tintColor = Self.confirmTint
+      return done
+    }
     // A sheet without a placeholder (the thread's queue) has no search field.
     if searchPlaceholder.isEmpty {
       root.navigationItem.searchController = nil
@@ -1080,31 +1100,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
   }
 
   /// Called when a screen attaches to a window so lazily-mounted tab roots receive their inset.
-  /// At launch that is before `install` has found the tab bar controller, and a split column
-  /// first laid out under iPad's system tab bar keeps that bar's height in its safe area after
-  /// the bar hides. So the first screen to attach hides the bar itself.
-  static func refreshTabRootInsets(from screen: UIViewController?) {
-    if let current {
-      current.applyPlacement()
-    } else if let controller = screen?.tabBarController {
-      if UserDefaults.standard.bool(forKey: "T3DiagNoEarlyHide") { return }
-      let rail = hasVerticalRail(for: controller.traitCollection)
-      NotificationCenter.default.post(
-        name: Notification.Name("T3DiagLine"),
-        object: "early syncSystemTabBar rail=\(rail) top=\(Int(screen?.viewIfLoaded?.safeAreaInsets.top ?? -1))")
-      syncSystemTabBar(of: controller, rail: rail)
-    }
-  }
-
-  /// The system tab bar shows only as the iPhone Duo's vertical rail; elsewhere this view replaces it.
-  private static func syncSystemTabBar(of controller: UITabBarController, rail: Bool) {
-    if #available(iOS 18.0, *) {
-      if controller.isTabBarHidden != !rail {
-        controller.setTabBarHidden(!rail, animated: false)
-      }
-    } else {
-      controller.tabBar.isHidden = !rail
-    }
+  static func refreshTabRootInsets() {
+    current?.applyPlacement()
   }
 
   private var appliedRail: Bool?
@@ -1240,11 +1237,13 @@ final class ComposeTab: UIView, UITabBarDelegate {
     appliedRail = rail
     let sidebarHidden = !rail && isActiveSplitSidebarHidden(in: controller)
     let hidden = rail || Self.pushed || sidebarHidden
-    if #available(iOS 18.0, *), controller.isTabBarHidden != !rail {
-      NotificationCenter.default.post(
-        name: Notification.Name("T3DiagLine"), object: "composeTab late setTabBarHidden(\(!rail))")
+    if #available(iOS 18.0, *) {
+      if controller.isTabBarHidden != !rail {
+        controller.setTabBarHidden(!rail, animated: false)
+      }
+    } else {
+      controller.tabBar.isHidden = !rail
     }
-    Self.syncSystemTabBar(of: controller, rail: rail)
     if controller.additionalSafeAreaInsets.bottom != 0 {
       controller.additionalSafeAreaInsets.bottom = 0
     }
@@ -1336,8 +1335,6 @@ final class ComposeTab: UIView, UITabBarDelegate {
       controller: controller, title: title, systemImage: systemImage,
       selectedSystemImages: selectedSystemImages, onPress: onPress)
     current = bar
-    NotificationCenter.default.post(
-      name: Notification.Name("T3DiagLine"), object: "composeTab install attemptsLeft=\(attempts)")
     controller.view.addSubview(bar)
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {

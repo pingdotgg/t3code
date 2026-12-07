@@ -640,6 +640,39 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.at(-1)?.state ?? null, null);
     }),
   );
+
+  it.effect("stops publishing after the relay rejects the link until it is relinked", () =>
+    Effect.gen(function* () {
+      let rejectLink = true;
+      const { relay, secrets, publications } = yield* makeTestRelay({
+        respond: () =>
+          rejectLink
+            ? Response.json(
+                {
+                  _tag: "RelayAuthInvalidError",
+                  code: "auth_invalid",
+                  reason: "not_authorized",
+                  traceId: "trace",
+                },
+                { status: 401 },
+              )
+            : Response.json({ ok: true, deliveries: [] }),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("10 minutes");
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.drain;
+      assert.equal(publications.length, 1);
+
+      rejectLink = false;
+      yield* secrets.set(
+        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+        new TextEncoder().encode("credential-2"),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 2);
+    }),
+  );
 });
 
 it.effect("catches up after startup without polling after success", () =>
