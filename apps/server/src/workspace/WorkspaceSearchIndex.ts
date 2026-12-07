@@ -1926,8 +1926,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         if (
           input.wholeWord &&
           matchRanges.length === 0 &&
-          (!mayHaveMoreLineContent(match.lineContent) ||
-            !confirmedLines.has(`${match.relativePath}\0${match.lineNumber}`))
+          (!confirmedLines.has(`${match.relativePath}\0${match.lineNumber}`) ||
+            (wordRegex === undefined && !mayHaveMoreLineContent(match.lineContent)))
         ) {
           continue;
         }
