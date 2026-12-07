@@ -14,6 +14,7 @@ import {
   ReadPullRequestReviewDraft,
   SavePendingReviewComments,
   SavePullRequestCommentDraft,
+  SavePullRequestReviewSummary,
 } from "./pullRequestReviewDrafts.ts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -243,6 +244,7 @@ export const PullRequestDetailPanel = Html.component({
         composerOpen: false,
         composerMode: "comment",
         commentDraft: "",
+        reviewSummary: "",
         reviewVerdict: "comment",
         pendingComments: [],
         questionOpen: false,
@@ -273,7 +275,9 @@ export const PullRequestDetailPanel = Html.component({
         reviewerCandidates: null,
       }).run(
         ReadPullRequestReviewDraft.make({ key: pullRequestReviewKey($.props.reference) }).pipe(
-          Command.map(({ body, comments }) => Msg.RestoredCommentDraft({ body, comments })),
+          Command.map(({ body, summary, comments }) =>
+            Msg.RestoredCommentDraft({ body, summary, comments }),
+          ),
         ),
       ),
     subscriptions: ({ props, queries, model }) => [
@@ -400,13 +404,12 @@ export const PullRequestDetailPanel = Html.component({
           ),
           writeError: null,
           reactionPickerFor: null,
-          ...(write._tag === "Comment" ||
-          write._tag === "CommentThenAction" ||
-          write._tag === "Review"
+          ...(write._tag === "Comment" || write._tag === "CommentThenAction"
             ? { commentDraft: "" }
             : {}),
           ...(write._tag === "Review"
             ? {
+                reviewSummary: "",
                 reviewVerdict: "comment" as const,
                 pendingComments: [],
                 composerMode: "comment" as const,
@@ -423,18 +426,23 @@ export const PullRequestDetailPanel = Html.component({
           replies: {},
         });
         if (write._tag === "Update" && write.title !== null) return step.run(focusEditTitle);
-        if (
-          write._tag === "Comment" ||
-          write._tag === "CommentThenAction" ||
-          write._tag === "Review"
-        ) {
+        if (write._tag === "Comment" || write._tag === "CommentThenAction") {
           return step.run(
             SavePullRequestCommentDraft.make({
               key: pullRequestReviewKey($.props.reference),
               body: "",
               submitted: write.body,
             }),
-            ...(write._tag === "Review" ? [savePending($.props.reference, [])] : []),
+          );
+        }
+        if (write._tag === "Review") {
+          return step.run(
+            SavePullRequestReviewSummary.make({
+              key: pullRequestReviewKey($.props.reference),
+              body: "",
+              submitted: write.body,
+            }),
+            savePending($.props.reference, []),
           );
         }
         return write._tag === "Labels" || write._tag === "Reviewers"
@@ -889,9 +897,17 @@ export const PullRequestDetailPanel = Html.component({
             body: value,
           }),
         ),
-      RestoredCommentDraft: ($, { body, comments }) =>
+      UpdatedReviewSummary: ($, { value }) =>
+        $.evolve({ reviewSummary: value }).run(
+          SavePullRequestReviewSummary.make({
+            key: pullRequestReviewKey($.props.reference),
+            body: value,
+          }),
+        ),
+      RestoredCommentDraft: ($, { body, summary, comments }) =>
         $.evolve({
           ...(body === null || $.model.commentDraft !== "" ? {} : { commentDraft: body }),
+          ...(summary === null || $.model.reviewSummary !== "" ? {} : { reviewSummary: summary }),
           ...(comments.length === 0 || $.model.pendingComments.length > 0
             ? {}
             : { pendingComments: pendingCommentsOf(comments, messagesFor($.reads.i18n.locale)) }),
@@ -921,7 +937,7 @@ export const PullRequestDetailPanel = Html.component({
       PressedSubmitReview: ($) => {
         const detail = readOf($.queries)?.detail;
         if (!detail || $.model.pending !== null) return $;
-        const empty = $.model.commentDraft.trim().length === 0;
+        const empty = $.model.reviewSummary.trim().length === 0;
         const needsBody =
           $.model.reviewVerdict === "request-changes" ||
           ($.model.reviewVerdict === "comment" && $.model.pendingComments.length === 0);
@@ -931,7 +947,7 @@ export const PullRequestDetailPanel = Html.component({
             reference: $.props.reference,
             write: PullRequestWrite.Review({
               verdict: $.model.reviewVerdict,
-              body: $.model.commentDraft,
+              body: $.model.reviewSummary,
               expectedHeadSha: detail.headSha ?? null,
               comments: $.model.pendingComments.map((comment) => comment.draft),
             }),

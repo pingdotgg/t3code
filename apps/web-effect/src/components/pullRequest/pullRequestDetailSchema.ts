@@ -94,6 +94,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   composerOpen: Schema.Boolean,
   composerMode: Schema.Literals(["comment", "review"]),
   commentDraft: Schema.String,
+  /** apps/web's review summary, kept apart from the comment form's text. */
+  reviewSummary: Schema.String,
   reviewVerdict: PullRequestReviewVerdict,
   pendingComments: Schema.Array(PendingReviewComment),
   questionOpen: Schema.Boolean,
@@ -182,9 +184,11 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   RequestedCloseComposer: {},
   SelectedComposerMode: { mode: Schema.Literals(["comment", "review"]) },
   UpdatedCommentDraft: { value: Schema.String },
-  /** The unsent comment and pending line comments kept for this pull request, read as it opens. */
+  UpdatedReviewSummary: { value: Schema.String },
+  /** The unsent comment, review summary and line comments kept for this pull request. */
   RestoredCommentDraft: {
     body: Schema.NullOr(Schema.String),
+    summary: Schema.NullOr(Schema.String),
     comments: Schema.Array(SavedReviewComment),
   },
   SelectedReviewVerdict: { verdict: PullRequestReviewVerdict },

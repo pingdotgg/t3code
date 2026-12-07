@@ -1081,7 +1081,9 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
     canReview && (model.composerMode === "review" || model.pendingComments.length > 0)
       ? "review"
       : "comment";
-  const draftEmpty = model.commentDraft.trim().length === 0;
+  // apps/web's comment form and review form each keep their own text.
+  const draftText = mode === "review" ? model.reviewSummary : model.commentDraft;
+  const draftEmpty = draftText.trim().length === 0;
   const pending = model.pending;
   // apps/web's canSubmit: a host such as Forgejo needs a summary to request changes; otherwise an
   // approval, a summary or a line comment is enough.
@@ -1172,9 +1174,13 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
         "aria-label",
         mode === "review" ? m(msg("Review summary")) : m(msg("Pull request comment")),
       )
-      .attr("dir", markdownProseDirection(model.commentDraft))
-      .value(model.commentDraft)
-      .on("input", ({ value }) => Msg.UpdatedCommentDraft({ value })),
+      .attr("dir", markdownProseDirection(draftText))
+      .value(draftText)
+      .on("input", ({ value }) =>
+        mode === "review"
+          ? Msg.UpdatedReviewSummary({ value })
+          : Msg.UpdatedCommentDraft({ value }),
+      ),
     h.div.class("mt-2 flex flex-wrap items-center justify-end gap-2").children(
       mode === "review"
         ? [

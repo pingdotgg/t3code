@@ -1,6 +1,7 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
 import { memoryStorage } from "../../domain/composer/appsWebDrafts.test-fixtures.ts";
@@ -10,6 +11,7 @@ import {
   pullRequestReviewKey,
   ReadPullRequestReviewDraft,
   SavePendingReviewComments,
+  SavePullRequestReviewSummary,
 } from "./pullRequestReviewDrafts.ts";
 
 const APPS_WEB_KEY = "t3code:pull-request-review-drafts:v1";
@@ -48,7 +50,7 @@ const appsWebReviewDrafts = {
       ],
     },
     commentBodies: { [appsWebKey]: "Half a comment" },
-    summaries: { [otherKey]: "Other summary" },
+    summaries: { [appsWebKey]: "Mostly fine", [otherKey]: "Other summary" },
   },
   version: 0,
 };
@@ -73,7 +75,9 @@ it.effect("a pull request opened with apps/web's unsent review shows it, and sav
     const saved = yield* ReadPullRequestReviewDraft.make({ key: appsWebKey }).effect;
     s.resolve(ReadPullRequestReviewDraft, saved);
 
+    // The comment form and the review summary keep their own text, as apps/web's forms do.
     assert.strictEqual(s.current.model.commentDraft, "Half a comment");
+    assert.strictEqual(s.current.model.reviewSummary, "Mostly fine");
     assert.deepStrictEqual(s.current.model.pendingComments, [
       {
         id: "pending-review-comment-1",
@@ -93,6 +97,11 @@ it.effect("a pull request opened with apps/web's unsent review shows it, and sav
     );
     assert.deepStrictEqual(save?.command.args, { key: appsWebKey, comments: [] });
     yield* SavePendingReviewComments.make({ key: appsWebKey, comments: [] }).effect;
+    s.resolve(SavePendingReviewComments, Component.noop);
+
+    s.send(PullRequestDetailPanelMessage.UpdatedReviewSummary({ value: "Ship it" }));
+    assert.strictEqual(s.current.model.commentDraft, "Half a comment");
+    yield* SavePullRequestReviewSummary.make({ key: appsWebKey, body: "Ship it" }).effect;
 
     // apps/web's other pull requests' drafts stay as apps/web wrote them.
     const stored = JSON.parse(values.get(APPS_WEB_KEY) ?? "null");
@@ -101,6 +110,7 @@ it.effect("a pull request opened with apps/web's unsent review shows it, and sav
       state: {
         ...appsWebReviewDrafts.state,
         drafts: { [otherKey]: appsWebReviewDrafts.state.drafts[otherKey] },
+        summaries: { [otherKey]: "Other summary", [appsWebKey]: "Ship it" },
       },
     });
   }),

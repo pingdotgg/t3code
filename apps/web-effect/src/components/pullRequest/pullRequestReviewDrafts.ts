@@ -92,9 +92,11 @@ export const ReadPullRequestReviewDraft = Command.make(
         onSome: (entries) => entries.flatMap((entry) => Option.toArray(decodeComment(entry))),
       });
       const text = (value: unknown) => (typeof value === "string" ? value : undefined);
-      // This app has one text for the comment form and the review summary.
-      const body = text(state.commentBodies?.[key]) ?? text(state.summaries?.[key]) ?? null;
-      return { comments, body };
+      return {
+        comments,
+        body: text(state.commentBodies?.[key]) ?? null,
+        summary: text(state.summaries?.[key]) ?? null,
+      };
     }),
 );
 
@@ -117,13 +119,32 @@ export const SavePullRequestCommentDraft = Command.make(
   },
   ({ key, body, submitted }) =>
     Effect.sync(() => {
-      const { state } = readFile();
-      if (submitted !== undefined) {
-        // apps/web's clearSummary: a review's text is also its summary.
-        if (state.summaries?.[key] === submitted) update("summaries", key, undefined);
-        if (state.commentBodies?.[key] !== submitted) return Component.noop;
+      // apps/web's clearCommentBody: edits made while the post was in flight stay.
+      if (submitted !== undefined && readFile().state.commentBodies?.[key] !== submitted) {
+        return Component.noop;
       }
       update("commentBodies", key, body.length === 0 ? undefined : body);
+      return Component.noop;
+    }),
+);
+
+/** apps/web's setSummary / clearSummary: the review summary, apart from the comment's text. */
+export const SavePullRequestReviewSummary = Command.make(
+  "SavePullRequestReviewSummary",
+  {
+    args: {
+      key: Schema.String,
+      body: Schema.String,
+      submitted: Schema.optional(Schema.String),
+    },
+  },
+  ({ key, body, submitted }) =>
+    Effect.sync(() => {
+      if (submitted !== undefined) {
+        if (readFile().state.summaries?.[key] === submitted) update("summaries", key, undefined);
+        return Component.noop;
+      }
+      update("summaries", key, body);
       return Component.noop;
     }),
 );
