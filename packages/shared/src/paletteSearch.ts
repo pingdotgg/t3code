@@ -344,6 +344,7 @@ function matchToken(
   if ((best !== null && best.score > MID_WORD) || !typos || token.length < 3) return best;
   // Numbers skip typos to keep pull requests distinct. Words with digits ("t3code") do not.
   if (LETTER.test(token)) {
+    const next = (at: number) => (field.accented ? skipAccents(field.text, at + 1) : at + 1);
     for (let index = 0; index < field.text.length; index++) {
       if (!field.wordStarts[index]) continue;
       // People rarely mistype the first letter, so a typo keeps it, unless it
@@ -351,12 +352,17 @@ function matchToken(
       const first = field.text[index];
       const firstLetterKept =
         first === token[0] ||
-        (token.length > 3 && first === token[1] && field.text[index + 1] === token[0]);
+        (token.length > 3 && first === token[1] && field.text[next(index)] === token[0]);
       if (!firstLetterKept) continue;
-      // The whole run, across camelCase joins: "githbu" is "GitHub".
-      let runEnd = index + 1;
-      while (runEnd < field.text.length && ALPHANUMERIC.test(field.text[runEnd]!)) runEnd++;
-      const word = field.text.slice(index, runEnd);
+      // The whole run, across camelCase joins: "githbu" is "GitHub". `ends`
+      // maps each letter to its source end, after any decomposed accent.
+      let word = first!;
+      const ends = [next(index)];
+      for (let at = ends[0]!; at < field.text.length && ALPHANUMERIC.test(field.text[at]!);) {
+        word += field.text[at];
+        at = next(at);
+        ends.push(at);
+      }
       // Short tokens forgive a swapped pair or one missing letter ("srv" for
       // "serv…"); any other edit of a three- or four-letter word matches too
       // much ("cron" would find every "con…").
@@ -369,7 +375,7 @@ function matchToken(
         if (length > word.length) continue;
         const prefix = word.slice(0, length);
         if (withinOneEdit(token, prefix, short && length === token.length)) {
-          return { score: TYPO, start: index, end: index + length };
+          return { score: TYPO, start: index, end: ends[length - 1]! };
         }
       }
     }
