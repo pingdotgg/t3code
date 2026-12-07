@@ -779,6 +779,26 @@ export function parseGoalCommand(message: {
   }
 }
 
+/**
+ * A goal command sent into active work stops that work when it starts or
+ * replaces goal work, or ends a goal that is driving the run.
+ */
+export function goalCommandStopsActiveRun(
+  command: OrchestrationV2GoalCommand,
+  goalStatus: OrchestrationV2ProviderGoalStatus | null,
+): boolean {
+  switch (command.type) {
+    case "set":
+    case "resume":
+      return true;
+    case "clear":
+    case "pause":
+      return goalStatus === "active";
+    case "show":
+      return false;
+  }
+}
+
 /** Why T3 Code sent this `/compact` on its own, or undefined for one someone asked for. */
 export function idleCompactionOf(
   message: CompactionMessageFields,
@@ -909,6 +929,8 @@ export const OrchestrationV2Run = Schema.Struct({
   queueHeld: Schema.optional(Schema.Boolean),
   /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
+  /** True while queued when the active turn's provider requires this message to run in its own turn. */
+  needsOwnTurn: Schema.optional(Schema.Boolean),
   steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),

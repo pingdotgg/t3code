@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
@@ -78,7 +78,9 @@ import "~/index.css";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 
 import { act, render as renderUi } from "../../../test/render";
+import { formatShortcutLabel } from "../../keybindings";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 
 function setup() {
@@ -197,6 +199,116 @@ it("keeps the send shortcut without sending while editing the first queued messa
   await act(async () => {
     expect(ref.current?.steerNext(false)).toBe(true);
   });
+  expect(state.commandCalls).toBe(1);
+});
+
+it("describes whether Send now stops the current turn or moves a command first", async () => {
+  setup();
+  const steerShortcut = {
+    key: "enter",
+    metaKey: false,
+    ctrlKey: true,
+    shiftKey: false,
+    altKey: false,
+    modKey: false,
+  } as const;
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:cmd-stop"), userMessageId: "message:cmd-stop" },
+        text: "/ce-plan fix it",
+        attachments: [],
+        stopBlocksPromotion: false,
+        promotionAction: "interrupt_and_run",
+      },
+      {
+        run: { id: RunId.make("run:cmd-move"), userMessageId: "message:cmd-move" },
+        text: "/context",
+        attachments: [],
+        stopBlocksPromotion: false,
+        promotionAction: "move_first",
+      },
+    ],
+  };
+  await using screen = await renderUi(
+    <SharedTooltipProvider>
+      <QueuedRunsControl {...baseProps} steerShortcut={steerShortcut} />
+    </SharedTooltipProvider>,
+  );
+  const sendButtons = screen.getByRole("button", { name: "Send now", exact: true }).all();
+  expect(sendButtons).toHaveLength(2);
+
+  await userEvent.hover(sendButtons[0]!);
+  await expect
+    .element(
+      page.getByText(
+        `Stop the current turn and send this command (${formatShortcutLabel(steerShortcut)})`,
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+
+  await userEvent.hover(sendButtons[1]!);
+  await expect
+    .element(page.getByText("Move this command to the front of the queue", { exact: true }))
+    .toBeVisible();
+
+  await sendButtons[0]!.click();
+  expect(state.commandCalls).toBe(1);
+});
+
+it("hides Send now and swallows the shortcut when a queued command row is blocked", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:cmd-blocked"), userMessageId: "message:cmd-blocked" },
+        text: "/review",
+        attachments: [],
+        stopBlocksPromotion: true,
+        promotionAction: "blocked",
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using screen = await renderQueue({ ref });
+
+  expect(screen.getByRole("button", { name: "Send now", exact: true }).query()).toBeNull();
+  expect(ref.current?.steerNext(false)).toBe(true);
+  expect(state.commandCalls).toBe(0);
+});
+
+it("offers Send now for queued commands even when canPromoteToSteer is false on interrupt-only providers", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:cmd"), userMessageId: "message:cmd" },
+        text: "/ce-plan fix it",
+        attachments: [],
+        stopBlocksPromotion: false,
+        promotionAction: "interrupt_and_run",
+      },
+      {
+        run: { id: RunId.make("run:plain"), userMessageId: "message:plain" },
+        text: "Ordinary follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+        promotionAction: "blocked",
+      },
+    ],
+  };
+  await using screen = await renderQueue();
+
+  const sendButtons = screen.getByRole("button", { name: "Send now", exact: true }).all();
+  expect(sendButtons).toHaveLength(1);
+  await sendButtons[0]!.click();
   expect(state.commandCalls).toBe(1);
 });
 

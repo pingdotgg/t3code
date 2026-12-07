@@ -10238,10 +10238,16 @@
     ")"
   ],
   "bba3fea528c14d4f": ["Flytta det här kommandot först i kön (", ["shortcut"], ")"],
+  "2e30ada128b52c98": [
+    "Stoppa den aktuella omgången och skicka det här kommandot (",
+    ["shortcut"],
+    ")"
+  ],
   "a2ec16acb81847b5": ["Skicka in i den aktuella omgången (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Starta en omgång med det här meddelandet",
   "181c55b9cc91f9b9": "Hoppa över komprimering och skicka det här meddelandet",
   "145ee126152c5479": "Flytta det här kommandot först i kön",
+  "7bd0dbfdeae9ca4b": "Stoppa den aktuella omgången och skicka det här kommandot",
   "e22cc8c6ea3fcab1": "Skicka in i den aktuella omgången",
   "916d94493a523a44": "Avbryt redigering av köat meddelande",
   "a9c0add2f73225a3": ["Redigera i inmatningsfältet (", ["shortcut"], ")"],

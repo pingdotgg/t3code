@@ -1,11 +1,14 @@
 import {
   type ChatAttachment,
+  goalCommandStopsActiveRun,
   isCompactionCommandMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
+  parseGoalCommand,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isNativeMaintenanceCommand, isSlashCommand } from "@t3tools/shared/composerTrigger";
+import * as DateTime from "effect/DateTime";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -25,14 +28,18 @@ const MERGE_BACK_BLOCKING_RUN_STATUSES = new Set<Run["status"]>([
   "running",
 ]);
 
+export type QueuedRunPromotionAction = "steer" | "interrupt_and_run" | "move_first" | "blocked";
+
 export interface QueuedThreadRun {
   readonly run: Run;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly messageId: Message["id"];
   readonly context?: Message["context"];
-  /** After Stop the server still moves a queued command first, but rejects a steer. */
+  /** True when the active turn's state prevents promoting this queued row (except fresh-context rows). */
   readonly stopBlocksPromotion: boolean;
+  /** What Send now will do for this queued row while an active turn is running. */
+  readonly promotionAction: QueuedRunPromotionAction;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -44,6 +51,7 @@ export interface ThreadQueueWorkflowState {
   readonly canPromoteToSteer: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
   readonly promoteSkipsCompaction: boolean;
+  readonly stopRequested: boolean;
   readonly canSendNow: boolean;
 }
 
@@ -166,12 +174,10 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
   );
 }
 
-export function getUserQueuedThreadRuns(
-  projection: Pick<Projection, "runs" | "messages">,
-): ReadonlyArray<Run> {
-  if (!projection.runs.some((run) => run.status === "queued")) return [];
-
-  const automaticCompletionMessageIds = new Set(
+function getAutomaticCompletionMessageIds(
+  projection: Pick<Projection, "messages">,
+): ReadonlySet<Message["id"]> {
+  return new Set(
     projection.messages
       .filter(
         (message) =>
@@ -179,6 +185,14 @@ export function getUserQueuedThreadRuns(
       )
       .map((message) => message.id),
   );
+}
+
+export function getUserQueuedThreadRuns(
+  projection: Pick<Projection, "runs" | "messages">,
+): ReadonlyArray<Run> {
+  if (!projection.runs.some((run) => run.status === "queued")) return [];
+
+  const automaticCompletionMessageIds = getAutomaticCompletionMessageIds(projection);
   return projection.runs.filter(
     (run) => run.status === "queued" && !automaticCompletionMessageIds.has(run.userMessageId),
   );
@@ -203,21 +217,100 @@ export function deriveThreadQueueWorkflowState(
     projection.providerTurns.some(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
+  const canPromoteToSteer =
+    promoteSkipsCompaction ||
+    ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
+      (capabilities === undefined || canSteer)) ||
+    (hasSteerableProviderTurn && canSteer);
+  // The server interrupts any live run for a queued command, even before its provider turn starts.
+  const hasPromotableActiveRun =
+    promoteSkipsCompaction ||
+    activeRun?.status === "preparing" ||
+    activeRun?.status === "starting" ||
+    activeRun?.status === "running";
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
+  const activeIsMaintenance =
+    activeMessage !== undefined &&
+    isNativeMaintenanceCommand(activeMessage) &&
+    !promoteSkipsCompaction;
+  const activeSupportsInterrupt =
+    capabilities === undefined || capabilities.supportsInterrupt !== false;
+  const activePreparingWorktree =
+    activeRun?.status === "preparing" && activeRun.workspacePreparation?.type === "worktree";
+  const canInterruptForCommand =
+    !stopRequested && !activeIsMaintenance && activeSupportsInterrupt && !activePreparingWorktree;
+  const activeGoalStatus =
+    activeRun?.providerThreadId == null
+      ? null
+      : (projection.providerThreads.find((candidate) => candidate.id === activeRun.providerThreadId)
+          ?.goal?.status ?? null);
+  const allQueuedRuns = projection.runs.filter((run) => run.status === "queued");
+  const automaticCompletionMessageIds =
+    allQueuedRuns.length > 0 ? getAutomaticCompletionMessageIds(projection) : null;
+  // Server delivery interleaves completions by requestedAt, so an older unheld completion starts next.
+  const unheldAutomaticCompletionRuns =
+    automaticCompletionMessageIds === null
+      ? []
+      : allQueuedRuns.filter(
+          (run) => run.queueHeld !== true && automaticCompletionMessageIds.has(run.userMessageId),
+        );
+  const userQueuedRuns =
+    automaticCompletionMessageIds === null
+      ? []
+      : allQueuedRuns.filter((run) => !automaticCompletionMessageIds.has(run.userMessageId));
   const queuedRuns = copySorted(
-    getUserQueuedThreadRuns(projection),
+    userQueuedRuns,
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
-  ).map((run) => {
+  ).map((run, index) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const goalCommand = message !== undefined ? parseGoalCommand(message) : null;
+    const isCommand = goalCommand !== null || (message !== undefined && isSlashCommand(message));
+    const needsOwnTurn = isCommand || run.needsOwnTurn === true;
+    // A /goal that only shows the goal, or clears or pauses an inactive one, leaves the turn running.
+    const goalAllowsStop =
+      goalCommand === null || goalCommandStopsActiveRun(goalCommand, activeGoalStatus);
+    const automaticCompletionAhead =
+      unheldAutomaticCompletionRuns.length > 0 &&
+      DateTime.isDateTime(run.requestedAt) &&
+      unheldAutomaticCompletionRuns.some(
+        (completion) =>
+          DateTime.isDateTime(completion.requestedAt) &&
+          DateTime.toEpochMillis(completion.requestedAt) <= DateTime.toEpochMillis(run.requestedAt),
+      );
+    const promotionAction: QueuedRunPromotionAction =
+      activeRun === null
+        ? "blocked"
+        : promoteSkipsCompaction
+          ? "interrupt_and_run"
+          : run.freshContext === true
+            ? "blocked"
+            : needsOwnTurn
+              ? hasPromotableActiveRun &&
+                canInterruptForCommand &&
+                goalAllowsStop &&
+                !automaticCompletionAhead
+                ? "interrupt_and_run"
+                : index > 0
+                  ? "move_first"
+                  : "blocked"
+              : hasPromotableActiveRun && canPromoteToSteer && !stopRequested
+                ? "steer"
+                : "blocked";
+    const stopBlocksPromotion =
+      hasPromotableActiveRun &&
+      promotionAction === "blocked" &&
+      (run.freshContext !== true || promoteSkipsCompaction) &&
+      (needsOwnTurn ? !canInterruptForCommand && goalAllowsStop : canPromoteToSteer);
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
-      stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
+      stopBlocksPromotion,
+      promotionAction,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
@@ -231,12 +324,9 @@ export function deriveThreadQueueWorkflowState(
       activeRun === null &&
       projection.thread.archivedAt == null &&
       projection.thread.deletedAt == null,
-    canPromoteToSteer:
-      promoteSkipsCompaction ||
-      ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
-        (capabilities === undefined || canSteer)) ||
-      (hasSteerableProviderTurn && canSteer),
+    canPromoteToSteer,
     promoteSkipsCompaction,
+    stopRequested,
   };
 }
 

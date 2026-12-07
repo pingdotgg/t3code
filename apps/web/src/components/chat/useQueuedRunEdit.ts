@@ -502,13 +502,13 @@ export function useQueuedRunEdit(input: {
     if (!projection) return;
     const workflow = deriveThreadQueueWorkflowState(projection);
     const queued = workflow.queuedRuns.find(({ run }) => run.id === edited.runId);
-    if (
-      queued === undefined ||
-      workflow.activeRun === null ||
-      !workflow.canPromoteToSteer ||
-      queued.stopBlocksPromotion ||
-      (queued.run.freshContext === true && !workflow.promoteSkipsCompaction)
-    ) {
+    const canPromote =
+      queued?.promotionAction !== undefined
+        ? queued.promotionAction !== "blocked"
+        : workflow.canPromoteToSteer &&
+          !queued?.stopBlocksPromotion &&
+          (queued?.run.freshContext !== true || workflow.promoteSkipsCompaction);
+    if (queued === undefined || workflow.activeRun === null || !canPromote) {
       return;
     }
     await promoteQueuedRun({
