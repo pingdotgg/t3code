@@ -320,7 +320,7 @@ export const PullRequestDetailPanel = Html.component({
         `pr-refreshes:${props.reference.repository}#${props.reference.number}`,
         Stream.unwrap(
           Effect.map(SourceControlApi.SourceControlApi, (api) =>
-            api.pullRequestRefreshes.pipe(
+            api.pullRequestRefreshesFor(props.reference).pipe(
               Stream.map(() => Msg.ReceivedRefreshSignal()),
               Stream.catch(() => Stream.empty),
             ),

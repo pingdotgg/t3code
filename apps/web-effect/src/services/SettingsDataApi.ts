@@ -30,6 +30,7 @@ import {
   type ScheduledTaskUpsertInput,
   type ServerConfig as ServerConfigValue,
   type ServerProcessSignal,
+  type ServerProcessResourceHistoryInput,
 } from "@t3tools/contracts";
 import { nextCommandId } from "../lib/clientIds.ts";
 import * as Context from "effect/Context";
@@ -54,6 +55,7 @@ import * as T3Rpc from "./T3Rpc.ts";
 import { msg } from "gt-i18n";
 import { asText, withDetail } from "../i18n/messages.ts";
 import { keybindingOverridesReply, sparseSettingsReply } from "./serverSettingsWire.ts";
+import { incrementalHistory } from "./incrementalHistory.ts";
 
 const DATA_SETTINGS_KEYS = [
   "addProjectBaseDirectory",
@@ -1206,12 +1208,16 @@ const make = Effect.gen(function* () {
     return result.commands;
   });
 
+  const readResourceHistory = incrementalHistory((input: ServerProcessResourceHistoryInput) =>
+    Effect.flatMap(getClient, (client) =>
+      client[WS_METHODS.serverGetProcessResourceHistory](input),
+    ),
+  );
   const resourceHistory = Effect.fn("SettingsDataApi.resourceHistory")(function* (input: {
     readonly windowMs: number;
     readonly bucketMs: number;
   }) {
-    const client = yield* getClient;
-    const result = yield* client[WS_METHODS.serverGetProcessResourceHistory](input).pipe(
+    const result = yield* readResourceHistory(input).pipe(
       Effect.mapError(
         (cause) => new SettingsDataRequestError({ operation: "resourceHistory", cause }),
       ),
