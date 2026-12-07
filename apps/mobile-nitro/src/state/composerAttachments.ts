@@ -38,6 +38,7 @@ import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert } from "../ui/uikit.ts";
 import { assetEnvironment } from "./assets.ts";
+import { environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   environmentSession,
@@ -236,6 +237,9 @@ const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
 const uploadRequestsAtom = Atom.make((get) =>
   Object.values(get(draftsAtom)).flatMap(({ environmentId, attachments }) => {
     if (
+      // The session and prepared connection outlive a dropped socket (Android closes it while a
+      // system picker covers the app), and an upload started before the reconnect fails to mint.
+      get(environmentPresentations.connectionPhaseAtom(environmentId)) !== "connected" ||
       !sessionHasScope(
         get(environmentSession.sessionStateAtom(environmentId)),
         AuthOrchestrationOperateScope,
