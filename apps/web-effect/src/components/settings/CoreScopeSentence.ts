@@ -35,7 +35,29 @@ export interface ScopeEnvironment {
   readonly machine: EnvironmentMachineKind;
   /** The host it is reached at, as apps/web's settingsScopeEnvironmentAddress shows it. */
   readonly address: string;
+  /** Its full address, apps/web's displayUrl, which tells apart two on one host. */
+  readonly displayUrl?: string | null | undefined;
   readonly pinned: boolean;
+}
+
+/**
+ * apps/web's settingsScopeEnvironmentLabels: a repeated name adds the host, or the full address
+ * when another environment with that name shares the host too.
+ */
+export function scopeEnvironmentLabels(
+  environment: Pick<ScopeEnvironment, "environmentId" | "label" | "address" | "displayUrl">,
+  environments: ReadonlyArray<
+    Pick<ScopeEnvironment, "environmentId" | "label" | "address" | "displayUrl">
+  >,
+) {
+  const duplicates = environments.filter(
+    (other) =>
+      other.environmentId !== environment.environmentId && other.label === environment.label,
+  );
+  const secondary = duplicates.some((other) => other.address === environment.address)
+    ? environment.displayUrl || environment.environmentId
+    : environment.address;
+  return { primary: environment.label, secondary: duplicates.length > 0 ? secondary : "" };
 }
 
 const ALL = "";
@@ -394,9 +416,9 @@ export function CoreScopeSentence<Msg>(
           const environment = options.environments.find(
             (entry) => entry.environmentId === member.environmentId,
           );
-          return environment
-            ? `${environment.label} · ${environment.address}`
-            : member.environmentId;
+          if (!environment) return member.environmentId;
+          const { primary, secondary } = scopeEnvironmentLabels(environment, options.environments);
+          return `${primary} · ${secondary || environment.address}`;
         }),
       ),
     ].join(", ");
@@ -410,13 +432,10 @@ export function CoreScopeSentence<Msg>(
             .map((project) => project.environmentId),
         );
   // Two machines with the same name are told apart by host, as apps/web does.
-  const nameOf = (environment: (typeof options.environments)[number]) =>
-    options.environments.some(
-      (other) =>
-        other.environmentId !== environment.environmentId && other.label === environment.label,
-    )
-      ? `${environment.label} · ${environment.address}`
-      : environment.label;
+  const nameOf = (environment: (typeof options.environments)[number]) => {
+    const { primary, secondary } = scopeEnvironmentLabels(environment, options.environments);
+    return secondary ? `${primary} · ${secondary}` : primary;
+  };
   const environmentChoices = options.environments
     .filter(
       (environment) =>
@@ -426,7 +445,9 @@ export function CoreScopeSentence<Msg>(
       value: environment.environmentId,
       label: environment.label,
       // apps/web's host line under each row, once there is more than one environment.
-      secondary: multipleEnvironments ? environment.address : undefined,
+      secondary: multipleEnvironments
+        ? scopeEnvironmentLabels(environment, options.environments).secondary || environment.address
+        : undefined,
       icon: MachineIcon(h, environment.machine, 14),
       ...(options.onPinEnvironment === undefined
         ? {}

@@ -12,6 +12,7 @@ import { Icons } from "../Icons.ts";
 import { ProjectAvatar } from "../sidebar/sidebarVisuals.ts";
 import { MachineIcon } from "./AgentsMachineIcon.ts";
 import {
+  scopeEnvironmentLabels,
   scopeProjectChoices,
   scopeProjectKey,
   type ScopeEnvironment,
@@ -83,18 +84,31 @@ export function CoreScopeNotice<Msg>(
       16,
     );
   const groups = scopeProjectChoices(options.projects, options.primaryEnvironmentId);
-  const machinesOf = (members: ReadonlyArray<ProjectItem>) =>
-    members.map((member) => environmentOf(member.environmentId)?.label ?? member.environmentId);
+  // apps/web's settingsScopeProjectMachines: the address joins a name only when it repeats.
+  const machinesOf = (members: ReadonlyArray<ProjectItem>) => [
+    ...new Set(
+      members.map((member) => {
+        const environment = environmentOf(member.environmentId);
+        if (!environment) return member.environmentLabel ?? member.environmentId;
+        const { primary, secondary } = scopeEnvironmentLabels(environment, environments);
+        return secondary ? `${primary} · ${secondary}` : primary;
+      }),
+    ),
+  ];
   const choicesFor = (group: (typeof groups)[number] | null): ReadonlyArray<Choice<Msg>> => {
     if (group !== null) {
       return group.members.map((member) => {
         const environment = environmentOf(member.environmentId);
+        const { primary, secondary } = environment
+          ? scopeEnvironmentLabels(environment, environments)
+          : {
+              primary: member.environmentLabel ?? m(msg("Environment")),
+              secondary: member.environmentId,
+            };
         return {
           key: projectKey(projectRefOf(member)),
-          label: environment?.label ?? member.environmentLabel ?? m(msg("Environment")),
-          secondary: [environment?.address ?? member.environmentId, member.workspaceRoot]
-            .filter(Boolean)
-            .join(" · "),
+          label: primary,
+          secondary: [secondary, member.workspaceRoot].filter(Boolean).join(" · "),
           icon: environmentIcon(member.environmentId),
           pick: {
             project: group.value,
@@ -128,7 +142,7 @@ export function CoreScopeNotice<Msg>(
         .map((entry) => ({
           key: entry.environmentId,
           label: entry.label,
-          secondary: entry.address,
+          secondary: scopeEnvironmentLabels(entry, environments).secondary || entry.address,
           icon: environmentIcon(entry.environmentId),
           pick: { project: null, environmentId: entry.environmentId, checkout: null },
         }));

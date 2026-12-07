@@ -1082,6 +1082,7 @@ const SettingsViewBase = SettingsDef.make({
       address: hostOf(
         env.address ?? (env.primary ? globalThis.location?.host : undefined) ?? env.environmentId,
       ),
+      displayUrl: env.address ?? null,
       pinned: env.pinned === true,
     }));
     const accessCandidates = scopeEnvironments.map((env) => ({

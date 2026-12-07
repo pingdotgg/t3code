@@ -283,3 +283,56 @@ it.effect("the settings environment scope picker shows each row's host, as apps/
     yield* play.expect(buildBox).toHaveText(/Build box\s*build-box\.example/);
   }).pipe(Effect.provide(twoMachines)),
 );
+
+// Two servers on one host, both called Build box: only their full addresses tell them apart.
+const twinBoxes = LayersFixtures.makeTest({
+  url: "/",
+  environments: [
+    LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+    ...(["one", "two"] as const).map((name) => ({
+      environmentId: EnvironmentId.make(`box-${name}`),
+      label: "Build box",
+      primary: false,
+      phase: "connected" as const,
+      error: null,
+      address: `https://build-box.example/${name}`,
+    })),
+  ],
+  seeds: Object.fromEntries(
+    (["one", "two"] as const).map((name) => [
+      `box-${name}`,
+      {
+        shell: shellOn(
+          EnvironmentId.make(`box-${name}`),
+          `proj-${name}`,
+          `t3code-${name}`,
+          `Box ${name} thread`,
+        ),
+      },
+    ]),
+  ),
+  server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
+});
+
+it.effect("the scope picker tells same-named environments on one host apart, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* router.push(
+      AppRoute.SettingsSection({
+        params: { section: "labs" },
+        search: { machine: EnvironmentId.make("box-two") },
+      }),
+    );
+    const scope = HtmlLocator.role("button", {
+      name: "Environment scope: Build box · https://build-box.example/two",
+    });
+    yield* play.click(scope);
+    yield* play
+      .expect(
+        HtmlLocator.role("menuitem", { name: /^Build box\s*https:\/\/build-box\.example\/one/ }),
+      )
+      .toExist();
+  }).pipe(Effect.provide(twinBoxes)),
+);
