@@ -15263,7 +15263,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
 
     const otherProviderInterrupts: Array<PendingOrchestrationEffectV2> = [];
-    if (hasBackgroundWork || command.holdQueue === true) {
+    const beforeProviderStart =
+      providerTurn === undefined &&
+      (run.status === "preparing" || run.status === "starting" || run.status === "running");
+    // Without a provider turn of its own, Stop also interrupts earlier turns on this provider thread.
+    if (hasBackgroundWork || command.holdQueue === true || beforeProviderStart) {
       const runOrdinals = new Map(
         projection.runs.map((candidate) => [candidate.id, candidate.ordinal]),
       );
@@ -15288,7 +15292,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       >();
       for (const item of backgroundItems) {
         const turn = backgroundTurns.find((candidate) => candidate.id === item.providerTurnId);
-        if (turn === undefined || turn.providerThreadId === providerThread.id) continue;
+        if (
+          turn === undefined ||
+          (turn.providerThreadId === providerThread.id && !beforeProviderStart)
+        )
+          continue;
         const runOrdinal = runOrdinalOf(item);
         const latest = latestTurnByProviderThread.get(turn.providerThreadId);
         if (latest === undefined || runOrdinal > latest.runOrdinal) {
@@ -15318,10 +15326,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
-    if (
-      providerTurn === undefined &&
-      (run.status === "preparing" || run.status === "starting" || run.status === "running")
-    ) {
+    if (beforeProviderStart) {
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       if (attempt === undefined) {
         return yield* new OrchestratorDispatchError({
