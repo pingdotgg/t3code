@@ -6,7 +6,9 @@ import { parseUrl } from "./url.ts";
 export function visibleThreadPullRequests(
   links: ReadonlyArray<ThreadPullRequestLink>,
 ): ReadonlyArray<ThreadPullRequestLink> {
-  return links.filter((link) => link.source !== "stack-dismissed");
+  const isVisible = (link: ThreadPullRequestLink) => link.source !== "stack-dismissed";
+  // Keep the caller's array when nothing is dismissed, so memoized consumers stay stable.
+  return links.every(isVisible) ? links : links.filter(isVisible);
 }
 
 export function threadPullRequestUpdatedAtMs(link: ThreadPullRequestLink): number {
@@ -42,26 +44,31 @@ export function threadSearchPullRequests(thread: {
   if (thread.pullRequests !== undefined && thread.pullRequests.length > 0) {
     // Every pull request matches by number and link, but only the newest few
     // by title: a triage thread linked to dozens would match almost any word.
-    const newestFirst = [...visibleThreadPullRequests(thread.pullRequests)].sort(
-      (left, right) => threadPullRequestUpdatedAtMs(right) - threadPullRequestUpdatedAtMs(left),
-    );
+    const newestFirst = visibleThreadPullRequests(thread.pullRequests)
+      .map((link, index) => ({ link, index, updatedAt: threadPullRequestUpdatedAtMs(link) }))
+      .sort((left, right) => right.updatedAt - left.updatedAt || left.index - right.index);
     // The synced link carries the title, so the same PR from the branch would only shadow it.
-    // Only the URL names the host; another forge can share the repository path and number.
+    // Match by identity, since a link can be a comment or files-tab URL; only the URL names the
+    // host, and another forge can share the repository path and number.
     const branchPullRequest = thread.branchPullRequest;
-    const branchUrl = branchPullRequest?.url.toLowerCase();
-    // A tombstone keeps the link the PR was linked through, such as a comment or files-tab URL,
-    // so it matches the branch PR by identity rather than by URL.
-    const branchIsListed = thread.pullRequests.some((link) =>
-      link.source === "stack-dismissed" && branchPullRequest
-        ? link.number === branchPullRequest.number &&
-          link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() &&
-          parseUrl(link.url)?.host === parseUrl(branchPullRequest.url)?.host
-        : link.url.toLowerCase() === branchUrl,
-    );
-    return (branchIsListed ? [] : branch).concat(
-      newestFirst.map((link, index) =>
-        entry(link, index < SEARCHED_PULL_REQUEST_TITLES ? (link.snapshot?.title ?? null) : null),
-      ),
+    const branchHost = branchPullRequest && parseUrl(branchPullRequest.url)?.host;
+    const branchLink =
+      branchPullRequest && branchHost
+        ? thread.pullRequests.find(
+            (link) =>
+              link.number === branchPullRequest.number &&
+              link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() &&
+              parseUrl(link.url)?.host === branchHost,
+          )
+        : undefined;
+    return (branchLink ? [] : branch).concat(
+      newestFirst.map(({ link }, index) => {
+        const title = index < SEARCHED_PULL_REQUEST_TITLES ? link.snapshot?.title : null;
+        const result = entry(link, title ?? null);
+        return branchPullRequest && link === branchLink && link.url !== branchPullRequest.url
+          ? { ...result, references: [...result.references, branchPullRequest.url] }
+          : result;
+      }),
     );
   }
   return thread.linkedPullRequest ? branch.concat(entry(thread.linkedPullRequest, null)) : branch;

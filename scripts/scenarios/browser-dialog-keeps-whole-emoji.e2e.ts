@@ -5,11 +5,14 @@ import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
 
-// A click opens an alert whose 4,000-character cap falls between the halves of the emoji.
+// Each click opens an alert whose 4,000-character cap falls inside the emoji, then the flag.
 const PAGE = `<!doctype html>
 <title>Dialog page</title>
 <body style="margin:0;height:100vh"
-  onpointerdown="setTimeout(function () { alert('Delete row?' + ' '.repeat(3988) + '😀'); })">
+  onpointerdown="setTimeout(function () {
+    var flag = window.shown; window.shown = true;
+    alert(flag ? 'Flag row?' + ' '.repeat(3989) + '🇺🇸' : 'Delete row?' + ' '.repeat(3988) + '😀');
+  })">
   Click for a dialog
 </body>`;
 
@@ -51,6 +54,21 @@ test(
         expect(message.startsWith("Delete row?") && message.isWellFormed()).toBe(true);
       } finally {
         await app.screenshot("browser-dialog");
+      }
+
+      await screen.getByRole("button", "Dismiss").tap();
+      await browser.locator('canvas:has(~ textarea[aria-label="Browser page"])').tap();
+      await screen
+        .getByRole("dialog", "Browser dialog")
+        .getByText(/^Flag row\?/)
+        .waitFor();
+      try {
+        const message = await browser.evaluate(
+          () => document.querySelector('[aria-label="Browser dialog"] p')?.textContent ?? "",
+        );
+        expect(message.trimEnd()).toBe("Flag row?");
+      } finally {
+        await app.screenshot("browser-dialog-flag");
       }
     } finally {
       await new Promise((resolve) => server.close(resolve));
