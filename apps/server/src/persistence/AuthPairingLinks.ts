@@ -417,7 +417,12 @@ export const make = Effect.gen(function* () {
           -- dead credential back instead of prompting the approver again.
           AND (revoked_at IS NULL OR connect_denied = 1)
           AND consumed_at IS NULL
-          AND expires_at > ${now}
+          -- A denied request suppresses notifications for 24 hours after it was created,
+          -- even if the original short-lived credential has expired.
+          AND (
+            (revoked_at IS NULL AND expires_at > ${now})
+            OR (connect_denied = 1 AND created_at > datetime(${now}, '-1 day'))
+          )
         ORDER BY created_at DESC, id DESC
         LIMIT 1
       `,
