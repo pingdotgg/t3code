@@ -164,13 +164,12 @@ function markReading() {
   const { status } = readAloudController.getSnapshot();
   document.documentElement.toggleAttribute(
     HIGHLIGHT_MARKER,
-    (status !== "idle" && status !== "error") || readAloudController.getHighlight() !== null,
+    status !== "idle" && status !== "error",
   );
 }
 
 function paint() {
   if (!highlights) return;
-  markReading();
   const highlight = readAloudController.getHighlight();
   highlights.block.clear();
   highlights.word.clear();

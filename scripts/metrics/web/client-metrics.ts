@@ -937,15 +937,17 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
         // A checkout pages history in by itself or behind a button. Either way a page landing
         // mid-gesture, or a gesture stopped at the unloaded edge, is not the scroll being scored.
         const loadEarlier = scroller.getByText(/^Load(ing)? earlier turns/);
-        const scrollable = yield* browserPromise("load history to scroll through", async () => {
+        const history = yield* browserPromise("load history to scroll through", async () => {
           for (let page = 0; page < SCROLL_PRELOAD_PAGES; page++) {
             const loaded = (await measure()).scrollable;
-            if (loaded >= SCROLL_DISTANCE_PX + SCROLL_HEADROOM_PX) return loaded;
+            if (loaded >= SCROLL_DISTANCE_PX + SCROLL_HEADROOM_PX)
+              return { scrollable: loaded, stalled: false };
             await scroller.evaluate((element) => {
               element.scrollTop = 0;
             });
             await h.page.waitForTimeout(400);
-            if ((await loadEarlier.count()) === 0) return (await measure()).scrollable;
+            if ((await loadEarlier.count()) === 0)
+              return { scrollable: (await measure()).scrollable, stalled: false };
             // Ignored when the checkout is already loading the page by itself.
             await loadEarlier.click({ timeout: 1_000 }).catch(() => undefined);
             const grew = await h.page
@@ -963,11 +965,16 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
               );
             if (!grew) break;
           }
-          return (await measure()).scrollable;
+          return { scrollable: (await measure()).scrollable, stalled: true };
         });
-        if (scrollable < SCROLL_DISTANCE_PX) {
+        if (history.stalled) {
           return yield* new MetricsError({
-            message: `the long thread scrolls ${Math.round(scrollable)} px with its history loaded, less than the ${SCROLL_DISTANCE_PX} px wheeled; raise --long-turns`,
+            message: `the long thread stopped loading history at ${Math.round(history.scrollable)} px, with more left that could load during the scroll`,
+          });
+        }
+        if (history.scrollable < SCROLL_DISTANCE_PX) {
+          return yield* new MetricsError({
+            message: `the long thread scrolls ${Math.round(history.scrollable)} px with its history loaded, less than the ${SCROLL_DISTANCE_PX} px wheeled; raise --long-turns`,
           });
         }
         const toBottom = async (settleMs: number) => {
