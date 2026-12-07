@@ -3603,11 +3603,139 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     );
 
     it.effect(
-      "preserves worker diff chunks and routes late child tool completions after coordinator settlement",
+      "preserves arrival tool metadata and changedPaths across awaitRequestTurn when tracked state is evicted and re-emitted",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const workerSessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+          const insidePath = path.join(process.cwd(), "inside-arrival-edit.ts");
+          const outsidePath = path.join(path.dirname(process.cwd()), "outside-arrival-edit.env");
+          const toolCallId = `${workerSessionId}:call_edit_across_await`;
+          const opened = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+            runtimeMode: "auto-accept-edits",
+            initialToolCalls: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_swarm_add",
+                kind: "other",
+                title: "Run swarm",
+                status: "completed",
+                rawInput: { action: "add", name: "worker-1", brief: "Edit files" },
+                rawOutput: {
+                  status: "added",
+                  name: "worker-1",
+                  conversation_id: workerSessionId,
+                },
+              },
+              {
+                sessionUpdate: "tool_call",
+                toolCallId,
+                kind: "edit",
+                title: "Edit files",
+                status: "in_progress",
+                locations: [{ path: insidePath }, { path: outsidePath }],
+              },
+            ],
+          });
+          const { session, send, startTurn, until, usage, requestPermission, offers } = opened;
+
+          yield* startTurn(1, false);
+          yield* TestClock.adjust("5 seconds");
+          yield* until((event) => event.type === "turn.terminal");
+
+          // ID-only permission arrives while multiplexedToolStates owns kind/title/outsidePath,
+          // then suspends in awaitRequestTurn waiting for continuation Turn 2.
+          const permissionFiber = yield* requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: {
+                toolCallId,
+                status: "pending",
+                locations: [{ path: insidePath }],
+              },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+            { requestId: "arrival-perm-1", method: "session/request_permission" },
+          ).pipe(Effect.forkScoped({ startImmediately: true }));
+          assert.isAtLeast(offers.length, 1);
+
+          // Evict toolCallId from multiplexedToolStates (> 512 entries) and re-create a
+          // status-only entry while suspended so admittedTrackedTool lacks arrival metadata.
+          for (let i = 0; i < 513; i += 1) {
+            yield* send({
+              sessionUpdate: "tool_call",
+              toolCallId: `${workerSessionId}:call_evict_${i}`,
+              kind: "read",
+              title: "Read file",
+              status: "completed",
+            });
+          }
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId,
+            status: "in_progress",
+          });
+
+          yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+          yield* startTurn(2, true);
+          const promptEvents = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.status === "waiting",
+          );
+          const pendingRequest = promptEvents.flatMap((event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+              ? [event.runtimeRequest]
+              : [],
+          )[0];
+          const approvalItem = promptEvents.find(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.requestId === pendingRequest!.id,
+          );
+          assert.isDefined(
+            pendingRequest,
+            "outside-workspace arrival path must still require approval after eviction and re-emission",
+          );
+          assert.isTrue(
+            approvalItem?.type === "turn_item.updated" &&
+              approvalItem.turnItem.type === "approval_request" &&
+              (approvalItem.turnItem.prompt?.includes("Edit files") ?? false),
+            "admitted permission prompt must merge arrival title/kind metadata with post-eviction update",
+          );
+
+          const responseFiber = yield* session
+            .respondToRuntimeRequest({
+              requestId: pendingRequest!.id,
+              decision: "decline",
+            })
+            .pipe(Effect.forkScoped);
+          assert.deepEqual(yield* Fiber.join(permissionFiber), {
+            outcome: { outcome: "selected", optionId: "deny" },
+          });
+          yield* opened.acknowledgeResponse("arrival-perm-1");
+          yield* Fiber.join(responseFiber);
+
+          yield* send(usage);
+          yield* TestClock.adjust("5 seconds");
+          yield* until((event) => event.type === "turn.terminal");
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "preserves worker diff chunks, routes subsequent post-settlement worker tools, and terminalizes dead worker tools on completion",
       () =>
         Effect.gen(function* () {
           const workerSessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+          const deadWorkerSessionId = "11111111-2222-4333-8444-555555555555";
           const workerToolCallId = `${workerSessionId}:call_late_edit`;
+          const subsequentWorkerToolCallId = `${workerSessionId}:call_after_idle_empty`;
+          const deadWorkerToolCallId = `${deadWorkerSessionId}:call_orphan`;
           const opened = yield* openSessionWithRunningCommand({}, undefined, undefined, {
             initialToolCalls: [
               {
@@ -3621,6 +3749,19 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                   status: "added",
                   name: "worker-1",
                   conversation_id: workerSessionId,
+                },
+              },
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_swarm_add_dead",
+                kind: "other",
+                title: "Run swarm",
+                status: "completed",
+                rawInput: { action: "add", name: "worker-dead", brief: "Fail early" },
+                rawOutput: {
+                  status: "added",
+                  name: "worker-dead",
+                  conversation_id: deadWorkerSessionId,
                 },
               },
               {
@@ -3641,17 +3782,37 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                   newText: "+const ok = true;\n",
                 },
               },
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: deadWorkerToolCallId,
+                kind: "execute",
+                title: "Run command",
+                status: "in_progress",
+                rawInput: { CommandLine: "echo orphan" },
+              },
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "call_swarm_add_dead",
+                status: "failed",
+                rawOutput: "worker crashed",
+              },
             ],
           });
           const { threadId, send, startTurn, until } = opened;
 
-          // Coordinator turn settles; subagent becomes idle and is excluded from carryoverSubagents.
+          // Coordinator turn settles; live worker becomes idle while dead worker's open tool settles.
           yield* startTurn(1, false);
           yield* TestClock.adjust("5 seconds");
           const settledEvents = yield* until((event) => event.type === "turn.terminal");
-          const childThreadId = settledEvents.flatMap((event) =>
-            event.type === "subagent.updated" ? [event.subagent.childThreadId] : [],
-          )[0]!;
+          const childThreadIdsByTask = new Map(
+            settledEvents.flatMap((event) =>
+              event.type === "subagent.updated" && event.subagent.nativeTaskRef !== null
+                ? [[event.subagent.nativeTaskRef.nativeId, event.subagent.childThreadId] as const]
+                : [],
+            ),
+          );
+          const childThreadId = childThreadIdsByTask.get("call_swarm_add")!;
+          const deadChildThreadId = childThreadIdsByTask.get("call_swarm_add_dead")!;
           const diffChildItem = settledEvents.find(
             (event) =>
               event.type === "turn_item.updated" &&
@@ -3663,6 +3824,19 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           assert.isDefined(
             diffChildItem,
             "worker diff chunk text must be projected to child thread",
+          );
+          const terminalizedDeadTool = settledEvents.findLast(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === deadChildThreadId &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(deadWorkerToolCallId) ?? false),
+          );
+          assert.equal(
+            terminalizedDeadTool?.type === "turn_item.updated"
+              ? terminalizedDeadTool.turnItem.status
+              : undefined,
+            "interrupted",
+            "already-terminal worker's open tool must be terminalized on coordinator completion",
           );
 
           // Late worker completion arrives after coordinator settlement and must settle the child tool row.
@@ -3680,12 +3854,34 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               (event.turnItem.nativeItemRef?.nativeId?.includes(workerToolCallId) ?? false),
           );
 
-          const allEvents = [...settledEvents, ...lateCompletionEvents];
+          // Completing its last open tool must not drop routing for subsequent tools while idle.
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: subsequentWorkerToolCallId,
+            kind: "execute",
+            title: "Run follow-up",
+            status: "completed",
+            rawInput: { CommandLine: "echo worker step 2" },
+            rawOutput: { output: "ok", exit_code: 0 },
+          });
+          const subsequentToolEvents = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.status === "completed" &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(subsequentWorkerToolCallId) ??
+                false),
+          );
+
+          const allEvents = [...settledEvents, ...lateCompletionEvents, ...subsequentToolEvents];
           const rootLeaks = allEvents.filter(
             (event) =>
               event.type === "turn_item.updated" &&
               event.turnItem.threadId === threadId &&
-              (event.turnItem.nativeItemRef?.nativeId?.includes(workerToolCallId) ?? false),
+              ((event.turnItem.nativeItemRef?.nativeId?.includes(workerToolCallId) ?? false) ||
+                (event.turnItem.nativeItemRef?.nativeId?.includes(subsequentWorkerToolCallId) ??
+                  false) ||
+                (event.turnItem.nativeItemRef?.nativeId?.includes(deadWorkerToolCallId) ?? false)),
           );
           assert.deepEqual(rootLeaks, []);
           const completedChildTool = lateCompletionEvents.at(-1);

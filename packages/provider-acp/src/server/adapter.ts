@@ -2950,9 +2950,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // Tracks root-multiplexed child tool calls (kind + changedPaths) for permission policy
         // without projecting them onto the root timeline or mutating root steer state.
         const multiplexedToolStates = new Map<string, Map<string, AcpToolCallState>>();
-        // Keeps routing ownership for subagents with open tools in `subagent.toolState` after
-        // the coordinator settles without a transcript reader.
-        const multiplexedOpenToolSubagents = new Map<string, Map<string, ActiveAcpSubagent>>();
+        // Keeps routing ownership for live subagents after the coordinator settles without a transcript reader.
+        const multiplexedLateSubagents = new Map<string, Map<string, ActiveAcpSubagent>>();
         let reconcileOutlivingSubagents: (
           context: ActiveAcpTurn,
           options?: { readonly allowIdle?: boolean; readonly rearmOnClear?: boolean },
@@ -5171,36 +5170,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const MAX_MULTIPLEXED_TOOL_STATES = 512;
 
         const subagentAcceptsMultiplexedLateUpdates = (subagent: ActiveAcpSubagent): boolean =>
-          subagent.task.status === "running" || subagent.task.status === "idle";
+          !acpSubagentStatusIsTerminal(subagent.task.status) || subagent.task.status === "idle";
 
-        const subagentHasOpenTools = (subagent: ActiveAcpSubagent): boolean => {
-          for (const tool of subagent.toolState.tools.values()) {
-            const status = toolStatus(tool.status);
-            if (status === "pending" || status === "running" || status === "waiting") {
-              return true;
-            }
-          }
-          return false;
-        };
-
-        const syncMultiplexedOpenToolSubagent = (
+        const syncMultiplexedLateSubagent = (
           rootSessionId: string,
           childSessionId: string,
           subagent: ActiveAcpSubagent,
         ): void => {
-          if (subagentAcceptsMultiplexedLateUpdates(subagent) && subagentHasOpenTools(subagent)) {
-            let byChild = multiplexedOpenToolSubagents.get(rootSessionId);
+          if (
+            flavor.extractRootToolSubagentSessionId !== undefined &&
+            flavor.readSubagentTranscript === undefined &&
+            subagentAcceptsMultiplexedLateUpdates(subagent)
+          ) {
+            let byChild = multiplexedLateSubagents.get(rootSessionId);
             if (byChild === undefined) {
               byChild = new Map();
-              multiplexedOpenToolSubagents.set(rootSessionId, byChild);
+              multiplexedLateSubagents.set(rootSessionId, byChild);
             }
             byChild.set(childSessionId, subagent);
             return;
           }
-          const byChild = multiplexedOpenToolSubagents.get(rootSessionId);
-          byChild?.delete(childSessionId);
-          if (byChild !== undefined && byChild.size === 0) {
-            multiplexedOpenToolSubagents.delete(rootSessionId);
+          const byChild = multiplexedLateSubagents.get(rootSessionId);
+          if (byChild?.get(childSessionId) === subagent) {
+            byChild.delete(childSessionId);
+            if (byChild.size === 0) {
+              multiplexedLateSubagents.delete(rootSessionId);
+            }
           }
         };
 
@@ -5271,9 +5266,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         }) {
           multiplexedToolStates.clear();
           const subagents = new Set<ActiveAcpSubagent>(
-            [...multiplexedOpenToolSubagents.values()].flatMap((entries) => [...entries.values()]),
+            [...multiplexedLateSubagents.values()].flatMap((entries) => [...entries.values()]),
           );
-          multiplexedOpenToolSubagents.clear();
+          multiplexedLateSubagents.clear();
           if (options.terminalize && subagents.size > 0) {
             yield* Effect.forEach(subagents, terminalizeSubagentTools, { discard: true });
           }
@@ -5743,6 +5738,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             } else {
               sessionIdle?.delete(nativeTaskId);
             }
+          }
+          if (subagent.childSessionId !== null) {
+            syncMultiplexedLateSubagent(subagent.rootSessionId, subagent.childSessionId, subagent);
           }
           if (acpSubagentStatusIsTerminal(taskStatus)) {
             subagent.terminalStatusProjected = true;
@@ -7832,7 +7830,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const activeOwnerSubagent =
                 activeOwner?.subagentsBySessionId.get(multiplexedChildSessionId);
               const carryover = yield* Ref.get(carryoverSubagents);
-              const retainedSubagent = multiplexedOpenToolSubagents
+              const retainedSubagent = multiplexedLateSubagents
                 .get(rootSessionIdForMultiplexed)
                 ?.get(multiplexedChildSessionId);
               const liveRetainedSubagent =
@@ -7841,7 +7839,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ? retainedSubagent
                   : undefined;
               if (retainedSubagent !== undefined && liveRetainedSubagent === undefined) {
-                syncMultiplexedOpenToolSubagent(
+                syncMultiplexedLateSubagent(
                   rootSessionIdForMultiplexed,
                   multiplexedChildSessionId,
                   retainedSubagent,
@@ -7863,7 +7861,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   { ...notification, sessionId: multiplexedChildSessionId },
                   activeOwnerSubagent !== undefined ? activeOwner : undefined,
                 );
-                syncMultiplexedOpenToolSubagent(
+                syncMultiplexedLateSubagent(
                   rootSessionIdForMultiplexed,
                   multiplexedChildSessionId,
                   subagent,
@@ -8790,6 +8788,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             completedAt,
             updatedAt: now,
           };
+          if (subagent.childSessionId !== null) {
+            syncMultiplexedLateSubagent(subagent.rootSessionId, subagent.childSessionId, subagent);
+          }
         });
 
         const projectCarryoverSubagentStatus = Effect.fnUntraced(function* (
@@ -9000,6 +9001,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             if (context.finalizedStatus === "completed") {
               yield* emitSubagent(context, update);
+              if (!subagentAcceptsMultiplexedLateUpdates(subagent)) {
+                yield* terminalizeSubagentTools(subagent);
+              }
             } else {
               yield* mutateCarryoverSubagentStatus(subagent, update.status, update.result);
             }
@@ -9461,10 +9465,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ? withUnknownChangedPaths(knownTool, request.toolCall.toolCallId)
                     : knownTool,
                 );
-              const arrivalTool = arrivalTrackedTool;
               if (
                 (followsAgentWorkState &&
-                  dispositionFor(latestRuntimePolicy, policyRequest(params, arrivalTool)) ===
+                  dispositionFor(latestRuntimePolicy, policyRequest(params, arrivalTrackedTool)) ===
                     "ask") ||
                 (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
               ) {
@@ -9485,10 +9488,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           nativeParams.toolCall.toolCallId,
                         )
                       : undefined;
-                  const admittedParams =
+                  const resolvedTrackedTool =
                     admittedTrackedTool === undefined
+                      ? arrivalTrackedTool
+                      : arrivalTrackedTool === undefined ||
+                          admittedTrackedTool === arrivalTrackedTool
+                        ? admittedTrackedTool
+                        : mergeToolCallState(arrivalTrackedTool, admittedTrackedTool);
+                  const admittedParams =
+                    resolvedTrackedTool === arrivalTrackedTool
                       ? params
-                      : withTrackedPermissionToolCall(nativeParams, admittedTrackedTool);
+                      : withTrackedPermissionToolCall(nativeParams, resolvedTrackedTool);
                   const admittedAnswerableParams =
                     flavor.answerablePermissionOptions === undefined
                       ? admittedParams
@@ -9498,7 +9508,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         };
                   const disposition = dispositionFor(
                     context?.input.runtimePolicy ?? latestRuntimePolicy,
-                    policyRequest(admittedParams, admittedTrackedTool),
+                    policyRequest(admittedParams, resolvedTrackedTool),
                   );
                   if (disposition === "allow") {
                     const optionId = selectAutoApprovedPermissionOption(admittedAnswerableParams);
@@ -10830,17 +10840,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               terminalizeSubagents: directStopQuarantine,
             });
           }
-          if (settledStatus !== "completed") {
-            for (const subagent of context.subagents.values()) {
-              if (subagentAcceptsMultiplexedLateUpdates(subagent)) continue;
-              yield* terminalizeSubagentTools(subagent);
-              if (subagent.childSessionId !== null) {
-                syncMultiplexedOpenToolSubagent(
-                  context.nativeThreadId,
-                  subagent.childSessionId,
-                  subagent,
-                );
-              }
+          for (const subagent of context.subagents.values()) {
+            if (subagentAcceptsMultiplexedLateUpdates(subagent)) continue;
+            yield* terminalizeSubagentTools(subagent);
+            if (subagent.childSessionId !== null) {
+              syncMultiplexedLateSubagent(
+                context.nativeThreadId,
+                subagent.childSessionId,
+                subagent,
+              );
             }
           }
           if (directStopQuarantine) {
