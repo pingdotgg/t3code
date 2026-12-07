@@ -368,7 +368,7 @@ export function SettingInheritance({
                   <li
                     key={layer.key}
                     className={cn(
-                      "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 py-1",
+                      "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 rounded-md px-2 py-1",
                       layer.effective && "bg-foreground/[0.06]",
                     )}
                   >
@@ -382,7 +382,7 @@ export function SettingInheritance({
                     </span>
                     <span
                       className={cn(
-                        "flex items-center gap-1.5 tabular-nums",
+                        "flex min-w-0 items-center justify-end gap-1.5 tabular-nums",
                         layer.effective
                           ? "text-foreground"
                           : layer.set
@@ -390,7 +390,7 @@ export function SettingInheritance({
                             : "text-muted-foreground/60",
                       )}
                     >
-                      <span className="max-w-32 truncate">{layer.value}</span>
+                      <span className="truncate">{layer.value}</span>
                       {layer.effective ? (
                         <CheckIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
                       ) : (
