@@ -20,6 +20,8 @@ export declare class T3MarkdownView extends View {
   linksJson: string;
   /** Sizes the view to its text when offered more width than it needs (a chat bubble). */
   hugsContent: boolean;
+  /** A line break inside a paragraph stays a line break, as typed (a user's own message). */
+  preserveSoftBreaks: boolean;
   /**
    * Long-press menus of this document's links as JSON (`[{ url, items: [{ id, label, icon?,
    * disabled? }] }]`, `icon` an SF Symbol). A link without one gets Open, Copy and Share.

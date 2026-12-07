@@ -3,9 +3,10 @@ import {
   pullRequestReviewKey,
   reviewDraftReplacement,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
+import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
@@ -142,9 +143,15 @@ export function PullRequestDiffScreen() {
     }
   };
 
-  const target = params.path ? data.files.find((file) => file.path === params.path) : undefined;
+  const targetPath = params.path || null;
+  const target = targetPath ? data.files.find((file) => file.path === targetPath) : undefined;
+  const needsTargetPage =
+    targetPath !== null && target === undefined && !(hideTests && isTestChangedFile(targetPath));
+  const { loadMore } = diff;
   // The opened file may sit on a later page.
-  if (params.path && target === undefined && diff.nextCursor !== null) diff.loadMore();
+  useEffect(() => {
+    if (needsTargetPage) loadMore();
+  }, [loadMore, needsTargetPage]);
   const viewedIds = data.files.filter((file) => viewed.isViewed(file.path)).map((file) => file.id);
   const collapsedIds = data.files
     .filter((file) => folds.get(file.id) ?? (file.id !== target?.id && viewedIds.includes(file.id)))
