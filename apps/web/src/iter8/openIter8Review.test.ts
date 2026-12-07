@@ -131,10 +131,13 @@ describe("openIter8Review", () => {
 
   it("navigates a desktop tab on the same origin to the requested path", async () => {
     const { opened, openPreview } = setup();
-    dock("tab_a", pageUrl);
+    dock("tab_a", pageUrl, { runtime: "desktop" });
     const target = "http://abc123.localhost:3990/digest.html";
 
-    await openIter8Review({ threadRef: ref, url: target, openPreview });
+    await expect(openIter8Review({ threadRef: ref, url: target, openPreview })).resolves.toEqual({
+      kind: "opened",
+      tabId: "tab_a",
+    });
 
     expect(opened).toEqual([]);
     expect(mocks.navigate).toHaveBeenCalledTimes(1);
@@ -142,17 +145,33 @@ describe("openIter8Review", () => {
     expect(mocks.navigate.mock.calls[0]?.[0]).toContain("tab_a");
   });
 
-  it("reveals a server-run tab on the same origin without a second tab", async () => {
+  it("opens a new tab for a different path when the docked tab on the origin is server-run", async () => {
     const { opened, openPreview } = setup();
     dock("tab_a", pageUrl, { runtime: "server" });
+    const target = "http://abc123.localhost:3990/other.html";
 
-    await openIter8Review({
-      threadRef: ref,
-      url: "http://abc123.localhost:3990/other.html",
-      openPreview,
+    await expect(openIter8Review({ threadRef: ref, url: target, openPreview })).resolves.toEqual({
+      kind: "opened",
+      tabId: "tab_1",
+    });
+
+    expect(opened.map((input) => input.url)).toEqual([target]);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(panel()?.activeSurfaceId).toBe("browser:tab_1");
+  });
+
+  it("reveals a server-run tab already on the requested url without a second tab", async () => {
+    const { opened, openPreview } = setup();
+    dock("tab_a", pageUrl, { runtime: "server" });
+    useRightPanelStore.getState().open(ref, "diff");
+
+    await expect(openIter8Review({ threadRef: ref, url: pageUrl, openPreview })).resolves.toEqual({
+      kind: "opened",
+      tabId: "tab_a",
     });
 
     expect(opened).toEqual([]);
+    expect(mocks.navigate).not.toHaveBeenCalled();
     expect(panel()?.activeSurfaceId).toBe("browser:tab_a");
   });
 

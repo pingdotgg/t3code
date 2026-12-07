@@ -58,10 +58,10 @@ async function openOnce(input: {
 }): Promise<OpenIter8ReviewResult> {
   const hostRef = rightPanelHostRef(input.threadRef);
   const docked = dockedTabOnOrigin(hostRef, input.origin);
-  if (docked !== null) {
+  // A hidden server-run tab can only navigate through its mounted stream surface, so a different path opens a new tab.
+  if (docked !== null && (docked.url === input.url || docked.snapshot.runtime !== "server")) {
     const { snapshot, url } = docked;
-    // Server-run tabs navigate only through their stream surface, which exists while the tab is shown.
-    if (url !== input.url && snapshot.runtime !== "server" && previewBridge !== null) {
+    if (url !== input.url && previewBridge !== null) {
       await previewBridge.navigate(
         previewRuntimeTabId(hostRef, readThreadPreviewState(hostRef).serverEpoch, snapshot.tabId),
         input.url,
