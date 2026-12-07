@@ -1153,7 +1153,9 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         // An unversioned resume cannot order its snapshot against the buffered patch, so it rereads.
         const staleResume = (method: string) =>
           version === "unversioned" && method === "session/resume";
+        let reads = 0;
         const vibe = yield* openFakeVibe((method) => {
+          if (method === "session/read") reads++;
           if (method === "session/resume" || method === "session/read") {
             return sessionReply(
               {
@@ -1183,6 +1185,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           providerThread: vibe.providerThread,
           providerThreadTurns: [persistedTurn],
         });
+        expect(reads).toBe(version === "unversioned" ? 1 : 0);
         const { providerTurn } = yield* vibe.takeEvent("provider_turn.updated");
         expect(providerTurn.nativeTurnRef?.nativeId).toBe("running-turn");
         expect(providerTurn).toMatchObject({
