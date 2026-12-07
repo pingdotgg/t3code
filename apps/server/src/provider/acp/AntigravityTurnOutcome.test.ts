@@ -1753,6 +1753,208 @@ describe("watchAntigravityPromptOutcome", () => {
         },
       );
       assert.equal(failureOf(ambiguousBoundedWake)?.failure.code, "502 Bad Gateway");
+
+      // Steer turn-start ownership resolves the turn's ambiguous start baseline independently
+      // even when the steer's own offsets equal zero (both pre-steer and delayed-commit cases).
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const ambiguousTurn2PreSteerBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      assert.equal(ambiguousTurn2PreSteerBase.remainingUnanchoredPriorPromptCount, 0);
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("Turn 2 pre-steer")],
+      ]);
+      const steerAfterPreSteerCommit = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        ambiguousTurn2PreSteerBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: ambiguousTurn2PreSteerBase,
+          extraCompletionPromptCount: 1,
+        },
+      );
+      ambiguousTurn2PreSteerBase.noteSubsequentPrompt?.();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("Steer C pre-steer")],
+        [ERROR_MESSAGE, 3, NOT_FOUND_ERROR],
+      ]);
+      const preSteerOutcome = yield* steerAfterPreSteerCommit(
+        { stopReason: "end_turn" },
+        { boundErrorToOwnUserInput: true, boundTurnStartToOwnUserInput: true },
+      );
+      assert.equal(failureOf(preSteerOutcome)?.failure.code, "NOT_FOUND");
+      assert.isUndefined(
+        failureOf(preSteerOutcome)?.resumeWith,
+        "prior prompt A's planner response before Turn 2 must not trigger a Steer C 404 retry",
+      );
+
+      // Delayed commit: A + A_PLANNER commit before Steer C, Turn 2 + Steer C + 404 commit after.
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const ambiguousTurn2DelayedBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      assert.equal(ambiguousTurn2DelayedBase.remainingUnanchoredPriorPromptCount, 0);
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const steerAfterDelayedCommit = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        ambiguousTurn2DelayedBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: ambiguousTurn2DelayedBase,
+          extraCompletionPromptCount: 1,
+        },
+      );
+      ambiguousTurn2DelayedBase.noteSubsequentPrompt?.();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("Turn 2 delayed")],
+        [USER_INPUT, 3, Buffer.from("Steer C delayed")],
+        [ERROR_MESSAGE, 3, NOT_FOUND_ERROR],
+      ]);
+      const delayedSteerOutcome = yield* steerAfterDelayedCommit(
+        { stopReason: "end_turn" },
+        { boundErrorToOwnUserInput: true, boundTurnStartToOwnUserInput: true },
+      );
+      assert.equal(failureOf(delayedSteerOutcome)?.failure.code, "NOT_FOUND");
+      assert.isUndefined(
+        failureOf(delayedSteerOutcome)?.resumeWith,
+        "delayed commit of A + Turn 2 + Steer C proves Turn 2 is offset 1, ignoring A's reply",
+      );
+
+      // Historical match: when A was genuinely historical and Turn 2 is steered by Steer C,
+      // Turn 2's upper bound must stay on Turn 2 (offset 0) instead of drifting onto Steer C,
+      // and Steer C must still see Turn 2's planner response so its 404 is retryable.
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const wakeBeforeHistoricalTurn2 = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const historicalTurn2Base = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      assert.equal(historicalTurn2Base.remainingUnanchoredPriorPromptCount, 0);
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("Historical Turn 2")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const steerAfterHistoricalTurn2 = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        historicalTurn2Base,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: historicalTurn2Base,
+          extraCompletionPromptCount: 1,
+        },
+      );
+      historicalTurn2Base.noteSubsequentPrompt?.();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("Steer after historical Turn 2")],
+        [ERROR_MESSAGE, 3, NOT_FOUND_ERROR],
+      ]);
+      const boundedWakeBeforeHistorical = yield* wakeBeforeHistoricalTurn2(
+        { stopReason: "end_turn" },
+        {
+          stopBeforeUserInputAfter: () => historicalTurn2Base,
+          requireUserInputUpperBound: true,
+          reportProgress: true,
+        },
+      );
+      assert.isUndefined(
+        boundedWakeBeforeHistorical,
+        "historical Turn 2 upper bound must stop before Turn 2 rather than drifting into Steer C",
+      );
+      const historicalSteerOutcome = yield* steerAfterHistoricalTurn2(
+        { stopReason: "end_turn" },
+        { boundErrorToOwnUserInput: true, boundTurnStartToOwnUserInput: true },
+      );
+      assert.equal(failureOf(historicalSteerOutcome)?.failure.code, "NOT_FOUND");
+      assert.equal(
+        failureOf(historicalSteerOutcome)?.resumeWith,
+        "continue",
+        "Turn 2's own planner response must keep Steer C's 404 retryable",
+      );
+
+      // Runtime instructions tail (<pull_request_linking>, feedback line, <workspace_folders>)
+      // matches both plain user text and full rendered prompt candidates; unrelated tails do not.
+      const fullRenderedPromptWithRuntimeTail = [
+        "<t3_code_instructions>rules</t3_code_instructions>\n\n<user_request>\ncontinue\n</user_request>",
+        "<runtime_info>harness</runtime_info>\n\n<pull_request_linking>\nLink PRs\n</pull_request_linking>\nUse `t3_feedback` only when the user asks you to send T3 feedback.\n\n<workspace_folders>\n- repo (folder): /repo\n</workspace_folders>",
+      ].join("");
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from(fullRenderedPromptWithRuntimeTail)]]);
+      const runtimeTailPlainMatch = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      assert.equal(runtimeTailPlainMatch.remainingUnanchoredPriorPromptCount, 0);
+      const runtimeTailCandidateMatch = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: [["continue", fullRenderedPromptWithRuntimeTail]],
+        },
+      );
+      assert.equal(runtimeTailCandidateMatch.remainingUnanchoredPriorPromptCount, 0);
+
+      writeResumedEdgeSteps([
+        [
+          USER_INPUT,
+          3,
+          Buffer.from(
+            "<t3_code_instructions>rules</t3_code_instructions>\n\n<user_request>\ncontinue\n</user_request><runtime_info>harness</runtime_info>\n\nUnrelated trailing text",
+          ),
+        ],
+      ]);
+      const runtimeTailMismatch = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      assert.equal(runtimeTailMismatch.remainingUnanchoredPriorPromptCount, 1);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

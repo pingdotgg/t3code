@@ -240,6 +240,36 @@ const stripLeadingAppContextBlocks = (candidate: string): string => {
   return rest;
 };
 
+const AGENT_FEEDBACK_INSTRUCTION_LINES: ReadonlySet<string> = new Set([
+  "Use `t3_feedback` only when the user asks you to send T3 feedback.",
+  "`t3_feedback` reports are wanted and cheap. Send one, then continue, when a T3 tool or `t3` command fails or gives a wrong result, the user corrects how you use T3 Code, or a T3 capability you looked for is missing. Once per problem; also when the user asks. Only about T3 Code, never the user's code or other tools.",
+]);
+
+const isRuntimeInstructionsSuffix = (tail: string): boolean => {
+  if (!tail.startsWith("<runtime_info>")) return false;
+  const infoEnd = tail.indexOf("</runtime_info>");
+  if (infoEnd === -1) return false;
+  let rest = tail.slice(infoEnd + "</runtime_info>".length);
+  if (rest.startsWith("\n\n<pull_request_linking>")) {
+    const prEnd = rest.indexOf("</pull_request_linking>");
+    if (prEnd === -1) return false;
+    rest = rest.slice(prEnd + "</pull_request_linking>".length);
+  }
+  if (rest.startsWith("\n") && !rest.startsWith("\n\n")) {
+    const nextBlank = rest.indexOf("\n\n", 1);
+    const feedbackLine = nextBlank === -1 ? rest.slice(1) : rest.slice(1, nextBlank);
+    if (AGENT_FEEDBACK_INSTRUCTION_LINES.has(feedbackLine)) {
+      rest = nextBlank === -1 ? "" : rest.slice(nextBlank);
+    }
+  }
+  if (rest.startsWith("\n\n<workspace_folders>")) {
+    const wsEnd = rest.indexOf("</workspace_folders>");
+    if (wsEnd === -1) return false;
+    rest = rest.slice(wsEnd + "</workspace_folders>".length);
+  }
+  return rest.trim().length === 0;
+};
+
 const extractWrappedUserRequest = (candidate: string): string | undefined => {
   const normalized = stripLeadingAppContextBlocks(candidate);
   const headerEndMarker = normalized.startsWith("<t3_code_instructions>")
@@ -252,22 +282,28 @@ const extractWrappedUserRequest = (candidate: string): string | undefined => {
   if (markerIndex === -1) return undefined;
   const bodyStart = markerIndex + headerEndMarker.length;
   const closingTag = "\n</user_request>";
-  if (normalized.endsWith(closingTag)) {
-    return normalized.slice(bodyStart, normalized.length - closingTag.length).trim();
-  }
-  // Antigravity may concatenate a trailing <runtime_info> text block directly onto </user_request>.
-  const runtimeSuffixMarker = "\n</user_request><runtime_info>";
-  const runtimeSuffixIndex = normalized.lastIndexOf(runtimeSuffixMarker);
-  if (runtimeSuffixIndex >= bodyStart && normalized.endsWith("</runtime_info>")) {
-    return normalized.slice(bodyStart, runtimeSuffixIndex).trim();
+  const closingIndex = normalized.lastIndexOf(closingTag);
+  if (closingIndex >= bodyStart) {
+    const afterClosing = normalized.slice(closingIndex + closingTag.length);
+    if (
+      afterClosing.length === 0 ||
+      ((afterClosing.startsWith("<runtime_info>") ||
+        afterClosing.startsWith("\n<runtime_info>") ||
+        afterClosing.startsWith("\n\n<runtime_info>")) &&
+        isRuntimeInstructionsSuffix(afterClosing.trimStart()))
+    ) {
+      return normalized.slice(bodyStart, closingIndex).trim();
+    }
   }
   return undefined;
 };
 
 const stripTrailingRuntimeInfo = (text: string): string => {
-  if (!text.endsWith("</runtime_info>")) return text;
   const runtimeStart = text.lastIndexOf("<runtime_info>");
-  return runtimeStart > 0 ? text.slice(0, runtimeStart).trim() : text;
+  if (runtimeStart > 0 && isRuntimeInstructionsSuffix(text.slice(runtimeStart))) {
+    return text.slice(0, runtimeStart).trim();
+  }
+  return text;
 };
 
 const matchesUserInputCandidate = (candidate: string, expected: string): boolean => {
@@ -278,55 +314,124 @@ const matchesUserInputCandidate = (candidate: string, expected: string): boolean
   return stripTrailingRuntimeInfo(stripped) === expected;
 };
 
+const normalizeUnanchoredPromptNeedles = (
+  expectedRaw: string | ReadonlyArray<string>,
+): ReadonlyArray<string> => {
+  const rawList = typeof expectedRaw === "string" ? [expectedRaw] : expectedRaw;
+  const seen = new Set<string>();
+  const normalized: Array<string> = [];
+  for (const item of rawList) {
+    const trimmed = item.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    normalized.push(trimmed);
+  }
+  return normalized;
+};
+
 const matchesUnanchoredUserInputRow = (
   database: NodeSqlite.DatabaseSync,
   row: Record<string, unknown> | undefined,
-  expectedRaw: string,
+  expectedRaw: string | ReadonlyArray<string>,
 ): boolean => {
-  const expected = expectedRaw.trim();
-  if (expected.length === 0 || typeof row?.idx !== "number") return false;
-  const expectedBytes = utf8Encoder.encode(expected);
+  const expectedList = normalizeUnanchoredPromptNeedles(expectedRaw);
+  if (expectedList.length === 0 || typeof row?.idx !== "number") return false;
   if (typeof row.payload === "string") {
-    return matchesUserInputCandidate(row.payload.trim(), expected);
+    const candidate = row.payload.trim();
+    return expectedList.some((expected) => matchesUserInputCandidate(candidate, expected));
   }
+  const encodedExpected = expectedList.map((expected) => ({
+    expected,
+    bytes: utf8Encoder.encode(expected),
+  }));
   if (row.payload instanceof Uint8Array) {
-    return extractUserInputCandidateStrings(row.payload, expectedBytes.byteLength).some(
-      (candidate) => matchesUserInputCandidate(candidate, expected),
+    const minByteLength = Math.min(...encodedExpected.map((entry) => entry.bytes.byteLength));
+    const candidates = extractUserInputCandidateStrings(row.payload, minByteLength);
+    return candidates.some((candidate) =>
+      encodedExpected.some(({ expected }) => matchesUserInputCandidate(candidate, expected)),
     );
   }
   // Payloads exceeding MAX_USER_INPUT_MATCH_BYTES stay in SQLite; require complete equality
   // instead of matching edge substrings so oversized prompts never collide falsely.
   const size = typeof row.size === "number" ? row.size : 0;
-  if (size !== expectedBytes.byteLength) return false;
-  const exact = database
-    .prepare(
-      "SELECT (length(CAST(step_payload AS BLOB)) = ? AND CAST(step_payload AS BLOB) = ?) AS matched FROM steps WHERE idx = ?",
-    )
-    .get(expectedBytes.byteLength, expectedBytes, row.idx);
-  return exact?.matched === 1;
+  for (const { bytes } of encodedExpected) {
+    if (size !== bytes.byteLength) continue;
+    const exact = database
+      .prepare(
+        "SELECT (length(CAST(step_payload AS BLOB)) = ? AND CAST(step_payload AS BLOB) = ?) AS matched FROM steps WHERE idx = ?",
+      )
+      .get(bytes.byteLength, bytes, row.idx);
+    if (exact?.matched === 1) return true;
+  }
+  return false;
+};
+
+const resolveBaselineUserInputIndex = (
+  selectAfter: (
+    afterIndex: number,
+    offset: number,
+    exclusiveUpperIndex?: number,
+  ) => number | undefined,
+  baseline: PromptBaseline,
+  resolveOptions?: {
+    readonly offsetDelta?: number | undefined;
+    readonly minSubsequentCount?: number | undefined;
+    readonly exclusiveUpperIndex?: number | undefined;
+  },
+): { readonly index: number | undefined; readonly completionIndex: number | undefined } => {
+  const delta = resolveOptions?.offsetDelta ?? 0;
+  const exclusiveUpper = resolveOptions?.exclusiveUpperIndex;
+  if (baseline.resolvedBeforeLaterPrompt !== undefined) {
+    const pinned =
+      delta === 0
+        ? exclusiveUpper === undefined || baseline.resolvedBeforeLaterPrompt < exclusiveUpper
+          ? baseline.resolvedBeforeLaterPrompt
+          : undefined
+        : selectAfter(baseline.resolvedBeforeLaterPrompt, delta - 1, exclusiveUpper);
+    return { index: pinned, completionIndex: pinned };
+  }
+  const ownOffset = baseline.ownUserInputOffset + delta;
+  const completionOffset = baseline.completionUserInputOffset + delta;
+  const baseIndex = selectAfter(baseline.startIndex, ownOffset, exclusiveUpper);
+  if (completionOffset === ownOffset) {
+    return { index: baseIndex, completionIndex: baseIndex };
+  }
+  const subsequentCount = Math.max(
+    0,
+    baseline.subsequentDispatchedCount - delta,
+    resolveOptions?.minSubsequentCount ?? 0,
+  );
+  const hasProof =
+    subsequentCount === 0
+      ? true
+      : selectAfter(baseline.startIndex, completionOffset + subsequentCount, exclusiveUpper) !==
+        undefined;
+  const completionIndex = hasProof
+    ? selectAfter(baseline.startIndex, completionOffset, exclusiveUpper)
+    : undefined;
+  if (delta === 0 && exclusiveUpper === undefined && completionIndex !== undefined) {
+    baseline.resolvedBeforeLaterPrompt = completionIndex;
+  }
+  return { index: completionIndex ?? baseIndex, completionIndex };
 };
 
 // The final step is the current prompt's own; whether the model answered spans the whole turn.
 const inspectStepsAfter =
   (
-    startIndex: number,
+    selfBaseline: PromptBaseline,
     turnStartIndex: number,
     ignoreErrorAtOrBefore?: number,
     ignoreTurnEvidenceAtOrBefore?: number,
-    stopBeforeUserInputAfterIndex?: number,
-    stopBeforeUserInputOffset = 0,
-    stopBeforeUserInputCompletionOffset = stopBeforeUserInputOffset,
+    upperBoundBaseline?: PromptBaseline,
     requireUserInputUpperBound?: boolean,
     requireUserInputBeforeComplete?: boolean,
     boundErrorToOwnUserInput?: boolean,
     boundTurnStartToOwnUserInput?: boolean,
-    ownUserInputOffset = 0,
-    completionUserInputOffset = ownUserInputOffset,
-    turnStartOwnUserInputStartIndex = startIndex,
-    turnStartOwnUserInputOffset = ownUserInputOffset,
-    turnStartOwnUserInputCompletionOffset = turnStartOwnUserInputOffset,
+    offsetDelta = 0,
+    turnStartBaseline: PromptBaseline = selfBaseline,
   ) =>
   (database: NodeSqlite.DatabaseSync): StepInspection | undefined => {
+    const startIndex = selfBaseline.startIndex;
     const hasStatus =
       database.prepare("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'status'").get() !==
       undefined;
@@ -350,15 +455,9 @@ const inspectStepsAfter =
       return typeof row?.idx === "number" ? row.idx : undefined;
     };
     const maxExclusiveIndex =
-      stopBeforeUserInputAfterIndex === undefined
+      upperBoundBaseline === undefined
         ? undefined
-        : ((stopBeforeUserInputCompletionOffset !== stopBeforeUserInputOffset
-            ? selectUserInputAfter(
-                stopBeforeUserInputAfterIndex,
-                stopBeforeUserInputCompletionOffset,
-              )
-            : undefined) ??
-          selectUserInputAfter(stopBeforeUserInputAfterIndex, stopBeforeUserInputOffset));
+        : resolveBaselineUserInputIndex(selectUserInputAfter, upperBoundBaseline).index;
     if (requireUserInputUpperBound === true && maxExclusiveIndex === undefined) {
       return undefined;
     }
@@ -381,35 +480,24 @@ const inspectStepsAfter =
       requireUserInputBeforeComplete === true ||
       boundErrorToOwnUserInput === true ||
       boundTurnStartToOwnUserInput === true;
-    const baseOwnUserInputIndex = needsOwnUserInput
-      ? selectUserInputAfter(startIndex, ownUserInputOffset, maxExclusiveIndex)
-      : undefined;
-    const completionUserInputIndex = !needsOwnUserInput
-      ? undefined
-      : completionUserInputOffset === ownUserInputOffset
-        ? baseOwnUserInputIndex
-        : selectUserInputAfter(startIndex, completionUserInputOffset, maxExclusiveIndex);
-    // When an unanchored text match left completionUserInputOffset > ownUserInputOffset, seeing
-    // completionUserInputIndex proves the prior prompt was uncommitted and locates this prompt's input.
-    const ownUserInputIndex = completionUserInputIndex ?? baseOwnUserInputIndex;
-    const resolvedTurnStartOwnOffset =
-      completionUserInputIndex !== undefined && completionUserInputOffset !== ownUserInputOffset
-        ? turnStartOwnUserInputCompletionOffset
-        : turnStartOwnUserInputOffset;
+    const ownResolved = needsOwnUserInput
+      ? resolveBaselineUserInputIndex(selectUserInputAfter, selfBaseline, {
+          offsetDelta,
+          exclusiveUpperIndex: maxExclusiveIndex,
+        })
+      : { index: undefined, completionIndex: undefined };
+    const ownUserInputIndex = ownResolved.index;
+    const completionUserInputIndex = ownResolved.completionIndex;
+    const isSamePromptAsTurnStart = turnStartBaseline === selfBaseline && offsetDelta === 0;
     const turnStartOwnUserInputIndex =
       boundTurnStartToOwnUserInput !== true
         ? undefined
-        : turnStartOwnUserInputStartIndex === startIndex &&
-            resolvedTurnStartOwnOffset ===
-              (completionUserInputIndex !== undefined
-                ? completionUserInputOffset
-                : ownUserInputOffset)
+        : isSamePromptAsTurnStart
           ? ownUserInputIndex
-          : selectUserInputAfter(
-              turnStartOwnUserInputStartIndex,
-              resolvedTurnStartOwnOffset,
-              maxExclusiveIndex,
-            );
+          : resolveBaselineUserInputIndex(selectUserInputAfter, turnStartBaseline, {
+              minSubsequentCount: Math.max(1, offsetDelta),
+              exclusiveUpperIndex: maxExclusiveIndex,
+            }).index;
     const baseErrorLowerBound =
       ignoreErrorAtOrBefore === undefined
         ? startIndex
@@ -682,6 +770,7 @@ type PromptOutcomeCheck = ((
       readonly requireUserInputUpperBound?: boolean;
     },
   ) => Effect.Effect<number | undefined>;
+  readonly noteSubsequentPrompt?: () => void;
 };
 
 interface PromptBaseline {
@@ -691,6 +780,8 @@ interface PromptBaseline {
   readonly startIndex: number;
   readonly ownUserInputOffset: number;
   readonly completionUserInputOffset: number;
+  resolvedBeforeLaterPrompt: number | undefined;
+  subsequentDispatchedCount: number;
 }
 
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
@@ -717,8 +808,9 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     readonly promptCountBaseline?: unknown;
     readonly countFromSessionStart?: boolean;
     readonly unanchoredPriorPromptCount?: number;
-    readonly unanchoredPriorPromptTexts?: ReadonlyArray<string>;
+    readonly unanchoredPriorPromptTexts?: ReadonlyArray<string | ReadonlyArray<string>>;
     readonly extraCompletionPromptCount?: number;
+    readonly freezeBaselines?: ReadonlyArray<unknown>;
   },
 ) {
   const typedOnly: PromptOutcomeCheck = Object.assign(
@@ -832,6 +924,54 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         }
       : yield* readSteps(NodePath.join(before.root, ...segments), (database) => {
           const currentStartIndex = lastStepIndex(database) ?? -1;
+          const frozenBaselines = new Set<PromptBaseline>();
+          const freezeResolvedBeforeDispatch = (baseline: PromptBaseline | undefined) => {
+            if (
+              !matchesBaseline(baseline, currentStartIndex) ||
+              frozenBaselines.has(baseline) ||
+              baseline.resolvedBeforeLaterPrompt !== undefined ||
+              baseline.completionUserInputOffset === baseline.ownUserInputOffset
+            ) {
+              return;
+            }
+            frozenBaselines.add(baseline);
+            const proofOffset =
+              baseline.completionUserInputOffset + baseline.subsequentDispatchedCount;
+            const proofRow = database
+              .prepare(
+                "SELECT idx FROM steps WHERE idx > ? AND idx <= ? AND step_type = ? ORDER BY idx ASC LIMIT 1 OFFSET ?",
+              )
+              .get(baseline.startIndex, currentStartIndex, USER_INPUT_STEP_TYPE, proofOffset);
+            if (typeof proofRow?.idx !== "number") return;
+            const resolvedRow =
+              proofOffset === baseline.completionUserInputOffset
+                ? proofRow
+                : database
+                    .prepare(
+                      "SELECT idx FROM steps WHERE idx > ? AND idx <= ? AND step_type = ? ORDER BY idx ASC LIMIT 1 OFFSET ?",
+                    )
+                    .get(
+                      baseline.startIndex,
+                      currentStartIndex,
+                      USER_INPUT_STEP_TYPE,
+                      baseline.completionUserInputOffset,
+                    );
+            if (typeof resolvedRow?.idx === "number") {
+              baseline.resolvedBeforeLaterPrompt = resolvedRow.idx;
+            }
+          };
+          freezeResolvedBeforeDispatch(turnBaseline);
+          freezeResolvedBeforeDispatch(countBaseline);
+          if (watchOptions?.freezeBaselines !== undefined) {
+            for (const candidate of watchOptions.freezeBaselines) {
+              freezeResolvedBeforeDispatch(
+                candidate !== null &&
+                  (typeof candidate === "object" || typeof candidate === "function")
+                  ? promptBaselines.get(candidate)
+                  : undefined,
+              );
+            }
+          }
           const matchedCountAnchor = matchesBaseline(countBaseline, currentStartIndex);
           if (matchedCountAnchor || countFromSessionStart) {
             if (priorPromptCount + unanchoredPriorPromptCount + extraCompletionPromptCount === 0) {
@@ -1000,30 +1140,31 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           afterLookup.file.info.ino === upperBoundBaseline.identity.ino));
     return {
       upperBoundUnresolved: upperBoundRequested && !upperBoundResolved,
-      stopBeforeUserInputAfterIndex:
+      upperBoundBaseline:
         sameFile && afterLookup._tag === "managed" && upperBoundResolved
-          ? upperBoundBaseline.startIndex
+          ? upperBoundBaseline
           : undefined,
-      stopBeforeUserInputOffset:
-        sameFile && afterLookup._tag === "managed" && upperBoundResolved
-          ? upperBoundBaseline.ownUserInputOffset
-          : 0,
-      stopBeforeUserInputCompletionOffset:
-        sameFile && afterLookup._tag === "managed" && upperBoundResolved
-          ? upperBoundBaseline.completionUserInputOffset
-          : 0,
     } as const;
   };
-  const effectiveUserInputOffset = (baseOffset: number, userInputOffsetDelta?: number): number =>
-    baseOffset +
-    (typeof userInputOffsetDelta === "number" &&
+  const selfBaseline: PromptBaseline = {
+    root: before.root,
+    sessionId,
+    identity: before.identity,
+    startIndex,
+    ownUserInputOffset,
+    completionUserInputOffset,
+    resolvedBeforeLaterPrompt: undefined,
+    subsequentDispatchedCount: 0,
+  };
+  const normalizedOffsetDelta = (userInputOffsetDelta?: number): number =>
+    typeof userInputOffsetDelta === "number" &&
     Number.isInteger(userInputOffsetDelta) &&
     userInputOffsetDelta > 0
       ? userInputOffsetDelta
-      : 0);
-  const readUserInputIndexAtOffsets = Effect.fnUntraced(function* (
-    primaryOffset: number,
-    fallbackOffset: number,
+      : 0;
+  const readUserInputIndexAtDelta = Effect.fnUntraced(function* (
+    offsetDelta: number,
+    requireCompletionOnly: boolean,
     options?: {
       readonly stopBeforeUserInputAfter?: () => unknown;
       readonly requireUserInputUpperBound?: boolean;
@@ -1054,25 +1195,17 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         return typeof row?.idx === "number" ? row.idx : undefined;
       };
       const maxExclusiveIndex =
-        upperBound.stopBeforeUserInputAfterIndex === undefined
+        upperBound.upperBoundBaseline === undefined
           ? undefined
-          : ((upperBound.stopBeforeUserInputCompletionOffset !==
-            upperBound.stopBeforeUserInputOffset
-              ? selectAfter(
-                  upperBound.stopBeforeUserInputAfterIndex,
-                  upperBound.stopBeforeUserInputCompletionOffset,
-                )
-              : undefined) ??
-            selectAfter(
-              upperBound.stopBeforeUserInputAfterIndex,
-              upperBound.stopBeforeUserInputOffset,
-            ));
+          : resolveBaselineUserInputIndex(selectAfter, upperBound.upperBoundBaseline).index;
       if (options?.requireUserInputUpperBound === true && maxExclusiveIndex === undefined) {
         return undefined;
       }
-      const primary = selectAfter(startIndex, primaryOffset, maxExclusiveIndex);
-      if (primary !== undefined || fallbackOffset === primaryOffset) return primary;
-      return selectAfter(startIndex, fallbackOffset, maxExclusiveIndex);
+      const resolved = resolveBaselineUserInputIndex(selectAfter, selfBaseline, {
+        offsetDelta,
+        exclusiveUpperIndex: maxExclusiveIndex,
+      });
+      return requireCompletionOnly ? resolved.completionIndex : resolved.index;
     }).pipe(Effect.orElseSucceed(() => undefined));
   });
   const ownUserInputIndex = Effect.fn("AntigravityTurnOutcome.ownUserInputIndex")(function* (
@@ -1082,22 +1215,25 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       readonly requireUserInputUpperBound?: boolean;
     },
   ) {
-    return yield* readUserInputIndexAtOffsets(
-      effectiveUserInputOffset(completionUserInputOffset, userInputOffsetDelta),
-      effectiveUserInputOffset(ownUserInputOffset, userInputOffsetDelta),
+    return yield* readUserInputIndexAtDelta(
+      normalizedOffsetDelta(userInputOffsetDelta),
+      false,
       options,
     );
   });
   const hasUserInputSinceBaseline = Effect.fn("AntigravityTurnOutcome.hasUserInputSinceBaseline")(
     function* () {
-      return (
-        (yield* readUserInputIndexAtOffsets(
-          completionUserInputOffset,
-          completionUserInputOffset,
-        )) !== undefined
-      );
+      return (yield* readUserInputIndexAtDelta(0, true)) !== undefined;
     },
   );
+  const noteSubsequentPrompt = () => {
+    if (
+      selfBaseline.resolvedBeforeLaterPrompt === undefined &&
+      selfBaseline.completionUserInputOffset !== selfBaseline.ownUserInputOffset
+    ) {
+      selfBaseline.subsequentDispatchedCount += 1;
+    }
+  };
   const check: PromptOutcomeCheck = Object.assign(
     Effect.fn("AntigravityTurnOutcome.check")(function* (
       result: EffectAcpSchema.PromptResponse,
@@ -1122,21 +1258,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         sameFile,
         options?.stopBeforeUserInputAfter,
       );
-      const effectiveOwnOffset = effectiveUserInputOffset(
-        ownUserInputOffset,
-        options?.userInputOffsetDelta,
-      );
-      const effectiveCompletionOffset = effectiveUserInputOffset(
-        completionUserInputOffset,
-        options?.userInputOffsetDelta,
-      );
-      const turnStartOwnStartIndex = matchedTurnBaseline ? turnBaseline.startIndex : startIndex;
-      const turnStartOwnOffset = matchedTurnBaseline
-        ? turnBaseline.ownUserInputOffset
-        : ownUserInputOffset;
-      const turnStartOwnCompletionOffset = matchedTurnBaseline
-        ? turnBaseline.completionUserInputOffset
-        : completionUserInputOffset;
+      const offsetDelta = normalizedOffsetDelta(options?.userInputOffsetDelta);
+      const effectiveTurnStartBaseline = matchedTurnBaseline ? turnBaseline : selfBaseline;
       const readOutcome:
         | { readonly _tag: "ok"; readonly inspection: StepInspection | undefined }
         | { readonly _tag: "unreadable" } = upperBound.upperBoundUnresolved
@@ -1145,22 +1268,17 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           ? yield* readSteps(
               afterLookup.file.path,
               inspectStepsAfter(
-                startIndex,
+                selfBaseline,
                 turnStartIndex,
                 options?.ignoreErrorAtOrBefore,
                 options?.ignoreTurnEvidenceAtOrBefore,
-                upperBound.stopBeforeUserInputAfterIndex,
-                upperBound.stopBeforeUserInputOffset,
-                upperBound.stopBeforeUserInputCompletionOffset,
+                upperBound.upperBoundBaseline,
                 options?.requireUserInputUpperBound,
                 options?.requireUserInputBeforeComplete,
                 options?.boundErrorToOwnUserInput,
                 options?.boundTurnStartToOwnUserInput,
-                effectiveOwnOffset,
-                effectiveCompletionOffset,
-                turnStartOwnStartIndex,
-                turnStartOwnOffset,
-                turnStartOwnCompletionOffset,
+                offsetDelta,
+                effectiveTurnStartBaseline,
               ),
             ).pipe(
               Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
@@ -1208,6 +1326,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     {
       hasUserInputSinceBaseline,
       ownUserInputIndex,
+      ...(completionUserInputOffset !== ownUserInputOffset ? { noteSubsequentPrompt } : {}),
       ...(hasCountAnchor
         ? {
             outstandingPriorPromptCount: ownUserInputOffset,
@@ -1219,13 +1338,6 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         : {}),
     },
   );
-  promptBaselines.set(check, {
-    root: before.root,
-    sessionId,
-    identity: before.identity,
-    startIndex,
-    ownUserInputOffset,
-    completionUserInputOffset,
-  });
+  promptBaselines.set(check, selfBaseline);
   return check;
 });
