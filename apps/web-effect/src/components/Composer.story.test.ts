@@ -1186,6 +1186,34 @@ describe("Composer attachments", () => {
     assert.match(limited.current.model.uploadError ?? "", /does not support file attachments/);
   });
 
+  it("in full access, a local path replaces the selected text", () => {
+    const noFiles = { ...MEMORY_COMPOSER_CATALOG, fileAttachmentMaxBytes: null };
+    const s = started({ runtimeMode: "full-access" })
+      .loaded("catalog", noFiles)
+      .loaded("runtimeModeLimits", []);
+    s.send(ComposerMessage.UpdatedDraft({ value: "See this and" }));
+    settle(s);
+    s.send(
+      ComposerMessage.EditedPrompt({
+        value: "See this and",
+        cursor: 4,
+        selectionEnd: 8,
+        textChanged: false,
+      }),
+    );
+    s.send(
+      ComposerMessage.ChoseFiles({
+        files: [new File(["log"], "scan.log", { type: "text/plain" })],
+      }),
+    );
+    s.resolve(
+      ResolveLocalFilePaths,
+      ComposerMessage.ResolvedLocalFilePaths({ paths: ["/Users/me/scan.log"], errors: [] }),
+    );
+    settle(s);
+    assert.strictEqual(s.current.model.draft, "See [scan.log](/Users/me/scan.log) and");
+  });
+
   it("in full access, a file an answer cannot take goes into the answer as its path (#49745)", () => {
     const noFiles = { ...MEMORY_COMPOSER_CATALOG, fileAttachmentMaxBytes: null };
     const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion, runtimeMode: "full-access" })

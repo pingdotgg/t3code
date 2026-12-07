@@ -136,6 +136,8 @@ export type PromptEditorEvent =
       readonly _tag: "Edited";
       readonly value: string;
       readonly cursor: number;
+      /** Where a selection running on from the caret ends; the caret when nothing is selected. */
+      readonly selectionEnd?: number;
       readonly textChanged: boolean;
     }
   | { readonly _tag: "PastedFiles"; readonly files: ReadonlyArray<File> }
@@ -708,7 +710,11 @@ export function createPromptEditor(
 
   // Values this editor reported that the view has not shown back yet; older ones are stale.
   let reported: Array<PromptSnapshot> = [];
-  let snapshot = { value: initial.value, cursor: initial.cursor ?? initial.value.length };
+  let snapshot = {
+    value: initial.value,
+    cursor: initial.cursor ?? initial.value.length,
+    selectionEnd: initial.cursor ?? initial.value.length,
+  };
   let applying = false;
   let draftKey = initial.draftKey;
   // Rich text changes the schema, so the view mounts a new editor when it changes.
@@ -718,16 +724,22 @@ export function createPromptEditor(
   const report = (current: Editor, transaction: Transaction) => {
     if (applying || transaction.getMeta(SILENT_SELECTION_META)) return;
     const map = serializeEditorDoc(current.state.doc);
-    const cursor = Math.max(
-      0,
-      Math.min(map.value.length, flatToMarkdown(map, pmToFlat(map, current.state.selection.from))),
-    );
-    if (map.value === snapshot.value && cursor === snapshot.cursor) return;
+    const offset = (position: number) =>
+      Math.max(0, Math.min(map.value.length, flatToMarkdown(map, pmToFlat(map, position))));
+    const cursor = offset(current.state.selection.from);
+    const selectionEnd = Math.max(cursor, offset(current.state.selection.to));
+    if (
+      map.value === snapshot.value &&
+      cursor === snapshot.cursor &&
+      selectionEnd === snapshot.selectionEnd
+    ) {
+      return;
+    }
     const textChanged = map.value !== snapshot.value;
-    snapshot = { value: map.value, cursor };
+    snapshot = { value: map.value, cursor, selectionEnd };
     reported.push(snapshot);
     if (reported.length > 64) reported = reported.slice(-64);
-    emit({ _tag: "Edited", value: map.value, cursor, textChanged });
+    emit({ _tag: "Edited", value: map.value, cursor, selectionEnd, textChanged });
   };
 
   /** `newLineAt` inserts on a fresh line created at that block boundary, in the same undo step. */
@@ -1234,7 +1246,8 @@ export function createPromptEditor(
         editor.commands.setContent(docJson(value), { emitUpdate: false });
       }
       selectMarkdownOffset(editor, value, cursor);
-      snapshot = { value, cursor: markdownOffsetOf(editor, editor.state.selection.from) };
+      const placed = markdownOffsetOf(editor, editor.state.selection.from);
+      snapshot = { value, cursor: placed, selectionEnd: placed };
     } finally {
       applying = false;
     }
@@ -1322,10 +1335,8 @@ export function createPromptEditor(
       const at = Math.max(0, Math.min(snapshot.value.length, cursor));
       if (at === snapshot.cursor && editor.state.selection.empty) return;
       selectMarkdownOffset(editor, snapshot.value, at);
-      snapshot = {
-        value: snapshot.value,
-        cursor: markdownOffsetOf(editor, editor.state.selection.from),
-      };
+      const placed = markdownOffsetOf(editor, editor.state.selection.from);
+      snapshot = { value: snapshot.value, cursor: placed, selectionEnd: placed };
       editor.view.dispatch(editor.state.tr.scrollIntoView());
     },
     destroy: () => {

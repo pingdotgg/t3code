@@ -1557,6 +1557,9 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
         value: event.value,
         cursor: event.cursor,
         textChanged: event.textChanged,
+        ...(event.selectionEnd !== undefined && event.selectionEnd > event.cursor
+          ? { selectionEnd: event.selectionEnd }
+          : {}),
       });
     case "PastedFiles":
       // A pasted folder becomes an `@path` mention, as a dropped one does.
@@ -3957,7 +3960,7 @@ const editPrompt = ($: ComposerStep, text: string, cursor: number) =>
 
 /** A caret move without an edit, which can close a suggestion menu but never opens one. */
 const moveCaret = ($: ComposerStep, cursor: number) => {
-  if (cursor === $.model.cursor) return $.model;
+  if (cursor === $.model.cursor) return $.evolve({});
   const { commands, fields } = triggerSearches($, $.model.draft, cursor);
   return $.evolve({
     cursor,
@@ -4553,12 +4556,22 @@ const insertLocalPaths = ($: ComposerStep, paths: ReadonlyArray<string>) => {
     (question === null ? $.model.cursor : question.draft.cursor) ?? prompt.length,
     prompt.length,
   );
+  // apps/web replaces the live selection; one the editor reported from this caret still holds.
+  const selected =
+    $.model.selection !== undefined &&
+    $.model.selection.start === caret &&
+    $.model.selection.end <= prompt.length
+      ? $.model.selection.end
+      : caret;
   const leading = caret > 0 && !/\s/.test(prompt[caret - 1] ?? "") ? " " : "";
-  const end = prompt[caret] === " " ? caret + 1 : caret;
+  const end = prompt[selected] === " " ? selected + 1 : selected;
   const next = replaceRange(prompt, caret, end, `${leading}${text}`);
   return question === null
-    ? writeDraft($, next.text, next.cursor, { placeCaret: true })
-    : $.evolve({ questionDraft: typeAnswer(question, next.text, next.cursor) });
+    ? writeDraft($, next.text, next.cursor, { placeCaret: true }).evolve({ selection: undefined })
+    : $.evolve({
+        questionDraft: typeAnswer(question, next.text, next.cursor),
+        selection: undefined,
+      });
 };
 
 /** Why the server cannot take `source`, when the path fallback can stand in for it. */
@@ -6935,17 +6948,20 @@ export const ComposerNoDeps = ComposerDef.make({
         ($) => takeBackHeldSends($, heldFailures ?? []),
       ),
     MovedCaret: ($, { cursor }) => moveCaret($, cursor),
-    EditedPrompt: ($, { value, cursor, textChanged }) => {
+    EditedPrompt: ($, { value, cursor, textChanged, selectionEnd }) => {
+      const selection =
+        selectionEnd === undefined ? undefined : { start: cursor, end: selectionEnd };
       const question = openQuestion($.model, $.props);
       if (question !== null) {
         if (!answerTyping(question, $.props)) return $.model;
         return textChanged
-          ? withdrawRestoredAnswer($, question, value, cursor)
-          : $.evolve({ questionDraft: { ...question.draft, cursor } });
+          ? withdrawRestoredAnswer($, question, value, cursor).evolve({ selection })
+          : $.evolve({ questionDraft: { ...question.draft, cursor }, selection });
       }
-      if (!textChanged) return moveCaret($, cursor);
+      if (!textChanged) return moveCaret($, cursor).evolve({ selection });
       // Typing in the prompt returns focus from any open panel.
       return writeDraft($, value, cursor, { typed: true }).evolve({
+        selection,
         panel: "none",
         ...triggerStateAfterEdit(value, cursor, $.model.dismissedTrigger),
       });

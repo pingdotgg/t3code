@@ -198,7 +198,13 @@ export const MountPromptEditor = Mount.makeStream(
             emit,
           );
           if (typed.length > 0) {
-            emit({ _tag: "Edited", value: typed, cursor: typed.length, textChanged: true });
+            emit({
+              _tag: "Edited",
+              value: typed,
+              cursor: typed.length,
+              selectionEnd: typed.length,
+              textChanged: true,
+            });
           }
           // apps/web keeps focus that moved to a sidebar rename field or the draft's project
           // picker (where "start without a project" sends it) while the editor loaded.

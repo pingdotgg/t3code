@@ -468,6 +468,8 @@ export type SetAsideAnswer = typeof SetAsideAnswer.Type;
 export const ComposerModel = Schema.Struct({
   draft: Schema.String,
   cursor: Schema.NullOr(Schema.Number),
+  /** The selection the editor last reported, which a path inserted from the caret replaces. */
+  selection: Schema.optional(Schema.Struct({ start: Schema.Number, end: Schema.Number })),
   /** Edits typed since the draft was last saved; each one restarts the autosave's wait. */
   unsavedEdits: Schema.Number,
   attachments: Schema.Array(UploadedAttachment),
@@ -746,7 +748,13 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   FinishedWorkspaceScan: { key: Schema.String },
   MovedCaret: { cursor: Schema.Number },
   /** The prompt editor's text and caret after an edit or a caret move. */
-  EditedPrompt: { value: Schema.String, cursor: Schema.Number, textChanged: Schema.Boolean },
+  EditedPrompt: {
+    value: Schema.String,
+    cursor: Schema.Number,
+    textChanged: Schema.Boolean,
+    /** Where the selection from `cursor` ends, when text is selected. */
+    selectionEnd: Schema.optional(Schema.Number),
+  },
   /** No edit for the autosave's wait since the last one. */
   PausedTyping: {},
   /** The tab was hidden, which is the last moment a closing tab runs reliably. */
