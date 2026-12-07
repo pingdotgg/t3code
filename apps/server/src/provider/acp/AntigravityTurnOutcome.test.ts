@@ -1955,6 +1955,86 @@ describe("watchAntigravityPromptOutcome", () => {
         },
       );
       assert.equal(runtimeTailMismatch.remainingUnanchoredPriorPromptCount, 1);
+
+      // A bounded lookup counts subsequent-prompt proof rows outside the exclusive upper bound so
+      // delayed A -> A 502 -> clean B -> intervening C does not attribute A's 502 to B.
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const boundedDelayedBBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      assert.equal(boundedDelayedBBase.remainingUnanchoredPriorPromptCount, 0);
+      const boundedTurnCBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: boundedDelayedBBase,
+          extraCompletionPromptCount: 1,
+        },
+      );
+      boundedDelayedBBase.noteSubsequentPrompt?.();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("Clean B")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("Intervening Turn C")],
+      ]);
+      const boundedFirstLookup = yield* boundedDelayedBBase(
+        { stopReason: "end_turn" },
+        {
+          boundErrorToOwnUserInput: true,
+          requireUserInputBeforeComplete: true,
+          stopBeforeUserInputAfter: () => boundedTurnCBase,
+          requireUserInputUpperBound: true,
+          reportProgress: true,
+        },
+      );
+      assert.equal(
+        boundedFirstLookup,
+        "completed",
+        "bounded lookup must count intervening Turn C outside the upper bound as proof of delayed A",
+      );
+
+      // Ordinary printable Markdown (raw or inside a protobuf string field) must not be
+      // recursively decoded as protobuf fields (`* ` == 0x2a 0x20 == field 5, length 32).
+      const markdownTwoItemList =
+        "* please only change the test code\n* unrelated second item padding 1234567890";
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from(markdownTwoItemList)]]);
+      const rawMarkdownMismatch = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["please only change the test code"],
+        },
+      );
+      assert.equal(rawMarkdownMismatch.remainingUnanchoredPriorPromptCount, 1);
+
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, encodeProtoLengthDelimited(1, Buffer.from(markdownTwoItemList))],
+      ]);
+      const wrappedMarkdownMismatch = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["please only change the test code"],
+        },
+      );
+      assert.equal(wrappedMarkdownMismatch.remainingUnanchoredPriorPromptCount, 1);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

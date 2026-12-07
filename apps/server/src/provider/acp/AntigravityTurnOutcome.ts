@@ -173,6 +173,20 @@ const isPlainTextBytes = (bytes: Uint8Array): boolean => {
   return true;
 };
 
+const isValidStrictUtf8 = (bytes: Uint8Array): boolean => {
+  try {
+    utf8StrictDecoder.decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Avoid interpreting printable plain text (such as Markdown bullets `* ...`) as protobuf fields.
+const hasStructuralProtoEvidence = (bytes: Uint8Array): boolean =>
+  bytes.byteLength > 0 &&
+  (!isPlainTextBytes(bytes) || !isValidStrictUtf8(bytes) || bytes[0] === 0x0a);
+
 const extractUserInputCandidateStrings = (
   payload: Uint8Array,
   minByteLength: number,
@@ -190,6 +204,7 @@ const extractUserInputCandidateStrings = (
     }
   };
   const visit = (bytes: Uint8Array, depth: number): boolean => {
+    if (!hasStructuralProtoEvidence(bytes)) return false;
     let fields: ReadonlyArray<readonly [number, Uint8Array]>;
     try {
       fields = protoFields(bytes);
@@ -404,12 +419,11 @@ const resolveBaselineUserInputIndex = (
   const hasProof =
     subsequentCount === 0
       ? true
-      : selectAfter(baseline.startIndex, completionOffset + subsequentCount, exclusiveUpper) !==
-        undefined;
+      : selectAfter(baseline.startIndex, completionOffset + subsequentCount) !== undefined;
   const completionIndex = hasProof
     ? selectAfter(baseline.startIndex, completionOffset, exclusiveUpper)
     : undefined;
-  if (delta === 0 && exclusiveUpper === undefined && completionIndex !== undefined) {
+  if (delta === 0 && completionIndex !== undefined) {
     baseline.resolvedBeforeLaterPrompt = completionIndex;
   }
   return { index: completionIndex ?? baseIndex, completionIndex };
