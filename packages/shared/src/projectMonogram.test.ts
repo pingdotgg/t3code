@@ -26,5 +26,6 @@ describe("projectMonogram", () => {
     expect(projectMonogram("\u{11107}\u{11133}\u{11125}\u{11122}")).toBe(
       "\u{11107}\u{11133}\u{11125}\u{11122}",
     );
+    expect(projectMonogram("a\u{11133}\u{11108}")).toBe("A\u{11133}\u{11108}");
   });
 });
