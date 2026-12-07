@@ -1,4 +1,9 @@
-import { ComposerContextRecord, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  ComposerContextRecord,
+  EnvironmentId,
+  EnvironmentMachineKind,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Mount } from "effect/ui";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -49,6 +54,7 @@ const PromptEditorArgs = {
       reattach: Schema.optional(Schema.Boolean),
       label: Schema.optional(Schema.String),
       ariaLabel: Schema.optional(Schema.String),
+      machine: Schema.optional(EnvironmentMachineKind),
     }),
   ),
   openCitationStart: Schema.NullOr(Schema.Number),

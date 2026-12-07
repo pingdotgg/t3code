@@ -1,7 +1,7 @@
 import type { NodeViewRendererProps } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { NodeView } from "@tiptap/pm/view";
-import type { AssistantCitation } from "@t3tools/contracts";
+import type { AssistantCitation, EnvironmentMachineKind } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { msg } from "gt-i18n";
 import {
@@ -22,6 +22,7 @@ import {
 } from "lucide";
 
 import { messagesFor } from "../../../i18n/messages.ts";
+import { LINUX_PATH, MACHINE_LUCIDE_ICONS } from "../../../lib/machineGlyphs.ts";
 import { citationPath } from "../../../lib/markdown/citations.ts";
 import { fileTypeIconStyle } from "../../../ui/fileTypeIcon.ts";
 
@@ -55,6 +56,8 @@ export interface PromptEditorRecord {
   /** Shown in place of the label the reference carries, as a machine's current name. */
   readonly label?: string | undefined;
   readonly ariaLabel?: string | undefined;
+  /** A machine chip's kind, drawn with apps/web's EnvironmentMachineIcon glyph. */
+  readonly machine?: EnvironmentMachineKind | undefined;
 }
 
 interface ChipState {
@@ -147,6 +150,32 @@ const SKILL_ICON: IconNode = [
 
 const icon = (node: IconNode) =>
   createElement(node, { "aria-hidden": "true", width: "1em", height: "1em" });
+
+/** apps/web's EnvironmentMachineIcon: lucide glyphs, its Mac ones at 1.75 stroke, and a filled Linux. */
+const machineIcon = (kind: EnvironmentMachineKind): SVGElement => {
+  if (kind !== "linux") {
+    return createElement(MACHINE_LUCIDE_ICONS[kind], {
+      "aria-hidden": "true",
+      width: "1em",
+      height: "1em",
+      ...(kind === "mac-mini" || kind === "mac-studio" ? { "stroke-width": "1.75" } : {}),
+    });
+  }
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [name, value] of Object.entries({
+    "aria-hidden": "true",
+    width: "1em",
+    height: "1em",
+    viewBox: "-2 -2 28 28",
+    fill: "currentColor",
+  })) {
+    svg.setAttribute(name, value);
+  }
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", LINUX_PATH);
+  svg.append(path);
+  return svg;
+};
 
 const el = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -308,7 +337,9 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
             alt: "",
             className: "size-[1em] shrink-0 self-center rounded-sm object-cover",
           })
-        : (typeGlyph ?? icon(record?.video === true ? Film : (CONTEXT_ICON[kind] ?? FileIcon)));
+        : record?.machine !== undefined && kind === "environment"
+          ? machineIcon(record.machine)
+          : (typeGlyph ?? icon(record?.video === true ? Film : (CONTEXT_ICON[kind] ?? FileIcon)));
     if (opens) {
       // apps/web's upload status suffix and failed state; it shows no progress before 150 ms, and
       // this upload reports none.

@@ -2068,6 +2068,8 @@ const environmentChipRecords = (
         previewUrl: null,
         label,
         ariaLabel: m(msg`Machine, ${{ label }}`),
+        // apps/web's resolveEnvironmentMachineKind: a machine this client has no config for is a server.
+        machine: environment?.machine ?? ("server" as const),
       },
     ];
   });
