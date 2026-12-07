@@ -405,6 +405,10 @@ const CLAUDE_WAKE_TURN_START_DEADLINE = "2 minutes";
 // reply can land after the progress frame that settles it. Its transcript
 // stays the source of its answer this long after it settles.
 const WORKFLOW_MEMBER_TRANSCRIPT_FLUSH_MS = 500;
+// A running subagent's transcript is read this often until its first reply;
+// one that never appears is given up after the attempts.
+const CLAUDE_SUBAGENT_TRANSCRIPT_POLL = "1 second";
+const CLAUDE_SUBAGENT_TRANSCRIPT_LOCATE_ATTEMPTS = 10;
 // A steer waits at most this long, from its request, for its foreground
 // subagents to move to the background before it is sent.
 const BACKGROUND_MOVE_TIMEOUT_MS = 5_000;
@@ -724,6 +728,8 @@ export const ClaudeProviderCapabilitiesV2 = {
     supportsNativeResume: true,
     supportsActiveSteering: true,
     activeSteeringInterruptsTools: false,
+    // A "next" steer waits in Claude Code until the compaction ends, then joins the same turn.
+    activeSteeringDuringCompaction: true,
     supportsSteeringByInterruptRestart: false,
     supportsQueuedMessages: true,
     terminalStatusQuality: "strong",
@@ -6551,6 +6557,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const announcedBypassDowngrades = new Set<ThreadId>();
   // Native session ids, so a resumed session does not repeat its notice.
   const announcedAutoFallbacks = new Set<string>();
+  // Sessions Claude Code reported gone on resume; resumeThread fails them into a fresh session.
+  // Adapter-wide because an idle provider session closes before the user resends.
+  const missingNativeThreads = new Set<string>();
   const resolveBypassAvailability = (cwd: string | null) =>
     resolveClaudeModeAvailability({
       settings: adapterOptions.settings,
@@ -6925,8 +6934,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           Ref.update(openedNativeThreads, (current) =>
             current.has(nativeThreadId) ? current : new Set(current).add(nativeThreadId),
           );
-        // Sessions Claude Code reported gone on resume; resumeThread fails them into a fresh session.
-        const missingNativeThreads = new Set<string>();
         const pdfBudgets = new Map<string, ReturnType<typeof makeClaudeAttachmentBudget>>();
         // Digests of MCP app notes already in each native session's history, by key. Cleared when it
         // compacts; persisted in native metadata so a restarted server does not resend them.
@@ -9140,6 +9147,32 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return found === undefined ? undefined : { transcriptDir: found, configDir };
         });
 
+        // Reads on from `from` until the first reply or the end of what is written; undefined when unreadable.
+        const readSubagentTranscriptMetadata = Effect.fnUntraced(function* (
+          located: { readonly transcriptDir: string; readonly configDir: string | undefined },
+          taskId: string,
+          from: {
+            readonly cursor: WorkflowAgentTranscriptCursor;
+            readonly metadata: WorkflowAgentMetadata;
+          },
+        ) {
+          let { cursor, metadata } = from;
+          while (metadata.messageId === undefined) {
+            const next = yield* readWorkflowAgentTranscript({
+              transcriptDir: located.transcriptDir,
+              agentId: taskId,
+              cursor,
+              ...(located.configDir === undefined ? {} : { configDir: located.configDir }),
+            }).pipe(Effect.option);
+            if (Option.isNone(next)) return undefined;
+            metadata = mergeWorkflowAgentMetadata(next.value.lines, metadata);
+            const advanced = next.value.cursor.offset !== cursor.offset;
+            cursor = next.value.cursor;
+            if (!next.value.truncated || !advanced) break;
+          }
+          return { cursor, metadata };
+        });
+
         const readSubagentTranscriptEffort = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           taskId: string,
@@ -9147,31 +9180,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         ) {
           const located = yield* findSubagentTranscriptDir(context, taskId);
           if (located === undefined) return undefined;
-          const { transcriptDir, configDir } = located;
-          let metadata: WorkflowAgentMetadata = {};
-          let cursor = initialWorkflowAgentTranscriptCursor;
-          const read = Effect.fnUntraced(function* () {
-            while (metadata.messageId === undefined) {
-              const next = yield* readWorkflowAgentTranscript({
-                transcriptDir,
-                agentId: taskId,
-                cursor,
-                ...(configDir === undefined ? {} : { configDir }),
-              }).pipe(Effect.option);
-              if (Option.isNone(next)) return false;
-              metadata = mergeWorkflowAgentMetadata(next.value.lines, metadata);
-              const advanced = next.value.cursor.offset !== cursor.offset;
-              cursor = next.value.cursor;
-              if (!next.value.truncated || !advanced) break;
-            }
-            return true;
+          const first = yield* readSubagentTranscriptMetadata(located, taskId, {
+            cursor: initialWorkflowAgentTranscriptCursor,
+            metadata: {},
           });
+          if (first === undefined) return undefined;
           // A completed subagent can settle before its first reply is flushed; wait out the flush once.
-          if ((yield* read()) && completed && metadata.messageId === undefined) {
-            yield* Effect.sleep(WORKFLOW_MEMBER_TRANSCRIPT_FLUSH_MS);
-            yield* read();
-          }
-          return metadata.effort;
+          if (!completed || first.metadata.messageId !== undefined) return first.metadata.effort;
+          yield* Effect.sleep(WORKFLOW_MEMBER_TRANSCRIPT_FLUSH_MS);
+          return (
+            (yield* readSubagentTranscriptMetadata(located, taskId, first))?.metadata.effort ??
+            first.metadata.effort
+          );
         });
 
         const updateClaudeSubagentNode = Effect.fnUntraced(function* (input: {
@@ -9284,6 +9304,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             existingSubagent === undefined
               ? input.effort
               : (existingSubagent.effort ??
+                input.effort ??
                 (lifecycleChanged &&
                 input.status !== "running" &&
                 existingSubagent.task.modelSelection !== undefined &&
@@ -9597,6 +9618,68 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               now,
             });
           }
+        });
+
+        // Claude Code writes a subagent's effort with its first reply. When the launch named none,
+        // follow the transcript to that reply so a running subagent shows its effort before it settles.
+        const followingSubagentEfforts = new Set<string>();
+        const followSubagentTranscriptEffort = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          taskId: string,
+        ) {
+          const subagent = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
+          if (
+            subagent === undefined ||
+            subagent.task.status !== "running" ||
+            subagent.effort !== undefined ||
+            subagent.task.modelSelection === undefined ||
+            subagent.nativeTaskType === CLAUDE_WORKFLOW_TASK_TYPE ||
+            followingSubagentEfforts.has(taskId)
+          ) {
+            return;
+          }
+          followingSubagentEfforts.add(taskId);
+          const follow = Effect.gen(function* () {
+            let located: Effect.Success<ReturnType<typeof findSubagentTranscriptDir>>;
+            let read: {
+              readonly cursor: WorkflowAgentTranscriptCursor;
+              readonly metadata: WorkflowAgentMetadata;
+            } = { cursor: initialWorkflowAgentTranscriptCursor, metadata: {} };
+            for (let attempt = 0; read.metadata.messageId === undefined; attempt++) {
+              if (attempt > 0) yield* Effect.sleep(CLAUDE_SUBAGENT_TRANSCRIPT_POLL);
+              // A settle reads the transcript itself.
+              const current = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
+              if (
+                current?.task.status !== "running" ||
+                current.task.runId !== subagent.task.runId
+              ) {
+                return;
+              }
+              located ??= yield* findSubagentTranscriptDir(context, taskId);
+              if (located === undefined) {
+                if (attempt + 1 >= CLAUDE_SUBAGENT_TRANSCRIPT_LOCATE_ATTEMPTS) return;
+                continue;
+              }
+              const next = yield* readSubagentTranscriptMetadata(located, taskId, read);
+              if (next === undefined) return;
+              read = next;
+            }
+            const effort = read.metadata.effort;
+            if (effort === undefined) return;
+            yield* sdkMessageLock.withPermits(1)(
+              updateClaudeSubagentNode({
+                context,
+                taskId,
+                effort,
+                status: "running",
+                onlyIfRunningInRun: subagent.task.runId,
+              }),
+            );
+          });
+          yield* follow.pipe(
+            Effect.ensuring(Effect.sync(() => followingSubagentEfforts.delete(taskId))),
+            Effect.forkIn(sessionScope),
+          );
         });
 
         const emitClaudePlanProjection = Effect.fnUntraced(function* (input: {
@@ -13072,6 +13155,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ? current
                   : new Map(current).set(liveQuery.nativeThreadId, { ...entry, messages });
               });
+              yield* followSubagentTranscriptEffort(context, message.task_id);
             }
           }
 

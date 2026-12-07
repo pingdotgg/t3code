@@ -76,9 +76,10 @@ export function compactStatus(status: VcsStatusResult | null, resolve: MessageRe
   if (!status.isRepo) return resolve(msg("Not a repo"));
   const parts: string[] = [];
   if (status.hasWorkingTreeChanges) {
+    const fileCount = status.workingTree.fileCount ?? status.workingTree.files.length;
     parts.push(
       resolve(
-        msg`${plural({ count: status.workingTree.files.length }, { one: part`${{ count: status.workingTree.files.length }} changed`, other: part`${{ count: status.workingTree.files.length }} changed` })}`,
+        msg`${plural({ count: fileCount }, { one: part`${{ count: fileCount }} changed`, other: part`${{ count: fileCount }} changed` })}`,
       ),
     );
   } else if (status.aheadCount === 0 && status.behindCount === 0) {
@@ -109,10 +110,11 @@ export function compactStatus(status: VcsStatusResult | null, resolve: MessageRe
 export function statusSummary(status: VcsStatusResult | null, resolve: MessageResolver): string {
   if (status === null) return resolve(msg("Loading branch status\u2026"));
   if (!status.isRepo) return resolve(msg("Not a git repository"));
+  const fileCount = status.workingTree.fileCount ?? status.workingTree.files.length;
   const parts = [
     status.hasWorkingTreeChanges
       ? resolve(
-          msg`${plural({ count: status.workingTree.files.length }, { one: part`${{ count: status.workingTree.files.length }} file changed`, other: part`${{ count: status.workingTree.files.length }} files changed` })}`,
+          msg`${plural({ count: fileCount }, { one: part`${{ count: fileCount }} file changed`, other: part`${{ count: fileCount }} files changed` })}`,
         )
       : resolve(msg({ context: "git working tree has no changes" })`Clean`),
   ];

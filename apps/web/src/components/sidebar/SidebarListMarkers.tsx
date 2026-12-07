@@ -87,9 +87,8 @@ export function SidebarDragBoundary(props: {
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
       className={cn(
-        "pointer-events-none relative mx-0.5",
-        // Keep flow height unchanged across rest and drag so drag pickup rects stay stable.
-        props.showDivider ? "flex h-3 items-center px-2" : "-mb-px h-0",
+        "pointer-events-none relative mx-0.5 -mb-px",
+        props.visible ? "h-6" : props.showDivider ? "flex h-3 items-center px-2" : "h-0",
       )}
     >
       {props.visible ? (
