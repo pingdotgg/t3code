@@ -24,8 +24,16 @@ import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
-import { dispatchFailure, readCaller, threadNotFound, unavailable } from "./threadAccess.ts";
+import {
+  assertFullAccess,
+  type Caller,
+  dispatchFailure,
+  readCaller,
+  threadNotFound,
+  unavailable,
+} from "./threadAccess.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 
 const TITLE_MAX_LENGTH = 512;
@@ -43,11 +51,14 @@ const continuedTitle = (source: string) =>
 
 /** The handoff file's absolute path and text, refused when it cannot start a thread. */
 const readHandoffFile = Effect.fn("ThreadFreshHandoff.readFile")(function* (
+  caller: Caller,
   file: string,
-  base: string | undefined,
+  worktreePath: string | null,
+  projectRoot: string | undefined,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const base = worktreePath ?? projectRoot;
   const absolutePath = path.isAbsolute(file)
     ? path.resolve(file)
     : base === undefined
@@ -59,14 +70,25 @@ const readHandoffFile = Effect.fn("ThreadFreshHandoff.readFile")(function* (
     );
   }
   const unreadable = invalid(`The handoff file ${absolutePath} does not exist or cannot be read.`);
-  const info = yield* fs.stat(absolutePath).pipe(Effect.mapError(() => unreadable));
+  const realPath = yield* fs.realPath(absolutePath).pipe(Effect.mapError(() => unreadable));
+  const roots = yield* Effect.forEach([worktreePath, projectRoot], (root) =>
+    root == null ? Effect.succeed(null) : fs.realPath(root).pipe(Effect.orElseSucceed(() => null)),
+  );
+  if (!roots.some((root) => root !== null && isWithinRoot(path, realPath, root))) {
+    const accessCheck: Effect.Effect<void, OrchestratorMcpFailure> = assertFullAccess(
+      caller,
+      "The handoff file must be inside this thread's worktree or project root unless the caller has full access. Save it there and call again.",
+    );
+    yield* accessCheck.pipe(Effect.mapError((error) => invalid(error.message)));
+  }
+  const info = yield* fs.stat(realPath).pipe(Effect.mapError(() => unreadable));
   if (info.type !== "File") return yield* invalid(`${absolutePath} is not a file.`);
   const tooLong = invalid(
     `The handoff file ${absolutePath} is over ${HANDOFF_FILE_CHAR_LIMIT.toLocaleString("en-US")} characters. Shorten it and call again.`,
   );
   // UTF-8 spends at most 3 bytes per UTF-16 unit, so a file this large is too long unread.
   if (info.size > BigInt(HANDOFF_FILE_CHAR_LIMIT * 3)) return yield* tooLong;
-  const content = yield* fs.readFileString(absolutePath).pipe(Effect.mapError(() => unreadable));
+  const content = yield* fs.readFileString(realPath).pipe(Effect.mapError(() => unreadable));
   if (content.trim() === "") return yield* invalid(`The handoff file ${absolutePath} is empty.`);
   if (content.length > HANDOFF_FILE_CHAR_LIMIT) return yield* tooLong;
   return { absolutePath, content };
@@ -266,7 +288,8 @@ export const freshHandoff = Effect.fn("ThreadFreshHandoff.start")(function* (
   scope: McpInvocationContext.McpInvocationScope,
   input: OrchestratorMcpThreadFreshHandoffInput,
 ) {
-  const { threads } = yield* readCaller();
+  const caller = yield* readCaller();
+  const { threads } = caller;
   const sourceId = input.threadId ?? scope.thread?.threadId;
   if (sourceId === undefined) return yield* invalid("Pass threadId: there is no calling thread.");
   const source = yield* threads.getThreadShell(sourceId).pipe(Effect.mapError(unavailable));
@@ -279,8 +302,10 @@ export const freshHandoff = Effect.fn("ThreadFreshHandoff.start")(function* (
     Effect.orElseSucceed(() => undefined),
   );
   const { absolutePath, content } = yield* readHandoffFile(
+    caller,
     input.file,
-    source.worktreePath ?? project?.workspaceRoot,
+    source.worktreePath,
+    project?.workspaceRoot,
   );
   const key = yield* handoffKey(source.id, absolutePath, content);
   const title = input.title ?? continuedTitle(source.title);
