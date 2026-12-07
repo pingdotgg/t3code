@@ -16,7 +16,7 @@ import {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -64,6 +64,17 @@ import { type ThreadDiffContext, ThreadDiffContextQuery } from "./panel/diffQuer
 import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
 import { rightPanelStorageKey } from "./panel/panelFront.ts";
+import { PanelSurface } from "./panel/panelSurface.ts";
+import {
+  ClearPanelRestores,
+  ClosedView,
+  closedViewKey,
+  ClosedViewOwner,
+  DeferClosedView,
+  ownerKey,
+  pendingPanelRestoresAtom,
+  RememberClosedViews,
+} from "./panel/closedViews.ts";
 import {
   AttachmentTarget,
   LinkedThreadTarget,
@@ -168,59 +179,15 @@ export const DiffViewProps = Schema.Struct({
   ),
   /** The thread's pending ask of the panel. */
   request: Schema.optional(Schema.NullOr(PanelRequest)),
+  /** Whose panel this is, for the tabs it closes; the thread's unless a new-thread draft's. */
+  closedViewOwner: Schema.optional(ClosedViewOwner),
   /** The project scripts' preview URLs, which the browser lists first. */
   previewUrls: Schema.optional(Schema.Array(Schema.String)),
 });
 export type DiffViewProps = typeof DiffViewProps.Type;
 
-const Surface = Schema.Union([
-  Schema.Struct({
-    id: Schema.String,
-    kind: Schema.Literals([
-      "diff",
-      "files",
-      "file",
-      "terminal",
-      "preview",
-      "browser-new",
-      "device",
-      "linked-items",
-      "pull-request",
-      "issue",
-    ]),
-    /**
-     * A file's path, a preview's server tab id, a pull request tab's
-     * `host\nrepository\nnumber[\nprojectId]` (empty for the branch's own pull request), or an
-     * issue tab's `projectId\ntracker\nhost\nscope\nkey`.
-     */
-    path: Schema.String,
-    revealLine: Schema.Number,
-    /** A device tab's name, as the user renamed it. */
-    title: Schema.optional(Schema.String),
-    /** A file tab showing a sent attachment rather than a workspace file; `path` is its name. */
-    attachment: Schema.optional(AttachmentTarget),
-  }),
-  Schema.Struct({
-    id: Schema.String,
-    kind: Schema.Literal("thread"),
-    /** The side chat's thread id, persisted with the panel's tabs. */
-    path: ThreadId,
-    revealLine: Schema.Number,
-  }),
-  /** apps/web's linked-thread surface: a linked environment's thread, read-only. */
-  Schema.Struct({
-    id: Schema.String,
-    kind: Schema.Literal("linked-thread"),
-    /** The thread's id on its own environment. */
-    path: ThreadId,
-    revealLine: Schema.Number,
-    viaEnvironmentId: EnvironmentId,
-    environmentId: EnvironmentId,
-    label: Schema.String,
-    title: Schema.NullOr(Schema.String),
-  }),
-]);
-type Surface = typeof Surface.Type;
+const Surface = PanelSurface;
+type Surface = PanelSurface;
 
 const storedPanel = (props: DiffViewProps) =>
   storedJson(
@@ -269,7 +236,6 @@ export const DiffViewModel = Schema.Struct({
   /** Each device tab's "host · version", as its panel last reported, for the tab tooltip. */
   deviceDetails: Schema.Record(Schema.String, Schema.String),
   /** Closed tabs, most recent last, for `view.reopenClosed`. */
-  closed: Schema.Array(Surface),
   /** The thread's pull request and issue links, for the Pull request and Linked items tabs. */
   relations: Schema.NullOr(ThreadRelations),
   linkDialogOpen: Schema.Boolean,
@@ -346,7 +312,9 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedCloseDevicePanel: { id: Schema.String },
   ChangedDeviceDetail: { id: Schema.String, detail: Schema.NullOr(Schema.String) },
   FailedPreviewCommand: { message: Schema.String },
-  SucceededClosePreview: { lastTab: Schema.Boolean },
+  SucceededClosePreview: { lastTab: Schema.Boolean, remember: Schema.NullOr(ClosedView) },
+  /** Reopening put closed views back into this panel. */
+  ReceivedPanelRestores: { views: Schema.Array(ClosedView) },
   ChangedSideChatsSupported: { supported: Schema.Boolean },
   SucceededStartSideChat: { threadId: ThreadId },
   FailedStartSideChat: { message: Schema.String },
@@ -364,7 +332,6 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   LoadedLinkedThreadTitle: { id: Schema.String, title: Schema.String },
   ConnectedLinkedThread: { id: Schema.String, stayed: Schema.Boolean },
   FinishedTabClose: { closePanel: Schema.Boolean },
-  ReceivedReopenClosed: {},
   ChangedFilePendingSave: { id: Schema.String, pending: Schema.Boolean },
   ReceivedOpenPreviewTab: { tabId: Schema.String },
   PressedEscapeInTabs: {},
@@ -572,28 +539,50 @@ const surfaceTitle = (
   }
 };
 
-const persistPanel = (
-  props: DiffViewProps,
-  model: Pick<DiffViewModel, "surfaces" | "activeId" | "closed">,
-) =>
+const persistPanel = (props: DiffViewProps, model: Pick<DiffViewModel, "surfaces" | "activeId">) =>
   storedPanel(props).save({
     // A new-browser page has no server tab to come back to.
     surfaces: model.surfaces.filter((surface) => surface.kind !== "browser-new"),
     activeId: model.activeId,
-    closed: model.closed,
   });
 
+/** The panel's owner, for the closed views it remembers. */
+const ownerOf = (props: DiffViewProps): ClosedViewOwner =>
+  props.closedViewOwner ?? {
+    _tag: "Thread",
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+  };
+
+const closedTab = (props: DiffViewProps, surface: Surface): ClosedView => {
+  const owner = ownerOf(props);
+  const view = { _tag: "PanelTab" as const, owner, surface };
+  return { ...view, id: closedViewKey(view) };
+};
+
+const closedBrowser = (props: DiffViewProps, snapshot: PreviewSessionSnapshot): ClosedView => {
+  const owner = ownerOf(props);
+  const view = { _tag: "Browser" as const, owner, snapshot };
+  return { ...view, id: closedViewKey(view) };
+};
+
 class ClosePreview extends Command.Service<ClosePreview>()("t3/panel/ClosePreview", {
-  args: { threadId: ThreadId, tabId: Schema.String, lastTab: Schema.Boolean },
+  args: {
+    threadId: ThreadId,
+    tabId: Schema.String,
+    lastTab: Schema.Boolean,
+    /** apps/web's closePreviewSession: the closed session, remembered once the close lands. */
+    remember: Schema.NullOr(ClosedView),
+  },
   success: DiffViewMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const preview = yield* PreviewApi.PreviewApi;
-      return ({ lastTab, ...input }) =>
+      return ({ lastTab, remember, ...input }) =>
         preview.close(input).pipe(
           Effect.match({
-            onSuccess: () => DiffViewMessage.SucceededClosePreview({ lastTab }),
+            onSuccess: () => DiffViewMessage.SucceededClosePreview({ lastTab, remember }),
             onFailure: (error) =>
               DiffViewMessage.FailedPreviewCommand({ message: PreviewApi.previewErrorText(error) }),
           }),
@@ -679,8 +668,6 @@ class FinishTabClose extends Command.Service<FinishTabClose>()("t3/panel/FinishT
     }),
   );
 }
-
-const CLOSED_LIMIT = 20;
 
 /** The tabs of the Shift-click range; empty once the active tab is no longer its anchor. */
 const selectedSurfaceIds = (
@@ -806,15 +793,24 @@ function closeSurfaces(
     (surface) =>
       surface.kind !== "preview" &&
       surface.kind !== "browser-new" &&
+      surface.kind !== "terminal" &&
       !deleted &&
       !(surface.kind === "thread" && discardSideChats.includes(surface.path)),
   );
-  const closed = [
-    ...$.model.closed.filter((surface) => !ids.includes(surface.id)),
-    ...reopenable,
-  ].slice(-CLOSED_LIMIT);
-  const persisted = $.evolve({ surfaces, activeId, closed }).run(
-    persistPanel($.props, { surfaces, activeId, closed }),
+  // apps/web remembers the active tab last, so reopening brings it back first.
+  const inOrder = [
+    ...reopenable.filter((surface) => surface.id !== $.model.activeId),
+    ...reopenable.filter((surface) => surface.id === $.model.activeId),
+  ];
+  const persisted = $.evolve({ surfaces, activeId }).run(
+    persistPanel($.props, { surfaces, activeId }),
+    ...(inOrder.length === 0
+      ? []
+      : [
+          RememberClosedViews.make({
+            views: inOrder.map((surface) => closedTab($.props, surface)),
+          }),
+        ]),
     ...focusChanged($.model.activeId, activeId),
   );
   // Closing a browser tab closes the server's tab, as in apps/web. The panel stays mounted
@@ -827,6 +823,10 @@ function closeSurfaces(
         threadId,
         tabId: surface.path,
         lastTab: surfaces.length === 0 && index === previews.length - 1,
+        remember: (() => {
+          const snapshot = $.model.sessions[surface.path];
+          return snapshot === undefined ? null : closedBrowser($.props, snapshot);
+        })(),
       }),
     ),
   );
@@ -835,6 +835,25 @@ function closeSurfaces(
   return discardSideChats.length === 0 && !closePanel
     ? withPreviews
     : withPreviews.run(FinishTabClose.make({ discardSideChats, closePanel }));
+}
+
+/** Puts a reopened view back into the panel, or defers it when the panel cannot show it now. */
+function restoreClosedView($: Update, view: ClosedView) {
+  if (view._tag === "Browser") {
+    return $.run(DuplicatePreview.make({ threadId: $.props.threadId, source: view.snapshot }));
+  }
+  if (view._tag !== "PanelTab") return $.evolve({});
+  const surface = view.surface;
+  const workspaceAvailable = $.props.cwd.length > 0;
+  if (
+    (!workspaceAvailable &&
+      (surface.kind === "files" ||
+        (surface.kind === "file" && surface.attachment === undefined))) ||
+    (surface.kind === "preview" && surface.path.length > 0)
+  ) {
+    return $.run(DeferClosedView.make({ view }));
+  }
+  return openSurface($, surface);
 }
 
 const closeSurface = ($: Update, id: string, how?: "closed" | "deleted" | "moved") =>
@@ -847,9 +866,8 @@ function openSurface($: Update, surface: Surface, replace = false) {
       ? $.model.surfaces.map((entry) => (entry.id === surface.id ? surface : entry))
       : $.model.surfaces
     : [...$.model.surfaces, surface];
-  const closed = $.model.closed.filter((entry) => entry.id !== surface.id);
-  return $.evolve({ surfaces, activeId: surface.id, addMenuOpen: false, closed }).run(
-    persistPanel($.props, { surfaces, activeId: surface.id, closed }),
+  return $.evolve({ surfaces, activeId: surface.id, addMenuOpen: false }).run(
+    persistPanel($.props, { surfaces, activeId: surface.id }),
     ...focusChanged($.model.activeId, surface.id),
   );
 }
@@ -1050,7 +1068,6 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
     ToggleDiff: ({ show }) => DiffViewMessage.ReceivedDiffToggle({ show }),
     FindInPreview: () => DiffViewMessage.ReceivedPreviewFind(),
     ShowPreviewTab: ({ tabId }) => DiffViewMessage.RequestedShowPreviewTab({ tabId }),
-    ReopenClosed: () => DiffViewMessage.ReceivedReopenClosed(),
     OpenPullRequest: ({ host, repository, number, projectId }) =>
       DiffViewMessage.RequestedOpenPullRequest({
         host,
@@ -1113,7 +1130,6 @@ export const DiffViewNoDeps = Html.component({
       sideChatStarting: false,
       sideChatTabs: {},
       deviceDetails: {},
-      closed: stored?.closed ?? [],
       relations: null,
       linkDialogOpen: false,
       diffReveal: null,
@@ -1317,10 +1333,6 @@ export const DiffViewNoDeps = Html.component({
       $.emit(DiffViewEvents.RequestedOpenThread(event)),
     RequestedCheckoutThreadFromPullRequest: ($, event) =>
       $.emit(DiffViewEvents.RequestedCheckoutThread(event)),
-    ReceivedReopenClosed: ($) => {
-      const last = $.model.closed.at(-1);
-      return last === undefined ? $ : openSurface($, last);
-    },
     ReceivedDiffReveal: ($, { path, scope }) =>
       openSurface($, DIFF_SURFACE).evolve({
         diffReveal: { seq: ($.model.diffReveal?.seq ?? 0) + 1, path, scope },
@@ -1539,9 +1551,8 @@ export const DiffViewNoDeps = Html.component({
             ...kept,
             { id, kind: "file" as const, path: attachment.name, revealLine: 0, attachment },
           ];
-      const closed = $.model.closed.filter((surface) => surface.id !== id);
-      return $.evolve({ surfaces, activeId: id, addMenuOpen: false, closed }).run(
-        persistPanel($.props, { surfaces, activeId: id, closed }),
+      return $.evolve({ surfaces, activeId: id, addMenuOpen: false }).run(
+        persistPanel($.props, { surfaces, activeId: id }),
         ...focusChanged($.model.activeId, id),
       );
     },
@@ -1646,14 +1657,39 @@ export const DiffViewNoDeps = Html.component({
       return $.evolve({ surfaces, activeId }).run(...focusChanged($.model.activeId, activeId));
     },
     FailedPreviewCommand: ($, { message }) => $.evolve({ panelError: message }),
-    SucceededClosePreview: ($, { lastTab }) =>
-      lastTab && $.model.surfaces.length === 0 ? $.emit(DiffViewEvents.RequestedClose()) : $,
+    SucceededClosePreview: ($, { lastTab, remember }) => {
+      const step = remember === null ? $ : $.run(RememberClosedViews.make({ views: [remember] }));
+      return lastTab && $.model.surfaces.length === 0
+        ? step.emit(DiffViewEvents.RequestedClose())
+        : step;
+    },
+    // apps/web's reopenClosedView: a tab comes back where it was; a browser tab opens its page
+    // again in a new session. One the panel cannot show now waits behind the others.
+    ReceivedPanelRestores: ($, { views }) => {
+      const owner = ownerKey(ownerOf($.props));
+      return $.combine(
+        ($) => $.run(ClearPanelRestores.make({ ownerKey: owner })),
+        ...views.map((view) => ($: Update) => restoreClosedView($, view)),
+      );
+    },
   },
   subscriptions: ({ props, model: stored, queries }) => {
     const threadId = props.threadId;
     const model = withDiffContext(stored, queries.diffContext);
     const launcher = launcherKinds(props, model);
+    const restoresOwner = ownerKey(ownerOf(props));
     return [
+      // What reopening put back into this panel, now or before it mounted.
+      Subscription.make("panel-restores", restoresOwner, (key) =>
+        Stream.unwrap(
+          Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+            AtomRegistry.toStream(registry, pendingPanelRestoresAtom(key)),
+          ),
+        ).pipe(
+          Stream.filter((views) => views.length > 0),
+          Stream.map((views) => DiffViewMessage.ReceivedPanelRestores({ views: [...views] })),
+        ),
+      ),
       props.cwd.length > 0 &&
         Subscription.make(
           `git-repository-${props.cwd}`,
@@ -2690,6 +2726,9 @@ export const DiffView = DiffViewNoDeps.pipe(
   Component.provide(ThreadDiffContextQuery.layer),
   Component.provide(ClosePreview.layer),
   Component.provide(DuplicatePreview.layer),
+  Component.provide(RememberClosedViews.layer),
+  Component.provide(DeferClosedView.layer),
+  Component.provide(ClearPanelRestores.layer),
   Component.provide(StartSideChat.layer),
   Component.provide(FinishTabClose.layer),
   Component.provide(ShowNativeMenu.layer),

@@ -19,6 +19,7 @@ import { ThreadAsk } from "../thread/messages.ts";
 import { WorkspaceFolderTarget } from "../thread/threadWorkspace.ts";
 import { UnlistedThread } from "./appRouting.ts";
 import { PromptLinkOpener } from "../promptLinks/hostedPromptLink.ts";
+import { ClosedView } from "../panel/closedViews.ts";
 import type { WorkflowsSearch as WorkflowsSearchType } from "../WorkflowsView.ts";
 
 // Mirrors WorkflowsView's search schema so App doesn't import that module eagerly.
@@ -286,6 +287,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     target: Schema.Literals(["new", "pull-requests", "issues", "workflows", "usage"]),
   },
   RequestedGoHome: {},
+  /** A closed view was reopened, or nothing was: the app shows it where it lives. */
+  ReopenedClosedView: { view: Schema.NullOr(ClosedView) },
   /** Setup is done: apps/web lands in the imported project's new thread, or else home. */
   FinishedWelcome: { project: Schema.NullOr(ScopedProjectRef) },
   /** Leaves Settings or Usage for the page that opened it. */

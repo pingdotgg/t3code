@@ -4425,6 +4425,17 @@ export const NewThreadViewNoDeps = Html.component({
             terminalOpen,
             ...(detailsAvailable ? { detailsOpen: detailsPopover } : {}),
             environmentId: model.selectedEnvironmentId,
+            // A tab closed here reopens on this draft's page.
+            ...(model.draftId === null
+              ? {}
+              : {
+                  closedViewOwner: {
+                    _tag: "Draft" as const,
+                    draftId: model.draftId,
+                    environmentId: model.selectedEnvironmentId,
+                    threadId: model.draftThreadId,
+                  },
+                }),
           },
           onEmit: (event) => {
             switch (event._tag) {

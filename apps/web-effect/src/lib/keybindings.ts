@@ -184,25 +184,32 @@ function conflictKey(shortcut: KeybindingShortcut, platform: string): string {
   ].join("|");
 }
 
-/** The shortcut that runs `command` now, skipping ones a later rule took over. */
-export function shortcutForCommand(
+/** apps/web's effectiveShortcutsForCommand: every shortcut that runs `command` now. */
+export function shortcutsForCommand(
   command: KeybindingCommand,
   options: ShortcutOptions,
-): KeybindingShortcut | null {
+): Array<KeybindingShortcut> {
   const keybindings = options.keybindings;
   const platform = options.platform ?? currentPlatform();
   const context = resolveContext(options);
   const claimed = new Set<string>();
+  const effective: Array<KeybindingShortcut> = [];
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
     if (!binding || !evaluateWhen(binding.whenAst, context)) continue;
     const key = conflictKey(binding.shortcut, platform);
     if (claimed.has(key)) continue;
     claimed.add(key);
-    if (binding.command === command) return binding.shortcut;
+    if (binding.command === command) effective.push(binding.shortcut);
   }
-  return null;
+  return effective;
 }
+
+/** The shortcut that runs `command` now, skipping ones a later rule took over. */
+export const shortcutForCommand = (
+  command: KeybindingCommand,
+  options: ShortcutOptions,
+): KeybindingShortcut | null => shortcutsForCommand(command, options)[0] ?? null;
 
 export function formatShortcutKeyLabel(key: string): string {
   if (key === " ") return "Space";

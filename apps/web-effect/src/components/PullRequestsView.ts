@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
+import { closedViewKey, RememberClosedViews } from "./panel/closedViews.ts";
 import * as Queue from "effect/Queue";
 import {
   sourceControlClients,
@@ -1075,7 +1076,24 @@ export const PullRequestsView = Html.component({
       ToggledPanelMaximized: ($) => $.evolve({ panelMaximized: (maximized) => !maximized }),
       ClosedPanelTab: ($) => {
         const { localRoute, commands } = navigate($, selectPatch(null));
-        return $.evolve({ localRoute, panelMaximized: false }).run(...commands);
+        const closing = selectedOf(routeOf($).search);
+        // apps/web remembers the closed tab, which Reopen Closed Tab brings back.
+        return $.evolve({ localRoute, panelMaximized: false }).run(
+          ...(closing === null
+            ? []
+            : [
+                RememberClosedViews.make({
+                  views: [
+                    {
+                      _tag: "PullRequestTab",
+                      ref: closing,
+                      id: closedViewKey({ _tag: "PullRequestTab", ref: closing }),
+                    },
+                  ],
+                }),
+              ]),
+          ...commands,
+        );
       },
       ToggledRightPanel: ($) =>
         selectedOf(routeOf($).search) === null ? $ : $.evolve({ panelOpen: (open) => !open }),
@@ -2403,7 +2421,7 @@ export const PullRequestsView = Html.component({
   .pipe(
     Component.provide(GetPullRequestStats.layer),
     Component.provide(GetPullRequestFilterOptions.layer),
-    Component.provide(ShowNativeMenu.layer),
+    Component.provide([ShowNativeMenu.layer, RememberClosedViews.layer]),
     Component.provide(RefreshPullRequests.layer),
     Component.provide(ReloadPullRequestList.layer),
     Component.provide(CopyToClipboard.layer),
