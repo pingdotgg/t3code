@@ -50,7 +50,9 @@ export function exhaustedUsageWindow(
     }
     case "antigravity": {
       // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-      const family = model.match(/^(gemini|claude|gpt)-/)?.[1];
+      // A saved default is an alias of the model the instance advertises as its default.
+      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
       return exhausted.find((window) => {
         const pool = window.id.match(/^(gemini|3p)-/)?.[1];
         return (
@@ -321,22 +323,32 @@ export interface LimitAccount {
 }
 
 export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
-  return [...presentations].flatMap(([environmentId, presentation]) =>
-    (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>
-      source.kind === "http" && source.quotaAccounts?.length
-        ? [
-            {
-              ...source,
-              key: `${environmentId}:${source.id}`,
-              label:
-                presentations.size > 1
-                  ? `${presentation.entry.target.label} · ${source.label}`
-                  : source.label,
-            },
-          ]
-        : [],
-    ),
-  );
+  const sources = new Map<
+    string,
+    { source: UsageLimitSourceSnapshot; environmentLabels: Set<string> }
+  >();
+  for (const [environmentId, presentation] of presentations) {
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (source.kind !== "http" || !source.quotaAccounts?.length) continue;
+      const key = hubIdentity(environmentId, source);
+      const seen = sources.get(key);
+      const environmentLabels = seen?.environmentLabels ?? new Set<string>();
+      environmentLabels.add(presentation.entry.target.label);
+      const freshest =
+        seen && Date.parse(seen.source.checkedAt) >= Date.parse(source.checkedAt)
+          ? seen.source
+          : source;
+      sources.set(key, { source: freshest, environmentLabels });
+    }
+  }
+  return [...sources].map(([key, { source, environmentLabels }]) => ({
+    ...source,
+    key,
+    label:
+      presentations.size > 1 && environmentLabels.size === 1
+        ? `${[...environmentLabels][0]} · ${source.label}`
+        : source.label,
+  }));
 }
 
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
@@ -495,7 +507,9 @@ export function unshownFailedHubAccounts(
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       for (const account of source.accounts) {
         if (account.usageLimits.unavailable?.reason !== "probeFailed") continue;
-        if (shownRows.has(hubRowKey(resolveKey, environmentId, source, account))) continue;
+        const row = hubRowKey(resolveKey, environmentId, source, account);
+        if (shownRows.has(row)) continue;
+        shownRows.add(row);
         failed.set(account, account.email ?? hubAccountName(account));
       }
     }

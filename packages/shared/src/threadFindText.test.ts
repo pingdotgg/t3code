@@ -141,3 +141,33 @@ it.each([
     expect(segments).toEqual(expected);
   },
 );
+
+it.each([
+  {
+    role: "user",
+    text: 'Fix <Button\nvariant="outline"> and <Button variant="ghost">',
+    expected: ["Fix <Button", ' variant="outline"> and <Button variant="ghost">'],
+  },
+  {
+    role: "user",
+    text: '- Fix <Button\n  variant="outline"> click',
+    expected: ["Fix <Button", ' variant="outline"> click'],
+  },
+  {
+    role: "user",
+    text: "- <div>\n    hello\n  </div>\n\n  <!-- next -->",
+    expected: [" <div>", "   hello", " </div>", " <!-- next --> "],
+  },
+  {
+    role: "user",
+    text: "<div>\nhello\n</div>\n\n<!-- note\nline2 -->",
+    expected: ["<div> hello </div> <!-- note line2 -->"],
+  },
+  {
+    role: "assistant",
+    text: 'Fix <Button\nvariant="outline"> and <Button variant="ghost">',
+    expected: ["Fix  and "],
+  },
+] as const)("splits $role HTML where rendered lines break: $text", ({ role, text, expected }) => {
+  expect(searchableMessageSegments({ role, text, streaming: false })).toEqual(expected);
+});

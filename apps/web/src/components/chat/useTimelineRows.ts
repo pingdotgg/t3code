@@ -1,5 +1,6 @@
 import { useLocale, useMessages } from "gt-react";
 import { useState } from "react";
+import type { MessageResolver } from "../../i18n/messages";
 import {
   computeStableMessagesTimelineRows,
   handoffRunsSignature,
@@ -17,27 +18,66 @@ import { shallow } from "zustand/vanilla/shallow";
 
 const EMPTY_TIMELINE_RUNS: ReadonlyArray<HandoffTimelineRun> = [];
 
+function createHandoffRunsProjector() {
+  let source: ReadonlyArray<HandoffTimelineRun> | null = null;
+  let signature = "";
+  let value: ReadonlyArray<HandoffTimelineRun> = EMPTY_TIMELINE_RUNS;
+  return (runs: ReadonlyArray<HandoffTimelineRun>): ReadonlyArray<HandoffTimelineRun> => {
+    if (source === runs) return value;
+    const nextSignature = handoffRunsSignature(runs);
+    if (nextSignature !== signature) {
+      signature = nextSignature;
+      value = runs.map((run) => ({
+        id: run.id,
+        ordinal: run.ordinal,
+        providerInstanceId: run.providerInstanceId,
+        modelSelection: run.modelSelection,
+      }));
+    }
+    source = runs;
+    return value;
+  };
+}
+
 export function useStableHandoffRuns(
   runs: ReadonlyArray<HandoffTimelineRun>,
 ): ReadonlyArray<HandoffTimelineRun> {
-  const [state, setState] = useState<{
-    readonly source: ReadonlyArray<HandoffTimelineRun> | null;
-    readonly signature: string;
-    readonly value: ReadonlyArray<HandoffTimelineRun>;
-  }>({ source: null, signature: "", value: EMPTY_TIMELINE_RUNS });
-  if (state.source === runs) return state.value;
-  const signature = handoffRunsSignature(runs);
-  const value =
-    signature === state.signature
-      ? state.value
-      : runs.map((run) => ({
-          id: run.id,
-          ordinal: run.ordinal,
-          providerInstanceId: run.providerInstanceId,
-          modelSelection: run.modelSelection,
-        }));
-  setState({ source: runs, signature, value });
-  return value;
+  const [project] = useState(createHandoffRunsProjector);
+  return project(runs);
+}
+
+interface TimelineRowsEntry {
+  readonly identity: string;
+  readonly locale: string;
+  readonly projection: ReturnType<typeof deriveMessagesTimelineRowsWithState>;
+}
+
+function createRowsProjector() {
+  let current: TimelineRowsEntry | undefined;
+  // Retain derived rows only while their exact timelineEntries array stays alive.
+  const cachedByEntries = new WeakMap<
+    MessagesTimelineRowsInput["timelineEntries"],
+    TimelineRowsEntry
+  >();
+  return (
+    identity: string,
+    locale: string,
+    input: MessagesTimelineRowsInput,
+    resolve: MessageResolver,
+  ) => {
+    if (current?.identity !== identity) {
+      if (current && current.projection.input.timelineEntries.length > 0) {
+        cachedByEntries.set(current.projection.input.timelineEntries, current);
+      }
+      current = cachedByEntries.get(input.timelineEntries);
+    }
+    const previous =
+      current?.identity === identity && current.locale === locale ? current.projection : null;
+    if (previous && sameRowsInput(previous.input, input)) return previous.rows;
+    const projection = deriveMessagesTimelineRowsWithState(input, previous, resolve);
+    current = { identity, locale, projection };
+    return projection.rows;
+  };
 }
 
 /**
@@ -51,23 +91,84 @@ export function useIncrementalTimelineRows(
   // Keyed on the locale: without a GTProvider, useMessages() returns a new function every render.
   const locale = useLocale();
   const resolve = useMessages();
-  const [state, setState] = useState(() => ({
-    identity,
-    input,
-    locale,
-    projection: deriveMessagesTimelineRowsWithState(input, null, resolve),
-  }));
-  const reusable = state.identity === identity && state.locale === locale;
-  if (reusable && sameRowsInput(state.input, input)) {
-    return state.projection.rows;
-  }
-  const projection = deriveMessagesTimelineRowsWithState(
-    input,
-    reusable ? state.projection : null,
-    resolve,
-  );
-  setState({ identity, input, locale, projection });
-  return projection.rows;
+  const [project] = useState(createRowsProjector);
+  return project(identity, locale, input, resolve);
+}
+
+function sameStableRowsInput(a: StableTimelineRowsInput, b: StableTimelineRowsInput): boolean {
+  const { expandedWorkGroupIds: aGroups, pendingApprovalRequestIds: aApprovals, ...aRest } = a;
+  const { expandedWorkGroupIds: bGroups, pendingApprovalRequestIds: bApprovals, ...bRest } = b;
+  return shallow(aGroups, bGroups) && shallow(aApprovals, bApprovals) && shallow(aRest, bRest);
+}
+
+function createStableRowsProjector() {
+  let currentIdentity = "";
+  let currentSource: MessagesTimelineRow[] | null = null;
+  let currentInput: StableTimelineRowsInput | null = null;
+  let currentStable: StableMessagesTimelineRowsState = { byId: new Map(), result: [] };
+  const cachedBySource = new WeakMap<
+    MessagesTimelineRow[],
+    {
+      readonly identity: string;
+      readonly input: StableTimelineRowsInput;
+      readonly stable: StableMessagesTimelineRowsState;
+    }
+  >();
+  return (
+    rows: MessagesTimelineRow[],
+    identity: string,
+    input: StableTimelineRowsInput,
+  ): MessagesTimelineRow[] => {
+    if (
+      currentIdentity === identity &&
+      currentSource === rows &&
+      currentInput !== null &&
+      sameStableRowsInput(currentInput, input)
+    ) {
+      return currentStable.result;
+    }
+    if (currentIdentity !== identity) {
+      if (currentSource && currentSource.length > 0 && currentInput !== null) {
+        cachedBySource.set(currentSource, {
+          identity: currentIdentity,
+          input: currentInput,
+          stable: currentStable,
+        });
+      }
+      const restored = cachedBySource.get(rows);
+      if (
+        restored &&
+        restored.identity === identity &&
+        sameStableRowsInput(restored.input, input)
+      ) {
+        currentIdentity = identity;
+        currentSource = rows;
+        currentInput = input;
+        currentStable = restored.stable;
+        return currentStable.result;
+      }
+    }
+    const previous = currentIdentity === identity ? currentStable : { byId: new Map(), result: [] };
+    const windowed = input.windowlessCitation
+      ? rows
+      : applyWorkingWindow(rows, input, input.workingHistoryKey);
+    const visibleRows =
+      input.activeFindEntryId !== null &&
+      windowed.some(
+        (row) =>
+          row.kind === "working" &&
+          row.window?.items.some((item) => item.id === input.activeFindEntryId),
+      )
+        ? rows
+        : windowed;
+    const groupedRows = applyBackgroundActivityGroups(visibleRows, input, previous.result);
+    const stable = computeStableMessagesTimelineRows(groupedRows, previous);
+    currentIdentity = identity;
+    currentSource = rows;
+    currentInput = input;
+    currentStable = stable;
+    return stable.result;
+  };
 }
 
 export function useStableRows(
@@ -75,48 +176,8 @@ export function useStableRows(
   identity: string,
   input: StableTimelineRowsInput,
 ): MessagesTimelineRow[] {
-  const [state, setState] = useState<{
-    readonly identity: string;
-    readonly source: MessagesTimelineRow[] | null;
-    readonly input: StableTimelineRowsInput | null;
-    readonly stable: StableMessagesTimelineRowsState;
-  }>({ identity, source: null, input: null, stable: { byId: new Map(), result: [] } });
-  if (state.identity === identity && state.source === rows && state.input !== null) {
-    const {
-      expandedWorkGroupIds: previousGroups,
-      pendingApprovalRequestIds: previousApprovals,
-      ...previousInput
-    } = state.input;
-    const {
-      expandedWorkGroupIds: nextGroups,
-      pendingApprovalRequestIds: nextApprovals,
-      ...nextInput
-    } = input;
-    if (
-      shallow(previousGroups, nextGroups) &&
-      shallow(previousApprovals, nextApprovals) &&
-      shallow(previousInput, nextInput)
-    ) {
-      return state.stable.result;
-    }
-  }
-  const previous = state.identity === identity ? state.stable : { byId: new Map(), result: [] };
-  const windowed = input.windowlessCitation
-    ? rows
-    : applyWorkingWindow(rows, input, input.workingHistoryKey);
-  const visibleRows =
-    input.activeFindEntryId !== null &&
-    windowed.some(
-      (row) =>
-        row.kind === "working" &&
-        row.window?.items.some((item) => item.id === input.activeFindEntryId),
-    )
-      ? rows
-      : windowed;
-  const groupedRows = applyBackgroundActivityGroups(visibleRows, input, previous.result);
-  const stable = computeStableMessagesTimelineRows(groupedRows, previous);
-  setState({ identity, source: rows, input, stable });
-  return stable.result;
+  const [project] = useState(createStableRowsProjector);
+  return project(rows, identity, input);
 }
 
 type StableTimelineRowsInput = Parameters<typeof applyBackgroundActivityGroups>[1] & {
