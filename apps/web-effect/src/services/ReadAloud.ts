@@ -12,18 +12,14 @@ import {
   getSpeechSynthesisModels,
   linkSpeechSynthesisModels,
   removeSpeechSynthesisModel,
-  speakSpeechMath,
   startOpenRouterSignIn,
 } from "@t3tools/client-runtime/voice-input";
 import {
-  DEFAULT_READ_ALOUD_SETTINGS,
   EnvironmentId,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
   type SpeechSynthesisProvider,
 } from "@t3tools/contracts";
-import { markdownMathRanges } from "@t3tools/shared/markdownMath";
-import type { SpeakMath } from "@t3tools/shared/read-aloud";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -35,6 +31,7 @@ import { HttpClient } from "effect/http";
 import type { M } from "gt-i18n";
 
 import { currentLocale, messagesFor } from "../i18n/messages.ts";
+import { prepareReadAloudMath } from "../lib/readAloud/math.ts";
 import { createReadAloudHighlight, type ReadAloudAway } from "../lib/readAloud/highlight.ts";
 import { audioPlayback, systemPlayback } from "../lib/readAloud/playback.ts";
 import * as Environments from "./Environments.ts";
@@ -149,12 +146,12 @@ const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
 
-  // The latest client settings, which math speech reads as apps/web's getClientSettings.
-  let client = { mathRenderingEnabled: true, readAloud: DEFAULT_READ_ALOUD_SETTINGS };
+  // The latest client setting, which math speech reads as apps/web's getClientSettings.
+  let mathRenderingEnabled = true;
   yield* settingsApi.clientSettings.pipe(
     Stream.runForEach((next) =>
       Effect.sync(() => {
-        client = next;
+        mathRenderingEnabled = next.mathRenderingEnabled;
       }),
     ),
     Effect.forkScoped,
@@ -197,26 +194,11 @@ const make = Effect.gen(function* () {
       ),
   });
 
-  // Replies' formulas are read by the read-aloud environment, as the mobile app has them read;
-  // with no environment, or without math rendering, the reply's TeX is what is read.
-  const prepareMath = (markdown: string): Promise<SpeakMath> | undefined => {
-    if (!client.mathRenderingEnabled) return undefined;
-    const environmentId = client.readAloud.environmentId;
-    const formulas = markdownMathRanges(markdown);
-    if (environmentId === null || formulas.length === 0) return undefined;
-    return runPromise(
-      inEnvironment(environmentId, (prepared) =>
-        speakSpeechMath(prepared, formulas, currentLocale()),
-      ).pipe(
-        Effect.map(({ words }): SpeakMath => {
-          const spoken = new Map(formulas.map((formula, index) => [formula.tex, words[index]]));
-          return (tex) => spoken.get(tex) ?? undefined;
-        }),
-        // An environment without formula speech reads the TeX, as the reply would without math.
-        Effect.orElseSucceed((): SpeakMath => () => undefined),
-      ),
-    );
-  };
+  const prepareMath = (markdown: string) =>
+    prepareReadAloudMath(markdown, {
+      mathRenderingEnabled,
+      locale: currentLocale(),
+    });
 
   // The controller's own errors follow the app's language as it changes.
   const resolve: M = (message, values) => messagesFor(currentLocale())(message, values);

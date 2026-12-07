@@ -84,6 +84,7 @@ catalog:
   jose: 6.2.2
   jsonc-parser: 3.3.1
   jszip: 3.10.1
+  katex: ^0.18.2
   lightningcss: 1.33.0
   lucide: 0.564.0
   lucide-react: 0.564.0
@@ -92,6 +93,7 @@ catalog:
   plist: 3.1.1
   react: 19.3.0
   react-dom: 19.3.0
+  speech-rule-engine: 4.1.5
   tailwind-merge: 3.6.0
   tailwindcss: 4.3.3
   tldts: 7.4.2

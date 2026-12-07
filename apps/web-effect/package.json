@@ -33,8 +33,10 @@
     "effect": "catalog:",
     "gt-i18n": "2.0.0-samsara.15",
     "heic-to": "^1.5.2",
+    "katex": "catalog:",
     "lucide": "catalog:",
     "pele": "catalog:",
+    "speech-rule-engine": "catalog:",
     "tailwind-merge": "catalog:"
   },
   "devDependencies": {
