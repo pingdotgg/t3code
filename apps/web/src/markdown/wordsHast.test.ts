@@ -79,6 +79,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<custom-tag>kept text</custom-tag> and <a href="javascript:x">bad</a>',
     '<p dir="ltr">kept text and <a>bad</a></p>',
   ],
+  [
+    "From <A> to <A> keeps /tmp/a.ts",
+    '<p dir="ltr">From &#x3C;A> to &#x3C;A> keeps <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
 ];
 
 describe("wordsHast", () => {
