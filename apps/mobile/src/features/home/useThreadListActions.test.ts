@@ -453,6 +453,26 @@ describe("thread action undo", () => {
     expect(readThreadUndoNotice()).toBeNull();
   });
 
+  it("keeps a thread settled when an already-settled row is settled again and undone", async () => {
+    const active = makeThread();
+    const settled = {
+      ...active,
+      settledOverride: "settled" as const,
+      settledAt: "2026-09-02T00:00:00.000Z",
+    };
+    state.shells = [settled];
+    state.afterRequest = () => {
+      state.shells = [
+        state.requests.at(-1)?.action === "unsettle"
+          ? { ...active, settledOverride: "active" }
+          : settled,
+      ];
+    };
+    await useThreadListActions().settleThread(active);
+    await readThreadUndoNotice()?.undo();
+    expect(state.shells[0]?.settledOverride).toBe("settled");
+  });
+
   // regression: #21401 restore archive and thread action undo
   it("expires undo after five seconds", async () => {
     vi.useFakeTimers();
