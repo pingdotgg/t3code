@@ -395,7 +395,7 @@ const make = Effect.gen(function* () {
     function* (
       worktreePath: string,
       inspectRepositories: boolean | "plain-folder" = false,
-      /** Relative paths of checkouts inspected on their own, which are not nested repositories. */
+      /** Relative paths of checkouts inspected and measured on their own; the walk skips them. */
       nestedCheckouts: ReadonlySet<string> = new Set(),
     ) {
       const root = yield* fs.realPath(worktreePath);
@@ -403,7 +403,9 @@ const make = Effect.gen(function* () {
       const incomplete = { bytes: null, reason: "worktree could not be fully inspected" };
       // A plain folder is not a checkout, so a repository at its root counts like one below it.
       const repositories = new Set(inspectRepositories === "plain-folder" ? [] : [pathKey(root)]);
-      for (const checkout of nestedCheckouts) repositories.add(pathKey(path.join(root, checkout)));
+      const ownCheckouts = new Set(
+        Array.from(nestedCheckouts, (checkout) => pathKey(path.join(root, checkout))),
+      );
       const moduleStores: string[] = [];
       if (inspectRepositories === true && (yield* fs.exists(path.join(root, ".gitmodules")))) {
         const submodules = yield* git.execute({
@@ -514,7 +516,7 @@ const make = Effect.gen(function* () {
           for (const name of result.children) {
             const child = path.join(result.target, name);
             if (!inside(root, child)) return incomplete;
-            pending.push(child);
+            if (!ownCheckouts.has(pathKey(child))) pending.push(child);
           }
         }
       }
@@ -1409,7 +1411,11 @@ const make = Effect.gen(function* () {
           return { keep: submodules.reason, force: submodules.force, bytes };
         const force =
           submodules.force || (yield* nestedGitlinksOnly(checkoutPath, nestedCheckouts));
-        if (rules.worktreeKeepWhen === "tracked-changes" && !force)
+        // Before the layout teardown, nested checkouts are still there for it to use.
+        const nestedOnDisk = yield* Effect.filter(nestedCheckouts, (checkout) =>
+          fs.exists(path.join(checkoutPath, checkout)),
+        );
+        if (rules.worktreeKeepWhen === "tracked-changes" && !force && nestedOnDisk.length === 0)
           yield* cleanupGit(checkoutPath, ["clean", "-ffdx"], "git clean");
         return {
           keep: force ? yield* localChangesReason(checkoutPath, rules, nestedCheckouts) : null,
