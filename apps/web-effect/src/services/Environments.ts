@@ -81,6 +81,7 @@ import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from 
 import { expectsPrimaryEnvironment, isLocalEnvironmentDisabled } from "../cloud/hostedApp.ts";
 import { isElectron } from "../lib/desktop.ts";
 import * as DocumentViewing from "./DocumentViewing.ts";
+import * as BackgroundActivityReporter from "./connection/backgroundActivityReporter.ts";
 import * as ConnectionPlatform from "./connection/platform.ts";
 import type * as T3Rpc from "./T3Rpc.ts";
 import { sparseSettingsReply } from "./serverSettingsWire.ts";
@@ -999,8 +1000,14 @@ export const layer = Layer.merge(
   // client-runtime's registry, supervisors and authorization over this browser's platform; T3
   // Connect reads the registry, relay discovery and relay client too.
   Layer.provideMerge(
-    Connection.layerWithOptions({ ...serverConfigOptions, pingInterval: "10 seconds" }).pipe(
-      Layer.provideMerge(ConnectionPlatform.layer),
+    BackgroundActivityReporter.layer.pipe(
+      Layer.provideMerge(
+        Connection.layerWithOptions({ ...serverConfigOptions, pingInterval: "10 seconds" }).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(ConnectionPlatform.layer, BackgroundActivityReporter.layerObserver),
+          ),
+        ),
+      ),
     ),
   ),
   Layer.provide(SecureRandom.layerWebCrypto),
