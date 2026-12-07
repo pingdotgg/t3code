@@ -42,7 +42,7 @@ describe("reloadOnceForChunkLoadError", () => {
 
 describe("isChunkLoadError", () => {
   it.each([
-    ["Failed to fetch dynamically imported module: t3code://app/assets/a.js", true],
+    ["Failed to fetch dynamically imported module: context-agent-desktop://app/assets/a.js", true],
     ["Cannot read properties of undefined", false],
   ])("%s", (message, expected) => {
     expect(isChunkLoadError(new TypeError(message))).toBe(expected);

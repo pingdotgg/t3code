@@ -472,6 +472,10 @@
       "types": "./src/appHome.ts",
       "import": "./src/appHome.ts"
     },
+    "./desktopScheme": {
+      "types": "./src/desktopScheme.ts",
+      "import": "./src/desktopScheme.ts"
+    },
     "./devProxy": {
       "types": "./src/devProxy.ts",
       "import": "./src/devProxy.ts"

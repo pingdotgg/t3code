@@ -132,7 +132,10 @@ describe("DesktopPreReadyPlatform", () => {
         );
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
         assert.include(identity.desktopEntry ?? "", "Name=Context Agent (Beta)");
-        assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t3code;");
+        assert.include(
+          identity.desktopEntry ?? "",
+          "MimeType=x-scheme-handler/context-agent-desktop;",
+        );
         assert.include(
           identity.desktopEntry ?? "",
           "Icon=/xdg/icons/com.creejee.ContextAgent.desktop.png",

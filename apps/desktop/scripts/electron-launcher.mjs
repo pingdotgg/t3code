@@ -17,7 +17,10 @@ const APP_DISPLAY_NAME = isDevelopment ? "Context Agent (Dev)" : "Context Agent 
 const APP_BUNDLE_ID = isDevelopment
   ? `com.creejee.context-agent.dev.${devBundleIdSuffix || "local"}`
   : "com.creejee.context-agent";
-const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
+// Matches packages/shared/src/desktopScheme.ts, which this plain Node script cannot import.
+const APP_PROTOCOL_SCHEMES = isDevelopment
+  ? ["context-agent-desktop-dev"]
+  : ["context-agent-desktop"];
 const LAUNCHER_VERSION = 20;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
