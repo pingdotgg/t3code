@@ -1,6 +1,9 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { render } from "../../test/render";
+import { LayoutPaneContext, type LayoutPaneState } from "../layout/layoutPaneContext";
+import { usePaneCommands } from "../layout/paneCommands";
 import {
   dispatchMenuAction,
   hasCommandForKeyDown,
@@ -139,5 +142,74 @@ describe("command dispatcher", () => {
 
     expect(newer).toHaveBeenCalledOnce();
     expect(older).toHaveBeenCalledOnce();
+  });
+});
+
+function pane(paneId: string, focus: "focused" | "related" | "none"): LayoutPaneState {
+  return {
+    tabId: paneId,
+    paneId,
+    split: true,
+    narrow: false,
+    leadingEdge: false,
+    trailingEdge: false,
+    focused: focus === "focused",
+    related: focus === "related",
+    visible: true,
+  };
+}
+
+function PaneCommands({ onNew, thread }: { onNew: () => void; thread?: boolean }) {
+  usePaneCommands(
+    { "chat.new": () => onNew() },
+    { keybindings: keybindings(), thread: thread === true },
+  );
+  return null;
+}
+
+function Panes({
+  focused,
+  related = false,
+  handlers,
+}: {
+  focused: "a" | "b" | null;
+  related?: boolean;
+  handlers: { a: () => void; b: () => void; related: () => void };
+}) {
+  return (
+    <>
+      <LayoutPaneContext value={pane("a", focused === "a" ? "focused" : "none")}>
+        <PaneCommands onNew={handlers.a} />
+      </LayoutPaneContext>
+      <LayoutPaneContext value={pane("b", focused === "b" ? "focused" : "none")}>
+        <PaneCommands onNew={handlers.b} />
+      </LayoutPaneContext>
+      <LayoutPaneContext value={pane("c", related ? "related" : "none")}>
+        <PaneCommands onNew={handlers.related} thread />
+      </LayoutPaneContext>
+    </>
+  );
+}
+
+describe("usePaneCommands", () => {
+  it("routes a key to the focused pane alone and follows focus to another pane", async () => {
+    const handlers = { a: vi.fn(), b: vi.fn(), related: vi.fn() };
+    await using screen = await render(<Panes focused="a" handlers={handlers} />);
+
+    press("k");
+    expect(handlers.a).toHaveBeenCalledOnce();
+    expect(handlers.b).not.toHaveBeenCalled();
+    expect(handlers.related).not.toHaveBeenCalled();
+
+    await screen.rerender(<Panes focused="b" handlers={handlers} />);
+    press("k");
+    expect(handlers.a).toHaveBeenCalledOnce();
+    expect(handlers.b).toHaveBeenCalledOnce();
+
+    await screen.rerender(<Panes focused={null} related handlers={handlers} />);
+    press("k");
+    expect(handlers.a).toHaveBeenCalledOnce();
+    expect(handlers.b).toHaveBeenCalledOnce();
+    expect(handlers.related).toHaveBeenCalledOnce();
   });
 });
