@@ -13149,5 +13149,7 @@
   "cdbebf9e71178f79": "Entre no Tailscale nos dois PCs e ative o HTTPS na sua rede Tailscale. O T3 Code será reiniciado para configurar a conexão.",
   "d8f3e4adb3320a9a": "Baixar o Tailscale",
   "8adb9396563b5bf4": "Ativar HTTPS no Tailscale",
-  "4cd23223fba652a3": "Em outro PC na mesma rede Tailscale, abra este link de uso único ou cole-o em Adicionar ambiente para ver e operar as conversas."
+  "4cd23223fba652a3": "Em outro PC na mesma rede Tailscale, abra este link de uso único ou cole-o em Adicionar ambiente para ver e operar as conversas.",
+  "880ae6fdaeccb857": "Tentar configurar novamente",
+  "a873207f8485c1f7": "Reiniciar e tentar novamente"
 }

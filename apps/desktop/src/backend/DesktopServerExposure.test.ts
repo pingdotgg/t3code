@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -98,6 +99,7 @@ function layer(input: {
   readonly spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>;
   readonly desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings>;
   readonly managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>;
+  readonly httpClientLayer?: Layer.Layer<HttpClient.HttpClient>;
 }) {
   const env = { T3CODE_HOME: input.baseDir, ...input.env };
   const layerEnvironment = layerEnvironmentFor(input.baseDir, env);
@@ -109,7 +111,7 @@ function layer(input: {
     Layer.provideMerge(input.desktopSettingsLayer ?? DesktopAppSettings.layer),
     Layer.provideMerge(input.managedPolicyLayer ?? DesktopManagedPolicy.layerTest()),
     Layer.provideMerge(NodeFileSystem.layer),
-    Layer.provideMerge(NodeHttpClient.layerUndici),
+    Layer.provideMerge(input.httpClientLayer ?? NodeHttpClient.layerUndici),
     Layer.provideMerge(input.spawnerLayer ?? layerMockSpawner()),
     Layer.provideMerge(layerNetwork),
     Layer.provideMerge(DesktopConfig.layerTest(env)),
@@ -128,10 +130,7 @@ const withHarness = <A, E, R>(
     | DesktopServerExposure.DesktopServerExposure
     | DesktopAppSettings.DesktopAppSettings
   >,
-  env: Record<string, string | undefined> = {},
-  spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>,
-  desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings>,
-  managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>,
+  options: Omit<Parameters<typeof layer>[0], "baseDir" | "networkInterfaces"> = {},
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -143,10 +142,7 @@ const withHarness = <A, E, R>(
         layer({
           baseDir,
           networkInterfaces,
-          env,
-          ...(spawnerLayer ? { spawnerLayer } : {}),
-          ...(desktopSettingsLayer ? { desktopSettingsLayer } : {}),
-          ...(managedPolicyLayer ? { managedPolicyLayer } : {}),
+          ...options,
         }),
       ),
     );
@@ -174,10 +170,11 @@ describe("DesktopServerExposure", () => {
         assert.deepEqual(yield* serverExposure.getAdvertisedEndpoints, endpoints);
         assert.equal(statusReads, 1);
       }),
-      {},
-      layerMockSpawner(`{"Self":{"TailscaleIPs":["100.74.126.34"]}}`, () => {
-        statusReads += 1;
-      }),
+      {
+        spawnerLayer: layerMockSpawner(`{"Self":{"TailscaleIPs":["100.74.126.34"]}}`, () => {
+          statusReads += 1;
+        }),
+      },
     );
   });
 
@@ -218,7 +215,11 @@ describe("DesktopServerExposure", () => {
         assert.isFalse(backendConfig.tailscaleServeEnabled);
         // Choosing them again while the policy applies does not widen the backend either.
         yield* serverExposure.setMode("network-accessible");
-        yield* serverExposure.setTailscaleServeEnabled({ enabled: true });
+        const retry = yield* serverExposure.setTailscaleServeEnabled({
+          enabled: true,
+          retry: true,
+        });
+        assert.isFalse(retry.requiresRelaunch);
         assert.equal((yield* serverExposure.backendConfig).bindHost, "127.0.0.1");
         assert.isFalse((yield* serverExposure.backendConfig).tailscaleServeEnabled);
         // The saved choice returns once the policy allows it.
@@ -226,14 +227,13 @@ describe("DesktopServerExposure", () => {
         assert.equal(saved.serverExposureMode, "network-accessible");
         assert.isTrue(saved.tailscaleServeEnabled);
       }),
-      {},
-      undefined,
-      undefined,
-      DesktopManagedPolicy.layerTest({
-        schemaVersion: 1,
-        organization: "Example Corp",
-        limits: { clients: ["desktop"] },
-      }),
+      {
+        managedPolicyLayer: DesktopManagedPolicy.layerTest({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { clients: ["desktop"] },
+        }),
+      },
     ),
   );
 
@@ -312,9 +312,11 @@ describe("DesktopServerExposure", () => {
     );
   });
 
-  it.effect("persists tailscale serve preferences atomically and reports no-op updates", () =>
-    withHarness(
-      emptyNetworkInterfaces,
+  it.effect("retries unavailable Tailscale HTTPS with LAN access off and the saved port", () => {
+    const httpsUrl = "https://desktop.example.ts.net:8443/";
+    let serveAvailable = false;
+    return withHarness(
+      lanNetworkInterfaces,
       Effect.gen(function* () {
         const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
@@ -329,6 +331,12 @@ describe("DesktopServerExposure", () => {
         assert.equal(changed.requiresRelaunch, true);
         assert.equal(changed.state.tailscaleServeEnabled, true);
         assert.equal(changed.state.tailscaleServePort, 8443);
+        const httpsEndpoint = serverExposure.getAdvertisedEndpoints.pipe(
+          Effect.map((endpoints) =>
+            endpoints.find((endpoint) => endpoint.httpBaseUrl === httpsUrl),
+          ),
+        );
+        assert.equal((yield* httpsEndpoint)?.status, "unavailable");
 
         const unchanged = yield* serverExposure.setTailscaleServeEnabled({
           enabled: true,
@@ -336,12 +344,51 @@ describe("DesktopServerExposure", () => {
         });
         assert.equal(unchanged.requiresRelaunch, false);
 
+        const retried = yield* serverExposure.setTailscaleServeEnabled({
+          enabled: true,
+          port: 8443,
+          retry: true,
+        });
+        assert.isTrue(retried.requiresRelaunch);
+        assert.deepEqual(retried.state, unchanged.state);
+        const restartedState = yield* serverExposure.configureFromSettings({ port: 4173 });
+        assert.equal(restartedState.mode, "local-only");
+        const backendConfig = yield* serverExposure.backendConfig;
+        assert.equal(backendConfig.bindHost, "127.0.0.1");
+        assert.isTrue(backendConfig.tailscaleServeEnabled);
+        assert.equal(backendConfig.tailscaleServePort, 8443);
+        serveAvailable = true;
+        assert.equal((yield* httpsEndpoint)?.status, "available");
+
         const persisted = yield* settings.get;
         assert.equal(persisted.tailscaleServeEnabled, true);
         assert.equal(persisted.tailscaleServePort, 8443);
       }),
-    ),
-  );
+      {
+        spawnerLayer: layerMockSpawner(`{"Self":{"DNSName":"desktop.example.ts.net."}}`),
+        httpClientLayer: Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            const reachable = new URL(request.url).hostname === "127.0.0.1" || serveAvailable;
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                reachable
+                  ? Response.json({
+                      environmentId: "desktop-backend",
+                      label: "T3 server",
+                      platform: { os: "windows", arch: "x64" },
+                      serverVersion: "0.1.9",
+                      capabilities: { repositoryIdentity: true },
+                    })
+                  : new Response(null, { status: 503 }),
+              ),
+            );
+          }),
+        ),
+      },
+    );
+  });
 
   it.effect("keeps a Tailscale Serve change made while a mode change is saving", () =>
     Effect.gen(function* () {
@@ -384,9 +431,7 @@ describe("DesktopServerExposure", () => {
           assert.equal(state.tailscaleServeEnabled, true);
           assert.equal(state.tailscaleServePort, 8443);
         }),
-        {},
-        undefined,
-        settingsLayer,
+        { desktopSettingsLayer: settingsLayer },
       );
     }),
   );
@@ -483,13 +528,14 @@ describe("DesktopServerExposure", () => {
             assert.equal(statusReads, previousReads + 1);
           }
         }),
-        {},
-        layerMockSpawner(
-          () => statusJson,
-          () => {
-            statusReads += 1;
-          },
-        ),
+        {
+          spawnerLayer: layerMockSpawner(
+            () => statusJson,
+            () => {
+              statusReads += 1;
+            },
+          ),
+        },
       );
     },
   );
@@ -512,8 +558,10 @@ describe("DesktopServerExposure", () => {
         );
       }),
       {
-        T3CODE_DESKTOP_LAN_HOST: "100.90.1.2",
-        T3CODE_DESKTOP_HTTPS_ENDPOINTS: "https://public.example.test",
+        env: {
+          T3CODE_DESKTOP_LAN_HOST: "100.90.1.2",
+          T3CODE_DESKTOP_HTTPS_ENDPOINTS: "https://public.example.test",
+        },
       },
     ),
   );

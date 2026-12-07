@@ -13175,5 +13175,7 @@
   "cdbebf9e71178f79": "在两台电脑上登录 Tailscale，并为 Tailscale 网络启用 HTTPS。T3 Code 将重启以设置连接。",
   "d8f3e4adb3320a9a": "下载 Tailscale",
   "8adb9396563b5bf4": "在 Tailscale 中启用 HTTPS",
-  "4cd23223fba652a3": "在同一 Tailscale 网络中的另一台电脑上打开此一次性链接，或将其粘贴到「添加环境」，即可查看和操作会话。"
+  "4cd23223fba652a3": "在同一 Tailscale 网络中的另一台电脑上打开此一次性链接，或将其粘贴到「添加环境」，即可查看和操作会话。",
+  "880ae6fdaeccb857": "重试设置",
+  "a873207f8485c1f7": "重启并重试"
 }

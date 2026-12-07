@@ -13156,5 +13156,7 @@
   "cdbebf9e71178f79": "Logga in på Tailscale på båda datorerna och aktivera HTTPS för ditt Tailscale-nätverk. T3 Code startas om för att konfigurera anslutningen.",
   "d8f3e4adb3320a9a": "Hämta Tailscale",
   "8adb9396563b5bf4": "Aktivera HTTPS i Tailscale",
-  "4cd23223fba652a3": "På en annan dator i samma Tailscale-nätverk öppnar du engångslänken eller klistrar in den i Lägg till miljö för att visa och styra trådar."
+  "4cd23223fba652a3": "På en annan dator i samma Tailscale-nätverk öppnar du engångslänken eller klistrar in den i Lägg till miljö för att visa och styra trådar.",
+  "880ae6fdaeccb857": "Försök konfigurera igen",
+  "a873207f8485c1f7": "Starta om och försök igen"
 }

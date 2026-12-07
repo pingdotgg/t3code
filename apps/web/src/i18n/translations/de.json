@@ -13149,5 +13149,7 @@
   "cdbebf9e71178f79": "Melde dich auf beiden PCs bei Tailscale an und aktiviere HTTPS für dein Tailscale-Netzwerk. T3 Code wird neu gestartet, um die Verbindung einzurichten.",
   "d8f3e4adb3320a9a": "Tailscale herunterladen",
   "8adb9396563b5bf4": "HTTPS in Tailscale aktivieren",
-  "4cd23223fba652a3": "Öffne diesen einmalig nutzbaren Link auf einem anderen PC im selben Tailscale-Netzwerk oder füge ihn unter „Umgebung hinzufügen“ ein, um Threads anzusehen und zu steuern."
+  "4cd23223fba652a3": "Öffne diesen einmalig nutzbaren Link auf einem anderen PC im selben Tailscale-Netzwerk oder füge ihn unter „Umgebung hinzufügen“ ein, um Threads anzusehen und zu steuern.",
+  "880ae6fdaeccb857": "Einrichtung erneut versuchen",
+  "a873207f8485c1f7": "Neu starten und erneut versuchen"
 }

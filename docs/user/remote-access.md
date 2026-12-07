@@ -214,7 +214,8 @@ same way to operate threads in both directions. To remove the route, select
 On Linux, T3 Code also needs permission to manage Tailscale; see
 [operator permission](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)
 for non-root users. If any of these is missing, T3 Code still starts but can't
-add the HTTPS route.
+add the HTTPS route. After correcting the Tailscale setup, choose **Retry setup**
+in the **Tailscale HTTPS** row to restart T3 Code and create the route.
 
 To start a command-line server with Tailscale HTTPS:
 

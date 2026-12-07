@@ -13158,5 +13158,7 @@
   "cdbebf9e71178f79": "Sign in to Tailscale on both PCs and enable HTTPS for your Tailscale network. T3 Code will restart to set up the connection.",
   "d8f3e4adb3320a9a": "Get Tailscale",
   "8adb9396563b5bf4": "Enable HTTPS in Tailscale",
-  "4cd23223fba652a3": "On another PC on the same Tailscale network, open this one-time link or paste it into Add environment to view and operate threads."
+  "4cd23223fba652a3": "On another PC on the same Tailscale network, open this one-time link or paste it into Add environment to view and operate threads.",
+  "880ae6fdaeccb857": "Retry setup",
+  "a873207f8485c1f7": "Restart and retry"
 }

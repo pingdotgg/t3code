@@ -412,6 +412,7 @@ function ConnectionsSettingsContent({
   const isWslConfirmDialogOpen = pendingWslChange !== null;
   const [pendingTailscaleSetup, setPendingTailscaleSetup] = useState<{
     readonly endpoint: AdvertisedEndpoint | null;
+    readonly retry: boolean;
   } | null>(null);
   const [disableTailscaleServeDialogOpen, setDisableTailscaleServeDialogOpen] = useState(false);
   const [tailscaleServePortInput, setTailscaleServePortInput] = useState(
@@ -568,13 +569,14 @@ function ConnectionsSettingsContent({
       !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
     )
       return;
-    if (!isTailscaleServePortValid) return;
+    if (!pendingTailscaleSetup || !isTailscaleServePortValid) return;
     setIsUpdatingTailscaleServe(true);
     setDesktopServerExposureMutationError(null);
     const settled = await settlePromise(async () => {
       await desktopBridge.setTailscaleServeEnabled({
         enabled: true,
         port: parsedTailscaleServePort,
+        ...(pendingTailscaleSetup.retry ? { retry: true } : {}),
       });
       refreshDesktopNetworkAccessState();
       setPendingTailscaleSetup(null);
@@ -597,11 +599,11 @@ function ConnectionsSettingsContent({
     setIsUpdatingTailscaleServe(false);
   };
 
-  const handleStartTailscaleServeSetup = (endpoint: AdvertisedEndpoint | null) => {
+  const handleStartTailscaleServeSetup = (endpoint: AdvertisedEndpoint | null, retry = false) => {
     setTailscaleServePortInput(
       String(desktopServerExposureState?.tailscaleServePort ?? DEFAULT_TAILSCALE_SERVE_PORT),
     );
-    setPendingTailscaleSetup({ endpoint });
+    setPendingTailscaleSetup({ endpoint, retry });
   };
 
   const handleConfirmTailscaleServeDisable = async () => {
@@ -1173,10 +1175,10 @@ function ConnectionsSettingsContent({
             <Button
               size="sm"
               variant="outline"
-              disabled={desktopNetworkAccess.isPending || isUpdatingTailscaleServe}
-              onClick={refreshDesktopNetworkAccessState}
+              disabled={isUpdatingTailscaleServe}
+              onClick={() => handleStartTailscaleServeSetup(tailscaleHttpsEndpoint, true)}
             >
-              <T>Check again</T>
+              <T>Retry setup</T>
             </Button>
           ) : null}
           {readyTailscaleEndpoint &&
@@ -1870,6 +1872,8 @@ function ConnectionsSettingsContent({
                       <Spinner size="sm" />
                       <T>Restarting…</T>
                     </>
+                  ) : pendingTailscaleSetup?.retry ? (
+                    gt("Restart and retry")
                   ) : (
                     gt("Enable")
                   )}

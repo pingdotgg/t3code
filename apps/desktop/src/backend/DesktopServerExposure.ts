@@ -285,6 +285,7 @@ export class DesktopServerExposure extends Context.Service<
     readonly setTailscaleServeEnabled: (input: {
       readonly enabled: boolean;
       readonly port?: number;
+      readonly retry?: boolean;
     }) => Effect.Effect<DesktopServerExposureChange, DesktopTailscaleServePersistenceError>;
     readonly getAdvertisedEndpoints: Effect.Effect<readonly AdvertisedEndpoint[]>;
   }
@@ -566,7 +567,11 @@ export const make = Effect.gen(function* () {
   }, changePermit.withPermit);
 
   const setTailscaleServeEnabled = Effect.fn("desktop.serverExposure.setTailscaleServeEnabled")(
-    function* (input: { readonly enabled: boolean; readonly port?: number }) {
+    function* (input: {
+      readonly enabled: boolean;
+      readonly port?: number;
+      readonly retry?: boolean;
+    }) {
       yield* Effect.annotateCurrentSpan({
         enabled: input.enabled,
         ...(input.port === undefined ? {} : { port: input.port }),
@@ -595,7 +600,8 @@ export const make = Effect.gen(function* () {
 
       return {
         state: toContractState(nextState),
-        requiresRelaunch: result.changed,
+        requiresRelaunch:
+          result.changed || (input.retry === true && nextState.tailscaleServeEnabled),
       };
     },
     changePermit.withPermit,
