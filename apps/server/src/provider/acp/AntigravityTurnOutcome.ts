@@ -15,6 +15,8 @@ import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityPro
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
+// CORTEX_STEP_TYPE_USER_INPUT: the agent saved the prompt before starting model work.
+const USER_INPUT_STEP_TYPE = 14;
 // CORTEX_STEP_TYPE_PLANNER_RESPONSE: the model answered within this turn.
 const PLANNER_RESPONSE_STEP_TYPE = 15;
 // CORTEX_STEP_STATUS_DONE.
@@ -83,6 +85,7 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
+  readonly onlyUserInput: boolean;
 }
 
 class AntigravitySessionLogError extends Schema.TaggedError<AntigravitySessionLogError>()(
@@ -128,7 +131,7 @@ const lastStepAfter =
       undefined;
     const row = database
       .prepare(
-        `SELECT step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
+        `SELECT idx, step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
            substr(step_payload, 1, ?) AS payload
          FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
       )
@@ -143,6 +146,10 @@ const lastStepAfter =
       status: typeof row.status === "number" ? row.status : null,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
+      onlyUserInput:
+        row.type === USER_INPUT_STEP_TYPE &&
+        database.prepare("SELECT min(idx) AS idx FROM steps WHERE idx > ?").get(index)?.idx ===
+          row.idx,
     };
   };
 
@@ -290,10 +297,27 @@ function turnFailure(
 
 const conversationSegments = ["antigravity-acp", "conversations"];
 
+const emptyPromptFailure = {
+  failure: makeProviderFailure({
+    class: "provider_error",
+    message: "Antigravity ended the turn without answering. Send a message to try again.",
+    code: "ANTIGRAVITY_EMPTY_TURN",
+    retryable: true,
+  }),
+  threadDisposition: "reusable",
+  resumeWith: "Please answer the preceding user request.",
+  reconnectBeforeResume: true,
+} as const;
+
+interface PromptOutcomeOptions {
+  readonly retired?: boolean;
+  readonly checkEmptyTurn?: boolean;
+}
+
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
-) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
+  options?: PromptOutcomeOptions,
+) => Effect.Effect<ReturnType<typeof turnFailure> | typeof emptyPromptFailure | "completed">;
 
 interface PromptBaseline {
   readonly root: string;
@@ -369,7 +393,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       : startIndex;
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean },
+    options?: PromptOutcomeOptions,
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = yield* Effect.tryPromise({
@@ -392,6 +416,16 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
+    if (
+      failure === undefined &&
+      !retired &&
+      options?.checkEmptyTurn === true &&
+      result.stopReason === "end_turn" &&
+      result.usage == null &&
+      step?.onlyUserInput === true
+    ) {
+      return emptyPromptFailure;
+    }
     // The reply finished but session/prompt never answered.
     const finished =
       retired &&

@@ -150,7 +150,7 @@ describe("watchAntigravityPromptOutcome", () => {
       const turn = (
         steps: ReadonlyArray<readonly [number, Uint8Array]>,
         result: EffectAcpSchema.PromptResponse = { stopReason: "end_turn" },
-        options?: { readonly retired?: boolean },
+        options?: Parameters<Effect.Success<ReturnType<typeof watchAntigravityPromptOutcome>>>[1],
       ) =>
         Effect.gen(function* () {
           const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
@@ -167,6 +167,23 @@ describe("watchAntigravityPromptOutcome", () => {
           [PLANNER_RESPONSE, reply],
         ]),
       );
+      // The affected Antigravity worker persisted only the user input and returned end_turn.
+      assert.deepInclude(yield* turn([[USER_INPUT, input]], undefined, { checkEmptyTurn: true }), {
+        reconnectBeforeResume: true,
+        resumeWith: "Please answer the preceding user request.",
+      });
+      assert.isUndefined(yield* turn([], undefined, { checkEmptyTurn: true }));
+      assert.isUndefined(
+        yield* turn(
+          [
+            [TOOL, reply],
+            [USER_INPUT, input],
+          ],
+          undefined,
+          { checkEmptyTurn: true },
+        ),
+      );
+      assert.isUndefined(yield* turn([[USER_INPUT, input]]));
       assert.deepEqual(
         yield* turn([
           [USER_INPUT, input],

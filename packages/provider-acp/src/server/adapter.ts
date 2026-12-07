@@ -449,11 +449,12 @@ interface AcpPromptOutcomeFailure {
   readonly threadDisposition: "reusable" | "broken";
   /** The native session can carry on: the turn resends this prompt once before failing. */
   readonly resumeWith?: string;
+  readonly reconnectBeforeResume?: boolean;
 }
 
 type AcpPromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
+  options?: { readonly retired?: boolean; readonly checkEmptyTurn?: boolean },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
 export interface AcpAdapterV2Flavor {
@@ -11132,6 +11133,49 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return true;
         });
 
+        const activateConfiguredSession = Effect.fnUntraced(function* (
+          sessionId: string,
+          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+        ) {
+          const activated = yield* activateSession(sessionId, turnInput.threadId);
+          yield* Ref.set(activeSessionId, activated.sessionId);
+          yield* Ref.set(loadingSessionId, null);
+          yield* setActiveSessionSetup(activated);
+          // A failed configure must reload the session's options on the next send.
+          yield* configureSession(
+            activated,
+            turnInput.modelSelection,
+            turnInput.runtimePolicy,
+          ).pipe(Effect.onError(() => Ref.set(activeSessionId, null)));
+          yield* Ref.set(activeSelection, turnInput.modelSelection);
+          yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
+        });
+
+        const hasPromptActivity = (context: ActiveAcpTurn) =>
+          context.itemOrdinals.size > (context.providerRetry === undefined ? 0 : 1) ||
+          context.assistant.current !== null ||
+          context.reasoning.current !== null ||
+          context.tools.size > 0 ||
+          context.pendingPromptSteers.length > 0;
+
+        const canReconnectForPromptRetry = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          if (hasPromptActivity(context) || hasSurvivingBackgroundWork(context)) return false;
+          if (
+            openAgentRequests.size > 0 ||
+            (yield* Ref.get(pendingRuntimeRequests)).size > 0 ||
+            (yield* Ref.get(nativeResponseAcknowledgements)).size > 0 ||
+            trailingTranscriptDrains.size > 0
+          ) {
+            return false;
+          }
+          if (yield* sessionHasPendingBackgroundWork) return false;
+          if (flavor.outlivingSubagentsAtWork === undefined) return true;
+          return (
+            (yield* flavor.outlivingSubagentsAtWork({ sessionId: context.nativeThreadId }))
+              .length === 0
+          );
+        });
+
         const commitAcpAppContext = Effect.fnUntraced(function* (input: {
           readonly context: ActiveAcpTurn;
           readonly entries: ReadonlyArray<AcpAppContextEntry>;
@@ -11183,6 +11227,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               | undefined;
             readonly compactSession: AcpAdapterV2Flavor["compactSession"];
+            readonly checkEmptyTurn?: boolean;
+            readonly emptyTurnRetryFailure?: AcpPromptOutcomeFailure;
           },
         ): Effect.Effect<void> => {
           const sequence = ++context.promptSequence;
@@ -11214,12 +11260,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               runRuntimeCallbackAtGeneration(
                 settle.generation,
                 Effect.gen(function* () {
+                  // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
+                  const outcome =
+                    settle.checkPromptOutcome === undefined ||
+                    context.finalized ||
+                    context.interrupted ||
+                    followsAgentWorkState ||
+                    superseded() ||
+                    result.stopReason === "error" ||
+                    result.stopReason === "cancelled"
+                      ? undefined
+                      : yield* settle.checkPromptOutcome(result, {
+                          checkEmptyTurn:
+                            settle.checkEmptyTurn === true && !hasPromptActivity(context),
+                        });
+                  const hiddenFailure =
+                    outcome === "completed"
+                      ? undefined
+                      : (outcome ??
+                        (!context.interrupted &&
+                        result.stopReason === "end_turn" &&
+                        result.usage == null &&
+                        !hasPromptActivity(context)
+                          ? settle.emptyTurnRetryFailure
+                          : undefined));
                   // Record delivery only for this runtime: a replacement can reuse the session id.
                   // Grok cancels locally, refusals discard the prompt, and errors need a retry.
                   // Native compaction sends no prompt, and the compacted session needs the notes.
                   if (settle.compactSession !== undefined) {
                     yield* markSessionCompacted(context.nativeThreadId);
                   } else if (
+                    hiddenFailure === undefined &&
                     result.stopReason !== "cancelled" &&
                     result.stopReason !== "refusal" &&
                     result.stopReason !== "error"
@@ -11268,21 +11339,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     rollbackOfferedAppContext();
                   }
                   if (context.finalized || followsAgentWorkState || superseded()) return;
-                  // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
-                  const outcome =
-                    settle.checkPromptOutcome === undefined ||
-                    context.interrupted ||
-                    result.stopReason === "error" ||
-                    result.stopReason === "cancelled"
-                      ? undefined
-                      : yield* settle.checkPromptOutcome(result);
-                  const hiddenFailure = outcome === "completed" ? undefined : outcome;
                   const resumeWith = hiddenFailure?.resumeWith;
+                  const reconnect = hiddenFailure?.reconnectBeforeResume === true;
+                  const canReconnect = !reconnect || (yield* canReconnectForPromptRetry(context));
                   if (
                     hiddenFailure !== undefined &&
                     resumeWith !== undefined &&
                     steersWithPrompt &&
-                    !context.outcomeResumed
+                    !context.outcomeResumed &&
+                    canReconnect
                   ) {
                     context.outcomeResumed = true;
                     yield* reportProviderRetry({
@@ -11298,26 +11363,34 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         message: { ...context.input.message, text: resumeWith, attachments: [] },
                       },
                       false,
+                      reconnect
+                        ? { generation: settle.generation, sequence, failure: hiddenFailure }
+                        : undefined,
                     ).pipe(
-                      Effect.catchCause(() =>
-                        runRuntimeCallbackAtGeneration(
-                          settle.generation,
-                          Effect.gen(function* () {
-                            if (context.finalized || context.interrupted) return;
+                      Effect.catchCause(() => {
+                        const failResume = Effect.gen(function* () {
+                          if (context.finalized || context.interrupted || superseded()) return;
+                          if (!reconnect || (yield* canReconnectForPromptRetry(context))) {
                             yield* requireRuntimeRestart;
-                            yield* terminalizeOpenForegroundTools(context, "failed");
-                            yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
-                              childTurnsContinue: hasSurvivingBackgroundWork(context),
-                              threadDisposition: hiddenFailure.threadDisposition,
-                            });
-                          }),
-                        ),
-                      ),
+                          }
+                          yield* terminalizeOpenForegroundTools(context, "failed");
+                          yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
+                            childTurnsContinue: hasSurvivingBackgroundWork(context),
+                            threadDisposition: hiddenFailure.threadDisposition,
+                          });
+                        });
+                        // Reconnecting may have replaced the old callback generation.
+                        return reconnect
+                          ? runtimeCallbackPermit.withPermit(failResume)
+                          : runRuntimeCallbackAtGeneration(settle.generation, failResume).pipe(
+                              Effect.asVoid,
+                            );
+                      }),
                       Effect.forkIn(sessionScope),
                     );
                     return;
                   }
-                  if (hiddenFailure !== undefined) {
+                  if (hiddenFailure !== undefined && canReconnect) {
                     yield* requireRuntimeRestart;
                   }
                   const failure =
@@ -11500,19 +11573,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const needsSessionActivation =
               (yield* Ref.get(activeSessionId)) !== requestedSessionId || restartAfterInterrupt;
             if (needsSessionActivation) {
-              const activated = yield* activateSession(requestedSessionId, turnInput.threadId);
-              yield* Ref.set(activeSessionId, activated.sessionId);
-              yield* Ref.set(loadingSessionId, null);
-              yield* setActiveSessionSetup(activated);
-              // An activation reply can lack a usable model list. After a failed configure, the
-              // next send activates again instead of reusing that list.
-              yield* configureSession(
-                activated,
-                turnInput.modelSelection,
-                turnInput.runtimePolicy,
-              ).pipe(Effect.onError(() => Ref.set(activeSessionId, null)));
-              yield* Ref.set(activeSelection, turnInput.modelSelection);
-              yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
+              yield* activateConfiguredSession(requestedSessionId, turnInput);
             } else {
               const configuredSelection = yield* Ref.get(activeSelection);
               const configuredInteractionMode = yield* Ref.get(activeInteractionMode);
@@ -11917,6 +11978,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 promptParts,
                 appContext: initialAppContext,
                 compactSession,
+                checkEmptyTurn:
+                  compactSession === undefined &&
+                  !turnInput.message.text.trimStart().startsWith("/"),
               },
             ).pipe(Effect.forkIn(sessionScope));
           },
@@ -11947,6 +12011,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const steerWithPrompt = Effect.fn("AcpAdapterV2.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
           trackSteer = true,
+          reconnect?: {
+            readonly generation: number;
+            readonly sequence: number;
+            readonly failure: AcpPromptOutcomeFailure;
+          },
         ) {
           const isNativeSlashCommand = turnInput.message.text.trimStart().startsWith("/");
           const text = yield* providerMessageTextWithAttachmentPaths({
@@ -11972,6 +12041,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   driver,
                   detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
                 });
+              }
+              if (reconnect !== undefined) {
+                const canReconnect = yield* runRuntimeCallbackAtGeneration(
+                  reconnect.generation,
+                  Effect.gen(function* () {
+                    if (context.promptSequence !== reconnect.sequence) return false;
+                    if (!(yield* canReconnectForPromptRetry(context))) return false;
+                    yield* advanceRuntimeCallbackGeneration;
+                    yield* requireRuntimeRestart;
+                    return true;
+                  }),
+                );
+                if (!Option.contains(canReconnect, true)) {
+                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver,
+                    detail: "The agent started work before its empty turn could be retried.",
+                  });
+                }
+                yield* restartRuntimeAfterTeardownIfRequired(turnInput.threadId);
+                yield* activateConfiguredSession(context.nativeThreadId, context.input);
               }
               const generation = yield* Ref.get(runtimeCallbackGeneration);
               const checkPromptOutcome =
@@ -12195,6 +12284,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       promptParts: null,
                       appContext: steerAppContext,
                       compactSession: undefined,
+                      ...(reconnect === undefined
+                        ? {}
+                        : { emptyTurnRetryFailure: reconnect.failure }),
                     },
                   ).pipe(Effect.forkIn(sessionScope));
                   yield* Deferred.succeed(released, undefined);

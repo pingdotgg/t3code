@@ -1325,17 +1325,21 @@ describe("AcpAdapterV2", () => {
       );
     }).pipe(Effect.provide(layerTest)),
   );
-  it.live("resends a resumable outcome failure's prompt once before failing the turn", () =>
+  it.live.each(["in place", "after reconnect", "with background work"])("retries %s", (mode) =>
     Effect.gen(function* () {
+      const reconnect = mode !== "in place";
+      const backgroundWork = mode === "with background work";
       const instanceId = ProviderInstanceId.make("acp-test-prompt-resume");
       const threadId = ThreadId.make("thread-acp-prompt-resume");
-      const notFound = {
+      const failure = {
         class: "provider_error",
-        message: "Requested entity was not found.",
-        code: "NOT_FOUND",
+        message: reconnect ? "The agent did not answer." : "Requested entity was not found.",
+        code: reconnect ? "EMPTY_TURN" : "NOT_FOUND",
         retryable: true,
       } as const;
       const promptTexts: Array<string> = [];
+      const promptWorkers: Array<number> = [];
+      const restoredSessions: Array<string> = [];
       // Checks 1, 3 and 4 fail: turn 1 resumes and completes, turn 2 fails after one resume.
       let checks = 0;
       const watchedChecks: Array<unknown> = [];
@@ -1347,6 +1351,19 @@ describe("AcpAdapterV2", () => {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           steersWithPrompt: () => true,
+          ...(backgroundWork
+            ? {
+                outlivingSubagentsAtWork: () =>
+                  Effect.succeed([
+                    {
+                      nativeTaskId: "task-still-running",
+                      childSessionId: "child-still-running",
+                      title: "Background work",
+                      prompt: "Continue the background task",
+                    },
+                  ]),
+              }
+            : {}),
           watchPromptOutcome: (_sessionId, turnStart) =>
             Effect.sync(() => {
               checks += 1;
@@ -1354,11 +1371,16 @@ describe("AcpAdapterV2", () => {
                 checks === 2
                   ? undefined
                   : {
-                      failure: notFound,
+                      failure,
                       threadDisposition: "reusable" as const,
                       resumeWith: "continue",
+                      reconnectBeforeResume: reconnect,
                     };
-              const check = () => Effect.succeed(outcome);
+              const check = (
+                _result: EffectAcpSchema.PromptResponse,
+                options?: { readonly checkEmptyTurn?: boolean },
+              ) =>
+                Effect.succeed(reconnect && options?.checkEmptyTurn !== true ? undefined : outcome);
               watchedChecks.push(check);
               turnStarts.push(turnStart);
               return check;
@@ -1366,16 +1388,29 @@ describe("AcpAdapterV2", () => {
           makeRuntime: makeMockRuntime({
             childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
             mockAgentPath: yield* bundledMockAgentPath,
-            wrapRuntime: (runtime) => ({
+            wrapRuntime: (runtime, worker) => ({
               ...runtime,
-              prompt: (payload) =>
-                Effect.sync(() => {
+              loadSession: (sessionId, activationOptions) =>
+                Effect.sync(() => restoredSessions.push(sessionId)).pipe(
+                  Effect.andThen(runtime.loadSession(sessionId, activationOptions)),
+                ),
+              prompt: (payload, promptOptions) =>
+                Effect.gen(function* () {
+                  if (promptOptions?.dispatched !== undefined) {
+                    yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                  }
+                  promptWorkers.push(worker);
                   promptTexts.push(
                     payload.prompt
                       .flatMap((block) => (block.type === "text" ? [block.text] : []))
                       .join("\n"),
                   );
-                  return { stopReason: "end_turn" as const };
+                  return {
+                    stopReason: "end_turn" as const,
+                    ...(reconnect && promptWorkers.length === 2
+                      ? { usage: { inputTokens: 25, outputTokens: 4, totalTokens: 29 } }
+                      : {}),
+                  };
                 }),
             }),
           }),
@@ -1428,6 +1463,13 @@ describe("AcpAdapterV2", () => {
 
       const resumed = yield* runTurn(1);
       const completed = resumed.at(-1);
+      if (backgroundWork) {
+        assert.equal(completed?.type === "turn.terminal" ? completed.status : null, "failed");
+        assert.deepEqual(promptWorkers, [1]);
+        assert.deepEqual(restoredSessions, []);
+        assert.deepEqual(retryTitles(resumed), []);
+        return;
+      }
       assert.equal(completed?.type === "turn.terminal" ? completed.status : null, "completed");
       assert.deepEqual(promptTexts.slice(1), ["continue"]);
       assert.deepEqual(retryTitles(resumed), ["Provider retry", "Provider recovered"]);
@@ -1437,8 +1479,15 @@ describe("AcpAdapterV2", () => {
       if (failed?.type !== "turn.terminal" || failed.status !== "failed") {
         return assert.fail("expected a failed terminal");
       }
-      assert.deepEqual(failed.failure, notFound);
+      assert.deepEqual(failed.failure, failure);
       assert.deepEqual(promptTexts.slice(3), ["continue"], "a turn resumes only once");
+      assert.deepEqual(promptWorkers, reconnect ? [1, 2, 2, 3] : [1, 1, 1, 1]);
+      assert.deepEqual(
+        restoredSessions,
+        reconnect
+          ? [providerThread.nativeThreadRef?.nativeId, providerThread.nativeThreadRef?.nativeId]
+          : [],
+      );
       // The resume reads evidence from its whole turn, and a new turn starts over.
       assert.deepEqual(turnStarts, [undefined, watchedChecks[0], undefined, watchedChecks[2]]);
     }).pipe(Effect.provide(layerTest)),
