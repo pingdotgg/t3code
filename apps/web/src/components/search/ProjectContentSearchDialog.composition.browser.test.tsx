@@ -86,7 +86,9 @@ it("counts every match of a file, not only the rendered ones", async () => {
     matchRanges: [],
   }));
   try {
-    await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
+    await using _screen = await render(
+      <ProjectContentSearchDialog onOpenChange={vi.fn()} escapeLabel="Back" />,
+    );
     await page.getByRole("combobox").fill("計画");
     await expect.element(page.getByText("150", { exact: true })).toBeVisible();
   } finally {
