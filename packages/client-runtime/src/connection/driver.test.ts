@@ -1,11 +1,17 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  type ExecutionEnvironmentDescriptor,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 import * as RpcSession from "../rpc/session.ts";
-import type { ConnectionCatalogEntry } from "./catalog.ts";
+import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
+import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
+import { connectionRouteId } from "./routes.ts";
 import * as ConnectionDriver from "./driver.ts";
 import {
   BearerConnectionTarget,
@@ -31,6 +37,64 @@ const ENTRY: ConnectionCatalogEntry = {
 };
 
 describe("ConnectionDriver", () => {
+  it.effect("connects through a compatible backup when the first server is incompatible", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("environment-1");
+      const makeRoute = (kind: "old" | "current", protocol: number) => {
+        const label = "Test environment";
+        const connectionId = `bearer:${kind}`;
+        const httpBaseUrl = `https://${kind}.example.test/`;
+        return {
+          target: new BearerConnectionTarget({ environmentId, label, connectionId }),
+          profile: Option.some(
+            new BearerConnectionProfile({
+              environmentId,
+              label,
+              connectionId,
+              httpBaseUrl,
+              wsBaseUrl: `wss://${kind}.example.test/`,
+            }),
+          ),
+          descriptor: {
+            environmentId,
+            label,
+            serverVersion: kind === "old" ? "1.0.0" : "2.0.0",
+            platform: { os: "linux", arch: "x64" },
+            capabilities: { repositoryIdentity: true },
+            orchestrationProtocolVersion: protocol,
+          } satisfies ExecutionEnvironmentDescriptor,
+        };
+      };
+      const old = makeRoute("old", ORCHESTRATION_PROTOCOL_VERSION - 1);
+      const current = makeRoute("current", ORCHESTRATION_PROTOCOL_VERSION);
+      const result = yield* ConnectionDriver.connectOverRoutes(
+        {
+          target: old.target,
+          profile: old.profile,
+          enabled: true,
+          alternateRoutes: [current],
+        },
+        () => Effect.succeed("answered"),
+        (route) => {
+          const reached = route.target === old.target ? old : current;
+          const error = orchestrationProtocolCompatibilityError(reached.descriptor);
+          return error
+            ? Effect.fail(error)
+            : Effect.succeed({
+                prepared: { target: reached.target } as PreparedConnection,
+                session: {} as RpcSession.RpcSession,
+              });
+        },
+      ).pipe(Effect.scoped, Effect.result);
+
+      expect(
+        result._tag === "Success"
+          ? connectionRouteId(result.success.prepared.target)
+          : result.failure.reason,
+      ).toBe(current.target.connectionId);
+    }),
+  );
+
   it.effect("a silent route's network failure does not hide an answered route's refusal", () =>
     Effect.gen(function* () {
       const refused = new ConnectionBlockedError({
