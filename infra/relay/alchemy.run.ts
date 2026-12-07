@@ -26,7 +26,11 @@ export default Alchemy.Stack(
       Planetscale.providers(),
       PreviewTunnelSweepProvider(),
     ),
-    state: Cloudflare.state(),
+    // A Cloudflare account can hold other Alchemy stacks; RELAY_STATE_STORE_NAME keeps this one's
+    // state in its own store instead of upgrading the account's shared default.
+    state: Cloudflare.state(
+      process.env.RELAY_STATE_STORE_NAME ? { workerName: process.env.RELAY_STATE_STORE_NAME } : {},
+    ),
   },
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;

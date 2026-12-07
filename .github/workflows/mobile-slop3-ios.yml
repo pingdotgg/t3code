@@ -77,6 +77,9 @@ jobs:
           T3CODE_MOBILE_EAS_OWNER: godfreyy
           T3CODE_MOBILE_EAS_SLUG: slop3
           T3CODE_MOBILE_EAS_PROJECT_ID: 31314546-737b-4c5f-b389-7530b4c02aaa
+          T3CODE_RELAY_URL: https://relay.bpafreereceipts.com
+          T3CODE_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsuYnBhZnJlZXJlY2VpcHRzLmNvbSQ
+          T3CODE_CLERK_JWT_TEMPLATE: t3-relay
         run: |
           submit=()
           if [ "$SUBMIT" = "true" ]; then submit=(--auto-submit); fi
