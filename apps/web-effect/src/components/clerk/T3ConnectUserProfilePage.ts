@@ -20,6 +20,7 @@ import {
   GetT3ChatLink,
   RefreshRelayDiscovery,
 } from "../cloud/t3ConnectCommands.ts";
+import { HostRequests } from "../cloud/HostRequests.ts";
 import { InlineLinks } from "../settings/CoreSettingsUi.ts";
 import {
   CreateT3ChatLinkRequest,
@@ -352,6 +353,7 @@ export const T3ConnectUserProfilePage = Html.component({
           m,
         }),
         children: h.div.children(
+          HostRequests(h, { props: { accountId: model.accountId } }),
           usage,
           failure
             ? h.div

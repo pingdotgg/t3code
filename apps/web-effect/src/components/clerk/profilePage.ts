@@ -14,13 +14,13 @@ import { Button, LucideIcon } from "../../ui/index.ts";
 export const T3CHAT_SUBSCRIPTION_URL = "https://t3.chat/settings/subscription";
 
 /** A custom page's header (title, description, action) above its content. */
-export const ProfilePage = <M>(
+export const ProfilePage = <M, R = never>(
   h: Html.H<M>,
   options: {
     readonly title: string;
     readonly description: View.Input<M>;
     readonly action: View.Input<M>;
-    readonly children: View.Input<M>;
+    readonly children: View.Input<M, R>;
   },
 ) =>
   h.div
