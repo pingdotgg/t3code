@@ -847,13 +847,6 @@ export interface AcpAdapterV2Flavor {
   readonly sessionCarriesPullRequestLinking?: (
     initializeResult: EffectAcpSchema.InitializeResponse,
   ) => boolean;
-  /**
-   * True when this session's native system prompt carries `runtimePolicy.extraSystemPrompt`,
-   * so turns omit it from inline runtime instructions.
-   */
-  readonly sessionCarriesExtraSystemPrompt?: (
-    initializeResult: EffectAcpSchema.InitializeResponse,
-  ) => boolean;
 }
 
 /**
@@ -11070,7 +11063,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               : { previousState: previousInstructionState }),
           });
           const sessionSetup = yield* Ref.get(activeSessionSetup);
-          const baseRuntimeInstructions = buildRuntimeInstructions({
+          const runtimeInstructions = buildRuntimeInstructions({
             agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
             harness: flavor.runtimeHarness ?? driver,
             model: turnInput.modelSelection.model,
@@ -11079,17 +11072,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               sessionSetup === null ||
               flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
           });
-          const fallbackExtraSystemPrompt =
-            (sessionSetup === null ||
-              flavor.sessionCarriesExtraSystemPrompt?.(sessionSetup.initializeResult) !== true) &&
-            turnInput.runtimePolicy.extraSystemPrompt !== undefined &&
-            turnInput.runtimePolicy.extraSystemPrompt.trim().length > 0
-              ? turnInput.runtimePolicy.extraSystemPrompt.trim()
-              : undefined;
-          const runtimeInstructions =
-            fallbackExtraSystemPrompt === undefined
-              ? baseRuntimeInstructions
-              : `${baseRuntimeInstructions}\n\n${fallbackExtraSystemPrompt}`;
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
             !isNativeSlashCommand &&

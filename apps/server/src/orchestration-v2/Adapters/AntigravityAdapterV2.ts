@@ -172,19 +172,13 @@ export function makeAntigravityAcpAdapterFlavor(
       const spawnedAt = yield* Clock.currentTimeMillis;
       let profileMcpChecked = profileDirectory === undefined;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
-      const sessionSystemPromptAppend = [
-        PULL_REQUEST_LINKING_INSTRUCTIONS,
-        input.runtimePolicy.extraSystemPrompt?.trim(),
-      ]
-        .filter((part): part is string => part !== undefined && part.length > 0)
-        .join("\n\n");
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
             clientFileReads: true,
-            sessionSystemPromptAppend,
+            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -289,7 +283,6 @@ export function makeAntigravityAcpAdapterFlavor(
     // Antigravity freezes its toolbox per turn, so optional T3 tools run through `tool_call`.
     deferMcpTools: "proxy",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
-    sessionCarriesExtraSystemPrompt: antigravityAppendsSystemPrompt,
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
       buildAntigravityPrompt({

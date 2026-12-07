@@ -176,7 +176,6 @@ const snapshotFromDocument = Effect.fn("ManagedPolicy.snapshotFromDocument")(fun
         ? {}
         : { limits: summarizeLimits(document, lockedInstanceFields) }),
       ...(document.ui === undefined ? {} : { ui: document.ui }),
-      ...(document.braintrust === undefined ? {} : { braintrust: document.braintrust }),
     },
   };
 });

@@ -156,30 +156,54 @@ A top-level `clientSettings` map sets defaults or locks browser/client preferenc
 
 In the `plana` shell, preferences a user has not set default to Swedish, compact tool calls, and Plana's interface font (`fontFamilySans`: `"Instrument Sans Variable"`). Set any of them here to choose a different default.
 
-## Braintrust prompts and tracing
+## Trace agents to Braintrust
 
-An optional top-level `braintrust` block configures non-secret Braintrust settings for server-injected system prompts and `bt trace` agent tracing. Keep `BRAINTRUST_API_KEY` in the server environment—never put API keys in `policy.json`.
+Claude and Codex export OpenTelemetry traces themselves, so tracing is a [provider pin](#providers): pin the exporter settings in the policy and keep the API key out of it. The same pins can carry a system prompt through `launchArgs` (`--append-system-prompt` for Claude, `developer_instructions` for Codex).
 
 ```json
 {
-  "braintrust": {
-    "apiUrl": "https://api-eu.braintrust.dev",
-    "project": "plana-development",
-    "environment": "development",
-    "prompts": {
-      "defaultSlug": "t3-plana-system",
-      "portfolioSlug": "t3-plana-portfolio",
-      "propertySlug": "t3-plana-property"
-    },
-    "tracing": {
-      "enabled": true,
-      "agents": ["claude", "codex"]
+  "limits": {
+    "providers": {
+      "instances": {
+        "claudeAgent": {
+          "locked": true,
+          "environment": [
+            { "name": "CLAUDE_CODE_ENABLE_TELEMETRY", "value": "1" },
+            { "name": "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", "value": "1" },
+            { "name": "OTEL_TRACES_EXPORTER", "value": "otlp" },
+            { "name": "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "value": "http/protobuf" },
+            {
+              "name": "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+              "value": "https://api.braintrust.dev/otel/v1/traces"
+            },
+            {
+              "name": "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+              "value": "x-bt-parent=project_name:plana-development"
+            }
+          ],
+          "launchArgs": "--append-system-prompt 'You are a property analyst working for Plana.'"
+        },
+        "codex": {
+          "locked": true,
+          "launchArgs": "-c 'otel.trace_exporter={otlp-http={endpoint=\"https://api.braintrust.dev/otel/v1/traces\",protocol=\"binary\",headers={\"x-bt-parent\"=\"project_name:plana-development\"}}}' -c 'otel.headers_helper=\"/usr/local/bin/braintrust-otel-headers\"' -c 'developer_instructions=\"You are a property analyst working for Plana.\"'"
+        }
+      }
     }
   }
 }
 ```
 
-See [Braintrust](braintrust.md) for environment variables and turning on tracing.
+Neither agent reads `BRAINTRUST_API_KEY`. Both need the key inside an `Authorization` header, so set it in the host or sandbox environment that runs T3 Code. Agents inherit that environment:
+
+- **Claude**: Set `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $BRAINTRUST_API_KEY"`. Claude merges it with the pinned `OTEL_EXPORTER_OTLP_TRACES_HEADERS`. If the server also exports its own telemetry through `OTEL_EXPORTER_OTLP_ENDPOINT`, it sends this header to that receiver too.
+- **Codex**: Codex sends `otel` headers as fixed text, so it gets the key from a headers helper. Install this script at the pinned path, readable and executable by the user running T3 Code:
+
+  ```sh
+  #!/bin/sh
+  printf '{"Authorization":"Bearer %s"}' "$BRAINTRUST_API_KEY"
+  ```
+
+On the EU data plane, use `https://api-eu.braintrust.dev/otel/v1/traces`. Spans leave out prompts and tool content by default. To include them, also pin `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_TOOL_DETAILS`, or `OTEL_LOG_TOOL_CONTENT` (Claude) or `otel.log_user_prompt=true` (Codex). Locking `codex` disables ChatGPT-managed Codex. Other providers get neither tracing nor the pinned prompt.
 
 ## What a policy does not cover
 

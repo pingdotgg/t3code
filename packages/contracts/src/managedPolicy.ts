@@ -138,48 +138,6 @@ export function effectiveHiddenSurfaces(ui: ManagedPolicyUi | undefined): Readon
   if (ui?.hidden !== undefined) return ui.hidden;
   return resolveUiShell(ui) === "plana" ? PLANA_DEFAULT_HIDDEN_SURFACES : [];
 }
-export const BraintrustTracingAgent = Schema.Literals(["claude", "codex"]);
-export type BraintrustTracingAgent = typeof BraintrustTracingAgent.Type;
-
-const BraintrustEnvironmentSlug = TrimmedNonEmptyString.check(
-  Schema.makeFilter((value: string) => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value), {
-    expected: "a lowercase Braintrust environment slug (e.g. development, production)",
-  }),
-);
-
-export const ManagedPolicyBraintrustPrompts = Schema.Struct({
-  /** Fallback Braintrust prompt slug used for agent sessions. */
-  defaultSlug: Schema.optionalKey(TrimmedNonEmptyString),
-  /** Optional Braintrust prompt slug override for Portfolio / general (scratch) threads. */
-  portfolioSlug: Schema.optionalKey(TrimmedNonEmptyString),
-  /** Optional Braintrust prompt slug override for Property project threads. */
-  propertySlug: Schema.optionalKey(TrimmedNonEmptyString),
-});
-export type ManagedPolicyBraintrustPrompts = typeof ManagedPolicyBraintrustPrompts.Type;
-
-export const ManagedPolicyBraintrustTracing = Schema.Struct({
-  /** Enable Braintrust `bt trace` config and env propagation for spawned agent processes. */
-  enabled: Schema.optionalKey(Schema.Boolean),
-  /** Target Braintrust project for agent traces (defaults to `braintrust.project`). */
-  project: Schema.optionalKey(TrimmedNonEmptyString),
-  /** Agents configured for `bt trace` hooks (defaults to `["claude", "codex"]`). */
-  agents: Schema.optionalKey(Schema.NonEmptyArray(BraintrustTracingAgent)),
-});
-export type ManagedPolicyBraintrustTracing = typeof ManagedPolicyBraintrustTracing.Type;
-
-/**
- * Non-secret Braintrust configuration for system prompt loading and `bt trace` agent tracing.
- * `BRAINTRUST_API_KEY` must always be supplied through the server environment, never here.
- */
-export const ManagedPolicyBraintrust = Schema.Struct({
-  apiUrl: Schema.optionalKey(HttpsUrl),
-  project: Schema.optionalKey(TrimmedNonEmptyString),
-  environment: Schema.optionalKey(BraintrustEnvironmentSlug),
-  prompts: Schema.optionalKey(ManagedPolicyBraintrustPrompts),
-  tracing: Schema.optionalKey(ManagedPolicyBraintrustTracing),
-});
-export type ManagedPolicyBraintrust = typeof ManagedPolicyBraintrust.Type;
-
 export function isUiSurfaceVisible(ui: ManagedPolicyUi | undefined, surface: UiSurface): boolean {
   return !effectiveHiddenSurfaces(ui).includes(surface);
 }
@@ -260,7 +218,6 @@ export const ManagedPolicyDocument = Schema.Struct({
   clientSettings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   limits: Schema.optionalKey(ManagedPolicyLimits),
   ui: Schema.optionalKey(ManagedPolicyUi),
-  braintrust: Schema.optionalKey(ManagedPolicyBraintrust),
 });
 export type ManagedPolicyDocument = typeof ManagedPolicyDocument.Type;
 
@@ -275,7 +232,6 @@ export const ManagedPolicySummary = Schema.Struct({
   /** What the server enforces; a missing key means no limit. */
   limits: Schema.optionalKey(ManagedPolicySummaryLimits),
   ui: Schema.optionalKey(ManagedPolicyUi),
-  braintrust: Schema.optionalKey(ManagedPolicyBraintrust),
 });
 export type ManagedPolicySummary = typeof ManagedPolicySummary.Type;
 

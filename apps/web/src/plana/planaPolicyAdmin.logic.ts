@@ -205,7 +205,6 @@ export function draftToPolicyDocument(draft: PolicyAdminDraft): ManagedPolicyDoc
     },
     ...(hasClientSettings ? { clientSettings: clientEntries } : {}),
     ...(hasLimits ? { limits: mergedLimits } : {}),
-    ...(base?.braintrust !== undefined ? { braintrust: base.braintrust } : {}),
   };
 }
 
