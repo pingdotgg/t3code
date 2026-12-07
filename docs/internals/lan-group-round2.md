@@ -1,5 +1,7 @@
 # 局域网协作第二轮：分工与接口
 
+本文件留作第二轮的分工记录；做完后的结果和规则以 `lan-group-design.md` 第 14 节为准。
+
 需求和取舍见 `lan-group-design.md`（第一轮）和本文件。四条线从同一个提交（`feat/lan-group-round2` 上“接口先行”的提交）分出，各在自己的 worktree 里做，只改自己名下的文件；要改别人名下的文件或接口，先在交接里写清楚，由合并的人处理。
 
 ## 已经定好的接口（不要改形状，只能加可选字段）
@@ -13,7 +15,7 @@
   - 命令：`message.send` 加 `attachmentIds`、`mentionSpans`、`workPlan`（`sequential` / `parallel` 的多步），`text` 可为空；`group.update` 加 `groupAiModel`、`groupAiTrustedDispatchers`、`groupAiRequesterMayApprove`；新增 `task.create`、`task.assignToMyAi`、`task.retry`、`task.remove`、`job-request.upsert`、`job-request.answer`、`job.delegate`；`attachment.upload` 加 `purpose`（message / screenshot）。结果加 `taskIds`。
   - 群信息 `groupAi.modelSelection`、`trustedDispatchers`、`requesterMayApprove`。
   - 个人 AI 设置加 `modelSelection` 和 `groups`（按群：项目、模型、`requesterMayApprove`、`trustedDispatchers`，null 表示沿用默认）。
-  - 上限常量：每条 4 个附件、每群 256 MiB、AI 派活每根任务 8 个、最深 3 层、可直接显示的图片类型。用到后去掉它们的 `@public` 标记。
+  - 上限常量：每条 4 个附件、每群 256 MiB、AI 派活每根任务 8 个、最深 3 层、可直接显示的图片类型（都已用上，`@public` 标记已去掉）。
 - ports（`apps/server/src/lanGroup/ports/`）：
   - `LanGroupBoard`：命令多了 5 种（task.* 和 job.delegate）；`createTask` 可带 `attachments`、`origin`、`waitsOn`；新增 `createWorkPlan`。
   - `LanGroupBus`：`postMessage` 可带 `attachments`、`mentionSpans`；新增 `getMessage`、`readMessages(groupId, uptoSeq)`、`readAttachment`。
@@ -22,7 +24,8 @@
 - 已接好的路由（`host/dispatch.ts`）：新命令的权限表和去向都已写好，`group.update` 的群 AI 设置已存（`lan_group_groups.group_ai_settings_json`），快照带 `jobRequests`，人发的消息之后依次调 `aiChat.onHumanMessage(…, workPlan)` 和 `jobRequests.onHumanMessage`。
 - 拆分：`ai/chat.ts` 只管群 AI 回答；“消息变任务”在 `ai/mentionTasks.ts`；`ai/requests.ts` 是 `LanGroupJobRequests` 的占位。
 - 共用的自动选模型：`@t3tools/shared/providerDefaults` 的 `resolveAutomaticModelSelection`，界面的 `resolveProjectDefaultProviderModelSelection` 已改为调用它。
-- 占位：看板的新命令和 `createWorkPlan`、`LanGroupJobRequests`、执行端收到 `job.answered` / `job.message` 都还没实现。
+- 分线时的占位（看板的新命令和 `createWorkPlan`、`LanGroupJobRequests`、执行端收到 `job.answered` / `job.message`）已由各线实现。
+- 合并后又加了：任务编辑和删除（`task.update` / `task.delete`）、AI 提议改任务（`task-change.*`、`LanGroupTaskChangeProposal`）、任务进度的 `accepted`（AI 已接下这一轮）。
 
 ## 四条线
 
