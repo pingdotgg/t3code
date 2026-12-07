@@ -13,6 +13,8 @@ import {
 
 const usage = THREAD_DETAILS_ITEMS.find((item) => item.id === "usage")!;
 const servers = THREAD_DETAILS_ITEMS.find((item) => item.id === "servers")!;
+const machineLoad = THREAD_DETAILS_ITEMS.find((item) => item.id === "machineLoad")!;
+const noChoices = { threadDetailsItems: {}, threadDetailsUsageEnabled: false };
 
 describe("thread details items", () => {
   it.each([
@@ -73,6 +75,59 @@ describe("thread details items", () => {
     const reset = resolveThreadDetailsVisibility(RESET_THREAD_DETAILS_ITEMS);
     expect(reset).toMatchObject({ usageMeter: true, usage: false, context: false });
     expect(isDefaultThreadDetailsVisibility(reset)).toBe(true);
+  });
+
+  describe("while a pair runs", () => {
+    it("shows Machine load when the person never chose", () => {
+      expect(resolveThreadDetailsVisibility(noChoices, { pairRunning: true }).machineLoad).toBe(
+        true,
+      );
+    });
+
+    it.each([
+      ["no context", undefined],
+      ["an empty context", {}],
+      ["no pair running", { pairRunning: false }],
+    ])("keeps Machine load hidden with %s", (_name, context) => {
+      expect(resolveThreadDetailsVisibility(noChoices, context).machineLoad).toBe(false);
+    });
+
+    it("lets a saved choice win in both directions", () => {
+      const off = { ...noChoices, threadDetailsItems: { machineLoad: false } };
+      const on = { ...noChoices, threadDetailsItems: { machineLoad: true } };
+      expect(resolveThreadDetailsVisibility(off, { pairRunning: true }).machineLoad).toBe(false);
+      expect(resolveThreadDetailsVisibility(on, { pairRunning: false }).machineLoad).toBe(true);
+      expect(resolveThreadDetailsVisibility(on, { pairRunning: true }).machineLoad).toBe(true);
+    });
+
+    it("changes no other item's default", () => {
+      const quiet = resolveThreadDetailsVisibility(noChoices);
+      const running = resolveThreadDetailsVisibility(noChoices, { pairRunning: true });
+      expect({ ...running, machineLoad: false }).toEqual(quiet);
+    });
+
+    it("stores a choice only when it differs from the default in force", () => {
+      const running = { pairRunning: true };
+      expect(setThreadDetailsItem(noChoices, machineLoad, true, running)).toEqual({});
+      expect(setThreadDetailsItem(noChoices, machineLoad, false, running)).toEqual({
+        machineLoad: false,
+      });
+      expect(setThreadDetailsItem(noChoices, machineLoad, true)).toEqual({ machineLoad: true });
+      expect(setThreadDetailsItem(noChoices, machineLoad, false)).toEqual({});
+      const off = { ...noChoices, threadDetailsItems: { machineLoad: false } };
+      expect(setThreadDetailsItem(off, machineLoad, true, running)).toEqual({});
+    });
+  });
+
+  it("counts the default in force as the reset state", () => {
+    const running = resolveThreadDetailsVisibility(noChoices, { pairRunning: true });
+    expect(isDefaultThreadDetailsVisibility(running, { pairRunning: true })).toBe(true);
+    expect(isDefaultThreadDetailsVisibility(running)).toBe(false);
+    const off = resolveThreadDetailsVisibility(
+      { ...noChoices, threadDetailsItems: { machineLoad: false } },
+      { pairRunning: true },
+    );
+    expect(isDefaultThreadDetailsVisibility(off, { pairRunning: true })).toBe(false);
   });
 
   it("orders blocks from the saved list, keeping unknown ids out and missing ones near their default neighbor", () => {

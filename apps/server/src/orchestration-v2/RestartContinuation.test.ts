@@ -974,10 +974,11 @@ it.effect("does not cancel or resume a run that completes while shutdown intent 
 const continuationDispatches = (
   projection: OrchestrationV2ThreadProjection,
   sourceRunId: RunId = runId,
+  continuedThreadId: ThreadId = threadId,
 ) =>
   Effect.gen(function* () {
     const dispatches: Array<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = [];
-    yield* continueRestartedRun({ threadId, sourceRunId }).pipe(
+    yield* continueRestartedRun({ threadId: continuedThreadId, sourceRunId }).pipe(
       Effect.provide(
         Layer.merge(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -1068,6 +1069,41 @@ const continuationTexts = (projection: OrchestrationV2ThreadProjection) =>
   continuationDispatches(projection).pipe(
     Effect.map((dispatches) => dispatches.map((command) => command.text)),
   );
+
+const withThreadId = (projection: OrchestrationV2ThreadProjection, id: string) => {
+  const appThreadId = ThreadId.make(id);
+  return {
+    ...projection,
+    thread: { ...projection.thread, id: appThreadId },
+    providerThreads: projection.providerThreads.map((providerThread) => ({
+      ...providerThread,
+      appThreadId,
+    })),
+  } as OrchestrationV2ThreadProjection;
+};
+
+const seatThreadId = "thread:dp-pair:dpi-0123456789abcdef0123456789abcdef01234567";
+const lookalikeThreadIds = ["thread:dp-pair-notes", "thread:restart:dp-pair:x"];
+
+it("never restarts a dispatch pair seat, which dp's reconcile restarts with its own context", () => {
+  assert.isUndefined(restartContinuationRun(withThreadId(makeProjection(), seatThreadId), now));
+  for (const id of lookalikeThreadIds)
+    assert.equal(restartContinuationRun(withThreadId(makeProjection(), id), now)?.id, runId, id);
+});
+
+it.effect("sends no continue prompt to a dispatch pair seat that a restart cut", () =>
+  Effect.gen(function* () {
+    const seat = withThreadId(cutMidTurn(), seatThreadId);
+    assert.deepEqual(yield* continuationDispatches(seat, runId, ThreadId.make(seatThreadId)), []);
+    assert.lengthOf(yield* continuationDispatches(cutMidTurn()), 1);
+    for (const id of lookalikeThreadIds)
+      assert.lengthOf(
+        yield* continuationDispatches(withThreadId(cutMidTurn(), id), runId, ThreadId.make(id)),
+        1,
+        id,
+      );
+  }),
+);
 
 const cutMidTurn = (extra: Record<string, unknown> = {}) => {
   const base = makeProjection();

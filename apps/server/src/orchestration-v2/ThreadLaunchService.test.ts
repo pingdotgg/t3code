@@ -2343,6 +2343,98 @@ it.effect.each(["failed", "interrupted"] as const)(
   },
 );
 
+const spawnedLaunchInput = (parentThreadId: ThreadId) => ({
+  ...launchInput({
+    command: "command:launch:driver",
+    thread: "thread:dp-pair:driver",
+  }),
+  parentThreadId,
+  createdBy: "system" as const,
+  creationSource: "server" as const,
+  initialMessage: {
+    messageId: MessageId.make("message:dp-pair:driver"),
+    text: "Start the driver work.",
+    attachments: [],
+  },
+});
+
+it.effect("launches a spawned child and commits its initial message", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const planner = yield* launches.launch(
+      launchInput({ command: "command:launch:planner", thread: "thread:planner" }),
+    );
+    const launched = yield* launches.launch(spawnedLaunchInput(planner.threadId));
+
+    assert.equal(launched.threadId, "thread:dp-pair:driver");
+    assert.deepEqual(launched.projection.thread.lineage, {
+      parentThreadId: planner.threadId,
+      relationshipToParent: null,
+      rootThreadId: planner.threadId,
+    });
+    assert.deepEqual(
+      launched.projection.messages.map(({ id, role, text }) => ({ id, role, text })),
+      [{ id: "message:dp-pair:driver", role: "user", text: "Start the driver work." }],
+    );
+    assert.deepEqual(
+      launched.projection.runs.map(({ userMessageId }) => userMessageId),
+      ["message:dp-pair:driver"],
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect.each(["sequential", "concurrent"] as const)(
+  "reuses a spawned launch for a %s retry of its command",
+  (order) => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const planner = yield* launches.launch(
+        launchInput({ command: "command:launch:planner", thread: "thread:planner" }),
+      );
+      const input = spawnedLaunchInput(planner.threadId);
+      const results = yield* Effect.all([launches.launch(input), launches.launch(input)], {
+        concurrency: order === "sequential" ? 1 : 2,
+      });
+
+      assert.deepEqual(
+        results.map(({ threadId }) => threadId),
+        ["thread:dp-pair:driver", "thread:dp-pair:driver"],
+      );
+      const listed = yield* threads.listProjectThreads({ projectId, includeSubagents: true });
+      assert.sameMembers(
+        listed.map(({ id }) => id),
+        ["thread:planner", "thread:dp-pair:driver"],
+      );
+      const projection = yield* threads.getThreadProjection(input.threadId);
+      assert.deepEqual(
+        projection.messages.map(({ id }) => id),
+        ["message:dp-pair:driver"],
+      );
+      assert.deepEqual(
+        projection.runs.map(({ userMessageId }) => userMessageId),
+        ["message:dp-pair:driver"],
+      );
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect("rejects a spawned launch with a missing parent before committing its first turn", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const input = spawnedLaunchInput(ThreadId.make("thread:missing-parent"));
+    const rejected = yield* launches.launch(input).pipe(Effect.flip);
+
+    assert.include(rejected, { _tag: "ThreadLaunchError", operation: "create-thread" });
+    assert.isNull(yield* threads.getThreadShell(input.threadId));
+    assert.equal(yield* threads.getThreadEventSequence(input.threadId), 0);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("replays a server-allocated launch", () =>
   Effect.gen(function* () {
     const setupEntered = yield* Deferred.make<void>();

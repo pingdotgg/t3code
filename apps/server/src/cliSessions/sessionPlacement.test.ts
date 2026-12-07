@@ -131,6 +131,33 @@ describe("placeSession", () => {
       reason: "pair-session",
     });
   });
+
+  it("skips native pair sessions, current and previous, so terminal import never takes them", () => {
+    const driverSession = SESSION;
+    const supervisorSession = "1c8d3b2f-6a4e-4d2b-8f9c-2e3a4b5c6d7e";
+    const previousSupervisor = "2d9e4c3a-7b5f-4e3c-9a0d-3f4b5c6d7e8f";
+    const record = JSON.stringify({
+      host: "rucode",
+      native: { parent_thread_id: "thread:planner" },
+      driver: { thread_id: "thread:dp-pair:dpi-0123", session_id: driverSession, previous: [] },
+      supervisor: {
+        thread_id: "thread:dp-pair:dpi-4567",
+        session_id: supervisorSession,
+        previous: [{ session_id: previousSupervisor }],
+      },
+    });
+    const pairSessionIds = new Set(pairSessionIdsIn(record));
+    expect(pairSessionIds).toEqual(new Set([driverSession, supervisorSession, previousSupervisor]));
+    for (const sessionId of [driverSession, supervisorSession, previousSupervisor]) {
+      expect(placeSession(input({ sessionId, pairSessionIds }))).toEqual({
+        _tag: "Skip",
+        reason: "pair-session",
+      });
+    }
+    expect(
+      placeSession(input({ sessionId: "3e0f5d4b-8c6a-4f4d-8b1e-4a5b6c7d8e9f", pairSessionIds })),
+    ).toEqual({ _tag: "Project", projectId: REPO, worktree: null });
+  });
 });
 
 describe("pairSessionIdsIn", () => {

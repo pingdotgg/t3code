@@ -44,6 +44,8 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { PairSeatSwitcher } from "./pair/PairSeatSwitcher";
+import { usePairForThread } from "./pair/pairState";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -92,6 +94,9 @@ export const ChatHeader = memo(function ChatHeader({
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
+  const pairSeat = usePairForThread(activeThreadEnvironmentId, activeThreadId);
+  // On a driver or supervisor seat the switcher names the thread, so the title crumb goes.
+  const switcherNamesThread = pairSeat !== null && pairSeat.role !== "planner";
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
@@ -159,6 +164,7 @@ export const ChatHeader = memo(function ChatHeader({
     parentThreadLink,
     interfaceFont,
     isRenamingTitle,
+    switcherNamesThread,
   ]);
   const renameCommittedRef = useRef(false);
   const startRename = () => {
@@ -254,7 +260,7 @@ export const ChatHeader = memo(function ChatHeader({
     <div
       ref={breadcrumbContainerRef}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
+        "@container/thread-header flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
         rightPanelOpen ? "pr-10" : "pr-24",
       )}
       onContextMenu={handleHeaderContextMenu}
@@ -353,7 +359,7 @@ export const ChatHeader = memo(function ChatHeader({
               onFocus={(event) => event.currentTarget.select()}
               onKeyDown={handleRenameKeyDown}
             />
-          ) : isServerThread ? (
+          ) : switcherNamesThread ? null : isServerThread ? (
             <SharedTooltipTrigger
               render={
                 <button
@@ -390,6 +396,18 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
+          {renamingTitle === null && pairSeat !== null ? (
+            <PairSeatSwitcher
+              environmentId={activeThreadEnvironmentId}
+              pair={pairSeat.pair}
+              currentThreadId={activeThreadId}
+              onOpenThread={onOpenThread}
+              className={switcherNamesThread ? undefined : "ms-2 border-s border-border ps-2"}
+            />
+          ) : null}
+          {renamingTitle === null && switcherNamesThread ? (
+            <h2 className="sr-only">{activeThreadTitle}</h2>
+          ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" />}

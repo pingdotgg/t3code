@@ -3,15 +3,23 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  PLUGIN_BOARD_LANES,
   type EnvironmentId,
-  type PluginBoardColumn,
+  type PluginBoardEdit,
   type PluginBoardState,
   type PluginInitiativeCloseInput,
   type PluginLiveState,
+  type PluginRunPairState,
 } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { CloudAlertIcon, CloudOffIcon, LayoutDashboardIcon, ListChecksIcon } from "lucide-react";
+import {
+  CloudAlertIcon,
+  CloudOffIcon,
+  LayoutDashboardIcon,
+  ListChecksIcon,
+  PlusIcon,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import {
@@ -19,11 +27,15 @@ import {
   WorkspaceBreadcrumbItem,
   WorkspaceBreadcrumbSeparator,
 } from "~/components/WorkspaceBreadcrumb";
-import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
+import {
+  WorkspacePageContainer,
+  type WorkspacePageWidth,
+} from "~/components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { Button } from "~/components/ui/button";
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -35,14 +47,22 @@ import { isElectron } from "~/env";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { runsAtoms } from "~/rpc/runs";
 import { useProjects } from "~/state/entities";
-import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "~/state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  useEnvironmentMachines,
+} from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 
+import { AddInitiativeDialog } from "./board/AddInitiativeDialog";
+import { boardLaneCardKey, boardCardActionsButton } from "./board/BoardCard";
 import { BoardCleanupTable } from "./board/BoardCleanupTable";
 import { BoardFilters } from "./board/BoardFilters";
-import type { BoardRowWave } from "./board/BoardInitiativeRow";
-import { BoardList } from "./board/BoardList";
-import { CloseInitiativeDialog, type CloseDialogTarget } from "./board/CloseInitiativeDialog";
+import {
+  CloseInitiativeDialog,
+  type CloseDialogFinalFocus,
+  type CloseDialogTarget,
+} from "./board/CloseInitiativeDialog";
 import {
   BoardSkeleton,
   InitiativeBoard,
@@ -50,9 +70,9 @@ import {
 } from "./board/InitiativeBoard";
 import {
   boardCardActions,
+  boardEditInput,
   boardEnvironmentInputs,
   boardMoveFailure,
-  boardMoveInput,
   boardNotices,
   boardProjectOptions,
   boardTarget,
@@ -60,16 +80,31 @@ import {
   type BoardNotice,
 } from "./board/board.logic";
 import { createBoardMoveQueue } from "./board/boardMoveQueue";
-import { buildBoardCards, type BoardCard } from "./board/boardList.logic";
+import {
+  buildReviewCards,
+  buildBoardLanes,
+  offBoardInitiatives,
+  suggestedOutcome,
+  type BoardCard,
+  type BoardLaneCard,
+} from "./board/boardList.logic";
+import { DEFAULT_IDLE_DAYS, KanbanBoard } from "./board/KanbanBoard";
+import { ReopenInitiativeDialog } from "./board/ReopenInitiativeDialog";
 import { useCloseInitiative } from "./board/useCloseInitiative";
+import {
+  ReopenInitiativeRequestContext,
+  type ReopenInitiativeTarget,
+} from "./board/useReopenInitiative";
 import { useBoardEnvironments, useInitiativeBoard, type BoardEnvironmentLive } from "./liveAtoms";
 import { boardIsLoading } from "./liveStateIndex";
 
 function BoardFrame({
   title,
+  width = "readable",
   children,
 }: {
   readonly title?: string;
+  readonly width?: WorkspacePageWidth;
   readonly children: ReactNode;
 }) {
   const gt = useGT();
@@ -102,7 +137,7 @@ function BoardFrame({
           </WorkspaceBreadcrumb>
         </WorkspacePageHeader>
         <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-          <WorkspacePageContainer width="readable" className="min-h-full gap-4">
+          <WorkspacePageContainer width={width} className="min-h-full gap-4">
             {children}
           </WorkspacePageContainer>
         </div>
@@ -114,9 +149,11 @@ function BoardFrame({
 function BoardEmpty({
   title,
   description,
+  action,
 }: {
   readonly title: string;
   readonly description: string;
+  readonly action?: ReactNode;
 }) {
   return (
     <Empty>
@@ -127,6 +164,7 @@ function BoardEmpty({
         <EmptyTitle>{title}</EmptyTitle>
         <EmptyDescription>{description}</EmptyDescription>
       </EmptyHeader>
+      {action === undefined ? null : <EmptyContent>{action}</EmptyContent>}
     </Empty>
   );
 }
@@ -226,18 +264,23 @@ interface CloseRequest {
 function CloseDialogForEnvironment({
   environmentId,
   target,
+  finalFocus,
+  onClosed,
   onDone,
 }: {
   readonly environmentId: EnvironmentId;
   readonly target: CloseDialogTarget | null;
+  readonly finalFocus: CloseDialogFinalFocus;
+  readonly onClosed: () => void;
   readonly onDone: () => void;
 }) {
   const gt = useGT();
   const closeInitiative = useCloseInitiative(environmentId);
   const title = target?.title ?? "";
   const submit = async (input: PluginInitiativeCloseInput) => {
-    const outcome = await closeInitiative(input);
+    const outcome = await closeInitiative({ ...input, origin: "board" });
     if (outcome.type === "closed") {
+      onClosed();
       const closedAs = outcome.result.outcome;
       toastManager.add({
         type: "success",
@@ -254,6 +297,7 @@ function CloseDialogForEnvironment({
   return (
     <CloseInitiativeDialog
       target={target}
+      finalFocus={finalFocus}
       onOpenChange={(open) => {
         if (!open) onDone();
       }}
@@ -265,9 +309,13 @@ function CloseDialogForEnvironment({
 // Keeps the last environment once the dialog closes, so it animates out with its submit.
 function BoardCloseDialog({
   request,
+  finalFocus,
+  onClosed,
   onDone,
 }: {
   readonly request: CloseRequest | null;
+  readonly finalFocus: CloseDialogFinalFocus;
+  readonly onClosed: () => void;
   readonly onDone: () => void;
 }) {
   const [environmentId, setEnvironmentId] = useState(request?.environmentId ?? null);
@@ -280,28 +328,48 @@ function BoardCloseDialog({
     <CloseDialogForEnvironment
       environmentId={current}
       target={request?.target ?? null}
+      finalFocus={finalFocus}
+      onClosed={onClosed}
       onDone={onDone}
     />
   );
 }
 
-function liveWaves(
-  environments: ReadonlyArray<BoardEnvironmentLive>,
-): ReadonlyMap<EnvironmentId, ReadonlyMap<string, BoardRowWave>> {
-  return new Map(
-    environments.map(({ environmentId, state }) => [
-      environmentId,
-      new Map(
-        (state?.initiatives ?? []).map(({ slug, wave }) => [
-          slug,
-          { current: wave.current, total: wave.total },
-        ]),
-      ),
-    ]),
-  );
+const OPEN_PAIR_STATES: ReadonlySet<PluginRunPairState> = new Set([
+  "running",
+  "degraded",
+  "maintenance",
+]);
+
+function laneCloseTarget(
+  card: BoardLaneCard,
+  kind: CloseDialogTarget["kind"],
+  environmentLabel: string | null,
+  interactive: boolean,
+): CloseDialogTarget {
+  return {
+    environmentLabel,
+    slug: card.slug,
+    title: card.title,
+    kind,
+    suggested: suggestedOutcome(card),
+    checkout: card.checkout,
+    pairOpen: card.run !== null && OPEN_PAIR_STATES.has(card.run.state),
+    interactive,
+  };
 }
 
-function BoardListScreen({
+function writableBoard(board: PluginBoardState | undefined): board is PluginBoardState {
+  return board !== undefined && board.unreadable === undefined;
+}
+
+/** A Done hold, kept after a successful close until the snapshot moves the card there. */
+interface DoneHold {
+  readonly key: string;
+  readonly closed: boolean;
+}
+
+function BoardKanbanScreen({
   environments,
   labels,
   connected,
@@ -316,6 +384,7 @@ function BoardListScreen({
   const navigate = useNavigate();
   const search = useSearch({ from: "/_chat/board" });
   const projects = useProjects();
+  const machines = useEnvironmentMachines();
   const nowMinute = useNowMinute();
   const nowMs = Date.parse(`${nowMinute}:00Z`);
   const moveBoardInitiative = useAtomCommand(runsAtoms.moveBoardInitiative, {
@@ -323,6 +392,14 @@ function BoardListScreen({
   });
   const [enqueueMove] = useState(createBoardMoveQueue);
   const [closeRequest, setCloseRequest] = useState<CloseRequest | null>(null);
+  const [reopenRequest, setReopenRequest] = useState<{
+    readonly target: ReopenInitiativeTarget;
+    readonly open: boolean;
+  } | null>(null);
+  const [holds, setHolds] = useState<ReadonlyArray<DoneHold>>([]);
+  const [adding, setAdding] = useState(false);
+  // Holding or releasing a card remounts it, so the dialog's own focus return loses it.
+  const [closedFromKey, setClosedFromKey] = useState<string | null>(null);
 
   const review = search.view === "review";
   const known = environments.map(({ environmentId, state }) => ({
@@ -334,28 +411,47 @@ function BoardListScreen({
   const boards = new Map<EnvironmentId, PluginBoardState | undefined>(
     environments.map(({ environmentId, state }) => [environmentId, state?.board]),
   );
+  const idleAfterDays = new Map(
+    environments.map(({ environmentId, state }) => [
+      environmentId,
+      state?.board?.quietAfterDays ?? DEFAULT_IDLE_DAYS,
+    ]),
+  );
   const inputs = boardEnvironmentInputs(environments, labels, connected);
-  const allCards = buildBoardCards(inputs, { environmentId: null, projectRoot: null }, nowMs);
   const environmentFilter =
     search.environmentId !== undefined && labels.has(search.environmentId)
       ? search.environmentId
       : null;
   const projectFilter = search.project ?? null;
-  const cards = buildBoardCards(
-    inputs,
-    { environmentId: environmentFilter, projectRoot: projectFilter },
-    nowMs,
-  );
+  const allLanes = buildBoardLanes(inputs, { environmentId: null, projectRoot: null });
+  const onBoard = PLUGIN_BOARD_LANES.flatMap((lane) => allLanes[lane]);
+  const lanes = buildBoardLanes(inputs, {
+    environmentId: environmentFilter,
+    projectRoot: projectFilter,
+  });
   const projectOptions = boardProjectOptions(
     projects,
-    allCards.filter(
+    onBoard.filter(
       (card) => environmentFilter === null || card.environmentId === environmentFilter,
     ),
     projectFilter,
   );
+  // A Done placement whose close the live read no longer carries is neither open nor closable.
+  const reviewable = buildReviewCards(inputs, nowMs).filter(
+    (card) => card.section !== "done" || card.closed !== null,
+  );
+  const offBoard = offBoardInitiatives(inputs.filter(({ online }) => online));
   const showEnvironment = labels.size > 1;
 
-  const openClose = (card: BoardCard, kind: "done" | "dropped") => {
+  const pendingHolds = holds.filter(({ key }) =>
+    onBoard.some((card) => card.lane !== "done" && boardLaneCardKey(card) === key),
+  );
+  if (pendingHolds.length < holds.length) setHolds(pendingHolds);
+
+  const environmentLabel = (environmentId: EnvironmentId) =>
+    showEnvironment ? (labels.get(environmentId) ?? environmentId) : null;
+
+  const openReviewClose = (card: BoardCard, kind: "done" | "dropped") => {
     const { close } = boardCardActions({
       card,
       board: boards.get(card.environmentId),
@@ -364,22 +460,37 @@ function BoardListScreen({
     });
     setCloseRequest({
       environmentId: card.environmentId,
-      target: closeDialogTarget(
+      target: closeDialogTarget(card, kind, environmentLabel(card.environmentId), close),
+    });
+  };
+
+  const openLaneClose = (card: BoardLaneCard, kind: "done" | "dropped", holdInDone: boolean) => {
+    setClosedFromKey(boardLaneCardKey(card));
+    if (holdInDone) {
+      const key = boardLaneCardKey(card);
+      setHolds((current) => [
+        { key, closed: false },
+        ...current.filter((hold) => hold.key !== key),
+      ]);
+    }
+    setCloseRequest({
+      environmentId: card.environmentId,
+      target: laneCloseTarget(
         card,
         kind,
-        showEnvironment ? (labels.get(card.environmentId) ?? card.environmentId) : null,
-        close,
+        environmentLabel(card.environmentId),
+        card.online && writableBoard(boards.get(card.environmentId)),
       ),
     });
   };
 
-  const move = async (card: BoardCard, column: PluginBoardColumn) => {
-    const input = boardMoveInput(card, column, boards.get(card.environmentId));
+  const sendEdit = async (card: BoardLaneCard, edit: PluginBoardEdit) => {
+    const input = boardEditInput(edit, boards.get(card.environmentId));
     if (input === null) return;
     const result = await enqueueMove(card.environmentId, input, (queued) =>
       moveBoardInitiative({ environmentId: card.environmentId, input: queued }),
     );
-    if (result._tag === "Success") return;
+    if (result._tag === "Success" || edit.kind === "seen") return;
     const failure = boardMoveFailure(
       isAtomCommandInterrupted(result) ? null : squashAtomCommandFailure(result),
     );
@@ -393,15 +504,41 @@ function BoardListScreen({
       });
       return;
     }
+    const title = { title: card.title };
     toastManager.add({
       type: "error",
-      title: gt("Couldn't move {title}", { title: card.title }),
+      title:
+        edit.kind === "add"
+          ? gt("Couldn't add {title}", title)
+          : edit.kind === "remove"
+            ? gt("Couldn't remove {title}", title)
+            : gt("Couldn't move {title}", title),
       description:
         failure.kind === "refused"
           ? failure.message
-          : gt("RuCode couldn't confirm the move. The card moves once the board records it."),
+          : edit.kind === "add"
+            ? gt("RuCode couldn't confirm the add. The card appears once the board records it.")
+            : edit.kind === "remove"
+              ? gt(
+                  "RuCode couldn't confirm the removal. The card leaves once the board records it.",
+                )
+              : gt("RuCode couldn't confirm the move. The card moves once the board records it."),
     });
   };
+
+  const markSeen = (card: BoardLaneCard) => {
+    if (card.movedItselfFrom !== null && card.online) {
+      void sendEdit(card, { kind: "seen", slug: card.slug });
+    }
+  };
+
+  const navigateTo = (card: BoardLaneCard) =>
+    void (card.orchestratorThreadId === null
+      ? navigate({ to: "/board", search: { environmentId: card.environmentId, slug: card.slug } })
+      : navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: card.environmentId, threadId: card.orchestratorThreadId },
+        }));
 
   const setSearch = (next: {
     readonly environmentId: EnvironmentId | null;
@@ -415,7 +552,29 @@ function BoardListScreen({
       },
     });
 
-  const dialog = <BoardCloseDialog request={closeRequest} onDone={() => setCloseRequest(null)} />;
+  const requestedKey =
+    closeRequest &&
+    boardLaneCardKey({
+      environmentId: closeRequest.environmentId,
+      slug: closeRequest.target.slug,
+    });
+  const dialog = (
+    <BoardCloseDialog
+      request={closeRequest}
+      finalFocus={() =>
+        (closedFromKey === null ? null : boardCardActionsButton(closedFromKey)) ?? true
+      }
+      onClosed={() =>
+        setHolds((current) =>
+          current.map((hold) => (hold.key === requestedKey ? { ...hold, closed: true } : hold)),
+        )
+      }
+      onDone={() => {
+        setCloseRequest(null);
+        setHolds((current) => current.filter((hold) => hold.key !== requestedKey || hold.closed));
+      }}
+    />
+  );
 
   if (review) {
     return (
@@ -424,11 +583,11 @@ function BoardListScreen({
           <BoardSkeleton />
         ) : (
           <BoardCleanupTable
-            cards={allCards}
+            cards={reviewable}
             boards={boards}
             environmentLabels={labels}
             nowMs={nowMs}
-            onClose={openClose}
+            onClose={openReviewClose}
           />
         )}
         {dialog}
@@ -436,8 +595,16 @@ function BoardListScreen({
     );
   }
 
+  const empty = !loading && onBoard.length === 0;
+  const addButton = (variant: "ghost" | "default") => (
+    <Button size="sm" variant={variant} onClick={() => setAdding(true)}>
+      <PlusIcon aria-hidden />
+      {gt("Add initiative")}
+    </Button>
+  );
+
   return (
-    <BoardFrame>
+    <BoardFrame width="expanded">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <BoardFilters
           environments={known}
@@ -445,21 +612,23 @@ function BoardListScreen({
           onEnvironmentChange={(environmentId) =>
             setSearch({ environmentId, project: projectFilter })
           }
-          projects={projectOptions}
+          projects={empty ? [] : projectOptions}
           project={projectFilter}
           onProjectChange={(project) => setSearch({ environmentId: environmentFilter, project })}
         />
-        {allCards.some((card) => card.closed === null) ? (
-          <Button
-            className="ms-auto"
-            size="sm"
-            variant="ghost"
-            render={<Link to="/board" search={{ view: "review" }} />}
-          >
-            <ListChecksIcon aria-hidden />
-            {gt("Review open initiatives")}
-          </Button>
-        ) : null}
+        <div className="ms-auto flex items-center gap-1">
+          {reviewable.some((card) => card.closed === null) ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              render={<Link to="/board" search={{ view: "review" }} />}
+            >
+              <ListChecksIcon aria-hidden />
+              {gt("Review open initiatives")}
+            </Button>
+          ) : null}
+          {addButton("ghost")}
+        </div>
       </div>
       {notices.length > 0 ? (
         <div className="flex flex-col gap-1">
@@ -470,26 +639,54 @@ function BoardListScreen({
       ) : null}
       {loading ? (
         <BoardSkeleton />
-      ) : allCards.length === 0 ? (
+      ) : empty ? (
         <BoardEmpty
-          title={gt("No initiatives")}
+          title={gt("Nothing on the board yet")}
           description={gt(
-            "Initiatives started with dispatch appear here while they are open and for a while after they close.",
+            "A card appears when a chat starts planning an initiative, or when you add one.",
           )}
+          action={addButton("default")}
         />
       ) : (
-        <BoardList
-          cards={cards}
-          boards={boards}
-          waves={liveWaves(environments)}
-          environmentLabels={labels}
-          showEnvironment={showEnvironment}
-          nowMs={nowMs}
-          onMove={(card, column) => void move(card, column)}
-          onClose={openClose}
+        <ReopenInitiativeRequestContext
+          value={(target) => setReopenRequest({ target, open: true })}
+        >
+          <KanbanBoard
+            lanes={lanes}
+            heldKeys={holds.map(({ key }) => key)}
+            boards={boards}
+            machines={machines}
+            idleAfterDays={idleAfterDays}
+            nowMs={nowMs}
+            onEdit={(card, edit) => void sendEdit(card, edit)}
+            onCloseRequest={openLaneClose}
+            onOpen={markSeen}
+            onNavigate={navigateTo}
+          />
+        </ReopenInitiativeRequestContext>
+      )}
+      <AddInitiativeDialog
+        open={adding}
+        onOpenChange={setAdding}
+        initiatives={offBoard}
+        writableEnvironmentIds={connected.filter((environmentId) =>
+          writableBoard(boards.get(environmentId)),
+        )}
+        machines={machines}
+        nowMs={nowMs}
+        onAdd={(card) => void sendEdit(card, { kind: "add", slug: card.slug })}
+      />
+      {dialog}
+      {reopenRequest && (
+        <ReopenInitiativeDialog
+          key={boardLaneCardKey(reopenRequest.target)}
+          target={reopenRequest.target}
+          environmentLabel={environmentLabel(reopenRequest.target.environmentId)}
+          online={connected.includes(reopenRequest.target.environmentId)}
+          open={reopenRequest.open}
+          onClose={() => setReopenRequest({ ...reopenRequest, open: false })}
         />
       )}
-      {dialog}
     </BoardFrame>
   );
 }
@@ -541,7 +738,7 @@ export function BoardPage() {
   switch (target.kind) {
     case "list":
       return (
-        <BoardListScreen
+        <BoardKanbanScreen
           environments={environments}
           labels={labels}
           connected={connected}

@@ -148,6 +148,9 @@ import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import * as PluginCards from "./pluginCards/core/PluginCards.ts";
 import * as InitiativeBoard from "./pluginCards/live/InitiativeBoard.ts";
+import * as DispatchPairActions from "./dispatchPair/DispatchPairActions.ts";
+import * as DispatchPairBridge from "./dispatchPair/DispatchPairBridge.ts";
+import * as DispatchPairStore from "./dispatchPair/DispatchPairStore.ts";
 import * as Iter8Review from "./iter8/Iter8Review.ts";
 import * as JarvisToday from "./jarvis/JarvisToday.ts";
 import * as CliSessionHandOff from "./cliSessions/CliSessionHandOff.ts";
@@ -217,6 +220,7 @@ import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
+import * as BootServiceControl from "./bootServiceControl/BootServiceControl.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
@@ -273,6 +277,7 @@ import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
+import * as RefereeReader from "./referee/RefereeReader.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
@@ -1549,6 +1554,10 @@ export const layerWsRpc = (
         yield* Effect.serviceOption(JarvisToday.JarvisToday),
         () => JarvisToday.unavailable,
       );
+      const refereeReader = Option.getOrElse(
+        yield* Effect.serviceOption(RefereeReader.RefereeReader),
+        () => RefereeReader.unavailable,
+      );
       const cliSessionHandOff = Option.getOrElse(
         yield* Effect.serviceOption(CliSessionHandOff.CliSessionHandOff),
         () => CliSessionHandOff.unavailable,
@@ -1630,6 +1639,7 @@ export const layerWsRpc = (
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
+      const bootServiceControl = yield* BootServiceControl.BootServiceControl;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
@@ -1663,6 +1673,19 @@ export const layerWsRpc = (
         ),
       );
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+      const dispatchPairHandlers = DispatchPairBridge.rpcHandlers({
+        bridge: yield* Effect.serviceOption(DispatchPairBridge.DispatchPairBridge),
+        actions: yield* Effect.serviceOption(DispatchPairActions.DispatchPairActions),
+        store: yield* Effect.serviceOption(DispatchPairStore.DispatchPairStore),
+        actor: serverAuth.listClientSessions(currentSessionId).pipe(
+          Effect.map((sessions) => sessions.find((session) => session.current)?.client),
+          Effect.orElseSucceed(() => undefined),
+          Effect.map((client) => ({
+            subject: currentSession.subject,
+            label: EnvironmentAuth.clientSessionLabel(client),
+          })),
+        ),
+      });
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
@@ -2564,16 +2587,21 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "dispatch.initiative_slug": input.slug }).pipe(
             Effect.andThen(pluginCards.closeInitiative(input)),
           ),
-        [WS_METHODS.pluginCardsMoveBoardInitiative]: (input) =>
+        [WS_METHODS.pluginCardsReopenInitiative]: (input) =>
           Effect.annotateCurrentSpan({ "dispatch.initiative_slug": input.slug }).pipe(
-            Effect.andThen(pluginCards.moveBoardInitiative(input)),
+            Effect.andThen(pluginCards.reopenInitiative(input)),
           ),
+        [WS_METHODS.pluginCardsMoveBoardInitiative]: (input) =>
+          Effect.annotateCurrentSpan({
+            "dispatch.initiative_slug": ("slug" in input ? input : input.edit).slug,
+          }).pipe(Effect.andThen(pluginCards.moveBoardInitiative(input))),
         [WS_METHODS.pluginCardsRefreshDispatchReadiness]: (_input) =>
           pluginCards.refreshDispatchReadiness,
         [WS_METHODS.pluginCardsListRunSessions]: (input) =>
           Effect.annotateCurrentSpan({ "dispatch.initiative_slug": input.slug }).pipe(
             Effect.andThen(pluginCards.listRunSessions(input)),
           ),
+        ...dispatchPairHandlers,
         [WS_METHODS.iter8SubscribeReview]: () => iter8Review.subscribe,
         [WS_METHODS.iter8CreateNote]: (input) => iter8Review.createNote(input),
         [WS_METHODS.iter8UpdateNote]: (input) => iter8Review.updateNote(input),
@@ -2961,6 +2989,8 @@ export const layerWsRpc = (
         [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
         [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
         [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
+        [WS_METHODS.bootServiceGetStatus]: () => bootServiceControl.status,
+        [WS_METHODS.bootServiceSetEnabled]: (input) => bootServiceControl.setEnabled(input),
         [WS_METHODS.peerLinksList]: (_input) =>
           peerLinks.list.pipe(Effect.map((links) => ({ links }))),
         [WS_METHODS.peerLinksNames]: (_input) =>
@@ -3078,6 +3108,7 @@ export const layerWsRpc = (
           }),
         [WS_METHODS.serverGetProcessDiagnostics]: (_input) => processDiagnostics.read,
         [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
+        [WS_METHODS.refereeSubscribe]: () => refereeReader.changes,
         [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
           processResourceMonitor.readHistory(input),
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>

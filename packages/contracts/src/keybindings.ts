@@ -47,6 +47,8 @@ const THREAD_KEYBINDING_COMMANDS = [
   "thread.undo",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
   "thread.nextWaiting",
+  "seat.previous",
+  "seat.next",
 ] as const;
 
 const MODEL_PICKER_KEYBINDING_COMMANDS = [
