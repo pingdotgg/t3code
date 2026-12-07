@@ -24,6 +24,8 @@ export const KIND = IssueTrackerKind.make("jira");
 const REQUEST_TIMEOUT = "30 seconds";
 const ATLASSIAN_API_ORIGIN = "https://api.atlassian.com";
 const MAX_CACHED_ROUTES = 16;
+const LOOKUP_INTERRUPTED = Symbol("JiraApi.tenantLookupInterrupted");
+type CloudIdLookup = string | null | typeof LOOKUP_INTERRUPTED;
 const PAGE = 100;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
 const MAX_PAGES = 5;
@@ -258,7 +260,7 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const host = yield* IssueTrackerHost.IssueTrackerHost;
   const cloudIds = new Map<string, string>();
-  const pendingCloudIds = new Map<string, Deferred.Deferred<string | null>>();
+  const pendingCloudIds = new Map<string, Deferred.Deferred<CloudIdLookup>>();
   const gatewayRoutes = new Map<
     string,
     { readonly email: string; readonly token: string; readonly baseUrl: string }
@@ -267,37 +269,43 @@ export const make = Effect.gen(function* () {
   const resolveCloudId = Effect.fn("JiraApi.resolveCloudId")(function* (
     origin: string,
   ): Effect.fn.Return<string | null> {
-    const cached = cloudIds.get(origin);
-    if (cached !== undefined) return cached;
-    const pending = pendingCloudIds.get(origin);
-    if (pending !== undefined) return yield* Deferred.await(pending);
+    while (true) {
+      const cached = cloudIds.get(origin);
+      if (cached !== undefined) return cached;
+      const pending = pendingCloudIds.get(origin);
+      if (pending !== undefined) {
+        const awaited = yield* Deferred.await(pending);
+        if (awaited === LOOKUP_INTERRUPTED) continue;
+        return awaited;
+      }
 
-    const deferred = yield* Deferred.make<string | null>();
-    pendingCloudIds.set(origin, deferred);
-    return yield* Effect.gen(function* () {
-      // Tenant metadata is public; omit Basic auth when resolving the cloud ID.
-      const response = yield* httpClient
-        .execute(
-          HttpClientRequest.get(`${origin}/_edge/tenant_info`).pipe(HttpClientRequest.acceptJson),
-        )
-        .pipe(Effect.orElseSucceed(() => null));
-      if (response === null || response.status < 200 || response.status >= 300) return null;
-      const parsed = yield* HttpClientResponse.schemaBodyJson(TenantInfo)(response).pipe(
-        Effect.orElseSucceed(() => null),
+      const deferred = yield* Deferred.make<CloudIdLookup>();
+      pendingCloudIds.set(origin, deferred);
+      return yield* Effect.gen(function* () {
+        // Tenant metadata is public; omit Basic auth when resolving the cloud ID.
+        const response = yield* httpClient
+          .execute(
+            HttpClientRequest.get(`${origin}/_edge/tenant_info`).pipe(HttpClientRequest.acceptJson),
+          )
+          .pipe(Effect.orElseSucceed(() => null));
+        if (response === null || response.status < 200 || response.status >= 300) return null;
+        const parsed = yield* HttpClientResponse.schemaBodyJson(TenantInfo)(response).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        const cloudId = parsed?.cloudId.trim() ?? "";
+        if (!isValidCloudId(cloudId)) return null;
+        if (cloudIds.size >= MAX_CACHED_ROUTES) cloudIds.clear();
+        cloudIds.set(origin, cloudId);
+        return cloudId;
+      }).pipe(
+        Effect.tap((cloudId) => Deferred.succeed(deferred, cloudId)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (pendingCloudIds.get(origin) === deferred) pendingCloudIds.delete(origin);
+          }).pipe(Effect.andThen(Deferred.succeed(deferred, LOOKUP_INTERRUPTED))),
+        ),
       );
-      const cloudId = parsed?.cloudId.trim() ?? "";
-      if (!isValidCloudId(cloudId)) return null;
-      if (cloudIds.size >= MAX_CACHED_ROUTES) cloudIds.clear();
-      cloudIds.set(origin, cloudId);
-      return cloudId;
-    }).pipe(
-      Effect.tap((cloudId) => Deferred.succeed(deferred, cloudId)),
-      Effect.ensuring(
-        Effect.sync(() => {
-          pendingCloudIds.delete(origin);
-        }).pipe(Effect.andThen(Deferred.succeed(deferred, null))),
-      ),
-    );
+    }
   });
 
   const storedSite = (operation: string) =>

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -586,6 +588,67 @@ describe("JiraIssueTracker", () => {
         })
         .pipe(Effect.flip);
       expect(badTokenErr.reason).toBe("unauthenticated");
+    }),
+  );
+
+  it.effect("retries tenant lookup when a joined request's lookup owner is interrupted", () =>
+    Effect.gen(function* () {
+      const scoped: IssueTrackerCredential = {
+        token: "tok_scoped",
+        fields: { site: "acme", email: "julius@acme.test" },
+      };
+      const firstLookupStarted = yield* Deferred.make<void>();
+      const releaseFirstLookup = yield* Deferred.make<void>();
+      let tenantLookups = 0;
+
+      const http = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.gen(function* () {
+            const url = new URL(request.url);
+            if (
+              url.origin === "https://acme.atlassian.net" &&
+              url.pathname === "/_edge/tenant_info"
+            ) {
+              tenantLookups += 1;
+              if (tenantLookups === 1) {
+                yield* Deferred.succeed(firstLookupStarted, undefined);
+                yield* Deferred.await(releaseFirstLookup);
+              }
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({ cloudId: "cloud-retry-ok" }),
+              );
+            }
+            if (url.origin === "https://acme.atlassian.net") {
+              return HttpClientResponse.fromWeb(request, new Response(null, { status: 401 }));
+            }
+            if (url.pathname === "/ex/jira/cloud-retry-ok/rest/api/3/myself") {
+              return HttpClientResponse.fromWeb(request, Response.json(JULIUS));
+            }
+            return HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }));
+          }),
+        ),
+      );
+      const host = Layer.succeed(
+        IssueTrackerHost.IssueTrackerHost,
+        IssueTrackerHost.IssueTrackerHost.of({
+          credentials: { get: () => Effect.succeedSome(scoped) },
+        }),
+      );
+      const jira = yield* JiraApi.make.pipe(Effect.provide(Layer.merge(http, host)));
+
+      // Fiber A starts tenant discovery and stalls; Fiber B joins A's shared lookup.
+      const fiberA = yield* Effect.forkChild(jira.myself());
+      yield* Deferred.await(firstLookupStarted);
+      const fiberB = yield* Effect.forkChild(jira.myself());
+      yield* Effect.yieldNow;
+
+      // Interrupting A must let B retry discovery and succeed instead of returning unauthenticated.
+      yield* Fiber.interrupt(fiberA);
+      const viewer = yield* Fiber.join(fiberB);
+      expect(viewer.displayName).toBe("Julius");
+      expect(tenantLookups).toBe(2);
     }),
   );
 });
