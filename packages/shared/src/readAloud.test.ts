@@ -60,11 +60,13 @@ it("reads file chips as they show, and bare addresses as a person would say them
         "<https://t3.codes/docs>",
         "https://example.com/api/v2/users?filter=active",
         "[labeled](https://example.com/a/b/c)",
+        "<http://[::1]:5173/settings>",
+        "<https://example.com:/api/v2?token=secret>",
       ].join(", "),
       true,
     ),
   ).toBe(
-    "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, proj merge request 7, t3.codes/docs, example.com, labeled.",
+    "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, proj merge request 7, t3.codes/docs, example.com, labeled, [::1]/settings, example.com.",
   );
 });
 
@@ -156,6 +158,35 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
     start: speech.text.indexOf("saw"),
     end: speech.text.indexOf("saw") + 3,
   });
+});
+
+it("cues a file's name and lines where its path holds them, and leaves out the words only said", () => {
+  const markdown = "See [app.ts](src/app.ts#L12) and `lib/b.ts:10-20` to line 20 of app.ts";
+  const speech = readAloudSpeech(markdown, false);
+  expect(speech.text).toBe("See app.ts line 12 and b.ts lines 10 to 20 to line 20 of app.ts.");
+  const word = (text: string, last = false) => {
+    const at = last ? speech.text.lastIndexOf(text) : speech.text.indexOf(text);
+    return readAloudPosition(speech, at, at + text.length)?.word;
+  };
+  expect(word("app.ts")).toEqual({
+    start: markdown.indexOf("app.ts#"),
+    end: markdown.indexOf("#"),
+    cue: { text: "app.ts", occurrence: 0 },
+  });
+  expect(word("12")?.cue).toEqual({ text: "12", occurrence: 0 });
+  expect(word("20")).toEqual({
+    start: markdown.indexOf("20"),
+    end: markdown.indexOf("20") + 2,
+    cue: { text: "20", occurrence: 0 },
+  });
+  expect(word("line")?.cue).toBeNull();
+  expect(word("lines")?.cue).toBeNull();
+  expect(word("to")?.cue).toBeNull();
+  // The reply's own words are counted without the ones only said before them.
+  expect(word("to", true)?.cue).toEqual({ text: "to", occurrence: 0 });
+  expect(word("line", true)?.cue).toEqual({ text: "line", occurrence: 0 });
+  expect(word("20", true)?.cue).toEqual({ text: "20", occurrence: 1 });
+  expect(word("app.ts", true)?.cue).toEqual({ text: "app.ts", occurrence: 1 });
 });
 
 it("leaves rendered formulas out of the cues a renderer searches its text for", () => {
