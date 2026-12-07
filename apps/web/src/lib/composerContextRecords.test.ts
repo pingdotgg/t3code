@@ -182,6 +182,20 @@ describe("composerContextRecords", () => {
     expect(restored.elements[0]?.id).toBe("el_1");
   });
 
+  it.each([
+    ["a flag", "\u{1F1EC}\u{1F1E7}"],
+    ["a joined emoji", "\u{1F469}‍\u{1F4BB}"],
+    ["an emoji modifier", "\u{1F44D}\u{1F3FD}"],
+    ["combining marks", "é̂"],
+  ])("drops %s that would cross the annotation label limit whole", (_name, cluster) => {
+    const prefix = "a".repeat(45);
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      comment: `${prefix}${cluster} and make the button bigger`,
+    });
+    expect(record.label).toBe(`${prefix}…`);
+  });
+
   it("keeps an annotation whose element metadata exceeds the contract limits", () => {
     const longSelector = `body > ${"div:nth-child(1) > ".repeat(120)}button`;
     const longTagName = `custom-${"x".repeat(260)}`;
