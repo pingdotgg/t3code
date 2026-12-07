@@ -1,8 +1,7 @@
-import {
-  type ModelInfo as ClaudeModelInfo,
-  resolveSettings as resolveClaudeSettings,
-  type SettingSource,
-  type Settings as ClaudeSdkSettings,
+import type {
+  ModelInfo as ClaudeModelInfo,
+  SettingSource,
+  Settings as ClaudeSdkSettings,
 } from "@anthropic-ai/claude-agent-sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -48,6 +47,9 @@ export const resolveClaudeModelSettingsKey = Effect.fn("resolveClaudeModelSettin
   // The SDK reads the local file from cwd, Claude Code from the main checkout's root. No key, so
   // no routes, when that root file touches model settings.
   const localDirectory = cwd === null ? null : yield* claudeLocalSettingsDirectory(cwd);
+  const { resolveSettings: resolveClaudeSettings } = yield* Effect.promise(
+    () => import("@anthropic-ai/claude-agent-sdk"),
+  );
   if (localDirectory !== null && localDirectory !== cwd) {
     const rootLocal = yield* Effect.tryPromise({
       try: () => resolveClaudeSettings({ cwd: localDirectory, settingSources: ["local"] }),
