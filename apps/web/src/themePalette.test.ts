@@ -14,6 +14,7 @@ import {
   resolveThemeAppearance,
   serializeThemeFile,
   T3_CHAT_THEME,
+  CLAUDE_THEME,
   updateCustomTheme,
   CUSTOM_THEMES_STORAGE_KEY,
   createVividThemeColors,
@@ -49,6 +50,34 @@ function contrastRatio(first: string, second: string): number {
   const darker = Math.min(luminance(first), luminance(second));
   return (lighter + 0.05) / (darker + 0.05);
 }
+
+describe("Claude theme", () => {
+  it.each(["light", "dark"] as const)("keeps %s text readable", (mode) => {
+    const colors = getThemeColorsForMode(CLAUDE_THEME, mode);
+    if (colors === null) throw new Error(`Claude has no ${mode} palette`);
+    const pairs: ReadonlyArray<[string, string, number]> = [
+      [colors.text, colors.canvas, 7],
+      [colors.textMuted, colors.canvas, 4.5],
+      [colors.mutedForeground, colors.muted, 4.5],
+      [colors.placeholder, colors.surfaceRaised, 4.5],
+      [colors.accentForeground, colors.accent, 4.5],
+      [colors.messageActionForeground, colors.messageAction, 4.5],
+      [colors.messageActionForeground, colors.messageActionHover, 4.5],
+      [colors.messageForeground, colors.messageSurface, 4.5],
+      [colors.secondaryForeground, colors.secondary, 4.5],
+      [colors.sidebarForeground, colors.sidebar, 4.5],
+      [colors.sidebarMutedForeground, colors.sidebar, 4.5],
+      [colors.updateForeground, colors.updateSurface, 4.5],
+      [colors.accentSurfaceForeground, colors.accentSurface, 4.5],
+      [colors.codeForeground, colors.codeBackground, 4.5],
+      [colors.errorForeground, colors.errorSurface, 4.5],
+      [colors.focus, colors.canvas, 3],
+    ];
+    for (const [foreground, background, minimum] of pairs) {
+      expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(minimum);
+    }
+  });
+});
 
 describe("theme files", () => {
   it("derives readable, distinctive vivid palettes from exact seeds", () => {
