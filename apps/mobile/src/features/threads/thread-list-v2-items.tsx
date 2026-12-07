@@ -1817,14 +1817,25 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     (triageOnly &&
       (swipeActions.primary === null || TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary)));
   const canSwipe = canUseMenu && (primaryAction !== null || secondaryAction !== null);
-  const snoozeAccessibilityAction =
+  const snoozeAccessibilityActions =
     canSwipe && primaryAction === null && secondaryAction !== null && !props.preview
-      ? { name: "snooze", label: secondaryAction.label }
-      : null;
+      ? snoozePresetActions.flatMap(({ id, title, subtitle }) =>
+          id === undefined
+            ? []
+            : [
+                {
+                  name: id,
+                  label: subtitle
+                    ? gt`Snooze (${{ option: title }}, ${{ time: subtitle }})`
+                    : gt`Snooze (${{ option: title }})`,
+                },
+              ],
+        )
+      : [];
   const swipeAccessibilityHint = !canSwipe
     ? gt`Opens the thread`
     : primaryAction === null
-      ? gt`Opens the thread. Use the Snooze action to choose a time.`
+      ? gt`Opens the thread. Snooze options are available as actions.`
       : secondaryAction === null
         ? primaryAction.swipeHint
         : primaryAction.swipeSnoozeHint;
@@ -2046,10 +2057,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? { ...rowAppearance.style, backgroundColor: theme["--color-thread-hover"] }
       : rowAppearance.style;
 
-  const openSnoozeFromAccessibility = (close: () => void) => {
-    if (snoozeAccessibilityAction === null) return;
+  const handleSnoozeAccessibilityAction = (actionName: string, close: () => void) => {
+    if (!snoozeAccessibilityActions.some((action) => action.name === actionName)) return;
     close();
-    setCustomSnoozeOpen(true);
+    handleMenuAction({ nativeEvent: { event: actionName } });
   };
   const rowContent = (close: () => void) =>
     variant === "card" ? (
@@ -2067,9 +2078,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityActions={
           selectionMode
             ? undefined
-            : snoozeAccessibilityAction === null
+            : snoozeAccessibilityActions.length === 0
               ? rowAccessibilityActions
-              : [...rowAccessibilityActions, snoozeAccessibilityAction]
+              : [...rowAccessibilityActions, ...snoozeAccessibilityActions]
         }
         onAccessibilityAction={
           selectionMode
@@ -2078,7 +2089,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
                 if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
                 if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
-                if (event.nativeEvent.actionName === "snooze") openSnoozeFromAccessibility(close);
+                if (event.nativeEvent.actionName.startsWith("snooze:")) {
+                  handleSnoozeAccessibilityAction(event.nativeEvent.actionName, close);
+                }
                 if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
                   showThreadHostPressureNote(hostPressure);
                 }
@@ -2116,9 +2129,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityActions={
           selectionMode
             ? undefined
-            : snoozeAccessibilityAction === null
+            : snoozeAccessibilityActions.length === 0
               ? slimAccessibilityActions
-              : [...slimAccessibilityActions, snoozeAccessibilityAction]
+              : [...slimAccessibilityActions, ...snoozeAccessibilityActions]
         }
         onAccessibilityAction={
           selectionMode
@@ -2126,7 +2139,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             : (event) => {
                 if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
                 if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
-                if (event.nativeEvent.actionName === "snooze") openSnoozeFromAccessibility(close);
+                if (event.nativeEvent.actionName.startsWith("snooze:")) {
+                  handleSnoozeAccessibilityAction(event.nativeEvent.actionName, close);
+                }
                 if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
                   showThreadHostPressureNote(hostPressure);
                 }
