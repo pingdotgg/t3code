@@ -1,13 +1,12 @@
 name: Deploy Plana Policy Control Plane
 
+# Deploys after CI passes on main. Alchemy leaves unchanged resources alone, so a run with
+# no policy changes is a no-op, and dependency-only changes still redeploy.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "infra/plana/**"
-      - "packages/contracts/src/managedPolicy.ts"
-      - ".depot/workflows/deploy-plana-policy.yml"
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       stage:
@@ -34,6 +33,7 @@ concurrency:
 jobs:
   deploy_plana_policy:
     name: Deploy Plana Policy (${{ inputs.stage || 'prod' }})
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: depot-ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -48,6 +48,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           sparse-checkout: |
             /*
             !/.repos/
