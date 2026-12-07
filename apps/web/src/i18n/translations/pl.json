@@ -20094,11 +20094,6 @@
     " również się zakończy, jeśli odpowiada."
   ],
   "0c2beb684fd0c722": [["label"], " nie odpowiedział"],
-  "17acf807aa38a29a": [
-    "Odwołaj \"T3 Code · …\" w Udostępnianiu i dostępie ",
-    ["label"],
-    "'s, aby tam też zakończyć sesję."
-  ],
   "135dc50eb50cd920": "Nie udało się zapomnieć powiązania",
   "9920fdb274a59504": "Preferuj",
   "ca272a649715dd4d": "Normalnie",
@@ -25220,15 +25215,6 @@
   "8741313de72b8807": "Uruchom ponownie Context Agent, aby dokończyć podłączanie skrótu.",
   "d4c4765c9a6089bd": "Pozwól Context Agent odczytać ustawienia Twojego pulpitu. Przejrzysz tutaj wszystkie zmiany przed zapisaniem.",
   "cefb93536503bf10": "Context Agent odczytuje też wszystkie pliki dołączone przez ten plik.",
-  "4fb197edb2fbe57e": [
-    "Wyłącz przechwytywanie w Context Agent, aby to zatrzymać. Usuń skrót z ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "aby zwolnić klawisze."
-  ],
   "e3380e86ee3a56dd": "Kwalifikujące się użycie w Context Agent korzysta z Twojego planu ChatGPT. Zarządzaj współdzielnym użyciem i ustawieniami kredytów w ChatGPT.",
   "07621ead9c8e6f3c": [
     "Inne t3 w ",
@@ -25372,5 +25358,19 @@
   ],
   "31672d31bae2d7cc": "Context Agent odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
   "6b21806c46094b1f": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w Context Agent.",
-  "fc186d106db1c836": "Środowisko"
+  "fc186d106db1c836": "Środowisko",
+  "eab85d90c7727d9c": [
+    "Wyłącz przechwytywanie w Context Agent, aby to zatrzymać. Usuń skrót z ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "aby zwolnić klawisze."
+  ],
+  "e6caa80dfe2bb2fc": [
+    "Odwołaj \"Context Agent · …\" w Udostępnianiu i dostępie ",
+    ["label"],
+    "'s, aby tam też zakończyć sesję."
+  ]
 }

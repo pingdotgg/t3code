@@ -18555,11 +18555,6 @@
     " avslutas också om den svarar."
   ],
   "0c2beb684fd0c722": [["label"], " svarade inte"],
-  "17acf807aa38a29a": [
-    "Återkalla ”T3 Code · …” under Delning och åtkomst på ",
-    ["label"],
-    " för att avsluta sessionen där också."
-  ],
   "135dc50eb50cd920": "Kunde inte glömma länken",
   "9920fdb274a59504": "Föredra",
   "ca272a649715dd4d": "Normal",
@@ -23410,15 +23405,6 @@
   "8741313de72b8807": "Starta om Context Agent för att slutföra anslutningen av ditt kortkommando.",
   "d4c4765c9a6089bd": "Låt Context Agent läsa dina skrivbordsinställningar. Du granskar eventuella ändringar här innan de sparas.",
   "cefb93536503bf10": "Context Agent läser också alla filer som den här filen inkluderar.",
-  "4fb197edb2fbe57e": [
-    "Stäng av inspelning i Context Agent för att stoppa den. Ta bort kortkommandot från ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "för att frigöra tangenterna."
-  ],
   "e3380e86ee3a56dd": "Kvalificerad användning i Context Agent använder ditt ChatGPT-abonnemang. Hantera din delade användning och eventuella kreditinställningar i ChatGPT.",
   "07621ead9c8e6f3c": [
     "En annan t3 i ",
@@ -23565,5 +23551,19 @@
   ],
   "31672d31bae2d7cc": "Context Agent läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
   "6b21806c46094b1f": "Frågar Grok Build om kontots användning med API-nyckeln du gav Context Agent.",
-  "fc186d106db1c836": "Miljö"
+  "fc186d106db1c836": "Miljö",
+  "eab85d90c7727d9c": [
+    "Stäng av inspelning i Context Agent för att stoppa den. Ta bort kortkommandot från ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "för att frigöra tangenterna."
+  ],
+  "e6caa80dfe2bb2fc": [
+    "Återkalla ”Context Agent · …” under Delning och åtkomst på ",
+    ["label"],
+    " för att avsluta sessionen där också."
+  ]
 }

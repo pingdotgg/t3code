@@ -18728,11 +18728,6 @@
     " endet ebenfalls, wenn es antwortet."
   ],
   "0c2beb684fd0c722": [["label"], " hat nicht geantwortet"],
-  "17acf807aa38a29a": [
-    "Widerrufe „T3 Code · …“ unter „Freigabe & Zugriff“ auf ",
-    ["label"],
-    ", um die Sitzung auch dort zu beenden."
-  ],
   "135dc50eb50cd920": "Verknüpfung konnte nicht vergessen werden",
   "9920fdb274a59504": "Bevorzugen",
   "ca272a649715dd4d": "Normal",
@@ -23644,15 +23639,6 @@
   "8741313de72b8807": "Starte Context Agent neu, um die Einrichtung des Tastenkürzels abzuschließen.",
   "d4c4765c9a6089bd": "Erlaube Context Agent, deine Desktop-Einstellungen zu lesen. Du prüfst alle Änderungen hier, bevor sie gespeichert werden.",
   "cefb93536503bf10": "Context Agent liest auch alle Dateien, die diese Datei einbindet.",
-  "4fb197edb2fbe57e": [
-    "Deaktiviere die Aufnahme in Context Agent, um sie zu beenden. Entferne das Tastenkürzel aus ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", ",
-    "um die Tasten freizugeben."
-  ],
   "e3380e86ee3a56dd": "Berechtigte Nutzung in Context Agent läuft über dein ChatGPT-Abo. Verwalte deine geteilte Nutzung und Guthabeneinstellungen in ChatGPT.",
   "07621ead9c8e6f3c": [
     "Ein anderes t3 unter ",
@@ -23800,5 +23786,19 @@
   ],
   "31672d31bae2d7cc": "Context Agent liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
   "6b21806c46094b1f": "Fragt bei Grok Build die Nutzung deines Kontos ab, mit dem API-Schlüssel, den du Context Agent gegeben hast.",
-  "fc186d106db1c836": "Umgebung"
+  "fc186d106db1c836": "Umgebung",
+  "eab85d90c7727d9c": [
+    "Deaktiviere die Aufnahme in Context Agent, um sie zu beenden. Entferne das Tastenkürzel aus ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ",
+    "um die Tasten freizugeben."
+  ],
+  "e6caa80dfe2bb2fc": [
+    "Widerrufe „Context Agent · …“ unter „Freigabe & Zugriff“ auf ",
+    ["label"],
+    ", um die Sitzung auch dort zu beenden."
+  ]
 }

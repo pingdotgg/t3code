@@ -18657,11 +18657,6 @@
     " también termina si responde."
   ],
   "0c2beb684fd0c722": [["label"], " no respondió"],
-  "17acf807aa38a29a": [
-    "Revoca \"T3 Code · …\" en Compartir y acceso de ",
-    ["label"],
-    " para cerrar también la sesión allí."
-  ],
   "135dc50eb50cd920": "No se pudo olvidar el vínculo",
   "9920fdb274a59504": "Preferir",
   "ca272a649715dd4d": "Normal",
@@ -23570,15 +23565,6 @@
   "8741313de72b8807": "Reinicia Context Agent para terminar de conectar tu atajo.",
   "d4c4765c9a6089bd": "Permite que Context Agent lea los ajustes de tu escritorio. Revisarás aquí cualquier cambio antes de guardar.",
   "cefb93536503bf10": "Context Agent también lee los archivos incluidos por este archivo.",
-  "4fb197edb2fbe57e": [
-    "Desactiva la captura en Context Agent para detenerla. Quita el atajo de ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "para liberar las teclas."
-  ],
   "e3380e86ee3a56dd": "El uso apto en Context Agent usa tu plan de ChatGPT. Gestiona tu uso compartido y los ajustes de créditos en ChatGPT.",
   "07621ead9c8e6f3c": [
     "Otro t3 en ",
@@ -23722,5 +23708,19 @@
   ],
   "31672d31bae2d7cc": "Context Agent lee esto de cada agente en todo el sistema. Elige qué agentes permitir.",
   "6b21806c46094b1f": "Consulta a Grok Build el uso de tu cuenta con la clave de API que diste a Context Agent.",
-  "fc186d106db1c836": "Entorno"
+  "fc186d106db1c836": "Entorno",
+  "eab85d90c7727d9c": [
+    "Desactiva la captura en Context Agent para detenerla. Quita el atajo de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "para liberar las teclas."
+  ],
+  "e6caa80dfe2bb2fc": [
+    "Revoca \"Context Agent · …\" en Compartir y acceso de ",
+    ["label"],
+    " para cerrar también la sesión allí."
+  ]
 }

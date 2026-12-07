@@ -18433,11 +18433,6 @@
     " ends too if it answers."
   ],
   "0c2beb684fd0c722": [["label"], " did not answer"],
-  "17acf807aa38a29a": [
-    "Revoke \"T3 Code · …\" in ",
-    ["label"],
-    "'s Sharing & access to end the session there too."
-  ],
   "135dc50eb50cd920": "Could not forget the link",
   "9920fdb274a59504": "Prefer",
   "ca272a649715dd4d": "Normal",
@@ -23260,15 +23255,6 @@
   "8741313de72b8807": "Restart Context Agent to finish connecting your shortcut.",
   "d4c4765c9a6089bd": "Allow Context Agent to read your desktop settings. You'll review any changes here before saving.",
   "cefb93536503bf10": "Context Agent also reads any files included by this file.",
-  "4fb197edb2fbe57e": [
-    "Turn capture off in Context Agent to stop it. Remove the shortcut from ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "to free up the keys."
-  ],
   "e3380e86ee3a56dd": "Eligible usage in Context Agent uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.",
   "07621ead9c8e6f3c": [
     "Another t3 at ",
@@ -23411,5 +23397,19 @@
   ],
   "31672d31bae2d7cc": "Context Agent reads these from each agent, system-wide. Pick which agents to allow.",
   "6b21806c46094b1f": "Asks Grok Build for your account's usage, using the API key you gave Context Agent.",
-  "fc186d106db1c836": "Environment"
+  "fc186d106db1c836": "Environment",
+  "eab85d90c7727d9c": [
+    "Turn capture off in Context Agent to stop it. Remove the shortcut from",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to free up the keys."
+  ],
+  "e6caa80dfe2bb2fc": [
+    "Revoke \"Context Agent · …\" in ",
+    ["label"],
+    "'s Sharing & access to end the session there too."
+  ]
 }

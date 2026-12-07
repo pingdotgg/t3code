@@ -18680,11 +18680,6 @@
     " também termina se ele responder."
   ],
   "0c2beb684fd0c722": [["label"], " não respondeu"],
-  "17acf807aa38a29a": [
-    "Revogue \"T3 Code · …\" em Compartilhamento e acesso de ",
-    ["label"],
-    " para encerrar a sessão lá também."
-  ],
   "135dc50eb50cd920": "Não foi possível esquecer o vínculo",
   "9920fdb274a59504": "Preferir",
   "ca272a649715dd4d": "Normal",
@@ -23568,15 +23563,6 @@
   "8741313de72b8807": "Reinicie o Context Agent para concluir a conexão do seu atalho.",
   "d4c4765c9a6089bd": "Permita que o Context Agent leia as configurações do seu desktop. Você revisa qualquer alteração aqui antes de salvar.",
   "cefb93536503bf10": "O Context Agent também lê os arquivos incluídos por este arquivo.",
-  "4fb197edb2fbe57e": [
-    "Desative a captura no Context Agent para pará-la. Remova o atalho de ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "para liberar as teclas."
-  ],
   "e3380e86ee3a56dd": "O uso elegível no Context Agent usa seu plano do ChatGPT. Gerencie o uso compartilhado e as configurações de créditos no ChatGPT.",
   "07621ead9c8e6f3c": [
     "Outro t3 em ",
@@ -23725,5 +23711,19 @@
   ],
   "31672d31bae2d7cc": "O Context Agent lê isso de cada agente em todo o sistema. Escolha quais agentes permitir.",
   "6b21806c46094b1f": "Consulta no Grok Build o uso da sua conta com a chave de API que você deu ao Context Agent.",
-  "fc186d106db1c836": "Ambiente"
+  "fc186d106db1c836": "Ambiente",
+  "eab85d90c7727d9c": [
+    "Desative a captura no Context Agent para pará-la. Remova o atalho de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "para liberar as teclas."
+  ],
+  "e6caa80dfe2bb2fc": [
+    "Revogue \"Context Agent · …\" em Compartilhamento e acesso de ",
+    ["label"],
+    " para encerrar a sessão lá também."
+  ]
 }
