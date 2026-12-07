@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, WebPushNotificationKind } from "@t3tools/contracts";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
 import { SmartphoneIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -27,6 +32,13 @@ import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 const ALL_KINDS: ReadonlyArray<WebPushNotificationKind> = ["input", "completion"];
+
+/** A failed command's message for the row, or null when it succeeded or was cancelled. */
+function commandError(result: AtomCommandResult<unknown, unknown>): string | null {
+  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
+  const error = squashAtomCommandFailure(result);
+  return error instanceof Error ? error.message : String(error);
+}
 
 /** One row per environment that pushes, since each subscribes this browser on its own. */
 export function WebPushSettings() {
@@ -74,7 +86,7 @@ function WebPushEnvironmentControl({
   // undefined while the browser's own subscription is being read.
   const [endpoint, setEndpoint] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const [browserError, setBrowserError] = useState<string | null>(null);
+  const [rowError, setRowError] = useState<string | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the browser's push subscription, which lives outside React
   useEffect(() => {
@@ -86,7 +98,7 @@ function WebPushEnvironmentControl({
         return;
       }
       setEndpoint(null);
-      setBrowserError(String(result.cause));
+      setRowError(String(result.cause));
     });
     return () => {
       live = false;
@@ -103,20 +115,28 @@ function WebPushEnvironmentControl({
 
   const turnOn = async (nextKinds: ReadonlyArray<WebPushNotificationKind>) => {
     setBusy(true);
-    setBrowserError(null);
+    setRowError(null);
     const key = await getPublicKey({ environmentId, input: {} });
-    if (key._tag === "Success") {
-      const device = await settlePromise(() =>
-        subscribeThisDevice(environmentId, key.value.publicKey),
-      );
-      setSupport(webPushSupport());
-      if (device._tag === "Failure") setBrowserError(String(device.cause));
-      else if (device.value !== null) {
-        const saved = await subscribe({
-          environmentId,
-          input: { ...device.value, label: deviceLabel(), kinds: nextKinds },
-        });
-        if (saved._tag === "Success") setEndpoint(device.value.endpoint);
+    if (key._tag === "Failure") {
+      setRowError(commandError(key));
+      setBusy(false);
+      return;
+    }
+    const device = await settlePromise(() =>
+      subscribeThisDevice(environmentId, key.value.publicKey),
+    );
+    setSupport(webPushSupport());
+    if (device._tag === "Failure") setRowError(String(device.cause));
+    else if (device.value !== null) {
+      const saved = await subscribe({
+        environmentId,
+        input: { ...device.value, label: deviceLabel(), kinds: nextKinds },
+      });
+      if (saved._tag === "Success") setEndpoint(device.value.endpoint);
+      else {
+        setRowError(commandError(saved));
+        // A browser subscription the server refused would never be pushed to.
+        if (!on) await settlePromise(() => unsubscribeThisDevice(environmentId));
       }
     }
     setBusy(false);
@@ -124,12 +144,17 @@ function WebPushEnvironmentControl({
 
   const turnOff = async () => {
     setBusy(true);
-    setBrowserError(null);
+    setRowError(null);
     const dropped = await settlePromise(() => unsubscribeThisDevice(environmentId));
-    if (dropped._tag === "Failure") setBrowserError(String(dropped.cause));
+    if (dropped._tag === "Failure") setRowError(String(dropped.cause));
     const target = dropped._tag === "Success" ? (dropped.value ?? endpoint) : endpoint;
-    if (target) await unsubscribe({ environmentId, input: { endpoint: target } });
-    setEndpoint(null);
+    if (target) {
+      const removed = await unsubscribe({ environmentId, input: { endpoint: target } });
+      const error = commandError(removed);
+      if (error !== null) setRowError(error);
+    }
+    // While the browser still holds its subscription, the row keeps tracking it.
+    if (dropped._tag === "Success") setEndpoint(null);
     setBusy(false);
   };
 
@@ -156,8 +181,8 @@ function WebPushEnvironmentControl({
       gt`Not supported in this browser.`
     ) : support === "denied" ? (
       gt`Notifications are blocked for this site in the browser's settings.`
-    ) : browserError !== null ? (
-      browserError
+    ) : rowError !== null ? (
+      rowError
     ) : query.error !== null ? (
       query.error
     ) : lastFailed ? (

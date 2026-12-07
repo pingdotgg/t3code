@@ -82,14 +82,15 @@ export function vapidAuthorization(input: {
   readonly keys: VapidKeyPair;
   /** The push endpoint; its origin is the token's audience. */
   readonly endpoint: string;
-  readonly subject: string;
+  /** The server owner's contact; left out of the token when none is configured. */
+  readonly subject: string | undefined;
   readonly nowSeconds: number;
 }): string {
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const signingInput = `${encode({ typ: "JWT", alg: "ES256" })}.${encode({
     aud: new URL(input.endpoint).origin,
     exp: input.nowSeconds + VAPID_TOKEN_LIFETIME_SECONDS,
-    sub: input.subject,
+    ...(input.subject === undefined ? {} : { sub: input.subject }),
   })}`;
   const privateKey = NodeCrypto.createPrivateKey({
     key: {

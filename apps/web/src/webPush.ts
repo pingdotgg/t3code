@@ -117,6 +117,15 @@ export function deviceLabel(): string {
   return platform === null ? browser : `${browser} on ${platform}`;
 }
 
+/**
+ * The app address a push's path names, under the app's base like the service worker's
+ * `new URL(path.slice(1), appBase)`, so a click reaches the same page either way.
+ */
+function webPushTargetHref(path: string, base = import.meta.env.BASE_URL): string {
+  const url = new URL(path.slice(1), new URL(base, window.location.origin));
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 /** Opens the thread a clicked push names; the worker posts it because it controls no page. */
 export function startWebPushNavigation(router: AnyRouter): () => void {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return () => {};
@@ -133,7 +142,7 @@ export function startWebPushNavigation(router: AnyRouter): () => void {
     ) {
       return;
     }
-    void router.navigate({ href: data.path });
+    void router.navigate({ href: webPushTargetHref(data.path) });
   };
   navigator.serviceWorker.addEventListener("message", onMessage);
   return () => navigator.serviceWorker.removeEventListener("message", onMessage);

@@ -16,6 +16,7 @@ import {
 import { threadNotificationTag } from "@t3tools/shared/threadNotificationTag";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -129,7 +130,9 @@ interface Delivery {
   readonly body: Buffer;
 }
 
-const makeHarness = Effect.fnUntraced(function* (respond: (endpoint: string) => number) {
+type PushServiceAnswer = number | { readonly status: number; readonly retryAfter: string };
+
+const makeHarness = Effect.fnUntraced(function* (respond: (endpoint: string) => PushServiceAnswer) {
   yield* TestClock.setTime(Date.parse(NOW));
   const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
   let current = shell();
@@ -145,7 +148,15 @@ const makeHarness = Effect.fnUntraced(function* (respond: (endpoint: string) => 
         headers: new Headers(init?.headers),
         body: Buffer.from(init?.body as Uint8Array),
       });
-      return Promise.resolve(new Response(null, { status: respond(endpoint) }));
+      const answer = respond(endpoint);
+      return Promise.resolve(
+        typeof answer === "number"
+          ? new Response(null, { status: answer })
+          : new Response(null, {
+              status: answer.status,
+              headers: { "retry-after": answer.retryAfter },
+            }),
+      );
     },
     { preconnect: () => {} },
   );
@@ -274,5 +285,62 @@ it.effect("pushes each new wait once and a finished run after its confirmation",
     );
     assert.isNotNull(subscriptions[0]?.lastSuccessAt);
     assert.isNull(subscriptions[0]?.lastError);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("retries a failing push service and sends each device the alert once", () =>
+  Effect.gen(function* () {
+    const phone = makeBrowser("https://fcm.googleapis.com/fcm/send/phone");
+    const laptop = makeBrowser("https://updates.push.services.mozilla.com/wpush/v2/laptop");
+    const tablet = makeBrowser("https://web.push.apple.com/tablet");
+    let laptopAnswers = 0;
+    const { webPush, update, deliveries } = yield* makeHarness((endpoint) => {
+      if (endpoint === laptop.endpoint) return laptopAnswers++ === 0 ? 503 : 201;
+      if (endpoint === tablet.endpoint) return { status: 429, retryAfter: "120" };
+      return 201;
+    });
+    for (const [browser, label] of [
+      [phone, "Phone"],
+      [laptop, "Laptop"],
+      [tablet, "Tablet"],
+    ] as const) {
+      yield* webPush.subscribe({ ...browser, label, kinds: ["input"] });
+    }
+    const sentTo = (browser: { readonly endpoint: string }) =>
+      deliveries.filter((delivery) => delivery.endpoint === browser.endpoint).length;
+    const passTime = Effect.fnUntraced(function* (duration: Duration.Input) {
+      yield* TestClock.adjust(duration);
+      yield* Effect.yieldNow;
+      yield* webPush.drain;
+    });
+
+    yield* update({
+      activityRunStatus: "running",
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("request-1"),
+        kind: "command",
+        createdAt: DateTime.makeUnsafe(NOW),
+      },
+    });
+    assert.deepStrictEqual([sentTo(phone), sentTo(laptop), sentTo(tablet)], [1, 1, 1]);
+
+    // The laptop's service is back on the first retry; the tablet's asked for two minutes.
+    yield* passTime("5 seconds");
+    assert.deepStrictEqual([sentTo(phone), sentTo(laptop), sentTo(tablet)], [1, 2, 1]);
+    yield* passTime("115 seconds");
+    assert.deepStrictEqual([sentTo(phone), sentTo(laptop), sentTo(tablet)], [1, 2, 2]);
+
+    // A service that keeps failing gets no more tries once the alert is an hour old.
+    yield* passTime("1 hour");
+    yield* passTime("1 hour");
+    const triesToTablet = sentTo(tablet);
+    yield* passTime("1 hour");
+    assert.deepStrictEqual([sentTo(phone), sentTo(laptop), sentTo(tablet)], [1, 2, triesToTablet]);
+    const { subscriptions } = yield* webPush.list;
+    assert.match(
+      subscriptions.find((subscription) => subscription.endpoint === tablet.endpoint)?.lastError ??
+        "",
+      new RegExp(`^Gave up after ${triesToTablet} tries\\. HTTP 429`),
+    );
   }).pipe(Effect.scoped),
 );

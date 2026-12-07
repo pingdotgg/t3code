@@ -30,13 +30,19 @@ export function isPushServiceEndpoint(endpoint: string): boolean {
 export const WebPushSubscribeInput = Schema.Struct({
   /** The browser's push endpoint, at one of the browsers' push services. */
   endpoint: Schema.String.check(
+    Schema.isMaxLength(2048),
     Schema.makeFilter(
       (endpoint) => isPushServiceEndpoint(endpoint) || "not a browser push service",
     ),
   ),
-  keys: Schema.Struct({ p256dh: Base64Url, auth: Base64Url }),
+  keys: Schema.Struct({
+    /** An uncompressed P-256 point: 65 bytes, 87 base64url characters. */
+    p256dh: Base64Url.check(Schema.isMinLength(87), Schema.isMaxLength(87)),
+    /** A 16-byte secret: 22 base64url characters. */
+    auth: Base64Url.check(Schema.isMinLength(22), Schema.isMaxLength(22)),
+  }),
   /** Names the device in the server's list, such as the browser and platform. */
-  label: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
   kinds: Schema.Array(WebPushNotificationKind),
 });
 export type WebPushSubscribeInput = typeof WebPushSubscribeInput.Type;

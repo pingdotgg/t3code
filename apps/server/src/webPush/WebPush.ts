@@ -4,6 +4,7 @@
 // kept out of the numbered migrations so upstream's numbering never collides.
 import {
   isListedThreadLineage,
+  isPushServiceEndpoint,
   type EnvironmentId,
   type Project,
   type ThreadId,
@@ -21,8 +22,10 @@ import { threadNotificationTag } from "@t3tools/shared/threadNotificationTag";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest names the push topic.
 import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -51,12 +54,18 @@ import {
 } from "./WebPushCrypto.ts";
 
 const WEB_PUSH_VAPID_PRIVATE_KEY_SECRET = "web-push-vapid-private-key";
-/** The contact push services see in the VAPID token; RFC 8292 asks for one. */
-const VAPID_SUBJECT = "https://github.com/tieo/t3code";
+/** The server owner's contact for push services, a `mailto:` or `https:` URL (RFC 8292). */
+const VAPID_SUBJECT_ENV = "T3CODE_WEB_PUSH_SUBJECT";
+/** Bounds the devices one server pushes to, so a client cannot grow the table without end. */
+const MAX_WEB_PUSH_SUBSCRIPTIONS = 32;
 /** How long a push service keeps an alert for an offline device; older alerts are not resent either. */
 const PUSH_TTL_SECONDS = 24 * 60 * 60;
 const DELIVERY_TIMEOUT = "10 seconds";
 const DELIVERY_CONCURRENCY = 8;
+const RETRY_FIRST_DELAY_MS = 5_000;
+const RETRY_MAX_DELAY_MS = 10 * 60_000;
+/** A push service still failing this long after an alert was queued gets no more tries for it. */
+const RETRY_WINDOW_MS = 60 * 60_000;
 /** Matches the relay: a run can end moments before its continuation starts. */
 const COMPLETION_CONFIRM_DELAY = "5 seconds";
 const TITLE_MAX_LENGTH = 120;
@@ -154,7 +163,30 @@ const decodeOutboxRows = Schema.decodeUnknownEffect(Schema.Array(OutboxRow));
 const ThreadRow = Schema.Struct({ threadId: Schema.String, identity: Schema.String });
 const decodeThreadRows = Schema.decodeUnknownEffect(Schema.Array(ThreadRow));
 
+const DeliveryRow = Schema.Struct({
+  endpoint: Schema.String,
+  attempts: Schema.Number,
+  retryAt: Schema.NullOr(Schema.Number),
+  done: Schema.Number,
+});
+const decodeDeliveryRows = Schema.decodeUnknownEffect(Schema.Array(DeliveryRow));
+
+/** What one send leaves to do: nothing, or another try once the push service may answer. */
+type SendOutcome =
+  | { readonly _tag: "Done" }
+  | { readonly _tag: "Retry"; readonly error: string; readonly retryAfterMs: number | null };
+const done: SendOutcome = { _tag: "Done" };
+
+// Retry-After is either delay-seconds or an HTTP date (RFC 9110 §10.2.3).
+const retryAfterMs = (value: string | undefined, nowMs: number) => {
+  if (value === undefined) return null;
+  const trimmed = value.trim();
+  const ms = /^\d+$/.test(trimmed) ? Number(trimmed) * 1000 : Date.parse(trimmed) - nowMs;
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+};
+
 const encodeMessage = (message: WebPushMessage) => JSON.stringify(message);
+const isWebPushError = Schema.is(WebPushError);
 
 const endpointHost = (endpoint: string) => {
   try {
@@ -175,6 +207,16 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
   const fail = (operation: string) => (cause: unknown) => new WebPushError({ operation, cause });
+  const configuredSubject = yield* Config.String(VAPID_SUBJECT_ENV).pipe(Config.option);
+  const vapidSubject = Option.filter(configuredSubject, (subject) =>
+    /^(?:mailto:|https:\/\/)\S+$/.test(subject.trim()),
+  ).pipe(
+    Option.map((subject) => subject.trim()),
+    Option.getOrUndefined,
+  );
+  if (Option.isSome(configuredSubject) && vapidSubject === undefined) {
+    yield* Effect.logError(`${VAPID_SUBJECT_ENV} must be a mailto: or https: URL; it is left out`);
+  }
 
   yield* Effect.all([
     sql`CREATE TABLE IF NOT EXISTS web_push_subscriptions (
@@ -190,6 +232,12 @@ const make = Effect.gen(function* () {
     sql`CREATE TABLE IF NOT EXISTS web_push_outbox (
       outbox_id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, kind TEXT NOT NULL,
       message TEXT NOT NULL, created_at TEXT NOT NULL
+    )`,
+    // Each alert's devices and how far each got, so a retry or a restart sends only to the
+    // devices still owed it.
+    sql`CREATE TABLE IF NOT EXISTS web_push_deliveries (
+      outbox_id INTEGER NOT NULL, endpoint TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+      retry_at INTEGER, done INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (outbox_id, endpoint)
     )`,
   ]).pipe(Effect.mapError(fail("create the tables for")));
 
@@ -238,6 +286,15 @@ const make = Effect.gen(function* () {
   const subscribe = Effect.fn("WebPush.subscribe")(
     function* (input: WebPushSubscribeInput) {
       const createdAt = yield* now;
+      const [others] = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM web_push_subscriptions WHERE endpoint != ${input.endpoint}
+      `;
+      if ((others?.count ?? 0) >= MAX_WEB_PUSH_SUBSCRIPTIONS) {
+        return yield* new WebPushError({
+          operation: `subscribe more than ${MAX_WEB_PUSH_SUBSCRIPTIONS} devices to`,
+          cause: null,
+        });
+      }
       yield* sql`
         INSERT INTO web_push_subscriptions ${sql.insert({
           endpoint: input.endpoint,
@@ -253,7 +310,8 @@ const make = Effect.gen(function* () {
       yield* refreshSubscriptionCount;
       return {};
     },
-    Effect.mapError(fail("subscribe to")),
+    (effect) => sql.withTransaction(effect),
+    Effect.mapError((error) => (isWebPushError(error) ? error : fail("subscribe to")(error))),
   );
 
   const unsubscribe = Effect.fn("WebPush.unsubscribe")(
@@ -302,8 +360,17 @@ const make = Effect.gen(function* () {
     },
   ) {
     const host = endpointHost(subscription.endpoint);
+    // Rows saved before subscriptions were limited to the push services are never posted to.
+    if (!isPushServiceEndpoint(subscription.endpoint)) {
+      yield* Effect.logWarning("web push skipped; the endpoint is not a browser push service", {
+        host,
+      });
+      yield* recordFailure(subscription.endpoint, "Not a browser push service.");
+      return done;
+    }
     const pair = yield* keys;
-    const nowSeconds = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+    const nowMs = (yield* DateTime.now).epochMilliseconds;
+    const nowSeconds = Math.floor(nowMs / 1_000);
     const prepared = yield* Effect.try({
       try: () => ({
         body: encryptWebPushPayload({
@@ -314,7 +381,7 @@ const make = Effect.gen(function* () {
         authorization: vapidAuthorization({
           keys: pair,
           endpoint: subscription.endpoint,
-          subject: VAPID_SUBJECT,
+          subject: vapidSubject,
           nowSeconds,
         }),
       }),
@@ -323,7 +390,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(prepared)) {
       yield* Effect.logWarning("web push skipped; the subscription's keys are unusable", { host });
       yield* recordFailure(subscription.endpoint, "The browser's encryption keys are unusable.");
-      return;
+      return done;
     }
     const response = yield* httpClient
       .post(subscription.endpoint, {
@@ -343,10 +410,14 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.flatMap((res) =>
           res.status >= 200 && res.status < 300
-            ? Effect.succeed({ status: res.status, text: "" })
+            ? Effect.succeed({ status: res.status, text: "", retryAfter: undefined })
             : res.text.pipe(
                 Effect.orElseSucceed(() => ""),
-                Effect.map((text) => ({ status: res.status, text })),
+                Effect.map((text) => ({
+                  status: res.status,
+                  text,
+                  retryAfter: res.headers["retry-after"],
+                })),
               ),
         ),
         Effect.scoped,
@@ -361,33 +432,54 @@ const make = Effect.gen(function* () {
         host,
         cause: String(response.failure),
       });
-      yield* recordFailure(subscription.endpoint, `Unreachable: ${String(response.failure)}`);
-      return;
+      const error = `Unreachable: ${String(response.failure)}`;
+      yield* recordFailure(subscription.endpoint, error);
+      return { _tag: "Retry", error, retryAfterMs: null } satisfies SendOutcome;
     }
     if (Option.isNone(response.success)) {
       yield* Effect.logWarning("web push delivery timed out", { host, timeout: DELIVERY_TIMEOUT });
-      yield* recordFailure(subscription.endpoint, `No answer within ${DELIVERY_TIMEOUT}.`);
-      return;
+      const error = `No answer within ${DELIVERY_TIMEOUT}.`;
+      yield* recordFailure(subscription.endpoint, error);
+      return { _tag: "Retry", error, retryAfterMs: null } satisfies SendOutcome;
     }
-    const { status, text } = response.success.value;
+    const { status, text, retryAfter } = response.success.value;
     if (status >= 200 && status < 300) {
       yield* recordSuccess(subscription.endpoint);
-      return;
+      return done;
     }
     if (status === 404 || status === 410) {
       // The browser dropped the subscription; it never comes back.
       yield* Effect.logInfo("web push subscription expired; removing it", { host, status });
       yield* sql`DELETE FROM web_push_subscriptions WHERE endpoint = ${subscription.endpoint}`;
       yield* refreshSubscriptionCount;
-      return;
+      return done;
     }
     yield* Effect.logWarning("web push service rejected a delivery", {
       host,
       status,
       reason: truncate(text, ERROR_TEXT_MAX_LENGTH),
     });
-    yield* recordFailure(subscription.endpoint, `HTTP ${status}: ${text}`.trim());
+    const error = `HTTP ${status}: ${text}`.trim();
+    yield* recordFailure(subscription.endpoint, error);
+    // Too many requests and server errors pass; any other refusal repeats on every try.
+    return status === 429 || status >= 500
+      ? ({ _tag: "Retry", error, retryAfterMs: retryAfterMs(retryAfter, nowMs) } as const)
+      : done;
   });
+
+  let enqueueDelivery: (outboxId: number) => Effect.Effect<void> = () => Effect.void;
+  // One timer per alert waiting on a retry; the pass it starts schedules the next.
+  const retryTimers = new Set<number>();
+  const scheduleRetry = (outboxId: number, delayMs: number) => {
+    if (retryTimers.has(outboxId)) return Effect.void;
+    retryTimers.add(outboxId);
+    return Effect.sleep(Duration.millis(Math.max(0, delayMs))).pipe(
+      Effect.andThen(Effect.sync(() => retryTimers.delete(outboxId))),
+      Effect.andThen(Effect.suspend(() => enqueueDelivery(outboxId))),
+      Effect.forkIn(scope),
+      Effect.asVoid,
+    );
+  };
 
   const deliver = Effect.fnUntraced(function* (outboxId: number) {
     const [alert] = yield* sql`
@@ -396,14 +488,75 @@ const make = Effect.gen(function* () {
       FROM web_push_outbox WHERE outbox_id = ${outboxId}
     `.pipe(Effect.flatMap(decodeOutboxRows));
     if (alert === undefined) return;
-    const subscriptions = (yield* selectSubscriptions).filter((subscription) =>
-      parseKinds(subscription.kinds).includes(alert.kind),
+    const selectDeliveries = sql`
+      SELECT endpoint, attempts, retry_at AS "retryAt", done FROM web_push_deliveries
+      WHERE outbox_id = ${outboxId}
+    `.pipe(Effect.flatMap(decodeDeliveryRows));
+    const subscriptions = new Map(
+      (yield* selectSubscriptions).map((subscription) => [subscription.endpoint, subscription]),
     );
-    yield* Effect.forEach(subscriptions, (subscription) => sendOne(subscription, alert), {
-      concurrency: DELIVERY_CONCURRENCY,
-      discard: true,
-    });
-    yield* sql`DELETE FROM web_push_outbox WHERE outbox_id = ${outboxId}`;
+    let rows = yield* selectDeliveries;
+    // The first pass fixes the devices the alert is for.
+    if (rows.length === 0) {
+      const targets = [...subscriptions.values()].filter((subscription) =>
+        parseKinds(subscription.kinds).includes(alert.kind),
+      );
+      yield* Effect.forEach(
+        targets,
+        (subscription) => sql`
+          INSERT OR IGNORE INTO web_push_deliveries ${sql.insert({
+            outbox_id: outboxId,
+            endpoint: subscription.endpoint,
+          })}
+        `,
+        { discard: true },
+      );
+      rows = yield* selectDeliveries;
+    }
+    const nowMs = (yield* DateTime.now).epochMilliseconds;
+    const createdAtMs = Date.parse(alert.createdAt);
+    const markDone = (endpoint: string) => sql`
+      UPDATE web_push_deliveries SET done = 1 WHERE outbox_id = ${outboxId} AND endpoint = ${endpoint}
+    `;
+    const due = rows.filter((row) => row.done === 0 && (row.retryAt ?? 0) <= nowMs);
+    yield* Effect.forEach(
+      due,
+      (row) =>
+        Effect.gen(function* () {
+          const subscription = subscriptions.get(row.endpoint);
+          if (subscription === undefined) return yield* markDone(row.endpoint);
+          const outcome = yield* sendOne(subscription, alert);
+          if (outcome._tag === "Done") return yield* markDone(row.endpoint);
+          const attempts = row.attempts + 1;
+          const delayMs = Math.max(
+            Math.min(RETRY_FIRST_DELAY_MS * 2 ** (attempts - 1), RETRY_MAX_DELAY_MS),
+            outcome.retryAfterMs ?? 0,
+          );
+          if (nowMs + delayMs - createdAtMs > RETRY_WINDOW_MS) {
+            yield* Effect.logWarning("web push gave up on a delivery", {
+              host: endpointHost(row.endpoint),
+              attempts,
+            });
+            yield* recordFailure(row.endpoint, `Gave up after ${attempts} tries. ${outcome.error}`);
+            return yield* markDone(row.endpoint);
+          }
+          yield* sql`
+            UPDATE web_push_deliveries SET attempts = ${attempts}, retry_at = ${nowMs + delayMs}
+            WHERE outbox_id = ${outboxId} AND endpoint = ${row.endpoint}
+          `;
+        }),
+      { concurrency: DELIVERY_CONCURRENCY, discard: true },
+    );
+    const [next] = yield* sql<{ readonly retryAt: number | null }>`
+      SELECT MIN(retry_at) AS "retryAt" FROM web_push_deliveries
+      WHERE outbox_id = ${outboxId} AND done = 0
+    `;
+    if (next?.retryAt == null) {
+      yield* sql`DELETE FROM web_push_deliveries WHERE outbox_id = ${outboxId}`;
+      yield* sql`DELETE FROM web_push_outbox WHERE outbox_id = ${outboxId}`;
+      return;
+    }
+    yield* scheduleRetry(outboxId, next.retryAt - nowMs);
   });
 
   const deliveries = yield* makeDrainableWorker((outboxId: number) =>
@@ -419,6 +572,7 @@ const make = Effect.gen(function* () {
       Effect.withSpan("WebPush.deliver"),
     ),
   );
+  enqueueDelivery = deliveries.enqueue;
 
   const readAwarenessThread = (threadId: ThreadId) =>
     threads
@@ -546,6 +700,10 @@ const make = Effect.gen(function* () {
       DateTime.subtract(yield* DateTime.now, { seconds: PUSH_TTL_SECONDS }),
     );
     yield* sql`DELETE FROM web_push_outbox WHERE created_at < ${cutoff}`;
+    yield* sql`
+      DELETE FROM web_push_deliveries
+      WHERE outbox_id NOT IN (SELECT outbox_id FROM web_push_outbox)
+    `;
     const pending = yield* sql<{
       readonly outboxId: number;
     }>`SELECT outbox_id AS "outboxId" FROM web_push_outbox ORDER BY outbox_id`;
