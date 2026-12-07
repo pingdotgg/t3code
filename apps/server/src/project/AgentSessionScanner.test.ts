@@ -1261,6 +1261,16 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
         expect(yield* imported({ ...process.env, WSL_DISTRO_NAME: "Distro" })).toEqual([sessionId]);
         expect(yield* imported({ ...process.env, WSL_DISTRO_NAME: "Other" })).toEqual([]);
+        // A systemd service lacks WSL_DISTRO_NAME; the kernel release still names WSL.
+        const { WSL_DISTRO_NAME: _distro, ...withoutDistro } = process.env;
+        expect(
+          yield* imported(withoutDistro).pipe(
+            Effect.provideService(HostProcess.KernelRelease, "6.6.87.2-microsoft-standard-WSL2"),
+          ),
+        ).toEqual([sessionId]);
+        expect(
+          yield* imported(withoutDistro).pipe(Effect.provideService(HostProcess.KernelRelease, "6.18.0")),
+        ).toEqual([]);
       }),
     );
 

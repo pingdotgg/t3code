@@ -1064,13 +1064,18 @@ export const make = Effect.gen(function* () {
   const hostEnvironment = yield* HostProcess.Environment;
   const homeDir = yield* HostProcess.HomeDirectory;
   const wslDistro = platform === "linux" ? hostEnvironment.WSL_DISTRO_NAME?.trim() : undefined;
+  // Services started by systemd lack WSL_DISTRO_NAME; the kernel release still names WSL.
+  const isWsl =
+    !!wslDistro ||
+    (platform === "linux" && (yield* HostProcess.KernelRelease).toLowerCase().includes("microsoft"));
   // In WSL, Windows agents (claude.exe) record this distro's folders by their UNC path and
-  // Windows folders by drive letter; both name a folder this server reaches.
+  // Windows folders by drive letter; both name a folder this server reaches. Without the
+  // distro's name any distro's UNC path is taken, and a folder this distro lacks is skipped.
   const mappedWindowsCwd = (cwd: string): string | null => {
-    if (!wslDistro) return null;
+    if (!isWsl) return null;
     const trimmed = cwd.trim();
     const unc = /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(\\.*)?$/i.exec(trimmed);
-    if (unc !== null && unc[1]!.toLowerCase() === wslDistro.toLowerCase()) {
+    if (unc !== null && (!wslDistro || unc[1]!.toLowerCase() === wslDistro.toLowerCase())) {
       return (unc[2] ?? "\\").replaceAll("\\", "/");
     }
     const drive = /^([a-zA-Z]):[\\/](.*)$/.exec(trimmed);
