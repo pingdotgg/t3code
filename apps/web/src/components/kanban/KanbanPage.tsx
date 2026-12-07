@@ -51,6 +51,7 @@ import { KanbanReviewCard } from "./KanbanReviewCard";
 import { type KanbanReviewEntry, useKanbanReviewRequests } from "./kanbanReviewRequests";
 import { KANBAN_CARD_KINDS, type KanbanCardKind } from "./kanbanCardTemplates";
 import { StartThreadButton } from "./KanbanStartThread";
+import { WorktreeCleanupBanner } from "./KanbanWorktreeCleanup";
 import {
   type KanbanCardImage,
   type KanbanCardKey,
@@ -579,6 +580,10 @@ function KanbanCard(props: { readonly card: BoardCard }) {
         ) : null}
         {thread !== null ? <ThreadFacts thread={thread} projectTitle={projectTitle} /> : null}
         {manual ? <CardLinks card={manual} thread={thread} /> : null}
+        {thread !== null &&
+        thread.pullRequests.some((link) => link.snapshot?.state === "merged") ? (
+          <WorktreeCleanupBanner thread={thread} />
+        ) : null}
         {manual && manual.threadKey !== null && thread === null ? (
           <p className="text-xs text-muted-foreground">
             <T>Draft started, send it to follow the thread here.</T>
@@ -624,19 +629,22 @@ function ArchivedList(props: { readonly cards: ReadonlyArray<BoardCard> }) {
   return (
     <ul className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-3 [scrollbar-gutter:stable]">
       {props.cards.map((card) => (
-        <li key={card.key} className="flex items-center gap-2 rounded-md border px-2 py-1 text-sm">
-          <span className="min-w-0 flex-1 truncate">
-            {card.manual?.title ?? card.thread?.title ?? card.review?.title ?? ""}
+        <li key={card.key} className="flex flex-col gap-1 rounded-md border px-2 py-1 text-sm">
+          <span className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate">
+              {card.manual?.title ?? card.thread?.title ?? card.review?.title ?? ""}
+            </span>
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={gt`Put back on the board`}
+              onClick={() => unarchiveCard(card.key)}
+            >
+              <ArchiveRestoreIcon />
+              <T>Restore</T>
+            </Button>
           </span>
-          <Button
-            size="xs"
-            variant="ghost"
-            aria-label={gt`Put back on the board`}
-            onClick={() => unarchiveCard(card.key)}
-          >
-            <ArchiveRestoreIcon />
-            <T>Restore</T>
-          </Button>
+          {card.thread !== null ? <WorktreeCleanupBanner thread={card.thread} /> : null}
         </li>
       ))}
     </ul>
