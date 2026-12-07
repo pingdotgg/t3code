@@ -3158,6 +3158,598 @@ describe("watchAntigravityPromptOutcome", () => {
           `non-strict wake bounded by partial delay B must catch the 502 (C.maybeRejected=${String(maybeRejectedC)})`,
         );
       }
+
+      // P1: A later uninserted steer must not invalidate ownership already pinned by
+      // freezeResolvedBeforeDispatch on an ambiguous duplicate chain.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const pinnedSteerWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const pinnedSteerChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "continue", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const pinnedSteerBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        pinnedSteerWakeBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: pinnedSteerWakeBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: pinnedSteerChain, targetIndex: 0 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const pinnedBIdxBeforeSteerC = yield* pinnedSteerBCheck.ownUserInputIndex!();
+      assert.isDefined(pinnedBIdxBeforeSteerC, "B must resolve its own row before C dispatches");
+      yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        pinnedSteerBCheck,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: pinnedSteerBCheck,
+          extraCompletionPromptCount: 1,
+          freezeBaselines: [pinnedSteerBCheck],
+          promptSequence: { chain: pinnedSteerChain, targetIndex: 1 },
+        },
+      );
+      pinnedSteerChain.entries.push({
+        needle: "continue",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      });
+      pinnedSteerBCheck.noteSubsequentPrompt!();
+      assert.equal(
+        yield* pinnedSteerBCheck.ownUserInputIndex!(),
+        pinnedBIdxBeforeSteerC,
+        "later uninserted steer C must not move pinned B backward onto delayed A",
+      );
+      assert.equal(
+        yield* pinnedSteerBCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            requireUserInputBeforeComplete: true,
+            reportProgress: true,
+          },
+        ),
+        "completed",
+        "pinned B must keep ignoring delayed A's 502 after C dispatches without inserting",
+      );
+      assert.equal(
+        failureOf(
+          yield* pinnedSteerWakeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => pinnedSteerBCheck,
+              requireUserInputUpperBound: true,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "strict wake bounded by pinned B must keep catching delayed A's 502",
+      );
+      assert.equal(
+        failureOf(
+          yield* pinnedSteerWakeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => pinnedSteerBCheck,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "non-strict wake bounded by pinned B must keep catching delayed A's 502",
+      );
+
+      // P1: Intermediate shifted alignments must not promote ambiguous duplicates to exact
+      // ownership while a higher viable shift still leaves the prompt uncommitted.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const intermediateDupBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const intermediateDupChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "continue", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "continue", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const intermediateDupCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        intermediateDupBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: intermediateDupBase,
+          extraCompletionPromptCount: 2,
+          promptSequence: { chain: intermediateDupChain, targetIndex: 1 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("delayed-a1")],
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [ERROR_MESSAGE, 3, RETIRED_QUOTA_ERROR],
+      ]);
+      assert.isUndefined(
+        yield* intermediateDupCCheck.ownUserInputIndex!(),
+        "ambiguous duplicate C under E=2 must not claim exact ownership while w=2 is still viable",
+      );
+      assert.isDefined(
+        yield* intermediateDupCCheck.errorExclusionIndex!(),
+        "ambiguous duplicate C under E=2 must still preserve its exclusion boundary",
+      );
+      const intermediateDupRawRefusal = yield* intermediateDupCCheck(
+        { stopReason: "refusal" },
+        { boundErrorToOwnUserInput: true },
+      );
+      const intermediateDupRefusal = failureOf(intermediateDupRawRefusal);
+      assert.isDefined(intermediateDupRefusal, "typed refusal must still fail generically");
+      assert.equal(
+        intermediateDupRefusal!.failure.code,
+        "QUOTA_EXHAUSTED",
+        "unowned refusal must fall back to QUOTA_EXHAUSTED rather than inheriting B's RESOURCE_EXHAUSTED code",
+      );
+      assert.isUndefined(
+        intermediateDupRefusal!.failure.resetAt,
+        "unowned refusal must not inherit B's quota reset timestamp",
+      );
+      assert.isUndefined(
+        intermediateDupRawRefusal !== undefined &&
+          intermediateDupRawRefusal !== "completed" &&
+          intermediateDupRawRefusal !== "inconclusive"
+          ? intermediateDupRawRefusal.evidenceId
+          : undefined,
+        "unowned refusal must not attach B's 429 evidenceId",
+      );
+      assert.isUndefined(
+        yield* intermediateDupBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => intermediateDupCCheck,
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "strict wake bounded by ambiguous duplicate C under E=2 must remain conservative",
+      );
+
+      // P1: When a frozen rejected upper bound resolves as unresolved, a later fallback bound C
+      // must still clamp the non-strict wake read so C's error is never consumed.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const frozenFallbackWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const frozenFallbackBChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        frozenAtReanchor: true,
+        entries: [
+          {
+            needle: "frozen-rejected-b",
+            settled: true,
+            maybeRejected: true,
+            confirmedAbsent: false,
+          },
+        ],
+      };
+      const frozenFallbackBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        frozenFallbackWakeBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: frozenFallbackWakeBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: frozenFallbackBChain, targetIndex: 0 },
+        },
+      );
+      frozenFallbackBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("delayed-a-frozen")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+      ]);
+      const frozenFallbackCChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "fresh-turn-c", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const frozenFallbackCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      frozenFallbackCCheck.attachPromptSequence!({
+        chain: frozenFallbackCChain,
+        targetEntry: frozenFallbackCChain.entries[0]!,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("fresh-turn-c")],
+        [ERROR_MESSAGE, 3, serviceUnavailableError],
+      ]);
+      const freshCIdx = yield* frozenFallbackCCheck.ownUserInputIndex!();
+      assert.isDefined(freshCIdx, "fresh fallback C must resolve its own row");
+      let frozenFallbackStepBound: number | undefined = undefined;
+      const frozenFallbackOutcome = yield* frozenFallbackWakeBase(
+        { stopReason: "end_turn" },
+        {
+          stopBeforeUserInputAfter: () => [frozenFallbackBCheck, frozenFallbackCCheck],
+          onStepBound: (idx) => {
+            frozenFallbackStepBound = idx;
+          },
+        },
+      );
+      assert.equal(
+        failureOf(frozenFallbackOutcome)?.failure.code,
+        "502 Bad Gateway",
+        "non-strict wake with [unresolved frozen B, proven C] must clamp at C and return delayed A's 502 instead of C's 503",
+      );
+      assert.isBelow(
+        frozenFallbackStepBound ?? Number.POSITIVE_INFINITY,
+        freshCIdx!,
+        "non-strict wake step bound must stay strictly before fallback C's USER_INPUT",
+      );
+
+      // P2: A zero-row frozen w=0 alignment returning unresolved must not defeat a proven
+      // shifted absent-successor bound (w=1) for strict wake checks.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const zeroPrefixWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const zeroPrefixChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        frozenAtReanchor: true,
+        entries: [
+          { needle: "zero-b", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "zero-c", settled: true, maybeRejected: true, confirmedAbsent: false },
+        ],
+      };
+      const zeroPrefixBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        zeroPrefixWakeBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: zeroPrefixWakeBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: zeroPrefixChain, targetIndex: 0 },
+        },
+      );
+      zeroPrefixBCheck.noteSubsequentPrompt!();
+      zeroPrefixBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("delayed-a-zero")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("zero-c")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("zero-d")],
+        [ERROR_MESSAGE, 3, serviceUnavailableError],
+      ]);
+      assert.equal(
+        failureOf(
+          yield* zeroPrefixWakeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => zeroPrefixBCheck,
+              requireUserInputUpperBound: true,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "strict wake must accept proven shifted absent-successor C over zero-row unresolved w=0",
+      );
+      assert.equal(
+        failureOf(
+          yield* zeroPrefixWakeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => zeroPrefixBCheck,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "non-strict wake must also catch delayed A's 502 and exclude D's 503",
+      );
+
+      // P2: A successor proven skipped across all viable alignments must not consume a proof row,
+      // while a successor still present under w=0 must never grant false shift proof.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const skippedSuccessorWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const skippedSuccessorChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "skip-proof-b", settled: true, maybeRejected: false, confirmedAbsent: false },
+          { needle: "skip-proof-c", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "skip-proof-d", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const skippedSuccessorBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        skippedSuccessorWakeBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: skippedSuccessorWakeBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: skippedSuccessorChain, targetIndex: 0 },
+        },
+      );
+      skippedSuccessorBCheck.noteSubsequentPrompt!();
+      skippedSuccessorBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("delayed-a-skip")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("skip-proof-b")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("skip-proof-d")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.equal(
+        yield* skippedSuccessorBCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            requireUserInputBeforeComplete: true,
+            reportProgress: true,
+          },
+        ),
+        "completed",
+        "B must gain completion proof once distinct D proves rejected C was skipped",
+      );
+      assert.equal(
+        failureOf(
+          yield* skippedSuccessorWakeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => skippedSuccessorBCheck,
+              requireUserInputUpperBound: true,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "strict wake bounded by B must catch delayed A's 502 once distinct D proves C was skipped",
+      );
+
+      // Anti-exploitation twin: when w=0 still matches [same, same, d], w=1 must not claim C is
+      // skipped and falsely shift B past its own 502.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const presentSuccessorWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const presentSuccessorChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "same-prompt", settled: true, maybeRejected: false, confirmedAbsent: false },
+          { needle: "same-prompt", settled: true, maybeRejected: true, confirmedAbsent: false },
+          {
+            needle: "distinct-tail-d",
+            settled: true,
+            maybeRejected: false,
+            confirmedAbsent: false,
+          },
+        ],
+      };
+      const presentSuccessorBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        presentSuccessorWakeBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: presentSuccessorWakeBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: presentSuccessorChain, targetIndex: 0 },
+        },
+      );
+      presentSuccessorBCheck.noteSubsequentPrompt!();
+      presentSuccessorBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("same-prompt")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("same-prompt")],
+        [USER_INPUT, 3, Buffer.from("distinct-tail-d")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* presentSuccessorWakeBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => presentSuccessorBCheck,
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "strict wake must not treat C as skipped when w=0 still places C on the second same-prompt row",
+      );
+      assert.equal(
+        failureOf(
+          yield* presentSuccessorBCheck(
+            { stopReason: "end_turn" },
+            { boundErrorToOwnUserInput: true },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "B must retain its own 502 when w=0 still explains C as present",
+      );
+
+      // P2: Clean chains with extraCompletionPromptCount > 0 must compact proven prefixes and
+      // keep resolving cleanly past the 128-entry alignment cap.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const longDelayedAnchorBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const longDelayedChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [] as Array<{
+          readonly needle: string;
+          settled: boolean;
+          maybeRejected: boolean;
+          confirmedAbsent: boolean;
+        }>,
+      };
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from("delayed-long-a")]]);
+      let finalLongDelayedCheck:
+        | Effect.Success<ReturnType<typeof watchAntigravityPromptOutcome>>
+        | undefined;
+      for (let i = 0; i < 130; i += 1) {
+        const needle = `long-delayed-steer-${i}`;
+        const targetIndex = longDelayedChain.baseIndex + longDelayedChain.entries.length;
+        const steerCheck = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          resumedEdgeSessionId,
+          longDelayedAnchorBase,
+          {
+            priorPromptCount: i,
+            promptCountBaseline: longDelayedAnchorBase,
+            extraCompletionPromptCount: 1,
+            ...(longDelayedChain.entries.length > 0 || longDelayedChain.baseIndex > 0
+              ? { promptSequence: { chain: longDelayedChain, targetIndex } }
+              : {}),
+          },
+        );
+        const entry = {
+          needle,
+          settled: true,
+          maybeRejected: false,
+          confirmedAbsent: false,
+        };
+        longDelayedChain.entries.push(entry);
+        steerCheck.attachPromptSequence!({
+          chain: longDelayedChain,
+          targetEntry: entry,
+          targetIndex,
+          extraCompletionPromptCount: 1,
+        });
+        if (i === 129) {
+          writeResumedEdgeSteps([[ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR]]);
+        }
+        writeResumedEdgeSteps([
+          [USER_INPUT, 3, Buffer.from(needle)],
+          [PLANNER_RESPONSE, 3, reply],
+        ]);
+        finalLongDelayedCheck = steerCheck;
+      }
+      assert.isAbove(
+        longDelayedChain.baseIndex,
+        0,
+        "clean chain with E=1 must compact proven prefix before hitting the 128-entry cap",
+      );
+      assert.isBelow(
+        longDelayedChain.entries.length,
+        128,
+        "compacted clean chain must stay bounded below MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES",
+      );
+      assert.isDefined(
+        yield* finalLongDelayedCheck!.ownUserInputIndex!(),
+        "130th clean steer under E=1 must still resolve its own USER_INPUT index",
+      );
+      assert.equal(
+        yield* finalLongDelayedCheck!(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            requireUserInputBeforeComplete: true,
+            reportProgress: true,
+          },
+        ),
+        "completed",
+        "130th clean steer under E=1 must ignore the preceding 502 and complete cleanly",
+      );
+
+      // Identical clean steers under E=1 with historical A (w=0, unprovable by count) must also
+      // keep resolving cleanly past 128 entries via exact positional fallback.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const longIdenticalAnchorBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const longIdenticalChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [] as Array<{
+          readonly needle: string;
+          settled: boolean;
+          maybeRejected: boolean;
+          confirmedAbsent: boolean;
+        }>,
+      };
+      let finalLongIdenticalCheck:
+        | Effect.Success<ReturnType<typeof watchAntigravityPromptOutcome>>
+        | undefined;
+      for (let i = 0; i < 130; i += 1) {
+        const targetIndex = longIdenticalChain.baseIndex + longIdenticalChain.entries.length;
+        const steerCheck = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          resumedEdgeSessionId,
+          longIdenticalAnchorBase,
+          {
+            priorPromptCount: i,
+            promptCountBaseline: longIdenticalAnchorBase,
+            extraCompletionPromptCount: 1,
+            ...(longIdenticalChain.entries.length > 0 || longIdenticalChain.baseIndex > 0
+              ? { promptSequence: { chain: longIdenticalChain, targetIndex } }
+              : {}),
+          },
+        );
+        const entry = {
+          needle: "continue",
+          settled: true,
+          maybeRejected: false,
+          confirmedAbsent: false,
+        };
+        longIdenticalChain.entries.push(entry);
+        steerCheck.attachPromptSequence!({
+          chain: longIdenticalChain,
+          targetEntry: entry,
+          targetIndex,
+          extraCompletionPromptCount: 1,
+        });
+        if (i === 129) {
+          writeResumedEdgeSteps([[ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR]]);
+        }
+        writeResumedEdgeSteps([
+          [USER_INPUT, 3, Buffer.from("continue")],
+          [PLANNER_RESPONSE, 3, reply],
+        ]);
+        finalLongIdenticalCheck = steerCheck;
+      }
+      assert.isDefined(
+        yield* finalLongIdenticalCheck!.ownUserInputIndex!(),
+        "130th identical clean steer under E=1 must still resolve via clean positional fallback",
+      );
+      assert.isUndefined(
+        yield* finalLongIdenticalCheck!(
+          { stopReason: "end_turn" },
+          { boundErrorToOwnUserInput: true },
+        ),
+        "130th identical clean steer under E=1 must still exclude the preceding 502",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
