@@ -254,4 +254,36 @@ describe("WorkflowInbox", () => {
       { runId: "b", name: "triage", choice: "Intended" },
     ]);
   });
+
+  it("offers the modified Enter while typing a reason for a choice that needs none", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = { workflows: [], runs: [run("a", "#1 Crash")], questions: [question("a", 1)] };
+    await using screen = await render(
+      <WorkflowInbox
+        environmentId={environmentId}
+        scope="needs-you"
+        selectedRunId={null}
+        runOpen={false}
+        onOpenRunDetail={vi.fn()}
+        onCloseRunDetail={vi.fn()}
+        onOpenRun={vi.fn()}
+        shownTab={null}
+        onOpenReference={vi.fn()}
+        onCloseLinked={vi.fn()}
+        onOpenThread={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />,
+    );
+    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+
+    const decision = screen.getByLabelText("The picked question");
+    await userEvent.keyboard("1");
+    await expect.element(decision.getByText("Enter", { exact: true })).toBeVisible();
+
+    await screen.getByRole("textbox", { name: /Reason for/ }).click();
+    await expect.element(decision.getByText(/^(⌘|Ctrl) Enter$/)).toBeVisible();
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(state.commands).toEqual([{ runId: "a", name: "triage", choice: "Bug" }]);
+  });
 });
