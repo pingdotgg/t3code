@@ -15,11 +15,9 @@ describe("commandProgramName", () => {
     ['powershell -NoP -exec bypass -c "git status"', "git"],
     ['powershell -Command ".venv\\Scripts\\python.exe -m pytest"', "python.exe"],
     ['cmd /c "node_modules\\.bin\\vitest run"', "vitest"],
-    [String.raw`cmd /c "C:\Program Files\nodejs\npm.cmd" test`, "npm.cmd"],
     [String.raw`cmd /c ""C:\Program Files\nodejs\npm.cmd" "arg with spaces""`, "npm.cmd"],
-    [String.raw`cmd /c "C:\Program Files\nodejs\npm.cmd"`, "npm.cmd"],
-    [String.raw`cmd /s /c "C:\tools\git diff -- build\app.exe" extra`, "git"],
-    [String.raw`cmd /c "C:\tools\git diff -- build\app.exe"`, "git"],
+    [String.raw`cmd /s /k ""my tools\app.exe" arg"`, "app.exe"],
+    [String.raw`cmd /c "C:\tools\git diff build\app.exe" extra`, "git"],
     // POSIX shells read `\` as an escape, not a path separator
     ["bash -c 'my\\tool --version'", "mytool"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {

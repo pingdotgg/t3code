@@ -1308,23 +1308,11 @@ function windowsShellPayloadProgramName(
     for (let index = start; index < tokens.length; index += 1) {
       const option = tokens[index]!.toLowerCase();
       if (option !== "/c" && option !== "/k") continue;
-      const raw = rawPayload(index);
-      const quotedPath =
-        /^\s*("?)"((?:[a-z]:|\.{1,2})?[\\/][^":<>|\r\n]*?\.(?:exe|com|bat|cmd))("(?=$|[\s"<>&|])|\s)/iu.exec(
-          raw,
-        );
-      // cmd keeps a lone quoted path only without /s and with exactly two quotes; otherwise it
-      // strips the outer pair. An option-like word inside the quotes marks an inline script.
-      const keepsQuotes =
-        !tokens.slice(start, index).some((token) => token.toLowerCase() === "/s") &&
-        raw.split('"').length === 3 &&
-        !/\s[-/]/u.test(quotedPath?.[2] ?? "");
-      if (
-        quotedPath?.[3] === '"' &&
-        (quotedPath[1] || keepsQuotes) &&
-        hasWordSeparator(quotedPath[2]!)
-      ) {
-        const program = staticProgramName(quotedPath[2]!);
+      // cmd strips the outer quote pair of `""program" args"`, leaving the program quoted. A lone
+      // `"a b\c.exe"` is a path or an inline script depending on the filesystem, so it is not read.
+      const quotedProgram = /^\s*""([^"<>|&\r\n]+)"(?=$|[\s"<>&|])/u.exec(rawPayload(index))?.[1];
+      if (quotedProgram && hasWordSeparator(quotedProgram)) {
+        const program = staticProgramName(quotedProgram);
         if (program) return { matched: true, program };
       }
       return {
