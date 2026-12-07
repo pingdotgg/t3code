@@ -76,6 +76,7 @@ import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import * as EnvironmentServers from "./environmentServers.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
+import { makeThreadOpenLedger } from "./threadSearch.ts";
 import { createThreadVisitTracker } from "./threadVisits.ts";
 
 interface ClientWireEfficiencyMetric {
@@ -912,6 +913,7 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
   const dispatches: Array<VisitThreadInput> = [];
   const visitQueue = yield* Queue.unbounded<VisitThreadInput>();
   const tracker = createThreadVisitTracker({
+    threadOpens: makeThreadOpenLedger(),
     threadShellAtom: () => shellAtom,
     sessionGenerationAtom: () => sessionGenerationAtom,
     visit: {
