@@ -49,6 +49,8 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { ToolCallPolicy } from "@t3tools/provider-core/server/ToolCallPolicy";
+import { PI_TOOL_CALL_CHECK_TITLE, piToolCallCheck } from "./toolCallCheck.ts";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -475,6 +477,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const toolCallPolicy = Option.getOrUndefined(yield* Effect.serviceOption(ToolCallPolicy));
   const { continuationRequests } = options;
 
   const protocolError = (detail: string, payload?: unknown) =>
@@ -553,6 +556,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
+            toolGuards: toolCallPolicy?.enabled === true,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
@@ -1826,6 +1830,42 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         );
       });
 
+      // Answers with the refusal, or an empty value to let the call run. A check that cannot be
+      // read lets the call run, as a guard that fails does.
+      const answerToolCallCheck = Effect.fn("PiAdapter.answerToolCallCheck")(
+        function* (nativeRequestId: string, payload: string | undefined) {
+          const call = payload === undefined ? undefined : decodeToolCall(payload);
+          const verdict =
+            call === undefined || toolCallPolicy === undefined
+              ? ({ allow: true } as const)
+              : yield* toolCallPolicy.check(
+                  piToolCallCheck(call, {
+                    threadId: input.threadId,
+                    provider: options.instanceId,
+                    sessionId:
+                      threadState?.providerThread.nativeThreadRef?.nativeId ??
+                      input.providerSessionId,
+                    cwd: input.runtimePolicy.cwd ?? undefined,
+                  }),
+                );
+          if (call === undefined) {
+            yield* Effect.logWarning("pi.tool-call-check-unreadable", { payload });
+          } else if (!verdict.allow) {
+            yield* Effect.logInfo("pi.tool-call-guard-refused", {
+              toolCallId: call.toolCallId,
+              reason: verdict.reason,
+            });
+          }
+          yield* connection.send({
+            type: "extension_ui_response",
+            id: nativeRequestId,
+            value: verdict.allow ? "" : verdict.reason,
+          });
+        },
+        Effect.forkIn(scope),
+        Effect.asVoid,
+      );
+
       const handleExtensionUiRequest = Effect.fnUntraced(function* (event: PiRpcRecord) {
         const method = recordString(event, "method");
         const nativeRequestId = recordString(event, "id");
@@ -1858,6 +1898,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           return;
         }
         if (nativeRequestId === undefined) return;
+        if (method === "input" && recordString(event, "title") === PI_TOOL_CALL_CHECK_TITLE) {
+          yield* answerToolCallCheck(nativeRequestId, recordString(event, "placeholder"));
+          return;
+        }
         // The extension's follow-up input has an empty placeholder; its multi-select input does not.
         const inputTitle =
           method === "input" && event["placeholder"] === ""
@@ -4476,6 +4520,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
 });
 
 const decodeSessionLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const PiToolCall = Schema.Struct({
+  toolName: Schema.String,
+  toolCallId: Schema.optional(Schema.String),
+  input: Schema.Unknown,
+});
+const decodeToolCallOption = Schema.decodeOption(Schema.fromJsonString(PiToolCall));
+const decodeToolCall = (payload: string) => Option.getOrUndefined(decodeToolCallOption(payload));
 
 interface PiSessionEntry {
   readonly parentId: string | null;

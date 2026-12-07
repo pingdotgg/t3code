@@ -1,6 +1,7 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
 import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import { PI_TOOL_CALL_CHECK_TITLE, T3_PI_TOOL_GUARDS_ENV } from "./toolCallCheck.ts";
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
@@ -29,6 +30,8 @@ const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
+const TOOL_GUARDS_ENV = ${JSON.stringify(T3_PI_TOOL_GUARDS_ENV)};
+const TOOL_CALL_CHECK_TITLE = ${JSON.stringify(PI_TOOL_CALL_CHECK_TITLE)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -464,6 +467,15 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   };
 
   pi.on("tool_call", async (event, ctx) => {
+    // T3 Code's tool call guards answer through the same UI channel as approvals, in every mode.
+    if (env(TOOL_GUARDS_ENV) === "1" && ctx.hasUI) {
+      const refusal = await ctx.ui.input(
+        TOOL_CALL_CHECK_TITLE,
+        JSON.stringify({ toolName: event.toolName, toolCallId: event.toolCallId, input: event.input }),
+        { signal: ctx.signal },
+      );
+      if (refusal) return { block: true, reason: refusal };
+    }
     const mode = runtimeMode();
     if (mode === "full-access") return;
     const { toolName, input } = event;
