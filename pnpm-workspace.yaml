@@ -319,8 +319,6 @@ patchedDependencies:
   # The v2 SSE reader rescanned its whole buffer on every chunk, so one large OpenCode event
   # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
   "@opencode-ai/sdk@1.15.13": patches/@opencode-ai__sdk@1.15.13.patch
-  # Dev mode outputs ESM for HMR, which leaves `import.meta.env` unstripped and crashes Hermes.
-  nitro-ui-bundler@0.4.0: patches/nitro-ui-bundler@0.4.0.patch
   # clerk-ios needs iOS 17, and the generated app package must not declare a lower floor than its modules.
   nitro-ui-cli@0.4.0: patches/nitro-ui-cli@0.4.0.patch
   nitro-ui-renderer@0.4.0: patches/nitro-ui-renderer@0.4.0.patch
