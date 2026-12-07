@@ -727,7 +727,15 @@ export const AppNoDeps = Html.component({
             );
       },
       ReceivedUnlistedThread: ($, { thread }) => {
-        const step = $.evolve({ unlistedThread: thread });
+        const previous = $.model.unlistedThread;
+        // apps/web useThreadLoadFailure: a retry clears the error while it runs, so the failure
+        // stays until one succeeds.
+        const held =
+          thread.status === "loading" &&
+          previous?.status === "failed" &&
+          previous.environmentId === thread.environmentId &&
+          previous.threadId === thread.threadId;
+        const step = held ? $ : $.evolve({ unlistedThread: thread });
         const active = activeThreadOf($.model);
         if (
           thread.status !== "missing" ||

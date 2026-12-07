@@ -3,6 +3,7 @@ import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import type {
   EnvironmentId,
   EnvironmentMachineKind,
@@ -303,13 +304,21 @@ export function AppView(
       : null);
   const unreachable =
     activeThread !== null && environmentUnreachable(model.environments, activeThread);
+  // apps/web ThreadLoadFailedState: a thread the shells don't list whose own load failed.
+  const loadFailure =
+    activeThread !== null &&
+    model.unlistedThread?.status === "failed" &&
+    model.unlistedThread.environmentId === activeThread.environmentId &&
+    model.unlistedThread.threadId === activeThread.threadId
+      ? model.unlistedThread.error
+      : null;
 
   const projectOf = (ref: ScopedProjectRef) =>
     model.projects.find((p) => sameProjectRef(projectRefOf(p), ref));
 
   // The shown thread first, then the recent ones App keeps bound.
   const threadViewRefs: ReadonlyArray<ScopedThreadRef> = [
-    ...(shownThread === null || unreachable ? [] : [shownThread]),
+    ...(shownThread === null || unreachable || loadFailure !== null ? [] : [shownThread]),
     ...model.keptThreadViews.filter(
       (ref) => shownThread === null || !sameThreadRef(ref, shownThread),
     ),
@@ -644,12 +653,26 @@ export function AppView(
                   onPress: AppMessage.RequestedSettingsSection({ section: "connections" }),
                 }).children(m(msg("Open Environments"))),
               ),
+          loadFailure !== null &&
+            h.div
+              .class("flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center")
+              .children(
+                h.h2
+                  .class("text-base font-semibold text-foreground")
+                  .children(m(msg("Could not load this thread"))),
+                h.p
+                  .class("text-sm text-muted-foreground")
+                  .children(threadErrorText(loadFailure, m)),
+              ),
           ThreadViews(h, {
             props: {
               views: Object.fromEntries(
                 threadViewRefs.map((ref) => [threadKey(ref), threadViewPropsOf(ref)]),
               ),
-              shown: shownThread !== null && !unreachable ? threadKey(shownThread) : null,
+              shown:
+                shownThread !== null && !unreachable && loadFailure === null
+                  ? threadKey(shownThread)
+                  : null,
             },
             onEmit: ({ key, event }) => {
               const ref = threadViewRefs.find((candidate) => threadKey(candidate) === key);
