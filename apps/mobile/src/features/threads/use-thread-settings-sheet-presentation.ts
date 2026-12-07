@@ -41,7 +41,7 @@ export function useThreadSettingsSheetPresentation(input: {
     }
   };
 
-  const open = () => {
+  const open = (present = onPresent) => {
     if (isActiveRef.current) {
       return;
     }
@@ -71,7 +71,7 @@ export function useThreadSettingsSheetPresentation(input: {
         return;
       }
       setPhase("visible");
-      onPresent();
+      present();
     });
   };
 
