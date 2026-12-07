@@ -28,6 +28,14 @@ const publicConfigDefine = {
 };
 
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
+// V8 keeps every loaded module's source resident, and one non-ASCII char promotes a chunk to UTF-16.
+const asciiMinifiedPackOptions = {
+  minify: true,
+  outputOptions: {
+    charset: "ascii" as const,
+    keepNames: true,
+  },
+};
 
 /**
  * The preview preload passes `installPageWorld` to `contextBridge.executeInMainWorld`, which runs
@@ -107,7 +115,11 @@ export default defineConfig({
           ],
         },
       },
-      outputOptions: { codeSplitting: false },
+      ...asciiMinifiedPackOptions,
+      outputOptions: {
+        ...asciiMinifiedPackOptions.outputOptions,
+        codeSplitting: false,
+      },
       entry: ["src/main.ts"],
       clean: true,
       deps: {
@@ -123,6 +135,7 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
+      ...asciiMinifiedPackOptions,
       define: publicConfigDefine,
       entry: [
         "src/backend/DesktopBackendRecoveryWorker.ts",
@@ -145,6 +158,7 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
+      ...asciiMinifiedPackOptions,
       entry: ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
       clean: false,
       deps: {
@@ -157,6 +171,7 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
+      ...asciiMinifiedPackOptions,
       define: publicConfigDefine,
       entry: ["src/preload.ts"],
       deps: {
@@ -170,6 +185,7 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
+      ...asciiMinifiedPackOptions,
       entry: ["src/preview-pick-preload.ts"],
       plugins: [pageWorldFunction()],
       deps: {
@@ -182,6 +198,7 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
+      ...asciiMinifiedPackOptions,
       entry: ["src/preview-pip-preload.ts"],
     },
     {
@@ -191,6 +208,7 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
+      ...asciiMinifiedPackOptions,
       entry: ["src/mac-permission-preload.ts"],
     },
   ],

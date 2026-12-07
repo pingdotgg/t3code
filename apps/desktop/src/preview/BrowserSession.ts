@@ -571,7 +571,8 @@ ${{ url: truncateForPrompt(url) }}`),
               m(msg`Issued to: ${{ name: promptCertificateName(certificate.subjectName) }}`),
               m(msg`Issued by: ${{ name: promptCertificateName(certificate.issuerName) }}`),
               m(
-                msg`Valid: ${{ start: promptCertificateDate(certificate.validStart) }} – ${{ end: promptCertificateDate(certificate.validExpiry) }}`,
+                // Escape the en dash so Rolldown's ASCII output keeps main.cjs in V8's 1-byte string representation.
+                msg`Valid: ${{ start: promptCertificateDate(certificate.validStart) }} \u2013 ${{ end: promptCertificateDate(certificate.validExpiry) }}`,
               ),
               m(msg`Fingerprint: ${{ fingerprint: approval.fingerprint }}`),
               "",
