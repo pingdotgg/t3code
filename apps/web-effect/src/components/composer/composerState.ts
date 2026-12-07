@@ -266,6 +266,11 @@ export const ComposerProps = Schema.Struct({
    */
   canResume: Schema.optional(Schema.Boolean),
   /**
+   * apps/web's autoUpdateEnvironments: while load balancing picks a new thread's machine, the
+   * project's machines whose server updates the composer's notice covers.
+   */
+  autoBalanceUpdateEnvironments: Schema.optional(Schema.Array(EnvironmentId)),
+  /**
    * apps/web's modelFallbackBannerItem, for a draft started on a fallback model because the
    * default provider is out of usage. `key` names the fallback window a dismissal hides.
    */

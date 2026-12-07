@@ -1578,6 +1578,27 @@ const automaticEnvironmentOf = (
   model.worktreePath === null;
 
 /**
+ * apps/web's autoUpdateEnvironments: while load balancing picks the machine, the composer's update
+ * notice covers the project's machines.
+ */
+export const draftAutoUpdateEnvironments = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  queries: EnvironmentResults,
+) => {
+  const facts = environmentFactsOf(queries);
+  return automaticEnvironmentOf(model, props, facts, loadBalancingOf(queries))
+    ? {
+        autoBalanceUpdateEnvironments: projectEnvironments(
+          props,
+          projectOf(model, props, facts),
+          false,
+        ).map((env) => env.environmentId),
+      }
+    : {};
+};
+
+/**
  * apps/web's load-balancing candidates: the project's machines with a non-zero weight, which
  * `CheckMachines` narrows to those that run the draft's provider. Null without a model.
  */
@@ -4263,6 +4284,7 @@ export const NewThreadViewNoDeps = Html.component({
                             ),
                           }),
                       modelFallback: modelFallbackOf(model, h.props, facts, h.reads.now),
+                      ...draftAutoUpdateEnvironments(model, h.props, h.queries),
                       ...(project ? { projectId: project.id } : {}),
                       ...(project
                         ? copyingFiles
