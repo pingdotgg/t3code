@@ -36,6 +36,7 @@ import {
 } from "@t3tools/shared/projectSettings";
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
 import type { ProviderInstanceEntry } from "../../providerInstances";
+import { normalizeSearchText } from "~/lib/utils";
 import {
   formatDateTimeTimestamp,
   formatRelativeTime,
@@ -411,11 +412,8 @@ export function changeDraftProject(draft: DraftState, projectId: string): DraftS
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
 }
 
-/** Raw match too: composing a decomposed title ("Cafe\u0301") would hide it from "cafe". */
 export function matchesDestinationQuery(title: string, query: string): boolean {
-  const search = query.trim().toLocaleLowerCase();
-  const lower = title.toLocaleLowerCase();
-  return lower.includes(search) || lower.normalize("NFC").includes(search.normalize("NFC"));
+  return normalizeSearchText(title).includes(normalizeSearchText(query));
 }
 
 /** Threads a task can move to. The current one is left out; the picker always shows it. */
