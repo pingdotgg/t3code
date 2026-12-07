@@ -530,6 +530,7 @@ type AcpPromptOutcomeCheck = ((
     readonly targetIndex: number;
     readonly extraCompletionPromptCount?: number;
     readonly anchorAtSelfBaseline?: boolean;
+    readonly freezePriorChain?: AcpPromptSequenceChain;
   }) => void;
 };
 
@@ -1238,6 +1239,7 @@ export interface AcpPromptSequenceChain {
   baseIndex: number;
   readonly entries: Array<AcpPromptSequenceEntry>;
   frozenAtReanchor?: boolean | undefined;
+  frozenAtStepIndex?: number | undefined;
 }
 
 const makePromptSequenceChain = (
@@ -18564,6 +18566,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               readonly dispatched: Deferred.Deferred<void, never>;
               readonly abortedBeforeSend: Deferred.Deferred<void, never>;
             };
+            readonly steerTrack?: {
+              readonly trackedSteer: PendingPromptSteer | undefined;
+              readonly messageId: MessageId;
+              readonly dispatched: Deferred.Deferred<void, never>;
+            };
           },
         ): Effect.Effect<void> => {
           const sequence = ++context.promptSequence;
@@ -18632,6 +18639,36 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         context,
                         settle.promptDispatchTrack.abortedBeforeSend,
                       );
+                    }
+                  }
+                  if (
+                    settle.steerTrack !== undefined &&
+                    (result.stopReason === "refusal" ||
+                      result.stopReason === "error" ||
+                      result.stopReason === "cancelled")
+                  ) {
+                    const {
+                      trackedSteer,
+                      messageId,
+                      dispatched: steerDispatched,
+                    } = settle.steerTrack;
+                    if (trackedSteer !== undefined) {
+                      trackedSteer.attemptDispatched = null;
+                      const idx = context.pendingPromptSteers.indexOf(trackedSteer);
+                      if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
+                      if (!context.finalized && (yield* Deferred.isDone(trackedSteer.dispatched))) {
+                        if (trackedSteer.released) {
+                          trackedSteer.released = false;
+                          trackedSteer.pendingEmitted = false;
+                        }
+                        yield* emitPendingSteer(context, trackedSteer);
+                      }
+                    } else if (
+                      !context.finalized &&
+                      superseded() &&
+                      (yield* Deferred.isDone(steerDispatched))
+                    ) {
+                      yield* emitSteerStatus(context, messageId, "pending");
                     }
                   }
                   // Record delivery only for this runtime: a replacement can reuse the session id.
@@ -20790,6 +20827,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           extraCompletionPromptCount:
                             matchedAnchor.ambiguousCompletionPromptCount + matchedCount,
                           anchorAtSelfBaseline: true,
+                          ...(matchedAnchor.sequenceChain !== undefined
+                            ? { freezePriorChain: matchedAnchor.sequenceChain }
+                            : {}),
                         });
                         context.pendingPromptCountCommits.push(
                           makePromptCountCommit({
@@ -20834,6 +20874,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           targetIndex: 0,
                           extraCompletionPromptCount: remainingAmbiguousCompletion,
                           anchorAtSelfBaseline: true,
+                          ...(matchedAnchor?.sequenceChain !== undefined
+                            ? { freezePriorChain: matchedAnchor.sequenceChain }
+                            : {}),
                         });
                         context.pendingPromptCountCommits.push(
                           makePromptCountCommit({
@@ -20946,6 +20989,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         extraCompletionPromptCount:
                           (matchedAnchor?.ambiguousCompletionPromptCount ?? 0) + matchedCount,
                         anchorAtSelfBaseline: true,
+                        ...(matchedAnchor?.sequenceChain !== undefined
+                          ? { freezePriorChain: matchedAnchor.sequenceChain }
+                          : {}),
                       });
                       context.pendingPromptCountCommits.push(
                         makePromptCountCommit({
@@ -24133,6 +24179,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           dispatched,
                           abortedBeforeSend: steerAbortedBeforeSend,
                         },
+                        ...(trackSteer && context.steerBoundary !== undefined
+                          ? {
+                              steerTrack: {
+                                trackedSteer,
+                                messageId: turnInput.message.messageId,
+                                dispatched,
+                              },
+                            }
+                          : {}),
                       },
                     ).pipe(Effect.forkIn(sessionScope));
                     if (isUserSteer) {

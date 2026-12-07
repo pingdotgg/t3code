@@ -8275,6 +8275,118 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           assert.deepEqual(steerEvents(run), [[steerId, "pending", false]]);
         }).pipe(Effect.provide(layerSession)),
     );
+
+    it.effect.each(["refusal", "error"] as const)(
+      "keeps a superseded deferred steer pending when it settles with stopReason %s",
+      (stopReason) =>
+        Effect.gen(function* () {
+          const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+            `t3-agy-superseded-deferred-${stopReason}-`,
+          );
+          const steerBStarted = yield* Deferred.make<void>();
+          const steerBGate = yield* Deferred.make<
+            EffectAcpSchema.PromptResponse,
+            EffectAcpErrors.AcpError
+          >();
+          const steerBHandled = yield* Deferred.make<void>();
+          const steerCStarted = yield* Deferred.make<void>();
+          const steerBId = MessageId.make(`message-antigravity-deferred-${stopReason}-b`);
+          const steerCId = MessageId.make(`message-antigravity-deferred-${stopReason}-c`);
+          let settledCallbacks = 0;
+          const opened = yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: true },
+            {
+              profileDirectory,
+              skipInitialReply: true,
+              skipInitialUsage: true,
+              onPromptCallback: () => {
+                settledCallbacks += 1;
+                return settledCallbacks >= 1
+                  ? Deferred.succeed(steerBHandled, undefined).pipe(Effect.asVoid)
+                  : Effect.void;
+              },
+              onSteerPrompt: ({ attempt }) => {
+                if (attempt === 1) {
+                  return Deferred.succeed(steerBStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(steerBGate)),
+                  );
+                }
+                return Deferred.succeed(steerCStarted, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                );
+              },
+            },
+          );
+          const { session, providerThread, send, startTurn, until } = opened;
+          const threadId = ThreadId.make("thread-antigravity-wake");
+          const runId = RunId.make("run-antigravity-wake-1");
+
+          yield* startTurn(1, false, "Prompt A");
+          yield* send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Prompt A thinking." },
+          });
+          const started = yield* until(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+          appendStatusSteps([
+            [14, 3, Buffer.from("Prompt A")],
+            [15, 3, Buffer.from("Prompt A open reply.")],
+          ]);
+
+          yield* session.steerTurn({
+            threadId,
+            runId,
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerBId, `Steer B ${stopReason}`),
+          });
+          yield* Deferred.await(steerBStarted);
+          yield* session.steerTurn({
+            threadId,
+            runId,
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerCId, "Steer C succeeds silently"),
+          });
+          yield* Deferred.await(steerCStarted);
+          appendStatusSteps([
+            [14, 3, Buffer.from("Steer C succeeds silently")],
+            [15, 3, Buffer.from("Steer C finished cleanly.")],
+          ]);
+          yield* Deferred.succeed(steerBGate, { stopReason });
+          yield* Deferred.await(steerBHandled);
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            ...opened.command,
+            status: "completed",
+            rawOutput: { output: "Done.", exit_code: 0 },
+          });
+          yield* TestClock.adjust("15 minutes");
+          const finished = yield* until((event) => event.type === "turn.terminal");
+          const terminal = finished.at(-1);
+          assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+          const allSteerEvents = steerEvents([...started, ...finished]);
+          const steerBStatuses = allSteerEvents
+            .filter(([id]) => id === steerBId)
+            .map(([, status]) => status);
+          const steerCStatuses = allSteerEvents
+            .filter(([id]) => id === steerCId)
+            .map(([, status]) => status);
+          assert.notInclude(
+            steerBStatuses,
+            "completed",
+            `superseded deferred steer with stopReason ${stopReason} must never be reported as completed`,
+          );
+          assert.equal(steerBStatuses.at(-1), "pending");
+          assert.equal(steerCStatuses.at(-1), "completed");
+        }).pipe(Effect.provide(layerSession)),
+    );
   });
 
   // Files as agy 1.5.12 wrote them: the launch sits in the child's inbox, and the child's report
