@@ -82,6 +82,7 @@ import {
   LoadBalancingSection,
   PullRequestSharingSection,
   SavedRow,
+  savedHeading,
 } from "./connections/savedEnvironmentView.ts";
 import {
   ConnectSshEnvironment,
@@ -95,6 +96,18 @@ import {
   parseManualSshTarget,
   sshHostSuggestionValue,
 } from "./connections/sshEnvironment.ts";
+import {
+  canSaveRename,
+  RenameEnvironmentDialog,
+  type RenameTarget,
+  renameValue,
+} from "./connections/renameEnvironment.ts";
+import {
+  environmentPinFailedToast,
+  isPinnedSectionBoundary,
+  SetEnvironmentPinned,
+  setEnvironmentPinned,
+} from "./connections/environmentPin.ts";
 import { desktopBridge, isElectron } from "../../lib/desktop.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import {
@@ -110,7 +123,6 @@ import {
   Dialog,
   Empty,
   Input,
-  Label,
   LucideIcon,
   NativeSelect,
   SegmentedControl,
@@ -144,6 +156,7 @@ import {
   linkAddressPrefill,
   linkAddressTarget,
 } from "./connections/linkPrefill.ts";
+import { sparseSettingsReply } from "../../services/serverSettingsWire.ts";
 
 const LinkDraft = Schema.Struct({
   url: Schema.String,
@@ -187,6 +200,8 @@ const SavedMachineSchema = Schema.Struct({
   machine: EnvironmentMachineKind,
   detected: Schema.NullOr(Schema.String),
   version: Schema.String,
+  /** The server accepts a new `environmentName`. */
+  renamable: Schema.Boolean,
 });
 
 const Fold = Schema.Literals(["load-balancing", "pull-request-sharing"]);
@@ -339,7 +354,10 @@ class SetEnvironmentIcon extends Command.Service<SetEnvironmentIcon>()(
       return ({ environmentId, icon }) =>
         environments.rpc(environmentId).client.pipe(
           Effect.flatMap((client) =>
-            client[WS_METHODS.serverUpdateSettings]({ patch: { environmentIcon: icon } }),
+            client[WS_METHODS.serverUpdateSettings]({
+              patch: { environmentIcon: icon },
+              ...sparseSettingsReply,
+            }),
           ),
           Effect.asVoid,
           Effect.mapError(
@@ -513,6 +531,8 @@ const ConnectionsSettingsMessage = UiSchema.TaggedEnum({
   PressedToggleDiagnosis: { environmentId: EnvironmentId },
   ReceivedGrants: { environmentId: EnvironmentId, grants: SessionGrantsResult },
   ToggledEnabled: { environmentId: EnvironmentId, enabled: Schema.Boolean },
+  ToggledPinned: { environmentId: EnvironmentId, pinned: Schema.Boolean },
+  CompletedPin: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   CompletedAction: { error: Schema.NullOr(Schema.String) },
   PressedRetry: { environmentId: EnvironmentId },
   PressedCopyDiagnostics: { text: Schema.String },
@@ -669,55 +689,23 @@ const isAccess = (value: string): value is AuthMcpClientAccess =>
   AGENTS_ACCESS_LEVELS.some((level) => level.access === value);
 
 /** apps/web's AddEnvironmentDialog: a remote link, or (in the desktop app) an SSH host. */
-/** apps/web's RenameEnvironmentDialog. */
-const RenameDialog = (h: H, renaming: { readonly label: string; readonly saving: boolean }, m: M) =>
-  Dialog.Root(h, {
-    key: "rename-environment",
-    props: { open: true },
-    onEmit: Dialog.events(h, {
-      onClose: () => ConnectionsSettingsMessage.RequestedCloseRename(),
-    }),
-    view: (dialog) =>
-      Dialog.Content(h, dialog, {
-        size: "md",
-        resolve: m,
-        children: [
-          h.form
-            .class("flex min-h-0 flex-col")
-            .on("submit", () => ConnectionsSettingsMessage.PressedSaveRename())
-            .children(
-              Dialog.Header(h).children(
-                Dialog.Title(h, dialog).children(m(msg("Rename environment"))),
-              ),
-              Dialog.Panel(h).children(
-                h.div.class("grid gap-1.5").children(
-                  Label(h)
-                    .attr("for", "environment-label")
-                    .children(m(msg("Label"))),
-                  Input(h, {
-                    value: renaming.label,
-                    disabled: renaming.saving,
-                    onUpdate: (value) => ConnectionsSettingsMessage.ChangedRenameLabel({ value }),
-                  })
-                    .attr("id", "environment-label")
-                    .attr("required", "")
-                    .attr("autofocus", ""),
-                ),
-              ),
-              Dialog.Footer(h).children(
-                Button(h, {
-                  variant: "outline",
-                  onPress: ConnectionsSettingsMessage.RequestedCloseRename(),
-                }).children(m(msg("Cancel"))),
-                Button(h, {
-                  type: "submit",
-                  disabled: renaming.saving || renaming.label.trim() === "",
-                }).children(renaming.saving ? m(msg("Saving…")) : m(msg("Save"))),
-              ),
-            ),
-        ],
-      }),
-  });
+/** The saved environment the rename dialog reads: its live name, connection and permission. */
+const renameTargetOf = (
+  model: {
+    readonly environments: ReadonlyArray<Environments.EnvironmentEntry>;
+    readonly machines: Readonly<Record<string, { readonly renamable: boolean }>>;
+    readonly grants: Readonly<Record<string, SessionGrantsResult | null>>;
+  },
+  environmentId: EnvironmentId,
+): RenameTarget => {
+  const env = model.environments.find((entry) => entry.environmentId === environmentId);
+  return {
+    label: env?.label ?? "",
+    connected: env?.phase === "connected",
+    renamable: model.machines[environmentId]?.renamable ?? null,
+    grants: model.grants[environmentId],
+  };
+};
 
 const AddEnvironmentDialog = (
   h: H,
@@ -1690,9 +1678,13 @@ export const ConnectionsSettings = Html.component({
     ),
     /** A route removal or local-environment relaunch waiting on the confirm dialog. */
     confirming: ConfirmDialog.State(ConfirmSubject),
-    /** apps/web's RenameEnvironmentDialog, open with its draft label. */
+    /** apps/web's RenameEnvironmentDialog; its draft is null until edited, so it follows the name. */
     renaming: Schema.NullOr(
-      Schema.Struct({ environmentId: EnvironmentId, label: Schema.String, saving: Schema.Boolean }),
+      Schema.Struct({
+        environmentId: EnvironmentId,
+        draft: Schema.NullOr(Schema.String),
+        saving: Schema.Boolean,
+      }),
     ),
   }),
   message: ConnectionsSettingsMessage,
@@ -1832,10 +1824,10 @@ export const ConnectionsSettings = Html.component({
         .map((env) =>
           Subscription.make(`machine:${env.environmentId}`, env.environmentId, (environmentId) =>
             savedMachine(environmentId).pipe(
-              Stream.map(({ machine, detected, version }) =>
+              Stream.map(({ machine, detected, version, renamable }) =>
                 ConnectionsSettingsMessage.ReceivedMachine({
                   environmentId,
-                  machine: { machine, detected, version },
+                  machine: { machine, detected, version, renamable },
                 }),
               ),
             ),
@@ -2308,10 +2300,22 @@ export const ConnectionsSettings = Html.component({
         const closed = $.evolve({ rowMenu: null, iconMenu: null });
         const env = $.model.environments.find((entry) => entry.environmentId === environmentId);
         switch (value) {
-          case "rename":
-            return closed.evolve({
-              renaming: { environmentId, label: env?.label ?? "", saving: false },
+          case "rename": {
+            const opened = closed.evolve({
+              renaming: { environmentId, draft: null, saving: false },
             });
+            return $.model.grants[environmentId] !== undefined
+              ? opened
+              : opened
+                  .evolve({ grants: (grants) => ({ ...grants, [environmentId]: null }) })
+                  .run(
+                    LoadSessionGrants.make({ environmentId }).pipe(
+                      Command.map((grants) =>
+                        ConnectionsSettingsMessage.ReceivedGrants({ environmentId, grants }),
+                      ),
+                    ),
+                  );
+          }
           case "trace": {
             const traceId = env?.traceId ?? null;
             if (traceId === null) return closed;
@@ -2402,6 +2406,19 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               ),
             ),
       CompletedAction: ($, { error }) => $.evolve({ busy: null, error }),
+      ToggledPinned: ($, { environmentId, pinned }) =>
+        $.evolve({ rowMenu: null }).run(
+          setEnvironmentPinned(environmentId, pinned, (error) =>
+            ConnectionsSettingsMessage.CompletedPin({ pinned, error }),
+          ),
+        ),
+      CompletedPin: ($, { pinned, error }) =>
+        error === null
+          ? $.model
+          : $.send(
+              Toast.Owner,
+              environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
+            ),
       PressedRetry: ($, { environmentId }) => $.run(RetrySavedEnvironment.make({ environmentId })),
       PressedCopyDiagnostics: ($, { text }) => {
         const m = messagesFor($.reads.i18n.locale);
@@ -2439,18 +2456,25 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       ToggledLoadPreferenceMenu: ($, { environmentId }) =>
         $.evolve({ loadPreferenceOpen: environmentId }),
       ClosedLinkSeveral: ($) => $.evolve({ linkSeveral: null }),
-      ChangedRenameLabel: ($, { value }) =>
-        $.evolve({
-          renaming: (renaming) => (renaming === null ? null : { ...renaming, label: value }),
-        }),
+      ChangedRenameLabel: ($, { value }) => {
+        const renaming = $.model.renaming;
+        if (renaming === null) return $.model;
+        const label = renameTargetOf($.model, renaming.environmentId).label;
+        return $.evolve({ renaming: { ...renaming, draft: value === label ? null : value } });
+      },
       RequestedCloseRename: ($) => $.evolve({ renaming: null }),
       PressedSaveRename: ($) => {
         const renaming = $.model.renaming;
-        if (renaming === null || renaming.saving || renaming.label.trim() === "") return $.model;
+        if (renaming === null || renaming.saving) return $.model;
+        const target = renameTargetOf($.model, renaming.environmentId);
+        if (!canSaveRename(renaming.draft, target, messagesFor($.reads.i18n.locale))) {
+          return $.model;
+        }
+        // An empty name gives the environment its machine's name.
         return $.evolve({ renaming: { ...renaming, saving: true } }).run(
           RenameEnvironment.make({
             environmentId: renaming.environmentId,
-            label: renaming.label,
+            label: renameValue(renaming.draft, target).trim(),
           }).pipe(actionResult((error) => ConnectionsSettingsMessage.CompletedRename({ error }))),
         );
       },
@@ -2463,8 +2487,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           Toast.Owner,
           Toast.add({
             id: "connections-rename",
-            variant: "error",
-            title: m(msg("Could not rename environment")),
+            variant: "warning",
+            title: m(msg("Setting not saved")),
             description: error,
           }),
         );
@@ -2708,6 +2732,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             variant: "error",
             title: m(msg("Could not link the environment")),
             description: resolveMarkedText(outcome.error, m),
+            fullDescription: outcome.fullDescription,
           }),
         );
       },
@@ -2957,7 +2982,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             grants: model.grants[environmentId],
             busy: model.busy === environmentId,
             now: model.now,
-            relayManaged: model.relayManaged.includes(environmentId),
           },
           {
             onOpenMenu: ConnectionsSettingsMessage.RequestedOpenRowMenu({
@@ -2982,6 +3006,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             }),
             onSetEnabled: (enabled) =>
               ConnectionsSettingsMessage.ToggledEnabled({ environmentId, enabled }),
+            onSetPinned: (pinned) =>
+              ConnectionsSettingsMessage.ToggledPinned({ environmentId, pinned }),
             onRetry: ConnectionsSettingsMessage.PressedRetry({ environmentId }),
             onCopyDiagnostics: (text) =>
               ConnectionsSettingsMessage.PressedCopyDiagnostics({ text }),
@@ -3000,6 +3026,29 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           },
           m,
         );
+      };
+      // apps/web: with any pinned, "Pinned" heads the list and "Other environments" the rest.
+      const savedRows = (list: ReadonlyArray<Environments.EnvironmentEntry>) => {
+        const anyPinned = list.some((env) => env.pinned === true);
+        return list.flatMap((env, index) => [
+          anyPinned && index === 0
+            ? savedHeading(
+                h,
+                "pinned-heading",
+                m(msg({ context: "section heading for pinned environments" })`Pinned`),
+              )
+            : null,
+          anyPinned && isPinnedSectionBoundary(list, index, (entry) => entry.pinned === true)
+            ? savedHeading(
+                h,
+                "other-heading",
+                m(
+                  msg({ context: "section heading for unpinned environments" })`Other environments`,
+                ),
+              )
+            : null,
+          savedRow(env),
+        ]);
       };
       const connectDiscovery = model.connectDiscovery;
       // A failed listing is not an account with no machines: say so, with a way to ask again.
@@ -3163,7 +3212,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 })
               : cloud
                 ? [
-                    ...saved.map((env) => savedRow(env)),
+                    ...savedRows(saved),
                     CloudEnvironmentConnectRows(h, { props: { empty: "remote-environments" } }),
                   ]
                 : saved.length === 0
@@ -3175,7 +3224,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                         size: "list",
                       }),
                     ]
-                  : saved.map((env) => savedRow(env)),
+                  : savedRows(saved),
         }),
         ...(model.view === "list" ? linkedSections : []),
         LoadBalancingSection(h, {
@@ -3203,7 +3252,20 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ConnectionsSettingsMessage.PickedPullRequestRouting({ environmentId, permission }),
           m,
         }),
-        model.renaming ? RenameDialog(h, model.renaming, m) : null,
+        model.renaming
+          ? RenameEnvironmentDialog(
+              h,
+              {
+                target: renameTargetOf(model, model.renaming.environmentId),
+                draft: model.renaming.draft,
+                saving: model.renaming.saving,
+                onChange: (value) => ConnectionsSettingsMessage.ChangedRenameLabel({ value }),
+                onSave: ConnectionsSettingsMessage.PressedSaveRename(),
+                onClose: ConnectionsSettingsMessage.RequestedCloseRename(),
+              },
+              m,
+            )
+          : null,
         model.linkSeveral === null
           ? null
           : ((request) => {
@@ -3329,6 +3391,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       RetrySavedEnvironment.layer,
       CopyConnectionText.layer,
       SetEnvironmentEnabled.layer,
+      SetEnvironmentPinned.layer,
       RemoveEnvironmentRoute.layer,
       ReorderEnvironmentRoutes.layer,
       RenameEnvironment.layer,

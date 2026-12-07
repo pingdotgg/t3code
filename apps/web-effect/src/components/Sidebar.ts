@@ -202,6 +202,7 @@ import {
   settledMessageOrder,
   clearSearch,
   pickedSearchHistory,
+  advanceFromThread,
   pressedShortcut,
   pressedTreeKey,
   focusedThreadRow,
@@ -236,6 +237,7 @@ import {
 } from "./sidebar/sidebarUpdate.ts";
 import { THREAD_SEARCH_SETTLE_MS } from "@t3tools/client-runtime/state/thread-search";
 import { workspaceMoveEnvironments } from "./thread/threadWorkspace.ts";
+import { comboboxContains } from "../lib/comboboxFilter.ts";
 
 export { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps };
 
@@ -990,12 +992,11 @@ export const SidebarNoDeps = SidebarDef.make({
           }),
         );
       }
-      const q = $.model.projectQuery.trim().toLowerCase();
+      const q = $.model.projectQuery.trim();
       const picked =
         active ??
         $.props.projects.find(
-          (project) =>
-            project.archived !== true && (q === "" || project.title.toLowerCase().includes(q)),
+          (project) => project.archived !== true && comboboxContains(project.title, q),
         );
       if (!picked) return $.model;
       return shift
@@ -1095,6 +1096,7 @@ export const SidebarNoDeps = SidebarDef.make({
     PickedCustomSnooze: ($, { snoozedUntil }) => $.combine(snoozeCustomUntil(snoozedUntil)),
     PressedSnoozeOptions: ($) =>
       $.evolve({ customSnooze: null }).emit(SidebarEvents.RequestedSnoozeSettings()),
+    ReceivedAdvanceRequest: ($, { seq, from }) => $.combine(advanceFromThread(seq, from)),
     PressedShortcut: ($, { command }) =>
       command === "chat.newWithoutProject"
         ? $.run(startWithoutProject($.props.selectedThread?.environmentId))
@@ -1373,7 +1375,13 @@ export const SidebarNoDeps = SidebarDef.make({
       answered(search) !== null &&
       messageSearchWaiting(search);
     const heldFileDrop = model.heldFileDrop;
+    const advance = props.advanceRequest ?? null;
     return [
+      advance !== null &&
+        Subscription.make(
+          `advance:${advance.seq}`,
+          Stream.succeed(SidebarMessage.ReceivedAdvanceRequest(advance)),
+        ),
       heldFileDrop !== undefined &&
         Subscription.make("held-file-drop", heldFileDrop.id, (id) =>
           heldFileDropOutcome(id, heldFileDrop.thread),
@@ -1893,7 +1901,7 @@ export const SidebarNoDeps = SidebarDef.make({
                   ),
                 )
                 .children(
-                  h.span.class("ml-[calc(var(--workspace-controls-left)+1px)] size-7 shrink-0"),
+                  h.span.class("ml-[var(--workspace-controls-left)] size-7 shrink-0"),
                   h.span
                     .class(
                       "ml-[3px] inline-flex items-baseline gap-1 text-sm font-medium tracking-tight",
@@ -1907,7 +1915,7 @@ export const SidebarNoDeps = SidebarDef.make({
                 ),
               h.div
                 .class(
-                  "relative z-10 ml-[calc(var(--workspace-controls-left)+1px)] flex shrink-0 items-center",
+                  "relative z-10 ml-[var(--workspace-controls-left)] flex shrink-0 items-center",
                 )
                 .children(
                   sidebarTip(h, {
@@ -2075,7 +2083,14 @@ export const SidebarNoDeps = SidebarDef.make({
                           ),
                         }),
                         popover.mounted &&
-                          ProjectScopePopover(h, m, model, derived.orderedProjects, popover),
+                          ProjectScopePopover(
+                            h,
+                            m,
+                            model,
+                            derived.orderedProjects,
+                            popover,
+                            keybindings,
+                          ),
                       );
                     },
                   }),

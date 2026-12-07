@@ -120,6 +120,29 @@ describe("command palette rows", () => {
     });
   });
 
+  it("pin the add-project environments, pinned first, and keep a held order while open", () => {
+    const studio = EnvironmentId.make("studio");
+    const environments = [
+      { id: memoryEnvironmentId, label: "Local", primary: true },
+      { id: studio, label: "Studio", primary: false, pinned: true },
+    ];
+    const rows = (overrides: Partial<PaletteInput>) =>
+      buildPaletteGroups(input({ submenu: "add-project", environments, ...overrides })).flatMap(
+        (group) => group.items,
+      );
+    assert.deepStrictEqual(
+      rows({}).map((item) => item.pin),
+      [
+        { _tag: "Environment", environmentId: studio, name: "Studio", pinned: true },
+        { _tag: "Environment", environmentId: memoryEnvironmentId, name: "Local", pinned: false },
+      ],
+    );
+    assert.deepStrictEqual(
+      rows({ heldEnvironmentOrder: [memoryEnvironmentId, studio] }).map((item) => item.label),
+      ["Local", "Studio"],
+    );
+  });
+
   it("offer Find on page in browser only while the thread's preview is in front", () => {
     const activeThread = {
       environmentId: memoryEnvironmentId,
@@ -168,6 +191,25 @@ describe("command palette rows", () => {
     });
     // With the excerpt on the second line, the project shows beside the title, as apps/web.
     assert.strictEqual(row?.context, "App");
+  });
+
+  it("rank an exact phrase in a thread's messages above a partial name match, as apps/web", () => {
+    const named = thread("Fix flaky tests");
+    const phrase = thread("Unrelated");
+    const groups = buildPaletteGroups(
+      input({
+        threads: [named, phrase],
+        query: "flaky test",
+        messageMatches: [{ thread: phrase.ref, snippet: "the flaky test failed", quality: 1.25 }],
+      }),
+    );
+    const threadGroups = groups
+      .filter((group) => group.items.some((item) => item.thread))
+      .map((group) => [group.id, group.items.map((item) => item.label)]);
+    assert.deepStrictEqual(threadGroups.slice(0, 2), [
+      ["message-phrases", ["Unrelated"]],
+      ["threads", ["Fix flaky tests"]],
+    ]);
   });
 
   it("list forwarded ports with their actions, and forward a thread's server or a typed port", () => {

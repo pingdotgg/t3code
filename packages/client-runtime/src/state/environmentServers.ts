@@ -2,11 +2,16 @@ import {
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerConfig,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfigStreamEvent,
+  type ServerLifecycleLegacyThreadMigrationPayload,
+  type ServerLifecycleReadyPayload,
   type ServerLifecycleWelcomePayload,
+  type ServerSelfUpdateOutcome,
   type ServerProviderWorkspaceSnapshot,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -20,6 +25,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import type { ConnectionTarget } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -30,7 +36,6 @@ import * as EnvironmentSessions from "./environmentSessions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
 import {
   applyServerConfigProjection,
-  expandServerConfigStreamEvent,
   reuseUnchanged,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
@@ -44,7 +49,9 @@ const cachedConfigSnapshotEvent = (config: ServerConfig): ServerConfigStreamEven
 
 export interface ServerConfigSubscriptionOptions {
   readonly omitKeybindings?: boolean;
-  readonly environmentThemes?: boolean;
+  readonly keybindingsOverridesOnly?: boolean;
+  readonly sparseSettings?: boolean;
+  readonly environmentThemes?: boolean | ((target: ConnectionTarget) => boolean);
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
   readonly usageLimitsCommand?: boolean;
@@ -242,9 +249,27 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     ) => Option.Option<ServerConfigProjection>;
     // Written and read inside the one update loop below.
     let fetchedCatalogs: ReadonlyArray<FetchedMachineCatalog> = [];
+    const keybindingsOverridesOnly =
+      subscription.omitKeybindings !== true && subscription.keybindingsOverridesOnly === true;
+    const environmentThemes =
+      typeof subscription.environmentThemes === "function"
+        ? subscription.environmentThemes(supervisor.target)
+        : subscription.environmentThemes === true;
     const configUpdates = subscribe(WS_METHODS.subscribeServerConfig, {
       ...(subscription.omitKeybindings === true ? { omitKeybindings: true } : {}),
-      ...(subscription.environmentThemes === true ? { environmentThemes: true } : {}),
+      ...(keybindingsOverridesOnly
+        ? {
+            keybindingsOverridesOnly: true,
+            keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+          }
+        : {}),
+      ...(subscription.sparseSettings === true
+        ? {
+            sparseSettings: true,
+            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+          }
+        : {}),
+      ...(environmentThemes ? { environmentThemes: true } : {}),
       ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(subscription.hostPressure === true ? { hostPressure: true } : {}),
       ...(subscription.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
@@ -254,7 +279,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
     }).pipe(
       Stream.map((event): Update => (current) => {
-        const next = applyServerConfigProjection(current, expandServerConfigStreamEvent(event));
+        const next = applyServerConfigProjection(current, event);
         return fetchedCatalogs.length === 0
           ? next
           : Option.map(next, (projection) =>
@@ -292,27 +317,58 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
   },
 );
 
-function applyServerWelcomeEvent(
-  current: EnvironmentServerWelcomeState,
+export interface EnvironmentServerWelcomeState {
+  readonly currentSession: RpcSession | null;
+  readonly welcomeSession: RpcSession | null;
+  readonly welcome: ServerLifecycleWelcomePayload | null;
+}
+
+export interface EnvironmentServerLifecycleState extends EnvironmentServerWelcomeState {
+  readonly updateOutcome: Option.Option<ServerSelfUpdateOutcome>;
+  readonly legacyThreadMigration: Option.Option<ServerLifecycleLegacyThreadMigrationPayload>;
+}
+
+export const EMPTY_SERVER_LIFECYCLE_STATE: EnvironmentServerLifecycleState = {
+  currentSession: null,
+  welcomeSession: null,
+  welcome: null,
+  updateOutcome: Option.none(),
+  legacyThreadMigration: Option.none(),
+};
+
+function applyServerLifecycleEvent(
+  current: EnvironmentServerLifecycleState,
   session: RpcSession,
   event: {
     readonly type: "welcome" | "ready" | "legacyThreadMigration";
     readonly payload: unknown;
   },
-): EnvironmentServerWelcomeState {
-  return event.type === "welcome" && current.currentSession === session
-    ? {
+): EnvironmentServerLifecycleState {
+  if (current.currentSession !== session) return current;
+  switch (event.type) {
+    case "welcome":
+      return {
         ...current,
         welcomeSession: session,
         welcome: event.payload as ServerLifecycleWelcomePayload,
-      }
-    : current;
-}
-
-export interface EnvironmentServerWelcomeState {
-  readonly currentSession: RpcSession | null;
-  readonly welcomeSession: RpcSession | null;
-  readonly welcome: ServerLifecycleWelcomePayload | null;
+      };
+    case "ready": {
+      const updateOutcome = (event.payload as ServerLifecycleReadyPayload).updateOutcome;
+      return updateOutcome === undefined
+        ? current
+        : {
+            ...current,
+            updateOutcome: Option.some(updateOutcome),
+          };
+    }
+    case "legacyThreadMigration":
+      return {
+        ...current,
+        legacyThreadMigration: Option.some(
+          event.payload as ServerLifecycleLegacyThreadMigrationPayload,
+        ),
+      };
+  }
 }
 
 export function resolveServerWelcomeState(
@@ -321,23 +377,22 @@ export function resolveServerWelcomeState(
   return state.currentSession === state.welcomeSession ? state.welcome : null;
 }
 
-export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerWelcomeState.make")(
+export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLifecycleState.make")(
   function* () {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const initialSession = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session));
-    const state = yield* SubscriptionRef.make<EnvironmentServerWelcomeState>({
+    const state = yield* SubscriptionRef.make<EnvironmentServerLifecycleState>({
+      ...EMPTY_SERVER_LIFECYCLE_STATE,
       currentSession: initialSession,
-      welcomeSession: null,
-      welcome: null,
     });
 
     const updateWithCurrentSession = Effect.fn(
-      "EnvironmentServerWelcomeState.updateWithCurrentSession",
+      "EnvironmentServerLifecycleState.updateWithCurrentSession",
     )(function* (
       update: (
-        current: EnvironmentServerWelcomeState,
+        current: EnvironmentServerLifecycleState,
         currentSession: RpcSession | null,
-      ) => EnvironmentServerWelcomeState,
+      ) => EnvironmentServerLifecycleState,
     ) {
       return yield* SubscriptionRef.modifyEffect(state, (current) =>
         SubscriptionRef.get(supervisor.session).pipe(
@@ -351,17 +406,16 @@ export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerWel
 
     yield* SubscriptionRef.changes(supervisor.session).pipe(
       Stream.runForEach(() =>
-        updateWithCurrentSession((current, currentSession) => ({
-          ...current,
-          currentSession,
-        })),
+        updateWithCurrentSession((current, currentSession) =>
+          current.currentSession === currentSession ? current : { ...current, currentSession },
+        ),
       ),
       Effect.forkScoped,
     );
 
     yield* subscribeDynamicWithSession(
       WS_METHODS.subscribeServerLifecycle,
-      Effect.fn("EnvironmentServerWelcomeState.makeSubscribeInput")(function* (session) {
+      Effect.fn("EnvironmentServerLifecycleState.makeSubscribeInput")(function* (session) {
         yield* updateWithCurrentSession((current, currentSession) =>
           currentSession === session
             ? {
@@ -370,18 +424,17 @@ export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerWel
                 welcomeSession: session,
                 welcome: null,
               }
-            : { ...current, currentSession },
+            : current.currentSession === currentSession
+              ? current
+              : { ...current, currentSession },
         );
         return {};
       }),
     ).pipe(
       Stream.runForEach(([session, event]) =>
         updateWithCurrentSession((current, currentSession) =>
-          applyServerWelcomeEvent(
-            {
-              ...current,
-              currentSession,
-            },
+          applyServerLifecycleEvent(
+            current.currentSession === currentSession ? current : { ...current, currentSession },
             session,
             event,
           ),
@@ -532,7 +585,7 @@ export interface ProviderRefreshReply {
 }
 
 /**
- * Every environment's server config and lifecycle welcome, each synced once per environment and
+ * Every environment's server config and lifecycle state, each synced once per environment and
  * shared by everyone reading it. The config subscription takes the session's own options, so the
  * session's subscription is the only one.
  */
@@ -547,10 +600,10 @@ export class EnvironmentServers extends Context.Service<
     ) => Stream.Stream<Option.Option<ServerConfigProjection>>;
     /** The current config (`makeServerConfigValueResolver`), or null before any loads. */
     readonly config: (environmentId: EnvironmentId) => Stream.Stream<ServerConfig | null>;
-    /** The welcome of the current session, or null until it sends one. */
-    readonly welcome: (
+    /** The current session's welcome, the last update outcome, and any legacy migration. */
+    readonly lifecycle: (
       environmentId: EnvironmentId,
-    ) => Stream.Stream<ServerLifecycleWelcomePayload | null>;
+    ) => Stream.Stream<EnvironmentServerLifecycleState>;
     /** Workspace snapshots this client fetched, which servers that omit them merge back in. */
     readonly workspaceSnapshots: (
       environmentId: EnvironmentId,
@@ -613,23 +666,20 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     }),
     idleTimeToLive: IDLE_TIME_TO_LIVE,
   });
-  const welcomes = yield* RcMap.make({
-    lookup: Effect.fn("EnvironmentServers.syncWelcome")(function* (environmentId: EnvironmentId) {
-      const welcome = yield* SubscriptionRef.make<ServerLifecycleWelcomePayload | null>(null);
+  const lifecycles = yield* RcMap.make({
+    lookup: Effect.fn("EnvironmentServers.syncLifecycle")(function* (environmentId: EnvironmentId) {
+      const lifecycle = yield* SubscriptionRef.make(EMPTY_SERVER_LIFECYCLE_STATE);
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
-          makeEnvironmentServerWelcomeState().pipe(
-            Effect.map((state) =>
-              SubscriptionRef.changes(state).pipe(Stream.map(resolveServerWelcomeState)),
-            ),
-          ),
+          makeEnvironmentServerWelcomeState().pipe(Effect.map(SubscriptionRef.changes)),
         ),
       ).pipe(
-        Stream.runForEach((next) => SubscriptionRef.set(welcome, next)),
-        Effect.forkScoped,
+        Stream.changesWith((a, b) => a === b),
+        Stream.runForEach((next) => SubscriptionRef.set(lifecycle, next)),
+        Effect.forkScoped({ startImmediately: true }),
       );
-      return welcome;
+      return lifecycle;
     }),
     idleTimeToLive: IDLE_TIME_TO_LIVE,
   });
@@ -676,8 +726,8 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
           SubscriptionRef.changes(entry.config),
         ),
       ),
-    welcome: (environmentId) =>
-      Stream.unwrap(Effect.map(RcMap.get(welcomes, environmentId), SubscriptionRef.changes)),
+    lifecycle: (environmentId) =>
+      Stream.unwrap(Effect.map(RcMap.get(lifecycles, environmentId), SubscriptionRef.changes)),
     workspaceSnapshots: (environmentId) =>
       Stream.unwrap(
         Effect.map(RcMap.get(fetched, environmentId), (lists) =>

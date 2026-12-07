@@ -30,6 +30,7 @@ import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
 import type { AgentsEnvironment, AgentsLiveProvider } from "../../domain/settings/AgentsModel.ts";
+import type { ManualRefreshStamp } from "./AgentsProvidersState.ts";
 
 export type ProviderClientDefinition = (typeof providerClients.definitions)[number];
 
@@ -618,3 +619,40 @@ export const MAX_CUSTOM_MODEL_LENGTH = 256;
 export function readCodexSetupMode(config: unknown): "managed" | "existing" {
   return configValue(config, "setupMode") === "managed" ? "managed" : "existing";
 }
+
+/** Settings' provider model filter: by name or slug, however an accent was typed or stored. */
+export function filterModelEntries<Entry extends { readonly name: string; readonly slug: string }>(
+  entries: ReadonlyArray<Entry>,
+  filter: string,
+): ReadonlyArray<Entry> {
+  const needle = filter.trim().normalize("NFC").toLowerCase();
+  if (needle.length === 0) return entries;
+  return entries.filter(
+    (entry) =>
+      entry.name.normalize("NFC").toLowerCase().includes(needle) ||
+      entry.slug.normalize("NFC").toLowerCase().includes(needle),
+  );
+}
+
+type CheckedProviders = { readonly providers: ReadonlyArray<{ readonly checkedAt: string }> };
+
+export const lastCheckedAt = (environment: CheckedProviders) =>
+  environment.providers.reduce<string | null>(
+    (newest, provider) =>
+      newest === null || provider.checkedAt > newest ? provider.checkedAt : newest,
+    null,
+  );
+
+/** apps/web's providerLastCheckedAtAtom: a manual refresh shows while the server stamp stays put. */
+export const shownCheckedAt = (
+  environment: CheckedProviders,
+  manualRefresh: typeof ManualRefreshStamp.Type | null,
+) => {
+  const serverCheckedAt = lastCheckedAt(environment);
+  if (serverCheckedAt === null) return null;
+  return manualRefresh !== null &&
+    manualRefresh.serverCheckedAt === serverCheckedAt &&
+    manualRefresh.refreshedAt > serverCheckedAt
+    ? manualRefresh.refreshedAt
+    : serverCheckedAt;
+};

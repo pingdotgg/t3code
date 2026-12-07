@@ -56,6 +56,7 @@ it.effect("an existing session leaves the URL alone", () =>
 const deleteWithWorktree = (
   removedByServer: boolean,
   threadIds: ReadonlyArray<string> = ["t1"],
+  joinedWhileAsking = false,
 ) => {
   const asked: Array<Question> = [];
   const removed: Array<{ cwd: string; path: string }> = [];
@@ -70,9 +71,15 @@ const deleteWithWorktree = (
           Effect.sync(() => {
             calls.push(`check:${threadId}`);
             return threadIds.every((id) => id === threadId || deleted.includes(ThreadId.make(id)))
-              ? { path: "/repo/.t3/wt-1/", projectCwd: "/repo", removedByServer }
+              ? {
+                  path: "/repo/.t3/wt-1/",
+                  projectCwd: "/repo",
+                  removedByServer,
+                  removedThreadIds: [],
+                }
               : null;
           }),
+        worktreeStillOrphaned: () => Effect.succeed(!joinedWhileAsking),
         stopSessionBeforeDelete: (threadId) =>
           Effect.sync(() => void calls.push(`stop:${threadId}`)),
         removeWorktree: (input) => Effect.sync(() => void removed.push(input)),
@@ -136,5 +143,14 @@ it.effect("a batch that shares a worktree asks once, after its other threads are
     assert.deepStrictEqual(calls, ["check:t1", "stop:t1", "check:t2", "stop:t2"]);
     assert.strictEqual(asked.length, 1);
     assert.deepStrictEqual(removed, [{ cwd: "/repo", path: "/repo/.t3/wt-1/" }]);
+  }),
+);
+
+it.effect("deleting a thread keeps a worktree another thread started using meanwhile", () =>
+  Effect.gen(function* () {
+    const { asked, removed, run } = deleteWithWorktree(false, ["t1"], true);
+    yield* run;
+    assert.strictEqual(asked.length, 1);
+    assert.deepStrictEqual(removed, []);
   }),
 );

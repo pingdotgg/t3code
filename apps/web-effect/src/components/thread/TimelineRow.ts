@@ -1,3 +1,4 @@
+import { trimMessageText } from "@t3tools/shared/model";
 import {
   mediaFileReference,
   mediaReferenceFileName,
@@ -24,6 +25,7 @@ import {
   type OrchestrationV2TurnItemStatus,
   type ToolActivityIcon,
   type ToolActivityNativeAppReference,
+  type PreviewAnnotationContextRecord,
   type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
@@ -80,6 +82,7 @@ import {
   Smartphone,
   CalendarClock,
   Check,
+  Paintbrush,
   ChevronDown,
   ChevronRight,
   Ellipsis,
@@ -120,8 +123,18 @@ import {
   formatRelativeTimeLabel,
   formatUpcomingTimestamp,
 } from "../../lib/time.ts";
-import { MountPierreDiff } from "../../lib/pierreDiff.ts";
+import { MountPierreDiff, RenderReviewDiff } from "../../lib/pierreDiff.ts";
+import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
+import {
+  buildReviewCommentRenderablePatch,
+  formatReviewCommentFence,
+  isPullRequestSummaryContext,
+  reviewCommentRangeText,
+  reviewCommentSectionText,
+} from "../panel/reviewCommentContext.ts";
 import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
+import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
+import { renderCodexDirectivesForCopy } from "@t3tools/shared/codexMarkdownDirectives";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { isThreadActiveStatus } from "../../model.ts";
 import {
@@ -160,6 +173,7 @@ import { BUBBLE_CHIP_INK, fileExtension, fileLabel, MEDIA_EDGE } from "./userMes
 import { formatBytes } from "../settings/DataFormat.ts";
 import { Icons } from "../Icons.ts";
 import { AttachmentImage } from "./AttachmentImage.ts";
+import { previewAnnotationTargetText } from "../preview/previewAnnotation.ts";
 import { McpAppEvent, MountMcpApp } from "./frames.ts";
 import { HtmlRenderFrame } from "./HtmlRenderFrame.ts";
 import { McpSignIn } from "./McpSignIn.ts";
@@ -168,6 +182,7 @@ import { HandoffRequestCard } from "./ThreadHandoff.ts";
 import { ThreadIcons } from "./threadIcons.ts";
 import {
   dividerModelText,
+  formatWorkspaceRelativePath,
   ThreadRow,
   type ContextChip,
   type FileRef,
@@ -214,6 +229,7 @@ import { LiveScheduledTaskTitles } from "../../queries/LiveScheduledTaskTitles.t
 import { LiveMcpServerIcons } from "../../queries/LiveMcpServerIcons.ts";
 import { GetTaskFolderProjectIsWorktree } from "../../queries/GetTaskFolderProjectIsWorktree.ts";
 import type { MarkdownContextChip } from "../../lib/markdown/contextChips.ts";
+import { ReadAloudButton, ReadAloudRoot, readAloudId, readAloudJumpFailed } from "./ReadAloud.ts";
 import {
   escapeAsterisksOutsideMath,
   MountThoughtPreview,
@@ -257,6 +273,8 @@ export const TimelineRowProps = Schema.Struct({
   awaitingUser: Schema.optional(Schema.Boolean),
   /** The owner can show HTML and PDF files in the thread's integrated browser. */
   canOpenInBrowser: Schema.optional(Schema.Boolean),
+  /** The thread's host runs Windows, where bare commands run in cmd or PowerShell. */
+  windowsHost: Schema.optional(Schema.Boolean),
   /** Model display names by slug, which a model divider names its models by. */
   modelNames: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
@@ -309,6 +327,7 @@ const SubagentTarget = Schema.Struct({
 type SubagentTarget = typeof SubagentTarget.Type;
 
 export const TimelineRowMessage = UiSchema.TaggedEnum({
+  FailedReadAloud: { id: Schema.String, error: Schema.String },
   ToggledItem: { disclosure: Schema.String, open: Schema.Boolean },
   ToggledCitedPlan: { open: Schema.Boolean },
   PressedCopy: { id: Schema.String, text: Schema.String, kind: Schema.Literals(["text", "plan"]) },
@@ -398,6 +417,7 @@ export const timelineRowEventFields = {
   },
   RequestedRevealFile: { path: Schema.String },
   RequestedRunInTerminal: { command: Schema.String },
+  RequestedUseArtifactTemplate: { template: ArtifactTemplate },
   RequestedFileDrag: { path: Schema.String },
   /** A pull request or issue link: it opens in the right panel, or in the browser. */
   RequestedOpenChangeRequest: { url: Schema.String },
@@ -541,7 +561,7 @@ function timestampText(
 
 /** apps/web promptLinkFor: a hosted-app link that starts a thread with this prompt. */
 function promptLinkFor(prompt: string): string | null {
-  const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : prompt.trim();
+  const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : trimMessageText(prompt);
   if (trimmed.length === 0 || trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
   return buildNewThreadLink({ prompt: trimmed });
 }
@@ -578,6 +598,7 @@ function markdown(
     readonly findText?: boolean;
     readonly userMessage?: boolean;
     readonly contextChips?: ReadonlyArray<MarkdownContextChip>;
+    readonly insights?: boolean;
     /** apps/web passes a plan card no skills, and a workflow script no thread. */
     readonly mentionKinds?: "models" | "none";
   } = {},
@@ -597,6 +618,7 @@ function markdown(
       ...(actions && row.environmentId !== undefined ? { environmentId: row.environmentId } : {}),
       ...(actions && row.canOpenInBrowser === true ? { canOpenInBrowser: true } : {}),
       ...(options.userMessage === true ? { userMessage: true } : {}),
+      ...(options.insights === true ? { insights: true } : {}),
       ...(options.contextChips && options.contextChips.length > 0
         ? { contextChips: options.contextChips }
         : {}),
@@ -684,6 +706,53 @@ function downloadButton(h: H, m: M, file: FileRef) {
 const annotationLabel = (m: M, chip: ContextChip) =>
   m(msg`Preview annotation, ${{ label: chip.label }}`);
 
+/** apps/web's preview annotation details: what the annotation marks, then its selected elements. */
+function annotationTargets(h: H, m: M, record: PreviewAnnotationContextRecord) {
+  const targetText = previewAnnotationTargetText(record, m);
+  const styleChanges = record.styleChanges.length;
+  const elements = record.elements ?? [];
+  return [
+    h.div
+      .class("mt-1 flex items-center gap-2 text-3xs text-muted-foreground")
+      .children(
+        targetText && h.span.class("truncate").children(targetText),
+        styleChanges > 0 &&
+          h.span
+            .class("inline-flex shrink-0 items-center gap-1")
+            .children(LucideIcon(h, Paintbrush, { size: 12 }), String(styleChanges)),
+      ),
+    elements.length > 0 &&
+      h.div.class("mt-2 space-y-2 border-t border-border/60 pt-2").children(
+        elements.map((element, index) => {
+          const source = element.source;
+          const sourceLabel = source?.fileName
+            ? `${source.fileName}${source.lineNumber === null ? "" : `:${source.lineNumber}`}`
+            : null;
+          return h.div
+            .key(`element:${index}`)
+            .class("min-w-0")
+            .children(
+              h.div
+                .class("flex min-w-0 items-center gap-2 text-xs")
+                .children(
+                  h.code
+                    .class("truncate text-foreground")
+                    .children(element.selector || `<${element.tagName}>`),
+                  sourceLabel &&
+                    h.span.class("ml-auto shrink-0 text-muted-foreground").children(sourceLabel),
+                ),
+              element.htmlPreview.trim() &&
+                h.pre
+                  .class(
+                    "mt-1 max-h-24 overflow-auto whitespace-pre-wrap rounded bg-muted/60 px-2 py-1.5 text-3xs leading-relaxed",
+                  )
+                  .children(element.htmlPreview.trim()),
+            );
+        }),
+      ),
+  ];
+}
+
 /** apps/web's preview annotation chip details: its screenshot and comment, over the chip. */
 function annotationPopover(
   h: H,
@@ -738,12 +807,133 @@ function annotationPopover(
                       .children(
                         h.div
                           .class("text-xs font-medium text-foreground")
-                          .children(chip.heading || m(msg("Preview annotation"))),
+                          .children(
+                            chip.annotation?.pageTitle?.trim() ||
+                              chip.annotation?.pageUrl ||
+                              m(msg("Preview annotation")),
+                          ),
                         chip.detail &&
                           h.div
                             .class("mt-1 whitespace-pre-wrap break-words text-sm")
                             .children(chip.detail),
+                        chip.annotation !== null && annotationTargets(h, m, chip.annotation),
                       ),
+                  ),
+              ),
+            ],
+          }),
+      ),
+  });
+}
+
+const reviewLabel = (m: M, chip: ContextChip) => m(msg`Review comment, ${{ label: chip.label }}`);
+
+/** A sent review comment the card shows, not a pull request named as a whole. */
+const reviewOf = (chip: ContextChip) =>
+  chip.kind === "review-comment" &&
+  chip.review !== null &&
+  !isPullRequestSummaryContext(chip.review)
+    ? chip.review
+    : null;
+
+/** apps/web's UserMessageReviewCommentCard, in the review comment chip's details. */
+function reviewPopover(
+  h: H,
+  m: M,
+  chip: ContextChip,
+  review: NonNullable<ContextChip["review"]>,
+  anchorId: string,
+  props: TimelineRowProps,
+) {
+  const patch = buildReviewCommentRenderablePatch(review);
+  const commentMarkdown = (key: string, source: string, userMessage: boolean, className = "") =>
+    ChatMarkdown(h, {
+      key,
+      props: {
+        markdown: source,
+        theme: props.theme,
+        ...(props.cwd ? { cwd: props.cwd } : {}),
+        className: `t3-words-markdown t3-chat-markdown ${className}`.trim(),
+        findText: false,
+        actions: false,
+        ...(userMessage ? { userMessage: true } : {}),
+      },
+      onEmit: (event) => TimelineRowMessage.EmittedMarkdown({ event }),
+    });
+  return Popover.Root(h, {
+    key: `review:${anchorId}`,
+    props: { open: true, anchor: anchorId, side: "top", align: "center" },
+    onEmit: Popover.events(h, {
+      onOpen: () => undefined,
+      onClose: () => TimelineRowMessage.ClosedChipPopover(),
+    }),
+    view: (popover) =>
+      h.span.class("contents").children(
+        popover.mounted &&
+          Popover.Content(h, popover, {
+            padding: "none",
+            popupClass: "w-[min(32rem,calc(100vw-2rem))]",
+            children: [
+              h.div.class("p-2").children(
+                popover.title(h.h2.class("sr-only")).children(reviewLabel(m, chip)),
+                h.div
+                  .class("space-y-2 rounded-lg border border-border/70 bg-background/70 p-3")
+                  .children(
+                    h.div
+                      .class("space-y-1")
+                      .children(
+                        h.div
+                          .class("text-xs font-medium text-foreground")
+                          .children(
+                            formatWorkspaceRelativePath(review.filePath, props.cwd || undefined),
+                          ),
+                        h.div
+                          .class("text-2xs text-muted-foreground")
+                          .children(
+                            `${reviewCommentSectionText(review.sectionTitle, m)} · ${reviewCommentRangeText(review.rangeLabel, m)}`,
+                          ),
+                      ),
+                    review.text.length > 0 &&
+                      h.div
+                        .class("wrap-break-word text-sm")
+                        .children(
+                          commentMarkdown(
+                            "review-text",
+                            review.text,
+                            isUserAuthoredReviewComment(review),
+                          ),
+                        ),
+                    patch.length === 0 &&
+                      review.diff.trim().length > 0 &&
+                      h.div
+                        .attr("data-review-lines", "fence")
+                        .children(
+                          commentMarkdown(
+                            "review-lines",
+                            formatReviewCommentFence(review.fenceLanguage ?? "diff", review.diff),
+                            false,
+                            "text-foreground",
+                          ),
+                        ),
+                    patch.length > 0 &&
+                      h.div
+                        .attr("data-review-lines", "patch")
+                        .class(
+                          "t3-pierre-diff min-w-0 overflow-hidden rounded-md border border-border/60",
+                        )
+                        .children(
+                          h.div.key(`review-diff:${props.theme}`).onMount(
+                            RenderReviewDiff({
+                              fileName: review.filePath,
+                              diffStr: patch,
+                              theme: props.theme,
+                              diffStyle: "unified",
+                              wrap: false,
+                              commentable: false,
+                              emptyLabel: m(msg("No patch available for this file.")),
+                            }).pipe(Mount.map(() => Component.noop)),
+                          ),
+                        ),
                   ),
               ),
             ],
@@ -1144,6 +1334,13 @@ function renderUserMessage(
         pressable: true,
       };
     }
+    if (reviewOf(chip) !== null) {
+      return {
+        ...plain,
+        ariaLabel: m(msg`${{ label: reviewLabel(m, chip) }}. Show details`),
+        pressable: true,
+      };
+    }
     return {
       ...plain,
       fileIcon: chip.kind === "file" || chip.kind === "mention" ? label : null,
@@ -1160,6 +1357,7 @@ function renderUserMessage(
   ];
   const popoverChip =
     model.chipPopover === null ? undefined : contextById.get(model.chipPopover.contextId);
+  const popoverReview = popoverChip === undefined ? null : reviewOf(popoverChip);
 
   const fileRow = (file: FileRef) => {
     const name = fileLabel(file, m);
@@ -1454,6 +1652,10 @@ function renderUserMessage(
           props.guestShareId,
           attachToOf(props),
         ),
+      popoverChip !== undefined &&
+        popoverReview !== null &&
+        model.chipPopover !== null &&
+        reviewPopover(h, m, popoverChip, popoverReview, model.chipPopover.anchorId, props),
       // apps/web UserMessageProjectedStatus.
       row.projectedStatus !== undefined &&
         h.div
@@ -1516,19 +1718,40 @@ function renderAssistantMessage(
       ? m(msg`(empty response)`)
       : row.text;
   const meta = assistantShowsMeta(row);
+  const speechId = readAloudId(readAloudThreadKey(props), row.messageId);
   return h.div
     .attr("data-timeline-row", "assistant")
     .attr("data-timeline-row-id", row.id)
     .class("group min-w-0 px-1 py-0.5")
     .children(
-      citationSource(h, row.messageId, markdown(h, text, props, { findText: true })),
+      h.div
+        .onMount(
+          ReadAloudRoot({ id: speechId, markdown: row.text }).pipe(
+            Mount.map((error) => TimelineRowMessage.FailedReadAloud({ id: speechId, error })),
+          ),
+        )
+        .children(
+          citationSource(
+            h,
+            row.messageId,
+            markdown(h, text, props, { findText: true, insights: true }),
+          ),
+        ),
       !meta &&
         row.status === "interrupted" &&
         h.div.class("mt-1.5 flex").children(statusBadge(h, row.status)),
       meta &&
         h.div.class(hoverActions, "mt-1.5 gap-2").children(
           row.status !== "completed" && statusBadge(h, row.status),
-          !empty && copyButton(h, model, row.id, row.text, m(msg("Copy message"))),
+          !empty &&
+            copyButton(
+              h,
+              model,
+              row.id,
+              // apps/web: a citation copies as its link, a follow-up as its label, a template as its name.
+              renderCodexDirectivesForCopy(row.text),
+              m(msg("Copy message")),
+            ),
           row.canFork &&
             !props.readOnly &&
             row.runId !== null &&
@@ -1552,10 +1775,19 @@ function renderAssistantMessage(
               .attr("aria-label", m(msg("Reply to this response")))
               .attr("title", m(msg("Reply to this response")))
               .children(ThreadIcons.reply(h, 12)),
+          !empty &&
+            ReadAloudButton(h, {
+              key: "read-aloud",
+              props: { id: speechId, text: row.text },
+            }),
           timestampText(h, m, row.updatedAt, props, locale),
         ),
     );
 }
+
+/** The thread a reply is read aloud in, as apps/web's route thread key. */
+const readAloudThreadKey = (props: Pick<TimelineRowProps, "environmentId" | "threadId">) =>
+  `${props.environmentId ?? ""}:${props.threadId}`;
 
 // apps/web loadedToolActivityIconSrcs: icons this page has loaded, so a row the timeline mounts
 // again shows its icon at once rather than its glyph until the image loads.
@@ -1940,6 +2172,29 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
         ),
     );
   }
+  // apps/web ReasoningTraceEntry: settled reasoning arrives as a preview, its full text on opening.
+  if (entry.itemType === "reasoning") {
+    const fetched = entry.fetch === null ? undefined : model.details[entry.id];
+    const text = fetched?.state === "loaded" ? fetched.output : entry.output;
+    return h.div
+      .class("flex flex-col gap-1")
+      .children(
+        text && markdown(h, text, props, { className: "text-[13px] text-muted-foreground" }),
+        entry.fetch !== null &&
+          (fetched === undefined || fetched.state === "loading"
+            ? h.div
+                .class("text-xs italic text-muted-foreground")
+                .children(m(msg("Loading output…")))
+            : fetched.state === "gone"
+              ? h.div
+                  .class("text-xs italic text-muted-foreground")
+                  .children(m(msg("Output is no longer available.")))
+              : fetched.state === "failed" &&
+                h.div
+                  .class("text-xs text-destructive")
+                  .children(m(msg`Couldn't load output: ${{ error: fetched.error }}`))),
+      );
+  }
   // apps/web FetchedToolOutput: a read opens in a code viewer, or names the file it missed.
   const fileRead =
     entry.fetch !== null
@@ -2031,9 +2286,6 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
           ),
       ),
     );
-  }
-  if (entry.itemType === "reasoning") {
-    return markdown(h, entry.output, props, { className: "text-[13px] text-muted-foreground" });
   }
   const read = workEntryReadOutput(entry, props.cwd);
   if (read !== null) return h.pre.class(DETAIL_PRE).children(read);
@@ -2477,7 +2729,7 @@ function renderThinking(h: H, m: M, row: Extract<ThreadRow, { _tag: "Thinking" }
               }),
             )
           : ThreadIcons.brain(h, 16),
-      label: starting === undefined ? m(msg("Thinking")) : m(starting.label),
+      label: starting !== undefined ? m(starting.label) : (row.preview ?? m(msg("Thinking"))),
       active: true,
       shimmer: true,
     }),
@@ -2526,7 +2778,7 @@ function renderLiveWorkGroup(
       ? liveThoughtPreview(latest) || thinking
       : read !== null
         ? threadReadText(m, read)
-        : liveWorkEntryLabel(latest, m, props.cwd, active);
+        : liveWorkEntryLabel(latest, m, props.cwd, active, props.windowsHost === true);
   return h.section
     .attr("aria-label", m(msg("Activity")))
     .attr("data-timeline-row", "work")
@@ -3862,8 +4114,12 @@ function renderCompaction(h: H, m: M, row: Extract<ThreadRow, { _tag: "Compactio
       .class("flex min-w-0 items-center gap-1.5")
       .children(
         LucideIcon(h, failed ? CircleAlert : Minimize2, { size: 12 }),
-        tokens === null ? label : withArrow(h, compactedLabel(m, row.title, tokens)),
-        failed && h.span.class("min-w-0 truncate opacity-80").children(`· ${row.failure}`),
+        tokens !== null
+          ? withArrow(h, compactedLabel(m, row.title, tokens))
+          : failed
+            ? h.span.class("shrink-0 whitespace-nowrap").children(label)
+            : label,
+        failed && h.span.class("min-w-0 opacity-80").children(`· ${row.failure}`),
       );
   return h.div
     .attr("data-timeline-row", "compaction")
@@ -4376,6 +4632,8 @@ export const TimelineRow = Html.component({
             return $.emit(TimelineRowEvents.RequestedRevealFile(event));
           case "RequestedRunInTerminal":
             return $.emit(TimelineRowEvents.RequestedRunInTerminal(event));
+          case "RequestedUseArtifactTemplate":
+            return $.emit(TimelineRowEvents.RequestedUseArtifactTemplate(event));
           case "RequestedFileDrag":
             return $.emit(TimelineRowEvents.RequestedFileDrag(event));
           case "RequestedOpenChangeRequest":
@@ -4392,7 +4650,7 @@ export const TimelineRow = Html.component({
                 ? row.context.find((candidate) => candidate.id === event.contextId)
                 : undefined;
             if (row._tag !== "UserMessage" || chip === undefined) return $;
-            if (chip.kind === "preview-annotation") {
+            if (chip.kind === "preview-annotation" || reviewOf(chip) !== null) {
               return $.evolve({
                 chipPopover: { contextId: event.contextId, anchorId: event.anchorId },
               });
@@ -4487,6 +4745,8 @@ export const TimelineRow = Html.component({
         ),
       ChangedAppFullscreen: ($, { fullscreen }) =>
         $.emit(TimelineRowEvents.ChangedAppFullscreen({ rowId: $.props.row.id, fullscreen })),
+      FailedReadAloud: ($, { id, error }) =>
+        $.send(Toast.Owner, readAloudJumpFailed(messagesFor($.reads.i18n.locale), id, error)),
       PressedCopy: ($, { id, text, kind }) => {
         // apps/web's MessageCopyButton: a sent message's copy carries its records beside the text.
         const row = $.props.row;
@@ -4907,7 +5167,7 @@ function entryDetails(
           ? { state: "gone", output: "", error: "", fileRead: null }
           : {
               state: "loaded",
-              output: turnItemOutputText(value) ?? "",
+              output: value.type === "reasoning" ? value.text : (turnItemOutputText(value) ?? ""),
               error: "",
               fileRead: entry.action === "read" ? fileReadView(value, props.cwd) : null,
             },

@@ -26,7 +26,7 @@ import { Button, Settings } from "../../ui/index.ts";
 import { msg, plural, part } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../i18n/messages.ts";
 
 const RetentionKey = Schema.Literals(["browserArtifactsAfterDays", "logsAfterDays"]);
 type RetentionKey = typeof RetentionKey.Type;
@@ -155,6 +155,7 @@ const cleanupResults = <M>(
   environmentLabel: string,
 ) => {
   const label = (text: string) => h.span.children(text);
+  const locale = localeOf(m);
   return [
     ...report.entries.map((entry, index) =>
       Settings.Row(h, {
@@ -190,7 +191,7 @@ const cleanupResults = <M>(
                   [
                     entry.kind !== "worktree" && entry.files !== null
                       ? m(
-                          msg`${plural({ count: entry.files }, { one: part`${{ formatted: entry.files.toLocaleString() }} file`, other: part`${{ formatted: entry.files.toLocaleString() }} files` })}`,
+                          msg`${plural({ count: entry.files }, { one: part`${{ formatted: entry.files.toLocaleString(locale) }} file`, other: part`${{ formatted: entry.files.toLocaleString(locale) }} files` })}`,
                         )
                       : null,
                     entry.bytes !== null ? formatBytes(entry.bytes) : null,
@@ -206,7 +207,7 @@ const cleanupResults = <M>(
           .class("px-3 py-2.5 text-xs text-muted-foreground sm:px-4")
           .children(
             m(
-              msg`${plural({ omitted: report.omittedCount }, { one: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString() }} more result.`, other: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString() }} more results.` })}`,
+              msg`${plural({ omitted: report.omittedCount }, { one: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more result.`, other: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more results.` })}`,
             ),
           )
       : null,

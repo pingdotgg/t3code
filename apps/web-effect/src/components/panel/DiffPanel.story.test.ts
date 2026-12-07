@@ -115,6 +115,13 @@ it("the branch diff shows its tracked changes, then the untracked files that joi
   assert.deepStrictEqual(argsOf(s, "patches"), []);
 });
 
+it("a panel off screen reads no diff, and reads it again once shown", () => {
+  const s = start({ ...props, onScreen: false });
+  assert.isUndefined(argsOf(s, "gitDiff"));
+  s.props({ ...props });
+  assert.deepStrictEqual(argsOf(s, "gitDiff"), branch);
+});
+
 it("a picked scope reads its own diff, and the refresh button reads it past the cache", () => {
   const s = start(props);
   s.loaded("gitDiff", preview());

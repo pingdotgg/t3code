@@ -85,6 +85,12 @@ export const ProjectScriptItem = Schema.Struct({
 });
 export type ProjectScriptItem = typeof ProjectScriptItem.Type;
 
+const ProjectIconSetting = Schema.Struct({
+  kind: Schema.Literals(["lucide", "emoji", "monogram"]),
+  value: Schema.String,
+  color: Schema.optional(Schema.String),
+});
+
 export const ProjectItem = Schema.Struct({
   id: ProjectId,
   environmentId: EnvironmentId,
@@ -105,17 +111,21 @@ export const ProjectItem = Schema.Struct({
   scripts: Schema.optional(Schema.Array(ProjectScriptItem)),
   pinned: Schema.optional(Schema.Boolean),
   archived: Schema.optional(Schema.Boolean),
-  icon: Schema.optional(
-    Schema.NullOr(
+  icon: Schema.optional(Schema.NullOr(ProjectIconSetting)),
+  /** A sidebar group's representative: every project grouped under it, itself included. */
+  groupMembers: Schema.optional(Schema.Array(ScopedProjectRef)),
+  /** The other members whose icons stand in, in order, when the representative has none. */
+  groupIconFallbacks: Schema.optional(
+    Schema.Array(
       Schema.Struct({
-        kind: Schema.Literals(["lucide", "emoji", "monogram"]),
-        value: Schema.String,
-        color: Schema.optional(Schema.String),
+        environmentId: EnvironmentId,
+        id: ProjectId,
+        workspaceRoot: Schema.String,
+        faviconPath: Schema.optional(Schema.NullOr(Schema.String)),
+        icon: Schema.optional(Schema.NullOr(ProjectIconSetting)),
       }),
     ),
   ),
-  /** A sidebar group's representative: every project grouped under it, itself included. */
-  groupMembers: Schema.optional(Schema.Array(ScopedProjectRef)),
   /**
    * The keys apps/web keeps this row's sidebar choices under: its group's (the filter), each
    * one a folder's open state may be under, and its members' manual-order keys.
@@ -158,6 +168,7 @@ export const ThreadItem = Schema.Struct({
   createdAt: Schema.optional(Schema.String),
   pinOrderKey: Schema.optional(Schema.NullOr(Schema.String)),
   activeOrderKey: Schema.optional(Schema.NullOr(Schema.String)),
+  activeOrderAt: Schema.optional(Schema.NullOr(Schema.String)),
   unsettledAt: Schema.optional(Schema.NullOr(Schema.String)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.String)),
   autoSettleDisabled: Schema.optional(Schema.Boolean),
@@ -197,6 +208,8 @@ export const ThreadItem = Schema.Struct({
   runningSubagents: Schema.optional(Schema.Number),
   /** The linked environment whose agent started this thread, for the header's "From" badge. */
   linkOrigin: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The environment that delegated this thread, whose current name the "From" badge shows. */
+  delegatedFromEnvironmentId: Schema.optional(EnvironmentId),
 });
 export type ThreadItem = typeof ThreadItem.Type;
 
@@ -268,6 +281,8 @@ export const UserInputQuestion = Schema.Struct({
   /** An answer the provider proposes, which the prompt starts with and sends as typed. */
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
+  /** The fewest options a non-empty multi-select answer may check. */
+  minSelections: Schema.optional(Schema.Number),
 });
 export type UserInputQuestion = typeof UserInputQuestion.Type;
 
@@ -285,6 +300,7 @@ export const userInputQuestionOf = (q: OrchestrationV2UserInputQuestion): UserIn
   allowCustomAnswer: q.allowCustomAnswer ?? true,
   ...(q.initialAnswer === undefined ? {} : { initialAnswer: q.initialAnswer }),
   ...(q.required === undefined ? {} : { required: q.required }),
+  ...(q.minSelections === undefined ? {} : { minSelections: q.minSelections }),
 });
 
 /** An agent question waiting for its answer, which the composer asks. */
@@ -565,13 +581,16 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   createdAt: formatIso(thread.createdAt),
   pinOrderKey: thread.pinOrderKey ?? null,
   activeOrderKey: thread.activeOrderKey ?? null,
+  activeOrderAt: thread.activeOrderAt != null ? formatIso(thread.activeOrderAt) : null,
   unsettledAt: thread.unsettledAt != null ? formatIso(thread.unsettledAt) : null,
   snoozedAt: thread.snoozedAt != null ? formatIso(thread.snoozedAt) : null,
   autoSettleDisabled: thread.autoSettleDisabledAt != null,
   worktreePath: thread.worktreePath,
   ...(threadCanStartHandoff(thread.handoff) ? {} : { handoffActive: true }),
   ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
-  ...(thread.delegatedFrom == null ? {} : { delegated: true }),
+  ...(thread.delegatedFrom == null
+    ? {}
+    : { delegated: true, delegatedFromEnvironmentId: thread.delegatedFrom.environmentId }),
   ...(threadAwaitsAdoption(thread) ? { awaitsAdoption: true } : {}),
   latestUserMessageAt:
     thread.latestUserMessageAt != null ? formatIso(thread.latestUserMessageAt) : null,
@@ -594,8 +613,10 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
     : {}),
   pullRequests: thread.pullRequests ?? [],
   issues: thread.issues ?? [],
-  runningSubagents: (thread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "subagent")
-    .length,
+  // The server's count covers subagents a Working thread runs, which pending tasks leave out.
+  runningSubagents:
+    thread.runningSubagentCount ??
+    (thread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "subagent").length,
   linkOrigin: thread.linkOrigin?.label ?? null,
 });
 

@@ -17,6 +17,7 @@ import {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { AskDraft, PullRequestHandoff } from "../pullRequest/pullRequestHandoff.ts";
 
 import {
   CitedContextRecord,
@@ -31,12 +32,15 @@ import { AttachmentTarget, LinkedThreadTarget, PanelAsk } from "../panel/panelRe
 import { RelatedThreadOpen } from "../../services/ThreadApi.ts";
 import { SideThreadIntent } from "./sideThreadOpen.ts";
 import { DeviceTabTarget } from "../device/deviceTarget.ts";
+import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
 
 /** A server find match: its entry (a message or item id), occurrence and index of all. */
 export const ServerFindMatch = Schema.Struct({
   entryId: Schema.String,
+  /** The match's run, so a jump opens only that run's deferred turn. */
+  runId: Schema.NullOr(RunId),
   occurrence: Schema.Number,
   index: Schema.Number,
 });
@@ -72,6 +76,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   /** The timeline's stream failed and the reader asked for it again. */
   PressedRetryStream: {},
   PressedRunScript: { command: Schema.String },
+  /** apps/web insertArtifactTemplate: a template card's "Use template". */
+  PressedUseArtifactTemplate: { template: ArtifactTemplate },
   ToggledDetailsCard: {},
   /** `fits`: the canvas is wide enough for the inline card; `tall`: enough height is left for it. */
   ChangedCanvasFit: { fits: Schema.Boolean, tall: Schema.Boolean },
@@ -99,6 +105,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   NavigatedTimelineAway: {},
   /** The composer sent a prompt into this thread itself. */
   SentComposerPrompt: {},
+  RequestedNextThread: {},
   DismissedErrors: {},
   /** The runtime error banner's Dismiss; `key` names the error, so a new one shows again. */
   DismissedRuntimeError: { key: Schema.String },
@@ -161,6 +168,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   CitedSelection: { citation: AssistantCitation },
   /** The location, whose hash may name a quote to reveal. */
   ReceivedCitationLocation: { pathname: Schema.String, hash: Schema.String },
+  /** A page of history toward the cited response finished loading. */
+  LoadedCitedPage: { nonce: Schema.Number, failed: Schema.Boolean },
   RequestedComposerThreadMention: { threadId: ThreadId, title: Schema.String },
   PressedSideChat: { threadId: ThreadId },
   /** The composer's `/side` started this side chat. */
@@ -187,12 +196,15 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   HandledComposerRequest: { seq: Schema.Number },
   ReceivedFavicon: { url: Schema.NullOr(Schema.String) },
   ReceivedParentTitle: { title: Schema.String },
+  /** apps/web's workspace mutation id for the thread's checkout moved, or was first seen. */
+  ChangedWorkspaceRevision: { cwd: Schema.String, revision: Schema.NullOr(Schema.String) },
   RequestedFloatPreview: { tabId: Schema.String },
   ClosedFloatingPreview: {},
   /** The device this thread floats over its chat, as apps/web's floating devices hold it. */
   ChangedFloatingDevice: { target: Schema.NullOr(DeviceTabTarget) },
   ClosedFloatingDevice: {},
   ExpandedFloatingDevice: {},
+  EndedFloatingPreview: { openerTabId: Schema.NullOr(Schema.String) },
   ExpandedFloatingPreview: {},
   RequestedOpenFileInPanel: {
     path: Schema.String,
@@ -203,8 +215,14 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   RequestedToolCallDiffInPanel: { itemId: Schema.String, path: Schema.String },
   RequestedOpenAttachment: { attachment: AttachmentTarget },
   /** The right panel's pull request actions, which the app routes as the pull request page's. */
-  ForwardedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
+  ForwardedLaunchThread: {
+    project: ScopedProjectRef,
+    prompt: Schema.String,
+    draft: Schema.optional(AskDraft),
+  },
   ForwardedOpenThread: { thread: ScopedThreadRef },
+  /** A pull request's ask from the right panel, for this thread's composer. */
+  ForwardedAddToComposer: { handoff: PullRequestHandoff },
   ForwardedCheckoutThread: {
     project: ScopedProjectRef,
     branch: Schema.String,

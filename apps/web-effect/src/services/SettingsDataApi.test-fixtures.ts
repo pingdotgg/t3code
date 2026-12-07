@@ -31,6 +31,7 @@ import {
   type DataDatabaseStatus,
   type DataProjectUpdate,
   DataModelOption,
+  DataProviderSetup,
   SettingsDataApi,
 } from "./SettingsDataApi.ts";
 
@@ -46,9 +47,11 @@ export interface SettingsDataMemorySeed {
   readonly archivedThreads?: ReadonlyArray<Omit<ArchivedThreadRow, "environmentId">>;
   readonly scheduledTasks?: ReadonlyArray<ScheduledTask>;
   readonly models?: ReadonlyArray<DataModelOption>;
+  readonly providerSetups?: ReadonlyArray<DataProviderSetup>;
   readonly threads?: ReadonlyArray<Omit<DataThreadHit, "environmentId">>;
   readonly layoutCommands?: ReadonlyArray<WorktreeLayoutCommand>;
   readonly databaseStorage?: DataDatabaseStatus;
+  readonly storageCleanupReport?: StorageCleanupReport;
 }
 
 const MEMORY_MODELS: ReadonlyArray<DataModelOption> = [
@@ -122,7 +125,9 @@ export function makeMemory(seed?: SettingsDataMemorySeed) {
         tasks: (seed?.scheduledTasks ?? []).map((task) => ({ ...task, environmentId })),
         timeZone: "UTC",
       });
-      const reportRef = yield* SubscriptionRef.make<DataStorageReport>(null);
+      const reportRef = yield* SubscriptionRef.make<DataStorageReport>(
+        seed?.storageCleanupReport ?? null,
+      );
       const keybindingsRef = yield* SubscriptionRef.make<ReadonlyArray<DataKeybinding>>([]);
       const layoutRef = yield* Ref.make<ReadonlyArray<WorktreeLayoutCommand>>(
         seed?.layoutCommands ?? [],
@@ -165,6 +170,7 @@ export function makeMemory(seed?: SettingsDataMemorySeed) {
       return {
         settings: SubscriptionRef.changes(settingsRef),
         providerModels: Effect.succeed(seed?.models ?? MEMORY_MODELS),
+        providerSetups: Stream.make(seed?.providerSetups ?? []),
         updateSettings: (patch) =>
           SubscriptionRef.updateAndGet(settingsRef, (current) =>
             applyDataSettingsPatch(current, patch),

@@ -143,8 +143,12 @@ export function breakSoftLines(node: Node) {
     const lines = data.split("\n");
     // Line endings between blocks, outside any paragraph, are not soft breaks.
     if (lines.length === 1 || lines.every((line) => line.trim() === "")) continue;
+    // A hard break's own line ending follows its <br>, and adds no second one.
+    const afterHardBreak = lines[0] === "" && text.previousSibling?.nodeName === "BR";
     const parts = lines.flatMap((line, index) =>
-      index === 0 ? [line] : [document.createElement("br"), line],
+      index === 0 || (index === 1 && afterHardBreak)
+        ? [line]
+        : [document.createElement("br"), line],
     );
     text.replaceWith(...parts.filter((part) => part !== ""));
   }

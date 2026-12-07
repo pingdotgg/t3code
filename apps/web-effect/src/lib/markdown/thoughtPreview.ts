@@ -36,7 +36,7 @@ const FOOTNOTES = "[data-footnotes], [data-footnote-ref], .footnotes, .footnote-
 /** The preview's nodes: text, and each formula as Words draws it, display formulas inline. */
 export function thoughtPreviewNodes(markdown: string, fallback: string): ReadonlyArray<Node> {
   const template = document.createElement("template");
-  template.innerHTML = renderWordsHtml(markdown, false, false, true);
+  template.innerHTML = renderWordsHtml(markdown, false, false, true, false, true);
   const nodes: Array<Node> = [];
   let remaining = MAX_LENGTH;
   let fragments: Array<string> = [];

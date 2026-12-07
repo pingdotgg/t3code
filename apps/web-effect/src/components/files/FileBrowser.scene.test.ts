@@ -8,7 +8,12 @@ import { vi } from "vite-plus/test";
 
 import { FilesRequestError } from "../../services/FilesApi.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
-import { FileBrowserMessage, FileBrowserNoDeps, SaveExpanded } from "./FileBrowser.ts";
+import {
+  FileBrowserEvents,
+  FileBrowserMessage,
+  FileBrowserNoDeps,
+  SaveExpanded,
+} from "./FileBrowser.ts";
 
 const props = {
   environmentId: memoryEnvironmentId,
@@ -233,4 +238,16 @@ it.effect(
         { root: "other:/elsewhere", paths: ["lib/"] },
       ]);
     }).pipe(Effect.scoped),
+);
+
+it.effect("a click opens a file as a preview tab, and a double click keeps it open", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    const readme = HtmlLocator.role("treeitem", { name: "README.md" });
+    s.loaded("dirs", at(""), root)
+      .click(readme)
+      .emitted(FileBrowserEvents.RequestedOpenFile({ path: "README.md", preview: true }))
+      .fire(readme, "dblclick", {})
+      .emitted(FileBrowserEvents.RequestedOpenFile({ path: "README.md", preview: false }));
+  }),
 );

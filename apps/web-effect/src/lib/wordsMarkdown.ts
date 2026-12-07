@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import {
   chatMarkdownClipboardPayload,
   serializeCodeBlockToMarkdown,
@@ -16,6 +17,7 @@ import {
 import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
 import { init as initWords, renderToHtml as wordsRenderToHtml } from "@pierre/words/core";
 import DOMPurify from "dompurify";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -44,10 +46,12 @@ import {
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
+import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 
 import { LINK_HERE } from "../model.ts";
 import { I18n } from "../i18n/I18n.ts";
+import { WorkspaceRevision } from "./WorkspaceRevision.ts";
 import { DEFAULT_LOCALE, messagesFor } from "../i18n/messages.ts";
 import { isElectron } from "./desktop.ts";
 import { mayOpenInPanel } from "../components/panel/openChangeRequest.ts";
@@ -68,7 +72,25 @@ import {
   isFileChipMenuAction,
   type FileChipGesture,
 } from "./markdown/fileLinks.ts";
+import { drawAlerts } from "./markdown/alerts.ts";
+import { preserveBareAnchorPlaceholders } from "./markdown/bareAnchors.ts";
+import { drawMath } from "./markdown/math.ts";
+import {
+  insightSource,
+  markBlockquoteAlerts,
+  mathSourceOffsets,
+  speechSourceOffsets,
+  utf16Offsets,
+} from "./markdown/wordsSource.ts";
 import { replaceWithCitationCard } from "./markdown/citations.ts";
+import {
+  ArtifactTemplate,
+  artifactTemplateOf,
+  CODEX_DIRECTIVE_CANDIDATE,
+  CODEX_DIRECTIVES,
+  codexDirectivesHtml,
+  drawArtifactTemplates,
+} from "./markdown/codexDirectives.ts";
 import { breakSoftLines, drawContextChips, MarkdownContextChip } from "./markdown/contextChips.ts";
 import {
   drawMentionChips,
@@ -138,23 +160,11 @@ function ensureWordsInitialized(): boolean {
   }
 }
 
-/** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`, as apps/web's wordsHast. */
-function utf16Offsets(source: string): (byte: number) => number {
-  if (!/[^\x00-\x7f]/.test(source)) return (byte) => byte;
-  const offsets: number[] = [];
-  for (let index = 0; index < source.length; index++) {
-    const code = source.codePointAt(index)!;
-    const bytes = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-    for (let byte = 0; byte < bytes; byte++) offsets.push(index);
-    if (code >= 0x10000) index++;
-  }
-  offsets.push(source.length);
-  return (byte) => offsets[byte] ?? source.length;
-}
-
 /** apps/web's markdownMathRanges: the formulas Words reads in `text`, as source offsets. */
+const MATH_CANDIDATE = /[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/;
+
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
-  if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(text) || !ensureWordsInitialized()) return [];
+  if (!MATH_CANDIDATE.test(text) || !ensureWordsInitialized()) return [];
   let html: string;
   try {
     html = decoder.decode(
@@ -177,29 +187,69 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
   return ranges;
 }
 
+const speechMathCache = new Map<string, ReadonlyArray<{ start: number; end: number }>>();
+
+/**
+ * Marks each rendered formula with its markdown range, which read aloud tints while it says the
+ * formula, as apps/web's wordsHast `data-math-start`. Words' formulas are the only SVGs it draws.
+ */
+function tagSpeechMath(node: HTMLElement, markdown: string) {
+  if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(markdown)) return;
+  const formulas = [...node.querySelectorAll<SVGElement>("svg")].filter(
+    (svg) => !svg.parentElement?.closest("svg"),
+  );
+  if (formulas.length === 0) return;
+  let ranges = speechMathCache.get(markdown);
+  if (ranges === undefined) {
+    ranges = markdownMathRanges(markdown);
+    if (speechMathCache.size >= MAX_RENDERED_CACHE) {
+      const oldest = speechMathCache.keys().next().value;
+      if (oldest !== undefined) speechMathCache.delete(oldest);
+    }
+    speechMathCache.set(markdown, ranges);
+  }
+  if (ranges.length !== formulas.length) return;
+  formulas.forEach((svg, index) => {
+    const range = ranges[index];
+    if (range === undefined) return;
+    svg.dataset.speechMathStart = String(range.start);
+    svg.dataset.speechMathEnd = String(range.end);
+  });
+}
+
 // A virtualized row remounts as it scrolls back in; its markdown is parsed and sanitized once.
 const renderedHtmlCache = new Map<string, string>();
 const MAX_RENDERED_CACHE = 300;
 
 /**
  * `sourcePositions` adds Words' `data-sourcepos`, which editable task lists read. `userMessage`
- * renders as apps/web's sent messages: raw HTML stays text, a single `~` stays text and the
- * spaces typed at a line's start are kept. `preview` renders as apps/web's thought previews.
+ * renders as apps/web's sent messages: raw HTML, math and a single `~` stay text and the
+ * spaces typed at a line's start are kept. `insights` opens `★ Insight ───` blocks, as apps/web's
+ * assistant messages do. `preview` renders as apps/web's thought previews.
  */
 export function renderWordsHtml(
   markdown: string,
   sourcePositions = false,
   userMessage = false,
+  math = true,
+  insights = false,
   preview = false,
 ): string {
-  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${preview ? "\u0002" : ""}${markdown}`;
+  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${math ? "" : "\u0002"}${insights ? "\u0003" : ""}${preview ? "\u0004" : ""}${markdown}`;
   const cached = renderedHtmlCache.get(key);
   if (cached !== undefined) {
     renderedHtmlCache.delete(key);
     renderedHtmlCache.set(key, cached);
     return cached;
   }
-  const html = renderUncachedWordsHtml(markdown, sourcePositions, userMessage, preview);
+  const html = renderUncachedWordsHtml(
+    markdown,
+    sourcePositions,
+    userMessage,
+    math,
+    insights,
+    preview,
+  );
   if (renderedHtmlCache.size >= MAX_RENDERED_CACHE) {
     const oldest = renderedHtmlCache.keys().next().value;
     if (oldest !== undefined) renderedHtmlCache.delete(oldest);
@@ -208,10 +258,32 @@ export function renderWordsHtml(
   return html;
 }
 
+/**
+ * Words' options for `renderWordsHtml`, as apps/web wordsHast's: a sent message keeps its math as
+ * typed, and `\(…\)` and `\[…\]` read as math wherever `$` does.
+ */
+export function wordsRenderOptions(sourcePositions: boolean, userMessage: boolean, math = true) {
+  const mathEnabled = math && !userMessage;
+  return {
+    math: mathEnabled,
+    texDelimiters: mathEnabled,
+    autolinkBoundaries: true,
+    // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
+    cjk: true,
+    windowsPaths: true,
+    codeMeta: true,
+    directives: CODEX_DIRECTIVES,
+    ...(sourcePositions ? { sourcePositions: true } : {}),
+    ...(userMessage ? { escapeHtml: true, singleTilde: false, leadingWhitespace: true } : {}),
+  };
+}
+
 function renderUncachedWordsHtml(
   markdown: string,
   sourcePositions: boolean,
   userMessage: boolean,
+  math: boolean,
+  insights: boolean,
   preview: boolean,
 ): string {
   if (!ensureWordsInitialized()) {
@@ -222,16 +294,36 @@ function renderUncachedWordsHtml(
       .replaceAll("\n", "<br>")}</p>`;
   }
   try {
-    const bytes = wordsRenderToHtml(markdown, {
-      math: true,
-      incomplete: true,
-      ...(sourcePositions ? { sourcePositions: true } : {}),
-      ...(userMessage ? { escapeHtml: true, singleTilde: false, leadingWhitespace: true } : {}),
+    const openInsights = insights && !userMessage && markdown.includes("★ Insight");
+    const directives = CODEX_DIRECTIVE_CANDIDATE.test(markdown);
+    // Replies always carry positions, which read aloud matches its highlight to.
+    const options = {
+      ...wordsRenderOptions(sourcePositions || !userMessage || directives, userMessage, math),
       // apps/web's thought preview: `\(…\)` math too, and raw HTML dropped.
       ...(preview ? { texDelimiters: true, skipHtml: true, cjk: true } : {}),
-    });
-    const rawHtml = decoder.decode(bytes);
-    return DOMPurify.sanitize(rawHtml, {
+    };
+    const render = (source: string) => decoder.decode(wordsRenderToHtml(source, options));
+    const insight = openInsights ? insightSource(markdown, render) : null;
+    let rawHtml = markBlockquoteAlerts(insight?.html ?? render(markdown), insight?.marker ?? null);
+    const offsetOf = insight?.toOriginal ?? utf16Offsets(markdown);
+    if (directives) rawHtml = codexDirectivesHtml(rawHtml, markdown, offsetOf);
+    if (!userMessage) {
+      const renderEscaped = (source: string) =>
+        decoder.decode(wordsRenderToHtml(source, { ...options, escapeHtml: true }));
+      const generated = /data-sourcepos/i.test(markdown)
+        ? openInsights
+          ? (insightSource(markdown, renderEscaped)?.html ?? renderEscaped(markdown))
+          : renderEscaped(markdown)
+        : null;
+      rawHtml = mathSourceOffsets(
+        speechSourceOffsets(rawHtml, offsetOf, generated),
+        offsetOf,
+        sourcePositions,
+      );
+    } else if (directives) {
+      rawHtml = mathSourceOffsets(rawHtml, offsetOf, sourcePositions);
+    }
+    return DOMPurify.sanitize(userMessage ? rawHtml : preserveBareAnchorPlaceholders(rawHtml), {
       USE_PROFILES: { html: true, svg: true, svgFilters: true },
       ADD_ATTR: ["target", "rel", "class"],
       // DOMPurify's own list plus `t3-thread:`, the links agents write to other threads,
@@ -246,6 +338,55 @@ function renderUncachedWordsHtml(
       .replaceAll(">", "&gt;")
       .replaceAll("\n", "<br>")}</p>`;
   }
+}
+
+// Elements whose children run together; every other element is separated by a space.
+const INLINE_PARENTS = new Set([
+  "P",
+  "LI",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "TD",
+  "TH",
+  "EM",
+  "STRONG",
+  "DEL",
+  "A",
+  "CODE",
+  "SPAN",
+  "SUP",
+  "SUB",
+]);
+
+function renderedText(node: Node): string {
+  if (node instanceof Text) return node.data;
+  if (!(node instanceof Element)) {
+    return node instanceof DocumentFragment ? [...node.childNodes].map(renderedText).join(" ") : "";
+  }
+  if (node.tagName === "BR") return " ";
+  if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
+  // Footnote markers and the footnote list are not part of the message's prose.
+  if (node.hasAttribute("data-footnotes") || node.hasAttribute("data-footnote-ref")) return "";
+  const text = [...node.childNodes]
+    .map(renderedText)
+    .join(INLINE_PARENTS.has(node.tagName) ? "" : " ");
+  // A thread autolink's only text is its URL.
+  return node.tagName === "A" && parseThreadLinkHref(text) !== null ? "a thread" : text;
+}
+
+/**
+ * apps/web markdownPlainText: Markdown as one line of the text it renders, without markup, link
+ * targets or rendered math. `userMessage` reads it as a sent message does, a single `~` as text.
+ */
+export function markdownPlainText(markdown: string, userMessage: boolean): string {
+  if (typeof document === "undefined") return markdown.replace(/\s+/g, " ").trim();
+  const template = document.createElement("template");
+  template.innerHTML = renderWordsHtml(markdown, false, userMessage, false);
+  return renderedText(template.content).replace(/\s+/g, " ").trim();
 }
 
 // Pierre loads with the first code block, so a thread paints without it.
@@ -978,10 +1119,23 @@ function decorateExternalLink(anchor: HTMLAnchorElement, host: string) {
   anchor.replaceChildren(lead, ...rest);
 }
 
-function autolink(node: HTMLElement, find: (text: string) => ReadonlyArray<ReferenceAutolink>) {
+type TextLink = Pick<ReferenceAutolink, "index" | "text" | "label" | "url"> & {
+  readonly kind?: ReferenceAutolink["kind"];
+};
+
+/** apps/web's remarkLinkAbsoluteFilePaths: a bare absolute file path in prose links to itself. */
+const absoluteFilePathLinks = (text: string): ReadonlyArray<TextLink> =>
+  absoluteFilePathMatches(text).map(({ index, path }) => ({
+    index,
+    text: path,
+    label: path,
+    url: path,
+  }));
+
+function autolink(node: HTMLElement, find: (text: string) => ReadonlyArray<TextLink>) {
   const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
     acceptNode: (text) =>
-      text.parentElement?.closest("a, code, pre")
+      text.parentElement?.closest("a, code, pre, svg")
         ? NodeFilter.FILTER_REJECT
         : NodeFilter.FILTER_ACCEPT,
   });
@@ -1002,7 +1156,7 @@ function autolink(node: HTMLElement, find: (text: string) => ReadonlyArray<Refer
       const anchor = document.createElement("a");
       anchor.href = reference.url;
       anchor.textContent = reference.label;
-      anchor.dataset.pullRequestAutolink = reference.kind;
+      if (reference.kind !== undefined) anchor.dataset.pullRequestAutolink = reference.kind;
       parts.push(anchor);
       start = reference.index + reference.text.length;
     }
@@ -1041,6 +1195,8 @@ const MarkdownArgs = {
   lineBreaks: Schema.optional(Schema.Boolean),
   /** How the message's `t3-context:` links draw. */
   contextChips: Schema.optional(Schema.Array(MarkdownContextChip)),
+  /** An assistant message: `★ Insight ───` blocks draw as insight callouts, as apps/web's. */
+  insights: Schema.optional(Schema.Boolean),
   /** The models and skills its mentions name, which draw as chips. */
   mentions: Schema.optional(MarkdownMentions),
 };
@@ -1057,6 +1213,7 @@ interface MarkdownInput {
   readonly userMessage?: boolean | undefined;
   readonly lineBreaks?: boolean | undefined;
   readonly contextChips?: ReadonlyArray<MarkdownContextChip> | undefined;
+  readonly insights?: boolean | undefined;
   readonly mentions?: MarkdownMentions | undefined;
 }
 
@@ -1145,17 +1302,19 @@ function fileChips(node: HTMLElement, cwd: string | undefined, mode: ChipMode, r
   const found = findFileChips(node, cwd);
   if (found.length === 0) return;
   const labels = fileChipLabels(found.map(({ chip }) => chip));
-  found.forEach(({ element, chip, copy }, index) => {
+  found.forEach(({ element, chip, copy, spoken }, index) => {
     const chipElement = fileChipElement(chip, labels[index] ?? chip.filePath, copy, {
       interactive: mode === "link",
       resolve,
     });
+    if (spoken) chipElement.dataset.spokenFile = "";
     if (mode === "inert") {
       const span = document.createElement("span");
       span.className = chipElement.className;
       span.dir = "ltr";
       span.title = chip.targetPath;
       span.dataset.markdownCopy = copy;
+      if (spoken) span.dataset.spokenFile = "";
       span.append(...chipElement.childNodes);
       element.replaceWith(span);
       return;
@@ -1208,6 +1367,8 @@ interface RenderHandlers {
   readonly onImages: ((requests: ReadonlyArray<ImageRequest>) => void) | null;
   /** The owner opens files: a host audio chip's name opens it in Files. */
   readonly openFiles: boolean;
+  /** The owner takes an artifact template's prompt: its card offers "Use template". */
+  readonly useTemplates: boolean;
 }
 
 /**
@@ -1228,7 +1389,12 @@ function renderMarkdown(
       input.markdown,
       input.editableTasks === true,
       input.userMessage === true,
+      true,
+      input.insights === true,
     );
+    drawMath(template.content);
+    drawAlerts(template.content, resolve);
+    drawArtifactTemplates(template.content, resolve, handlers.useTemplates);
     // Ahead of images: a context reference written as an image is a chip, not a picture.
     if (input.userMessage === true || input.lineBreaks === true) {
       breakSoftLines(template.content);
@@ -1247,6 +1413,8 @@ function renderMarkdown(
       handlers.openFiles,
     );
     node.replaceChildren(template.content);
+    autolink(node, absoluteFilePathLinks);
+    if (input.userMessage !== true) tagSpeechMath(node, input.markdown);
     const find = changeRequestReferenceAutolinker(input.changeRequest);
     if (find !== null) autolink(node, find);
     // Ahead of file chips, which would read a citation's path as a file.
@@ -1305,6 +1473,7 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   sameLabels(a.environmentLabels, b.environmentLabels) &&
   a.userMessage === b.userMessage &&
   a.lineBreaks === b.lineBreaks &&
+  a.insights === b.insights &&
   sameChips(a.contextChips, b.contextChips) &&
   (a.mentions === b.mentions || JSON.stringify(a.mentions) === JSON.stringify(b.mentions));
 
@@ -1389,6 +1558,7 @@ export const MountWordsMarkdown = Mount.make(
           images: null,
           onImages: null,
           openFiles: false,
+          useTemplates: false,
         },
       );
       return () => highlight;
@@ -1472,8 +1642,14 @@ type DrawEvent =
       readonly y: number;
     }
   | { readonly _tag: "run"; readonly command: string }
+  | { readonly _tag: "template"; readonly template: ArtifactTemplate }
   | { readonly _tag: "drag"; readonly path: string }
-  | { readonly _tag: "images"; readonly requests: ReadonlyArray<ImageRequest> }
+  | {
+      readonly _tag: "images";
+      readonly requests: ReadonlyArray<ImageRequest>;
+      /** Minted before, asked again because the agent may have changed the workspace. */
+      readonly remint?: boolean;
+    }
   | { readonly _tag: "openFile"; readonly path: string }
   | {
       readonly _tag: "gallery";
@@ -1495,6 +1671,8 @@ const DrawChatMarkdown = Mount.makeStream(
       /** Null when nothing can mint asset URLs: host images show as unavailable. */
       images: Schema.NullOr(ImageUrls),
       editableTasks: Schema.Boolean,
+      /** apps/web's workspace mutation id: a move mints the shown images again. */
+      workspaceRevision: Schema.NullOr(Schema.String),
     },
   },
   (node: HTMLDivElement, initial, changes) => {
@@ -1503,7 +1681,8 @@ const DrawChatMarkdown = Mount.makeStream(
     let drawnActions: boolean | null = null;
     let drawnResolves = false;
     let actions = initial.actions;
-    const requested = new Set<string>();
+    const requested = new Map<string, ImageRequest>();
+    let mintedRevision = initial.workspaceRevision;
     // Events from the first draw wait for the stream, which starts after it.
     const early: Array<DrawEvent> = [];
     let send: ((event: DrawEvent) => void) | null = null;
@@ -1513,7 +1692,7 @@ const DrawChatMarkdown = Mount.makeStream(
     };
     const onImages = (requests: ReadonlyArray<ImageRequest>) => {
       const fresh = requests.filter((request) => !requested.has(request.path));
-      for (const request of fresh) requested.add(request.path);
+      for (const request of fresh) requested.set(request.path, request);
       if (fresh.length > 0) offer({ _tag: "images", requests: fresh });
     };
     let latest = initial;
@@ -1522,6 +1701,16 @@ const DrawChatMarkdown = Mount.makeStream(
       if (typeof window === "undefined") return () => Effect.void;
       const input = next ?? latest;
       latest = input;
+      // apps/web's revisioned asset URLs; a video keeps its URL, so playback isn't cut off.
+      if (input.workspaceRevision !== mintedRevision) {
+        mintedRevision = input.workspaceRevision;
+        const remint = [...requested.values()].filter(
+          (request) => mediaKindFromPath(request.path) !== "video",
+        );
+        if (input.images !== null && remint.length > 0) {
+          offer({ _tag: "images", requests: remint, remint: true });
+        }
+      }
       if (next === null) drawn = null;
       actions = input.actions;
       const resolve = messagesFor(input.locale);
@@ -1554,6 +1743,7 @@ const DrawChatMarkdown = Mount.makeStream(
           images: input.images,
           onImages,
           openFiles: input.actions,
+          useTemplates: input.actions,
         },
       );
       return () => highlight.pipe(Effect.andThen(showCopied));
@@ -1605,6 +1795,11 @@ const DrawChatMarkdown = Mount.makeStream(
           return element === null ? undefined : chipTargets.get(element);
         };
         node.addEventListener("click", (event) => {
+          const template = actions ? artifactTemplateOf(event.target) : null;
+          if (template !== null) {
+            offer({ _tag: "template", template });
+            return;
+          }
           // apps/web ChatMarkdown: a plain click on a pull request or issue link opens it beside
           // the thread; modified clicks keep the browser's meaning.
           const link =
@@ -1712,6 +1907,8 @@ export const ChatMarkdownEvents = UiSchema.TaggedEnum({
   },
   RequestedRevealFile: { path: Schema.String },
   RequestedRunInTerminal: { command: Schema.String },
+  /** apps/web onUseArtifactTemplate: the template's prompt goes into the composer. */
+  RequestedUseArtifactTemplate: { template: ArtifactTemplate },
   /** Desktop only: a file chip's drag, which the owner turns into a drag of the file. */
   RequestedFileDrag: { path: Schema.String },
   /** A plain click on a pull request or issue link, which the owner may open beside the thread. */
@@ -1742,10 +1939,14 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   PickedFileAction: { value: Schema.String },
   FailedDownloadFile: { message: Schema.String },
   PressedRunCommand: { command: Schema.String },
+  PressedUseArtifactTemplate: { template: ArtifactTemplate },
   PressedChangeRequestLink: { url: Schema.String },
   StartedFileChipDrag: { path: Schema.String },
   PressedOpenFile: { path: Schema.String },
-  RequestedImages: { requests: Schema.Array(ImageRequestSchema) },
+  RequestedImages: {
+    requests: Schema.Array(ImageRequestSchema),
+    remint: Schema.optional(Schema.Boolean),
+  },
   ResolvedImages: { images: ImageUrls },
   PressedImage: { gallery: LightboxGallery, hosts: Schema.Array(Schema.NullOr(HostImageSchema)) },
   PressedContextChip: { contextId: Schema.String, anchorId: Schema.String },
@@ -1858,33 +2059,66 @@ const refusedFileRead = (error: unknown, depth = 0): boolean => {
   return "cause" in error && refusedFileRead(error.cause, depth + 1);
 };
 
+const KEEP_URL_MIN_LIFE_MS = 5 * 60_000;
+
+/**
+ * apps/web keepUnchangedFile: a re-mint signs a new URL even for an unchanged file, and a new URL
+ * reloads the image, so the shown one stays while the file revision matches and it has time left.
+ */
+const keepsShownUrl = (shown: MintedMedia, next: MintedMedia, now: number) =>
+  shown.url !== null &&
+  next.url !== null &&
+  next.fileRevision !== undefined &&
+  next.fileRevision === shown.fileRevision &&
+  shown.expiresAt !== undefined &&
+  shown.expiresAt - now > KEEP_URL_MIN_LIFE_MS;
+
 /** apps/web ChatMarkdownAssetImage: each host image through a short-lived asset URL. */
 export class ResolveMarkdownImages extends Command.Service<ResolveMarkdownImages>()(
   "t3/markdown/ResolveImages",
   {
-    args: { threadId: ThreadId, requests: Schema.Array(ImageRequestSchema) },
+    args: {
+      threadId: ThreadId,
+      requests: Schema.Array(ImageRequestSchema),
+      /** On a re-mint, the media shown now: an unchanged file keeps its URL. */
+      shown: Schema.optional(ImageUrls),
+    },
     success: ChatMarkdownMessage,
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, requests }) =>
+      return ({ threadId, requests, shown }) =>
         Effect.forEach(
           requests,
           ({ path, hostOnly }) =>
             api.mintedAsset(mediaFileResource(threadId, path, hostOnly)).pipe(
               Effect.match({
-                onSuccess: ({ url, imageDimensions }): MintedMedia =>
-                  imageDimensions === undefined
-                    ? { url }
-                    : { url, width: imageDimensions.width, height: imageDimensions.height },
+                onSuccess: ({ url, imageDimensions, fileRevision, expiresAt }): MintedMedia => ({
+                  url,
+                  ...(imageDimensions === undefined
+                    ? {}
+                    : { width: imageDimensions.width, height: imageDimensions.height }),
+                  ...(fileRevision === undefined ? {} : { fileRevision }),
+                  ...(expiresAt === undefined ? {} : { expiresAt }),
+                }),
                 onFailure: (error): MintedMedia =>
                   refusedFileRead(error)
                     ? { url: null, reason: "missing-file-access" }
                     : { url: null },
               }),
-              Effect.map((media) => [path, media] as const),
+              Effect.flatMap((media) =>
+                Effect.map(Clock.currentTimeMillis, (now) => {
+                  const previous = shown?.[path];
+                  return [
+                    path,
+                    previous !== undefined && keepsShownUrl(previous, media, now)
+                      ? previous
+                      : media,
+                  ] as const;
+                }),
+              ),
             ),
           { concurrency: 4 },
         ).pipe(
@@ -2050,6 +2284,8 @@ export const ChatMarkdown = Html.component({
     /** Single newlines break: see `MarkdownArgs.lineBreaks`. */
     lineBreaks: Schema.optional(Schema.Boolean),
     contextChips: Schema.optional(Schema.Array(MarkdownContextChip)),
+    /** See `MarkdownArgs.insights`. */
+    insights: Schema.optional(Schema.Boolean),
     /**
      * Which mentions of the catalog above draw as chips: apps/web's ChatMarkdown without `skills`
      * draws model mentions alone, and without a thread none.
@@ -2064,7 +2300,11 @@ export const ChatMarkdown = Html.component({
   }),
   message: ChatMarkdownMessage,
   events: ChatMarkdownEvents,
-  reads: { i18n: I18n, mentions: { owner: MarkdownMentionCatalog, optional: true } },
+  reads: {
+    i18n: I18n,
+    workspace: { owner: WorkspaceRevision, optional: true },
+    mentions: { owner: MarkdownMentionCatalog, optional: true },
+  },
 })
   .make({
     init: () => ({ menu: null, copied: null, fileMenu: null, images: {} }),
@@ -2190,6 +2430,10 @@ export const ChatMarkdown = Html.component({
         $.props.actions === true
           ? $.emit(ChatMarkdownEvents.RequestedRunInTerminal({ command }))
           : $,
+      PressedUseArtifactTemplate: ($, { template }) =>
+        $.props.actions === true
+          ? $.emit(ChatMarkdownEvents.RequestedUseArtifactTemplate({ template }))
+          : $,
       PressedChangeRequestLink: ($, { url }) =>
         $.emit(ChatMarkdownEvents.RequestedOpenChangeRequest({ url })),
       StartedFileChipDrag: ($, { path }) =>
@@ -2205,11 +2449,17 @@ export const ChatMarkdown = Html.component({
               }),
             )
           : $,
-      RequestedImages: ($, { requests }) => {
+      RequestedImages: ($, { requests, remint }) => {
         const threadId = $.props.threadId;
         return threadId === undefined
           ? $
-          : $.run(ResolveMarkdownImages.make({ threadId, requests }));
+          : $.run(
+              ResolveMarkdownImages.make({
+                threadId,
+                requests,
+                ...(remint === true ? { shown: $.model.images } : {}),
+              }),
+            );
       },
       ResolvedImages: ($, { images }) => $.evolve({ images: (prev) => ({ ...prev, ...images }) }),
       PressedImage: ($, { gallery, hosts }) => {
@@ -2257,6 +2507,7 @@ export const ChatMarkdown = Html.component({
             actions,
             images: props.threadId === undefined ? null : model.images,
             editableTasks: props.editableTasks === true,
+            workspaceRevision: h.reads.workspace?.revision ?? null,
             ...(locale ? { locale } : {}),
             ...(props.changeRequest ? { changeRequest: props.changeRequest } : {}),
             ...(props.cwd ? { cwd: props.cwd } : {}),
@@ -2264,6 +2515,7 @@ export const ChatMarkdown = Html.component({
             ...(props.userMessage === true ? { userMessage: true } : {}),
             ...(props.lineBreaks === true ? { lineBreaks: true } : {}),
             ...(props.contextChips ? { contextChips: props.contextChips } : {}),
+            ...(props.insights === true ? { insights: true } : {}),
             ...(mentions ? { mentions } : {}),
           }).pipe(
             Mount.map((event) => {
@@ -2279,10 +2531,17 @@ export const ChatMarkdown = Html.component({
                   });
                 case "run":
                   return ChatMarkdownMessage.PressedRunCommand({ command: event.command });
+                case "template":
+                  return ChatMarkdownMessage.PressedUseArtifactTemplate({
+                    template: event.template,
+                  });
                 case "drag":
                   return ChatMarkdownMessage.StartedFileChipDrag({ path: event.path });
                 case "images":
-                  return ChatMarkdownMessage.RequestedImages({ requests: event.requests });
+                  return ChatMarkdownMessage.RequestedImages({
+                    requests: event.requests,
+                    ...(event.remint === true ? { remint: true } : {}),
+                  });
                 case "openFile":
                   return ChatMarkdownMessage.PressedOpenFile({ path: event.path });
                 case "gallery":

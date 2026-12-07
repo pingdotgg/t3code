@@ -63,6 +63,18 @@ export const makeMemory = (
           return known === undefined ? Stream.empty : Stream.make(known);
         },
         setEnabled: Effect.fn("Environments.setEnabled")(function* () {}),
+        setPinned: Effect.fn("Environments.setPinned")(function* (
+          environmentId: EnvironmentId,
+          pinned: boolean,
+        ) {
+          yield* SubscriptionRef.update(state, (current) =>
+            sortEntries(
+              current.map((entry) =>
+                entry.environmentId === environmentId ? { ...entry, pinned } : entry,
+              ),
+            ),
+          );
+        }),
         reaches: Effect.fn("Environments.reaches")(function* () {
           return yield* Effect.succeed(false);
         }),
@@ -96,6 +108,9 @@ export const makeMemory = (
         setLabel: Effect.fn("Environments.setLabel")(function* () {}),
         pullRequestRouting: Stream.succeed(new Map()),
         setPullRequestRouting: Effect.fn("Environments.setPullRequestRouting")(function* () {}),
+        prepared: Effect.fn("Environments.prepared")(function* () {
+          return yield* Effect.succeedNone;
+        }),
         sessionGrants: Effect.fn("Environments.sessionGrants")(() =>
           Effect.succeed({
             authenticated: true,

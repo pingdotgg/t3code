@@ -15,7 +15,11 @@ import {
 } from "../composer/reviewComments.ts";
 import { FocusCommentField, DiffPanelMessage, DiffPanelNoDeps } from "./DiffPanel.ts";
 import { DiffWhitespaceOverride } from "./diffSession.ts";
-import type { ReviewCommentContext } from "./reviewCommentContext.ts";
+import {
+  buildFileReviewComment,
+  reviewCommentContextLabel,
+  type ReviewCommentContext,
+} from "./reviewCommentContext.ts";
 
 const props = {
   cwd: "/repo/codething-mvp",
@@ -102,7 +106,14 @@ it.effect("comments sit under their lines, a gutter press drafts one there, and 
     s.mounted(RenderCommentableReviewDiff, draft).mounted(FocusCommentField);
     const field = HtmlLocator.label("Comment on lines +3");
     s.expect(Locator.inside(slot(3), field)).toExist();
-    s.type(field, "  Check the bounds  ").keydown(field, "Enter", { meta: true });
+    s.type(field, "  Check the bounds  ")
+      .keydown(field, "Enter", { meta: true, shift: true })
+      .expectIgnored()
+      .keydown(field, "Enter", { ctrl: true, alt: true })
+      .expectIgnored();
+    // As apps/web, Shift or Alt with the send shortcut leaves the draft unsent.
+    assert.isUndefined(argsOf(s, AddReviewComment.name));
+    s.keydown(field, "Enter", { meta: true });
     assert.deepStrictEqual(argsOf(s, AddReviewComment.name), {
       key,
       comment: { ...draft, text: "Check the bounds" },
@@ -138,3 +149,23 @@ it.effect("Escape cancels a draft without asking the composer for anything", () 
     assert.isUndefined(argsOf(s, AddReviewComment.name));
   }),
 );
+
+it("labels a comment on unchanged diff lines with L line numbers, as apps/web", () => {
+  const label = (rangeLabel: string) =>
+    reviewCommentContextLabel({ rangeLabel, sectionId: "turn:2", filePath: "src/app.ts" });
+  assert.strictEqual(label("3"), "app.ts L3");
+  assert.strictEqual(label("3 to 4"), "app.ts L3 to L4");
+  assert.strictEqual(label("+2"), "app.ts L2");
+});
+
+it("quotes the right lines of a file with lone CR line endings, as apps/web (#50381)", () => {
+  const comment = buildFileReviewComment({
+    id: "comment-cr",
+    filePath: "src/old.txt",
+    startLine: 2,
+    endLine: 3,
+    text: "Check this.",
+    contents: "one\rtwo\rthree\rfour",
+  });
+  assert.strictEqual(comment.diff, "two\nthree");
+});

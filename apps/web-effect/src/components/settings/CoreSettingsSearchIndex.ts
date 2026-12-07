@@ -319,28 +319,28 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "guest-links",
     title: msg("Guest links"),
     to: "labs",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
   },
   {
     id: "linked-environments-beta",
     title: msg("Linked environments"),
     to: "labs",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [msg("beta link another machine vps peer agents work there delegate")],
   },
   {
     id: "workflows-beta",
     title: msg("Workflows"),
     to: "labs",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
     id: "workflow-skipped-runs",
     title: msg("Skipped runs kept"),
     to: "labs",
-    scope: "environment",
+    scope: "environment-defaults",
     targetId: "workflows-beta",
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
@@ -348,21 +348,21 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "labs",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
   },
   {
     id: "mcp-gateway-beta",
     title: msg("MCP gateway"),
     to: "labs",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [msg("beta mcp server gateway sign in oauth token claude codex connector proxy")],
   },
   {
     id: "simlock-hosts",
     title: msg("Simlock device hosts (alpha)"),
     to: "labs",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [
       msg("beta alpha simlock callstack simulator emulator ios android pool lease gateway"),
     ],
@@ -383,6 +383,14 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
       msg(
         "send microphone audio dictation destination speech voice stt transcription environment machine consent privacy cloud OpenAI Grok OpenRouter",
       ),
+    ],
+  },
+  {
+    id: "read-aloud",
+    title: msg("Read aloud"),
+    to: "voice",
+    searchTerms: [
+      msg("tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback"),
     ],
   },
   {
@@ -1117,6 +1125,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
       ),
     ],
     requires: ["environmentOnly"],
+    scope: "project-defaults",
   },
   {
     id: "follow-change-request-templates",
@@ -1126,6 +1135,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
       msg("repository pr pull request merge request change request description structure"),
     ],
     requires: ["environmentOnly"],
+    scope: "project-defaults",
   },
   {
     id: "source-control-writer-model",

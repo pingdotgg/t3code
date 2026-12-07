@@ -58,9 +58,11 @@ export const environmentUnreachable = (
 export const UnlistedThread = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
-  status: Schema.Literals(["loading", "ready", "missing"]),
+  status: Schema.Literals(["loading", "ready", "missing", "failed"]),
   projectId: Schema.NullOr(ProjectId),
   title: Schema.NullOr(Schema.String),
+  /** Why its load failed, while `failed`. */
+  error: Schema.NullOr(Schema.String),
 });
 export type UnlistedThread = typeof UnlistedThread.Type;
 
@@ -77,11 +79,14 @@ export const unlistedThreadStates = (ref: ScopedThreadRef): Stream.Stream<Unlist
           service.changes(ref).pipe(
             Stream.map((state): UnlistedThread => {
               const thread = Option.getOrNull(Option.map(state.data, (data) => data.thread));
+              const error = Option.getOrNull(state.error)?.message ?? null;
               const status =
                 state.status === "deleted"
                   ? "missing"
                   : thread === null
-                    ? "loading"
+                    ? error === null
+                      ? "loading"
+                      : "failed"
                     : thread.deletedAt !== null || thread.archivedAt !== null
                       ? "missing"
                       : "ready";
@@ -91,10 +96,15 @@ export const unlistedThreadStates = (ref: ScopedThreadRef): Stream.Stream<Unlist
                 status,
                 projectId: thread?.projectId ?? null,
                 title: thread?.title ?? null,
+                error: status === "failed" ? error : null,
               };
             }),
             Stream.changesWith(
-              (a, b) => a.status === b.status && a.projectId === b.projectId && a.title === b.title,
+              (a, b) =>
+                a.status === b.status &&
+                a.projectId === b.projectId &&
+                a.title === b.title &&
+                a.error === b.error,
             ),
           ),
       }),

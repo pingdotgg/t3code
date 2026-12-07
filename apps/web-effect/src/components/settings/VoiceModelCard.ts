@@ -4,11 +4,11 @@ import type { Html } from "effect/ui/html";
 import { type SpeechRecommendationRole, speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { AudioLines, Check, Download, Languages, Star, Trash2, Unlink, X } from "lucide";
+import { AudioLines, Check, Download, Languages, Star, Trash2, Unplug, X } from "lucide";
 
 import type { CoreSpeechModel } from "../../domain/settings/CoreSettingsDomain.ts";
-import { Badge, Button, LucideIcon } from "../../ui/index.ts";
-import { formatModelSize, languageLabel } from "./voiceModelBrowserLogic.ts";
+import { Badge, Button, LucideIcon, Tooltip } from "../../ui/index.ts";
+import { formatBenchmarkNumber, formatModelSize, languageLabel } from "./voiceModelBrowserLogic.ts";
 
 // apps/web's ModelCard and ModelBenchmarks (VoiceSettingsPanel.tsx, SpeechModelComparison.tsx).
 
@@ -54,7 +54,7 @@ export const modelBenchmarks = <Msg>(
               ? [
                   `${language}: `,
                   strong(score.grade),
-                  ` ${m(msg`(${{ error: score.errorPercent }}% error)`)}`,
+                  ` ${m(msg`(${{ error: formatBenchmarkNumber(score.errorPercent, locale) }}% error)`)}`,
                 ]
               : m(msg`${{ language }}: not benchmarked`),
           );
@@ -68,7 +68,11 @@ export const modelBenchmarks = <Msg>(
                 ? m(msg("Speed: update server for this benchmark"))
                 : seconds === null
                   ? m(msg("Speed: not benchmarked"))
-                  : [`${m(msg("Speed:"))} `, strong(`${Number(seconds.toFixed(2))} s`), " / 30 s"],
+                  : [
+                      `${m(msg("Speed:"))} `,
+                      strong(`${formatBenchmarkNumber(seconds, locale)} s`),
+                      " / 30 s",
+                    ],
             ),
       options.facts.map((fact) => h.span.key(`fact:${fact}`).children(fact)),
     );
@@ -98,6 +102,9 @@ export const modelCard = <Msg, R = never>(
   options: ModelCardOptions<Msg, R>,
 ) => {
   const { model } = options;
+  const removeLabel = model.linkedFrom
+    ? m(msg`Stop using your ${{ name: model.name }} file; the file stays on disk`)
+    : m(msg`Delete ${{ name: model.name }}`);
   const downloading = model.state === "downloading" || model.state === "verifying";
   const percent = speechModelDownloadPercent(model.downloaded ?? 0, model.size);
   const icon = (node: Parameters<typeof LucideIcon>[1]) =>
@@ -255,19 +262,20 @@ export const modelCard = <Msg, R = never>(
                     onPress: options.onSelect,
                   }).children(m(msg("Use model"))),
           model.state === "installed"
-            ? Button(h, {
-                size: "icon-sm",
-                variant: "outline",
-                disabled: options.busy,
-                onPress: options.onDelete,
+            ? Tooltip.Trigger(h, {
+                key: `delete-${model.id}`,
+                label: removeLabel,
+                render: (trigger) =>
+                  Button(h, {
+                    element: trigger(h.button),
+                    size: "icon-sm",
+                    variant: "outline",
+                    disabled: options.busy,
+                    onPress: options.onDelete,
+                  })
+                    .attr("aria-label", removeLabel)
+                    .children(LucideIcon(h, model.linkedFrom ? Unplug : Trash2, { size: 16 })),
               })
-                .attr(
-                  "aria-label",
-                  model.linkedFrom
-                    ? m(msg`Stop using your ${{ name: model.name }} file; the file stays on disk`)
-                    : m(msg`Delete ${{ name: model.name }}`),
-                )
-                .children(LucideIcon(h, model.linkedFrom ? Unlink : Trash2, { size: 16 }))
             : null,
         ),
       ),

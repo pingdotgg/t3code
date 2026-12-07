@@ -30,6 +30,7 @@ import {
   currentLocale,
   DEFAULT_LOCALE,
   loadLocale,
+  localeOf,
   messagesFor,
   resolveUiLocale,
 } from "../i18n/messages.ts";
@@ -55,6 +56,7 @@ import {
   BackInSession,
   CheckAuth,
   CreateThread,
+  OpenAskDraft,
   DeleteThread,
   ForkThread,
   LaunchCheckoutThread,
@@ -65,6 +67,8 @@ import {
   TerminalStore,
   UpdateTheme,
 } from "./app/appCommands.ts";
+import { DraftReviewComments } from "./composer/reviewComments.ts";
+import { draftComposerKey } from "./newThread/draftSession.ts";
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
 import { CloseAppModal } from "./app/appModalReturn.ts";
 import { promptLinkSearch } from "./promptLinks/promptLinkSearch.ts";
@@ -351,10 +355,10 @@ const threadLinkPromptOf = (
 ): { readonly clean: AppRoute; readonly request: Partial<AppModel> } | null => {
   if (route._tag !== "EnvironmentThread" || route.search.prompt === undefined) return null;
   const clean = AppRoute.EnvironmentThread({ params: route.params, search: {} });
-  const parsed = parseThreadLinkPrompt(
-    promptLinkSearch({ prompt: route.search.prompt }),
-    messagesFor(model.locale),
-  );
+  const m = messagesFor(model.locale);
+  const parsed = parseThreadLinkPrompt(promptLinkSearch({ prompt: route.search.prompt }), m, {
+    locale: localeOf(m),
+  });
   const threadAsk = !parsed.ok
     ? ThreadAsk.LinkedPromptFailed({ message: parsed.error })
     : parsed.value === null
@@ -388,6 +392,10 @@ const promptLinkContinuation = (model: AppModel) => {
 /** Whether `route` leaves the page an unhandled page ask was for. */
 /** A route's identity for the painted-route check: its tag and params. */
 const routeKeyOf = (route: AppRoute) => JSON.stringify(route);
+
+/** The environment a Settings link names, which becomes the page's scope. */
+const settingsEnvironmentOf = (route: AppRoute) =>
+  route._tag === "SettingsSection" ? route.search.environmentId : undefined;
 
 /** Two animation frames, as apps/web waits before re-enabling panel animations. */
 const afterTwoFrames = Effect.callback<void>((resume) => {
@@ -533,7 +541,7 @@ export const AppNoDeps = Html.component({
         promptLinkOpener: storedPromptLinkOpener.readOr(null),
         continuedPromptLink: null,
         usageEnvironmentIds: null,
-        settingsEnvironmentId: null,
+        settingsEnvironmentId: settingsEnvironmentOf($.props.route) ?? null,
         // A primary-alias `/threads/:id` route is remembered once the primary is known.
         lastActiveThread: $.props.route._tag === "EnvironmentThread" ? $.props.route.params : null,
         keptThreadViews: $.props.route._tag === "EnvironmentThread" ? [$.props.route.params] : [],
@@ -553,6 +561,7 @@ export const AppNoDeps = Html.component({
         commandPaletteQuery: null,
         request: null,
         requestSeq: 0,
+        advanceRequest: null,
         error: null,
         focus: NO_FOCUS_CONTEXT,
         routeShortcuts: {},
@@ -646,8 +655,10 @@ export const AppNoDeps = Html.component({
         const folderPicker = $.model.commandPaletteOpen
           ? $.model.commandPaletteWorkspaceFolder
           : null;
+        const settingsEnvironmentId = settingsEnvironmentOf(route);
         const step = $.evolve({
           route,
+          ...(settingsEnvironmentId === undefined ? {} : { settingsEnvironmentId }),
           // The move dialogs and folder picker belong to their thread; leaving its route drops them.
           ...(workspaceDialog !== null &&
           (active === null || !sameThreadRef(active, workspaceDialog.thread))
@@ -800,7 +811,15 @@ export const AppNoDeps = Html.component({
             );
       },
       ReceivedUnlistedThread: ($, { thread }) => {
-        const step = $.evolve({ unlistedThread: thread });
+        const previous = $.model.unlistedThread;
+        // apps/web useThreadLoadFailure: a retry clears the error while it runs, so the failure
+        // stays until one succeeds.
+        const held =
+          thread.status === "loading" &&
+          previous?.status === "failed" &&
+          previous.environmentId === thread.environmentId &&
+          previous.threadId === thread.threadId;
+        const step = held ? $ : $.evolve({ unlistedThread: thread });
         const active = activeThreadOf($.model);
         if (
           thread.status !== "missing" ||
@@ -890,6 +909,20 @@ export const AppNoDeps = Html.component({
             ...(prompt.length > 0 ? { initialPrompt: prompt } : {}),
           }),
         ),
+      RequestedOpenAskDraft: ($, { project, prompt, draft }) =>
+        $.evolve({ error: null }).run(OpenAskDraft.make({ project, prompt, draft })),
+      OpenedAskDraft: ($, { draftId, thread, reviewComments, keepGuide }) =>
+        $.run(
+          DraftReviewComments.set(draftComposerKey(draftId), reviewComments),
+          ...(keepGuide
+            ? [
+                RightPanelStore.set(
+                  withRightPanelOpen($.reads.rightPanelStore, scopedThreadKey(thread), true),
+                ),
+              ]
+            : []),
+          Router.push(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop),
+        ),
       RequestedSettleThread: ($, { thread, nextThread }) => {
         const isCurrent = isActive($.model, thread);
         const next = stateOf($.model, $.queries).threads.find(
@@ -902,6 +935,30 @@ export const AppNoDeps = Html.component({
         return nextActive
           ? step.run(Router.push(AppRoute, threadRoute(nextActive)).pipe(Command.asNoop))
           : step.run(Router.push(AppRoute, AppRoute.Home()).pipe(Command.asNoop));
+      },
+      RequestedNextThread: ($, { thread }) =>
+        isActive($.model, thread)
+          ? $.evolve({
+              advanceRequest: { seq: ($.model.advanceRequest?.seq ?? 0) + 1, from: thread },
+            })
+          : $.model,
+      // apps/web: the list's last thread starts a new one in its project instead of wrapping.
+      AdvancedFromThread: ($, { seq, from, next }) => {
+        if ($.model.advanceRequest?.seq !== seq) return $.model;
+        const step = $.evolve({ advanceRequest: null });
+        if (!isActive($.model, from)) return step;
+        if (next !== null) {
+          return step.run(Router.push(AppRoute, threadRoute(next)).pipe(Command.asNoop));
+        }
+        const project = threadContextOf(stateOf($.model, $.queries), from).project;
+        return step.run(
+          Router.push(
+            AppRoute,
+            AppRoute.NewThread({
+              search: project === null ? {} : { env: project.environmentId, project: project.id },
+            }),
+          ).pipe(Command.asNoop),
+        );
       },
       RequestedUnsettleThread: ($, { thread }) =>
         $.run(RunThreadAction.make({ thread, action: "unsettle" })),
@@ -1870,7 +1927,12 @@ export const AppNoDeps = Html.component({
     Component.provide(CheckAuth.layer),
     Component.provide([OpenWelcomeOnFirstRun.layer, CloseAppModal.layer]),
     Component.provide(MoveWorkspaceFocus.layer.pipe(Layer.provideMerge(WorkspaceFocus.layer))),
-    Component.provide([CreateThread.layer, ReopenClosedView.layer, QueueAgentDevice.layer]),
+    Component.provide([
+      CreateThread.layer,
+      ReopenClosedView.layer,
+      QueueAgentDevice.layer,
+      OpenAskDraft.layer,
+    ]),
     Component.provide([RunThreadAction.layer, DeleteThread.layer]),
     Component.provide([ForkThread.layer, MoveThreadToMachine.layer]),
     Component.provide(UpdateTheme.layer),

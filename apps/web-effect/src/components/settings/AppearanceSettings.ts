@@ -48,6 +48,7 @@ import {
   setDevice,
   setFold,
   setTheme,
+  themeEditorLock,
   toggleFold,
   type CoreFormContext,
   type CoreFormH,
@@ -68,6 +69,7 @@ import {
   standardColors,
   themeColorsFor,
   themeDefinitions,
+  themeMergeTarget,
   themeModes,
   type CoreAppearanceMode,
   type CoreThemeDefinition,
@@ -621,7 +623,7 @@ function ThemeImportDialog(
                   label: m(msg("Theme JSON")),
                   placeholder:
                     // oxlint-disable-next-line t3code/no-untranslated-copy -- a JSON example
-                    '{\n  "version": 1,\n  "name": "Aurora",\n  "appearance": "light",\n  "colors": { ... }\n}',
+                    '{\n  "version": 1,\n  "name": "Rosewood",\n  "appearance": "light",\n  "colors": { ... }\n}',
                   value: dialog.text,
                   onInput: (value) => CoreFormMessage.UpdatedThemeImportText({ value }),
                 }),
@@ -651,9 +653,30 @@ function ThemeImportDialog(
 function ThemeEditorDialog(
   h: CoreFormH,
   m: M,
+  state: CoreThemeState,
   dialog: Extract<CoreThemeDialog, { _tag: "Editor" }>,
 ) {
   const colors = { ...standardColors(dialog.appearance), ...dialog.colors } as ThemeColors;
+  const mergeTarget = themeMergeTarget(state, dialog.name, dialog.editingId);
+  const appearanceOption = (appearance: ThemeAppearance, label: string) => {
+    const lock = themeEditorLock(state, dialog, appearance);
+    return {
+      value: appearance,
+      label,
+      disabled: lock !== null,
+      ...(lock === null ? {} : { description: resolveCopy(m, lock) }),
+    };
+  };
+  const saveLabel =
+    dialog.editingId !== null
+      ? mergeTarget !== null
+        ? m(msg`Merge into “${{ label: mergeTarget.label }}”`)
+        : m(msg("Save changes"))
+      : mergeTarget !== null
+        ? dialog.appearance === "light"
+          ? m(msg("Add light palette"))
+          : m(msg("Add dark palette"))
+        : m(msg("Create theme"));
   return Dialog.Root(h, {
     key: "theme-editor",
     props: { open: true },
@@ -681,6 +704,10 @@ function ThemeEditorDialog(
                     onUpdate: (value) => CoreFormMessage.UpdatedThemeEditorName({ value }),
                   })
                     .attr("aria-label", m(msg("Theme name")))
+                    .attr(
+                      "placeholder",
+                      dialog.editingId === null ? m(msg("e.g. Rosewood")) : m(msg("Theme name")),
+                    )
                     .attr("maxlength", "48"),
                 ),
                 h.label.class("flex flex-col gap-1.5 text-xs font-medium").children(
@@ -690,8 +717,8 @@ function ThemeEditorDialog(
                     label: m(msg("Theme appearance")),
                     value: dialog.appearance,
                     options: [
-                      { value: "light", label: m(msg("Light")) },
-                      { value: "dark", label: m(msg("Dark")) },
+                      appearanceOption("light", m(msg("Light"))),
+                      appearanceOption("dark", m(msg("Dark"))),
                     ],
                     onChange: (appearance) =>
                       CoreFormMessage.SelectedThemeEditorAppearance({ appearance }),
@@ -729,9 +756,11 @@ function ThemeEditorDialog(
               size: "sm",
               onPress: CoreFormMessage.ClosedThemeDialog(),
             }).children(m(msg("Cancel"))),
-            Button(h, { size: "sm", onPress: CoreFormMessage.PressedSaveTheme() }).children(
-              dialog.editingId ? m(msg("Save changes")) : m(msg("Create theme")),
-            ),
+            Button(h, {
+              size: "sm",
+              disabled: dialog.name.trim() === "",
+              onPress: CoreFormMessage.PressedSaveTheme(),
+            }).children(saveLabel),
           ),
         ],
       }),
@@ -899,7 +928,9 @@ function ThemeLibrary(h: CoreFormH, { m, model, theme: state }: CoreFormContext)
             state.customThemes.flatMap((theme) => (theme.collection ? [theme.collection.id] : [])),
           )
         : null,
-      model.themeDialog?._tag === "Editor" ? ThemeEditorDialog(h, m, model.themeDialog) : null,
+      model.themeDialog?._tag === "Editor"
+        ? ThemeEditorDialog(h, m, state, model.themeDialog)
+        : null,
       removing ? RemoveThemeDialog(h, m, removing.label) : null,
     );
 }

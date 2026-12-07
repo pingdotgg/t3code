@@ -34,6 +34,7 @@ import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import type {
   RelayClientDeviceRecord,
   RelayClientEnvironmentRecord,
+  RelayHostRequest,
   RelayT3ChatLinkResponse,
 } from "@t3tools/contracts/relay";
 import * as Context from "effect/Context";
@@ -114,6 +115,8 @@ export class T3ConnectRequestError extends Schema.TaggedError<T3ConnectRequestEr
       "unlink-t3chat",
       "deregister",
       "unregister-device",
+      "host-requests",
+      "decide-host-request",
     ]),
     text: MarkedTextSchema,
     traceId: Schema.NullOr(Schema.String),
@@ -155,6 +158,13 @@ export class T3Connect extends Context.Service<
       environmentId: EnvironmentId,
     ) => Effect.Effect<void, T3ConnectRequestError>;
     readonly unregisterDevice: (deviceId: string) => Effect.Effect<void, T3ConnectRequestError>;
+    /** Pending and approved requests from machines joining through `t3 connect --for`. */
+    readonly hostRequests: Effect.Effect<ReadonlyArray<RelayHostRequest>, T3ConnectRequestError>;
+    /** Approves for the exact key the user was shown, or rejects. */
+    readonly decideHostRequest: (
+      request: RelayHostRequest,
+      decision: "approve" | "reject",
+    ) => Effect.Effect<void, T3ConnectRequestError>;
     /** Saved environments that already have a T3 Connect route in the catalog. */
     readonly relayManaged: Stream.Stream<ReadonlyArray<EnvironmentId>>;
     /** Saves a T3 Connect route: a new environment, or a fallback route for a saved one. */
@@ -228,6 +238,11 @@ const make = Effect.gen(function* () {
   const servers = yield* EnvironmentServers.EnvironmentServers;
   const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
   const remoteAuthorization = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  const hostRequestState: {
+    lastListed: ReadonlyArray<RelayHostRequest>;
+    readonly rejected: Set<string>;
+    readonly followUps: Map<string, number>;
+  } = { lastListed: [], rejected: new Set(), followUps: new Map() };
   const context = yield* Effect.context<
     | EnvironmentRegistry.EnvironmentRegistry
     | ManagedRelay.ManagedRelayClient
@@ -613,8 +628,47 @@ const make = Effect.gen(function* () {
         relay.unregisterDevice({ clerkToken, deviceId }),
       );
     }),
+    hostRequests: Effect.gen(function* () {
+      const requests = yield* withToken("host-requests", (clerkToken) =>
+        relay.listHostRequests({ clerkToken }),
+      );
+      // A claim removes the request before the machine finishes joining, sometimes between
+      // listings; a cancellation elsewhere looks the same, so the follow-up reads are bounded.
+      const ids = new Set(requests.map((request) => request.requestId));
+      for (const request of hostRequestState.lastListed) {
+        if (!ids.has(request.requestId) && !hostRequestState.rejected.has(request.requestId)) {
+          hostRequestState.followUps.set(request.environmentId, HOST_LINK_FOLLOW_UP_LISTINGS + 1);
+        }
+      }
+      hostRequestState.lastListed = requests;
+      if (hostRequestState.followUps.size > 0) {
+        const listed = yield* SubscriptionRef.get(discovery.state);
+        for (const [id, remaining] of hostRequestState.followUps) {
+          if (remaining <= 1 || listed.environments.has(id)) hostRequestState.followUps.delete(id);
+          else hostRequestState.followUps.set(id, remaining - 1);
+        }
+        yield* discovery.refresh.pipe(Effect.forkDetach);
+      }
+      return requests;
+    }),
+    decideHostRequest: Effect.fn("T3Connect.decideHostRequest")(function* (request, decision) {
+      const { requestId, hostKeyThumbprint } = request;
+      if (decision === "approve") {
+        yield* withToken("decide-host-request", (clerkToken) =>
+          relay.approveHostRequest({ clerkToken, requestId, hostKeyThumbprint }),
+        );
+        return;
+      }
+      yield* withToken("decide-host-request", (clerkToken) =>
+        relay.rejectHostRequest({ clerkToken, requestId }),
+      );
+      hostRequestState.rejected.add(requestId);
+    }),
   });
 });
+
+// apps/web polls machine requests every 10 seconds; a joining host provisions for two minutes.
+const HOST_LINK_FOLLOW_UP_LISTINGS = 12;
 
 export const layer = Layer.effect(T3Connect, make).pipe(
   Layer.provideMerge(RelayClientInstall.layer),
@@ -657,6 +711,8 @@ export const layerUnavailable = Layer.succeed(
     unlinkT3Chat: Effect.void,
     deregisterEnvironment: Effect.fn("T3Connect.deregisterEnvironment")(function* () {}),
     unregisterDevice: Effect.fn("T3Connect.unregisterDevice")(function* () {}),
+    hostRequests: Effect.succeed([]),
+    decideHostRequest: Effect.fn("T3Connect.decideHostRequest")(function* () {}),
     relayManaged: Stream.make([]),
     connectRelayEnvironment: Effect.fn("T3Connect.connectRelayEnvironment")(function* () {
       return yield* CloudLinkError.of([NOT_CONFIGURED]);

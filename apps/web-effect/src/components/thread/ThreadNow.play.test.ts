@@ -1,4 +1,4 @@
-import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { ProviderDriverKind, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -45,6 +45,7 @@ const Hosted = Html.component({
                 runIsLive: false,
                 working: false,
                 canOperate: true,
+                driver: ProviderDriverKind.make("codex"),
                 canForceStop: h.props.canForceStop,
                 streamsOutput: true,
                 appearance: "dark",

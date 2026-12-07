@@ -1,4 +1,4 @@
-import { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import { EnvironmentId, EnvironmentMachineKind, ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { ProjectItem, ServerSummary } from "../../model.ts";
@@ -13,6 +13,8 @@ export const SettingsSectionProps = Schema.Struct({
   projectScope: Schema.optional(Schema.NullOr(Schema.String)),
   /** One checkout (`projectKey`) of the project in scope, or null/absent for all of them. */
   checkoutScope: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The provider instance a link opens on Providers, as apps/web's `instanceId` search. */
+  instanceId: Schema.optional(Schema.NullOr(ProviderInstanceId)),
   /** The row a settings search jumped to, so a fold around it can open as the page mounts. */
   searchTarget: Schema.optional(Schema.String),
   /** The scoped environment's machine kind, for its icon. */

@@ -23,6 +23,7 @@ import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M as Messages } from "gt-i18n";
+import { ReturnStashFocus } from "./stashFocus.ts";
 import {
   Blocks,
   Check,
@@ -444,6 +445,7 @@ const permissionPreview = <M>(
   mode: RuntimeModeValue,
   current: boolean,
   className: string,
+  reason: string | undefined,
 ) =>
   h.div
     .key(key)
@@ -455,8 +457,11 @@ const permissionPreview = <M>(
       // Two lines reserved so the menu does not shift while you preview modes.
       h.span
         .class("min-h-8 text-xs leading-4 text-muted-foreground")
-        .children(m(RUNTIME_MODE_CONFIG[mode].description)),
+        .children(reason ?? m(RUNTIME_MODE_CONFIG[mode].description)),
     );
+
+/** Why each unavailable mode can't be picked: the policy refuses it, or the provider can't run it here. */
+export type RuntimeModeReasons = Partial<Record<RuntimeModeValue, string>>;
 
 /**
  * apps/web's ComposerPermissionsSection: the modes as one segmented row, the shown one named below.
@@ -470,6 +475,7 @@ export const PermissionsSection = <M>(
     readonly m: Messages;
     readonly mode: RuntimeModeValue;
     readonly modes: ReadonlyArray<RuntimeModeValue>;
+    readonly reasons?: RuntimeModeReasons | undefined;
   },
 ) =>
   h.div
@@ -490,7 +496,7 @@ export const PermissionsSection = <M>(
                 element: h.div
                   .key(mode)
                   .class(
-                    "flex h-6 flex-1 cursor-pointer items-center justify-center text-muted-foreground outline-none first:rounded-l-md last:rounded-r-md data-checked:bg-input/72 data-checked:text-foreground data-highlighted:text-foreground not-data-checked:data-highlighted:bg-accent",
+                    "flex h-6 flex-1 cursor-pointer items-center justify-center text-muted-foreground outline-none first:rounded-l-md last:rounded-r-md data-disabled:cursor-not-allowed data-disabled:opacity-40 data-checked:bg-input/72 data-checked:text-foreground data-highlighted:text-foreground not-data-checked:data-highlighted:bg-accent",
                   ),
                 value: mode,
                 closeOnClick: true,
@@ -498,6 +504,7 @@ export const PermissionsSection = <M>(
               .ref(PermissionModeRef.at(mode))
               .attr("data-permission-mode", mode)
               .attr("aria-label", options.m(RUNTIME_MODE_CONFIG[mode].label))
+              .attr("aria-description", options.reasons?.[mode])
               .children(RuntimeModeIcon(h, mode, 14)),
           ),
         ),
@@ -512,6 +519,7 @@ export const PermissionsSection = <M>(
             options.mode,
             true,
             "grid group-has-[[data-highlighted]]/permissions:hidden",
+            options.reasons?.[options.mode],
           ),
           options.modes.map((mode) =>
             permissionPreview(
@@ -521,6 +529,7 @@ export const PermissionsSection = <M>(
               mode,
               mode === options.mode,
               `hidden ${PERMISSION_PREVIEW[mode]}`,
+              options.reasons?.[mode],
             ),
           ),
         ),
@@ -530,11 +539,13 @@ export const permissionItems = (
   m: Messages,
   modes: ReadonlyArray<RuntimeModeValue>,
   current: RuntimeModeValue,
+  reasons?: RuntimeModeReasons,
 ) =>
   modes.map((mode) => ({
     value: mode,
     label: m(RUNTIME_MODE_CONFIG[mode].label),
     checked: mode === current,
+    ...(reasons?.[mode] === undefined ? {} : { disabled: true }),
   }));
 
 const pickRuntimeMode = (value: string) =>
@@ -565,6 +576,7 @@ export const PermissionsChip = (
     readonly compact?: boolean;
     /** The mode differs from the user's default, so the icon takes the label's color. */
     readonly emphasized?: boolean;
+    readonly reasons?: RuntimeModeReasons | undefined;
   },
 ) =>
   Menu.Root(h, {
@@ -573,7 +585,7 @@ export const PermissionsChip = (
       open: options.open,
       side: "top",
       align: "start",
-      items: permissionItems(options.m, options.modes, options.mode),
+      items: permissionItems(options.m, options.modes, options.mode, options.reasons),
     },
     onEmit: Menu.events(h, {
       onOpen: () =>
@@ -1093,6 +1105,7 @@ interface ModelPickerOptions {
   readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly runtimeMode: RuntimeModeValue | null;
   readonly runtimeModes: ReadonlyArray<RuntimeModeValue>;
+  readonly runtimeModeReasons?: RuntimeModeReasons | undefined;
   readonly permissionsOpen: boolean;
   /** Providers whose older models show. */
   readonly expandedLegacy: ReadonlyArray<ProviderInstanceId>;
@@ -1689,7 +1702,9 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                 .class("line-clamp-3 text-muted-foreground")
                                 .children(options.m(provider.statusMessage)),
                               InlineButton(h, {
-                                onPress: ComposerMessage.PressedOpenProviderSetup(),
+                                onPress: ComposerMessage.PressedOpenProviderSetup({
+                                  instanceId: provider.instanceId,
+                                }),
                               })
                                 .class("mt-1")
                                 .children(
@@ -1711,7 +1726,7 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                         canUpdateInSettings && " ",
                         canUpdateInSettings &&
                           InlineButton(h, {
-                            onPress: ComposerMessage.PressedOpenProviderSetup(),
+                            onPress: ComposerMessage.PressedOpenProviderSetup({}),
                           }).children(options.m(msg("Provider settings"))),
                       ),
                   ),
@@ -1736,6 +1751,7 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                 open: options.permissionsOpen,
                 mode: options.runtimeMode,
                 modes: options.runtimeModes,
+                reasons: options.runtimeModeReasons,
               }),
           ),
       ),
@@ -1754,6 +1770,7 @@ const PickerPermissionsMenu = (
     readonly open: boolean;
     readonly mode: RuntimeModeValue;
     readonly modes: ReadonlyArray<RuntimeModeValue>;
+    readonly reasons?: RuntimeModeReasons | undefined;
   },
 ) =>
   Menu.Root(h, {
@@ -1763,7 +1780,7 @@ const PickerPermissionsMenu = (
       side: "top",
       align: "end",
       modal: false,
-      items: permissionItems(options.m, options.modes, options.mode),
+      items: permissionItems(options.m, options.modes, options.mode, options.reasons),
     },
     onEmit: Menu.events(h, {
       onOpen: () => ComposerMessage.ToggledPickerPermissions({ open: true }),
@@ -1797,16 +1814,22 @@ const PickerPermissionsMenu = (
  * apps/web's ComposerStashMenu placement: the stash opens over the prompt, where the command menu
  * does, from the badge in the banner dock.
  */
+/** A stash entry's restore button, which a moved highlight keeps in view. */
+export const StashEntryRef = Html.ref("ComposerStashEntry", "button");
+
 export const StashDrawer = (
   h: H,
   options: {
     readonly m: Messages;
     readonly entries: ReadonlyArray<StashEntry>;
     readonly mod: string;
+    /** apps/web's highlighted entry, which Enter restores and Mod+Backspace deletes. */
+    readonly highlighted: string | null;
   },
 ) =>
   h.div
     .attr("data-slot", "composer-stash-menu")
+    .onMount(ReturnStashFocus({}))
     .class(
       "absolute inset-x-[22px] bottom-[calc(100%-1rem-1px)] z-0 flex max-h-72 flex-col overflow-hidden rounded-t-2xl border border-border bg-surface-raised/65 pb-[calc(1rem+1px)] shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] backdrop-blur-xl",
     )
@@ -1829,9 +1852,21 @@ export const StashDrawer = (
             : options.entries.map((entry) => {
                 const snippet =
                   entry.text.trim().split("\n")[0]?.slice(0, 80) || options.m(msg("(empty)"));
+                const highlighted = entry.id === options.highlighted;
                 return h.li
                   .key(entry.id)
-                  .class("flex items-center gap-1")
+                  .attr("data-stash-entry", entry.id)
+                  .attr("data-highlighted", highlighted ? "" : undefined)
+                  .class(
+                    "flex items-center gap-1 rounded-sm",
+                    highlighted ? "bg-accent text-accent-foreground" : "",
+                  )
+                  .on("pointermove", () =>
+                    highlighted ? undefined : ComposerMessage.HighlightedStash({ id: entry.id }),
+                  )
+                  .on("focusin", () =>
+                    highlighted ? undefined : ComposerMessage.HighlightedStash({ id: entry.id }),
+                  )
                   .children(
                     Button(h, {
                       variant: "ghost",
@@ -1842,6 +1877,7 @@ export const StashDrawer = (
                       onPress: ComposerMessage.RestoredStash({ id: entry.id }),
                     })
                       .attr("aria-label", options.m(msg`Restore stashed prompt: ${{ snippet }}`))
+                      .ref(StashEntryRef.at(entry.id))
                       .class("min-w-0")
                       .children(
                         h.span
@@ -1863,6 +1899,7 @@ export const StashDrawer = (
                       onPress: ComposerMessage.DeletedStash({ id: entry.id }),
                     })
                       .attr("aria-label", options.m(msg("Delete stashed prompt")))
+                      .attr("data-stash-delete", "")
                       .children(Icons.trash(h, 11)),
                   );
               }),

@@ -30,6 +30,7 @@ import {
   type ScheduledTaskUpsertInput,
   type ServerConfig as ServerConfigValue,
   type ServerProcessSignal,
+  type ServerProcessResourceHistoryInput,
 } from "@t3tools/contracts";
 import { nextCommandId } from "../lib/clientIds.ts";
 import * as Context from "effect/Context";
@@ -49,10 +50,13 @@ import * as DataResourceMonitorApi from "./settings/DataResourceMonitorApi.ts";
 import * as DataProjectFoldersApi from "./settings/DataProjectFoldersApi.ts";
 import type * as Environments from "./Environments.ts";
 import { ClientError } from "./Environments.ts";
+import { catalogProviderFromServer } from "./ComposerApi.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import { msg } from "gt-i18n";
 import { asText, withDetail } from "../i18n/messages.ts";
+import { keybindingOverridesReply, sparseSettingsReply } from "./serverSettingsWire.ts";
+import { incrementalHistory } from "./incrementalHistory.ts";
 
 const DATA_SETTINGS_KEYS = [
   "addProjectBaseDirectory",
@@ -406,6 +410,50 @@ export const DataModelOption = Schema.Struct({
 });
 export type DataModelOption = typeof DataModelOption.Type;
 
+/** A provider instance a settings model picker offers to set up, as apps/web's shouldOfferModelPickerSetup. */
+export const DataProviderSetup = Schema.Struct({
+  environmentId: EnvironmentId,
+  provider: ProviderInstanceId,
+  providerLabel: Schema.String,
+  driver: Schema.String,
+  /** apps/web's getProviderStatusMessage, left marked for the view's locale. */
+  statusMessage: Schema.String,
+  supportsTextGeneration: Schema.Boolean,
+});
+export type DataProviderSetup = typeof DataProviderSetup.Type;
+
+const sameSetups = (a: ReadonlyArray<DataProviderSetup>, b: ReadonlyArray<DataProviderSetup>) =>
+  a.length === b.length &&
+  a.every(
+    (setup, i) =>
+      b[i] !== undefined &&
+      setup.provider === b[i].provider &&
+      setup.providerLabel === b[i].providerLabel &&
+      setup.statusMessage === b[i].statusMessage &&
+      setup.supportsTextGeneration === b[i].supportsTextGeneration,
+  );
+
+function dataProviderSetups(
+  environmentId: EnvironmentId,
+  config: ServerConfigValue,
+): ReadonlyArray<DataProviderSetup> {
+  return config.providers.flatMap((provider) => {
+    const entry = catalogProviderFromServer(provider);
+    return entry.offersSetup
+      ? [
+          {
+            environmentId,
+            provider: entry.instanceId,
+            providerLabel: entry.displayName,
+            driver: entry.driver,
+            statusMessage: entry.statusMessage,
+            supportsTextGeneration: provider.supportsTextGeneration !== false,
+          },
+        ]
+      : [];
+  });
+}
+
 // apps/web shows these as a toast title with the server's detail beneath; one line here joins them.
 const REQUEST_TEXT = {
   updateSettings: (detail: string) => asText(msg`Could not save settings: ${{ detail }}`),
@@ -536,6 +584,8 @@ export class SettingsDataApi extends Context.Service<
       readonly settings: Stream.Stream<DataServerSettings>;
       /** Enabled provider models, read once from a server config snapshot. */
       readonly providerModels: Effect.Effect<ReadonlyArray<DataModelOption>>;
+      /** Provider instances that need installing or signing in, kept current. */
+      readonly providerSetups: Stream.Stream<ReadonlyArray<DataProviderSetup>>;
       readonly updateSettings: (
         patch: DataSettingsPatch,
       ) => Effect.Effect<DataServerSettings, DataError>;
@@ -818,11 +868,23 @@ const make = Effect.gen(function* () {
     Effect.map(Option.match({ onNone: () => [], onSome: dataModelOptions })),
   );
 
+  const providerSetups = Stream.unwrap(
+    Effect.map(rpc.environmentId, (environmentId) =>
+      configState.pipe(
+        Stream.map((config) => dataProviderSetups(environmentId, config)),
+        Stream.changesWith(sameSetups),
+      ),
+    ),
+  );
+
   const updateSettings = Effect.fn("SettingsDataApi.updateSettings")(function* (
     patch: DataSettingsPatch,
   ) {
     const client = yield* getClient;
-    const next = yield* client[WS_METHODS.serverUpdateSettings]({ patch }).pipe(
+    const next = yield* client[WS_METHODS.serverUpdateSettings]({
+      patch,
+      ...sparseSettingsReply,
+    }).pipe(
       Effect.mapError(
         (cause) => new SettingsDataRequestError({ operation: "updateSettings", cause }),
       ),
@@ -1144,7 +1206,11 @@ const make = Effect.gen(function* () {
     );
     if (input.key === null) {
       if (input.previousKey === null) return;
-      yield* client[WS_METHODS.serverRemoveKeybinding]({ key: input.previousKey, command }).pipe(
+      yield* client[WS_METHODS.serverRemoveKeybinding]({
+        key: input.previousKey,
+        command,
+        ...keybindingOverridesReply,
+      }).pipe(
         Effect.mapError(
           (cause) => new SettingsDataRequestError({ operation: "removeScriptShortcut", cause }),
         ),
@@ -1155,6 +1221,7 @@ const make = Effect.gen(function* () {
       key: input.key,
       command,
       ...(input.previousKey === null ? {} : { replace: { key: input.previousKey, command } }),
+      ...keybindingOverridesReply,
     }).pipe(
       Effect.mapError(
         (cause) => new SettingsDataRequestError({ operation: "saveScriptShortcut", cause }),
@@ -1197,12 +1264,16 @@ const make = Effect.gen(function* () {
     return result.commands;
   });
 
+  const readResourceHistory = incrementalHistory((input: ServerProcessResourceHistoryInput) =>
+    Effect.flatMap(getClient, (client) =>
+      client[WS_METHODS.serverGetProcessResourceHistory](input),
+    ),
+  );
   const resourceHistory = Effect.fn("SettingsDataApi.resourceHistory")(function* (input: {
     readonly windowMs: number;
     readonly bucketMs: number;
   }) {
-    const client = yield* getClient;
-    const result = yield* client[WS_METHODS.serverGetProcessResourceHistory](input).pipe(
+    const result = yield* readResourceHistory(input).pipe(
       Effect.mapError(
         (cause) => new SettingsDataRequestError({ operation: "resourceHistory", cause }),
       ),
@@ -1455,6 +1526,7 @@ const make = Effect.gen(function* () {
   return {
     settings,
     providerModels,
+    providerSetups,
     updateSettings,
     archiveSnapshot,
     unarchiveThread: dispatchThread("thread.unarchive", "unarchiveThread"),

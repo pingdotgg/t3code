@@ -1,4 +1,4 @@
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderDriverKind, RunId, ThreadId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
@@ -80,6 +80,7 @@ const nowProps = {
   runIsLive: false,
   working: false,
   canOperate: true,
+  driver: ProviderDriverKind.make("codex"),
   canForceStop: true,
   streamsOutput: true,
   appearance: "dark" as const,

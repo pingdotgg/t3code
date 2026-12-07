@@ -1,4 +1,6 @@
 import { Html } from "effect/ui/html";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { isPinShortcut } from "../settings/connections/environmentPin.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -216,11 +218,13 @@ export function ProjectScopePopover(
   model: SidebarModel,
   projects: ReadonlyArray<SidebarProject>,
   popover: Pick<Popover.PopoverParts, "portal" | "positioner" | "popup">,
+  keybindings: ResolvedKeybindingsConfig,
 ) {
   const visible = filterProjectsByQuery(projects, model.projectQuery);
   const active = visible.some((project) => projectKey(project.ref) === model.projectActive)
     ? model.projectActive
     : null;
+  const activeProject = visible.find((project) => projectKey(project.ref) === active);
   const scope = model.projectScope;
   const inScope = (project: SidebarProject) => includesProject(scope, project.ref);
   return Popover.Content(h, popover, {
@@ -253,10 +257,22 @@ export function ProjectScopePopover(
               .on("input", ({ value }) => SidebarMessage.UpdatedProjectQuery({ value }))
               .on(
                 "keydown",
-                ({ key, shift }) =>
-                  key === "Enter" || key === "Escape" || key === "ArrowDown" || key === "ArrowUp"
-                    ? SidebarMessage.PressedProjectQueryKey({ key, shift })
-                    : undefined,
+                (press) =>
+                  // apps/web: the thread pin shortcut pins the highlighted project.
+                  activeProject !== undefined && isPinShortcut(press, keybindings)
+                    ? SidebarMessage.PressedProjectRowAction({
+                        project: activeProject.ref,
+                        menuItemId: activeProject.pinned === true ? "unpin" : "pin",
+                      })
+                    : press.key === "Enter" ||
+                        press.key === "Escape" ||
+                        press.key === "ArrowDown" ||
+                        press.key === "ArrowUp"
+                      ? SidebarMessage.PressedProjectQueryKey({
+                          key: press.key,
+                          shift: press.shift,
+                        })
+                      : undefined,
                 { preventDefault: true },
               ),
           ),

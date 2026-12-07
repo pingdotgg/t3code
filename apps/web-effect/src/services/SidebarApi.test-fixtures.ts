@@ -129,6 +129,12 @@ export const layerMemory = Layer.succeed(SidebarApi, {
     yield* Effect.void;
     return null;
   }),
+  worktreeStillOrphaned: Effect.fn("SidebarApiMemory.worktreeStillOrphaned")(function* (_input: {
+    readonly threadId: ThreadId;
+  }) {
+    yield* Effect.void;
+    return true;
+  }),
   stopSessionBeforeDelete: memoryNoop,
   removeWorktree: memoryNoop,
   refreshVcsStatus: memoryNoop,

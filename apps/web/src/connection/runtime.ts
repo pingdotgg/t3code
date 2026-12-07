@@ -1,5 +1,8 @@
-import { Connection } from "@t3tools/client-runtime/connection";
-import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
+import { Connection, type ConnectionTarget } from "@t3tools/client-runtime/connection";
+import {
+  EnvironmentServers,
+  type ServerConfigSubscriptionOptions,
+} from "@t3tools/client-runtime/state/server";
 import { EnvironmentShells, ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import {
   BoundedThreadSnapshotLoader,
@@ -18,10 +21,29 @@ import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
 import { isGuestPage } from "../guestPage";
+import { isLocalEnvironmentDisabled } from "../localEnvironment";
 
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
 import * as ConnectionPlatform from "./platform";
+
+/** Only the local machine's environment feeds theme palettes; skip remote theme streams unless local is off and host lookup runs asynchronously. */
+export function shouldSubscribeEnvironmentThemes(target: ConnectionTarget): boolean {
+  return target._tag === "PrimaryConnectionTarget" || isLocalEnvironmentDisabled();
+}
+
+export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
+  keybindingsOverridesOnly: true,
+  sparseSettings: true,
+  environmentThemes: shouldSubscribeEnvironmentThemes,
+  usageLimitSources: true,
+  hostPressure: true,
+  usageLimitsCommand: true,
+  providerCatalogsOnDemand: true,
+  providerCatalogDigests: true,
+  providerStatusDeltas: true,
+  modelCapabilityProfiles: true,
+} satisfies ServerConfigSubscriptionOptions;
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
 
@@ -32,21 +54,11 @@ const layerSnapshotLoader = Layer.mergeAll(
   PullRequestDiffLoader.layer,
 );
 
-// The sessions' config subscription options; the server config state reuses that subscription.
-// Themes for every environment: primary can change without reconnecting.
-const serverConfigOptions = {
-  environmentThemes: true,
-  usageLimitSources: true,
-  hostPressure: true,
-  usageLimitsCommand: true,
-  modelCapabilityProfiles: true,
-};
-
 // client-runtime's sync engines, one per environment or thread, shared by every atom over them.
 const layerClientState = Layer.mergeAll(
   ThreadCommandQueue.layer.pipe(Layer.provideMerge(EnvironmentShells.layer)),
   EnvironmentThreads.layer,
-  EnvironmentServers.layer(serverConfigOptions),
+  EnvironmentServers.layer(WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS),
   VcsStatuses.layer,
   PullRequestRefreshes.layer,
   ProjectFaviconUrls.layer.pipe(Layer.provideMerge(AssetUrlMinter.layer)),
@@ -63,7 +75,12 @@ type ConnectionLayerSource =
 
 const layerProvidedClientConnection = layerClientState.pipe(
   Layer.provideMerge(layerSnapshotLoader),
-  Layer.provideMerge(Connection.layerWithOptions(serverConfigOptions)),
+  Layer.provideMerge(
+    Connection.layerWithOptions({
+      ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
+      pingInterval: "10 seconds",
+    }),
+  ),
   Layer.provideMerge(
     Layer.mergeAll(
       Runtime.layer,

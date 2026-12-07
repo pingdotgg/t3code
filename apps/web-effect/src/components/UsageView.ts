@@ -31,6 +31,12 @@ import { RefreshCw, X } from "lucide";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
+import {
+  environmentPinFailedToast,
+  SetEnvironmentPinned,
+  setEnvironmentPinned,
+  isPinShortcut,
+} from "./settings/connections/environmentPin.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS, resolveShortcutCommand } from "../lib/keybindings.ts";
 import { resolveHour12 } from "../lib/time.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
@@ -569,6 +575,8 @@ const UsageViewBase = Html.component({
     ...model,
     providerMenuOpen: false,
     environmentMenuOpen: false,
+    environmentOrder: [],
+    environmentHighlight: null,
     headerSelect: null,
     openSegment: null,
     confirmingCredit: null,
@@ -583,6 +591,8 @@ const UsageViewBase = Html.component({
         hiddenProviders: preferences.hiddenProviders ?? [],
         providerMenuOpen: false,
         environmentMenuOpen: false,
+        environmentOrder: [],
+        environmentHighlight: null,
         headerSelect: null,
         breakdown: "model",
         selectedModel: null,
@@ -644,7 +654,26 @@ const UsageViewBase = Html.component({
           }),
         );
       },
-      RequestedOpenEnvironmentMenu: ($) => $.evolve({ environmentMenuOpen: true }),
+      RequestedOpenEnvironmentMenu: ($) =>
+        $.evolve({
+          environmentMenuOpen: true,
+          environmentOrder: ($.props.environments ?? []).map((env) => env.environmentId),
+          environmentHighlight: null,
+        }),
+      HighlightedEnvironmentRow: ($, { value }) => $.evolve({ environmentHighlight: value }),
+      PressedPinEnvironment: ($, { environmentId, pinned }) =>
+        $.run(
+          setEnvironmentPinned(environmentId, pinned, (error) =>
+            UsageMessage.CompletedPinEnvironment({ pinned, error }),
+          ),
+        ),
+      CompletedPinEnvironment: ($, { pinned, error }) =>
+        error === null
+          ? $.model
+          : $.send(
+              Toast.Owner,
+              environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
+            ),
       RequestedCloseEnvironmentMenu: ($) => $.evolve({ environmentMenuOpen: false }),
       PickedEnvironmentMenuItem: ($, { value }) => {
         if (value === MODEL_PRICES) {
@@ -1058,12 +1087,18 @@ const UsageViewBase = Html.component({
     view: (h, model) => {
       const locale = h.reads.i18n.locale;
       const m = messagesFor(locale);
+      const pageKeybindings = Option.match(AsyncResult.value(h.queries.environment), {
+        onNone: () => DEFAULT_RESOLVED_KEYBINDINGS,
+        onSome: (environment) => environment.keybindings,
+      });
       const data = usageData(h.queries, model.days);
       const hour12 = resolveHour12(data.timestampFormat);
       const hidden = new Set<UsageProviderKind>(model.hiddenProviders);
       const showingLimits = model.metric === "limits";
       const chartMetric = model.metric === "tokens" ? "tokens" : "cost";
-      const environments = h.props.environments ?? [];
+      const environments = model.environmentMenuOpen
+        ? keepEnvironmentOrder(h.props.environments ?? [], model.environmentOrder)
+        : (h.props.environments ?? []);
       const keys = selectedKeys(h.props);
       const primaryLabel = data.environment?.label ?? m(msg("This environment"));
       const labelOf = environmentLabelOf(h.props, data.environment, primaryLabel);
@@ -1081,6 +1116,7 @@ const UsageViewBase = Html.component({
           return {
             environmentId: key,
             label: labelOf(key),
+            pinned: false,
             isPending: checking,
             canReadDiagnostics: false,
             accessRequests: [],
@@ -1096,6 +1132,7 @@ const UsageViewBase = Html.component({
         return {
           environmentId: key,
           label: labelOf(key),
+          pinned: false,
           isPending: answer.loading,
           canReadDiagnostics: true,
           accessRequests: unansweredUsageAccessRequests({
@@ -1126,7 +1163,9 @@ const UsageViewBase = Html.component({
         const progress = status === null ? null : usageEnvironmentProgress(status);
         return {
           key,
+          environmentId: env.environmentId,
           label: env.label,
+          pinned: env.pinned === true,
           checked: keys.includes(key),
           failed: status?.error != null,
           status:
@@ -1291,6 +1330,8 @@ const UsageViewBase = Html.component({
                         hasIssue: failed.length > 0 || (merged?.contractMismatches.length ?? 0) > 0,
                         isPartial,
                         coverage,
+                        highlighted: model.environmentHighlight,
+                        isPinShortcut: (press) => isPinShortcut(press, pageKeybindings),
                       }),
                     ),
                   BreadcrumbSeparator(h),
@@ -1558,7 +1599,20 @@ const UsageViewBase = Html.component({
     Component.provide(LoadPriceTarget.layer),
     Component.provide(RedeemResetCredit.layer),
     Component.provide(SaveUsageAccess.layer),
+    Component.provide(SetEnvironmentPinned.layer),
   );
+
+/** apps/web's keepOrder: `items` in `order`, any it does not name after, in their own order. */
+const keepEnvironmentOrder = <T extends { readonly environmentId: EnvironmentId }>(
+  items: ReadonlyArray<T>,
+  order: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<T> => {
+  const rank = new Map(order.map((id, index) => [id, index]));
+  return items
+    .map((item, index) => ({ item, rank: rank.get(item.environmentId) ?? order.length + index }))
+    .toSorted((a, b) => a.rank - b.rank)
+    .map(({ item }) => item);
+};
 
 /**
  * Summaries, limits and prices come from every selected environment; credits are the primary's.

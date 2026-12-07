@@ -135,8 +135,12 @@ layer(OpenBinary.layer.pipe(Layer.provide(DiskImageWorker), Layer.provide(FetchH
     it.effect("lists a .dmg from its URL with its volume name and size", () =>
       Effect.gen(function* () {
         const messages = yield* Stream.runCollect(
-          OpenBinary.make({ url: "/files/Installer.dmg", name: "Installer.dmg", kind: "archive" })
-            .stream,
+          OpenBinary.make({
+            url: "/files/Installer.dmg",
+            name: "Installer.dmg",
+            kind: "archive",
+            allowLargeFile: false,
+          }).stream,
         );
         assert.deepStrictEqual(Array.from(messages), [
           BinaryPreviewMessage.LoadedFile({ sizeBytes: 4_000_000_000 }),

@@ -10,6 +10,7 @@ import {
   type ResolvedKeybindingsConfig,
   type ServerRemoveKeybindingInput,
   type ServerUpsertKeybindingInput,
+  type SecretReference,
 } from "@t3tools/contracts";
 import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
@@ -216,6 +217,11 @@ export const makeMemory = (options?: {
   readonly speechCatalogs?: Readonly<Record<string, CoreSpeechCatalog>>;
   /** Saved cloud keys per environment; Grok's alone wherever omitted. */
   readonly cloudKeys?: Readonly<Record<string, CloudSpeechKeys>>;
+  /** Receives each cloud key saved, a pasted key's value or a secret reference. */
+  readonly savedCloudKeys?: Array<{
+    readonly provider: CloudSpeechProvider;
+    readonly key: string | SecretReference | null;
+  }>;
 }) =>
   Layer.effect(
     SettingsCoreApi,
@@ -352,6 +358,8 @@ export const makeMemory = (options?: {
               connected: true,
               voiceTranscription: true,
               cloudVoiceTranscription: true,
+              secretSources: [],
+              cloudSpeechReferences: [],
             },
           ],
         ),
@@ -362,8 +370,12 @@ export const makeMemory = (options?: {
         setCloudSpeechKey: Effect.fn("SettingsCoreApiMemory.setCloudSpeechKey")(function* (
           environmentId: string,
           provider: CloudSpeechProvider,
-          key: Redacted.Redacted<string> | null,
+          key: Redacted.Redacted<string> | SecretReference | null,
         ) {
+          options?.savedCloudKeys?.push({
+            provider,
+            key: Redacted.isRedacted(key) ? Redacted.value(key) : key,
+          });
           const keys = yield* keysOn(environmentId);
           yield* SubscriptionRef.update(cloudKeys, (byEnvironment) => ({
             ...byEnvironment,

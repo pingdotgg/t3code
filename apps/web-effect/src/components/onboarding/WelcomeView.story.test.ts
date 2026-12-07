@@ -12,6 +12,7 @@ it("holds the page from Start until the landing, with apps/web's toast", () => {
     keybindings: [],
     primaryEnvironmentId: memoryEnvironmentId,
     environmentIds: [memoryEnvironmentId],
+    setupInstanceId: null,
   });
   const settle = () => {
     for (const pending of s.current.pending) s.keepPending(pending.command);
@@ -56,6 +57,7 @@ it("lets go of the page when finishing setup fails", () => {
     keybindings: [],
     primaryEnvironmentId: memoryEnvironmentId,
     environmentIds: [memoryEnvironmentId],
+    setupInstanceId: null,
   });
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.send(WelcomeMessage.PressedStart());
@@ -79,6 +81,7 @@ const started = () => {
     keybindings: [],
     primaryEnvironmentId: memoryEnvironmentId,
     environmentIds: [memoryEnvironmentId],
+    setupInstanceId: null,
   });
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.send(WelcomeMessage.PressedStart());
@@ -186,6 +189,7 @@ it("keeps the project choices until setup finishes, as apps/web", () => {
     keybindings: [],
     primaryEnvironmentId: memoryEnvironmentId,
     environmentIds: [memoryEnvironmentId],
+    setupInstanceId: null,
   });
   const settle = () => {
     for (const pending of s.current.pending) s.keepPending(pending.command);

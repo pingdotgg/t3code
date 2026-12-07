@@ -160,6 +160,26 @@ function buildFileDiffMetadata(
   return null;
 }
 
+/** apps/web's buildDiffReviewComment on a patch's lines: null when the lines are not in it. */
+export const patchReviewComment = (input: {
+  readonly id: string;
+  readonly sectionId: string;
+  readonly sectionTitle: string;
+  readonly filePath: string;
+  readonly patch: string;
+  readonly range: SelectedLineRange;
+  readonly text: string;
+}) =>
+  Effect.map(loadDiffs, (diffs) => {
+    const fileDiff = buildFileDiffMetadata(diffs, {
+      fileName: input.filePath,
+      diffStr: input.patch,
+      oldStr: "",
+      newStr: "",
+    });
+    return fileDiff === null ? null : buildDiffReviewComment({ ...input, fileDiff });
+  });
+
 export const MountPierreDiff = Mount.make(
   "PierreDiff",
   {

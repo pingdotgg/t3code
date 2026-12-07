@@ -65,7 +65,13 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { PullRequestRefreshes } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  advanceScopedPullRequestRefreshState,
+  pullRequestRefreshMatchesRef,
+  PullRequestRefreshes,
+  type PullRequestRefreshLog,
+  type ScopedPullRequestRefreshState,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -366,6 +372,10 @@ export class SourceControlApi extends Context.Service<
     readonly runStackedAction: Scoped<Omit<GitRunStackedActionInput, "actionId">, void>;
     /** Ticks each time the server refreshes pull request data from the host after the subscribe. */
     readonly pullRequestRefreshes: Stream.Stream<number>;
+    /** The refreshes after the subscribe that can concern this pull request, as apps/web scopes them. */
+    readonly pullRequestRefreshesFor: (
+      reference: InEnvironment<PullRequestRef>,
+    ) => Stream.Stream<number>;
   }
 >()("@t3tools/web-effect/services/SourceControlApi") {}
 
@@ -688,7 +698,31 @@ const make = Effect.gen(function* () {
       Stream.drop(1),
       Stream.catch(() => Stream.empty),
     ),
+    pullRequestRefreshesFor: (reference) =>
+      refreshesConcerning(
+        Stream.unwrap(Effect.map(rpc.environmentId, refreshes.logs)),
+        reference,
+      ).pipe(Stream.catch(() => Stream.empty)),
   } satisfies SourceControlApi["Service"];
 });
+
+/** The refresh revisions after the first log that can concern `reference`. */
+export const refreshesConcerning = <E>(
+  logs: Stream.Stream<PullRequestRefreshLog, E>,
+  reference: PullRequestRef,
+): Stream.Stream<number, E> =>
+  logs.pipe(
+    Stream.mapAccum(
+      (): ScopedPullRequestRefreshState | undefined => undefined,
+      (previous, log) => {
+        const next = advanceScopedPullRequestRefreshState(previous, log, (event) =>
+          pullRequestRefreshMatchesRef(event, reference),
+        );
+        return [next, [next.matchingRevision]];
+      },
+    ),
+    Stream.changes,
+    Stream.drop(1),
+  );
 
 export const layer = Layer.effect(SourceControlApi, make);

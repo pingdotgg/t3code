@@ -30,7 +30,7 @@ export const contentSearchShown = (visible: number, activeIndex: number) =>
   activeIndex >= visible ? activeIndex + CONTENT_SEARCH_WINDOW : visible;
 
 /** Emits once the node scrolls into view. */
-const ReachedEnd = Mount.makeStream(
+export const ReachedEnd = Mount.makeStream(
   "ProjectContentSearchReachedEnd",
   { args: {} },
   (node: HTMLElement) =>
@@ -106,6 +106,9 @@ export function ContentSearchResults<Msg>(
   },
 ) {
   const groups = groupContentMatches(input.matches.slice(0, input.shown));
+  // A file's badge counts all its matches, not only the rows shown so far.
+  const matchCounts = new Map<string, number>();
+  for (const { path } of input.matches) matchCounts.set(path, (matchCounts.get(path) ?? 0) + 1);
   const colours = AsyncResult.isSuccess(input.tokens) ? input.tokens.value : undefined;
   return ScrollArea.Root(h, {
     key: "content-search-scroll",
@@ -142,7 +145,7 @@ export function ContentSearchResults<Msg>(
                             .class(
                               "ml-auto rounded-full bg-muted px-1.5 py-0.5 tabular-nums text-3xs text-muted-foreground",
                             )
-                            .children(String(group.matches.length)),
+                            .children(String(matchCounts.get(group.path) ?? group.matches.length)),
                         ),
                       group.matches.map(({ match, resultIndex }) => {
                         const id = input.ids[resultIndex] ?? String(resultIndex);

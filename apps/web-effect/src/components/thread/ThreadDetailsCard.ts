@@ -14,6 +14,7 @@ import {
   ProjectScript,
   ResolvedKeybindingsConfig,
   RunId,
+  type ScopedThreadRef,
   ThreadIssueLink,
   VcsRef,
   VcsStatusResult,
@@ -62,7 +63,7 @@ import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LiveThreadFacts } from "../../queries/LiveThreadFacts.ts";
 import { LiveThreadRelations } from "../../queries/LiveThreadRelations.ts";
 import { LiveThreadTaskList } from "../../queries/LiveThreadTaskList.ts";
-import { LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
+import { commitDialogStatus, LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
 import { GetTaskFolder } from "../../queries/GetTaskFolder.ts";
 import { ListProjectFolders } from "../../queries/ListProjectFolders.ts";
 import { LiveProjectTracksFolders } from "../../queries/LiveProjectTracksFolders.ts";
@@ -75,6 +76,11 @@ import {
   shortcutLabelForCommand,
 } from "../../lib/keybindings.ts";
 import { storedJson } from "../../lib/storage.ts";
+import {
+  ThreadDetailsIssuesExpanded,
+  ThreadDetailsPullRequestsExpanded,
+  threadDetailsExpandedKey,
+} from "./threadDetailsExpanded.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { ProjectScriptItem } from "../../model.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
@@ -91,7 +97,8 @@ import {
   Tooltip,
 } from "../../ui/index.ts";
 import { readDiffSelection } from "../panel/diffSelection.ts";
-import { PanelAsk } from "../panel/panelRequest.ts";
+import { LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
+import { LiveLinkedThreadOpen, linkedThreadOpenOf } from "./sideThreadOpen.ts";
 import { ScriptIcon } from "../settings/DataProjects.ts";
 import { EditorIcon, MENU_EDITOR_ICON } from "../editorIcons.ts";
 import {
@@ -125,6 +132,8 @@ import {
   resolveBranchSelectionTarget,
   resolveConfirmedSelectedRef,
 } from "./details/branchCheckout.ts";
+import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+import { AgentElapsed } from "./AgentElapsed.ts";
 import { RepositoriesSection } from "./details/RepositoriesSection.ts";
 import { ServersSection } from "./details/ServersSection.ts";
 import { TasksSection } from "./details/TasksSection.ts";
@@ -228,11 +237,14 @@ export const ThreadDetailsCardProps = Schema.Struct({
   branchLabel: Schema.optional(Schema.String),
   /** A new-thread draft owns its branch: a picked ref is reported, not checked out here. */
   draftPicksBranch: Schema.optional(Schema.Boolean),
+  /** apps/web's workspace mutation id: a move reads the Changes totals again. */
+  workspaceRevision: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   /** Git status for the folder stored a new result. */
   ReceivedStatus: {},
+  ChangedWorkspaceRevision: { revision: Schema.NullOr(Schema.String) },
   ReceivedScriptSettings: { settings: ScriptSettings },
   LoadedBranchChanges: { changes: Schema.NullOr(VcsChanges) },
   RequestedMenu: { menu: OpenMenu },
@@ -247,6 +259,7 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   PressedQuickAction: { action: QuickAction },
   PickedGitAction: { action: GitMenuAction },
   ClosedCommitDialog: {},
+  PressedRetryCommitFiles: {},
   RequestedCommit: {
     message: Schema.String,
     featureBranch: Schema.Boolean,
@@ -264,6 +277,13 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   ToggledLineageGroup: { group: Schema.String },
   PressedShowMoreLineage: { group: Schema.String },
   PressedLineageRow: { threadId: ThreadId },
+  /** apps/web RemoteSubagentRow: a remote task's thread opens there, or read through the link. */
+  PressedRemoteLineageRow: {
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    label: Schema.String,
+    title: Schema.String,
+  },
   PressedSideChatRow: { threadId: ThreadId },
   CompletedAction: {},
   FailedAction: { message: Schema.String },
@@ -302,6 +322,10 @@ export const ThreadDetailsCardEvents = UiSchema.TaggedEnum({
   RequestedOpenChanges: {},
   RequestedRunScript: { command: Schema.String },
   RequestedOpenThread: { threadId: ThreadId },
+  /** A remote task's thread on an environment this client is connected to: open it there. */
+  RequestedOpenRemoteThread: { environmentId: EnvironmentId, threadId: ThreadId },
+  /** A remote task's thread, read-only through this environment's link, in the right panel. */
+  RequestedOpenLinkedThread: { target: LinkedThreadTarget },
   /** A side chat opens in the right panel, as apps/web's details card opens it. */
   RequestedOpenSideChat: { threadId: ThreadId },
   FailedAction: { message: Schema.String },
@@ -322,7 +346,13 @@ export const ThreadDetailsCardEvents = UiSchema.TaggedEnum({
 export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
   "t3/thread/LoadBranchChanges",
   {
-    args: { environmentId: EnvironmentId, cwd: Schema.String, threadId: Schema.NullOr(ThreadId) },
+    args: {
+      environmentId: EnvironmentId,
+      cwd: Schema.String,
+      threadId: Schema.NullOr(ThreadId),
+      /** Past the cached read: the agent may have changed the workspace since. */
+      fresh: Schema.optional(Schema.Boolean),
+    },
     success: ThreadDetailsCardMessage,
     mode: "switch",
   },
@@ -331,7 +361,7 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
     Effect.gen(function* () {
       const context = yield* Effect.context<DiffQueries.GitDiffQuery | Query.Cache>();
       const settings = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ environmentId, cwd, threadId }) =>
+      return ({ environmentId, cwd, threadId, fresh }) =>
         Effect.gen(function* () {
           // The Diff panel's base and whitespace setting, so both read one comparison.
           const selection = Option.fromNullishOr(
@@ -340,8 +370,7 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
               : readDiffSelection(threadId, { environmentId, threadId }).selection,
           );
           const client = yield* Stream.runHead(settings.clientSettings);
-          // The panel's own cache entry, so opening it after the card paints at once.
-          return yield* DiffQueries.branchDiffTotals({
+          const input = {
             environmentId,
             cwd,
             baseRef: Option.match(selection, {
@@ -352,7 +381,10 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
               onNone: () => true,
               onSome: (value) => value.diffIgnoreWhitespace,
             }),
-          });
+          };
+          if (fresh === true) yield* DiffQueries.invalidateBranchDiffTotals(input);
+          // The panel's own cache entry, so opening it after the card paints at once.
+          return yield* DiffQueries.branchDiffTotals(input);
         }).pipe(
           Effect.provideContext(context),
           Effect.orElseSucceed(() => null),
@@ -629,13 +661,14 @@ const ThreadDetailsCardModel = Schema.Struct({
   branchChanges: Schema.NullOr(VcsChanges),
   /** The git status revision the branch diff was last loaded for. */
   branchChangesRevision: Schema.NullOr(Schema.String),
+  /** The workspace revision the branch diff was last loaded under. */
+  branchChangesWorkspace: Schema.NullOr(Schema.String),
   scriptSettings: Schema.NullOr(ScriptSettings),
   menu: OpenMenu,
   /** The editor picked last; the server's config lists the ones it detected. */
   editor: Schema.NullOr(EditorId),
   /** apps/web's one-time "Opens over SSH" hint was seen: a remote link opened once. */
   remoteHintSeen: Schema.Boolean,
-  pullRequestsExpanded: Schema.Boolean,
   /** Per lineage group: whether it is open (the previous agents start closed) and rows shown. */
   lineageOpen: Schema.Record(Schema.String, Schema.Boolean),
   lineageShown: Schema.Record(Schema.String, Schema.Number),
@@ -650,7 +683,6 @@ const ThreadDetailsCardModel = Schema.Struct({
   ...gitControlFields,
   /** apps/web's card density: what fits above a floating preview or in a short window. */
   density: ThreadDetailsDensity,
-  issuesExpanded: Schema.Boolean,
   /** The block being dragged by its grip, and the block it is over, for the drop line. */
   draggedBlock: Schema.NullOr(Schema.String),
   dropOver: Schema.NullOr(Schema.String),
@@ -667,6 +699,8 @@ interface Fetched {
   readonly status: VcsStatusResult | null;
   /** The status stream failed; `status` is still what it showed last. */
   readonly statusFailed: boolean;
+  /** The open commit dialog's status, with the working tree's files. */
+  readonly commitStatus: ReturnType<typeof commitDialogStatus>;
   readonly editors: ReadonlyArray<EditorId>;
   /** apps/web's remote open state: how an editor here reaches the thread's machine. */
   readonly remote: typeof LiveRemoteOpen.success.Type;
@@ -674,8 +708,13 @@ interface Fetched {
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly relations: ThreadRelations | null;
   readonly facts: ThreadFacts | null;
+  /** How a remote task's thread opens from here: on its machine, or read through the link. */
+  readonly remoteOpenMode: (environmentId: EnvironmentId) => "direct" | "linked";
   /** apps/web's defaults until client settings answer. */
   readonly itemSettings: ThreadDetailsItemSettings;
+  /** The thread's whole pull request and issue lists show; kept per thread. */
+  readonly pullRequestsExpanded: boolean;
+  readonly issuesExpanded: boolean;
 }
 
 /** The Model with what the queries hold, for the view and the helpers it calls. */
@@ -683,6 +722,9 @@ type Shown = Model & Fetched;
 
 interface CardQueries {
   readonly vcs: AsyncResult.AsyncResult<VcsStatusResult, RpcUnavailableError>;
+  readonly commitFiles: ReadonlyArray<{
+    readonly result: AsyncResult.AsyncResult<VcsStatusResult, RpcUnavailableError>;
+  }>;
   readonly access: AsyncResult.AsyncResult<GitAccess, unknown>;
   readonly config: AsyncResult.AsyncResult<ServerConfigSchema, never>;
   readonly settings: AsyncResult.AsyncResult<ClientSettings, never>;
@@ -690,6 +732,7 @@ interface CardQueries {
   readonly facts: AsyncResult.AsyncResult<ThreadFacts, ClientError>;
   readonly remoteOpen: AsyncResult.AsyncResult<typeof LiveRemoteOpen.success.Type, never>;
   readonly remoteEditors: AsyncResult.AsyncResult<ReadonlyArray<EditorId>, never>;
+  readonly linkedOpens: Component.KeyedResults<typeof LiveLinkedThreadOpen>;
 }
 
 type CardStep = Component.Update<
@@ -739,15 +782,24 @@ const editorsOf = (queries: Pick<CardQueries, "remoteOpen" | "remoteEditors" | "
     ? (valueOf(queries.config)?.availableEditors ?? [])
     : (valueOf(queries.remoteEditors) ?? []);
 
-const shownOf = (model: Model, queries: CardQueries): Shown => ({
+const shownOf = (
+  model: Model,
+  queries: CardQueries,
+  expanded: Pick<Fetched, "pullRequestsExpanded" | "issuesExpanded">,
+  viaEnvironmentId: EnvironmentId,
+): Shown => ({
   ...model,
+  ...expanded,
   status: valueOf(queries.vcs),
   statusFailed: AsyncResult.isFailure(queries.vcs),
+  commitStatus: commitDialogStatus(queries.commitFiles, valueOf(queries.vcs)),
   editors: editorsOf(queries),
   remote: remoteOf(queries),
   keybindings: keybindingsOf(queries.config),
   relations: valueOf(queries.relations),
   facts: valueOf(queries.facts),
+  remoteOpenMode: (environmentId) =>
+    linkedThreadOpenOf(queries.linkedOpens, viaEnvironmentId, environmentId).mode,
   itemSettings: itemSettingsFrom(valueOf(queries.settings)),
 });
 
@@ -775,6 +827,12 @@ function projectScripts(model: Shown, props: typeof ThreadDetailsCardProps.Type)
   });
 }
 
+const threadRefOfProps = (props: {
+  readonly threadId: ThreadId | null;
+  readonly environmentId: EnvironmentId;
+}): ScopedThreadRef | null =>
+  props.threadId === null ? null : { environmentId: props.environmentId, threadId: props.threadId };
+
 /**
  * The thread's workspace, version control and lineage, as apps/web's floating details card. It
  * follows git status for `cwd` and the thread's relations live, so the view keys it by folder.
@@ -785,7 +843,18 @@ export const ThreadDetailsCard = Html.component({
   model: ThreadDetailsCardModel,
   message: ThreadDetailsCardMessage,
   events: ThreadDetailsCardEvents,
-  reads: { i18n: I18n, lastInvokedScripts: StoredLastInvokedScripts },
+  reads: {
+    i18n: I18n,
+    lastInvokedScripts: StoredLastInvokedScripts,
+    pullRequestsExpanded: {
+      owner: ThreadDetailsPullRequestsExpanded,
+      select: (_model, props) => threadDetailsExpandedKey(threadRefOfProps(props), "pullRequests"),
+    },
+    issuesExpanded: {
+      owner: ThreadDetailsIssuesExpanded,
+      select: (_model, props) => threadDetailsExpandedKey(threadRefOfProps(props), "issues"),
+    },
+  },
   queries: {
     vcs: {
       query: LiveVcsStatus,
@@ -793,6 +862,22 @@ export const ThreadDetailsCard = Html.component({
       restore: false,
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? ThreadDetailsCardMessage.ReceivedStatus() : undefined,
+    },
+    // As apps/web: only the open commit dialog reads the file list.
+    commitFiles: {
+      queryMany: LiveVcsStatus,
+      args: ({ props, model }) =>
+        model.commitOpen
+          ? [
+              {
+                environmentId: props.environmentId,
+                cwd: props.cwd,
+                withFiles: true,
+                attempt: model.commitFilesAttempt,
+              },
+            ]
+          : [],
+      restore: false,
     },
     access: {
       query: GetGitAccess,
@@ -814,6 +899,19 @@ export const ThreadDetailsCard = Html.component({
     },
     remoteEditors: { query: GetRemoteCapableEditors, args: () => ({}), restore: false },
     settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    // Where each remote task's thread opens: on its machine, or through this one's link.
+    linkedOpens: {
+      queryMany: LiveLinkedThreadOpen,
+      args: ({ props, queries }) =>
+        [
+          ...new Set(
+            (valueOf(queries.relations)?.lineage ?? []).flatMap((row) =>
+              row.remote === null ? [] : [row.remote.environmentId],
+            ),
+          ),
+        ].map((environmentId) => ({ viaEnvironmentId: props.environmentId, environmentId })),
+      restore: false,
+    },
     relations: {
       query: LiveThreadRelations,
       args: ({ props }) =>
@@ -866,11 +964,11 @@ export const ThreadDetailsCard = Html.component({
       $.set({
         branchChanges: null,
         branchChangesRevision: null,
+        branchChangesWorkspace: $.props.workspaceRevision ?? null,
         scriptSettings: null,
         menu: null,
         editor: Option.getOrNull(lastEditor.read()),
         remoteHintSeen: storedRemoteOpenHintSeen.readOr(false),
-        pullRequestsExpanded: false,
         lineageOpen: {},
         lineageShown: {},
         scriptEditorOpen: false,
@@ -879,7 +977,6 @@ export const ThreadDetailsCard = Html.component({
         phaseOpen: {},
         lineageBusy: null,
         density: "full",
-        issuesExpanded: false,
         draggedBlock: null,
         dropOver: null,
         ...initialGitControl,
@@ -900,6 +997,21 @@ export const ThreadDetailsCard = Html.component({
             );
       },
       ReceivedScriptSettings: ($, { settings }) => $.evolve({ scriptSettings: settings }),
+      // apps/web reads the branch changes preview under the workspace mutation id too.
+      ChangedWorkspaceRevision: ($, { revision }) => {
+        if (revision === $.model.branchChangesWorkspace) return $;
+        const next = $.evolve({ branchChangesWorkspace: revision });
+        return $.model.branchChangesRevision === null
+          ? next
+          : next.run(
+              LoadBranchChanges.make({
+                environmentId: $.props.environmentId,
+                cwd: $.props.cwd,
+                threadId: $.props.threadId,
+                fresh: true,
+              }),
+            );
+      },
       LoadedBranchChanges: ($, { changes }) =>
         changes === null ? $ : $.evolve({ branchChanges: changes }),
       // As apps/web: opening the git menu asks for fresh status, since terminal edits publish none.
@@ -951,9 +1063,10 @@ export const ThreadDetailsCard = Html.component({
             )
           : $,
       PressedRunScript: ($, { id }) => {
-        const script = projectScripts(shownOf($.model, $.queries), $.props).find(
-          (entry) => entry.id === id,
-        );
+        const script = projectScripts(
+          shownOf($.model, $.queries, $.reads, $.props.environmentId),
+          $.props,
+        ).find((entry) => entry.id === id);
         if (script === undefined) return $.evolve({ menu: null });
         const projectId = valueOf($.queries.relations)?.projectId ?? $.props.projectId;
         const step = $.evolve({ menu: null });
@@ -1022,6 +1135,8 @@ export const ThreadDetailsCard = Html.component({
           ? $.evolve({ menu: null, commitOpen: true })
           : requestGit($, { menu: null }, quickRun(action), false),
       ClosedCommitDialog: ($) => $.evolve({ commitOpen: false, commitDraft: "" }),
+      PressedRetryCommitFiles: ($) =>
+        $.evolve({ commitFilesAttempt: $.model.commitFilesAttempt + 1 }),
       RequestedCommit: ($, { message, featureBranch, filePaths }) =>
         requestGit(
           $,
@@ -1113,7 +1228,13 @@ export const ThreadDetailsCard = Html.component({
       ExpiredGitSuccess: ($, { id }) =>
         id === $.model.gitSuccessId ? $.evolve({ gitSuccess: null }) : $,
       PressedChanges: ($) => $.emit(ThreadDetailsCardEvents.RequestedOpenChanges()),
-      ToggledPullRequests: ($) => $.evolve({ pullRequestsExpanded: !$.model.pullRequestsExpanded }),
+      ToggledPullRequests: ($) =>
+        $.run(
+          ThreadDetailsPullRequestsExpanded.set(
+            threadDetailsExpandedKey(threadRefOfProps($.props), "pullRequests"),
+            !$.reads.pullRequestsExpanded,
+          ),
+        ),
       ToggledLineageGroup: ($, { group }) =>
         $.evolve({
           lineageOpen: (open) => ({ ...open, [group]: !(open[group] ?? group !== "previous") }),
@@ -1127,6 +1248,26 @@ export const ThreadDetailsCard = Html.component({
         }),
       PressedLineageRow: ($, { threadId }) =>
         $.emit(ThreadDetailsCardEvents.RequestedOpenThread({ threadId })),
+      PressedRemoteLineageRow: ($, { environmentId, threadId, label, title }) => {
+        const open = linkedThreadOpenOf(
+          $.queries.linkedOpens,
+          $.props.environmentId,
+          environmentId,
+        );
+        return $.emit(
+          open.mode === "direct"
+            ? ThreadDetailsCardEvents.RequestedOpenRemoteThread({ environmentId, threadId })
+            : ThreadDetailsCardEvents.RequestedOpenLinkedThread({
+                target: {
+                  viaEnvironmentId: $.props.environmentId,
+                  environmentId,
+                  threadId,
+                  label: open.label ?? label,
+                  title,
+                },
+              }),
+        );
+      },
       PressedSideChatRow: ($, { threadId }) =>
         $.emit(ThreadDetailsCardEvents.RequestedOpenSideChat({ threadId })),
       CompletedAction: ($) => $,
@@ -1226,7 +1367,13 @@ export const ThreadDetailsCard = Html.component({
       },
       FailedLineageAction: ($, { message }) =>
         $.evolve({ lineageBusy: null }).emit(ThreadDetailsCardEvents.FailedAction({ message })),
-      ToggledIssues: ($) => $.evolve({ issuesExpanded: !$.model.issuesExpanded }),
+      ToggledIssues: ($) =>
+        $.run(
+          ThreadDetailsIssuesExpanded.set(
+            threadDetailsExpandedKey(threadRefOfProps($.props), "issues"),
+            !$.reads.issuesExpanded,
+          ),
+        ),
       PressedIssue: ($, { link, external }) =>
         $.emit(
           ThreadDetailsCardEvents.RequestedOpenChangeRequest({
@@ -1245,6 +1392,9 @@ export const ThreadDetailsCard = Html.component({
         $.emit(ThreadDetailsCardEvents.RequestedShowPreview({ tabId })),
     },
     subscriptions: ({ props, queries }) => [
+      Subscription.make("workspace-revision", [props.workspaceRevision ?? null], ([revision]) =>
+        Stream.succeed(ThreadDetailsCardMessage.ChangedWorkspaceRevision({ revision })),
+      ),
       // apps/web OpenInPickerShortcut: the shortcut presses this card's primary Open-in button.
       props.onScreen !== false &&
         HtmlSubscription.onDocument("keydown", (press) => {
@@ -1280,7 +1430,7 @@ export const ThreadDetailsCard = Html.component({
     view: (h, card) => {
       const m = messagesFor(h.reads.i18n.locale);
       const props = h.props;
-      const model = shownOf(card, h.queries);
+      const model = shownOf(card, h.queries, h.reads, h.props.environmentId);
       const status = model.status;
       const taskFolder = valueOf(h.queries.taskFolder);
       // apps/web: a task folder's plain project directory can sit inside someone else's repository.
@@ -1520,21 +1670,21 @@ export const ThreadDetailsCard = Html.component({
             model.itemsMenu !== null &&
             itemsMenu(h, m, model.itemsMenu, visible, itemsDefault),
           model.commitOpen &&
-            model.status !== null &&
             CommitDialog(h, {
               key: "commit",
               props: {
                 folderName:
                   props.cwd.split(/[\\/]/).findLast((part) => part.length > 0) ?? props.cwd,
-                branch: model.status.refName,
-                isDefaultBranch: model.status.isDefaultRef,
-                files: model.status.workingTree.files,
+                branch: model.commitStatus.status?.refName ?? null,
+                isDefaultBranch: model.commitStatus.status?.isDefaultRef ?? false,
+                files: model.commitStatus.files,
+                filesError: model.commitStatus.error,
                 initialMessage: model.commitDraft,
                 canCommit: accessOf(h.queries.access).sourceControlWrite,
                 canCreateBranch: canCreateFeatureBranch(accessOf(h.queries.access), props.threadId),
                 canOpenFiles:
                   accessOf(h.queries.access).orchestrationOperate &&
-                  model.status.workingTree.rootPath !== undefined,
+                  model.commitStatus.status?.workingTree.rootPath !== undefined,
               },
               onEmit: (event) =>
                 event._tag === "RequestedCommit"
@@ -1545,7 +1695,9 @@ export const ThreadDetailsCard = Html.component({
                     })
                   : event._tag === "RequestedOpenFile"
                     ? ThreadDetailsCardMessage.RequestedOpenChangedFile({ path: event.path })
-                    : ThreadDetailsCardMessage.ClosedCommitDialog(),
+                    : event._tag === "RequestedRetryFiles"
+                      ? ThreadDetailsCardMessage.PressedRetryCommitFiles()
+                      : ThreadDetailsCardMessage.ClosedCommitDialog(),
             }),
           model.publishOpen &&
             PublishRepositoryDialog(h, {
@@ -1609,6 +1761,7 @@ export const ThreadDetailsCard = Html.component({
         GetRemoteCapableEditors.layer,
         LiveClientSettings.layer,
         LiveThreadRelations.layer,
+        LiveLinkedThreadOpen.layer,
         LiveThreadFacts.layer,
         LiveThreadTaskList.layer,
         LivePreviewServers.layer,
@@ -2388,11 +2541,79 @@ function workflowMemberRow(h: H, m: M, member: WorkflowMember) {
         statusGlyph(h, Bot, member.status),
         h.span.class("min-w-0 flex-1 truncate").children(member.title),
         h.span.class("sr-only").children(member.status),
+        member.timing.startedAt !== null &&
+          h.span
+            .class("shrink-0 text-2xs font-normal tabular-nums text-muted-foreground")
+            .children(AgentElapsed(h, { key: "elapsed", props: member.timing })),
       ),
   );
 }
 
+/**
+ * apps/web RemoteSubagentRow: a task delegated to a linked environment, "on" it with its compact
+ * timer; it opens its thread there, or read-only through this environment's link.
+ */
+function remoteLineageRow(
+  h: H,
+  m: M,
+  row: LineageRow,
+  remote: { readonly environmentId: EnvironmentId; readonly label: string },
+  model: Shown,
+) {
+  const failed = row.status === "failed";
+  const title = row.title ?? m(msg("Subagent"));
+  const hint =
+    model.remoteOpenMode(remote.environmentId) === "linked"
+      ? m(msg`Read the thread on ${{ label: remote.label }}`)
+      : m(msg`Open on ${{ label: remote.label }}`);
+  const elapsed =
+    row.agent !== null && !failed && deriveSubagentElapsedMs(row.agent, 0) !== null
+      ? row.agent
+      : null;
+  return h.li
+    .key(`remote:${remote.environmentId}:${row.threadId}`)
+    .class("group relative flex h-8 items-center rounded-lg")
+    .children(
+      PlainButton(h, {
+        onPress: ThreadDetailsCardMessage.PressedRemoteLineageRow({
+          environmentId: remote.environmentId,
+          threadId: row.threadId,
+          label: remote.label,
+          title,
+        }),
+      })
+        .class(ROW)
+        .attr("title", `${title}\n${hint}`)
+        .children(
+          statusGlyph(h, Bot, row.status),
+          h.span
+            .class("min-w-0 flex-1")
+            .children(
+              h.span
+                .class("block truncate text-left text-sm font-medium leading-4 text-foreground/85")
+                .children(title),
+            ),
+          h.span
+            .class(
+              `flex max-w-1/2 shrink-0 gap-1 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"}`,
+            )
+            .children(
+              h.span.class("truncate").children(m(msg`on ${{ label: remote.label }}`)),
+              h.span
+                .class("shrink-0 tabular-nums")
+                .children(
+                  "· ",
+                  elapsed !== null
+                    ? AgentElapsed(h, { key: "elapsed", props: { ...elapsed, compact: true } })
+                    : statusLabel(row.status, m),
+                ),
+            ),
+        ),
+    );
+}
+
 function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
+  if (row.remote !== null) return remoteLineageRow(h, m, row, row.remote, model);
   const failed = row.status === "failed" || row.status === "error";
   const sideChat = row.group === "sideChats";
   const glyph = sideChat
@@ -2408,6 +2629,14 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
   const workflow = row.workflow;
   const busy = model.lineageBusy;
   const label = statusLabel(row.status, m);
+  const stops = workflow !== null ? workflow.stop !== null : row.stop !== null;
+  // apps/web shows a subagent's compact elapsed time in place of its status.
+  const elapsed =
+    row.agent !== null &&
+    !failed &&
+    (deriveSubagentElapsedMs(row.agent, 0) !== null || workflow?.stop != null)
+      ? row.agent
+      : null;
   // apps/web useSideThreadTrigger: a child agent or side chat opens beside the thread; a modified
   // or middle click opens it in its place.
   const opensBeside = sideChat || row.kind === "subagent";
@@ -2440,14 +2669,20 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
           "class",
           "size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100",
         ),
-      !isMergeTarget &&
-        h.span
-          .class(
-            workflow !== null
-              ? "sr-only"
-              : `shrink-0 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"} ${row.stop !== null ? "group-hover:opacity-0 group-focus-within:opacity-0" : ""}`,
-          )
-          .children(label),
+      elapsed !== null
+        ? h.span
+            .class(
+              `shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${workflow?.stop != null ? "min-w-6 text-end" : ""} ${stops ? "group-hover:opacity-0 group-focus-within:opacity-0" : ""}`,
+            )
+            .children(AgentElapsed(h, { key: "elapsed", props: { ...elapsed, compact: true } }))
+        : !isMergeTarget &&
+            h.span
+              .class(
+                workflow !== null
+                  ? "sr-only"
+                  : `shrink-0 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"} ${stops ? "group-hover:opacity-0 group-focus-within:opacity-0" : ""}`,
+              )
+              .children(label),
     );
   if (workflow !== null) {
     const open = model.workflowOpen[row.threadId] ?? false;
@@ -2518,6 +2753,10 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
                           msg`${plural({ count: phase.members.length }, { one: gtPart`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agent`, other: gtPart`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agents` })}`,
                         ),
                       ),
+                    deriveSubagentElapsedMs(phase.timing, 0) !== null &&
+                      h.span
+                        .class("shrink-0 text-2xs font-normal tabular-nums")
+                        .children(AgentElapsed(h, { key: "elapsed", props: phase.timing })),
                   ),
                 phaseOpen &&
                   h.ul

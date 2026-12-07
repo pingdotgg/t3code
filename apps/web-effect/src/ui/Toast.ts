@@ -39,7 +39,18 @@ export interface ToastInput {
    * with the page visible and focused, this long.
    */
   readonly dismissAfterVisibleMs?: number | undefined;
+  /**
+   * The description is written for the user and must be read whole, so a long error keeps it
+   * unclamped, as apps/web's `fullDescription`.
+   */
+  readonly fullDescription?: boolean | undefined;
 }
+
+// The kit carries only a `type` string, so a whole error description rides on it.
+const FULL_ERROR_TYPE = "error-full";
+
+const kitType = (variant: ToastVariant | undefined, fullDescription: boolean | undefined) =>
+  variant === "error" && fullDescription === true ? FULL_ERROR_TYPE : variant;
 
 /** The request that shows a toast, for `$.send(Toast.Owner, ...)`. */
 export const add = (toast: ToastInput) =>
@@ -49,7 +60,7 @@ export const add = (toast: ToastInput) =>
       id: toast.id,
       title: toast.title,
       description: toast.description,
-      type: toast.variant ?? "default",
+      type: kitType(toast.variant, toast.fullDescription) ?? "default",
       timeout: toast.timeout,
       priority: toast.priority,
     },
@@ -62,7 +73,7 @@ export const update = (id: string, changes: Omit<ToastInput, "id">) =>
     id,
     title: changes.title,
     description: changes.description,
-    type: changes.variant,
+    type: kitType(changes.variant, changes.fullDescription),
     timeout: changes.timeout,
     priority: changes.priority,
   }) as const;
@@ -510,10 +521,10 @@ export const Provider = <M, C extends View.Children<M>>(
               const extras = actions.slice(0, -1);
               // apps/web's "stacked-end" layout: several actions sit in their own row below.
               const stacked = extras.length > 0;
+              const fullDescription = toast.type === FULL_ERROR_TYPE;
+              const type = fullDescription ? "error" : toast.type;
               const copyText =
-                toast.type === "error" && toast.description !== undefined
-                  ? toast.description
-                  : null;
+                type === "error" && toast.description !== undefined ? toast.description : null;
               const trailing = button !== null || copyText !== null;
               const icon = leadingIcon?.(toast) ?? null;
               return toastProvider
@@ -552,7 +563,7 @@ export const Provider = <M, C extends View.Children<M>>(
                         .children(
                           h.div.class("flex min-w-0 gap-2", !trailing && "pr-6").children(
                             icon === null
-                              ? TypeIcon(h, toast.type)
+                              ? TypeIcon(h, type)
                               : h.div
                                   .attr("data-slot", "toast-icon")
                                   .class("flex h-lh w-4 shrink-0 items-center justify-center")
@@ -576,7 +587,8 @@ export const Provider = <M, C extends View.Children<M>>(
                                     .attr("data-slot", "toast-description")
                                     .class(
                                       "min-w-0 select-text wrap-break-word text-muted-foreground",
-                                      copyText !== null &&
+                                      !fullDescription &&
+                                        copyText !== null &&
                                         copyText.length >= ERROR_DESCRIPTION_CLAMP_MIN_CHARS &&
                                         "line-clamp-4",
                                     ),

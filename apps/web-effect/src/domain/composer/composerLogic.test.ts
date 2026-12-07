@@ -5,6 +5,7 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import {
   activeTrigger,
   buildMenuItems,
+  editForEnter,
   menuEmptyState,
   triggerKey,
   triggerStateAfterCaretMove,
@@ -118,4 +119,12 @@ it("hides Claude's skill commands when skills are hidden from /, as apps/web", (
     menu.filter((item) => item.kind !== "builtin").map((item) => item.id),
     ["provider-command:recap"],
   );
+});
+
+it("keeps a ten-digit number literal instead of continuing it as a list, as apps/web", () => {
+  assert.isNull(editForEnter("1234567890. foo", 15, 15));
+  assert.deepStrictEqual(editForEnter("123456789. foo", 14, 14), {
+    text: "123456789. foo\n123456790. ",
+    cursor: 26,
+  });
 });

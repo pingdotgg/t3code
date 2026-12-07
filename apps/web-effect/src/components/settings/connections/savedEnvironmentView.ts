@@ -9,7 +9,7 @@ import {
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { msg, part, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
-import { ChevronRight, Ellipsis, GripVertical, Pencil, Plus, Route, X } from "lucide";
+import { ChevronRight, Ellipsis, GripVertical, Pencil, Pin, PinOff, Plus, Route, X } from "lucide";
 
 import type { ConnectionDiagnosisView, EnvironmentEntry } from "../../../services/Environments.ts";
 import {
@@ -114,8 +114,6 @@ export interface SavedRowState {
   readonly grants: SessionGrantsResult | null | undefined;
   readonly busy: boolean;
   readonly now: number;
-  /** A T3 Connect machine takes its name from the account, so it has no Rename. */
-  readonly relayManaged: boolean;
 }
 
 export interface SavedRowActions<M> {
@@ -128,6 +126,7 @@ export interface SavedRowActions<M> {
   readonly onTogglePermissions: M;
   readonly onToggleDiagnosis: M;
   readonly onSetEnabled: (enabled: boolean) => M;
+  readonly onSetPinned: (pinned: boolean) => M;
   readonly onRetry: M;
   readonly onCopyDiagnostics: (text: string) => M;
   readonly onAddRoute: M;
@@ -176,9 +175,14 @@ export const SavedRow = <M>(
       ? `\n${m(msg`Update available: ${{ serverVersion }} → ${{ clientVersion: CLIENT_VERSION }}`)}`
       : ""
   }`;
+  const pinned = env.pinned === true;
+  const pinLabel = pinned
+    ? m(msg({ context: "verb, unpin an environment" })`Unpin`)
+    : m(msg({ context: "verb, pin an environment" })`Pin`);
   const menuItems = [
+    { value: "pin", label: pinLabel },
     { value: "icon", label: m(msg("Icon")) },
-    ...(state.relayManaged ? [] : [{ value: "rename", label: m(msg("Rename…")) }]),
+    { value: "rename", label: m(msg("Rename…")) },
     { value: "routes", label: state.routesOpen ? m(msg("Hide routes")) : m(msg("Routes")) },
     ...(env.mcpUrl ? [{ value: "mcp", label: m(msg("Copy MCP URL")) }] : []),
     ...(env.traceId ? [{ value: "trace", label: m(msg("Copy trace ID")) }] : []),
@@ -284,6 +288,44 @@ export const SavedRow = <M>(
               props: { environmentId: env.environmentId, label: env.label, appearance: "icon" },
             })
           : null,
+        Tooltip.Trigger(h, {
+          key: `pin:${env.environmentId}`,
+          label: pinLabel,
+          render: (trigger) =>
+            Button(h, {
+              variant: "ghost-muted",
+              size: "icon-xs",
+              disabled: state.busy,
+              element: trigger(h.button),
+              onPress: actions.onSetPinned(!pinned),
+            })
+              .attr("aria-pressed", pinned ? "true" : "false")
+              .attr(
+                "aria-label",
+                pinned
+                  ? m(msg`Unpin ${{ label: env.label }}`)
+                  : m(msg`Pin ${{ label: env.label }}`),
+              )
+              .class("group/pin")
+              .children(
+                pinned
+                  ? [
+                      h.span
+                        .key("pinned")
+                        .class("inline-flex text-foreground group-hover/pin:hidden")
+                        .children(LucideIcon(h, Pin, { size: 14 }).attr("fill", "currentColor")),
+                      h.span
+                        .key("unpin")
+                        .class("hidden group-hover/pin:inline-flex")
+                        .children(LucideIcon(h, PinOff, { size: 14 })),
+                    ]
+                  : h.span
+                      .class(
+                        "inline-flex text-muted-foreground/55 group-hover/env-row:text-muted-foreground group-hover/pin:text-foreground",
+                      )
+                      .children(LucideIcon(h, Pin, { size: 14 })),
+              ),
+        }),
         // apps/web's switch tooltip: what toggling does, or why it cannot.
         h.span
           .class("inline-flex")
@@ -312,7 +354,12 @@ export const SavedRow = <M>(
           onEmit: Menu.events(h, {
             onOpen: () => actions.onOpenMenu,
             onClose: () => actions.onCloseMenu,
-            onPick: (value) => (value === "icon" ? undefined : actions.onPick(value)),
+            onPick: (value) =>
+              value === "icon"
+                ? undefined
+                : value === "pin"
+                  ? actions.onSetPinned(!pinned)
+                  : actions.onPick(value),
           }),
           view: (menu) =>
             h.div.class("contents").children(
@@ -325,9 +372,12 @@ export const SavedRow = <M>(
                 .attr("aria-label", m(msg`More actions for ${{ label: env.label }}`))
                 .children(LucideIcon(h, Ellipsis, { size: 14 })),
               Menu.Popup(h, menu).children(
+                Menu.Item(h, menu, { value: "pin" })
+                  .key("pin")
+                  .children(LucideIcon(h, pinned ? PinOff : Pin, { size: 16 }), pinLabel),
                 IconSubmenu(h, menu, state, actions, m),
                 menuItems.flatMap((item) =>
-                  item.value === "icon"
+                  item.value === "icon" || item.value === "pin"
                     ? []
                     : [
                         item.value === "remove" ? Menu.Separator(h, menu).key("separator") : null,
@@ -961,3 +1011,10 @@ export const PullRequestSharingSection = <M>(
     ],
   });
 };
+
+/** apps/web's "Pinned" and "Other environments" headings over the saved rows. */
+export const savedHeading = <M>(h: Html.H<M>, key: string, label: string) =>
+  h.div
+    .key(key)
+    .class("bg-muted/20 px-3 py-1.5 text-xs font-medium text-muted-foreground sm:px-4")
+    .children(label);

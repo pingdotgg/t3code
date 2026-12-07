@@ -20,10 +20,12 @@ import { SUBHEADER_CLASS } from "../panel/chrome.ts";
 import { mountSlides, mountWord, type Renderer } from "./openXml/pages.ts";
 import type { WorkbookView } from "./openXml/spreadsheet.ts";
 import {
+  isDownloadTooLarge,
   NoPreview,
   PasswordPrompt,
   PreviewFailure,
   previewFailureText,
+  SurfaceFailure,
   SurfaceLoading,
   SurfaceNotice,
 } from "./previewShared.ts";
@@ -38,7 +40,6 @@ import {
 // its document, presentation or workbook worker renders it.
 
 const OFFICE_PREVIEW_MAX_BYTES = 50 * 1024 * 1024;
-const TOO_LARGE_CODE = "office-file-too-large";
 
 const OpenXmlKind = Schema.Literals(["docx", "xlsx", "pptx"]);
 type OpenXmlKind = typeof OpenXmlKind.Type;
@@ -48,12 +49,17 @@ export const OpenXmlPreviewProps = Schema.Struct({
   name: Schema.String,
   kind: OpenXmlKind,
   theme: Schema.Literals(["dark", "light"]),
+  /** The app and environment share a machine: no download limit, as apps/web's isLocalFile. */
+  isLocalFile: Schema.optional(Schema.Boolean),
 });
 
 const ScrollRequest = Schema.Struct({ index: Schema.Number, id: Schema.Number });
 
 const OpenXmlPreviewModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
+  /** The download passed the preview's limit; Load anyway reads it whole. */
+  tooLarge: Schema.NullOr(Schema.Struct({ sizeBytes: Schema.optional(Schema.Number) })),
+  allowLargeFile: Schema.Boolean,
   incorrectPassword: Schema.NullOr(Schema.Boolean),
   /** The file is ready for its renderer. */
   prepared: Schema.Boolean,
@@ -74,6 +80,7 @@ const OpenXmlPreviewMessage = UiSchema.TaggedEnum({
   ChangedSlide: { index: Schema.Number, count: Schema.Number },
   PressedSlide: { index: Schema.Number },
   Failed: { failure: PreviewFailure },
+  PressedLoadAnyway: {},
 });
 type OpenXmlPreviewMessage = typeof OpenXmlPreviewMessage.Type;
 
@@ -135,7 +142,11 @@ const failed = (error: PreviewError) =>
     failure:
       error.code === undefined
         ? { message: error.message }
-        : { code: error.code, message: error.message },
+        : {
+            code: error.code,
+            message: error.message,
+            ...(error.sizeBytes === undefined ? {} : { sizeBytes: error.sizeBytes }),
+          },
   });
 
 /** The worker's answer: a password ask, a failure, or the file ready for its renderer. */
@@ -158,7 +169,7 @@ const settle = (
 
 /** Downloads the file and prepares it in a fresh worker; 30 s, as apps/web's. */
 class PrepareOpenXml extends Command.Service<PrepareOpenXml>()("t3/files/PrepareOpenXml", {
-  args: { url: Schema.String, kind: OpenXmlKind },
+  args: { url: Schema.String, kind: OpenXmlKind, allowLargeFile: Schema.Boolean },
   success: OpenXmlPreviewMessage,
   mode: "switch",
 }) {
@@ -166,12 +177,13 @@ class PrepareOpenXml extends Command.Service<PrepareOpenXml>()("t3/files/Prepare
     Effect.gen(function* () {
       const session = yield* OpenXmlSession;
       const http = yield* HttpClient.HttpClient;
-      return ({ url, kind }) =>
+      return ({ url, kind, allowLargeFile }) =>
         Effect.gen(function* () {
           yield* session.worker.start;
-          const bytes = yield* readPreviewBytes(url, OFFICE_PREVIEW_MAX_BYTES, TOO_LARGE_CODE).pipe(
-            Effect.provideService(HttpClient.HttpClient, http),
-          );
+          const bytes = yield* readPreviewBytes(
+            url,
+            allowLargeFile ? Infinity : OFFICE_PREVIEW_MAX_BYTES,
+          ).pipe(Effect.provideService(HttpClient.HttpClient, http));
           const result = yield* session.worker.ask(
             { type: "open", kind, bytes },
             { answers: () => true, timeout: "30 seconds", transfer: [bytes] },
@@ -279,6 +291,8 @@ export const OpenXmlPreviewNoDeps = Html.component({
   init: ($) =>
     $.set({
       error: null,
+      tooLarge: null,
+      allowLargeFile: $.props.isLocalFile === true,
       incorrectPassword: null,
       prepared: false,
       truncated: false,
@@ -287,7 +301,13 @@ export const OpenXmlPreviewNoDeps = Html.component({
       slide: 0,
       slides: 0,
       scroll: null,
-    }).run(PrepareOpenXml.make({ url: $.props.url, kind: $.props.kind })),
+    }).run(
+      PrepareOpenXml.make({
+        url: $.props.url,
+        kind: $.props.kind,
+        allowLargeFile: $.props.isLocalFile === true,
+      }),
+    ),
   update: {
     RequestedPassword: ($, { incorrect }) => $.evolve({ incorrectPassword: incorrect }),
     SubmittedPassword: ($, { password }) =>
@@ -307,8 +327,17 @@ export const OpenXmlPreviewNoDeps = Html.component({
           failure.code === undefined && failure.message === ""
             ? m(msg("Could not render this Office document."))
             : previewFailureText(m, failure),
+        tooLarge: isDownloadTooLarge(failure)
+          ? failure.sizeBytes === undefined
+            ? {}
+            : { sizeBytes: failure.sizeBytes }
+          : null,
       });
     },
+    PressedLoadAnyway: ($) =>
+      $.evolve({ error: null, tooLarge: null, allowLargeFile: true }).run(
+        PrepareOpenXml.make({ url: $.props.url, kind: $.props.kind, allowLargeFile: true }),
+      ),
   },
   view: (h, model) => {
     const props = h.props;
@@ -329,6 +358,20 @@ export const OpenXmlPreviewNoDeps = Html.component({
         .attr("title", label)
         .children(icon(node));
 
+    if (model.error !== null && model.tooLarge !== null)
+      return SurfaceFailure(
+        h,
+        m,
+        model.error,
+        undefined,
+        model.allowLargeFile
+          ? undefined
+          : {
+              onPress: OpenXmlPreviewMessage.PressedLoadAnyway(),
+              sizeBytes: model.tooLarge.sizeBytes,
+              src: props.url,
+            },
+      );
     if (model.error !== null) return NoPreview(h, m, model.error);
     return h.div.class("flex min-h-0 flex-1 flex-col overflow-hidden").children(
       model.incorrectPassword !== null

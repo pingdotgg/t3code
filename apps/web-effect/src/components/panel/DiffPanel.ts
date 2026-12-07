@@ -105,7 +105,7 @@ import type { M as Messages } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { isElectron } from "../../lib/desktop.ts";
-import { commentSendShortcut } from "../../lib/keybindings.ts";
+import { commentSendShortcut, isCommentSendKey } from "../../lib/keybindings.ts";
 import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import { FileTypeIcon } from "./panelIcons.ts";
@@ -165,6 +165,10 @@ export const DiffPanelProps = Schema.Struct({
   revealRequest: Schema.optional(Schema.NullOr(DiffRevealRequest)),
   /** The project's remote, which links a commit's SHA to its code host. */
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
+  /** False while the panel is closed or another tab is in front: its diffs are not read then. */
+  onScreen: Schema.optional(Schema.Boolean),
+  /** apps/web's workspace mutation id: a move reads the branch or working tree diff again. */
+  workspaceRevision: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type DiffPanelProps = typeof DiffPanelProps.Type;
 
@@ -198,6 +202,8 @@ const CommentDraft = Schema.Struct({
 type FilePatchStatus = "loading" | "loaded" | "partial" | "failed";
 
 export const DiffPanelModel = Schema.Struct({
+  /** The workspace revision the git diff was last read under. */
+  diffRevision: Schema.NullOr(Schema.String),
   /** "branch", "unstaged", "turn:<count>", "commit:<sha>" or "tool-call:<timeline item id>". */
   scope: Schema.String,
   scopeMenuOpen: Schema.Boolean,
@@ -302,6 +308,7 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   PickedGitRepository: { value: Schema.String },
   /** The thread's repositories or its folder's Git status changed. */
   ObservedRepositories: {},
+  ChangedWorkspaceRevision: { revision: Schema.NullOr(Schema.String) },
   ScrolledFiles: { first: Schema.Number, last: Schema.Number, scrolling: Schema.Boolean },
   PickedLayout: { layout: DiffLayout },
   ToggledWrap: {},
@@ -353,7 +360,7 @@ export const DiffPanelEvents = UiSchema.TaggedEnum({
 export type DiffPanelEvents = typeof DiffPanelEvents.Type;
 
 /** Reads the shown git diff again, past its cached reads; the files shown stay until it answers. */
-class RefreshDiff extends Command.Service<RefreshDiff>()("t3/panel/RefreshDiff", {
+export class RefreshDiff extends Command.Service<RefreshDiff>()("t3/panel/RefreshDiff", {
   args: DiffQueries.GitComparison,
   success: Component.Noop,
 }) {
@@ -927,11 +934,13 @@ function buildTreeRows(
   return rows;
 }
 
-/** apps/web's formatCompactDiffCount: 156376 reads "156k". */
-const compactCount = (value: number): string => {
+/** apps/web's formatCompactDiffCount: 156376 reads "156k", 1250 "1.3k" in the app's language. */
+export const compactCount = (value: number, locale: string): string => {
   const scaled = (divisor: number, suffix: string) => {
     const n = value / divisor;
-    return `${n < 10 ? n.toFixed(1).replace(/\.0$/, "") : Math.round(n)}${suffix}`;
+    // Rounded from the integer count, so an exact half-step such as 1250 rounds up.
+    const tenths = Math.round(value / (divisor / 10)) / 10;
+    return `${n < 10 ? new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(tenths) : Math.round(n)}${suffix}`;
   };
   if (value < 1000) return String(value);
   if (value < 999_500) return scaled(1000, "k");
@@ -1314,20 +1323,24 @@ export const DiffPanelNoDeps = Html.component({
     gitDiff: {
       query: DiffQueries.GitDiffStream,
       args: ({ model, props, queries, reads }) =>
-        gitComparisonOf(props, model, queries, ignoreWhitespaceOf(model, reads)) ?? undefined,
+        props.onScreen === false
+          ? undefined
+          : (gitComparisonOf(props, model, queries, ignoreWhitespaceOf(model, reads)) ?? undefined),
       onChange: (result) => (settled(result) ? DiffPanelMessage.LoadedDiff() : undefined),
     },
     turnDiff: {
       query: DiffQueries.TurnDiffQuery,
       args: ({ model, props, reads }) =>
-        turnRangeOf(props, model, ignoreWhitespaceOf(model, reads)) ?? undefined,
+        props.onScreen === false
+          ? undefined
+          : (turnRangeOf(props, model, ignoreWhitespaceOf(model, reads)) ?? undefined),
       onChange: (result) => (settled(result) ? DiffPanelMessage.LoadedDiff() : undefined),
     },
     images: {
       queryMany: DiffQueries.DiffImageUrlQuery,
       args: ({ model, props, queries }) => {
         const diff = shownDiff(props, model, queries);
-        if (diff === null || props.cwd.length === 0) return [];
+        if (diff === null || props.cwd.length === 0 || props.onScreen === false) return [];
         const reads = patchesByPath(queries.patches);
         return shownFiles(model, diff).visible.flatMap(({ id, patch }) => {
           const read = diff.lazy ? reads.get(patch.path) : undefined;
@@ -1355,13 +1368,15 @@ export const DiffPanelNoDeps = Html.component({
     patches: {
       queryMany: DiffQueries.FilePatchQuery,
       args: ({ model, props, queries, reads }) =>
-        patchArgs(
-          props,
-          model,
-          shownDiff(props, model, queries),
-          repositoriesOf(props, model, queries).gitCwd,
-          ignoreWhitespaceOf(model, reads),
-        ),
+        props.onScreen === false
+          ? []
+          : patchArgs(
+              props,
+              model,
+              shownDiff(props, model, queries),
+              repositoriesOf(props, model, queries).gitCwd,
+              ignoreWhitespaceOf(model, reads),
+            ),
       onChange: (_, changes) =>
         changes.some(({ result }) => settled(result))
           ? DiffPanelMessage.SettledFilePatch()
@@ -1387,6 +1402,7 @@ export const DiffPanelNoDeps = Html.component({
     const view = viewStates.get(threadKey($.props));
     const anchors = view?.anchors ?? {};
     const step = $.set({
+      diffRevision: $.props.workspaceRevision ?? null,
       scope,
       scopeMenuOpen: false,
       turnMenuOpen: false,
@@ -1464,6 +1480,18 @@ export const DiffPanelNoDeps = Html.component({
           );
     },
     ObservedRepositories: ($) => $.evolve(withTurnOnlyScope($, $.model)),
+    // apps/web's canRefreshGitDiff: a commit never changes, a turn's diff is its checkpoint's.
+    ChangedWorkspaceRevision: ($, { revision }) => {
+      if (revision === $.model.diffRevision) return $;
+      const next = $.evolve({ diffRevision: revision });
+      const git = gitComparisonOf(
+        $.props,
+        $.model,
+        $.queries,
+        ignoreWhitespaceOf($.model, $.reads),
+      );
+      return git === null || git.source === "commit" ? next : next.run(RefreshDiff.make(git));
+    },
     ActedOnReveal: ($, { seq }) => $.emit(DiffPanelEvents.HandledReveal({ seq })),
     RequestedRevealFile: ($, { path, scope }) => {
       // An empty path selects the scope alone, as a commit link does.
@@ -1778,6 +1806,9 @@ export const DiffPanelNoDeps = Html.component({
     },
   },
   subscriptions: ({ props }) => [
+    Subscription.make("workspace-revision", [props.workspaceRevision ?? null], ([revision]) =>
+      Stream.succeed(DiffPanelMessage.ChangedWorkspaceRevision({ revision })),
+    ),
     props.revealRequest != null &&
       Subscription.make(
         `reveal:${props.revealRequest.seq}`,
@@ -2502,11 +2533,11 @@ export const DiffPanelNoDeps = Html.component({
                       h.span
                         .attr("aria-hidden", "true")
                         .class("font-mono text-diff-addition-foreground")
-                        .children(`+${compactCount(additions)}`),
+                        .children(`+${compactCount(additions, h.reads.i18n.locale)}`),
                       h.span
                         .attr("aria-hidden", "true")
                         .class("font-mono text-diff-deletion-foreground")
-                        .children(`-${compactCount(deletions)}`),
+                        .children(`-${compactCount(deletions, h.reads.i18n.locale)}`),
                     )
                 : null,
               // apps/web's RefreshIcon: the same glyph, spinning while the diff reads.
@@ -2738,11 +2769,11 @@ export const DiffPanelNoDeps = Html.component({
                 h.span
                   .attr("aria-hidden", "true")
                   .class("font-mono text-diff-addition-foreground")
-                  .children(`+${compactCount(file.patch.additions)}`),
+                  .children(`+${compactCount(file.patch.additions, h.reads.i18n.locale)}`),
                 h.span
                   .attr("aria-hidden", "true")
                   .class("font-mono text-diff-deletion-foreground")
-                  .children(`-${compactCount(file.patch.deletions)}`),
+                  .children(`-${compactCount(file.patch.deletions, h.reads.i18n.locale)}`),
               ),
           ),
         collapsed
@@ -3360,8 +3391,7 @@ const commentDraftView = (
         .on("input", ({ value }) => DiffPanelMessage.UpdatedComment({ text: value }))
         .on(
           "keydown",
-          ({ key, meta, ctrl }) =>
-            key === "Enter" && (meta || ctrl) ? DiffPanelMessage.SubmittedComment() : undefined,
+          (press) => (isCommentSendKey(press) ? DiffPanelMessage.SubmittedComment() : undefined),
           { preventDefault: true },
         ),
       h.div.class("mt-1.5 flex flex-wrap items-center gap-1").children(

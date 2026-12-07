@@ -1,9 +1,10 @@
-import type { RunId } from "@t3tools/contracts";
+import type { KeybindingShortcut, RunId } from "@t3tools/contracts";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { trimMessageText } from "@t3tools/shared/model";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
 import { msg, part, plural } from "gt-i18n";
@@ -12,7 +13,8 @@ import { ArrowUp, CalendarClock, Clock3, MessagesSquare } from "lucide";
 
 import type { ImageRef, ThreadMeta } from "../../domain/thread/timeline.ts";
 import type { PendingQueuedSend } from "../composer/pendingQueuedSends.ts";
-import { Button, InlineButton, LucideIcon } from "../../ui/index.ts";
+import { Button, InlineButton, Kbd, KbdGroup, LucideIcon } from "../../ui/index.ts";
+import { formatShortcutKeyParts, formatShortcutLabel } from "../../lib/keybindings.ts";
 import { Icons } from "../Icons.ts";
 import { AttachmentImage } from "./AttachmentImage.ts";
 import { ThreadIcons } from "./threadIcons.ts";
@@ -34,9 +36,11 @@ const QUEUE_VISIBLE_ROWS = 3;
 const queuedPreviewText = (text: string) =>
   isAttachmentOnlyBootstrapPrompt(text)
     ? ""
-    : composerFileLinksToPlainText(
-        replaceComposerContextReferences(text, (reference) => reference.label),
-      ).trim();
+    : trimMessageText(
+        composerFileLinksToPlainText(
+          replaceComposerContextReferences(text, (reference) => reference.label),
+        ),
+      );
 
 /**
  * apps/web QueuedRunsControl's "Send now" tooltip for what sending does right now, with the steer
@@ -140,8 +144,8 @@ export function QueuedMessages<Msg>(
     readonly workspaceMissing: boolean;
     readonly showAll: boolean;
     readonly editingRunId: RunId | null;
-    /** `thread.steerQueuedMessage`'s and `thread.editQueuedMessage`'s shortcut labels. */
-    readonly steerShortcut: string | null;
+    /** `thread.steerQueuedMessage`'s shortcut, and `thread.editQueuedMessage`'s label. */
+    readonly steerShortcut: KeybindingShortcut | null;
     readonly editShortcut: string | null;
     /** apps/web queuedRunEditBlockedReason: why no queued message opens in the composer now. */
     readonly editBlockedReason: string | null;
@@ -254,10 +258,30 @@ export function QueuedMessages<Msg>(
                                 queuedSendLabel(
                                   m,
                                   queued.send,
-                                  index === 0 ? options.steerShortcut : null,
+                                  index === 0 && options.steerShortcut !== null
+                                    ? formatShortcutLabel(options.steerShortcut)
+                                    : null,
                                 ),
                               )
-                              .children(LucideIcon(h, ArrowUp, { size: 12 }), m(msg("Send now"))),
+                              .children(
+                                LucideIcon(h, ArrowUp, { size: 12 }),
+                                m(msg("Send now")),
+                                index === 0 &&
+                                  options.steerShortcut !== null &&
+                                  h.span
+                                    .attr("aria-hidden", "true")
+                                    .class("inline-flex pointer-coarse:hidden")
+                                    .children(
+                                      KbdGroup(h).children(
+                                        ...formatShortcutKeyParts(options.steerShortcut).map(
+                                          (part, at, parts) =>
+                                            Kbd(h)
+                                              .key(at === parts.length - 1 ? "key" : part)
+                                              .children(part),
+                                        ),
+                                      ),
+                                    ),
+                              ),
                           // The span keeps the tooltip, and its reason, on a disabled button.
                           h.span
                             .key("edit")

@@ -11,6 +11,7 @@ import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   isMacPlatform,
   matchesKeybindingShortcut,
+  resolveShortcutForComposerModifier,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
 
@@ -64,6 +65,15 @@ export interface ShortcutOptions {
 /** apps/web's inline comment hint: the platform's own send shortcut. */
 export const commentSendShortcut = (platform = currentPlatform()) =>
   `${isMacPlatform(platform) ? "⌘" : "Ctrl"} + Enter`;
+
+/** apps/web's isCommentSubmitShortcut: only a bare Cmd/Ctrl+Enter sends a comment. */
+export const isCommentSendKey = (press: {
+  readonly key: string;
+  readonly meta: boolean;
+  readonly ctrl: boolean;
+  readonly shift: boolean;
+  readonly alt: boolean;
+}) => press.key === "Enter" && (press.meta || press.ctrl) && !press.shift && !press.alt;
 
 export function currentPlatform(): string {
   return typeof navigator === "undefined" ? "" : navigator.platform;
@@ -154,7 +164,11 @@ export function resolveShortcutCommand(
       const binding = keybindings[index];
       if (!binding) continue;
       if (!evaluateWhen(binding.whenAst, context)) continue;
-      if (!matchesPress(press, binding.shortcut, platform, allowDottedIFallback)) continue;
+      const shortcut = resolveShortcutForComposerModifier(
+        binding,
+        context.composerRequiresModifier === true,
+      );
+      if (!matchesPress(press, shortcut, platform, allowDottedIFallback)) continue;
       return binding.command;
     }
     return null;
@@ -197,10 +211,14 @@ export function shortcutsForCommand(
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
     if (!binding || !evaluateWhen(binding.whenAst, context)) continue;
-    const key = conflictKey(binding.shortcut, platform);
+    const shortcut = resolveShortcutForComposerModifier(
+      binding,
+      context.composerRequiresModifier === true,
+    );
+    const key = conflictKey(shortcut, platform);
     if (claimed.has(key)) continue;
     claimed.add(key);
-    if (binding.command === command) effective.push(binding.shortcut);
+    if (binding.command === command) effective.push(shortcut);
   }
   return effective;
 }
@@ -224,23 +242,36 @@ export function formatShortcutKeyLabel(key: string): string {
   return key.length === 1 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1);
 }
 
-export function formatShortcutLabel(shortcut: KeybindingShortcut, platform = currentPlatform()) {
+/** apps/web's formatShortcutKeyParts: one key cap per modifier, then the key. */
+export function formatShortcutKeyParts(
+  shortcut: KeybindingShortcut,
+  platform = currentPlatform(),
+): ReadonlyArray<string> {
   const mac = isMacPlatform(platform);
   const meta = shortcut.metaKey || (shortcut.modKey && mac);
   const ctrl = shortcut.ctrlKey || (shortcut.modKey && !mac);
   const key = formatShortcutKeyLabel(shortcut.key);
   if (mac) {
-    return `${ctrl ? "⌃" : ""}${shortcut.altKey ? "⌥" : ""}${shortcut.shiftKey ? "⇧" : ""}${meta ? "⌘" : ""}${key}`;
+    return [
+      ...(ctrl ? ["⌃"] : []),
+      ...(shortcut.altKey ? ["⌥"] : []),
+      ...(shortcut.shiftKey ? ["⇧"] : []),
+      ...(meta ? ["⌘"] : []),
+      key,
+    ];
   }
   return [
-    ctrl ? "Ctrl" : null,
-    meta ? "Meta" : null,
-    shortcut.altKey ? "Alt" : null,
-    shortcut.shiftKey ? "Shift" : null,
+    ...(ctrl ? ["Ctrl"] : []),
+    ...(meta ? ["Meta"] : []),
+    ...(shortcut.altKey ? ["Alt"] : []),
+    ...(shortcut.shiftKey ? ["Shift"] : []),
     key,
-  ]
-    .filter((part) => part !== null)
-    .join("+");
+  ];
+}
+
+export function formatShortcutLabel(shortcut: KeybindingShortcut, platform = currentPlatform()) {
+  const parts = formatShortcutKeyParts(shortcut, platform);
+  return isMacPlatform(platform) ? parts.join("") : parts.join("+");
 }
 
 export function shortcutLabelForCommand(

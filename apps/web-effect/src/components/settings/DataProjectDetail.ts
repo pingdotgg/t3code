@@ -176,6 +176,7 @@ export function ProjectDetail(
                   models: model.models,
                   optionValues: traitValues(modelSelection),
                   showOptions: true,
+                  offerSetup: "agents",
                   optionsLabel: m(
                     msg`${{ model: m(msg("Project model")) }} ${{ option: m(msg({ context: "heading for model options" })`Options`) }}`,
                   ),

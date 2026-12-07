@@ -1600,8 +1600,8 @@ export const IssueDetailPanel = Html.component({
                       .onMount(RefocusCommentBox({ posting: pending === "comment" }))
                       .value(model.commentDraft)
                       .on("input", ({ value }) => Msg.UpdatedCommentDraft({ value }))
-                      .on("keydown", ({ key, meta, ctrl, shift, composing, repeat }) =>
-                        key === "Enter" && (meta || ctrl) && !shift && !composing && !repeat
+                      .on("keydown", ({ key, meta, ctrl, shift, alt, composing, repeat }) =>
+                        key === "Enter" && (meta || ctrl) && !shift && !alt && !composing && !repeat
                           ? Msg.PressedSubmitComment()
                           : undefined,
                       ),

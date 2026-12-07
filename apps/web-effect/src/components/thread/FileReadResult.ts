@@ -61,8 +61,16 @@ export function FileReadResult<Msg>(
             h.span
               .class("shrink-0 text-muted-foreground tabular-nums")
               .children(
-                h.span.attr("aria-hidden", "true").children(`L${lineStart}-${lineEnd}`),
-                h.span.class("sr-only").children(m(msg`Lines ${{ lineStart }}–${{ lineEnd }}`)),
+                h.span
+                  .attr("aria-hidden", "true")
+                  .children(lineStart === lineEnd ? `L${lineStart}` : `L${lineStart}-${lineEnd}`),
+                h.span
+                  .class("sr-only")
+                  .children(
+                    lineStart === lineEnd
+                      ? m(msg`Line ${{ lineStart }}`)
+                      : m(msg`Lines ${{ lineStart }}–${{ lineEnd }}`),
+                  ),
               ),
         ),
       h.div

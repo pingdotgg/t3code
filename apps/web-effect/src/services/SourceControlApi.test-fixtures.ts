@@ -1161,6 +1161,7 @@ export const makeMemory = (environmentId: EnvironmentId) =>
         runStackedAction: () => Effect.void,
         linkPullRequestToThread: () => Effect.void,
         pullRequestRefreshes: Stream.never,
+        pullRequestRefreshesFor: () => Stream.never,
       } satisfies SourceControlApi["Service"];
     }),
   );

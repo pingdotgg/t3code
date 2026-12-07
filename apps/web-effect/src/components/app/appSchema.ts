@@ -10,11 +10,13 @@ import {
 import * as Schema from "effect/Schema";
 
 import { ThemeMode, ThemePaletteId } from "../../lib/theme.ts";
-import { AppRoute } from "../../routes.ts";
+import { AppRoute, DraftId } from "../../routes.ts";
 import { EnvironmentEntry } from "../../services/Environments.ts";
 import { StarPromptChoice } from "../../services/GitHubStarPrompt.ts";
 import { PermissionNoticeChoice } from "../../services/PermissionUpdateNotices.ts";
 import { PaletteLinkedThreads } from "../sidebar/sidebarSchema.ts";
+import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
+import { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
 import { ThreadAsk } from "../thread/messages.ts";
 import { WorkspaceFolderTarget } from "../thread/threadWorkspace.ts";
 import { UnlistedThread } from "./appRouting.ts";
@@ -129,6 +131,8 @@ export const AppModel = Schema.Struct({
   request: Schema.NullOr(AppRequest),
   /** The last `seq` given to an ask. */
   requestSeq: Schema.Number,
+  /** apps/web's send-and-next: the sidebar's next row after `from`, asked once per `seq`. */
+  advanceRequest: Schema.NullOr(Schema.Struct({ seq: Schema.Number, from: ScopedThreadRef })),
   error: Schema.NullOr(Schema.String),
   /** What the shown thread's chat publishes of apps/web's shortcut context (its preview). */
   routeShortcuts: Schema.Record(Schema.String, Schema.Boolean),
@@ -183,9 +187,26 @@ export const AppMessage = UiSchema.TaggedEnum({
     runtimeMode: Schema.optional(Schema.Literals(["full-access", "auto", "approval-required"])),
     prompt: Schema.String,
   },
+  /** apps/web's startAsk: a draft with the question and its context, the pull request beside it. */
+  RequestedOpenAskDraft: { project: ScopedProjectRef, prompt: Schema.String, draft: AskDraft },
+  OpenedAskDraft: {
+    draftId: DraftId,
+    thread: ScopedThreadRef,
+    reviewComments: Schema.Array(ReviewCommentContext),
+    /** The draft's right panel opens on the pull request's Guide. */
+    keepGuide: Schema.Boolean,
+  },
   RequestedSettleThread: {
     thread: ScopedThreadRef,
     nextThread: Schema.optional(Schema.NullOr(ScopedThreadRef)),
+  },
+  /** A send-and-next from `thread`'s composer: open the sidebar's next thread. */
+  RequestedNextThread: { thread: ScopedThreadRef },
+  /** The sidebar's answer to `advanceRequest`. */
+  AdvancedFromThread: {
+    seq: Schema.Number,
+    from: ScopedThreadRef,
+    next: Schema.NullOr(ScopedThreadRef),
   },
   RequestedUnsettleThread: { thread: ScopedThreadRef },
   RequestedArchiveThread: { thread: ScopedThreadRef },

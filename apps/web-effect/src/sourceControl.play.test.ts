@@ -156,12 +156,6 @@ it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stac
     yield* play.click(HtmlLocator.role("button", { name: "rocket" }));
     yield* play.expect(Locator.text("Reaction added")).toExist();
 
-    yield* play.click(HtmlLocator.role("button", { name: "More pull request actions" }));
-    yield* play.click(HtmlLocator.role("menuitem", { name: "Ask a question" }));
-    yield* play.type(HtmlLocator.label("Question about this pull request"), "Why a layer?");
-    yield* play.click(HtmlLocator.role("button", { name: "Ask in a thread" }));
-    yield* play.expect(HtmlLocator.label("Question about this pull request")).toBeAbsent();
-
     yield* play.click(HtmlLocator.role("button", { name: "Check out" }));
     yield* play.click(HtmlLocator.role("menuitem", { name: "In a separate worktree" }));
     yield* play.expect(Locator.text("Checked out")).toExist();
@@ -275,6 +269,22 @@ it.effect("issues: detail activity, state changes, labels and comments", () =>
 
     yield* play.click(HtmlLocator.role("button", { name: "Toggle right panel" }));
     yield* play.expect(Locator.text("Moved to Closed")).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("Cmd/Ctrl+Alt+Enter in an issue's comment box does not post", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
+    yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
+    const box = HtmlLocator.label("Add a comment");
+    yield* play.type(box, "On it");
+    yield* play.keydown(box, "Enter", { ctrl: true, alt: true });
+    yield* play.expectIgnored();
+    yield* play.keydown(box, "Enter", { meta: true, alt: true });
+    yield* play.expectIgnored();
+    yield* play.expect(Locator.text("Comment posted")).toBeAbsent();
+    yield* play.keydown(box, "Enter", { ctrl: true });
+    yield* play.expect(Locator.text("Comment posted")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
 

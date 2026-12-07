@@ -1,7 +1,7 @@
-import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import { searchableMessageSegments, searchablePlanSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
-import { ThreadId } from "@t3tools/contracts";
+import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
+import { ProviderInstanceId, RunId, type ServerConfig, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -15,7 +15,6 @@ import type * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, InputGroup, LucideIcon } from "../../ui/index.ts";
 import { ServerFindMatch } from "./messages.ts";
 import type { ScrollRequest } from "./ThreadTimeline.ts";
-import type { MarkdownMentions } from "../../lib/markdown/mentions.ts";
 
 export interface ThreadFindMatch {
   readonly rowId: string;
@@ -32,27 +31,33 @@ export interface ThreadFindResult {
 const EMPTY: ThreadFindResult = { total: 0, hits: [], rowIds: new Set() };
 
 // The projection keeps unchanged rows by identity, so a row's text is built once.
-const searchTextCache = new WeakMap<ThreadRow, string>();
+const searchTextCache = new WeakMap<ThreadRow, ReadonlyArray<string>>();
 
-/** What find searches in a row: the messages and plans, as apps/web's ThreadFind indexes. */
-function searchText(row: ThreadRow): string {
+/** What find searches in a row: the text it shows, as the server's find indexes it for apps/web. */
+function searchText(row: ThreadRow): ReadonlyArray<string> {
   const cached = searchTextCache.get(row);
   if (cached !== undefined) return cached;
-  let text = "";
+  let segments: ReadonlyArray<string> = [];
   switch (row._tag) {
     case "UserMessage":
-      text = isAttachmentOnlyBootstrapPrompt(row.text) ? "" : row.text;
+    case "SentMessage":
+      segments =
+        searchableMessageSegments({ role: "user", text: row.text, streaming: false }) ?? [];
       break;
     case "AssistantMessage":
-    case "SentMessage":
-      text = row.text;
+      segments =
+        searchableMessageSegments({
+          role: "assistant",
+          text: row.text,
+          streaming: row.streaming,
+        }) ?? [];
       break;
     case "ProposedPlan":
-      text = `${proposedPlanTitle(row.markdown) ?? ""}\n${stripDisplayedPlanMarkdown(row.markdown)}`;
+      segments = searchablePlanSegments(row.markdown);
       break;
   }
-  searchTextCache.set(row, text);
-  return text;
+  searchTextCache.set(row, segments);
+  return segments;
 }
 
 let last: {
@@ -69,7 +74,10 @@ export function findInRows(rows: ReadonlyArray<ThreadRow>, query: string): Threa
   const hits: Array<{ rowId: string; count: number }> = [];
   let total = 0;
   for (const row of rows) {
-    const count = countThreadSearchOccurrences(searchText(row), needle);
+    const count = searchText(row).reduce(
+      (sum, segment) => sum + countThreadSearchOccurrences(segment, needle),
+      0,
+    );
     if (count === 0) continue;
     hits.push({ rowId: row.id, count });
     total += count;
@@ -148,6 +156,22 @@ export interface FindSearch {
   readonly debounce: boolean;
 }
 
+/** How the server searches: apps/web's ChatView find options. */
+const FindServerArgs = {
+  /** The server's `threadFindProgressive`: its first match comes before the full count. */
+  progressive: Schema.Boolean,
+  theme: Schema.Literals(["dark", "light"]),
+  /** A server that labels skills itself (`threadFindServerSkills`) reads this provider's. */
+  providerInstanceId: Schema.NullOr(ProviderInstanceId),
+  /** An older server is told the skill labels; null where the server reads them. */
+  skills: Schema.NullOr(
+    Schema.Array(
+      Schema.Struct({ name: Schema.String, displayName: Schema.optional(Schema.String) }),
+    ),
+  ),
+};
+export type FindServer = Schema.Struct.Type<typeof FindServerArgs>;
+
 /** The args of a component's find Command: a search, its thread, and how the server answers. */
 export const FindSearchArgs = {
   threadId: ThreadId,
@@ -155,17 +179,38 @@ export const FindSearchArgs = {
   start: Schema.NullOr(Schema.Struct({ entryId: Schema.String, occurrence: Schema.Number })),
   offset: Schema.Number,
   debounce: Schema.Boolean,
-  /** The server's `threadFindProgressive`: its first match comes before the full count. */
-  progressive: Schema.Boolean,
-  /** apps/web's find `skills`: the server matches a `$skill` mention by the name its chip shows. */
-  skills: Schema.Array(Schema.Struct({ name: Schema.String, displayName: Schema.String })),
-  /** apps/web's find `theme`: the server finds in the text as the thread renders in it. */
-  theme: Schema.Literals(["dark", "light"]),
+  ...FindServerArgs,
 };
 
-/** The skills a thread's messages chip, as its find sends them. */
-export const findSkillsOf = (mentions: MarkdownMentions) =>
-  mentions.skills.map((skill) => ({ name: skill.name, displayName: skill.label }));
+/**
+ * apps/web's find options: the thread's provider labels the skills a message names, read by the
+ * server where it can, and otherwise sent from the provider's skills for the thread's folder.
+ */
+export function findServerOf(
+  config: ServerConfig | null,
+  thread: {
+    readonly theme: "dark" | "light";
+    readonly provider: ProviderInstanceId | null | undefined;
+    readonly cwd: string | null;
+  },
+): FindServer {
+  const providerInstanceId = thread.provider ?? null;
+  const provider = config?.providers.find((entry) => entry.instanceId === providerInstanceId);
+  return {
+    progressive: config?.threadFindProgressive === true,
+    theme: thread.theme,
+    providerInstanceId,
+    skills:
+      config?.threadFindServerSkills === true
+        ? null
+        : (provider === undefined ? [] : resolveProviderSkillsForCwd(provider, thread.cwd)).map(
+            ({ name, displayName }) => ({
+              name,
+              ...(displayName === undefined ? {} : { displayName }),
+            }),
+          ),
+  };
+}
 
 export interface FindResult {
   readonly query: string;
@@ -177,21 +222,17 @@ export interface FindResult {
 /** The server's find over the whole thread, loaded history or not. */
 export function threadFindResults(
   api: ThreadApi.ThreadApi["Service"],
-  args: FindSearch & {
-    readonly threadId: ThreadId;
-    readonly progressive: boolean;
-    readonly skills: ReadonlyArray<{ readonly name: string; readonly displayName: string }>;
-    readonly theme: "dark" | "light";
-  },
+  args: FindSearch & FindServer & { readonly threadId: ThreadId },
 ) {
-  const { threadId, query, start, offset, debounce, progressive, skills, theme } = args;
+  const { threadId, query, start, offset, debounce, progressive, theme } = args;
+  const { providerInstanceId, skills } = args;
   const input = {
     threadId,
     query,
     theme,
-    skills,
     ...(start === null ? {} : { start }),
     ...(offset === 0 ? {} : { offset }),
+    ...(skills !== null ? { skills } : providerInstanceId === null ? {} : { providerInstanceId }),
   };
   return Stream.unwrap(
     (debounce ? Effect.sleep("100 millis") : Effect.void).pipe(
@@ -208,6 +249,7 @@ export function threadFindResults(
           ? null
           : {
               entryId: result.match.entryId,
+              runId: result.match.runId,
               occurrence: result.match.occurrence,
               index: result.activeIndex,
             },
@@ -216,8 +258,14 @@ export function threadFindResults(
   );
 }
 
+/** Rows the timeline lacks sit above its top, in a gap a jump left, or inside a deferred turn. */
 export function hasUnloadedHistory(snapshot: ThreadSnapshot | null): boolean {
-  return snapshot !== null && (snapshot.meta.hasEarlier || snapshot.meta.historyGaps.length > 0);
+  return (
+    snapshot !== null &&
+    (snapshot.meta.hasEarlier ||
+      snapshot.meta.historyGaps.length > 0 ||
+      snapshot.meta.deferredTurnFolds > 0)
+  );
 }
 
 /** The server's find names a message by its message id, any other row by its item id. */
@@ -438,6 +486,7 @@ export function receivedFindPlan(
   readonly patch: Partial<FindModel>;
   readonly settled: boolean;
   readonly loadThroughEntryId: string | null;
+  readonly loadThroughRunId: RunId | null;
 } | null {
   if (query !== model.findQuery.trim()) return null;
   const rows = snapshot?.rows ?? [];
@@ -450,6 +499,7 @@ export function receivedFindPlan(
       },
       settled: !counting,
       loadThroughEntryId: null,
+      loadThroughRunId: null,
     };
   }
   const server = { findServer: { query, total, failed: false, match, counting } };
@@ -460,7 +510,12 @@ export function receivedFindPlan(
     previous.entryId === match.entryId &&
     previous.occurrence === match.occurrence
   ) {
-    return { patch: server, settled: !counting, loadThroughEntryId: null };
+    return {
+      patch: server,
+      settled: !counting,
+      loadThroughEntryId: null,
+      loadThroughRunId: null,
+    };
   }
   const rowId = rowOfEntry(rows, match.entryId);
   // apps/web jumps straight to an old match: only the turns around it load.
@@ -469,11 +524,13 @@ export function receivedFindPlan(
         patch: { ...server, findRevealEntryId: match.entryId },
         settled: !counting,
         loadThroughEntryId: match.entryId,
+        loadThroughRunId: match.runId,
       }
     : {
         patch: { ...server, findRevealEntryId: null, ...revealFindRow(model, rowId) },
         settled: !counting,
         loadThroughEntryId: null,
+        loadThroughRunId: null,
       };
 }
 

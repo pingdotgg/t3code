@@ -13,8 +13,10 @@ import {
   workflowAgentSummary,
   workflowAnswer,
   workflowFlowFocus,
+  workflowOneLine,
   workflowPausedBeat,
   workflowResultLines,
+  workflowRunChildren,
   workflowRunNow,
   workflowSaidStart,
   workflowStepReferences,
@@ -288,6 +290,28 @@ export const WorkflowRunFeed = Html.component({
           }),
         }),
     },
+    // apps/web reads the parent on its own when the list has dropped it, so its link still shows.
+    parent: {
+      query: GetWorkflowRun,
+      args: ({ props, queries }) =>
+        Option.match(AsyncResult.value(queries.runs), {
+          onNone: () => undefined,
+          onSome: (snapshot) => {
+            const detail = Option.getOrNull(AsyncResult.value(queries.detail));
+            const run = withWorkflowRun(snapshot, detail).runs.find(
+              (candidate) => candidate.runId === props.runId,
+            );
+            const parentId = run?.parentRunId ?? null;
+            return parentId === null || snapshot.runs.some((other) => other.runId === parentId)
+              ? undefined
+              : {
+                  environmentId: props.environmentId,
+                  runId: parentId,
+                  revision: revisionOf(snapshot, parentId),
+                };
+          },
+        }),
+    },
   },
 })
   .make({
@@ -388,7 +412,14 @@ export const WorkflowRunFeed = Html.component({
       const clockMs = model.nowMs ?? Date.now();
       const ended = run.endedAt !== null;
       const nowMs = ended ? Date.parse(run.endedAt ?? run.updatedAt) : clockMs;
-      const parent = all.find((candidate) => candidate.run.runId === run.parentRunId)?.run ?? null;
+      const parent =
+        all.find((candidate) => candidate.run.runId === run.parentRunId)?.run ??
+        Option.getOrNull(
+          Option.filter(
+            Option.map(AsyncResult.value(h.queries.parent), (read) => read.run),
+            (read) => read.runId === run.parentRunId,
+          ),
+        );
       const detailError = Option.getOrNull(
         Option.map(AsyncResult.error(h.queries.detail), WorkflowsApi.workflowsErrorText),
       );
@@ -412,7 +443,7 @@ export const WorkflowRunFeed = Html.component({
               buildWorkflowTimeline({
                 run,
                 steps,
-                children: node.children.map((child) => child.run),
+                children: workflowRunChildren(node, detail),
                 nowMs,
               }),
             );
@@ -1108,6 +1139,7 @@ export const WorkflowRunFeed = Html.component({
       const beatRow = (beat: WorkflowBeat, sub = false) => {
         const asks = questionOf(beat) !== null;
         const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
+        const said = beat.kind === "agent" ? workflowAgentSummary(beat).said : null;
         return TimelineRow({
           key: `step:${beat.name}`,
           tone: beatTone(beat, asks),
@@ -1115,7 +1147,7 @@ export const WorkflowRunFeed = Html.component({
           aside: asks
             ? m(msg({ context: "a workflow step waits on a person's answer" })`Asks you`)
             : beat.status === "failed"
-              ? (beat.detail ?? m(msg("failed")))
+              ? workflowOneLine(beat.detail ?? m(msg("failed")))
               : answer !== null
                 ? answer.choice
                 : beat.status === "running"
@@ -1126,7 +1158,9 @@ export const WorkflowRunFeed = Html.component({
                       : beat.kind === "queue"
                         ? queuedText(beat.ahead, m)
                         : null
-                  : null,
+                  : said === null
+                    ? null
+                    : workflowOneLine(said),
           duration:
             beat.status === "running" && beat.kind === "ask"
               ? null

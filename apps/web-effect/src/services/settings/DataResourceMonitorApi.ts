@@ -12,6 +12,7 @@ import * as Stream from "effect/Stream";
 
 import type * as Environments from "../Environments.ts";
 import * as T3Rpc from "../T3Rpc.ts";
+import { incrementalHistory } from "../incrementalHistory.ts";
 
 export class ResourceMonitorRequestError extends Schema.TaggedError<ResourceMonitorRequestError>()(
   "ResourceMonitorRequestError",
@@ -64,38 +65,44 @@ export interface DataResourceMonitorApi {
   >;
 }
 
-export const make = Effect.map(T3Rpc.T3Rpc, (rpc): DataResourceMonitorApi => ({
-  resourceTelemetry: rpc
-    .follow((client) => client[WS_METHODS.subscribeResourceTelemetry]({}))
-    .pipe(
-      Stream.mapError(
-        (cause) => new ResourceMonitorRequestError({ operation: "resourceTelemetry", cause }),
-      ),
+export const make = Effect.map(T3Rpc.T3Rpc, (rpc): DataResourceMonitorApi => {
+  const readHistory = incrementalHistory((input: ResourceTelemetryHistoryInput) =>
+    Effect.flatMap(rpc.client, (client) =>
+      client[WS_METHODS.serverGetResourceTelemetryHistory](input),
     ),
-  resourceTelemetryHistory: Effect.fn("SettingsDataApi.resourceTelemetryHistory")(
-    function* (input) {
+  );
+  return {
+    resourceTelemetry: rpc
+      .follow((client) => client[WS_METHODS.subscribeResourceTelemetry]({}))
+      .pipe(
+        Stream.mapError(
+          (cause) => new ResourceMonitorRequestError({ operation: "resourceTelemetry", cause }),
+        ),
+      ),
+    resourceTelemetryHistory: Effect.fn("SettingsDataApi.resourceTelemetryHistory")(
+      function* (input) {
+        return yield* readHistory(input).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ResourceMonitorRequestError({ operation: "resourceTelemetryHistory", cause }),
+          ),
+        );
+      },
+    ),
+    retryResourceTelemetry: Effect.gen(function* () {
       const client = yield* rpc.client;
-      return yield* client[WS_METHODS.serverGetResourceTelemetryHistory](input).pipe(
+      yield* client[WS_METHODS.serverRetryResourceTelemetry]({}).pipe(
+        Effect.mapError((cause) => new ResourceMonitorRequestError({ operation: "retry", cause })),
+      );
+    }),
+    sendProcessSignal: Effect.fn("SettingsDataApi.sendProcessSignal")(function* (input) {
+      const client = yield* rpc.client;
+      const result = yield* client[WS_METHODS.serverSignalProcess](input).pipe(
         Effect.mapError(
-          (cause) =>
-            new ResourceMonitorRequestError({ operation: "resourceTelemetryHistory", cause }),
+          (cause) => new ProcessSignalError({ pid: input.pid, signal: input.signal, cause }),
         ),
       );
-    },
-  ),
-  retryResourceTelemetry: Effect.gen(function* () {
-    const client = yield* rpc.client;
-    yield* client[WS_METHODS.serverRetryResourceTelemetry]({}).pipe(
-      Effect.mapError((cause) => new ResourceMonitorRequestError({ operation: "retry", cause })),
-    );
-  }),
-  sendProcessSignal: Effect.fn("SettingsDataApi.sendProcessSignal")(function* (input) {
-    const client = yield* rpc.client;
-    const result = yield* client[WS_METHODS.serverSignalProcess](input).pipe(
-      Effect.mapError(
-        (cause) => new ProcessSignalError({ pid: input.pid, signal: input.signal, cause }),
-      ),
-    );
-    return { signaled: result.signaled, message: Option.getOrNull(result.message) };
-  }),
-}));
+      return { signaled: result.signaled, message: Option.getOrNull(result.message) };
+    }),
+  };
+});

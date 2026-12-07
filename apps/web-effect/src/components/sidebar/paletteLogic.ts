@@ -1,5 +1,7 @@
 import {
   foldSearchQuery,
+  isMessagePhraseMatch,
+  isWholeNameMatch,
   PALETTE_MESSAGE_LIMIT,
   rankSearchGroups,
   projectSearchPathTerm,
@@ -7,6 +9,7 @@ import {
   scoreThreadSearch,
   type SearchMatchHint,
 } from "@t3tools/shared/paletteSearch";
+import type { MatchRange } from "../palette/filePickerMatches.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -201,6 +204,8 @@ export interface PaletteEnvironment {
   readonly desktopLocal?: boolean | undefined;
   /** The desktop app's WSL backend, which gets its own "Open WSL folder" row. */
   readonly wsl?: boolean | undefined;
+  /** Pinned on this device, so the environment lists show it first. */
+  readonly pinned?: boolean | undefined;
 }
 
 /** A port the desktop forwards from another environment, and its address on this machine. */
@@ -261,6 +266,21 @@ export const NO_CAPABILITIES: PaletteCapabilities = {
   threadMoves: false,
 };
 
+/** apps/web's ProjectPinButton target on a palette row. */
+export type PalettePin =
+  | {
+      readonly _tag: "Environment";
+      readonly environmentId: EnvironmentId;
+      readonly name: string;
+      readonly pinned: boolean;
+    }
+  | {
+      readonly _tag: "Project";
+      readonly project: ScopedProjectRef;
+      readonly name: string;
+      readonly pinned: boolean;
+    };
+
 export interface PaletteItem {
   /** The row's DOM id and React-style key; thread rows embed the thread's `threadKey`. */
   readonly id: string;
@@ -270,6 +290,13 @@ export interface PaletteItem {
   readonly description?: string | undefined;
   /** What search matches in place of `description`, when it differs from what the row shows. */
   readonly searchDescription?: string | undefined;
+  /** apps/web's file picker: the typed characters found in `label` and `description`, set bold. */
+  readonly fuzzy?:
+    | {
+        readonly label: ReadonlyArray<MatchRange>;
+        readonly description: ReadonlyArray<MatchRange>;
+      }
+    | undefined;
   /** A thread row's second line, apps/web's ThreadCommandSubtitle. */
   readonly subtitle?: ThreadSubtitle | undefined;
   /** A thread row's status before its title, apps/web's ThreadRowLeadingStatus pill. */
@@ -283,6 +310,8 @@ export interface PaletteItem {
   /** Ranked last in its group, as apps/web's secondary settings rows. */
   readonly secondary?: boolean | undefined;
   readonly action: PaletteAction;
+  /** A pin beside the row, which the thread pin shortcut also toggles while it's highlighted. */
+  readonly pin?: PalettePin | undefined;
   readonly disabled?: boolean;
   readonly thread?: SidebarThread;
   readonly projectTitle?: string;
@@ -434,6 +463,8 @@ export interface PaletteInput {
   readonly olderThreads?: ReadonlyArray<SidebarThread> | undefined;
   /** Connected environments; with two or more, adding a project asks which one first. */
   readonly environments?: ReadonlyArray<PaletteEnvironment> | undefined;
+  /** The environments' order when a row was pinned, so rows stay in place while open. */
+  readonly heldEnvironmentOrder?: ReadonlyArray<EnvironmentId> | undefined;
   /** How many machines are saved, connected or not; with two or more, search matches their names. */
   readonly environmentCount?: number | undefined;
   readonly capabilities?: PaletteCapabilities | undefined;
@@ -607,6 +638,16 @@ function projectThreadItems(input: PaletteContext, idPrefix: string): ReadonlyAr
       searchDescription: projectSearchPathTerm(project.workspaceRoot),
       keywords: [`New thread in ${project.title}`, project.repoName ?? ""],
       action: { _tag: "CreateThread", project: project.ref },
+      pin: projectGroupMembers(project).every((member) =>
+        input.caps.projectOrganization.includes(member.environmentId),
+      )
+        ? {
+            _tag: "Project",
+            project: project.ref,
+            name: project.title,
+            pinned: project.pinned === true,
+          }
+        : undefined,
     }));
 }
 
@@ -1299,13 +1340,20 @@ function addProjectSourceGroups(
 const isSearchSubmenu = (submenu: string) => submenu === "files" || submenu === "contents";
 
 /** The connected environments, this device first, as apps/web orders its environment picker. */
+// apps/web's add-project environment order: pinned first, then the primary, then by name.
 function sortedEnvironments(input: PaletteContext): ReadonlyArray<PaletteEnvironment> {
-  return (input.environments ?? []).toSorted((left, right) =>
-    left.primary !== right.primary
-      ? left.primary
-        ? -1
-        : 1
-      : left.label.localeCompare(right.label),
+  const held = input.heldEnvironmentOrder ?? [];
+  const heldIndex = (environment: PaletteEnvironment) => {
+    const index = held.indexOf(environment.id);
+    return index === -1 ? held.length : index;
+  };
+  return (input.environments ?? []).toSorted(
+    (left, right) =>
+      heldIndex(left) - heldIndex(right) ||
+      Number(right.pinned === true) - Number(left.pinned === true) ||
+      Number(right.primary) - Number(left.primary) ||
+      left.label.localeCompare(right.label) ||
+      left.id.localeCompare(right.id),
   );
 }
 
@@ -1327,6 +1375,12 @@ function environmentItem(
     description: environment.primary ? input.m(msg("This device")) : environment.id,
     keywords: [environment.id, environment.primary ? "this device" : ""],
     action,
+    pin: {
+      _tag: "Environment",
+      environmentId: environment.id,
+      name: environment.label,
+      pinned: environment.pinned === true,
+    },
   };
 }
 
@@ -1716,45 +1770,14 @@ function searchGroups(
     (item, options) => scoreItem(item, query, nowMs, options),
   );
   const threadsMatch = ranked.some(({ group }) => group.id === "threads");
-  const groups = ranked.map(({ group, ranked: items }) => {
-    const shown = items
-      // Secondary rows stay below the rest; the sort is stable, so score order holds.
-      .toSorted(
-        (left, right) =>
-          Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
-      )
-      .slice(
-        0,
-        group.id === "threads"
-          ? THREAD_LIMIT
-          : group.id === "suggestions" || (searchesEverything && threadsMatch)
-            ? SECONDARY_LIMIT
-            : items.length,
-      )
-      .map(({ item, match }) => {
-        const explain = "explain" in match ? match.explain : undefined;
-        const hint = item.thread && typeof explain === "function" ? explain() : undefined;
-        return hint && item.thread
-          ? { ...item, hint, context: threadRowContext(input, item.thread, hint.text) }
-          : item;
-      });
-    // Jump keys number the project rows as shown, so a match cannot move a number to another row.
-    return {
-      id: group.id,
-      label: group.label,
-      items:
-        input.submenu === "new-thread-in" && group.id === "projects"
-          ? withJumpKeys(input, shown)
-          : shown,
-    };
-  });
-  if (!searchesEverything) return groups;
   // Message rows are for threads whose titles don't match, as apps/web's `withoutTitleMatches`.
-  const candidates = input.messageMatches.flatMap((match) => {
-    const thread = findThread(input, match.thread);
-    if (!thread || !isSearchableThread(thread)) return [];
-    return [{ ...match, thread, item: threadItem(input, thread, "message") }];
-  });
+  const candidates = searchesEverything
+    ? input.messageMatches.flatMap((match) => {
+        const thread = findThread(input, match.thread);
+        if (!thread || !isSearchableThread(thread)) return [];
+        return [{ ...match, thread, item: threadItem(input, thread, "message") }];
+      })
+    : [];
   // Ranked across machines as apps/web ranks them; shown rows hold once the order locks.
   const candidateByKey = new Map(
     candidates.map((candidate) => [threadKey(candidate.thread.ref), candidate]),
@@ -1779,26 +1802,83 @@ function searchGroups(
     rankedKeys,
     PALETTE_MESSAGE_LIMIT,
   );
-  const messageItems = order.keys.slice(0, order.shown).flatMap((key) => {
+  const messages = order.keys.slice(0, order.shown).flatMap((key) => {
     const entry = candidateByKey.get(key);
-    if (entry === undefined) return [];
-    const { thread, item, ...match } = entry;
-    return [
-      {
-        ...item,
-        context: threadRowContext(input, thread, null),
-        match: { source: match.source, snippet: match.snippet, query },
-        action: {
-          _tag: "SelectThread" as const,
-          thread: thread.ref,
-          find: findForMessageMatch(match, input.query.trim()),
-        },
-      },
-    ];
+    return entry === undefined ? [] : [entry];
   });
-  return messageItems.length === 0
-    ? groups
-    : [...groups, { id: "messages", label: m(msg("In messages")), items: messageItems, order }];
+  // apps/web: a thread named outright stays first, and an exact phrase in a thread's messages
+  // goes above weaker matches of its name.
+  const phraseThreads = new Set(
+    messages.flatMap((entry) => (isMessagePhraseMatch(entry.quality) ? [entry.thread] : [])),
+  );
+  const wholeNames: PaletteGroup[] = [];
+  const groups: PaletteGroup[] = [];
+  for (const { group, ranked: items } of ranked) {
+    const limit =
+      group.id === "threads"
+        ? THREAD_LIMIT
+        : group.id === "suggestions" || (searchesEverything && threadsMatch)
+          ? SECONDARY_LIMIT
+          : items.length;
+    const exact: PaletteItem[] = [];
+    const rest: PaletteItem[] = [];
+    // Secondary rows stay below the rest; the sort is stable, so score order holds.
+    for (const { item, match } of items.toSorted(
+      (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
+    )) {
+      if (exact.length + rest.length >= limit) break;
+      const wholeName = phraseThreads.size > 0 && isWholeNameMatch(match.quality);
+      if (!wholeName && item.thread && phraseThreads.has(item.thread)) continue;
+      const explain = "explain" in match ? match.explain : undefined;
+      const hint = item.thread && typeof explain === "function" ? explain() : undefined;
+      (wholeName ? exact : rest).push(
+        hint && item.thread
+          ? { ...item, hint, context: threadRowContext(input, item.thread, hint.text) }
+          : item,
+      );
+    }
+    if (exact.length > 0)
+      wholeNames.push({ id: `${group.id}-exact`, label: group.label, items: exact });
+    if (rest.length === 0) continue;
+    // Jump keys number the project rows as shown, so a match cannot move a number to another row.
+    groups.push({
+      id: group.id,
+      label: group.label,
+      items:
+        input.submenu === "new-thread-in" && group.id === "projects"
+          ? withJumpKeys(input, rest)
+          : rest,
+    });
+  }
+  if (messages.length === 0) return [...wholeNames, ...groups];
+  const listed = new Set(
+    [...wholeNames, ...groups].flatMap((group) =>
+      group.items.flatMap((item) => (item.thread ? [item.thread] : [])),
+    ),
+  );
+  const phrases: PaletteItem[] = [];
+  const others: PaletteItem[] = [];
+  for (const { thread, item, ...match } of messages) {
+    if (listed.has(thread)) continue;
+    listed.add(thread);
+    (phraseThreads.has(thread) ? phrases : others).push({
+      ...item,
+      context: threadRowContext(input, thread, null),
+      match: { source: match.source, snippet: match.snippet, query },
+      action: {
+        _tag: "SelectThread" as const,
+        thread: thread.ref,
+        find: findForMessageMatch(match, input.query.trim()),
+      },
+    });
+  }
+  const label = m(msg("In messages"));
+  return [
+    ...wholeNames,
+    ...(phrases.length > 0 ? [{ id: "message-phrases", label, items: phrases, order }] : []),
+    ...groups,
+    ...(others.length > 0 ? [{ id: "messages", label, items: others, order }] : []),
+  ];
 }
 
 export function flattenPalette(groups: ReadonlyArray<PaletteGroup>): ReadonlyArray<PaletteItem> {

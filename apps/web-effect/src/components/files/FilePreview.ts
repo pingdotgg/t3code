@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 
 import {
   commentSendShortcut,
+  isCommentSendKey,
   keybindingsOf,
   resolveShortcutCommand,
   shortcutLabelForCommand,
@@ -143,6 +144,8 @@ export const FilePreviewProps = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   /** The panel's shown tab: only it answers the open-in-editor shortcut. True when left out. */
   active: Schema.optional(Schema.Boolean),
+  /** apps/web's workspace mutation id: a change reads the file again. */
+  workspaceRevision: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type FilePreviewProps = typeof FilePreviewProps.Type;
 
@@ -183,11 +186,14 @@ export const FilePreviewModel = Schema.Struct({
   remoteHintSeen: Schema.Boolean,
   tooltip: OpenTooltip,
   explorerWidth: Schema.Number,
+  /** The workspace revision this tab last read the file at. */
+  readRevision: Schema.NullOr(Schema.String),
 });
 export type FilePreviewModel = typeof FilePreviewModel.Type;
 
 export const FilePreviewMessage = UiSchema.TaggedEnum({
   ReadFileContents: {},
+  ChangedWorkspaceRevision: { revision: Schema.NullOr(Schema.String) },
   SucceededCreateFileUrl: { url: Schema.String },
   FailedCreateFileUrl: { message: Schema.String },
   PressedRetry: {},
@@ -204,7 +210,7 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   DismissedEditorMenu: {},
   PickedEditor: { value: Schema.String },
   PressedOpenFavoriteShortcut: {},
-  RequestedOpenFileFromExplorer: { path: Schema.String },
+  RequestedOpenFileFromExplorer: { path: Schema.String, preview: Schema.Boolean },
   RequestedOpenPreviewFromExplorer: { path: Schema.String },
   RequestedMentionFromExplorer: { path: Schema.String },
   RequestedOpenFileFromBreadcrumbs: { path: Schema.String },
@@ -230,7 +236,8 @@ export type FilePreviewMessage = typeof FilePreviewMessage.Type;
 
 export const FilePreviewEvents = UiSchema.TaggedEnum({
   RequestedToggleExplorer: {},
-  RequestedOpenFile: { path: Schema.String },
+  /** `preview`: the explorer's single click, whose tab the next file browsed to replaces. */
+  RequestedOpenFile: { path: Schema.String, preview: Schema.optional(Schema.Boolean) },
   /** "Add to prompt" from the explorer; dragging a row carries the same mention. */
   RequestedMention: { path: Schema.String },
   /** A breadcrumb folder pressed; "" is the workspace root. */
@@ -340,7 +347,7 @@ export class CreateFileUrl extends Command.Service<CreateFileUrl>()("t3/files/Cr
 }
 
 /** The text file's tab read again: its Try again button. */
-class RereadFile extends Command.Service<RereadFile>()("t3/files/RereadFile", {
+export class RereadFile extends Command.Service<RereadFile>()("t3/files/RereadFile", {
   args: ReadFile.args,
   invalidates: (args) => [ReadFile.entry(args)],
 }) {
@@ -694,10 +701,10 @@ const fileCommentDraftView = (
         .on("input", ({ value }) => FilePreviewMessage.UpdatedComment({ text: value }))
         .on(
           "keydown",
-          ({ key, meta, ctrl }) =>
-            key === "Enter" && (meta || ctrl)
+          (press) =>
+            isCommentSendKey(press)
               ? FilePreviewMessage.SubmittedComment()
-              : key === "Escape"
+              : press.key === "Escape"
                 ? FilePreviewMessage.PressedCancelComment()
                 : undefined,
           { preventDefault: true },
@@ -794,6 +801,7 @@ export const FilePreviewNoDeps = Html.component({
       remoteHintSeen: storedRemoteOpenHintSeen.readOr(false),
       tooltip: null,
       explorerWidth: storedExplorerWidth.readOr(EXPLORER_DEFAULT_WIDTH),
+      readRevision: $.props.workspaceRevision ?? null,
     });
     return previewKindOf($.props.relativePath) !== "text" ||
       showsPage($.props.relativePath, sourceShown)
@@ -809,7 +817,16 @@ export const FilePreviewNoDeps = Html.component({
       const current = $.model.edited ?? $.model.base;
       const replace =
         file !== null && file.contents !== current && (current === null || !$.model.save.pending);
-      const step = replace ? $.evolve({ base: file.contents, edited: null }) : $;
+      // A reload can remove the draft's line; the hidden draft would keep commenting off. Lone
+      // CR breaks lines too, as the editor counts them.
+      const step = replace
+        ? $.evolve({
+            base: file.contents,
+            edited: null,
+            commentDraft: (draft) =>
+              draft !== null && draft.end > file.contents.split(/\r\n|\r|\n/).length ? null : draft,
+          })
+        : $;
       return isLargeText($.props.relativePath, file) && $.model.mediaUrl === null
         ? step.run(
             CreateFileUrl.make({
@@ -823,6 +840,11 @@ export const FilePreviewNoDeps = Html.component({
     },
     SucceededCreateFileUrl: ($, { url }) => $.evolve({ mediaUrl: url, urlError: null }),
     FailedCreateFileUrl: ($, { message }) => $.evolve({ urlError: message }),
+    // apps/web's revisioned file query: the agent may have changed the workspace since the read.
+    ChangedWorkspaceRevision: ($, { revision }) =>
+      revision === $.model.readRevision
+        ? $.model
+        : $.evolve({ readRevision: revision }).run(RereadFile.make(fileArgs($.props))),
     PressedRetry: ($) =>
       previewKindOf($.props.relativePath) === "text"
         ? $.evolve({ mediaUrl: null, urlError: null }).run(
@@ -872,8 +894,8 @@ export const FilePreviewNoDeps = Html.component({
         ? $.evolve({ editorMenuOpen: false })
         : $.evolve({ editor, editorMenuOpen: false }).run(storedEditor.save(editor));
     },
-    RequestedOpenFileFromExplorer: ($, { path }) =>
-      $.emit(FilePreviewEvents.RequestedOpenFile({ path })),
+    RequestedOpenFileFromExplorer: ($, { path, preview }) =>
+      $.emit(FilePreviewEvents.RequestedOpenFile({ path, preview })),
     // apps/web's "Open preview": Markdown opens rendered from now on, then the file opens.
     RequestedOpenPreviewFromExplorer: ($, { path }) => {
       const save = saveRendered("markdown", true);
@@ -992,6 +1014,14 @@ export const FilePreviewNoDeps = Html.component({
       writable && $.model.save.pending ? $.run(ResumeFileSave.make(fileArgs($.props))) : $,
   },
   subscriptions: ({ props, model, queries }) => [
+    previewKindOf(props.relativePath) === "text" &&
+      Subscription.make("workspaceRevision", [props.workspaceRevision ?? null], () =>
+        Stream.make(
+          FilePreviewMessage.ChangedWorkspaceRevision({
+            revision: props.workspaceRevision ?? null,
+          }),
+        ),
+      ),
     // apps/web's save session lease: the file's save state while the tab is open, and a flush of
     // its unsaved edits when the tab goes away.
     previewKindOf(props.relativePath) === "text" &&
@@ -1314,8 +1344,13 @@ export const FilePreviewNoDeps = Html.component({
       fileCommentGroupView(h, m, lineNumber, entries),
     );
 
+    // apps/web's isLocalFile: on the environment's own machine a preview has no download limit.
+    const isLocalFile = Option.match(AsyncResult.value(h.queries.remoteOpen), {
+      onNone: () => false,
+      onSome: ({ state }) => state.mode === "local-exec",
+    });
     const mediaOf = (url: string) => {
-      const viewer = { url, name: props.relativePath, theme: props.theme };
+      const viewer = { url, name: props.relativePath, theme: props.theme, isLocalFile };
       const fallback = () => SurfaceLoading(h, m);
       switch (kind) {
         case "text":
@@ -1385,6 +1420,7 @@ export const FilePreviewNoDeps = Html.component({
                 name: props.relativePath,
                 preview: file.contents,
                 sizeBytes: file.byteLength,
+                isLocalFile,
                 theme: props.theme,
                 wrap,
                 delimiter:
@@ -1727,6 +1763,7 @@ export const FilePreviewNoDeps = Html.component({
                         case "RequestedOpenFile":
                           return FilePreviewMessage.RequestedOpenFileFromExplorer({
                             path: event.path,
+                            preview: event.preview,
                           });
                         case "RequestedOpenPreview":
                           return FilePreviewMessage.RequestedOpenPreviewFromExplorer({

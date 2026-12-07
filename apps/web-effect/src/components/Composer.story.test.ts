@@ -17,8 +17,11 @@ import {
   collectComposerContextReferences,
   environmentContextRecord,
   formatComposerContextReference,
+  threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import { mFallback } from "gt-i18n";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -34,10 +37,14 @@ import {
 import { DismissedProviderStatuses, type ComposerProps } from "./composer/composerState.ts";
 import { Toast } from "../ui/index.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
+import { reviewCommentContextId } from "./panel/reviewCommentContext.ts";
+import { explainPullRequestHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
 import { HeldSendFailures } from "./composer/heldSends.ts";
 import { DraftUploads } from "../services/AttachmentUploads.ts";
 import { MEMORY_COMPOSER_CATALOG } from "../services/ComposerApi.test-fixtures.ts";
+import { ResolveLocalFilePaths } from "./composer/attachmentCommands.ts";
+import { permissionItems } from "./composer/ComposerControls.ts";
 import type { ProviderStatusNotice, StoredDraft } from "../domain/composer/composerSchemas.ts";
 import {
   attachmentContextId,
@@ -70,6 +77,10 @@ const notice: ProviderStatusNotice = {
   status: "unauthenticated",
   message: "Sign in to Codex",
   hasSetup: false,
+  welcomeSetup: null,
+  welcomeGuided: true,
+  environmentId: EnvironmentId.make("local"),
+  computer: null,
 };
 
 it.effect("dismissing a provider notice writes the session's dismissals, not module state", () =>
@@ -101,6 +112,31 @@ it.effect("dismissing a provider notice writes the session's dismissals, not mod
   }),
 );
 
+it.effect("a provider Welcome can set up opens Welcome for it on its computer (#49783)", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {})
+      .shared(DismissedProviderStatuses, []);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    s.send(
+      ComposerMessage.ReceivedProviderStatus({
+        notice: { ...notice, welcomeSetup: "install" },
+      }),
+    ).send(ComposerMessage.PressedSetUpProvider());
+    const open = s.current.pending.find(
+      (pending) => pending.command.name === "t3/ComposerOpenWelcomeSetup",
+    );
+    assert.deepStrictEqual(open?.command.args, {
+      environmentId: notice.environmentId,
+      instanceId: notice.instanceId,
+    });
+  }),
+);
+
 it.effect("a parent's ask edits the draft once and is acknowledged by its seq", () =>
   Effect.gen(function* () {
     const s = Story.start(ComposerNoDeps, props)
@@ -114,6 +150,65 @@ it.effect("a parent's ask edits the draft once and is acknowledged by its seq", 
     assert.strictEqual(s.current.model.draft, "Review this");
     // The parent clears its ask on this, so a remounted composer has nothing to insert again.
     s.emitted(ComposerEvents.HandledRequest({ seq: 3 }));
+  }),
+);
+
+it.effect("a template's Use template adds its prompt once at the draft's end, as apps/web", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    const template = {
+      artifactKind: "presentation" as const,
+      displayName: "Q4 deck",
+      skillDirectory: "/skills/deck",
+      skillName: "artifact-template-deck",
+    };
+    s.send(ComposerMessage.UpdatedDraft({ value: "Hi" }));
+    s.send(ComposerMessage.ReceivedArtifactTemplateRequest({ seq: 4, template }));
+    // The prompt takes focus, as apps/web's scheduleComposerFocus.
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    const prompt = "Hi Create a presentation using the $artifact-template-deck template about…";
+    assert.strictEqual(s.current.model.draft, prompt);
+    s.emitted(ComposerEvents.HandledRequest({ seq: 4 }));
+    s.send(ComposerMessage.ReceivedArtifactTemplateRequest({ seq: 5, template }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.strictEqual(s.current.model.draft, prompt);
+    s.emitted(ComposerEvents.HandledRequest({ seq: 5 }));
+  }),
+);
+
+it.effect("a pull request panel's ask joins the draft after what is typed, as apps/web", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    s.send(ComposerMessage.UpdatedDraft({ value: "First:" }));
+    const handoff = explainPullRequestHandoff({
+      number: 142,
+      title: "Fix the sidebar",
+      url: "https://github.com/pingdotgg/t3code/pull/142",
+      headBranch: "fix/sidebar",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+    });
+    s.send(ComposerMessage.ReceivedHandoff({ handoff }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.isTrue(s.current.model.draft.startsWith("First:\n\n"));
+    assert.isTrue(s.current.model.draft.endsWith("Explain this pull request."));
+    assert.deepStrictEqual(
+      collectComposerContextReferences(s.current.model.draft).map((ref) => ref.contextId),
+      [reviewCommentContextId(handoff.reviewComments[0]?.id ?? "")],
+    );
   }),
 );
 
@@ -542,6 +637,29 @@ describe("Composer send", () => {
     );
   });
 
+  it("Mod+Enter sends and asks for the sidebar's next thread (#49032)", () => {
+    const s = started();
+    s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));
+    s.send(ComposerMessage.PressedSendKey({ alternate: false, variant: "next" }));
+    const seq = s.current.model.pendingSend?.seq ?? 0;
+    s.send(ComposerMessage.ReceivedPromptToSend({ seq, value: "Ship it", cursor: 7 })).emitted(
+      ComposerEvents.SentPrompt(),
+      ComposerEvents.RequestedNextThread(),
+    );
+  });
+
+  it("a sent message keeps the indentation of its first line (#49803)", () => {
+    const s = started();
+    s.send(ComposerMessage.UpdatedDraft({ value: "\n    if (ready) {\n      ship();\n    }\n" }));
+    s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(ComposerEvents.SentPrompt());
+    const send = s.current.pending.find(
+      (pending) => pending.command.name === "t3/ComposerSendPrompt",
+    );
+    assert.deepNestedInclude(send?.command.args, {
+      "input.text": "    if (ready) {\n      ship();\n    }",
+    });
+  });
+
   it("a failed send restores its text into an empty draft", () => {
     const s = started();
     s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));
@@ -755,6 +873,61 @@ describe("Composer question", () => {
     );
   });
 
+  it("a dropped thread and an @-picked one go in the answer as chips, and reach the agent as links, as apps/web", () => {
+    const dropped = { threadId: ThreadId.make("thread-notes"), title: "Release notes" };
+    const picked = { threadId: ThreadId.make("thread-relay"), title: "Relay fix" };
+    const chip = (mention: typeof dropped) =>
+      formatComposerContextReference(
+        threadContextRecord(
+          { environmentId: memoryEnvironmentId, threadId: mention.threadId },
+          mention.title,
+        ),
+      );
+    const link = (mention: typeof dropped) =>
+      formatThreadLink(
+        { environmentId: memoryEnvironmentId, threadId: mention.threadId },
+        mention.title,
+      );
+    const answer = (step: ReturnType<typeof startAsked>) =>
+      step.current.model.questionDraft?.answers.db?.customAnswer ?? "";
+    const keepAll = (step: ReturnType<typeof startAsked>) => {
+      for (const pending of step.current.pending) step.keepPending(pending.command);
+    };
+
+    const s = startAsked();
+    s.send(ComposerMessage.EditedPrompt({ value: "See", cursor: 3, textChanged: true }));
+    keepAll(s);
+    s.send(ComposerMessage.ResolvedDroppedThreads({ mentions: [dropped], imports: [] }));
+    keepAll(s);
+    assert.strictEqual(answer(s), `See ${chip(dropped)} `);
+    assert.strictEqual(s.current.model.draft, "");
+
+    // The answer's `@` searches threads as the prompt's does, and the pick goes in the answer.
+    const typed = `${answer(s)}and @rel`;
+    s.send(ComposerMessage.EditedPrompt({ value: typed, cursor: typed.length, textChanged: true }));
+    assert.isDefined(
+      s.current.pending.find((pending) => pending.command.name === "t3/ComposerSearchThreads"),
+    );
+    keepAll(s);
+    s.send(
+      ComposerMessage.SucceededSearchThreads({ query: "rel", threads: [picked], projects: [] }),
+    ).send(ComposerMessage.PickedMenuItem({ id: `thread:${picked.threadId}` }));
+    keepAll(s);
+    assert.strictEqual(answer(s), `See ${chip(dropped)} and ${chip(picked)} `);
+
+    s.send(ComposerMessage.PressedSend({ alternate: false }));
+    keepAll(s);
+    s.send(ComposerMessage.PickedQuestionOption({ value: "unit" }))
+      .send(ComposerMessage.PressedSend({ alternate: false }))
+      .emitted(
+        ComposerEvents.AnsweredQuestion({
+          requestId,
+          answers: { db: `See ${link(dropped)} and ${link(picked)}`, tests: ["unit"] },
+          attachments: {},
+        }),
+      );
+  });
+
   it("a question's files upload apart from the draft and go with its answer", () => {
     const s = startAsked().loaded("catalog", MEMORY_COMPOSER_CATALOG);
     s.send(ComposerMessage.ChoseFiles({ files: [new File(["hi"], "schema.sql")] }));
@@ -767,11 +940,15 @@ describe("Composer question", () => {
     );
     assert.deepInclude(upload?.command.args, { pendingId: staged.id });
     for (const pending of s.current.pending) s.keepPending(pending.command);
-    s.send(ComposerMessage.PickedQuestionOption({ value: "SQLite" }));
+    // An option replaces the typed answer and sets its files aside, so they go with typed text.
+    s.send(ComposerMessage.EditedPrompt({ value: "MySQL", cursor: 5, textChanged: true }));
+    s.send(ComposerMessage.PressedSendKey({ alternate: false }));
+    const seq = s.current.model.pendingSend?.seq ?? 0;
+    s.send(ComposerMessage.ReceivedPromptToSend({ seq, value: "MySQL", cursor: 5 }));
     for (const pending of s.current.pending) s.keepPending(pending.command);
-    s.send(ComposerMessage.ElapsedOptionPause({ requestId, questionId: "db" }))
-      .send(ComposerMessage.PickedQuestionOption({ value: "unit" }))
-      .send(ComposerMessage.PressedSend({ alternate: false }));
+    s.send(ComposerMessage.PickedQuestionOption({ value: "unit" })).send(
+      ComposerMessage.PressedSend({ alternate: false }),
+    );
     // apps/web holds the answer until its files have uploaded.
     assert.strictEqual(
       s.current.model.uploadError,
@@ -791,7 +968,7 @@ describe("Composer question", () => {
     s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(
       ComposerEvents.AnsweredQuestion({
         requestId,
-        answers: { db: "SQLite", tests: ["unit"] },
+        answers: { db: "MySQL", tests: ["unit"] },
         attachments: { db: [attachment] },
       }),
     );
@@ -922,6 +1099,24 @@ describe("Composer question", () => {
       status: "ready",
       uploaded: attachment,
     });
+  });
+
+  it("an option picked over an image-only answer sets the image aside (#49517)", () => {
+    const s = startAsked().loaded("catalog", MEMORY_COMPOSER_CATALOG);
+    s.send(ComposerMessage.ChoseFiles({ files: [new File(["hi"], "shade.sql")] }));
+    const [staged] = s.current.model.questionAttachments;
+    assert.isDefined(staged);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.PickedQuestionOption({ value: "Postgres" }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.lengthOf(s.current.model.questionAttachments, 0);
+    assert.deepStrictEqual(
+      s.current.model.pending.map((entry) => entry.id),
+      [staged.id],
+    );
+    assert.deepStrictEqual(s.current.model.questionDraft?.answers["db"]?.selectedOptionValues, [
+      "Postgres",
+    ]);
   });
 
   it("a set-aside image the draft already holds a copy of is released, and undo leaves it out, as apps/web", () => {
@@ -1292,6 +1487,117 @@ describe("Composer attachments", () => {
     mimeType: "image/png",
     sizeBytes: 4,
   };
+
+  it("an open permissions picker asks which modes the folder rules out, and lists them unavailable", () => {
+    const s = started({ runtimeMode: "approval-required" }).loaded(
+      "catalog",
+      MEMORY_COMPOSER_CATALOG,
+    );
+    const limitsArgs = () =>
+      s.current.queryInfo().find((info) => info.name === "runtimeModeLimits")?.args;
+    assert.isUndefined(limitsArgs());
+    s.send(ComposerMessage.RequestedOpenPanel({ panel: "runtime" }));
+    settle(s);
+    assert.deepStrictEqual(limitsArgs(), {
+      environmentId: props.environmentId,
+      instanceId: props.provider,
+      cwd: props.cwd,
+    });
+    s.loaded("runtimeModeLimits", [{ mode: "auto", reason: "user-settings" }]);
+    assert.deepStrictEqual(
+      permissionItems(mFallback, ["approval-required", "auto"], "approval-required", {
+        auto: "Your Claude settings turn auto mode off.",
+      }).map((item) => item.disabled ?? false),
+      [false, true],
+    );
+  });
+
+  it("in full access, a file the server cannot take goes in as its local path (#49745)", () => {
+    const bitmap = () => new File(["log"], "scan.log", { type: "text/plain" });
+    const noFiles = { ...MEMORY_COMPOSER_CATALOG, fileAttachmentMaxBytes: null };
+    const full = started({ runtimeMode: "full-access" })
+      .loaded("catalog", noFiles)
+      .loaded("runtimeModeLimits", []);
+    full.send(ComposerMessage.UpdatedDraft({ value: "See and" }));
+    settle(full);
+    // apps/web inserts at the caret, a space on each side of the path.
+    full.send(ComposerMessage.EditedPrompt({ value: "See and", cursor: 3, textChanged: false }));
+    full.send(ComposerMessage.ChoseFiles({ files: [bitmap()] }));
+    const [resolve] = pendingNamed(full, "t3/ComposerResolveLocalFilePaths");
+    assert.deepNestedInclude(resolve?.command.args, { "files[0].name": "scan.log" });
+    assert.isNull(full.current.model.uploadError);
+    full.resolve(
+      ResolveLocalFilePaths,
+      ComposerMessage.ResolvedLocalFilePaths({ paths: ["/Users/me/scan.log"], errors: [] }),
+    );
+    settle(full);
+    assert.strictEqual(full.current.model.draft, "See [scan.log](/Users/me/scan.log) and");
+
+    const asked = started({ runtimeMode: "approval-required" }).loaded("catalog", noFiles);
+    asked.send(ComposerMessage.ChoseFiles({ files: [bitmap()] }));
+    assert.lengthOf(pendingNamed(asked, "t3/ComposerResolveLocalFilePaths"), 0);
+    assert.match(asked.current.model.uploadError ?? "", /does not support file attachments/);
+
+    // apps/web: a provider that cannot run full access in this folder takes no path either.
+    const limited = started({ runtimeMode: "full-access" })
+      .loaded("catalog", noFiles)
+      .loaded("runtimeModeLimits", [{ mode: "full-access", reason: "managed-settings" }]);
+    limited.send(ComposerMessage.ChoseFiles({ files: [bitmap()] }));
+    assert.lengthOf(pendingNamed(limited, "t3/ComposerResolveLocalFilePaths"), 0);
+    assert.match(limited.current.model.uploadError ?? "", /does not support file attachments/);
+  });
+
+  it("in full access, a local path replaces the selected text", () => {
+    const noFiles = { ...MEMORY_COMPOSER_CATALOG, fileAttachmentMaxBytes: null };
+    const s = started({ runtimeMode: "full-access" })
+      .loaded("catalog", noFiles)
+      .loaded("runtimeModeLimits", []);
+    s.send(ComposerMessage.UpdatedDraft({ value: "See this and" }));
+    settle(s);
+    s.send(
+      ComposerMessage.EditedPrompt({
+        value: "See this and",
+        cursor: 4,
+        selectionEnd: 8,
+        textChanged: false,
+      }),
+    );
+    s.send(
+      ComposerMessage.ChoseFiles({
+        files: [new File(["log"], "scan.log", { type: "text/plain" })],
+      }),
+    );
+    s.resolve(
+      ResolveLocalFilePaths,
+      ComposerMessage.ResolvedLocalFilePaths({ paths: ["/Users/me/scan.log"], errors: [] }),
+    );
+    settle(s);
+    assert.strictEqual(s.current.model.draft, "See [scan.log](/Users/me/scan.log) and");
+  });
+
+  it("in full access, a file an answer cannot take goes into the answer as its path (#49745)", () => {
+    const noFiles = { ...MEMORY_COMPOSER_CATALOG, fileAttachmentMaxBytes: null };
+    const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion, runtimeMode: "full-access" })
+      .shared(DraftReviewComments, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    settle(s);
+    s.keepPending("settings").keepPending("notices");
+    s.loaded("catalog", noFiles).loaded("runtimeModeLimits", []);
+    s.send(ComposerMessage.ArrivedQuestion({ requestId }));
+    s.send(ComposerMessage.ChoseFiles({ files: [new File(["log"], "scan.log")] }));
+    assert.lengthOf(s.current.model.questionAttachments, 0);
+    s.resolve(
+      ResolveLocalFilePaths,
+      ComposerMessage.ResolvedLocalFilePaths({ paths: ["/Users/me/scan.log"], errors: [] }),
+    );
+    settle(s);
+    assert.strictEqual(s.current.model.draft, "");
+    assert.strictEqual(
+      s.current.model.questionDraft?.answers["db"]?.customAnswer,
+      "[scan.log](/Users/me/scan.log) ",
+    );
+  });
 
   it("an empty image is refused without a broken tile", () => {
     const s = started();
@@ -1790,7 +2096,11 @@ describe("pasting copied context", () => {
     const s = pasted();
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.send(
-      ComposerMessage.FailedPastedAttachment({ name: "shot.png", reason: "disconnected" }),
+      ComposerMessage.FailedPastedAttachment({
+        contextId: "image_shot",
+        name: "shot.png",
+        reason: "disconnected",
+      }),
     ).sent(
       Toast.Owner,
       Toast.add({
@@ -1803,6 +2113,138 @@ describe("pasting copied context", () => {
     );
     assert.strictEqual(s.current.model.uploading, 0);
     assert.deepStrictEqual(s.current.model.pending, []);
+  });
+});
+
+describe("pasting copied context into a question's answer", () => {
+  const elsewhere = EnvironmentId.make("laptop");
+  const shot = (id: string): ImageContextRecord => ({
+    version: 1,
+    kind: "image",
+    contextId: ComposerContextId.make(`image_${id}`),
+    label: `${id}.png`,
+    attachmentId: id,
+    name: `${id}.png`,
+    mimeType: "image/png",
+    sizeBytes: 4,
+  });
+  const settle = (s: ReturnType<typeof startAsked>) => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  const paste = (s: ReturnType<typeof startAsked>, record: ImageContextRecord, id: string) => {
+    const answer = s.current.model.questionDraft?.answers["db"]?.customAnswer ?? "";
+    const text = `Like ${formatComposerContextReference(record)}`;
+    s.send(
+      ComposerMessage.PreparedPastedContext({
+        text,
+        context: { version: 1, source: { environmentId: elsewhere }, records: [record] },
+        selection: { start: answer.length, end: answer.length },
+        draft: answer,
+        ids: [id],
+        linked: [],
+      }),
+    );
+    settle(s);
+    return toKindScopedComposerContextId("image", id);
+  };
+  const received = (s: ReturnType<typeof startAsked>, contextId: string) => {
+    s.send(
+      ComposerMessage.ReceivedPastedAttachment({
+        contextId,
+        annotation: null,
+        file: new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" }),
+      }),
+    );
+    settle(s);
+  };
+  const asked = () => startAsked().loaded("catalog", MEMORY_COMPOSER_CATALOG);
+  const pick = (s: ReturnType<typeof startAsked>) => {
+    s.send(ComposerMessage.PickedQuestionOption({ value: "Postgres" })).sent(
+      Toast.ScopedOwner,
+      Toast.addScoped(threadScope, {
+        id: "composer-question-set-aside",
+        variant: "info",
+        title: "Your typed text was set aside",
+        description: "It will be back in the composer once the question is answered.",
+      }),
+    );
+    settle(s);
+  };
+
+  it("puts the text in the answer and the downloaded image in the answer's files", () => {
+    const s = asked();
+    const chip = paste(s, shot("one"), "fresh-1");
+    assert.strictEqual(s.current.model.draft, "");
+    assert.strictEqual(s.current.model.questionDraft?.answers["db"]?.customAnswer, "Like ");
+    assert.strictEqual(s.current.model.uploading, 0);
+    received(s, chip);
+    assert.deepStrictEqual(s.current.model.pending, []);
+    assert.deepInclude(s.current.model.questionAttachments[0], {
+      questionId: "db",
+      status: "uploading",
+    });
+    assert.deepStrictEqual(s.current.model.questionImports, []);
+  });
+
+  it("an option picked while the screenshot downloads keeps it off the question (#49639)", () => {
+    const s = asked();
+    const chip = paste(s, shot("one"), "fresh-1");
+    pick(s);
+    received(s, chip);
+    assert.deepStrictEqual(s.current.model.questionAttachments, []);
+    assert.deepStrictEqual(s.current.model.pending, []);
+  });
+
+  it("a screenshot set aside by an option stays out of a replacement answer (#49906)", () => {
+    const s = asked();
+    const stale = paste(s, shot("one"), "fresh-1");
+    pick(s);
+    s.send(ComposerMessage.EditedPrompt({ value: "Other", cursor: 5, textChanged: true }));
+    settle(s);
+    const current = paste(s, shot("two"), "fresh-2");
+    received(s, stale);
+    assert.deepStrictEqual(s.current.model.questionAttachments, []);
+    received(s, current);
+    assert.lengthOf(s.current.model.questionAttachments, 1);
+  });
+
+  it("restoring a custom answer brings back an image set aside while preparing (#49643)", () => {
+    const s = asked();
+    s.send(ComposerMessage.EditedPrompt({ value: "Like this", cursor: 9, textChanged: true }));
+    s.send(
+      ComposerMessage.ChoseFiles({
+        files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })],
+      }),
+    );
+    const [staged] = s.current.model.questionAttachments;
+    assert.isDefined(staged);
+    settle(s);
+    pick(s);
+    assert.deepInclude(s.current.model.pending[0], { id: staged.id, status: "uploading" });
+    // The editor's undo brings the answer back while the image is still being prepared.
+    s.send(ComposerMessage.EditedPrompt({ value: "Like this", cursor: 9, textChanged: true }));
+    settle(s);
+    assert.deepStrictEqual(s.current.model.pending, []);
+    assert.deepInclude(s.current.model.questionAttachments[0], {
+      id: staged.id,
+      status: "uploading",
+    });
+    const attachment = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("att-shot"),
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    };
+    s.send(
+      ComposerMessage.SucceededUploadFile({ attachment, previewUrl: null, pendingId: staged.id }),
+    );
+    settle(s);
+    assert.deepStrictEqual(s.current.model.attachments, []);
+    assert.deepInclude(s.current.model.questionAttachments[0], {
+      status: "ready",
+      uploaded: attachment,
+    });
   });
 });
 
@@ -1822,7 +2264,7 @@ describe("Composer standalone command", () => {
       checkoutBranch: "main",
       runtimeMode: "full-access",
       interactionMode: "plan",
-    });
+    }).keepPending("runtimeModeLimits");
     s.send(ComposerMessage.UpdatedDraft({ value: "half a thought" }));
     s.send(ComposerMessage.SelectedModelOption({ id: "reasoningEffort", value: "high" }));
     // The trait is remembered for the model, as apps/web's sticky options.

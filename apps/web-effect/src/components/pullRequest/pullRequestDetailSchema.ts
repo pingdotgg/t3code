@@ -8,6 +8,7 @@ import {
   PullRequestMergeMethod,
   PullRequestReactionContent,
   PullRequestReviewCommentDraft,
+  PullRequestReviewGuideStop,
   PullRequestReviewerCandidate,
   PullRequestReviewVerdict,
   PullRequestThreadComment,
@@ -17,15 +18,14 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { PullRequestRefArgs } from "./pullRequestRef.ts";
+import { DetailTab, PullRequestRefArgs } from "./pullRequestRef.ts";
+import { AskDraft, PullRequestHandoff } from "./pullRequestHandoff.ts";
+import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import {
   PullRequestDataCases,
   ReviewThreadId,
   type PullRequestLoaded,
 } from "./pullRequestWrites.ts";
-
-export const DetailTab = Schema.Literals(["summary", "guide", "timeline", "code"]);
-export type DetailTab = typeof DetailTab.Type;
 
 export const PullRequestDetailPanelProps = Schema.Struct({
   /** False while its thread stays mounted but hidden: it takes no document keys. */
@@ -39,6 +39,10 @@ export const PullRequestDetailPanelProps = Schema.Struct({
   shortcutScope: Schema.optional(Schema.String),
   /** The list row, which the panel shows while its detail loads. */
   seed: Schema.optional(Schema.NullOr(PullRequestListEntry)),
+  /** apps/web's initialTab: the tab the panel opens on; Summary by default. */
+  initialTab: Schema.optional(DetailTab),
+  /** apps/web's composerDraftTarget: a composer sits beside the panel, and asks go into it. */
+  besideComposer: Schema.optional(Schema.Boolean),
 });
 export type PullRequestDetailPanelProps = typeof PullRequestDetailPanelProps.Type;
 
@@ -80,6 +84,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   /** A head the server reported that the shown detail predates. */
   unseenHeadSha: Schema.NullOr(Schema.String),
   tab: DetailTab,
+  /** A tab that shows the activity has been open, so its read stays; Guide alone never reads it. */
+  activityWanted: Schema.Boolean,
   notice: Schema.NullOr(Schema.String),
   writeError: Schema.NullOr(Schema.String),
   pending: Schema.NullOr(Schema.String),
@@ -98,8 +104,6 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   reviewSummary: Schema.String,
   reviewVerdict: PullRequestReviewVerdict,
   pendingComments: Schema.Array(PendingReviewComment),
-  questionOpen: Schema.Boolean,
-  questionDraft: Schema.String,
   editingTitle: Schema.NullOr(Schema.String),
   /** A saved title the host hasn't confirmed yet, which the header shows as apps/web does. */
   savingTitle: Schema.NullOr(Schema.String),
@@ -137,6 +141,7 @@ export interface DetailState extends PullRequestDetailPanelModel {
   readonly refreshing: boolean;
   /** Why the last read failed, while the previous detail stays on screen. */
   readonly error: string | null;
+  readonly besideComposer: boolean;
 }
 
 /** The body of the pull request itself reacts under this id. */
@@ -151,6 +156,8 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ReceivedRefreshSignal: {},
   RequestedFinishReviewFromGuide: {},
   SelectedTab: { tab: DetailTab },
+  /** The pointer rests on a tab, or focus reaches it; null when the pointer leaves the tabs. */
+  PointedAtTab: { tab: Schema.NullOr(DetailTab) },
   PressedRefresh: {},
   PressedRetry: {},
   PressedLoadNewCommits: {},
@@ -176,9 +183,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   PressedLaunchReviewThread: {},
   PressedExplainPullRequest: {},
   PressedFixChecks: {},
-  ToggledQuestion: {},
-  UpdatedQuestionDraft: { value: Schema.String },
-  PressedSendQuestion: {},
+  PressedAskPullRequest: {},
   PressedOpenLinkedThread: { threadId: ThreadId },
   RequestedOpenComposer: {},
   RequestedCloseComposer: {},
@@ -242,7 +247,12 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   AddedPendingComment: { comment: PendingReviewComment },
   RemovedPendingComment: { id: Schema.String },
   PressedDiscardPending: {},
-  RequestedLaunchThreadFromGuide: { prompt: Schema.String },
+  RequestedAskAboutLinesFromGuide: { comment: ReviewCommentContext, request: Schema.String },
+  RequestedAskAboutStopFromGuide: {
+    index: Schema.Number,
+    stop: PullRequestReviewGuideStop,
+    question: Schema.String,
+  },
   PressedLinkToThread: {},
   PickedThread: { threadId: ThreadId },
   SucceededLinkThread: {},
@@ -254,8 +264,16 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
 export type PullRequestDetailPanelMessage = typeof PullRequestDetailPanelMessage.Type;
 
 export const PullRequestDetailPanelEvents = UiSchema.TaggedEnum({
-  RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
+  RequestedLaunchThread: {
+    project: ScopedProjectRef,
+    prompt: Schema.String,
+    draft: Schema.optional(AskDraft),
+  },
   RequestedOpenThread: { thread: ScopedThreadRef },
+  /** apps/web's writeHandoffToComposer: an ask goes into the composer beside the panel. */
+  RequestedAddToComposer: { handoff: PullRequestHandoff },
+  /** The user picked another tab, which a reopened panel starts on, as apps/web's onTabChange. */
+  ChangedTab: { tab: DetailTab },
   /** A layer of this pull request's stack, in the same repository. */
   RequestedSelectPullRequest: { number: Schema.Number },
   /** The pull request is checked out; a thread should open on that branch and worktree. */

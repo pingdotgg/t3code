@@ -16,6 +16,7 @@ import {
   isMacPlatform,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
+  resolveShortcutForComposerModifier,
 } from "@t3tools/shared/keybindings";
 
 // Ported from apps/web/src/components/settings/KeybindingsSettings.logic.ts and keybindings.ts.
@@ -186,6 +187,7 @@ const COMMAND_LABELS: Partial<Record<string, string>> = {
   "composer.sendAlternate": msg("Composer: Opposite Queue or Steer Action"),
   "composer.sendBackground": msg("Composer: Start in Background"),
   "composer.sendAndNewThread": msg("Composer: Send and Start New Thread"),
+  "composer.sendAndNextThread": msg("Composer: Send and Go to Next Thread"),
   "composer.dictation": msg("Composer: Start or Finish Dictation"),
   "thread.steerQueuedMessage": msg("Queue: Send First Queued Message"),
   "thread.editQueuedMessage": msg("Queue: Edit Last Queued Message"),
@@ -527,31 +529,6 @@ export interface CommandShortcut {
 }
 
 /**
- * apps/web's `shortcutForContext`: with Mod+Enter sending, a saved Mod+Enter for the opposite or
- * background send works as Shift+Mod+Enter, without rewriting the saved shortcut.
- */
-function shortcutForContext(
-  binding: ResolvedKeybindingRule,
-  composerRequiresModifier: boolean,
-): KeybindingShortcut {
-  const shortcut = binding.shortcut;
-  if (
-    composerRequiresModifier &&
-    (binding.command === "composer.sendAlternate" ||
-      binding.command === "composer.sendBackground") &&
-    shortcut.key === "enter" &&
-    shortcut.modKey &&
-    !shortcut.metaKey &&
-    !shortcut.ctrlKey &&
-    !shortcut.altKey &&
-    !shortcut.shiftKey
-  ) {
-    return { ...shortcut, shiftKey: true };
-  }
-  return shortcut;
-}
-
-/**
  * apps/web's row `previewLabels` by command: each binding's shortcut unless a later binding of
  * the same keys, with no condition or the same one, shadows it, for the user's send shortcut.
  */
@@ -570,7 +547,7 @@ export function keybindingCommandShortcuts(
       const binding = keybindings[index]!;
       const when = whenAstToExpression(binding.whenAst);
       if (when === "false") continue;
-      const shortcut = shortcutForContext(binding, composerRequiresModifier);
+      const shortcut = resolveShortcutForComposerModifier(binding, composerRequiresModifier);
       const key = shortcutConflictKey(shortcut, platform);
       const condition = `${key}:${when === "true" ? "" : when}`;
       if (!later.has(`${key}:`) && !later.has(condition)) {

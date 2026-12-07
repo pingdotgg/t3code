@@ -17,7 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Ellipsis, Globe, Plus, Terminal, X } from "lucide";
+import { Building, Check, Ellipsis, Globe, Plus, Terminal, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -40,13 +40,15 @@ import {
   SegmentedControl,
   Select,
   Settings,
+  LinkButton,
   Spinner,
   Textarea,
   Toast,
+  Tooltip,
 } from "../../ui/index.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import { CopyLink, OpenPage } from "../thread/McpSignIn.ts";
-import { ENVIRONMENT_WIDE_NOTE, projectScopeMembers } from "./DataProjectScope.ts";
+import { projectScopeMembers } from "./DataProjectScope.ts";
 import {
   configOf,
   draftOf,
@@ -58,6 +60,19 @@ import {
   type McpVariableDraft,
 } from "./mcpServerForm.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import {
+  formatAgentSourcesCompact,
+  formatAgentSourcesDetail,
+  gatewayOffImpact,
+  groupMcpServers,
+  classifyMcpServerGroup,
+  isAgentMcpServerInT3,
+  mcpServerNote,
+  sortAgentMcpServers,
+  type McpServerGroup,
+  type McpServerNote,
+  type McpServerNoteTone,
+} from "./toolsSettingsLogic.ts";
 
 // Port of apps/web/src/components/settings/ToolsSettingsPanel.tsx and McpServerDialog.tsx.
 
@@ -279,22 +294,6 @@ const updateVariable = (
 const takenNames = (form: Form, configs: McpServerSettings["configs"]) =>
   new Set(Object.keys(configs).filter((name) => form.kind !== "edit" || name !== form.name));
 
-/**
- * Added when T3 has it at the same address under the agent's name, or the suffixed name an
- * import picks when that one is taken; another server sharing the name is offered.
- */
-const inT3 = (server: AgentMcpServer, configs: McpServerSettings["configs"]) => {
-  if (server.transport === undefined) return false;
-  const base = suggestMcpServerName(server.name, new Set());
-  const summary = mcpServerTransportSummary(server.transport);
-  return Object.entries(configs).some(
-    ([name, config]) =>
-      (name === base ||
-        (name.startsWith(`${base}-`) && /^\d+$/.test(name.slice(base.length + 1)))) &&
-      mcpServerTransportSummary(config.transport) === summary,
-  );
-};
-
 const agentServerKey = (server: AgentMcpServer) =>
   `${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`;
 
@@ -311,23 +310,105 @@ const toast = (title: string, variant: "success" | "error", description?: string
     ...(description === undefined ? {} : { description }),
   });
 
-/** A server's name with its icon: the one it advertises or its site's, else what kind it is. */
-const ServerTitle = (h: H, name: string, icon: string | undefined, command: boolean) =>
-  h.span
-    .class("flex min-w-0 items-center gap-2")
-    .children(
-      icon === undefined
-        ? h.span
-            .class("inline-flex shrink-0 text-muted-foreground")
-            .children(LucideIcon(h, command ? Terminal : Globe, { size: 16 }))
-        : h.img.attr("src", icon).attr("alt", "").class("size-4 shrink-0 rounded-sm"),
-      h.span.class("min-w-0 truncate").children(name),
-    );
+const TOOLS_GRID_ACTIONS =
+  "@min-[42rem]/tools-table:grid @min-[42rem]/tools-table:grid-cols-[13rem_minmax(0,1fr)_max-content_max-content]";
+const TOOLS_GRID_READONLY =
+  "@min-[42rem]/tools-table:grid @min-[42rem]/tools-table:grid-cols-[13rem_minmax(0,1fr)_max-content]";
+const AGENT_GRID =
+  "@min-[42rem]/tools-table:grid @min-[42rem]/tools-table:grid-cols-[13rem_minmax(0,1fr)_minmax(9rem,11.5rem)_max-content]";
+const SUBGRID_ROW =
+  "@min-[42rem]/tools-table:col-span-full @min-[42rem]/tools-table:grid-cols-subgrid @min-[42rem]/tools-table:gap-x-4";
+const HEADER_ROW =
+  "hidden border-b border-border/50 px-4 py-2 text-xs font-normal text-muted-foreground/75 @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center";
+const ROW =
+  "grid min-h-10.5 items-center gap-y-0.5 px-4 py-2 transition-colors last:rounded-b-xl hover:bg-muted/25 @min-[42rem]/tools-table:py-1.5";
+const FOCUS_RING =
+  "rounded-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-const AgentIcons = (h: H, sources: ReadonlyArray<AgentMcpServerSource>) =>
+const NOTE_DOT_CLASS: Readonly<Record<McpServerNoteTone, string>> = {
+  ready: "bg-muted-foreground/45",
+  muted: "bg-muted-foreground/30",
+  warning: "bg-warning",
+  error: "bg-destructive",
+};
+
+/** Text with a tooltip; `focusable` puts it in the tab order so keyboards reach the tooltip. */
+const TipText = (
+  h: H,
+  options: {
+    readonly key: string;
+    readonly label: string;
+    readonly focusable?: boolean | undefined;
+    readonly variant?: "code" | undefined;
+    readonly align?: "start" | undefined;
+    readonly popupClass?: string | undefined;
+    readonly class: string;
+    readonly children: View.Children<Msg, never>;
+  },
+) =>
+  Tooltip.Trigger(h, {
+    key: options.key,
+    label: options.label,
+    variant: options.variant,
+    align: options.align,
+    popupClass: options.popupClass,
+    render: (trigger) =>
+      trigger(h.button)
+        .attr("type", "button")
+        .attr("tabindex", options.focusable === true ? undefined : "-1")
+        .class(
+          "cursor-default text-left",
+          options.focusable === true ? FOCUS_RING : "outline-none",
+          options.class,
+        )
+        .children(options.children),
+  });
+
+/**
+ * An edit control that can't be used: an administrator's lock, or what this connection or scope
+ * can't change. It stays focusable so hover and keyboard focus still explain why it is off.
+ */
+const EditControl = (
+  h: H,
+  key: string,
+  reason: string | undefined,
+  control: Tooltip.TriggerTarget<Msg>,
+) => (reason === undefined ? control : Tooltip.Trigger(h, { key, label: reason, control }));
+
+/** A server's name with its icon: the one it advertises or its site's, else what kind it is. */
+const ServerTitle = (
+  h: H,
+  key: string,
+  name: string,
+  icon: string | undefined,
+  command: boolean,
+  dimmed = false,
+) =>
+  h.span.class("flex min-w-0 items-center gap-2").children(
+    icon === undefined
+      ? h.span
+          .class("inline-flex shrink-0 text-muted-foreground", dimmed ? "opacity-55" : "")
+          .children(LucideIcon(h, command ? Terminal : Globe, { size: 16 }))
+      : h.img
+          .attr("src", icon)
+          .attr("alt", "")
+          .class("size-4 shrink-0 rounded-sm", dimmed ? "opacity-55" : ""),
+    TipText(h, {
+      key: `name:${key}`,
+      label: name,
+      align: "start",
+      class: [
+        "min-w-0 truncate text-sm leading-5 font-medium",
+        dimmed ? "text-muted-foreground" : "text-foreground",
+      ].join(" "),
+      children: [name],
+    }),
+  );
+
+const AgentIcons = (h: H, sources: ReadonlyArray<AgentMcpServerSource>, dimmed: boolean) =>
   h.span
     .attr("aria-hidden", "true")
-    .class("inline-flex items-center gap-1")
+    .class("inline-flex shrink-0 items-center gap-1", dimmed ? "opacity-60" : "")
     .children(
       agentsOf(sources).map((source) =>
         h.span
@@ -339,41 +420,132 @@ const AgentIcons = (h: H, sources: ReadonlyArray<AgentMcpServerSource>) =>
       ),
     );
 
-function serverStatus(server: McpGatewayServer, config: McpServerConfig | undefined, m: M) {
-  // Without an OAuth sign-in, the Labs switch changes nothing for the server.
-  const unavailable =
-    server.unavailable === "labs-off" &&
-    (server.signIn === "no-sign-in" || server.signIn === "unreachable")
-      ? undefined
-      : server.unavailable;
-  switch (unavailable) {
+const AddressText = (h: H, key: string, summary: string) =>
+  TipText(h, {
+    key: `address:${key}`,
+    label: summary,
+    variant: "code",
+    align: "start",
+    class: "block w-full truncate font-mono text-xs leading-5 text-muted-foreground",
+    children: [summary],
+  });
+
+function noteCopy(note: McpServerNote, m: M): { readonly label: string; readonly detail: string } {
+  switch (note.kind) {
+    case "signed-in-turned-off":
+      return {
+        label: m(msg({ context: "MCP server status" })`Turned off`),
+        detail: m(msg("Turned off in settings. T3 Code still holds its sign-in.")),
+      };
+    case "signed-in-local":
+      return {
+        label: m(msg({ context: "MCP server runs locally as a command" })`Local`),
+        detail: m(msg("Runs on this machine. T3 Code still holds its sign-in.")),
+      };
+    case "signed-in-insecure":
+      return {
+        label: m(msg({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`),
+        detail: m(
+          msg(
+            "Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.",
+          ),
+        ),
+      };
+    case "unreachable":
+      return {
+        label: m(msg({ context: "MCP server did not answer" })`Unreachable`),
+        detail: m(msg("Couldn't reach it to check for a sign-in.")),
+      };
+    case "headers":
+      return {
+        label: m(
+          msg({ context: "MCP server authenticates via custom HTTP headers" })`Uses headers`,
+        ),
+        detail: m(msg("Uses the headers set here. Every agent gets it.")),
+      };
+    case "no-sign-in":
+      return {
+        label: m(msg({ context: "MCP server needs no OAuth sign-in" })`No sign-in`),
+        detail: m(msg("Needs no sign-in. Every agent gets it.")),
+      };
+    case "local":
+      return {
+        label: m(msg({ context: "MCP server runs locally as a command" })`Local`),
+        detail: m(msg("Runs on this machine; agents start it themselves.")),
+      };
+    case "insecure":
+      return {
+        label: m(msg({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`),
+        detail: m(msg("Plain HTTP to another machine; T3 Code won't send it a sign-in.")),
+      };
     case "turned-off":
-      return server.signIn === "signed-in"
-        ? m(msg("Turned off in settings. T3 Code still holds its sign-in."))
-        : m(msg("Turned off in settings."));
-    case "runs-locally":
-      return m(msg("Runs on this machine; agents start it themselves."));
-    case "insecure-address":
-      return m(msg("Plain HTTP to another machine; T3 Code won't send it a sign-in."));
-    case "labs-off":
-      return server.signIn === "signed-in"
-        ? m(msg("Signed in. Turn on Labs → MCP gateway for agents to use it."))
-        : m(msg("Turn on Labs → MCP gateway to sign in here."));
-    case undefined:
-      switch (server.signIn) {
-        case "signed-in":
-          return m(msg("Signed in. Every agent reaches it through T3 Code."));
-        case "signed-out":
-          return m(msg("Signs in with OAuth. Sign in once and every agent can use it."));
-        case "unreachable":
-          return m(msg("Couldn't reach it to check for a sign-in."));
-        case "no-sign-in":
-          return config?.transport.type === "http" && config.transport.headers.length > 0
-            ? m(msg("Uses the headers set here. Every agent gets it."))
-            : m(msg("Needs no sign-in. Every agent gets it."));
-      }
+      return {
+        label: m(msg({ context: "MCP server status" })`Turned off`),
+        detail: m(msg("Turned off in settings.")),
+      };
   }
 }
+
+const NoteBadge = (h: H, key: string, note: McpServerNote, m: M) => {
+  const { label, detail } = noteCopy(note, m);
+  return TipText(h, {
+    key,
+    label: detail,
+    focusable: true,
+    class: "inline-flex max-w-full items-center gap-1.5 text-xs leading-5 text-muted-foreground",
+    children: [
+      h.span
+        .attr("aria-hidden", "true")
+        .class("size-2 shrink-0 rounded-full", NOTE_DOT_CLASS[note.tone]),
+      h.span.class("truncate").children(label),
+    ],
+  });
+};
+
+const groupLabel = (group: McpServerGroup, m: M) => {
+  switch (group) {
+    case "signed-in":
+      return m(msg({ context: "MCP server group heading" })`Signed in`);
+    case "needs-sign-in":
+      return m(msg({ context: "MCP server group heading" })`Needs sign-in`);
+    case "other":
+      return m(msg({ context: "MCP server group heading" })`Other servers`);
+  }
+};
+
+const GatewayOffRow = (h: H, impact: "sign-in-and-use" | "sign-in" | "use", m: M) =>
+  h.div
+    .class(
+      "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 first:rounded-t-xl",
+    )
+    .children(
+      h.p
+        .class("min-w-0 text-xs text-muted-foreground")
+        .children(
+          impact === "sign-in"
+            ? m(msg("The MCP gateway is off, so you can't sign in here."))
+            : impact === "use"
+              ? m(msg("The MCP gateway is off, so agents don't use these sign-ins."))
+              : m(msg("The MCP gateway is off. Turn it on in Labs to use sign-ins here.")),
+        ),
+      LinkButton(h, {
+        href: "/settings/labs#mcp-gateway-beta",
+        external: false,
+        variant: "outline",
+        size: "sm",
+      }).children(m(msg("Open Labs"))),
+    );
+
+const ColumnHeader = (h: H, columns: ReadonlyArray<string>, rounded: boolean) =>
+  h.div
+    .attr("aria-hidden", "true")
+    .class(HEADER_ROW, rounded ? "rounded-t-xl" : "", SUBGRID_ROW)
+    .children(columns.map((column, index) => h.span.key(String(index)).children(column)));
+
+const LoadingTitle = (h: H, text: string, m: M) =>
+  h.span
+    .class("inline-flex items-center gap-2")
+    .children(Spinner(h, { size: 14, tone: "muted", resolve: m }), text);
 
 function problemText(problem: McpServerDraftProblem, m: M) {
   switch (problem.field) {
@@ -1193,184 +1365,284 @@ export const ToolsSettings = Html.component({
       const canManage = grantsScope(grants, AuthProvidersManageScope);
       const settings = Option.getOrNull(AsyncResult.value(h.queries.settings));
       const projectScoped = projectScopeMembers(h.props).length > 0;
+      const canWriteSettings = grantsScope(grants, AuthSettingsWriteScope);
       // Servers are environment-wide, like the other settings a project scope can't change.
-      const canEdit =
-        canManage &&
-        grantsScope(grants, AuthSettingsWriteScope) &&
-        settings !== null &&
-        !projectScoped;
+      const canEdit = canManage && canWriteSettings && settings !== null && !projectScoped;
+      const editDisabledReason = !canManage
+        ? undefined
+        : !canWriteSettings
+          ? m(
+              msg(
+                "This connection lacks permission to change settings on the selected environment.",
+              ),
+            )
+          : projectScoped
+            ? m(
+                msg(
+                  "MCP servers apply to the whole environment. Select All projects to change them.",
+                ),
+              )
+            : undefined;
       const configs = settings?.configs ?? {};
       const managed =
         settings?.managedBy === null || settings === null
           ? undefined
           : m(msg`Managed by ${{ organization: settings.managedBy }}.`);
       const addLocked = settings?.addLocked === true;
+      const addReason = addLocked ? managed : editDisabledReason;
+      const notice =
+        editDisabledReason === undefined
+          ? null
+          : h.p
+              .class("px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl")
+              .children(editDisabledReason);
       return Settings.Page(h).children(
         Settings.Section(h, {
           id: "mcp-servers",
           title: m(msg("MCP servers")),
           headerAction: canManage
-            ? Button(h, {
-                size: "sm",
-                variant: "outline",
-                disabled: !canEdit || addLocked,
-                onPress: ToolsSettingsMessage.PressedAddServer(),
-              })
-                .attr("title", addLocked ? managed : undefined)
-                .children(LucideIcon(h, Plus, { size: 14 }), m(msg("Add server")))
+            ? EditControl(
+                h,
+                "add-server",
+                addReason,
+                Button(h, {
+                  size: "sm",
+                  variant: "outline",
+                  disabled: !canEdit || addLocked,
+                  focusableWhenDisabled: addReason !== undefined,
+                  onPress: ToolsSettingsMessage.PressedAddServer(),
+                }).children(LucideIcon(h, Plus, { size: 14 }), m(msg("Add server"))),
+              )
             : null,
-          children: [
-            projectScoped
-              ? h.p
-                  .class("px-4 pt-3 text-xs text-muted-foreground")
-                  .children(m(ENVIRONMENT_WIDE_NOTE))
-              : null,
-            ...AsyncResult.match(h.queries.gateway, {
-              onInitial: () => [
-                Settings.Row(h, { title: m(msg("Checking your MCP servers…")) })
-                  .attr("role", "status")
-                  .attr("aria-live", "polite")
-                  .attr("aria-busy", "true"),
-              ],
-              onFailure: (failure) => [
-                Settings.Row(h, {
-                  title: m(msg("Couldn't check your MCP servers")),
-                  description: h.span.attr("role", "alert").children(
-                    Option.match(AsyncResult.error(failure), {
-                      onNone: () => "",
-                      onSome: errorText,
-                    }),
-                  ),
-                  control: Button(h, {
-                    variant: "outline",
-                    size: "sm",
-                    onPress: ToolsSettingsMessage.PressedRecheck(),
-                  }).children(m(msg("Try again"))),
-                }),
-              ],
-              onSuccess: ({ value }) =>
-                value.servers.length === 0
-                  ? [
-                      Settings.Row(h, {
-                        title: m(msg("No MCP servers")),
-                        description: m(
-                          msg("Add one here, or from the servers your agents use below."),
-                        ),
-                      }),
-                    ]
-                  : value.servers.map((server) => {
-                      const config = configOfName(configs, server.name);
-                      const locked = settings?.locked.includes(server.name) === true;
-                      const signInControl =
-                        server.signIn === "signed-in"
-                          ? Button(h, {
-                              variant: "outline",
-                              size: "sm",
-                              disabled: model.signingOut === server.name,
-                              onPress: ToolsSettingsMessage.PressedSignOut({ server: server.name }),
-                            })
-                              .attr(
-                                "aria-busy",
-                                model.signingOut === server.name ? "true" : undefined,
-                              )
-                              .attr("aria-label", m(msg`Sign out of ${{ server: server.name }}`))
-                              .children(
-                                model.signingOut === server.name
-                                  ? m(msg("Signing out…"))
-                                  : m(msg("Sign out")),
-                              )
-                          : offersSignIn(server)
-                            ? Button(h, {
-                                size: "sm",
-                                onPress: ToolsSettingsMessage.PressedSignIn({
-                                  server: server.name,
-                                }),
-                              })
-                                .attr("aria-label", m(msg`Sign in to ${{ server: server.name }}`))
-                                .children(m(msg("Sign in")))
-                            : server.signIn === "unreachable"
-                              ? Button(h, {
-                                  variant: "outline",
-                                  size: "sm",
-                                  onPress: ToolsSettingsMessage.PressedRecheck(),
-                                })
-                                  .attr(
-                                    "aria-label",
-                                    m(msg`Check ${{ server: server.name }} again`),
-                                  )
-                                  .children(m(msg("Check again")))
-                              : null;
-                      const menu =
-                        config === undefined
-                          ? null
-                          : Menu.Root(h, {
-                              key: `mcp-server-menu-${server.name}`,
-                              props: {
-                                open: model.menu === server.name,
-                                items: [
-                                  { value: "edit", label: m(msg("Edit")) },
-                                  { value: "remove", label: m(msg("Remove")) },
-                                ],
-                                side: "bottom",
-                                align: "end",
-                              },
-                              onEmit: Menu.events(h, {
-                                onOpen: () =>
-                                  ToolsSettingsMessage.OpenedRowMenu({ server: server.name }),
-                                onClose: () => ToolsSettingsMessage.ClosedRowMenu(),
-                                onPick: (value) =>
-                                  ToolsSettingsMessage.PickedRowMenu({
-                                    server: server.name,
-                                    value,
-                                  }),
-                              }),
-                              view: (rowMenu) =>
-                                h.div.class("contents").children(
-                                  Button(h, {
-                                    variant: "ghost",
-                                    size: "icon-sm",
-                                    disabled: !canEdit || locked,
-                                    element: rowMenu.trigger({ element: h.button }),
-                                  })
-                                    .attr("title", locked ? managed : undefined)
-                                    .attr("aria-label", m(msg`More for ${{ server: server.name }}`))
-                                    .children(LucideIcon(h, Ellipsis, { size: 16 })),
-                                  Menu.Popup(h, rowMenu).children(
-                                    Menu.Item(h, rowMenu, { value: "edit" })
-                                      .key("edit")
-                                      .children(m(msg("Edit"))),
-                                    Menu.Item(h, rowMenu, {
-                                      value: "remove",
-                                      variant: "destructive",
-                                    })
-                                      .key("remove")
-                                      .children(m(msg("Remove"))),
-                                  ),
-                                ),
-                            });
-                      return h.div.key(server.name).children(
-                        Settings.Row(h, {
-                          title: ServerTitle(
-                            h,
-                            server.name,
-                            server.icon,
-                            config?.transport.type === "stdio",
-                          ),
-                          description: server.summary,
-                          status: h.div
-                            .class("grid gap-1")
-                            .children(
-                              serverStatus(server, config, m),
-                              locked && managed !== undefined ? h.span.children(managed) : null,
-                            ),
-                          control: canManage
-                            ? h.div.class("flex items-center gap-1.5").children(signInControl, menu)
-                            : null,
+          children: AsyncResult.match(h.queries.gateway, {
+            onInitial: () => [
+              notice,
+              Settings.Row(h, { title: LoadingTitle(h, m(msg("Checking your MCP servers…")), m) })
+                .attr("role", "status")
+                .attr("aria-live", "polite")
+                .attr("aria-busy", "true"),
+            ],
+            onFailure: (failure) => [
+              notice,
+              Settings.Row(h, {
+                title: m(msg("Couldn't check your MCP servers")),
+                description: h.span.attr("role", "alert").children(
+                  Option.match(AsyncResult.error(failure), {
+                    onNone: () => "",
+                    onSome: errorText,
+                  }),
+                ),
+                control: Button(h, {
+                  variant: "outline",
+                  size: "sm",
+                  onPress: ToolsSettingsMessage.PressedRecheck(),
+                }).children(m(msg("Try again"))),
+              }),
+            ],
+            onSuccess: (result) => {
+              const { value } = result;
+              if (value.servers.length === 0) {
+                return [
+                  notice,
+                  Settings.Row(h, {
+                    title: m(msg("No MCP servers")),
+                    description: canManage
+                      ? m(msg("Add one here, or from the servers your agents use below."))
+                      : m(msg("No MCP servers configured on this environment.")),
+                  }),
+                ];
+              }
+              const offImpact = gatewayOffImpact(value.enabled, value.servers);
+              const { groups, showGroupHeaders } = groupMcpServers(value.servers);
+              const hasTopBanner = offImpact !== null || editDisabledReason !== undefined;
+              const row = (server: McpGatewayServer, divided: boolean, topRounded: boolean) => {
+                const config = configOfName(configs, server.name);
+                const locked = settings?.locked.includes(server.name) === true;
+                const lockedReason = locked ? managed : undefined;
+                const note = mcpServerNote(server, config);
+                const signingOut = model.signingOut === server.name;
+                const signInControl =
+                  server.signIn === "signed-in"
+                    ? Button(h, {
+                        variant: "outline",
+                        size: "sm",
+                        disabled: signingOut,
+                        onPress: ToolsSettingsMessage.PressedSignOut({ server: server.name }),
+                      })
+                        .attr("aria-busy", signingOut ? "true" : undefined)
+                        .attr("aria-label", m(msg`Sign out of ${{ server: server.name }}`))
+                        .children(signingOut ? m(msg("Signing out…")) : m(msg("Sign out")))
+                    : classifyMcpServerGroup(server) === "needs-sign-in"
+                      ? Button(h, {
+                          variant: offersSignIn(server) ? "default" : "outline",
+                          size: "sm",
+                          disabled: !offersSignIn(server),
+                          onPress: ToolsSettingsMessage.PressedSignIn({ server: server.name }),
+                        })
+                          .attr("aria-label", m(msg`Sign in to ${{ server: server.name }}`))
+                          .children(m(msg("Sign in")))
+                      : note?.kind === "unreachable"
+                        ? Button(h, {
+                            variant: "outline",
+                            size: "sm",
+                            disabled: result.waiting,
+                            onPress: ToolsSettingsMessage.PressedRecheck(),
+                          })
+                            .attr("aria-busy", result.waiting ? "true" : undefined)
+                            .attr("aria-label", m(msg`Check ${{ server: server.name }} again`))
+                            .children(result.waiting ? m(msg("Checking…")) : m(msg("Check again")))
+                        : null;
+                const menuReason = lockedReason ?? editDisabledReason;
+                const menu =
+                  config === undefined
+                    ? h.span
+                        .attr("aria-hidden", "true")
+                        .class("inline-block size-8 shrink-0 sm:size-7")
+                    : Menu.Root(h, {
+                        key: `mcp-server-menu-${server.name}`,
+                        props: {
+                          open: model.menu === server.name,
+                          items: [
+                            { value: "edit", label: m(msg("Edit")) },
+                            { value: "remove", label: m(msg("Remove")) },
+                          ],
+                          side: "bottom",
+                          align: "end",
+                        },
+                        onEmit: Menu.events(h, {
+                          onOpen: () => ToolsSettingsMessage.OpenedRowMenu({ server: server.name }),
+                          onClose: () => ToolsSettingsMessage.ClosedRowMenu(),
+                          onPick: (value) =>
+                            ToolsSettingsMessage.PickedRowMenu({ server: server.name, value }),
                         }),
-                      );
-                    }),
-            }),
-          ],
+                        view: (rowMenu) =>
+                          h.div.class("contents").children(
+                            EditControl(
+                              h,
+                              `menu-reason:${server.name}`,
+                              menuReason,
+                              Button(h, {
+                                variant: "ghost",
+                                size: "icon-sm",
+                                disabled: !canEdit || locked,
+                                focusableWhenDisabled: menuReason !== undefined,
+                                element: rowMenu.trigger({ element: h.button }),
+                              })
+                                .attr("aria-label", m(msg`More for ${{ server: server.name }}`))
+                                .children(LucideIcon(h, Ellipsis, { size: 16 })),
+                            ),
+                            Menu.Popup(h, rowMenu).children(
+                              Menu.Item(h, rowMenu, { value: "edit" })
+                                .key("edit")
+                                .children(m(msg("Edit"))),
+                              Menu.Item(h, rowMenu, { value: "remove", variant: "destructive" })
+                                .key("remove")
+                                .children(m(msg("Remove"))),
+                            ),
+                          ),
+                      });
+                return h.div
+                  .key(`server:${server.name}`)
+                  .class(
+                    ROW,
+                    canManage ? "grid-cols-[minmax(0,1fr)_auto] gap-x-3" : "grid-cols-1",
+                    SUBGRID_ROW,
+                    divided ? "border-t border-border/50" : "",
+                    topRounded ? "@max-[42rem]/tools-table:rounded-t-xl" : "",
+                  )
+                  .children(
+                    h.div.class("flex min-w-0 items-center gap-2").children(
+                      ServerTitle(
+                        h,
+                        server.name,
+                        server.name,
+                        server.icon,
+                        config?.transport.type === "stdio",
+                        server.unavailable === "turned-off",
+                      ),
+                      lockedReason === undefined
+                        ? null
+                        : TipText(h, {
+                            key: `locked:${server.name}`,
+                            label: lockedReason,
+                            focusable: true,
+                            class: "inline-flex shrink-0 items-center text-muted-foreground",
+                            children: [
+                              h.span
+                                .attr("role", "img")
+                                .attr("aria-label", lockedReason)
+                                .class("inline-flex")
+                                .children(LucideIcon(h, Building, { size: 14 })),
+                            ],
+                          }),
+                      note === null
+                        ? null
+                        : h.span
+                            .class("inline-flex shrink-0 @min-[42rem]/tools-table:hidden")
+                            .children(NoteBadge(h, `note-narrow:${server.name}`, note, m)),
+                    ),
+                    h.div
+                      .class(
+                        "col-start-1 row-start-2 min-w-0 @min-[42rem]/tools-table:col-start-2 @min-[42rem]/tools-table:row-start-1",
+                        note === null ? "@min-[42rem]/tools-table:col-span-2" : "",
+                      )
+                      .children(AddressText(h, server.name, server.summary)),
+                    note === null
+                      ? null
+                      : h.div
+                          .class("hidden min-w-0 @min-[42rem]/tools-table:block")
+                          .children(NoteBadge(h, `note:${server.name}`, note, m)),
+                    canManage
+                      ? h.div
+                          .class(
+                            "col-start-2 row-span-2 row-start-1 flex items-center justify-end gap-1.5 @min-[42rem]/tools-table:col-start-4 @min-[42rem]/tools-table:row-span-1",
+                          )
+                          .children(signInControl, menu)
+                      : null,
+                  );
+              };
+              return [
+                offImpact === null ? null : GatewayOffRow(h, offImpact, m),
+                notice,
+                h.div.class("@container/tools-table").children(
+                  h.div.class(canManage ? TOOLS_GRID_ACTIONS : TOOLS_GRID_READONLY).children(
+                    ColumnHeader(
+                      h,
+                      [
+                        m(msg({ context: "table column heading for MCP server name" })`Server`),
+                        m(
+                          msg({
+                            context: "table column heading for MCP server URL or command",
+                          })`Address or command`,
+                        ),
+                        "",
+                        ...(canManage ? [""] : []),
+                      ],
+                      !hasTopBanner,
+                    ),
+                    ...groups.flatMap(({ group, servers }, groupIndex) => [
+                      showGroupHeaders
+                        ? h.h3
+                            .key(`group:${group}`)
+                            .class(
+                              "px-4 pt-2.5 pb-1 text-xs font-medium text-muted-foreground @min-[42rem]/tools-table:col-span-full",
+                              groupIndex > 0 ? "border-t border-border/50" : "",
+                            )
+                            .children(groupLabel(group, m))
+                        : null,
+                      ...servers.map((server, rowIndex) =>
+                        row(
+                          server,
+                          rowIndex > 0 || (!showGroupHeaders && groupIndex > 0),
+                          !hasTopBanner && !showGroupHeaders && groupIndex === 0 && rowIndex === 0,
+                        ),
+                      ),
+                    ]),
+                  ),
+                ),
+              ];
+            },
+          }),
         }),
         canManage
           ? AgentServersSection(
@@ -1379,7 +1651,7 @@ export const ToolsSettings = Html.component({
               { value: model.agentFilter, open: model.agentFilterOpen },
               configs,
               canEdit && !addLocked,
-              addLocked ? managed : undefined,
+              addReason,
               m,
             )
           : null,
@@ -1441,7 +1713,7 @@ const AgentServersSection = (
       title: m(msg("Found in your agents")),
       description: m(
         msg(
-          "Servers your agents load from their own configs. Add one to T3 Code and every agent gets it, with one sign-in kept by T3 Code. The agent's own config stays as it is.",
+          "Servers from your agents' own configs. Adding one copies it to T3 Code without changing their files.",
         ),
       ),
       headerAction,
@@ -1465,7 +1737,7 @@ const AgentServersSection = (
                 onPress: ToolsSettingsMessage.PressedRetryAgents(),
               }).children(m(msg("Try again"))),
             })
-          : Settings.Row(h, { title: m(msg("Reading your agents' configs…")) })
+          : Settings.Row(h, { title: LoadingTitle(h, m(msg("Reading your agents' configs…")), m) })
               .attr("role", "status")
               .attr("aria-live", "polite")
               .attr("aria-busy", "true"),
@@ -1478,11 +1750,12 @@ const AgentServersSection = (
   const shown = agentList.some((source) => source.driver === filter.value)
     ? filter.value
     : ALL_AGENTS;
-  const servers = found
-    .filter(
+  const servers = sortAgentMcpServers(
+    found.filter(
       (server) => shown === ALL_AGENTS || server.sources.some((source) => source.driver === shown),
-    )
-    .toSorted((left, right) => Number(inT3(left, configs)) - Number(inT3(right, configs)));
+    ),
+    configs,
+  );
   if (servers.length === 0) {
     return section(
       [
@@ -1550,43 +1823,144 @@ const AgentServersSection = (
               }),
             ),
         });
-  const rows = servers.map((server) => {
-    const sources = server.sources
-      .map((source) =>
-        source.project === undefined ? source.agent : `${source.agent} · ${source.project}`,
-      )
-      .join(", ");
-    const added = inT3(server, configs);
+  const rows = servers.map((server, index) => {
+    const added = isAgentMcpServerInT3(server, configs);
+    const unsupported = server.transport === undefined;
+    const quiet = added || unsupported;
     const key = agentServerKey(server);
-    return h.div.key(key).children(
-      Settings.Row(h, {
-        title: ServerTitle(h, server.name, server.icon, server.transport?.type === "stdio"),
-        description:
-          server.transport === undefined ? undefined : mcpServerTransportSummary(server.transport),
-        status: h.span
-          .class("inline-flex flex-wrap items-center gap-1.5")
+    return h.div
+      .key(key)
+      .class(
+        ROW,
+        "grid-cols-[minmax(0,1fr)_auto] gap-x-3",
+        SUBGRID_ROW,
+        index > 0 ? "border-t border-border/50" : "@max-[42rem]/tools-table:rounded-t-xl",
+      )
+      .children(
+        h.div
+          .class("min-w-0")
           .children(
-            AgentIcons(h, server.sources),
-            added
-              ? m(msg`Already in T3 Code. From ${{ agents: sources }}.`)
-              : server.unsupported === "sse"
-                ? m(msg`Uses SSE, which T3 Code doesn't support. From ${{ agents: sources }}.`)
-                : m(msg`From ${{ agents: sources }}.`),
+            ServerTitle(
+              h,
+              key,
+              server.name,
+              server.icon,
+              server.transport?.type === "stdio",
+              quiet,
+            ),
           ),
-        control:
-          added || server.transport === undefined
-            ? null
-            : Button(h, {
-                size: "sm",
-                variant: "outline",
-                disabled: !canAdd,
-                onPress: ToolsSettingsMessage.PressedImport({ server: server.name, key }),
-              })
-                .attr("title", addLockedReason)
-                .attr("aria-label", m(msg`Add ${{ server: server.name }} to T3 Code`))
-                .children(m(msg("Add to T3 Code"))),
-      }),
-    );
+        h.div
+          .class(
+            "col-start-1 row-start-2 min-w-0 @min-[42rem]/tools-table:col-start-2 @min-[42rem]/tools-table:row-start-1",
+          )
+          .children(
+            server.transport !== undefined
+              ? AddressText(h, key, mcpServerTransportSummary(server.transport))
+              : server.unsupported === "sse"
+                ? h.span
+                    .class("block truncate text-xs leading-5 text-muted-foreground")
+                    .children(m(msg("SSE transport")))
+                : null,
+          ),
+        h.div
+          .class(
+            "col-start-1 row-start-3 min-w-0 @min-[42rem]/tools-table:col-start-3 @min-[42rem]/tools-table:row-start-1",
+          )
+          .children(
+            TipText(h, {
+              key: `from:${key}`,
+              label: formatAgentSourcesDetail(server.sources),
+              focusable: true,
+              popupClass: "whitespace-pre-line",
+              class:
+                "inline-flex max-w-full items-center gap-1.5 text-xs leading-5 text-muted-foreground",
+              children: [
+                AgentIcons(h, server.sources, quiet),
+                h.span.class("truncate").children(formatAgentSourcesCompact(server.sources)),
+              ],
+            }),
+          ),
+        h.div
+          .class(
+            "col-start-2 row-span-3 row-start-1 flex items-center justify-end @min-[42rem]/tools-table:col-start-4 @min-[42rem]/tools-table:row-span-1",
+          )
+          .children(
+            added
+              ? TipText(h, {
+                  key: `added:${key}`,
+                  label: m(msg("Already in T3 Code.")),
+                  class: "inline-flex items-center gap-1 text-xs leading-5 text-muted-foreground",
+                  children: [
+                    h.span
+                      .attr("aria-hidden", "true")
+                      .class("inline-flex shrink-0")
+                      .children(LucideIcon(h, Check, { size: 14 })),
+                    m(msg({ context: "agent MCP server already added to T3 Code" })`Added`),
+                  ],
+                })
+              : unsupported
+                ? TipText(h, {
+                    key: `unsupported:${key}`,
+                    label: m(msg("Uses SSE, which T3 Code doesn't support.")),
+                    focusable: true,
+                    class:
+                      "inline-flex items-center gap-1.5 text-xs leading-5 text-muted-foreground",
+                    children: [
+                      h.span
+                        .attr("aria-hidden", "true")
+                        .class("size-2 shrink-0 rounded-full bg-warning"),
+                      m(
+                        msg({
+                          context: "agent MCP server uses unsupported transport",
+                        })`Unsupported`,
+                      ),
+                    ],
+                  })
+                : EditControl(
+                    h,
+                    `add-reason:${key}`,
+                    addLockedReason,
+                    Button(h, {
+                      size: "sm",
+                      variant: "outline",
+                      disabled: !canAdd,
+                      focusableWhenDisabled: addLockedReason !== undefined,
+                      onPress: ToolsSettingsMessage.PressedImport({ server: server.name, key }),
+                    })
+                      .attr("aria-label", m(msg`Add ${{ server: server.name }} to T3 Code`))
+                      .children(
+                        m(msg({ context: "verb, adds an agent's MCP server to T3 Code" })`Add`),
+                      ),
+                  ),
+          ),
+      );
   });
-  return section(rows, filterControl);
+  return section(
+    [
+      h.div.class("@container/tools-table").children(
+        h.div.class(AGENT_GRID).children(
+          ColumnHeader(
+            h,
+            [
+              m(msg({ context: "table column heading for MCP server name" })`Server`),
+              m(
+                msg({
+                  context: "table column heading for MCP server URL or command",
+                })`Address or command`,
+              ),
+              m(
+                msg({
+                  context: "table column heading for which agents configure an MCP server",
+                })`From`,
+              ),
+              "",
+            ],
+            true,
+          ),
+          ...rows,
+        ),
+      ),
+    ],
+    filterControl,
+  );
 };

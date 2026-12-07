@@ -57,6 +57,8 @@ import {
   standardColors,
   themeColorsFor,
   themeIdFromName,
+  themeMergeTarget,
+  themeModes,
   findTheme,
   CoreThemeDefinition,
   CoreThemeSyntax,
@@ -143,6 +145,13 @@ export const CoreThemeDialog = Schema.Union([
     name: Schema.String,
     appearance: Schema.Literals(["light", "dark"]),
     colors: Schema.Record(Schema.String, Schema.String),
+    /** Colors edited for the other appearance, kept while this one shows. */
+    palettes: Schema.optionalKey(
+      Schema.Struct({
+        light: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        dark: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      }),
+    ),
     /** The source theme's code colors for `appearance`, kept when the theme saves. */
     syntax: Schema.optionalKey(CoreThemeSyntax),
     error: Schema.NullOr(Schema.String),
@@ -454,6 +463,183 @@ function editorSyntax(
   const styles = theme?.syntax?.[appearance];
   if (!styles) return undefined;
   return appearance === "dark" ? { dark: styles } : { light: styles };
+}
+
+type ThemeEditor = Extract<CoreThemeDialog, { _tag: "Editor" }>;
+
+const otherAppearance = (appearance: "light" | "dark") =>
+  appearance === "light" ? "dark" : "light";
+
+/** The draft's colors for `appearance`: edited, else the edited theme's own, else the standard. */
+function editorColorsFor(
+  dialog: ThemeEditor,
+  editing: CoreThemeDefinition | null,
+  appearance: "light" | "dark",
+): Readonly<Record<string, string>> {
+  if (appearance === dialog.appearance) return dialog.colors;
+  return (
+    dialog.palettes?.[appearance] ??
+    (editing === null ? null : themeColorsFor(editing, appearance)) ??
+    standardColors(appearance)
+  );
+}
+
+/** The draft shown in `appearance`, the colors of the one it leaves kept. */
+function withEditorAppearance(
+  dialog: ThemeEditor,
+  editing: CoreThemeDefinition | null,
+  appearance: "light" | "dark",
+): ThemeEditor {
+  if (dialog.appearance === appearance) return dialog;
+  return {
+    ...dialog,
+    appearance,
+    colors: { ...editorColorsFor(dialog, editing, appearance) },
+    palettes: { ...dialog.palettes, [dialog.appearance]: dialog.colors },
+  };
+}
+
+/**
+ * apps/web's appearanceLockReason: an edited theme keeps the palettes it has, and a new theme
+ * named like an installed one adds only the palette that one lacks.
+ */
+export function themeEditorLock(
+  state: CoreThemeState,
+  dialog: ThemeEditor,
+  appearance: "light" | "dark",
+): string | null {
+  const editing = state.customThemes.find((theme) => theme.id === dialog.editingId) ?? null;
+  if (editing !== null) {
+    if (themeModes(editing).includes(appearance)) return null;
+    return appearance === "light"
+      ? asText(
+          msg`“${{ label: editing.label }}” has no light palette. Create a theme with the same name to add one.`,
+        )
+      : asText(
+          msg`“${{ label: editing.label }}” has no dark palette. Create a theme with the same name to add one.`,
+        );
+  }
+  const target = themeMergeTarget(state, dialog.name, null);
+  if (target === null || !themeModes(target).includes(appearance)) return null;
+  return appearance === "light"
+    ? asText(msg`“${{ label: target.label }}” already has a light palette.`)
+    : asText(msg`“${{ label: target.label }}” already has a dark palette.`);
+}
+
+/** apps/web's handleSubmit: the patch a save writes, or the error it stops on. */
+function savedThemePatch(
+  state: CoreThemeState,
+  dialog: ThemeEditor,
+  name: string,
+): { readonly patch: CoreThemeStatePatch } | { readonly error: string } {
+  const editing = state.customThemes.find((theme) => theme.id === dialog.editingId) ?? null;
+  const target = themeMergeTarget(state, name, dialog.editingId);
+  const draftCss = editing?.css ?? "";
+  if (target?.css && draftCss && target.css !== draftCss) {
+    return {
+      error: asText(
+        msg`“${{ label: target.label }}” has different custom CSS. Use the same CSS or pick another name.`,
+      ),
+    };
+  }
+  const css = draftCss || target?.css;
+  const colorsOf = (appearance: "light" | "dark") => editorColorsFor(dialog, editing, appearance);
+  // A merge keeps the target's name and id; the palettes it adds become its variants.
+  const merged = (
+    modes: ReadonlyArray<"light" | "dark">,
+    into: CoreThemeDefinition,
+    syntax: CoreThemeSyntax | undefined,
+  ): CoreThemeDefinition => ({
+    ...into,
+    variants: {
+      ...into.variants,
+      ...Object.fromEntries(modes.map((mode) => [mode, { ...colorsOf(mode) }])),
+    },
+    ...(css ? { css } : {}),
+    syntax: { ...into.syntax, ...syntax },
+  });
+  const selectMerged = (theme: CoreThemeDefinition, without: string | null) => ({
+    patch: {
+      customThemes: state.customThemes
+        .filter((candidate) => candidate.id !== without)
+        .map((candidate) => (candidate.id === theme.id ? theme : candidate)),
+      preference: theme.id,
+      halves: { light: null, dark: null },
+    },
+  });
+  if (editing !== null && target !== null) {
+    const edited = themeModes(editing);
+    const taken = themeModes(target);
+    const collision = edited.find((mode) => taken.includes(mode));
+    if (collision !== undefined) {
+      return {
+        error:
+          collision === "light"
+            ? asText(
+                msg`“${{ label: target.label }}” already has a light palette. Pick another name.`,
+              )
+            : asText(
+                msg`“${{ label: target.label }}” already has a dark palette. Pick another name.`,
+              ),
+      };
+    }
+    const syntax = Object.fromEntries(
+      edited.flatMap((mode) => {
+        const styles = editing.syntax?.[mode];
+        return styles === undefined ? [] : [[mode, styles]];
+      }),
+    );
+    return selectMerged(merged(edited, target, syntax), editing.id);
+  }
+  if (editing !== null) {
+    const base = editing.appearance;
+    const variant = otherAppearance(base);
+    const theme: CoreThemeDefinition = {
+      id: editing.id,
+      label: name,
+      appearance: base,
+      colors: { ...colorsOf(base) },
+      ...(themeModes(editing).length > 1
+        ? { variants: { [variant]: { ...colorsOf(variant) } } }
+        : {}),
+      ...(editing.collection ? { collection: editing.collection } : {}),
+      ...(css ? { css } : {}),
+      ...(editing.syntax ? { syntax: editing.syntax } : {}),
+    };
+    // An edit keeps what is selected, so a mix holding the edited theme stays as it was.
+    return {
+      patch: {
+        customThemes: state.customThemes.map((candidate) =>
+          candidate.id === theme.id ? theme : candidate,
+        ),
+      },
+    };
+  }
+  if (target !== null) {
+    if (themeModes(target).includes(dialog.appearance)) {
+      return {
+        error: asText(
+          msg`“${{ label: target.label }}” already has light and dark palettes. Pick another name.`,
+        ),
+      };
+    }
+    return selectMerged(merged([dialog.appearance], target, dialog.syntax), null);
+  }
+  const id = freeThemeId(state, themeIdFromName(name));
+  const theme: CoreThemeDefinition = {
+    id,
+    label: name,
+    appearance: dialog.appearance,
+    colors: dialog.colors,
+    ...(dialog.syntax ? { syntax: dialog.syntax } : {}),
+  };
+  return {
+    patch: {
+      customThemes: [...state.customThemes, theme],
+      preference: id,
+      halves: { light: null, dark: null },
+    },
+  };
 }
 
 function freeThemeId(state: CoreThemeState, base: string): string {
@@ -928,25 +1114,32 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
             },
           });
         },
-        UpdatedThemeEditorName: ($, { value }) =>
-          $.evolve({
-            themeDialog: (dialog) =>
-              dialog?._tag === "Editor" ? { ...dialog, name: value, error: null } : dialog,
-          }),
-        SelectedThemeEditorAppearance: ($, { appearance }) =>
-          $.evolve({
-            themeDialog: (dialog) =>
-              dialog?._tag === "Editor" && dialog.appearance !== appearance
-                ? {
-                    _tag: "Editor",
-                    editingId: dialog.editingId,
-                    name: dialog.name,
-                    appearance,
-                    colors: { ...standardColors(appearance) },
-                    error: dialog.error,
-                  }
-                : dialog,
-          }),
+        UpdatedThemeEditorName: ($, { value }) => {
+          const dialog = $.model.themeDialog;
+          if (dialog?._tag !== "Editor") return $;
+          const named: ThemeEditor = { ...dialog, name: value, error: null };
+          const state = loaded($.queries.theme);
+          const target =
+            state === null || named.editingId !== null
+              ? null
+              : themeMergeTarget(state, value, null);
+          // Named like a theme that has only this appearance, the draft adds the other one.
+          const taken = target === null ? [] : themeModes(target);
+          return $.evolve({
+            themeDialog:
+              taken.length === 1 && taken[0] === named.appearance
+                ? withEditorAppearance(named, null, otherAppearance(named.appearance))
+                : named,
+          });
+        },
+        SelectedThemeEditorAppearance: ($, { appearance }) => {
+          const dialog = $.model.themeDialog;
+          const state = loaded($.queries.theme);
+          if (dialog?._tag !== "Editor" || state === null) return $;
+          if (themeEditorLock(state, dialog, appearance) !== null) return $;
+          const editing = state.customThemes.find((theme) => theme.id === dialog.editingId) ?? null;
+          return $.evolve({ themeDialog: withEditorAppearance(dialog, editing, appearance) });
+        },
         UpdatedThemeEditorColor: ($, { role, value }) =>
           $.evolve({
             themeDialog: (dialog) =>
@@ -970,25 +1163,9 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
               },
             });
           }
-          const previous = state.customThemes.find((theme) => theme.id === dialog.editingId);
-          const id = previous?.id ?? freeThemeId(state, themeIdFromName(name));
-          const theme: CoreThemeDefinition = {
-            id,
-            label: name,
-            appearance: dialog.appearance,
-            colors: dialog.colors,
-            ...(previous?.collection ? { collection: previous.collection } : {}),
-            ...(previous?.css ? { css: previous.css } : {}),
-            ...(dialog.syntax ? { syntax: dialog.syntax } : {}),
-          };
-          const patch: CoreThemeStatePatch = {
-            customThemes: previous
-              ? state.customThemes.map((candidate) => (candidate.id === id ? theme : candidate))
-              : [...state.customThemes, theme],
-            preference: id,
-            halves: { light: null, dark: null },
-          };
-          return $.evolve({ themeDialog: null }).run(UpdateThemeState.make({ patch }));
+          const saved = savedThemePatch(state, dialog, name);
+          if ("error" in saved) return $.evolve({ themeDialog: { ...dialog, error: saved.error } });
+          return $.evolve({ themeDialog: null }).run(UpdateThemeState.make({ patch: saved.patch }));
         },
         ClosedThemeDialog: ($) => $.evolve({ themeDialog: null }),
         PressedRemoveTheme: ($, { id }) => $.evolve({ removeThemeId: id }),

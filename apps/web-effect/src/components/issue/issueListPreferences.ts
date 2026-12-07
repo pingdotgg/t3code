@@ -37,7 +37,18 @@ export type IssueListPreferences = typeof IssueListPreferences.Type;
 
 export const issueListPreferencesStore = storedJson("t3.issues.preferences", IssueListPreferences);
 
-const bounded = (value: string) => [...value].slice(0, TEXT_MAX).join("");
+const filterTextGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Cut between grapheme clusters so a flag or joined emoji is never left half drawn. */
+export function boundIssueFilterText(value: string): string {
+  if (value.length <= TEXT_MAX) return value;
+  let end = 0;
+  for (const { index, segment } of filterTextGraphemes.segment(value)) {
+    if (index + segment.length > TEXT_MAX) break;
+    end = index + segment.length;
+  }
+  return value.slice(0, end);
+}
 
 /**
  * The search's list controls in apps/web's shape. This page filters by one label, so it stores a
@@ -52,18 +63,23 @@ export function preferencesOfIssueSearch(
       .filter((project) => project.id === projectId)
       .map((project) => [project.environmentId, projectId] as const),
   );
+  const host = search.host ? boundIssueFilterText(search.host) : "";
+  const q = search.q ? boundIssueFilterText(search.q) : "";
+  const label = search.label
+    ?.slice(0, LABELS_MAX)
+    .map(boundIssueFilterText)
+    .filter((entry) => entry.length > 0);
+  const assignee = search.assignee ? boundIssueFilterText(search.assignee) : "";
   return {
     who: search.who,
     status: search.status,
     ...(hidden.length > 0
       ? { hideProjects: hidden.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS) }
       : {}),
-    ...(search.host ? { host: bounded(search.host) } : {}),
-    ...(search.q ? { q: bounded(search.q) } : {}),
-    ...(search.label && search.label.length > 0
-      ? { label: search.label.map(bounded).slice(0, LABELS_MAX) }
-      : {}),
-    ...(search.assignee ? { assignee: bounded(search.assignee) } : {}),
+    ...(host ? { host } : {}),
+    ...(q ? { q } : {}),
+    ...(label?.length ? { label } : {}),
+    ...(assignee ? { assignee } : {}),
     ...(search.order === "created" ? { order: "created" as const } : {}),
   };
 }

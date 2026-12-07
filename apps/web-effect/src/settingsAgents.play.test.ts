@@ -25,6 +25,7 @@ import * as Toast from "./ui/Toast.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import * as SettingsAgentsApiFixtures from "./services/SettingsAgentsApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import { EnvironmentId } from "@t3tools/contracts";
 
 const props: SettingsSectionProps = { serverSummary: null, projects: [], environmentId: null };
 
@@ -108,6 +109,26 @@ it.effect("browser access switch saves the server setting", () =>
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect("providers: Refresh also reloads the providers' secrets, as apps/web", () => {
+  const refreshes: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const play = yield* mount("providers");
+    yield* play.expect(HtmlLocator.role("button", { name: "Select Codex" })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: /^Refresh provider status/ }));
+    yield* play.expect(HtmlLocator.role("button", { name: /^Refresh provider status/ })).toExist();
+    assert.deepStrictEqual(refreshes, [{ instanceId: null, reloadSecrets: true }]);
+  }).pipe(
+    Effect.provide(
+      makeTestLayer(
+        SettingsAgentsApiFixtures.makeMemory({
+          onRefreshProviders: (instanceId, options) =>
+            refreshes.push({ instanceId, reloadSecrets: options?.reloadSecrets === true }),
+        }),
+      ),
+    ),
+  );
+});
+
 it.effect("providers: toggle, update, add and remove an instance", () =>
   Effect.gen(function* () {
     const play = yield* mount("providers");
@@ -148,14 +169,16 @@ it.effect("providers: toggle, update, add and remove an instance", () =>
     yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
     yield* play.expect(HtmlLocator.role("button", { name: "Select Work" })).toHaveCount(0);
 
-    // apps/web starts the new ChatGPT account's sign-in from its dialog after Continue.
+    // apps/web starts the new ChatGPT account's sign-in from its dialog after Continue; the
+    // provider step offers it under the driver picker.
     yield* play.click(
       Locator.inside(
         Locator.attr("data-provider-list"),
         HtmlLocator.role("button", { name: "Add provider" }),
       ),
     );
-    yield* play.click(Locator.text("Continue with ChatGPT"));
+    yield* play.expect(HtmlLocator.role("button", { name: "Sign in to Codex" })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Connect a ChatGPT account instead" }));
     yield* play.click(
       Locator.inside(Locator.attr("data-slot", "dialog-footer"), Locator.text("Continue")),
     );
@@ -163,6 +186,23 @@ it.effect("providers: toggle, update, add and remove an instance", () =>
     // new managed account opens with its ChatGPT account row.
     yield* play.expect(Locator.text("ChatGPT account")).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Change account" })).toExist();
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+const selected = (name: string) =>
+  Locator.and(
+    Locator.attr("aria-pressed", "true"),
+    HtmlLocator.role("button", { name: `Select ${name}` }),
+  );
+
+it.effect("providers: a link naming an instance opens that instance, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* mount("providers", {
+      ...props,
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+    });
+    yield* play.expect(selected("Claude")).toExist();
+    yield* play.expect(selected("Codex")).toBeAbsent();
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
@@ -223,9 +263,13 @@ it.effect("tools: sign in to a server, and add one an agent uses", () =>
     // A server added at an address starts its sign-in once the environment says it offers one.
     yield* play.expect(Locator.text("Sign in to linear")).toExist();
     yield* play.click(dialogButton("Cancel"));
+    // The table groups servers by sign-in, and marks the agent's server as added.
+    yield* play.expect(HtmlLocator.role("heading", { name: "Signed in" })).toExist();
+    yield* play.expect(HtmlLocator.role("heading", { name: "Needs sign-in" })).toExist();
     yield* play
-      .expect(Locator.text("Already in T3 Code. From Claude.", { exact: false }))
-      .toExist();
+      .expect(HtmlLocator.role("button", { name: "Add Linear to T3 Code" }))
+      .toHaveCount(0);
+    yield* play.expect(Locator.text("Added")).toExist();
     const api = yield* SettingsAgentsApi.SettingsAgentsApi;
     const { configs } = yield* api.mcpServerSettings;
     assert.deepStrictEqual(Object.keys(configs).toSorted(), ["linear", "tracker"]);
@@ -543,4 +587,43 @@ it.effect("providers: variables, custom models, terminal sign-in and usage sourc
     // apps/web lists a source without an enable switch; Remove asks first.
     yield* play.expect(Locator.text("https://hub.example.com")).toExist();
   }).pipe(Effect.provide(makeTestLayer())),
+);
+
+const savedEnvironment = (id: string, label: string) => ({
+  environmentId: EnvironmentId.make(id),
+  label,
+  primary: false,
+  phase: "connected",
+  error: null,
+  address: `https://${id}.example.com`,
+});
+
+it.effect("connections: pinning a saved environment lists it first under Pinned (#49354)", () =>
+  Effect.gen(function* () {
+    const connections = yield* mount("connections");
+    yield* connections.click(HtmlLocator.role("button", { name: "List" }));
+    yield* connections.expect(Locator.text("Pinned")).toHaveCount(0);
+    yield* connections.click(HtmlLocator.role("button", { name: "Pin Zeta box" }));
+    yield* connections.expect(Locator.text("Pinned")).toExist();
+    yield* connections.expect(Locator.text("Other environments")).toExist();
+    yield* connections.expect(HtmlLocator.role("button", { name: "Unpin Zeta box" })).toExist();
+    const rows = connections.root
+      .all(Locator.tag("h3"))
+      .map(Locator.textOf)
+      .filter((text) => text === "Alpha box" || text === "Zeta box");
+    assert.deepStrictEqual(rows, ["Zeta box", "Alpha box"]);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          environments: [
+            LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+            savedEnvironment("alpha", "Alpha box"),
+            savedEnvironment("zeta", "Zeta box"),
+          ],
+        },
+        Layer.merge(SettingsAgentsApiFixtures.makeMemory(), linksOfferedConfig),
+      ),
+    ),
+  ),
 );

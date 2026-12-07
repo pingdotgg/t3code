@@ -1,3 +1,4 @@
+import { isWindowsPlatform } from "@t3tools/client-runtime/state/projects";
 import type { NotificationMode } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -31,7 +32,7 @@ export function threadNotificationTag(environmentId: string, threadId: string): 
   return hash.toString(16).padStart(16, "0");
 }
 
-function makeSystemNotifications() {
+export function makeSystemNotifications() {
   let originalFavicon: HTMLLinkElement | undefined;
   let badgeFavicon: HTMLLinkElement | undefined;
 
@@ -85,6 +86,7 @@ function makeSystemNotifications() {
   }
 
   const pending = new Map<string, Notification>();
+  let notificationSequence = 0;
 
   /** Closes every shown notification and clears the badge, as returning to the window does. */
   function clearPendingNotifications() {
@@ -107,12 +109,15 @@ function makeSystemNotifications() {
 
   /**
    * Shows a browser notification while the page is in the background and permission is granted;
-   * `onClick` runs when the user clicks it. Returns false when nothing was shown.
+   * `onClick` runs when the user clicks it. Returns false when nothing was shown. A new one for
+   * the same `tag` replaces the last.
    */
   function showSystemNotification(input: {
     readonly title: string;
     readonly body: string;
     readonly tag: string;
+    /** Keeps the toast up until clicked, where Windows would move it unclickable into its center. */
+    readonly sticky: boolean;
     readonly onClick: () => void;
     readonly onClose: () => void;
   }): boolean {
@@ -122,11 +127,15 @@ function makeSystemNotifications() {
       Notification.permission !== "granted"
     )
       return false;
+    const windows = isWindowsPlatform(navigator.platform);
     try {
       const notification = new Notification(input.title, {
         body: input.body,
-        tag: input.tag,
+        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
+        // the previous one is closed below instead.
+        tag: windows ? `${input.tag}-${(notificationSequence += 1)}` : input.tag,
         silent: true,
+        requireInteraction: input.sticky && windows,
       });
       pending.get(input.tag)?.close();
       pending.set(input.tag, notification);

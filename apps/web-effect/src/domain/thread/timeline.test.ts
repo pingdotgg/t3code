@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import {
   ContextHandoffId,
   EnvironmentId,
+  OrchestrationV2ProviderTurn,
   OrchestrationV2RunAttempt,
   OrchestrationV2RuntimeRequest,
   ProviderInstanceId,
@@ -21,6 +22,7 @@ import {
   dividerModelText,
   liveWorkEntryLabel,
   projectThreadSnapshot,
+  snapshotFromDetail,
   ThreadRow,
   workEntryLabel,
   workEntryThreadRead,
@@ -31,6 +33,7 @@ const decodeRuntimeRequest = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2RuntimeRequest),
 );
 const decodeAttempt = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2RunAttempt));
+const decodeProviderTurn = Schema.decodeUnknownSync(OrchestrationV2ProviderTurn);
 
 const attempt = (id: string, attemptOrdinal: number, status: "superseded" | "running") =>
   decodeAttempt({
@@ -159,6 +162,26 @@ it("finds matches in rows the virtual list has not rendered", () => {
   assert.strictEqual(result.total, 3);
   assert.deepStrictEqual(findMatchAt(result, 2), { rowId: "a1", occurrence: 1 });
   assert.deepStrictEqual(findMatchAt(result, 0), { rowId: "u1", occurrence: 0 });
+});
+
+it("find matches a file link's label across its line break, and not its hidden path", () => {
+  const rows = [
+    ThreadRow.AssistantMessage({
+      id: "a1",
+      messageId: "a1",
+      foldId: null,
+      runId: null,
+      text: "See [important\ndescription](/tmp/actual.ts)",
+      streaming: false,
+      createdAt: "",
+      updatedAt: "",
+      status: "completed",
+      embedsResult: false,
+      canFork: false,
+    }),
+  ];
+  assert.strictEqual(findInRows(rows, "important description").total, 1);
+  assert.strictEqual(findInRows(rows, "/tmp").total, 0);
 });
 
 it("keeps unchanged rows by identity while a response streams", () => {
@@ -360,6 +383,26 @@ it("a running turn's last group stays live after its step succeeds, as apps/web"
   );
   assert.isFalse(live.some((row) => row._tag === "Thinking"));
 
+  // On a Windows host a bare relative path names its program, as apps/web's.
+  const venv = projectThreadSnapshot({
+    ...running("running"),
+    visibleTurnItems: [
+      running("running").visibleTurnItems[0]!,
+      item(1, {
+        id: "cmd-venv",
+        type: "command_execution",
+        input: String.raw`.venv\Scripts\python.exe -m pytest`,
+        status: "running",
+      }),
+    ],
+  }).rows.find((row) => row._tag === "WorkGroup");
+  assert.strictEqual(
+    venv?._tag === "WorkGroup"
+      ? liveWorkEntryLabel(venv.entries[0]!, mFallback, "", true, true)
+      : "",
+    "Running python.exe",
+  );
+
   // apps/web latestToolKeepsActivityLive: a step that succeeded keeps the row live, no Thinking.
   const done = projectThreadSnapshot(running("completed")).rows.at(-1);
   assert.isTrue(done?._tag === "WorkGroup" && done.live && done.idle !== true);
@@ -459,6 +502,71 @@ it("gives the meta row only to a run's last reply, and none while the run still 
     ["Looking at the module.", false],
     ["Done.", false],
   ]);
+});
+
+it("an async notification after the answer neither ends the turn nor takes its meta row (#48522)", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      item(2, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "Done.",
+        streaming: false,
+      }),
+      item(3, {
+        id: "async-1",
+        type: "assistant_message",
+        messageId: "msg-async",
+        text: "A background task finished.",
+        streaming: false,
+        delivery: "async",
+      }),
+    ],
+  }).rows;
+  assert.deepStrictEqual(
+    rows.flatMap((row) =>
+      row._tag === "AssistantMessage" ? [[row.text, row.showMeta, row.foldId === null]] : [],
+    ),
+    [
+      ["Done.", true, true],
+      ["A background task finished.", false, true],
+    ],
+  );
+});
+
+it("folds a failed turn's tool calls and keeps its failure in view, as apps/web (#49837)", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "failed", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      item(2, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "Listed the files.",
+        streaming: false,
+      }),
+      item(3, {
+        id: "error-1",
+        type: "error",
+        status: "failed",
+        failure: { class: "provider_error", message: "Stream ended", code: null, retryable: null },
+      }),
+    ],
+  }).rows;
+  const fold = rows.find((row) => row._tag === "TurnFold");
+  assert.isDefined(fold);
+  const group = rows.find((row) => row._tag === "WorkGroup");
+  assert.strictEqual(group?._tag === "WorkGroup" ? group.foldId : null, fold?.id);
+  const failure = rows.find((row) => row._tag === "ProviderError");
+  assert.isTrue(failure !== undefined && !("foldId" in failure && failure.foldId !== null));
 });
 
 it("keeps the real answer in view when a short sign-off and an empty reply follow it (#47146)", () => {
@@ -727,4 +835,207 @@ it("marks a provider workflow thread's script message for the opening block", ()
     messageId: "msg-script",
     script,
   });
+});
+
+it("hides the tool calls the setting names, keeping a deferred turn's anchor for its fold (#48522)", () => {
+  const turn = {
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, {
+        id: "cmd-anchor",
+        type: "command_execution",
+        input: "vp test run",
+        output: "",
+        exitCode: 0,
+        deferredWork: { cursor: "cursor-1", itemCount: 160, lastOrdinal: 161, deferredTurn: true },
+      }),
+      item(2, { id: "cmd-ok", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      item(3, {
+        id: "cmd-failed",
+        type: "command_execution",
+        status: "failed",
+        input: "cat missing",
+        output: "",
+        exitCode: 1,
+      }),
+      item(162, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "Done.",
+        streaming: false,
+      }),
+    ],
+  };
+  const shown = (visibility: "showAll" | "hideSuccessful" | "hideAll") => {
+    const rows = projectThreadSnapshot(turn, undefined, visibility).rows;
+    const fold = rows.find((row) => row._tag === "TurnFold");
+    return {
+      deferred: fold?._tag === "TurnFold" ? fold.deferredWork.map(String) : [],
+      work: rows.flatMap((row) =>
+        row._tag === "WorkGroup" ? row.entries.map((entry) => entry.id) : [],
+      ),
+    };
+  };
+  assert.deepStrictEqual(shown("showAll"), {
+    deferred: ["cmd-anchor"],
+    work: ["cmd-anchor", "cmd-ok", "cmd-failed"],
+  });
+  assert.deepStrictEqual(shown("hideSuccessful"), {
+    deferred: ["cmd-anchor"],
+    work: ["cmd-failed"],
+  });
+  assert.deepStrictEqual(shown("hideAll"), { deferred: ["cmd-anchor"], work: [] });
+});
+
+it("zen shows final answers only, folds no turn, and drops the working row once the answer lands (#30000)", () => {
+  const reply = (ordinal: number, id: string, text: string, runId: string) =>
+    item(ordinal, {
+      id,
+      runId,
+      type: "assistant_message",
+      messageId: `msg-${id}`,
+      text,
+      streaming: false,
+    });
+  const turns = (providerTurn: "running" | "completed") => ({
+    ...projection,
+    runs: [
+      run("run-1", 1, "completed", "msg-user-1"),
+      run("run-2", 2, "running", "msg-user-2", {
+        completedAt: null,
+        activeAttemptId: "attempt-2",
+      }),
+    ],
+    providerTurns: [
+      decodeProviderTurn({
+        id: "provider-turn-2",
+        providerThreadId: "provider-thread-1",
+        nodeId: "node-2",
+        runAttemptId: "attempt-2",
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: providerTurn,
+        startedAt: at(4),
+        completedAt: providerTurn === "running" ? null : at(9),
+      }),
+    ],
+    visibleTurnItems: [
+      userItem(0, "user-1", "Add clamp"),
+      item(1, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      reply(2, "interim-1", "Looking at the files.", "run-1"),
+      reply(3, "answer-1", "Added clamp.", "run-1"),
+      item(4, {
+        id: "user-2",
+        runId: "run-2",
+        type: "user_message",
+        messageId: "msg-user-2",
+        inputIntent: "turn_start",
+        text: "Now test it",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      }),
+      item(5, {
+        id: "think-2",
+        runId: "run-2",
+        type: "reasoning",
+        text: "Planning the tests\nthen running them",
+        streaming: false,
+      }),
+      item(6, {
+        id: "cmd-2",
+        runId: "run-2",
+        type: "command_execution",
+        input: "vp test",
+        output: "",
+        exitCode: 0,
+      }),
+      reply(7, "answer-2", "Tests pass.", "run-2"),
+    ],
+  });
+  const ids = (rows: ReadonlyArray<ThreadRow>) =>
+    rows.map((row) => (row._tag === "Working" || row._tag === "Thinking" ? row._tag : row.id));
+
+  // The running turn's reply waits for it to end; its latest line reads in the Thinking row.
+  const running = projectThreadSnapshot(turns("running"), undefined, "zen").rows;
+  assert.deepStrictEqual(ids(running), ["user-1", "answer-1", "user-2", "Working", "Thinking"]);
+  const thinking = running.at(-1);
+  assert.strictEqual(thinking?._tag === "Thinking" ? thinking.preview : null, "Tests pass.");
+  assert.deepStrictEqual(
+    ids(projectThreadSnapshot(turns("running"), undefined, "zen", "msg-interim-1").rows),
+    ["user-1", "interim-1", "answer-1", "user-2", "Working", "Thinking"],
+  );
+
+  // Once the provider turn ends, its answer shows and nothing reads as working.
+  assert.deepStrictEqual(ids(projectThreadSnapshot(turns("completed"), undefined, "zen").rows), [
+    "user-1",
+    "answer-1",
+    "user-2",
+    "answer-2",
+  ]);
+  // Other settings fold the settled turn and preview nothing.
+  const all = projectThreadSnapshot(turns("running"), undefined, "showAll").rows;
+  assert.isTrue(all.some((row) => row._tag === "TurnFold"));
+  assert.isFalse(all.some((row) => row._tag === "Thinking" && row.preview !== undefined));
+});
+
+it("an old server's thread detail follows the tool call setting too", () => {
+  const detail = (status: "idle" | "running") => ({
+    threadId: ThreadId.make("thread-1"),
+    title: "Old server",
+    status,
+    provider: ProviderInstanceId.make("devReplay"),
+    model: "showcase",
+    interactionMode: "default" as const,
+    runtimeMode: "full-access" as const,
+    branch: null,
+    items: [
+      { _tag: "UserMessage" as const, id: TurnItemId.make("u1"), text: "Fix it", createdAt: "" },
+      {
+        _tag: "CommandExecution" as const,
+        id: TurnItemId.make("ok"),
+        input: "ls",
+        output: "",
+        exitCode: 0,
+        status: "completed" as const,
+      },
+      {
+        _tag: "CommandExecution" as const,
+        id: TurnItemId.make("bad"),
+        input: "cat missing",
+        output: "",
+        exitCode: 1,
+        status: "completed" as const,
+      },
+      {
+        _tag: "AssistantMessage" as const,
+        id: TurnItemId.make("interim"),
+        text: "Looking.",
+        streaming: false,
+        createdAt: "",
+      },
+      {
+        _tag: "AssistantMessage" as const,
+        id: TurnItemId.make("answer"),
+        text: "Fixed.",
+        streaming: false,
+        createdAt: "",
+      },
+    ],
+  });
+  const shown = (
+    visibility: "showAll" | "hideSuccessful" | "hideAll" | "zen",
+    status = "idle" as "idle" | "running",
+  ) =>
+    snapshotFromDetail(detail(status), visibility).rows.flatMap((row) =>
+      row._tag === "WorkGroup" ? row.entries.map((entry) => entry.id) : [row.id],
+    );
+  assert.deepStrictEqual(shown("showAll"), ["u1", "ok", "bad", "interim", "answer"]);
+  assert.deepStrictEqual(shown("hideSuccessful"), ["u1", "bad", "interim", "answer"]);
+  assert.deepStrictEqual(shown("hideAll"), ["u1", "interim", "answer"]);
+  assert.deepStrictEqual(shown("zen"), ["u1", "answer"]);
+  assert.deepStrictEqual(shown("zen", "running"), ["u1", "working:thread-1"]);
 });

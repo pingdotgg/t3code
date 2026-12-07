@@ -12,7 +12,10 @@ import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 
 import { DEFAULT_PROJECT_GROUPING } from "../../lib/projectGroups.ts";
 import { type ProjectItem, projectRefOf } from "../../model.ts";
-import { Button, Menu } from "../../ui/index.ts";
+import { Pin, PinOff } from "lucide";
+
+import { Button, LucideIcon, Menu } from "../../ui/index.ts";
+import { isPinnedSectionBoundary } from "./connections/environmentPin.ts";
 import { Icons } from "../Icons.ts";
 import { ProjectAvatar } from "../sidebar/sidebarVisuals.ts";
 import { MachineIcon } from "./AgentsMachineIcon.ts";
@@ -28,6 +31,7 @@ export interface ScopeEnvironment {
   readonly machine: EnvironmentMachineKind;
   /** The host it is reached at, as apps/web's settingsScopeEnvironmentAddress shows it. */
   readonly address: string;
+  readonly pinned: boolean;
 }
 
 const ALL = "";
@@ -40,6 +44,8 @@ interface ScopeChoice<Msg> {
   readonly label: string;
   readonly secondary?: string | undefined;
   readonly icon?: View.Input<Msg> | undefined;
+  /** apps/web's ScopeOptionLabel pin: shown beside the item, so pressing it does not pick. */
+  readonly pin?: { readonly name: string; readonly pinned: boolean; readonly onToggle: Msg };
 }
 
 const folderName = (path: string) =>
@@ -161,6 +167,40 @@ const ChoiceLabel = <Msg>(h: Html.H<Msg>, choice: ScopeChoice<Msg>) => [
     ),
 ];
 
+// apps/web's ProjectPinButton: a pinned row always shows its pin, others while hovered.
+const PinToggle = <Msg>(
+  h: Html.H<Msg>,
+  m: M,
+  pin: NonNullable<ScopeChoice<Msg>["pin"]>,
+  shortcut: string | null,
+) => {
+  const action = pin.pinned
+    ? m(msg`Unpin ${{ name: pin.name }}`)
+    : m(msg`Pin ${{ name: pin.name }}`);
+  return Button(h, { variant: "ghost-muted", size: "icon-xs", onPress: pin.onToggle })
+    .attr("tabindex", "-1")
+    .attr("aria-label", action)
+    .attr("title", shortcut === null ? action : m(msg`${{ action }} (${{ shortcut }})`))
+    .class(
+      "group/pin shrink-0",
+      pin.pinned ? "" : "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100",
+    )
+    .children(
+      pin.pinned
+        ? [
+            h.span
+              .key("pin")
+              .class("inline-flex group-hover/pin:hidden")
+              .children(LucideIcon(h, Pin, { size: 14 })),
+            h.span
+              .key("unpin")
+              .class("hidden group-hover/pin:inline-flex")
+              .children(LucideIcon(h, PinOff, { size: 14 })),
+          ]
+        : LucideIcon(h, Pin, { size: 14 }),
+    );
+};
+
 function ScopeMenu<Msg>(
   h: Html.H<Msg>,
   m: M,
@@ -179,8 +219,17 @@ function ScopeMenu<Msg>(
     readonly onClose: () => Msg;
     readonly onQuery: (query: string) => Msg;
     readonly onPick: (value: string) => Msg | undefined;
+    readonly pinShortcut?: string | null;
+    /** The highlighted row's value, which the thread pin shortcut pins. */
+    readonly highlighted?: string | null;
+    readonly onHighlight?: ((value: string | null) => Msg) | undefined;
+    readonly isPinShortcut?: ((press: Html.KeyPayload) => boolean) | undefined;
   },
 ) {
+  const pinHighlighted = (press: Html.KeyPayload) => {
+    const pin = options.choices.find((choice) => choice.value === options.highlighted)?.pin;
+    return pin !== undefined && options.isPinShortcut?.(press) === true ? pin.onToggle : undefined;
+  };
   const items = [...(options.all ? [options.all] : []), ...options.choices];
   const searchable = options.choices.length > SEARCH_THRESHOLD;
   return Menu.Root(h, {
@@ -202,6 +251,7 @@ function ScopeMenu<Msg>(
             onOpen: options.onOpen,
             onClose: options.onClose,
             onPick: (value) => options.onPick(value),
+            onHighlight: options.onHighlight,
           })(event),
     view: (menu) =>
       h.div.class("contents").children(
@@ -222,46 +272,71 @@ function ScopeMenu<Msg>(
         Menu.Popup(h, menu)
           .attr("aria-label", options.ariaLabel)
           .children(
-            h.div.class(searchable ? "w-80 max-w-full" : "w-72 max-w-full").children(
-              searchable
-                ? h.div
-                    .class("flex items-center gap-2 border-b border-border px-2 pb-1")
-                    .children(
-                      h.span
-                        .class("flex shrink-0 text-muted-foreground")
-                        .children(Icons.search(h, 14)),
-                      menu
-                        .input(
-                          h.input
-                            .attr("aria-label", options.searchLabel)
-                            .attr("placeholder", options.searchLabel)
-                            .class(
-                              "h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground",
-                            )
-                            .onMount(Menu.KeepEscapeInMenu({})),
-                        )
-                        .value(options.query),
+            h.div
+              .class(searchable ? "w-80 max-w-full" : "w-72 max-w-full")
+              // The kit owns the popup's own keydown; the focused item's bubbles through here.
+              .on("keydown", pinHighlighted, { preventDefault: true })
+              .children(
+                searchable
+                  ? h.div
+                      .class("flex items-center gap-2 border-b border-border px-2 pb-1")
+                      .children(
+                        h.span
+                          .class("flex shrink-0 text-muted-foreground")
+                          .children(Icons.search(h, 14)),
+                        menu
+                          .input(
+                            h.input
+                              .attr("aria-label", options.searchLabel)
+                              .attr("placeholder", options.searchLabel)
+                              .class(
+                                "h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground",
+                              )
+                              .onMount(Menu.KeepEscapeInMenu({})),
+                          )
+                          .value(options.query),
+                      )
+                  : null,
+                searchable
+                  ? (menu
+                      .empty(h.div.class("px-2 py-1.5 text-sm text-muted-foreground"))
+                      ?.children(m(msg("No matches found."))) ?? null)
+                  : null,
+                (searchable ? menu.list(h.div.class("pt-1")) : h.div).children(
+                  items.flatMap((item, index) => [
+                    isPinnedSectionBoundary(
+                      options.choices,
+                      options.all ? index - 1 : index,
+                      (choice) => choice.pin?.pinned === true,
                     )
-                : null,
-              searchable
-                ? (menu
-                    .empty(h.div.class("px-2 py-1.5 text-sm text-muted-foreground"))
-                    ?.children(m(msg("No matches found."))) ?? null)
-                : null,
-              (searchable ? menu.list(h.div.class("pt-1")) : h.div).children(
-                items.flatMap((item, index) => [
-                  Menu.Item(h, menu, { value: item.value })
-                    .key(`item-${item.value}`)
-                    .children(
-                      ...ChoiceLabel(h, item),
-                      item.value === options.value ? Icons.check(h, 14) : null,
-                    ),
-                  index === 0 && options.all && !searchable
-                    ? Menu.Separator(h, menu).key("separator")
-                    : null,
-                ]),
+                      ? Menu.Separator(h, menu).key("pinned-separator")
+                      : null,
+                    item.pin === undefined
+                      ? Menu.Item(h, menu, { value: item.value })
+                          .key(`item-${item.value}`)
+                          .children(
+                            ...ChoiceLabel(h, item),
+                            item.value === options.value ? Icons.check(h, 14) : null,
+                          )
+                      : h.div
+                          .key(`item-${item.value}`)
+                          .attr("role", "none")
+                          .class("group/row flex min-w-0 items-center gap-1")
+                          .children(
+                            Menu.Item(h, menu, { value: item.value })
+                              .class("min-w-0 flex-1")
+                              .children(
+                                ...ChoiceLabel(h, item),
+                                item.value === options.value ? Icons.check(h, 14) : null,
+                              ),
+                            PinToggle(h, m, item.pin, options.pinShortcut ?? null),
+                          ),
+                    index === 0 && options.all && !searchable
+                      ? Menu.Separator(h, menu).key("separator")
+                      : null,
+                  ]),
+                ),
               ),
-            ),
           ),
       ),
   });
@@ -292,6 +367,12 @@ export function CoreScopeSentence<Msg>(
     readonly onPickProject: (project: string | null) => Msg;
     readonly onPickEnvironment: (environmentId: EnvironmentId | null) => Msg;
     readonly onPickCheckout: (checkout: string | null) => Msg;
+    readonly pinShortcut?: string | null;
+    readonly onPinEnvironment?: (environmentId: EnvironmentId, pinned: boolean) => Msg;
+    /** The open menu's highlighted row, which the thread pin shortcut pins. */
+    readonly highlighted?: string | null;
+    readonly onHighlight?: (value: string | null) => Msg;
+    readonly isPinShortcut?: (press: Html.KeyPayload) => boolean;
   },
 ) {
   const primaryEnvironmentId = options.primaryEnvironmentId;
@@ -336,6 +417,15 @@ export function CoreScopeSentence<Msg>(
       value: environment.environmentId,
       label: nameOf(environment),
       icon: MachineIcon(h, environment.machine, 14),
+      ...(options.onPinEnvironment === undefined
+        ? {}
+        : {
+            pin: {
+              name: environment.label,
+              pinned: environment.pinned,
+              onToggle: options.onPinEnvironment(environment.environmentId, !environment.pinned),
+            },
+          }),
     }));
   const selectedEnvironment = options.environments.find(
     (environment) => environment.environmentId === options.environment,
@@ -432,6 +522,10 @@ export function CoreScopeSentence<Msg>(
             : { value: ALL, label: m(msg("All environments")), icon: Icons.layers(h, 14) },
           searchLabel: m(msg("Search environments")),
           choices: environmentChoices,
+          pinShortcut: options.pinShortcut ?? null,
+          highlighted: options.highlighted ?? null,
+          onHighlight: options.onHighlight,
+          isPinShortcut: options.isPinShortcut,
           onPick: (value) =>
             options.onPickEnvironment(
               options.environments.find((environment) => environment.environmentId === value)

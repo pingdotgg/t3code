@@ -12,10 +12,11 @@ import * as Schema from "effect/Schema";
 
 import { SettingsEvents, SettingsProps, SettingsView } from "./components/SettingsView.ts";
 import { AppNoDeps } from "./components/App.ts";
-import { resolveCoreTheme } from "./domain/settings/CoreThemes.ts";
+import { resolveCoreTheme, themeModes } from "./domain/settings/CoreThemes.ts";
 import { EnvironmentId } from "@t3tools/contracts";
 
 import * as EnvironmentServices from "./services/EnvironmentServices.ts";
+import * as Environments from "./services/Environments.ts";
 import * as ServerSettingsApi from "./services/ServerSettingsApi.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import { I18n } from "./i18n/I18n.ts";
@@ -282,6 +283,63 @@ it.effect("appearance follows the system, imports a theme file and uses it for o
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("a new theme's name field suggests Rosewood, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("appearance"));
+    yield* play.click(HtmlLocator.role("button", { name: "Create theme" }));
+    yield* play
+      .expect(HtmlLocator.label("Theme name"))
+      .toHaveAttribute("placeholder", "e.g. Rosewood");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a new theme named like an installed one adds its other palette, as apps/web", () =>
+  Effect.gen(function* () {
+    const api = yield* SettingsCoreApi.SettingsCoreApi;
+    const themes = Effect.map(
+      Stream.runHead(api.themeState),
+      (state) => Option.getOrThrow(state).customThemes,
+    );
+    yield* api.updateThemeState({
+      customThemes: [
+        { id: "cafe", label: "Café", appearance: "light", colors: { canvas: "#fafaf7" } },
+      ],
+    });
+    const play = yield* HtmlPlay.make(SettingsHarness, props("appearance"));
+    yield* play.click(HtmlLocator.role("button", { name: "Create theme" }));
+    // The same name with its accent written as a separate mark is the same theme.
+    yield* play.type(HtmlLocator.label("Theme name"), "Cafe\u0301");
+    yield* play.expect(HtmlLocator.label("Theme appearance")).toHaveText(/Dark/);
+    yield* play.click(HtmlLocator.role("button", { name: "Add dark palette" }));
+
+    const [cafe, ...others] = yield* themes;
+    assert.deepStrictEqual(others, []);
+    assert.strictEqual(cafe?.label, "Café");
+    assert.deepStrictEqual(themeModes(cafe ?? null), ["light", "dark"]);
+
+    // Editing the pair keeps both palettes, and its name can't take another theme's palette.
+    yield* api.updateThemeState({
+      customThemes: [
+        ...(yield* themes),
+        { id: "dusk", label: "Dusk", appearance: "dark", colors: { canvas: "#101010" } },
+      ],
+    });
+    yield* play.click(HtmlLocator.label("Edit Café"));
+    yield* play.type(HtmlLocator.label("Theme name"), "Café au lait");
+    yield* play.click(HtmlLocator.role("button", { name: "Save changes" }));
+    const [renamed] = yield* themes;
+    assert.strictEqual(renamed?.label, "Café au lait");
+    assert.deepStrictEqual(themeModes(renamed ?? null), ["light", "dark"]);
+
+    yield* play.click(HtmlLocator.label("Edit Café au lait"));
+    yield* play.type(HtmlLocator.label("Theme name"), "Dusk");
+    yield* play.click(HtmlLocator.role("button", { name: "Merge into “Dusk”" }));
+    yield* play
+      .expect(Locator.text("“Dusk” already has a dark palette. Pick another name."))
+      .toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("voice tells an unchosen destination apart from a saved Off", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("voice"));
@@ -344,6 +402,8 @@ it.effect("voice offers every environment's cloud providers, each through its ow
               connected: true,
               voiceTranscription: true,
               cloudVoiceTranscription: true,
+              secretSources: [],
+              cloudSpeechReferences: [],
             },
             {
               environmentId: STUDIO,
@@ -351,6 +411,8 @@ it.effect("voice offers every environment's cloud providers, each through its ow
               connected: true,
               voiceTranscription: false,
               cloudVoiceTranscription: true,
+              secretSources: [],
+              cloudSpeechReferences: [],
             },
             {
               environmentId: EnvironmentId.make("laptop"),
@@ -358,6 +420,8 @@ it.effect("voice offers every environment's cloud providers, each through its ow
               connected: true,
               voiceTranscription: true,
               cloudVoiceTranscription: false,
+              secretSources: [],
+              cloudSpeechReferences: [],
             },
           ],
         }),
@@ -406,6 +470,8 @@ it.effect("voice's model rows follow the environment audio goes to, not the sett
               connected: true,
               voiceTranscription: true,
               cloudVoiceTranscription: false,
+              secretSources: [],
+              cloudSpeechReferences: [],
             },
             {
               environmentId: STUDIO,
@@ -413,6 +479,8 @@ it.effect("voice's model rows follow the environment audio goes to, not the sett
               connected: true,
               voiceTranscription: true,
               cloudVoiceTranscription: false,
+              secretSources: [],
+              cloudSpeechReferences: [],
             },
             {
               environmentId: EnvironmentId.make("laptop"),
@@ -420,6 +488,8 @@ it.effect("voice's model rows follow the environment audio goes to, not the sett
               connected: true,
               voiceTranscription: false,
               cloudVoiceTranscription: false,
+              secretSources: [],
+              cloudSpeechReferences: [],
             },
           ],
           speechCatalogs: {
@@ -574,4 +644,52 @@ it.effect("hovering a section warms its reads, so it opens whole", () =>
       .filter((frame) => !frame.includes("Project grouping"));
     assert.isTrue(opened[0]?.includes("Add provider"));
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "the thread pin shortcut pins the highlighted environment in the scope picker (#49354)",
+  () => {
+    const other = EnvironmentId.make("env-other");
+    const environments = [
+      LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+      {
+        ...LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+        environmentId: other,
+        label: "Other",
+        primary: false,
+      },
+    ];
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(SettingsHarness, {
+        ...props("beta"),
+        environments: environments.map(({ environmentId, label, primary }) => ({
+          environmentId,
+          label,
+          primary,
+        })),
+      });
+      yield* play.click(HtmlLocator.role("button", { name: /^Environment scope/ }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Pin Other" })).toExist();
+      // The kit highlights rows from the keyboard; walk down to Other.
+      for (let step = 0; step < 4; step += 1) {
+        yield* play.keydown(HtmlLocator.role("menu"), "ArrowDown");
+        const highlighted = play.root.all(Locator.attr("data-highlighted")).map(Locator.textOf);
+        if (highlighted.some((text) => text.includes("Other"))) break;
+      }
+      // Keys from the focused row bubble to the list wrapper, which the test host does not do.
+      yield* play.keydown(
+        Locator.inside(HtmlLocator.role("menu"), Locator.className("w-72")),
+        "p",
+        {
+          meta: true,
+          shift: true,
+        },
+      );
+      const entries = yield* Effect.flatMap(Environments.Environments, (service) =>
+        Stream.runHead(service.entries),
+      );
+      const pinned = Option.getOrThrow(entries).find((entry) => entry.environmentId === other);
+      assert.isTrue(pinned?.pinned === true);
+    }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/settings", environments })));
+  },
 );

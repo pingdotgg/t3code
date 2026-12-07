@@ -139,6 +139,12 @@ export interface AgentsProvidersApi {
   }) => Effect.Effect<AgentsAuthState, AgentsProvidersError>;
   /** How a ChatGPT sign-in for this environment returns, read when it starts (apps/web's readSignInRouting). */
   readonly signInRouting: Effect.Effect<AgentsSignInRouting>;
+  /**
+   * apps/web's readProviderAuthCallbackMode: `server` when this client runs on the server's
+   * machine, so the vendor's page can reach its localhost, else `client`. Read when the sign-in
+   * starts, since it can start long after the click.
+   */
+  readonly authCallbackMode: Effect.Effect<"server" | "client">;
   /** The instance's saved ChatGPT registration, for the primary environment to sign in with. */
   readonly chatGptReconnectProfile: (input: {
     readonly instanceId: ProviderInstanceId;
@@ -320,7 +326,22 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const localEnvironment = Effect.gen(function* () {
+    const environmentId = yield* rpc.environmentId;
+    const entries = Option.getOrElse(
+      yield* Stream.runHead(environments.entries),
+      (): ReadonlyArray<Environments.EnvironmentEntry> => [],
+    );
+    return Environments.isLocalEnvironment(
+      entries.find((entry) => entry.environmentId === environmentId),
+    );
+  });
+  const authCallbackMode = Effect.map(localEnvironment, (local): "server" | "client" =>
+    local ? "server" : "client",
+  );
+
   const api: AgentsProvidersApi = {
+    authCallbackMode,
     providerSettings: Effect.all([
       serverConfig.current,
       // apps/web gates provider edits and ACP session actions on this session's grants.
@@ -349,13 +370,15 @@ export const make = Effect.gen(function* () {
         client[WS_METHODS.providerAuthSubscribe]({ instanceId }).pipe(Stream.map(projectAuthState)),
       ),
     startProviderAuthMethod: ({ instanceId, methodId, returnUrl, callbackMode }) =>
-      call("startProviderAuthMethod", (client) =>
-        client[WS_METHODS.providerAuthStart]({
-          instanceId,
-          ...(methodId === null ? {} : { methodId }),
-          ...(returnUrl === undefined ? {} : { returnUrl }),
-          callbackMode: callbackMode ?? "server",
-        }).pipe(Effect.map(projectAuthState)),
+      Effect.flatMap(authCallbackMode, (localMode) =>
+        call("startProviderAuthMethod", (client) =>
+          client[WS_METHODS.providerAuthStart]({
+            instanceId,
+            ...(methodId === null ? {} : { methodId }),
+            ...(returnUrl === undefined ? {} : { returnUrl }),
+            callbackMode: callbackMode ?? localMode,
+          }).pipe(Effect.map(projectAuthState)),
+        ),
       ),
     signInReturnUrl: (instanceId) =>
       Effect.sync(() => {
@@ -375,11 +398,9 @@ export const make = Effect.gen(function* () {
         yield* Stream.runHead(environments.entries),
         (): ReadonlyArray<Environments.EnvironmentEntry> => [],
       );
-      const loopback = (address: string | null) =>
-        address !== null && isLoopbackHost(new URL(address).hostname);
-      const target = entries.find((entry) => entry.environmentId === environmentId);
-      // The primary connection is same-origin and saves no address; it is local to this page.
-      const local = target === undefined || target.primary || loopback(target.address);
+      const local = Environments.isLocalEnvironment(
+        entries.find((entry) => entry.environmentId === environmentId),
+      );
       const desktop = desktopBridge !== undefined;
       const clientCallback = !local || desktop;
       const primary = entries.find((entry) => entry.primary);
@@ -394,7 +415,7 @@ export const make = Effect.gen(function* () {
           primary !== undefined &&
           primary.environmentId !== environmentId &&
           primary.phase === "connected" &&
-          (primary.address === null || loopback(primary.address)) &&
+          Environments.isLocalEnvironment(primary) &&
           pageLocal
             ? primary.environmentId
             : null,

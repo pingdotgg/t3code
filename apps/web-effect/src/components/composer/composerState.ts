@@ -33,7 +33,9 @@ import {
 import { HeldSendFailure } from "./heldSends.ts";
 import { QuestionDraft } from "../../domain/composer/pendingQuestion.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
+import { PullRequestHandoff } from "../pullRequest/pullRequestHandoff.ts";
 import { ResetCreditChoiceView } from "../../domain/usage/usageModel.ts";
+import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
 import {
   CitedContextRecord,
   ComposerCatalog,
@@ -93,6 +95,11 @@ export const ComposerAsk = UiSchema.TaggedEnum({
   CancelReplacement: {},
   /** Hand focus back to the prompt. */
   Focus: {},
+  /**
+   * apps/web insertArtifactTemplate: the template's prompt at the draft's end, unless the draft
+   * already ends with it, and focus in the prompt.
+   */
+  UseArtifactTemplate: { template: ArtifactTemplate },
   /** Files dropped on the chat around the composer, attached as a drop on it would be. */
   Attach: { files: Schema.Array(Schema.instanceOf(File)) },
   /** apps/web's pasteTextAtEnd: a paste made with focus outside the prompt, added at its end. */
@@ -468,6 +475,19 @@ export const QuestionAttachment = Schema.Struct({
 export type QuestionAttachment = typeof QuestionAttachment.Type;
 
 /**
+ * apps/web's question attachment preparation slot: a pasted image or file still downloading for
+ * an answer. An option that sets the answer aside, or the question going, ends it (`live: false`),
+ * so the bytes land in no answer.
+ */
+export const QuestionImport = Schema.Struct({
+  contextId: Schema.String,
+  requestId: RuntimeRequestId,
+  questionId: Schema.String,
+  live: Schema.Boolean,
+});
+export type QuestionImport = typeof QuestionImport.Type;
+
+/**
  * Typed text an option set aside, by the question it was typed for, in the order set aside, with
  * the files given to that answer, which went to the thread's draft with it.
  */
@@ -482,6 +502,8 @@ export type SetAsideAnswer = typeof SetAsideAnswer.Type;
 export const ComposerModel = Schema.Struct({
   draft: Schema.String,
   cursor: Schema.NullOr(Schema.Number),
+  /** The selection the editor last reported, which a path inserted from the caret replaces. */
+  selection: Schema.optional(Schema.Struct({ start: Schema.Number, end: Schema.Number })),
   /** Edits typed since the draft was last saved; each one restarts the autosave's wait. */
   unsavedEdits: Schema.Number,
   attachments: Schema.Array(UploadedAttachment),
@@ -514,7 +536,7 @@ export const ComposerModel = Schema.Struct({
     Schema.Struct({
       seq: Schema.Number,
       alternate: Schema.Boolean,
-      variant: Schema.optional(Schema.Literals(["background", "newThread"])),
+      variant: Schema.optional(Schema.Literals(["background", "newThread", "next"])),
     }),
   ),
   /** The last answered send's `seq`, so the next request is always new to the editor. */
@@ -583,6 +605,12 @@ export const ComposerModel = Schema.Struct({
   ),
   /** The quote whose chip the prompt editor has marked for the comment editor to anchor to. */
   citationAnchor: Schema.NullOr(Schema.Number),
+  /** apps/web's stash highlight; null is the first entry. */
+  stashHighlight: Schema.NullOr(Schema.String),
+  /** apps/web's ContextChipPopover: the prompt chip whose details show, over its element. */
+  contextDetails: Schema.NullOr(
+    Schema.Struct({ contextId: Schema.String, anchorId: Schema.String }),
+  ),
   panel: ComposerPanel,
   modelQuery: Schema.String,
   /** The model picker's tab: "favorites" or a provider instance. */
@@ -681,6 +709,8 @@ export const ComposerModel = Schema.Struct({
   setAsideAnswers: Schema.Array(SetAsideAnswer),
   /** Files given to the open question's answers, by question. */
   questionAttachments: Schema.Array(QuestionAttachment),
+  /** Pasted files still downloading for a question's answer. */
+  questionImports: Schema.Array(QuestionImport),
   /** The model fallback windows dismissed in this composer (apps/web's dismissedFallbackWindow). */
   dismissedFallback: Schema.NullOr(Schema.String),
   /** apps/web's draft replyTo: the response the next message replies to. */
@@ -739,6 +769,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** A drawing saved over the draft image `key` in the lightbox, as a new image file. */
   SavedImageDrawing: { key: Schema.String, file: Schema.instanceOf(File) },
   ReceivedFocusRequest: { seq: Schema.Number },
+  ReceivedArtifactTemplateRequest: { seq: Schema.Number, template: ArtifactTemplate },
   ReceivedAttachRequest: { seq: Schema.Number, files: Schema.Array(Schema.instanceOf(File)) },
   ReceivedPasteRequest: { seq: Schema.Number, text: Schema.String, asText: Schema.Boolean },
   ReceivedSendQueuedRequest: { seq: Schema.Number, text: Schema.String },
@@ -764,7 +795,13 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   FinishedWorkspaceScan: { key: Schema.String },
   MovedCaret: { cursor: Schema.Number },
   /** The prompt editor's text and caret after an edit or a caret move. */
-  EditedPrompt: { value: Schema.String, cursor: Schema.Number, textChanged: Schema.Boolean },
+  EditedPrompt: {
+    value: Schema.String,
+    cursor: Schema.Number,
+    textChanged: Schema.Boolean,
+    /** Where the selection from `cursor` ends, when text is selected. */
+    selectionEnd: Schema.optional(Schema.Number),
+  },
   /** No edit for the autosave's wait since the last one. */
   PausedTyping: {},
   /** The tab was hidden, which is the last moment a closing tab runs reliably. */
@@ -779,8 +816,11 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ReceivedPromptToSend: { seq: Schema.Number, value: Schema.String, cursor: Schema.Number },
   PressedSendKey: {
     alternate: Schema.Boolean,
-    /** `composer.sendBackground` (draft) or `composer.sendAndNewThread` (thread). */
-    variant: Schema.optional(Schema.Literals(["background", "newThread"])),
+    /**
+     * `composer.sendBackground` (draft), or `composer.sendAndNewThread` or
+     * `composer.sendAndNextThread` (thread).
+     */
+    variant: Schema.optional(Schema.Literals(["background", "newThread", "next"])),
   },
   /** A document keybinding the composer handles, resolved against the user's keymap. */
   PressedShortcut: { command: Schema.String },
@@ -808,6 +848,11 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     mentions: Schema.Array(Schema.String),
     errors: Schema.Array(Schema.String),
   },
+  /** apps/web's local path fallback: the paths of files the server could not take, to insert. */
+  ResolvedLocalFilePaths: {
+    paths: Schema.Array(Schema.String),
+    errors: Schema.Array(Schema.String),
+  },
   /** apps/web's preview hand-off: a capture's files, and an annotation to cite and maybe send. */
   ReceivedPreviewDelivery: {
     files: Schema.Array(Schema.instanceOf(File)),
@@ -826,6 +871,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ReceivedTerminalContext: { record: TerminalContextRecord },
   /** apps/web's addReviewComment: a panel's comment on diff or file lines, cited at the end. */
   ReceivedReviewComment: { comment: ReviewCommentContext },
+  /** apps/web's writeHandoffToComposer: a pull request panel's ask, added to the draft. */
+  ReceivedHandoff: { handoff: PullRequestHandoff },
   /** apps/web's removeReviewComment: a panel deleted one of the draft's comments. */
   ReceivedReviewCommentRemoval: { id: Schema.String },
   /** apps/web's citeAssistantText: a response's quote at the caret, its comment editor open. */
@@ -875,6 +922,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   },
   /** A pasted image or file that could not be read from where it was copied. */
   FailedPastedAttachment: {
+    contextId: Schema.String,
     name: Schema.String,
     reason: Schema.Literals(["disconnected", "unreachable", "unavailable", "download"]),
   },
@@ -923,6 +971,12 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** A staged file's object URL, made to preview or play it. */
   ReceivedLocalPreview: { id: Schema.String, url: Schema.String, open: Schema.Boolean },
   ClosedAttachmentPreview: {},
+  PressedContextDetails: { contextId: Schema.String, anchorId: Schema.String },
+  HighlightedStash: { id: Schema.String },
+  MovedStashHighlight: { delta: Schema.Number },
+  /** A stash key held down: its repeats do nothing, as apps/web's suppressHeldKey. */
+  RepeatedStashKey: {},
+  ClosedContextDetails: {},
   /** The replaced message's own attachment removed from the edit. */
   RemovedReplacedAttachment: { id: ChatAttachmentId },
   ToggledAttachMenu: { open: Schema.Boolean },
@@ -1029,6 +1083,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedStashShortcutBehindModal: {},
   RestoredStash: { id: Schema.String },
   RepeatedRestoreKey: {},
+  /** A held send-queued key's repeat, which neither sends again nor types a line break. */
+  RepeatedQueueKey: {},
   ReleasedRestoreKey: {},
   DeletedStash: { id: Schema.String },
   StoredStash: { entries: Schema.Array(StashEntry) },
@@ -1125,7 +1181,9 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedRefreshProviderStatus: {},
   CompletedRefreshProviderStatus: {},
   DismissedProviderStatus: { key: Schema.String },
-  PressedOpenProviderSetup: {},
+  /** Opens Providers settings, at `instanceId` when the control names one, as apps/web. */
+  PressedOpenProviderSetup: { instanceId: Schema.optional(ProviderInstanceId) },
+  PressedSetUpProvider: {},
   ReceivedProjectClone: { clone: Schema.NullOr(ProjectCloneNotice) },
   PressedProjectCloneAction: { action: Schema.Literals(["cancel", "retry"]) },
   FailedProjectCloneAction: {
@@ -1183,6 +1241,8 @@ export type ComposerMessage = typeof ComposerMessage.Type;
 export const ComposerEvents = UiSchema.TaggedEnum({
   /** The composer sent a prompt into its thread itself, as `SubmittedPrompt` leaves to its owner. */
   SentPrompt: {},
+  /** apps/web's send-and-next: after the send, open the next thread in the sidebar. */
+  RequestedNextThread: {},
   /** A command sent for its thread (`SendCommand`) failed; the thread shows why. */
   FailedSendCommand: { message: Schema.String },
   /** `/side` started this side chat; its thread opens it in the right panel, as apps/web. */

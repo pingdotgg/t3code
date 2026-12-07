@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import type { CoreSpeechModel } from "../../domain/settings/CoreSettingsDomain.ts";
 import {
   filterSpeechModels,
+  formatBenchmarkNumber,
   orderSpeechLanguages,
   searchSpeechLanguages,
 } from "./voiceModelBrowserLogic.ts";
@@ -111,5 +112,12 @@ describe("Voice model browser, as apps/web's", () => {
   it("finds French with decomposed accents in the language search", () => {
     assert.deepStrictEqual(searchSpeechLanguages(["de", "en", "fr"], "français", "fr"), ["fr"]);
     assert.deepStrictEqual(searchSpeechLanguages(["de", "fr"], " ", "fr"), ["de", "fr"]);
+  });
+});
+
+describe("formatBenchmarkNumber", () => {
+  it("uses the app language's decimal separator", () => {
+    assert.strictEqual(formatBenchmarkNumber(1.256, "de"), "1,26");
+    assert.strictEqual(formatBenchmarkNumber(4.5, "en"), "4.5");
   });
 });

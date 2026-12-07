@@ -34,6 +34,8 @@ export interface TabStripTab<M> {
   readonly hint?: string | undefined;
   /** A richer tooltip than `hint`, such as a device tab's title over its "host · version". */
   readonly tooltip?: View.Content<M> | undefined;
+  /** A preview tab, which the next one opened replaces: its title shows in italics. */
+  readonly italic?: boolean | undefined;
   /** Part of a Shift-click selection, which apps/web's right panel closes together. */
   readonly selected?: boolean | undefined;
 }
@@ -359,7 +361,9 @@ export const TabStrip = <M>(
                           })
                           .children(
                             panel ? null : icon,
-                            h.span.class("truncate").children(tab.title),
+                            h.span
+                              .class("truncate", tab.italic === true ? "italic" : "")
+                              .children(tab.title),
                           ),
                     }),
                 close,

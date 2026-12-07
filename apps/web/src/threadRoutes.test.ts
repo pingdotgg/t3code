@@ -150,7 +150,7 @@ describe("threadRoutes", () => {
           error: Option.some(new ThreadSyncError({ detail: "Connection interrupted" })),
         },
       }),
-    ).toBe("loading");
+    ).toBe("failed");
     expect(
       resolveThreadRouteRenderState({
         ...route,

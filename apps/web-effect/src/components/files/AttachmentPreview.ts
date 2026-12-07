@@ -1,6 +1,6 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { DEFAULT_CLIENT_SETTINGS, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { MarkedText, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
@@ -8,6 +8,7 @@ import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
+import { AsyncResult } from "effect/reactivity";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -41,13 +42,13 @@ import {
   SUBHEADER_CLASS,
 } from "../panel/chrome.ts";
 import type { Tips } from "../panel/chrome.ts";
-import { CopyText } from "../panel/clipboard.ts";
 import { AttachmentTarget } from "../panel/panelRequest.ts";
 import { PreviewComposerInbox } from "../preview/PreviewComposerInbox.ts";
 import { SurfaceFailure, SurfaceLoading, SurfaceNotice } from "./previewShared.ts";
 import { PreviewText, readPreviewText } from "./previewText.ts";
 import { NotebookPreview } from "./NotebookPreview.ts";
 import { FontPreview } from "./richPreview.ts";
+import { LiveClientHostEnvironment } from "./remoteOpen.ts";
 
 // apps/web's AttachmentFilePreview: a sent file in the right panel, read through its asset URL.
 
@@ -66,6 +67,8 @@ const LargeTextPreview = Component.lazy("AttachmentLargeTextPreview", () =>
 
 export const AttachmentPreviewProps = Schema.Struct({
   attachment: AttachmentTarget,
+  /** The environment the file was sent to; on this machine its files have no download limit. */
+  environmentId: Schema.optional(EnvironmentId),
   theme: Schema.Literals(["dark", "light"]),
   /** apps/web's `file`: a draft file not uploaded yet, read through this object URL. */
   localUrl: Schema.optional(Schema.String),
@@ -112,6 +115,8 @@ export const AttachmentPreviewMessage = UiSchema.TaggedEnum({
   ToggledWrap: {},
   ChangedWordWrap: { wordWrap: Schema.Boolean },
   PressedCopy: {},
+  SucceededCopy: {},
+  FailedCopy: { message: Schema.String },
   PressedSave: {},
   FinishedSave: { error: Schema.NullOr(MarkedText) },
   RequestedOpenTooltip: { id: Schema.String },
@@ -129,6 +134,21 @@ export const AttachmentPreviewEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
 });
 export type AttachmentPreviewEvents = typeof AttachmentPreviewEvents.Type;
+
+export const CopyAttachmentText = Command.make(
+  "CopyAttachmentText",
+  { args: { text: Schema.String }, mode: "switch" },
+  ({ text }) =>
+    Effect.tryPromise({
+      try: () => navigator.clipboard.writeText(text),
+      catch: (cause) => (cause instanceof Error ? cause.message : ""),
+    }).pipe(
+      Effect.match({
+        onSuccess: () => AttachmentPreviewMessage.SucceededCopy(),
+        onFailure: (message) => AttachmentPreviewMessage.FailedCopy({ message }),
+      }),
+    ),
+);
 
 type RenderedMode = "markdown" | "mermaid" | "html" | "table" | "notebook";
 
@@ -330,6 +350,13 @@ export const AttachmentPreviewNoDeps = Html.component({
   message: AttachmentPreviewMessage,
   events: AttachmentPreviewEvents,
   reads: { i18n: I18n },
+  queries: {
+    clientHost: {
+      query: LiveClientHostEnvironment,
+      args: ({ props }) =>
+        props.environmentId === undefined ? undefined : { environmentId: props.environmentId },
+    },
+  },
   restore: false,
 }).make({
   init: ($) =>
@@ -371,9 +398,18 @@ export const AttachmentPreviewNoDeps = Html.component({
     ToggledWrap: ($) => $.evolve({ wrapOverride: !wrapOf($.model) }),
     ChangedWordWrap: ($, { wordWrap }) => $.evolve({ wordWrap }),
     PressedCopy: ($) =>
-      $.model.content === null
-        ? $
-        : $.evolve({ copied: true }).run(CopyText.make({ text: $.model.content.text })),
+      $.model.content === null ? $ : $.run(CopyAttachmentText.make({ text: $.model.content.text })),
+    SucceededCopy: ($) => $.evolve({ copied: true }),
+    FailedCopy: ($, { message }) =>
+      $.send(
+        Toast.Owner,
+        Toast.add({
+          id: `attachment-copy:${$.props.attachment.attachmentId}`,
+          variant: "error",
+          title: messagesFor($.reads.i18n.locale)(msg("Could not copy file")),
+          description: message,
+        }),
+      ),
     PressedSave: ($) =>
       $.model.saving
         ? $
@@ -526,7 +562,12 @@ export const AttachmentPreviewNoDeps = Html.component({
       return source(text);
     };
 
-    const viewer = { url: url ?? "", name: attachment.name, theme };
+    // apps/web's isLocalFile: a file still on this device, or on an environment running on this
+    // machine, has no download limit.
+    const isLocalFile =
+      url?.startsWith("blob:") === true ||
+      (AsyncResult.isSuccess(h.queries.clientHost) && h.queries.clientHost.value);
+    const viewer = { url: url ?? "", name: attachment.name, theme, isLocalFile };
     const fallback = () => SurfaceLoading(h, m);
     const basename = attachment.name.split(/[\\/]/).at(-1) ?? "";
     const dot = basename.lastIndexOf(".");
@@ -550,6 +591,7 @@ export const AttachmentPreviewNoDeps = Html.component({
                   name: attachment.name,
                   preview: content.text,
                   sizeBytes: attachment.sizeBytes,
+                  isLocalFile,
                   theme,
                   wrap,
                   delimiter: rendered && mode === "table" ? filePreviewDelimiter(attachment) : null,
@@ -764,6 +806,7 @@ export const AttachmentPreviewNoDeps = Html.component({
 
 export const AttachmentPreview = AttachmentPreviewNoDeps.pipe(
   Component.provide(MintAttachmentUrl.layer),
+  Component.provide(LiveClientHostEnvironment.layer),
   Component.provide(ReadAttachmentText.layer),
   Component.provide(SaveAttachment.layer),
   Component.provide(AttachAttachmentFile.layer),

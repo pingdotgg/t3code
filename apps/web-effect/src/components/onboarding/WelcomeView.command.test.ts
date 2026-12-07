@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
+import * as EnvironmentsFixtures from "../../services/Environments.test-fixtures.ts";
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
 import * as SettingsCoreApiFixtures from "../../services/SettingsCoreApi.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
@@ -42,6 +43,7 @@ layer(
       Layer.mergeAll(
         onboarding,
         SettingsCoreApiFixtures.makeMemory(),
+        EnvironmentsFixtures.makeMemory([]),
         Layer.mock(EnvironmentServices.EnvironmentServices, {
           get: () =>
             Layer.effectContext<EnvironmentServices.EnvironmentServiceSet, never, never>(

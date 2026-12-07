@@ -9,6 +9,7 @@ import {
   resolveEnvironmentMachineKind,
   ServerSettings,
   EnvironmentId,
+  ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -65,7 +66,23 @@ import {
   settingsSearchTargetScope,
 } from "./settings/CoreSettingsSearch.ts";
 import { PrefetchSettingsSection } from "./settings/PrefetchSettingsSection.ts";
-import { Alert, Breadcrumb, Button, Dialog, Kbd, PlainButton, Settings } from "../ui/index.ts";
+import {
+  Alert,
+  Breadcrumb,
+  Button,
+  Dialog,
+  Kbd,
+  PlainButton,
+  Settings,
+  Toast,
+} from "../ui/index.ts";
+import { keybindingsOf, shortcutLabelForCommand } from "../lib/keybindings.ts";
+import {
+  environmentPinFailedToast,
+  isPinShortcut,
+  SetEnvironmentPinned,
+  setEnvironmentPinned,
+} from "./settings/connections/environmentPin.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as SettingsDataAcrossEnvironments from "../services/SettingsDataAcrossEnvironments.ts";
 import * as SettingsDataApi from "../services/SettingsDataApi.ts";
@@ -109,6 +126,8 @@ export const SettingsProps = Schema.Struct({
   scope: Schema.optional(Schema.NullOr(EnvironmentId)),
   /** The project in scope (its grouping key, the route's `?project=`); null is all projects. */
   projectScope: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The provider instance the route's `?instanceId=` opens on Providers. */
+  instanceId: Schema.optional(Schema.NullOr(ProviderInstanceId)),
   /** The environments to pick from; the picker shows when there are several. */
   environments: Schema.optional(
     Schema.Array(
@@ -118,6 +137,8 @@ export const SettingsProps = Schema.Struct({
         primary: Schema.Boolean,
         /** Host the environment is reached at, to tell same-named machines apart. */
         address: Schema.optional(Schema.NullOr(Schema.String)),
+        /** Pinned on this device: first in the scope picker, under a separator from the rest. */
+        pinned: Schema.optional(Schema.Boolean),
       }),
     ),
   ),
@@ -159,8 +180,21 @@ function scopedEnvironmentOf(props: SettingsProps): EnvironmentId | null {
   // With no primary (the hosted app), the first machine stands in for it, as the app root's
   // services do.
   const environments = props.environments ?? [];
-  return (environments.find((env) => env.primary) ?? environments[0])?.environmentId ?? null;
+  return (
+    (environments.find((env) => env.primary) ?? standInEnvironment(environments))?.environmentId ??
+    null
+  );
 }
+
+// The app root's stand-in machine, by name: pinning reorders pickers, not this default.
+const standInEnvironment = <E extends { readonly environmentId: string; readonly label: string }>(
+  environments: ReadonlyArray<E>,
+) =>
+  environments
+    .toSorted(
+      (a, b) => a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId),
+    )
+    .at(0);
 
 /** apps/web's Projects import bar names the environment in scope, or the primary one. */
 function importEnvironmentOf(
@@ -171,7 +205,7 @@ function importEnvironmentOf(
   const environment =
     environments.find((env) => env.environmentId === scoped) ??
     environments.find((env) => env.primary) ??
-    environments[0];
+    standInEnvironment(environments);
   return environment === undefined
     ? null
     : { environmentId: environment.environmentId, label: environment.label };
@@ -228,8 +262,12 @@ export const SettingsModel = Schema.Struct({
   accessPickerOpen: Schema.Boolean,
   /** The open scope menu in the "Applying settings for" sentence. */
   scopeMenu: Schema.NullOr(Schema.Literals(["project", "environment", "checkout"])),
+  /** The environments' order when the scope picker opened, so a pin does not move a row. */
+  scopeEnvironmentOrder: Schema.Array(EnvironmentId),
   /** The filter typed into a long scope menu. */
   scopeQuery: Schema.String,
+  /** The open scope menu's highlighted row, which the thread pin shortcut pins. */
+  scopeHighlight: Schema.NullOr(Schema.String),
   /** The checkout (project id) of the project in scope; null is all of them. */
   checkoutScope: Schema.NullOr(Schema.String),
   availability: SettingsAvailabilityModel,
@@ -265,9 +303,12 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   },
   SelectedEnvironment: { environmentId: Schema.NullOr(EnvironmentId) },
   OpenedScopeMenu: { menu: Schema.Literals(["project", "environment", "checkout"]) },
+  PressedPinScopeEnvironment: { environmentId: EnvironmentId, pinned: Schema.Boolean },
+  CompletedPinScopeEnvironment: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   OpenedAccessPicker: {},
   ClosedAccessPicker: {},
   ClosedScopeMenu: {},
+  HighlightedScopeRow: { value: Schema.NullOr(Schema.String) },
   UpdatedScopeQuery: { query: Schema.String },
   PickedScopeProject: { project: Schema.NullOr(Schema.String) },
   PickedScopeCheckout: { checkout: Schema.NullOr(Schema.String) },
@@ -703,7 +744,9 @@ const SettingsViewBase = SettingsDef.make({
     const step = $.set({
       accessPickerOpen: false,
       scopeMenu: null,
+      scopeEnvironmentOrder: [],
       scopeQuery: "",
+      scopeHighlight: null,
       checkoutScope: null,
       availability: NO_ENVIRONMENT_AVAILABILITY,
       search: "",
@@ -746,8 +789,28 @@ const SettingsViewBase = SettingsDef.make({
       $.evolve({ scopeMenu: null, accessPickerOpen: false }).emit(
         SettingsEvents.SelectedEnvironment({ environmentId }),
       ),
-    OpenedScopeMenu: ($, { menu }) => $.evolve({ scopeMenu: menu, scopeQuery: "" }),
-    ClosedScopeMenu: ($) => $.evolve({ scopeMenu: null, scopeQuery: "" }),
+    OpenedScopeMenu: ($, { menu }) =>
+      $.evolve({
+        scopeMenu: menu,
+        scopeQuery: "",
+        scopeHighlight: null,
+        scopeEnvironmentOrder: ($.props.environments ?? []).map((env) => env.environmentId),
+      }),
+    PressedPinScopeEnvironment: ($, { environmentId, pinned }) =>
+      $.run(
+        setEnvironmentPinned(environmentId, pinned, (error) =>
+          SettingsMessage.CompletedPinScopeEnvironment({ pinned, error }),
+        ),
+      ),
+    CompletedPinScopeEnvironment: ($, { pinned, error }) =>
+      error === null
+        ? $.model
+        : $.send(
+            Toast.Owner,
+            environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
+          ),
+    ClosedScopeMenu: ($) => $.evolve({ scopeMenu: null, scopeQuery: "", scopeHighlight: null }),
+    HighlightedScopeRow: ($, { value }) => $.evolve({ scopeHighlight: value }),
     UpdatedScopeQuery: ($, { query }) => $.evolve({ scopeQuery: query }),
     PickedScopeCheckout: ($, { checkout }) =>
       $.evolve({ scopeMenu: null, scopeQuery: "", checkoutScope: checkout }),
@@ -1010,12 +1073,17 @@ const SettingsViewBase = SettingsDef.make({
     const config = loaded(h.queries.config);
     const machine = config === null ? null : resolveEnvironmentMachineKind(config);
     // Only the primary's server config reaches this page; others read as servers.
-    const scopeEnvironments = (h.props.environments ?? []).map((env) => ({
+    const scopeEnvironments = (
+      model.scopeMenu === "environment"
+        ? keepScopeOrder(h.props.environments ?? [], model.scopeEnvironmentOrder)
+        : (h.props.environments ?? [])
+    ).map((env) => ({
       ...env,
       machine: (env.primary ? machine : null) ?? ("server" as const),
       address: hostOf(
         env.address ?? (env.primary ? globalThis.location?.host : undefined) ?? env.environmentId,
       ),
+      pinned: env.pinned === true,
     }));
     const accessCandidates = scopeEnvironments.map((env) => ({
       environmentId: env.environmentId,
@@ -1068,6 +1136,7 @@ const SettingsViewBase = SettingsDef.make({
         searchTarget: model.scrollTarget,
         machine,
         environmentId: scopedEnvironmentOf(h.props),
+        instanceId: h.props.instanceId ?? null,
       },
       formProps,
       onCoreEvent: coreFormEventMessage,
@@ -1355,6 +1424,15 @@ const SettingsViewBase = SettingsDef.make({
                             SettingsMessage.PickedScopeProject({ project }),
                           onPickEnvironment: (environmentId) =>
                             SettingsMessage.SelectedEnvironment({ environmentId }),
+                          pinShortcut: shortcutLabelForCommand("thread.pin", {
+                            keybindings: keybindingsOf(h.queries.config),
+                          }),
+                          onPinEnvironment: (environmentId, pinned) =>
+                            SettingsMessage.PressedPinScopeEnvironment({ environmentId, pinned }),
+                          highlighted: model.scopeHighlight,
+                          onHighlight: (value) => SettingsMessage.HighlightedScopeRow({ value }),
+                          isPinShortcut: (press) =>
+                            isPinShortcut(press, keybindingsOf(h.queries.config)),
                         }),
                     model.error
                       ? Alert(h, { variant: "error" }).children(resolveCopy(m, model.error))
@@ -1407,7 +1485,25 @@ const SettingsViewBase = SettingsDef.make({
     );
     return body;
   },
-}).pipe(Component.provide([RestoreDeviceDefaults.layer, PrefetchSettingsSection.layer]));
+}).pipe(
+  Component.provide([
+    RestoreDeviceDefaults.layer,
+    PrefetchSettingsSection.layer,
+    SetEnvironmentPinned.layer,
+  ]),
+);
+
+/** apps/web's keepOrder: `items` in `order`, any it does not name after, in their own order. */
+const keepScopeOrder = <T extends { readonly environmentId: EnvironmentId }>(
+  items: ReadonlyArray<T>,
+  order: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<T> => {
+  const rank = new Map(order.map((id, index) => [id, index]));
+  return items
+    .map((item, index) => ({ item, rank: rank.get(item.environmentId) ?? order.length + index }))
+    .toSorted((a, b) => a.rank - b.rank)
+    .map(({ item }) => item);
+};
 
 /**
  * The server's settings pages read and write the chosen environment. Sections that act on one

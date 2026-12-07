@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { DeviceTabTarget } from "../device/deviceTarget.ts";
+import { DetailTab } from "../pullRequest/pullRequestRef.ts";
 import { AttachmentTarget } from "./panelRequest.ts";
 
 /** A right-panel tab as DiffView keeps and saves it. */
@@ -33,6 +34,10 @@ export const PanelSurface = Schema.Union([
     device: Schema.optional(DeviceTabTarget),
     /** A file tab showing a sent attachment rather than a workspace file; `path` is its name. */
     attachment: Schema.optional(AttachmentTarget),
+    /** A file tab opened by browsing: the next file browsed to replaces it until it is kept. */
+    tabMode: Schema.optional(Schema.Literal("preview")),
+    /** A pull request tab's own tab, which the panel reopens on, as apps/web's detailTab. */
+    detailTab: Schema.optional(DetailTab),
   }),
   Schema.Struct({
     id: Schema.String,

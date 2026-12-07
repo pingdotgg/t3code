@@ -16,9 +16,17 @@ import {
   SavePullRequestCommentDraft,
   SavePullRequestReviewSummary,
 } from "./pullRequestReviewDrafts.ts";
+import type { DetailTab } from "./pullRequestRef.ts";
+import {
+  addSelectionToAgentHandoff,
+  askAboutGuideStopHandoff,
+  askAboutPullRequestHandoff,
+  explainPullRequestHandoff,
+  type PullRequestHandoff,
+} from "./pullRequestHandoff.ts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { msg, plural, part, select } from "gt-i18n";
+import { msg, plural, part, select, type M } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import * as Stream from "effect/Stream";
 
@@ -67,19 +75,20 @@ import {
   PullRequestDetailPanelProps,
   type PendingReviewComment,
   type DetailState,
-  type DetailTab,
 } from "./pullRequestDetailSchema.ts";
 import { GetCachedPullRequestDetail } from "./pullRequestDetailCache.ts";
 import {
   CheckOutPullRequest,
   CheckPullRequestHead,
-  GetPullRequest,
+  GetPullRequestActivity,
+  GetPullRequestDetail,
   GetPullRequestLinkedThreads,
   GetPullRequestStack,
   GetReviewGuidesEnabled,
   LoadPullRequestCandidates,
   LoadThreadReplies,
   pullRequestDetailQueries,
+  PrefetchPullRequestActivity,
   PullRequestWrite,
   ReloadPullRequest,
   WritePullRequest,
@@ -109,6 +118,45 @@ const projectOf = (
   detail: { readonly projectId: ProjectId },
 ): ScopedProjectRef => ({ environmentId: reference.environmentId, projectId: detail.projectId });
 const Events = PullRequestDetailPanelEvents;
+/**
+ * apps/web's startAsk: beside a composer the handoff goes into it; elsewhere a draft opens with it,
+ * and an ask from the Guide keeps the pull request beside that draft on its Guide.
+ */
+export const askOf = (
+  props: PullRequestDetailPanelProps,
+  detail: { readonly projectId: ProjectId },
+  handoff: PullRequestHandoff,
+  keepGuide: boolean,
+) =>
+  props.besideComposer === true
+    ? Events.RequestedAddToComposer({ handoff })
+    : Events.RequestedLaunchThread({
+        project: projectOf(props.reference, detail),
+        prompt: handoff.prompt,
+        draft: {
+          ...(keepGuide ? { pullRequest: props.reference } : {}),
+          reviewComments: handoff.reviewComments,
+        },
+      });
+/** apps/web's toast once an ask is in the composer beside the panel. */
+const addedToComposerToast = (
+  m: M,
+  detail: { readonly provider: SourceControlProviderKind },
+  handoff: PullRequestHandoff,
+) => {
+  const term = changeRequestTerm(detail.provider);
+  return Toast.add({
+    id: "pull-request-added-to-composer",
+    variant: "success",
+    title: m(msg("Added to the composer")),
+    description:
+      handoff.prompt.length > 0
+        ? m(msg("The question is in the composer. Read it over, then send."))
+        : m(
+            msg`The ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} is in the composer. Type your question, then send.`,
+          ),
+  });
+};
 const COPY_NUMBER_SHORTCUT: ReadonlySet<string> = new Set(["pullRequest.copyNumber"]);
 
 const TABS: ReadonlyArray<{ readonly value: DetailTab; readonly label: Marked }> = [
@@ -128,23 +176,34 @@ type Result<Q extends { readonly success: { readonly Type: unknown } }> = AsyncR
 
 /** The panel's query results, as `update` and `view` both see them. */
 interface DetailResults {
-  readonly detail: Result<typeof GetPullRequest>;
+  readonly detail: Result<typeof GetPullRequestDetail>;
+  readonly activity: Result<typeof GetPullRequestActivity>;
   readonly stack: Result<typeof GetPullRequestStack>;
   readonly linked: Result<typeof GetPullRequestLinkedThreads>;
   readonly guides: Result<typeof GetReviewGuidesEnabled>;
   readonly cached: Result<typeof GetCachedPullRequestDetail>;
 }
 
-/** The host's read, else apps/web's saved snapshot while that read is still on its way. */
-const readOf = (queries: DetailResults) =>
-  Option.getOrNull(AsyncResult.value(queries.detail)) ??
-  Option.match(AsyncResult.value(queries.cached), {
-    onNone: () => null,
-    onSome: (detail) =>
-      detail === null || AsyncResult.isFailure(queries.detail)
-        ? null
-        : { detail, activity: null, activityError: null },
-  });
+/**
+ * The detail, with the activity once it arrives; a failed activity read says why. While the host's
+ * read is on its way, apps/web's saved snapshot stands in.
+ */
+const readOf = (queries: DetailResults) => {
+  const detail =
+    Option.getOrNull(AsyncResult.value(queries.detail)) ??
+    (AsyncResult.isFailure(queries.detail)
+      ? null
+      : Option.getOrNull(AsyncResult.value(queries.cached)));
+  if (detail === null) return null;
+  return {
+    detail,
+    activity: Option.getOrNull(AsyncResult.value(queries.activity)),
+    activityError: Option.match(AsyncResult.error(queries.activity), {
+      onNone: () => null,
+      onSome: SourceControlApi.describeSourceControlError,
+    }),
+  };
+};
 
 /**
  * The reads joined, once each has answered, as apps/web paints them together. A failed stack,
@@ -192,20 +251,13 @@ const stackToastId = (reference: { readonly repository: string; readonly number:
   `pr-stack:${reference.repository}#${reference.number}`;
 
 const hostLabelOf = (
-  result: AsyncResult.AsyncResult<
-    { readonly detail: { readonly provider: SourceControlProviderKind } },
-    unknown
-  >,
+  result: AsyncResult.AsyncResult<{ readonly provider: SourceControlProviderKind }, unknown>,
 ) =>
-  sourceControlClients.get(AsyncResult.isSuccess(result) ? result.value.detail.provider : undefined)
-    .label;
+  sourceControlClients.get(AsyncResult.isSuccess(result) ? result.value.provider : undefined).label;
 
 const termOfDetail = (
-  result: AsyncResult.AsyncResult<
-    { readonly detail: { readonly provider: SourceControlProviderKind } },
-    unknown
-  >,
-) => changeRequestTerm(AsyncResult.isSuccess(result) ? result.value.detail.provider : undefined);
+  result: AsyncResult.AsyncResult<{ readonly provider: SourceControlProviderKind }, unknown>,
+) => changeRequestTerm(AsyncResult.isSuccess(result) ? result.value.provider : undefined);
 
 export const PullRequestDetailPanel = Html.component({
   name: "PullRequestDetailPanel",
@@ -216,7 +268,7 @@ export const PullRequestDetailPanel = Html.component({
   reads: { i18n: I18n },
   queries: {
     detail: {
-      query: GetPullRequest,
+      query: GetPullRequestDetail,
       args: ({ props }) => ({ reference: props.reference }),
       // What arrived goes up to the list, and a Check out picked while it loaded runs.
       onChange: (result) => (result.waiting ? undefined : Msg.ReceivedPullRequestDetail()),
@@ -236,6 +288,18 @@ export const PullRequestDetailPanel = Html.component({
       args: ({ props }) => ({ reference: props.reference }),
       restore: false,
     },
+    // apps/web's mounted tabs: every tab but Guide shows it, so a panel opened on Guide reads it
+    // only once another tab opens, or once Guide turns out to be off and Summary stands in.
+    activity: {
+      query: GetPullRequestActivity,
+      args: ({ props, model, queries }) =>
+        model.activityWanted ||
+        // A failed guide-setting read counts as off, as `loadedOf` shows it.
+        (!AsyncResult.isInitial(queries.guides) &&
+          !AsyncResult.getOrElse(queries.guides, () => false))
+          ? { reference: props.reference }
+          : undefined,
+    },
     config: {
       query: LiveServerConfig,
       args: ({ props }) => ({ environmentId: props.reference.environmentId }),
@@ -249,7 +313,8 @@ export const PullRequestDetailPanel = Html.component({
         shortcutContext: {},
         threadPicker: null,
         unseenHeadSha: null,
-        tab: "summary",
+        tab: $.props.initialTab ?? "summary",
+        activityWanted: ($.props.initialTab ?? "summary") !== "guide",
         notice: null,
         writeError: null,
         pending: null,
@@ -265,8 +330,6 @@ export const PullRequestDetailPanel = Html.component({
         reviewSummary: "",
         reviewVerdict: "comment",
         pendingComments: [],
-        questionOpen: false,
-        questionDraft: "",
         editingTitle: null,
         savingTitle: null,
         editingBody: null,
@@ -339,7 +402,7 @@ export const PullRequestDetailPanel = Html.component({
         `pr-refreshes:${props.reference.repository}#${props.reference.number}`,
         Stream.unwrap(
           Effect.map(SourceControlApi.SourceControlApi, (api) =>
-            api.pullRequestRefreshes.pipe(
+            api.pullRequestRefreshesFor(props.reference).pipe(
               Stream.map(() => Msg.ReceivedRefreshSignal()),
               Stream.catch(() => Stream.empty),
             ),
@@ -355,7 +418,7 @@ export const PullRequestDetailPanel = Html.component({
         if (!AsyncResult.isSuccess(result)) {
           return queued === null ? $ : $.evolve({ queuedCheckout: null, pending: null });
         }
-        const { detail } = result.value;
+        const detail = result.value;
         const step = $.evolve({ queuedCheckout: null }).emit(
           Events.Changed({ state: detail.state, isDraft: detail.isDraft, title: detail.title }),
         );
@@ -616,13 +679,32 @@ export const PullRequestDetailPanel = Html.component({
               }),
             );
       },
-      SelectedTab: ($, { tab }) => $.evolve({ tab, codeCommit: null }),
+      SelectedTab: ($, { tab }) => {
+        const step = $.evolve({
+          tab,
+          codeCommit: null,
+          activityWanted: (wanted) => wanted || tab !== "guide",
+        });
+        return tab === $.model.tab ? step : step.emit(Events.ChangedTab({ tab }));
+      },
+      // apps/web's handleTabIntent: a tab that shows the activity reads it ahead of the press.
+      PointedAtTab: ($, { tab }) =>
+        tab !== null && (tab === "guide" || $.model.activityWanted)
+          ? $
+          : $.run(
+              PrefetchPullRequestActivity.make({
+                reference: tab === null ? null : $.props.reference,
+              }),
+            ),
       ToggledTimelineGroup: ($, { key }) =>
         $.evolve({
           openTimelineGroups: (open) =>
             open.includes(key) ? open.filter((entry) => entry !== key) : [...open, key],
         }),
-      PressedOpenCommit: ($, { oid }) => $.evolve({ tab: "code", codeCommit: oid }),
+      PressedOpenCommit: ($, { oid }) => {
+        const step = $.evolve({ tab: "code", codeCommit: oid, activityWanted: true });
+        return $.model.tab === "code" ? step : step.emit(Events.ChangedTab({ tab: "code" }));
+      },
       PressedRefresh: ($) =>
         $.evolve({ notice: null, writeError: null, unseenHeadSha: null, replies: {} }).run(
           reload($.props.reference, true),
@@ -813,15 +895,29 @@ export const PullRequestDetailPanel = Html.component({
           }),
         );
       },
+      PressedAskPullRequest: ($) => {
+        const detail = readOf($.queries)?.detail;
+        if (!detail) return $;
+        const handoff = askAboutPullRequestHandoff(detail);
+        const ask = askOf($.props, detail, handoff, false);
+        return ask._tag === "RequestedAddToComposer"
+          ? $.emit(ask).send(
+              Toast.Owner,
+              addedToComposerToast(messagesFor($.reads.i18n.locale), detail, handoff),
+            )
+          : $.emit(ask);
+      },
       PressedExplainPullRequest: ($) => {
         const detail = readOf($.queries)?.detail;
         if (!detail) return $;
-        return $.emit(
-          Events.RequestedLaunchThread({
-            project: projectOf($.props.reference, detail),
-            prompt: `Explain pull request #${detail.number} (${detail.title}): what it changes, why, and anything risky. ${detail.url}`,
-          }),
-        );
+        const handoff = explainPullRequestHandoff(detail);
+        const ask = askOf($.props, detail, handoff, false);
+        return ask._tag === "RequestedAddToComposer"
+          ? $.emit(ask).send(
+              Toast.Owner,
+              addedToComposerToast(messagesFor($.reads.i18n.locale), detail, handoff),
+            )
+          : $.emit(ask);
       },
       // apps/web's buildResolveConflictsPrompt, handed to a new thread.
       PressedResolveConflicts: ($) => {
@@ -871,29 +967,29 @@ export const PullRequestDetailPanel = Html.component({
           }),
         );
       },
-      ToggledQuestion: ($) => $.evolve({ questionOpen: (open) => !open }),
-      UpdatedQuestionDraft: ($, { value }) => $.evolve({ questionDraft: value }),
-      PressedSendQuestion: ($) => {
+      RequestedAskAboutLinesFromGuide: ($, { comment, request }) => {
         const detail = readOf($.queries)?.detail;
-        const question = $.model.questionDraft.trim();
-        if (!detail || question.length === 0) return $;
-        return $.evolve({ questionOpen: false, questionDraft: "" }).emit(
-          Events.RequestedLaunchThread({
-            project: projectOf($.props.reference, detail),
-            prompt: `About pull request #${detail.number} (${detail.title}, ${detail.url}): ${question}`,
-          }),
-        );
-      },
-      RequestedLaunchThreadFromGuide: ($, { prompt }) => {
-        const detail = readOf($.queries)?.detail;
-        return detail
-          ? $.emit(
-              Events.RequestedLaunchThread({
-                project: projectOf($.props.reference, detail),
-                prompt,
-              }),
+        if (!detail) return $;
+        const handoff = addSelectionToAgentHandoff({ ...detail, comment, request });
+        const ask = askOf($.props, detail, handoff, true);
+        return ask._tag === "RequestedAddToComposer"
+          ? $.emit(ask).send(
+              Toast.Owner,
+              addedToComposerToast(messagesFor($.reads.i18n.locale), detail, handoff),
             )
-          : $;
+          : $.emit(ask);
+      },
+      RequestedAskAboutStopFromGuide: ($, { index, stop, question }) => {
+        const detail = readOf($.queries)?.detail;
+        if (!detail) return $;
+        const handoff = askAboutGuideStopHandoff({ ...detail, stop, index, question });
+        const ask = askOf($.props, detail, handoff, true);
+        return ask._tag === "RequestedAddToComposer"
+          ? $.emit(ask).send(
+              Toast.Owner,
+              addedToComposerToast(messagesFor($.reads.i18n.locale), detail, handoff),
+            )
+          : $.emit(ask);
       },
       // The linked threads are the pull request's environment's.
       PressedOpenLinkedThread: ($, { threadId }) =>
@@ -1168,6 +1264,7 @@ export const PullRequestDetailPanel = Html.component({
         environmentId: h.props.reference.environmentId,
         refreshing: h.queries.detail.waiting || h.queries.stack.waiting || h.queries.linked.waiting,
         error,
+        besideComposer: h.props.besideComposer === true,
       };
       // An unavailable tab falls back without overwriting the saved choice, as in apps/web.
       const tab = model.tab === "guide" && !loaded.guidesEnabled ? "summary" : model.tab;
@@ -1185,6 +1282,7 @@ export const PullRequestDetailPanel = Html.component({
               (tab) => ({ value: tab.value, label: m(tab.label) }),
             ),
             onChange: (tab) => Msg.SelectedTab({ tab }),
+            onIntent: (tab) => Msg.PointedAtTab({ tab }),
           }),
           tab === "summary"
             ? h.span
@@ -1335,11 +1433,20 @@ export const PullRequestDetailPanel = Html.component({
                           onEmit: (event) =>
                             event._tag === "AddedPendingComment"
                               ? Msg.AddedPendingComment({ comment: event.comment })
-                              : event._tag === "RequestedAsk"
-                                ? Msg.RequestedLaunchThreadFromGuide({ prompt: event.prompt })
-                                : event._tag === "RequestedFinishReview"
-                                  ? Msg.RequestedFinishReviewFromGuide()
-                                  : Msg.SelectedTab({ tab: "code" }),
+                              : event._tag === "RequestedAskAboutStop"
+                                ? Msg.RequestedAskAboutStopFromGuide({
+                                    index: event.index,
+                                    stop: event.stop,
+                                    question: event.question,
+                                  })
+                                : event._tag === "RequestedAskAboutLines"
+                                  ? Msg.RequestedAskAboutLinesFromGuide({
+                                      comment: event.comment,
+                                      request: event.request,
+                                    })
+                                  : event._tag === "RequestedFinishReview"
+                                    ? Msg.RequestedFinishReviewFromGuide()
+                                    : Msg.SelectedTab({ tab: "code" }),
                         })
                       : tab === "summary"
                         ? SummaryTab(h, state, loaded, h.props.theme, m, h.props.reference)
@@ -1398,6 +1505,7 @@ export const PullRequestDetailPanel = Html.component({
     Component.provide(pullRequestDetailQueries),
     Component.provide(LiveServerConfig.layer),
     Component.provide(ReloadPullRequest.layer),
+    Component.provide(PrefetchPullRequestActivity.layer),
     Component.provide(CheckPullRequestHead.layer),
     Component.provide(WritePullRequest.layer),
     Component.provide(LoadPullRequestCandidates.layer),

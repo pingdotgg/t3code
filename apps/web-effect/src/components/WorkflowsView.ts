@@ -232,6 +232,8 @@ export const WorkflowsModel = Schema.Struct({
   pending: Schema.Record(Schema.String, Decision),
   errors: Schema.Record(Schema.String, Schema.String),
   reasons: Schema.Record(Schema.String, Schema.String),
+  /** The reason field has focus: Enter there is a new line, so the hint offers the modified Enter. */
+  reasonFocused: Schema.Boolean,
   /** A number only arms a choice; Enter sends it, so a stray key never answers. */
   armed: Schema.NullOr(Schema.Struct({ key: Schema.String, choice: Schema.String })),
   /**
@@ -309,6 +311,8 @@ export const WorkflowsMessage = UiSchema.TaggedEnum({
   RequestedOpenFileDefinitions: { name: Schema.NullOr(Schema.String) },
   RequestedOpenRunFeed: { runId: Schema.String },
   FocusedArea: { area: FocusArea, layer: Schema.NullOr(Schema.Literals(["run", "viewer"])) },
+  FocusedReason: {},
+  BlurredReason: {},
   FocusedFeedOpener: { found: Schema.Boolean },
   RequestedOpenThreadFeed: {
     runId: Schema.String,
@@ -697,6 +701,25 @@ const shownReferenceOf = (
   );
 };
 
+// apps/web's workflowReasonsAtom: unsent reasons outlive the page, which unmounts while its
+// environment reconnects.
+const keptReasons = new Map<EnvironmentId, Readonly<Record<string, string>>>();
+
+const KeepWorkflowReasons = Command.make(
+  "KeepWorkflowReasons",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      reasons: Schema.Record(Schema.String, Schema.String),
+    },
+  },
+  ({ environmentId, reasons }) =>
+    Effect.sync(() => {
+      keptReasons.set(environmentId, reasons);
+      return Component.noop;
+    }),
+);
+
 const setIn = <V>(
   record: Readonly<Record<string, V>>,
   key: string,
@@ -1083,7 +1106,8 @@ const WorkflowsViewBase = Html.component({
       answered: {},
       pending: {},
       errors: {},
-      reasons: {},
+      reasons: keptReasons.get(props.environmentId) ?? {},
+      reasonFocused: false,
       armed: null,
       armedOffList: false,
       picks: 0,
@@ -1246,8 +1270,12 @@ const WorkflowsViewBase = Html.component({
         .emit(...plan.events)
         .run(...plan.commands);
     },
-    UpdatedReason: ($, { key, value }) =>
-      $.evolve({ reasons: (reasons) => ({ ...reasons, [key]: value }) }),
+    UpdatedReason: ($, { key, value }) => {
+      const reasons = setIn($.model.reasons, key, value === "" ? undefined : value);
+      return $.evolve({ reasons }).run(
+        KeepWorkflowReasons.make({ environmentId: $.props.environmentId, reasons }),
+      );
+    },
     PressedChoice: ($, { choice }) => {
       const plan = submit(resolve($.model, $.props, $.queries), choice);
       return $.evolve(plan.patch).run(...plan.commands);
@@ -1255,6 +1283,8 @@ const WorkflowsViewBase = Html.component({
     PressedCancelArmed: ($) => $.evolve({ armed: null }),
     SucceededDecideQuestion: ($, { key, choice, picks, advance }) => {
       const r = resolve($.model, $.props, $.queries);
+      const reasons = setIn(r.model.reasons, key, undefined);
+      const keep = KeepWorkflowReasons.make({ environmentId: $.props.environmentId, reasons });
       const listed = r.inbox?.open.find((row) => row.key === key);
       const row = listed === undefined ? r.model.pending[key]?.row : workflowInboxRowData(listed);
       const answered =
@@ -1268,7 +1298,7 @@ const WorkflowsViewBase = Html.component({
         r.model.picks !== picks ||
         r.inbox?.allRuns !== false
       ) {
-        return $.evolve(stay(r, { answered, pending }).patch);
+        return $.evolve(stay(r, { answered, pending, reasons }).patch).run(keep);
       }
       const after: Resolved = {
         ...r,
@@ -1284,6 +1314,7 @@ const WorkflowsViewBase = Html.component({
       const patch: Partial<WorkflowsModel> = {
         answered,
         pending,
+        reasons,
         picked: nextRow === null ? null : workflowInboxRowData(nextRow),
         named: null,
       };
@@ -1292,7 +1323,9 @@ const WorkflowsViewBase = Html.component({
         followed === null
           ? stay(after, patch)
           : address(after, { ...patch, ...followed }, "replace");
-      return $.evolve(plan.patch).emit(...plan.events);
+      return $.evolve(plan.patch)
+        .emit(...plan.events)
+        .run(keep);
     },
     FailedDecideQuestion: ($, { key, message }) =>
       $.evolve({
@@ -1424,7 +1457,10 @@ const WorkflowsViewBase = Html.component({
         .run(...plan.commands);
     },
     FocusedArea: ($, { area, layer }) =>
-      $.evolve({ focusArea: area, focusLayer: layer, armedOffList: false }),
+      $.evolve({ focusArea: area, focusLayer: layer, armedOffList: false, reasonFocused: false }),
+    FocusedReason: ($) =>
+      $.evolve({ focusArea: "field", focusLayer: null, armedOffList: false, reasonFocused: true }),
+    BlurredReason: ($) => $.evolve({ reasonFocused: false }),
     // The feed took focus back for its control, or found it gone: then the run takes it.
     FocusedFeedOpener: ($, { found }) => {
       const step = $.evolve({ focusPending: null });
@@ -2539,7 +2575,8 @@ const WorkflowsViewBase = Html.component({
                     ),
                   Textarea(h, { size: "sm" })
                     .ref(ReasonRef)
-                    .on("focusin", () => focusedIn("field"))
+                    .on("focusin", () => WorkflowsMessage.FocusedReason())
+                    .on("focusout", () => WorkflowsMessage.BlurredReason())
                     .attr("rows", "2")
                     .class("mt-2")
                     .value(reason)
@@ -2581,11 +2618,7 @@ const WorkflowsViewBase = Html.component({
                                     : m(msg`Answer ${{ choice: armedChoice.value }}? Press`),
                                 ),
                                 Kbd(h).children(
-                                  !needsReason &&
-                                    !(
-                                      armedChoice.requireReason === true &&
-                                      model.focusArea === "field"
-                                    )
+                                  !needsReason && !(model.reasonFocused && !locked)
                                     ? "Enter"
                                     : isMacPlatform(currentPlatform())
                                       ? "⌘ Enter"

@@ -26,6 +26,7 @@ export const settle: ThreadShellUpdate = (thread, now, accepted) =>
         settledAt: thread.settledOverride === "settled" ? (thread.settledAt ?? now) : now,
         unsettledAt: null,
         activeOrderKey: null,
+        activeOrderAt: null,
         pinnedAt: null,
         pinOrderKey: null,
         snoozedAt: null,
@@ -101,7 +102,7 @@ export const reorderPin =
 
 export const reorderActive =
   (input: Pick<ReorderActiveThreadInput, "orderKey">): ThreadShellUpdate =>
-  (thread) => ({ ...thread, activeOrderKey: input.orderKey });
+  (thread, now) => ({ ...thread, activeOrderKey: input.orderKey, activeOrderAt: now });
 
 // Shown at once, so a composer that releases its accepted pick keeps showing it.
 export const setModelSelection =

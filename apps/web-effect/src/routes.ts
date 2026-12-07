@@ -1,5 +1,11 @@
 import { Route } from "effect/ui";
-import { EnvironmentId, ProjectId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  type ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { IssuesRouteDef } from "./components/issue/issuesRoute.ts";
@@ -50,7 +56,8 @@ export const AppRoute = Route.union({
   Pair: Route.make("/pair", {
     search: { host: Schema.optional(Schema.String), label: Schema.optional(Schema.String) },
   }),
-  Welcome: Route.make("/welcome"),
+  /** `setup` names an agent to start setting up, as a chat banner's Set up asks. */
+  Welcome: Route.make("/welcome", { search: { setup: Schema.optional(ProviderInstanceId) } }),
   ConnectAgent: Route.make("/connect-agent"),
   ConnectCli: Route.make("/connect"),
   /** An agent's OAuth authorization request (`AuthMcpAuthorizationRequest`) for an environment. */
@@ -123,12 +130,15 @@ export const AppRoute = Route.union({
     params: { section: Schema.String },
     // The project in scope (its grouping key), as apps/web's `?project=`. On Environments,
     // `connect` (with `label`, `host`) opens Add environment for that machine, as apps/web's
-    // addEnvironmentPrefillAtom.
+    // addEnvironmentPrefillAtom. `environmentId` and `instanceId` open one provider instance's
+    // settings on that environment, as apps/web's `/settings/providers` search.
     search: {
       project: Schema.optional(Schema.String),
       connect: Schema.optional(Schema.String),
       label: Schema.optional(Schema.String),
       host: Schema.optional(Schema.String),
+      environmentId: Schema.optional(EnvironmentId),
+      instanceId: Schema.optional(ProviderInstanceId),
     },
   }),
   /** A thread on an environment this client may not reach, read through one linked to it. */

@@ -1,20 +1,28 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { Component } from "effect/ui";
+import { Component, Router } from "effect/ui";
 import { Story } from "effect/ui/testing";
-import { describe, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { AppRoute } from "../../routes.ts";
+import { AppRoute, DraftId } from "../../routes.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { AppNoDeps } from "../App.ts";
-import { CheckAuth, RightPanelStore, TerminalStore } from "./appCommands.ts";
+import { DraftReviewComments } from "../composer/reviewComments.ts";
+import { CheckAuth, OpenAskDraft, RightPanelStore, TerminalStore } from "./appCommands.ts";
 import { AppMessage } from "./appSchema.ts";
 import { emptyStore, withRightPanelOpen } from "./appState.ts";
 import { QueueAgentDevice } from "../device/agentOpenedDevices.ts";
 
 const thread = { environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-1") };
 const key = scopedThreadKey(thread);
+const reference = {
+  environmentId: memoryEnvironmentId,
+  projectId: ProjectId.make("proj-1"),
+  host: "github.com",
+  repository: "pingdotgg/t3code",
+  number: 142,
+};
 
 // What apps/web saved: fields this app never reads, for this thread and another.
 const rightPanel = {
@@ -132,6 +140,85 @@ describe("App panel stores", () => {
         .expectExact(open, queued)
         .resolve(open, Component.noop)
         .resolve(queued, Component.noop);
+    }),
+  );
+  it.effect(
+    "a question asked from a pull request's Guide opens a draft with the Guide beside it",
+    () =>
+      Effect.gen(function* () {
+        const thread = {
+          environmentId: memoryEnvironmentId,
+          threadId: ThreadId.make("draft-thread"),
+        };
+        const draftId = DraftId.make("draft-1");
+        const s = yield* appStory({
+          rightPanel: emptyStore("rightPanel"),
+          terminal: emptyStore("terminal"),
+        });
+        s.send(
+          AppMessage.RequestedOpenAskDraft({
+            project: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("proj-1") },
+            prompt: "Why here?",
+            draft: { pullRequest: reference, reviewComments: [] },
+          }),
+        );
+        assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+          project: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("proj-1") },
+          prompt: "Why here?",
+          draft: { pullRequest: reference, reviewComments: [] },
+        });
+        s.resolve(
+          OpenAskDraft,
+          AppMessage.OpenedAskDraft({ draftId, thread, reviewComments: [], keepGuide: true }),
+        );
+        const pushed = s.pending.find(({ command }) => command.name === "effect/ui/Router/Push");
+        assert.deepStrictEqual(pushed?.command.args, {
+          route: AppRoute.Draft({ params: { draftId } }),
+        });
+        s.resolve(
+          RightPanelStore.set({
+            state: {
+              threadPanelVisibilityByThreadKey: {},
+              byThreadKey: { [scopedThreadKey(thread)]: { isOpen: true } },
+            },
+            version: 16,
+          }),
+          Component.noop,
+        )
+          .resolve(DraftReviewComments.set("draft:draft-1", []), Component.noop)
+          .resolve(Router.Push, "navigated");
+      }),
+  );
+  it.effect("a header question opens its draft without a right panel, as apps/web", () =>
+    Effect.gen(function* () {
+      const draftId = DraftId.make("draft-2");
+      const s = yield* appStory({
+        rightPanel: emptyStore("rightPanel"),
+        terminal: emptyStore("terminal"),
+      });
+      s.send(
+        AppMessage.RequestedOpenAskDraft({
+          project: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("proj-1") },
+          prompt: "",
+          draft: { reviewComments: [] },
+        }),
+      );
+      s.resolve(
+        OpenAskDraft,
+        AppMessage.OpenedAskDraft({
+          draftId,
+          thread: { environmentId: memoryEnvironmentId, threadId: ThreadId.make("draft-thread") },
+          reviewComments: [],
+          keepGuide: false,
+        }),
+      );
+      assert.isUndefined(
+        s.pending.find(({ command }) => command.name === RightPanelStore.set(rightPanel).name),
+      );
+      s.resolve(DraftReviewComments.set("draft:draft-2", []), Component.noop).resolve(
+        Router.Push,
+        "navigated",
+      );
     }),
   );
 });

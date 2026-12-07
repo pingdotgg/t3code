@@ -6,6 +6,7 @@ import {
   openEscapeLayer,
   openFloatingLayer,
   queryOnScreen,
+  shouldTypeToFocusComposer,
 } from "./typeToFocus.ts";
 
 // Recent threads stay mounted, hidden, so the page can hold a menu a hidden thread left open.
@@ -56,5 +57,35 @@ describe("openConfirmation", () => {
     } as unknown as Document;
     assert.strictEqual(openConfirmation(page), confirmation);
     assert.isNull(openConfirmation(documentWith([])));
+  });
+});
+
+describe("shouldTypeToFocusComposer", () => {
+  it("leaves Space and Shift+Space to a focused table preview, which scrolls with them", () => {
+    const table = {
+      closest: () => null,
+      getAttribute: (name: string) => (name === "aria-keyshortcuts" ? "Space Shift+Space" : null),
+      parentElement: null,
+      ownerDocument: documentWith([]),
+    } as unknown as Element;
+    const press = (key: string, shift: boolean) =>
+      shouldTypeToFocusComposer(
+        {
+          key,
+          code: "",
+          shift,
+          ctrl: false,
+          alt: false,
+          meta: false,
+          composing: false,
+          editable: false,
+          defaultPrevented: false,
+          modal: false,
+        },
+        table,
+      );
+    assert.isFalse(press(" ", false));
+    assert.isFalse(press(" ", true));
+    assert.isTrue(press("a", false));
   });
 });

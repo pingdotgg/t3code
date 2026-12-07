@@ -2,7 +2,13 @@ import { assert, it } from "@effect/vitest";
 import type { Selection } from "@betteroffice/xlsx/headless";
 
 import { messagesFor } from "../../../i18n/messages.ts";
-import { openWorkbook, sheetTabFor, type SheetLayout, type WorkbookEngine } from "./spreadsheet.ts";
+import {
+  isSheetCopyKey,
+  openWorkbook,
+  sheetTabFor,
+  type SheetLayout,
+  type WorkbookEngine,
+} from "./spreadsheet.ts";
 
 const layoutOf = (sheet: number): SheetLayout => ({
   info: {
@@ -104,4 +110,23 @@ it("leaves modified arrow keys on sheet tabs to the browser", () => {
   assert.strictEqual(sheetTabFor({ ...key, isComposing: false }, 0, 3), 1);
   for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey", "isComposing"] as const)
     assert.strictEqual(sheetTabFor({ ...key, isComposing: false, [modifier]: true }, 0, 3), -1);
+});
+
+it("copies cells on Cmd/Ctrl+C alone, not with Shift, Alt or during IME composition", () => {
+  const press = (key: string, extra: Partial<Parameters<typeof isSheetCopyKey>[0]> = {}) =>
+    isSheetCopyKey({
+      key,
+      ctrlKey: false,
+      metaKey: true,
+      shiftKey: false,
+      altKey: false,
+      isComposing: false,
+      ...extra,
+    });
+  assert.isTrue(press("c"));
+  assert.isTrue(press("C", { metaKey: false, ctrlKey: true }));
+  assert.isFalse(press("C", { shiftKey: true }));
+  assert.isFalse(press("c", { altKey: true }));
+  assert.isFalse(press("c", { isComposing: true }));
+  assert.isFalse(press("c", { metaKey: false }));
 });

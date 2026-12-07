@@ -711,7 +711,11 @@ export const DataProjectActions = Html.component({
             : null,
           draft === null ? null : ScriptEditorDialog(h, m, draft, model),
           draft !== null && draft.editingId !== null && model.overlay === "delete"
-            ? DeleteScriptDialog(h, m, draft.name)
+            ? DeleteScriptDialog(
+                h,
+                m,
+                scripts.find((script) => script.id === draft.editingId)?.name ?? draft.name,
+              )
             : null,
           draft === null && model.error
             ? h.p

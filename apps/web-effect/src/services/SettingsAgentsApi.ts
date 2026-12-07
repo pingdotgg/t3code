@@ -34,6 +34,7 @@ import { mFallback, msg } from "gt-i18n";
 import {
   agentsErrorText,
   providerInstanceFieldsDropped,
+  secretSourcesOf,
   type AgentsAccess,
   type AgentsAuthState,
   type AgentsCreatedPairing,
@@ -51,7 +52,6 @@ import * as AgentsMcpToolsApi from "./settings/AgentsMcpToolsApi.ts";
 import * as AgentsProvidersApi from "./settings/AgentsProvidersApi.ts";
 import * as AgentsSourceControlApi from "./settings/AgentsSourceControlApi.ts";
 import { secretProviderUses } from "../domain/settings/AgentsSecretUses.ts";
-import { configuredSecretSources } from "@t3tools/client-runtime/secret-request";
 import {
   AgentsConnectionError,
   agentsConnectionErrorText,
@@ -60,6 +60,7 @@ import {
 } from "../domain/settings/AgentsServerConfig.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+import { sparseSettingsReply } from "./serverSettingsWire.ts";
 
 export interface AgentsDeviceConfigure {
   readonly enabled?: boolean;
@@ -197,8 +198,10 @@ export class SettingsAgentsApi extends Context.Service<
       readonly mutateProviderInstance: (
         mutation: ProviderInstanceMutation,
       ) => Effect.Effect<void, RequestError | AgentsProviderSettingUnsupportedError>;
+      /** `reloadSecrets` also reads the providers' secrets again, as a manual Refresh does. */
       readonly refreshProviders: (
         instanceId: ProviderInstanceId | null,
+        options?: { readonly reloadSecrets?: boolean },
       ) => Effect.Effect<void, RequestError>;
       readonly updateProvider: (input: {
         readonly driver: string;
@@ -348,12 +351,7 @@ export function projectAgentsEnvironment(config: ServerConfigValue): AgentsEnvir
     ),
     secretProviderSettings: config.secretProviderSettings === true,
     // apps/web's useSecretSources: none where the server cannot read references.
-    secretSources:
-      config.featureFlags?.secretProviders === true && config.secretReferences === true
-        ? Record.collect(settings.secretProviders, (id, provider) => ({ id, ...provider })).filter(
-            (source) => configuredSecretSources({ [source.id]: source }).length > 0,
-          )
-        : [],
+    secretSources: secretSourcesOf(config),
     secretSourceCheck: config.environment.capabilities.secretSourceCheck === true,
     secretProviders: Record.collect(settings.secretProviders, (id, provider) => ({
       id,
@@ -530,6 +528,7 @@ function brandPatch(patch: AgentsSettingsPatch): typeof ClientServerSettingsPatc
 }
 
 const make = Effect.gen(function* () {
+  const providers = yield* AgentsProvidersApi.make;
   const rpc = yield* T3Rpc.T3Rpc;
   const getClient = rpc.client.pipe(
     Effect.mapError((cause) => new AgentsConnectionError({ source: "rpc", cause })),
@@ -544,7 +543,10 @@ const make = Effect.gen(function* () {
   ) {
     const client = yield* getClient;
     yield* serverConfig.saved(
-      client[WS_METHODS.serverUpdateSettings]({ patch: brandPatch(patch) }).pipe(
+      client[WS_METHODS.serverUpdateSettings]({
+        patch: brandPatch(patch),
+        ...sparseSettingsReply,
+      }).pipe(
         Effect.mapError(
           (cause) => new SettingsAgentsRequestError({ operation: "updateSettings", cause }),
         ),
@@ -560,6 +562,7 @@ const make = Effect.gen(function* () {
       client[WS_METHODS.serverUpdateSettings]({
         patch: {},
         providerInstanceMutation: mutation,
+        ...sparseSettingsReply,
       }).pipe(
         Effect.mapError(
           (cause) => new SettingsAgentsRequestError({ operation: "mutateProviderInstance", cause }),
@@ -581,11 +584,14 @@ const make = Effect.gen(function* () {
 
   const refreshProviders = Effect.fn("SettingsAgentsApi.refreshProviders")(function* (
     instanceId: ProviderInstanceId | null,
+    options?: { readonly reloadSecrets?: boolean },
   ) {
     const client = yield* getClient;
     yield* client[WS_METHODS.serverRefreshProviders]({
       ...(instanceId === null ? {} : { instanceId }),
       refreshModels: true,
+      ...(options?.reloadSecrets === true ? { reloadSecrets: true } : {}),
+      omitProviders: true,
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -654,7 +660,7 @@ const make = Effect.gen(function* () {
     const client = yield* getClient;
     const state = yield* client[WS_METHODS.providerAuthStart]({
       instanceId,
-      callbackMode: "server",
+      callbackMode: yield* providers.authCallbackMode,
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -918,7 +924,7 @@ const make = Effect.gen(function* () {
     ...(yield* AgentsDevicesApi.make),
     ...(yield* AgentsSourceControlApi.make),
     ...(yield* AgentsMcpToolsApi.make),
-    ...(yield* AgentsProvidersApi.make),
+    ...providers,
   } satisfies SettingsAgentsApi["Service"];
 });
 

@@ -70,4 +70,22 @@ describe("MCP server form", () => {
     });
     expect(draftProblem(draft, new Set())).toMatchObject({ field: "variable", reason: "value" });
   });
+
+  it("accepts a URL that comes from an environment variable", () => {
+    const draft = draftOf("tracker", {
+      type: "http",
+      url: "${MCP_URL:-https://tracker.example/mcp}",
+      headers: [],
+    });
+    expect(draftProblem(draft, new Set())).toBeUndefined();
+    expect(
+      draftProblem({ ...draft, url: "https://mcp.${MCP_DOMAIN}:${MCP_PORT}/mcp" }, new Set()),
+    ).toBeUndefined();
+    expect(
+      draftProblem({ ...draft, url: "https://mcp.1${MCP_DOMAIN}:8${MCP_PORT}/mcp" }, new Set()),
+    ).toBeUndefined();
+    expect(
+      draftProblem({ ...draft, url: "tracker.example/mcp?token=${MCP_TOKEN}" }, new Set()),
+    ).toMatchObject({ field: "url", reason: "invalid" });
+  });
 });

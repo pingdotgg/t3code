@@ -1,4 +1,7 @@
-import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
+import {
+  EnvironmentServers,
+  type ServerConfigSubscriptionOptions,
+} from "@t3tools/client-runtime/state/server";
 import { AssetUrlMinter, ProjectFaviconUrls } from "@t3tools/client-runtime/state/assets";
 import {
   PullRequestDiffLoader,
@@ -43,6 +46,7 @@ import {
   type ConnectionTarget,
   type SupervisorConnectionPhase,
   type SupervisorConnectionState,
+  type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
 import { msg, type M } from "gt-i18n";
 import {
@@ -61,6 +65,7 @@ import {
   EnvironmentId,
   sessionGrantsScope,
   sessionHasLegacyPermissions,
+  WS_METHODS,
 } from "@t3tools/contracts";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import * as Context from "effect/Context";
@@ -69,15 +74,18 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { isLoopbackHost } from "@t3tools/shared/preview";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 
-import { expectsPrimaryEnvironment } from "../cloud/hostedApp.ts";
+import { expectsPrimaryEnvironment, isLocalEnvironmentDisabled } from "../cloud/hostedApp.ts";
 import { isElectron } from "../lib/desktop.ts";
 import * as DocumentViewing from "./DocumentViewing.ts";
+import * as BackgroundActivityReporter from "./connection/backgroundActivityReporter.ts";
 import * as ConnectionPlatform from "./connection/platform.ts";
 import type * as T3Rpc from "./T3Rpc.ts";
+import { sparseSettingsReply } from "./serverSettingsWire.ts";
 
 /** client-runtime's ConnectionDiagnosis, each string a marked `msg` the view resolves. */
 export const ConnectionDiagnosisView = Schema.Struct({
@@ -126,6 +134,8 @@ export const EnvironmentEntry = Schema.Struct({
   address: Schema.NullOr(Schema.String),
   /** Whether the connection is switched on; the primary always is. */
   enabled: Schema.optional(Schema.Boolean),
+  /** Pinned on this device, so pickers and lists show it ahead of the rest. */
+  pinned: Schema.optional(Schema.Boolean),
   attempt: Schema.optional(Schema.Number),
   /** When the supervisor retries next, in epoch milliseconds, while it backs off. */
   retryAt: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -152,6 +162,8 @@ export const EnvironmentEntry = Schema.Struct({
   ),
   /** Reached only through T3 Connect, so its diagnosis offers "Add direct route". */
   relayOnly: Schema.optional(Schema.Boolean),
+  /** Reached through an SSH tunnel, whose loopback address forwards only the server's API port. */
+  ssh: Schema.optional(Schema.Boolean),
   /** The host waits for this device to be approved (apps/web's awaitingApproval). */
   awaitingApproval: Schema.optional(Schema.Boolean),
   /** The host refuses this client version; `blocked` when no saved bearer route can still reach it. */
@@ -165,6 +177,17 @@ export const EnvironmentEntry = Schema.Struct({
   pullRequestRoutable: Schema.optional(Schema.Boolean),
 });
 export type EnvironmentEntry = typeof EnvironmentEntry.Type;
+
+/**
+ * apps/web's isLocalConnection: the server runs on this client's machine. An SSH tunnel also gives
+ * a loopback URL, but only for the forwarded API port, so the provider's callback port on the
+ * remote stays unreachable.
+ */
+export const isLocalEnvironment = (entry: EnvironmentEntry | undefined) =>
+  entry !== undefined &&
+  entry.ssh !== true &&
+  entry.address !== null &&
+  isLoopbackHost(new URL(entry.address).hostname);
 
 export type PairingInput = (
   | { readonly pairingUrl: string }
@@ -218,7 +241,7 @@ export type MediaAccessError =
   | Effect.Error<ReturnType<typeof resolveDeviceHubAccess>>;
 
 type RegistryError<
-  K extends "setEnabled" | "remove" | "removeRoute" | "reorderRoutes" | "setLabel",
+  K extends "setEnabled" | "setPinned" | "remove" | "removeRoute" | "reorderRoutes",
 > = Effect.Error<ReturnType<EnvironmentRegistry.EnvironmentRegistry["Service"][K]>>;
 
 export class Environments extends Context.Service<
@@ -245,6 +268,11 @@ export class Environments extends Context.Service<
       environmentId: EnvironmentId,
       enabled: boolean,
     ) => Effect.Effect<void, RegistryError<"setEnabled">>;
+    /** Pins the environment on this device, which keeps it at the top of pickers and lists. */
+    readonly setPinned: (
+      environmentId: EnvironmentId,
+      pinned: boolean,
+    ) => Effect.Effect<void, RegistryError<"setPinned">>;
     readonly add: (
       input: PairingInput,
     ) => Effect.Effect<
@@ -267,6 +295,13 @@ export class Environments extends Context.Service<
       environmentId: EnvironmentId,
       permission: PullRequestRoutingPermission,
     ) => Effect.Effect<void, ConnectionAttemptError | EnvironmentNotRegisteredError>;
+    /**
+     * The environment's live connection, for client-runtime's environment HTTP helpers; none
+     * while it is not connected.
+     */
+    readonly prepared: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<Option.Option<PreparedConnection>>;
     /** Which scopes this client's session on the environment grants, read from the host. */
     readonly sessionGrants: (
       environmentId: EnvironmentId,
@@ -281,10 +316,15 @@ export class Environments extends Context.Service<
       environmentId: EnvironmentId,
       routeIds: ReadonlyArray<string>,
     ) => Effect.Effect<void, RegistryError<"reorderRoutes">>;
+    /** Renames the environment on its server, so every device shows the new name. */
     readonly setLabel: (
       environmentId: EnvironmentId,
       label: string,
-    ) => Effect.Effect<void, RegistryError<"setLabel">>;
+    ) => Effect.Effect<
+      void,
+      | ClientError
+      | Effect.Error<ReturnType<WsRpcProtocolClient[typeof WS_METHODS.serverUpdateSettings]>>
+    >;
   }
 >()("@t3tools/web-effect/services/Environments") {}
 
@@ -446,6 +486,7 @@ export function presentEntry(
     address: entryAddress(entry),
     transport: transportOf(entry, routes, activeRouteId),
     relayOnly: routes.length === 1 && hasRelayRoute(entry),
+    ...(entry.target._tag === "SshConnectionTarget" ? { ssh: true } : {}),
     serverUpdateRequired: entry.serverUpdateRequired === true,
     ...((presentation) => ({
       connectionPhase: presentation.phase,
@@ -455,6 +496,7 @@ export function presentEntry(
       blocked: presentation.phase === "unsupported" && !hasSavedBearerRoute(entry),
     }))(presentConnectionState(state)),
     enabled: primary || entry.enabled,
+    pinned: entry.pinned === true,
     attempt: state.attempt,
     retryAt: state.phase === "backoff" ? state.retryAt : null,
     diagnosis:
@@ -494,8 +536,14 @@ export function presentEntry(
   };
 }
 
+/** Pinned first, as client-runtime's orderPinnedEnvironmentsFirst; then the primary, then by label. */
 export const sortEntries = (list: ReadonlyArray<EnvironmentEntry>) =>
-  list.toSorted((a, b) => Number(b.primary) - Number(a.primary) || a.label.localeCompare(b.label));
+  list.toSorted(
+    (a, b) =>
+      Number(b.pinned === true) - Number(a.pinned === true) ||
+      Number(b.primary) - Number(a.primary) ||
+      a.label.localeCompare(b.label),
+  );
 
 const values = <A, E, R>(self: Stream.Stream<Option.Option<A>, E, R>): Stream.Stream<A, E, R> =>
   self.pipe(
@@ -836,6 +884,12 @@ const make = Effect.gen(function* () {
     ) {
       yield* registry.setEnabled(environmentId, enabled);
     }),
+    setPinned: Effect.fn("Environments.setPinned")(function* (
+      environmentId: EnvironmentId,
+      pinned: boolean,
+    ) {
+      yield* registry.setPinned(environmentId, pinned);
+    }),
     add: Effect.fn("Environments.add")(function* (input: PairingInput) {
       const { expectedEnvironmentId, ...rest } = input;
       return yield* onboarding.registerPairing({
@@ -865,7 +919,11 @@ const make = Effect.gen(function* () {
       environmentId: EnvironmentId,
       label: string,
     ) {
-      yield* registry.setLabel(environmentId, label);
+      const client = yield* rpc(environmentId).client;
+      yield* client[WS_METHODS.serverUpdateSettings]({
+        patch: { environmentName: label.trim() },
+        ...sparseSettingsReply,
+      });
     }),
     pullRequestRouting: Stream.zipLatest(catalog, pullRequestRoutingPermissions.changes).pipe(
       Stream.map(
@@ -884,6 +942,11 @@ const make = Effect.gen(function* () {
       const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
       if (entry === undefined) return yield* new EnvironmentNotRegisteredError({ environmentId });
       yield* pullRequestRoutingPermissions.set(entry, permission);
+    }),
+    prepared: Effect.fn("Environments.prepared")(function* (environmentId: EnvironmentId) {
+      return yield* registry
+        .run(environmentId, currentPrepared)
+        .pipe(Effect.orElseSucceed(() => Option.none<PreparedConnection>()));
     }),
     sessionGrants: Effect.fn("Environments.sessionGrants")(function* (
       environmentId: EnvironmentId,
@@ -910,14 +973,23 @@ const make = Effect.gen(function* () {
   });
 });
 
+/** Only this machine's environment feeds theme palettes, unless the desktop's local one is off. */
+export const subscribesEnvironmentThemes = (target: ConnectionTarget) =>
+  target._tag === "PrimaryConnectionTarget" || isLocalEnvironmentDisabled();
+
 // The sessions' config subscription options; the server config state reuses that subscription.
-const serverConfigOptions = {
-  environmentThemes: true,
+export const serverConfigOptions = {
+  keybindingsOverridesOnly: true,
+  sparseSettings: true,
+  environmentThemes: subscribesEnvironmentThemes,
   usageLimitSources: true,
   hostPressure: true,
   usageLimitsCommand: true,
+  providerCatalogsOnDemand: true,
+  providerCatalogDigests: true,
+  providerStatusDeltas: true,
   modelCapabilityProfiles: true,
-};
+} satisfies ServerConfigSubscriptionOptions;
 
 export const layer = Layer.merge(
   Layer.effect(Environments, make),
@@ -948,8 +1020,14 @@ export const layer = Layer.merge(
   // client-runtime's registry, supervisors and authorization over this browser's platform; T3
   // Connect reads the registry, relay discovery and relay client too.
   Layer.provideMerge(
-    Connection.layerWithOptions(serverConfigOptions).pipe(
-      Layer.provideMerge(ConnectionPlatform.layer),
+    BackgroundActivityReporter.layer.pipe(
+      Layer.provideMerge(
+        Connection.layerWithOptions({ ...serverConfigOptions, pingInterval: "10 seconds" }).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(ConnectionPlatform.layer, BackgroundActivityReporter.layerObserver),
+          ),
+        ),
+      ),
     ),
   ),
   Layer.provide(SecureRandom.layerWebCrypto),

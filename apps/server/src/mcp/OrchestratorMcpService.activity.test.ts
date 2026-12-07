@@ -1178,6 +1178,7 @@ it("requestSecret returns the unsaved note for a declined, cancelled or timed-ou
         updatedAt: now,
       } as unknown as OrchestrationV2ThreadProjection;
     };
+    let steerWaits = 0;
     const layer = layerOrchestratorService.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -1186,6 +1187,10 @@ it("requestSecret returns the unsaved note for a declined, cancelled or timed-ou
             getThreadShell: () =>
               Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
             dispatch: (command) => Effect.sync(() => void dispatched.push(command) as never),
+            awaitActiveSteerDelivery: () =>
+              Effect.sync(() => {
+                steerWaits += 1;
+              }).pipe(Effect.andThen(Effect.never)),
           } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
           ServerSettings.layerTest(),
           Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -1212,7 +1217,7 @@ it("requestSecret returns the unsaved note for a declined, cancelled or timed-ou
         .pipe(Effect.forkChild({ startImmediately: true }));
       yield* TestClock.adjust("2 seconds");
       const result = yield* Fiber.join(request);
-      return { result, recorded: dispatched.map((command) => command.secretStatus) };
+      return { result, recorded: dispatched.map((command) => command.secretStatus), steerWaits };
     }).pipe(Effect.provide(Layer.merge(layer, TestClock.layer())));
   }).pipe(Effect.runPromise);
 
@@ -1220,14 +1225,17 @@ it("requestSecret returns the unsaved note for a declined, cancelled or timed-ou
     {
       result: { status: "declined", note: SECRET_REQUEST_UNSAVED_NOTE.declined },
       recorded: ["pending"],
+      steerWaits: 0,
     },
     {
       result: { status: "cancelled", note: SECRET_REQUEST_UNSAVED_NOTE.cancelled },
       recorded: ["pending"],
+      steerWaits: 1,
     },
     {
       result: { status: "timed_out", note: SECRET_REQUEST_UNSAVED_NOTE.timed_out },
       recorded: ["pending", "cancelled"],
+      steerWaits: 0,
     },
   ]);
 });

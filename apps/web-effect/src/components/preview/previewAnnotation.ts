@@ -1,7 +1,10 @@
 import {
+  COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS,
   COMPOSER_CONTEXT_PAGE_TITLE_MAX_CHARS,
   COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS,
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
+  COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX,
+  COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX,
   COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS,
   type PickedElementPayload,
@@ -9,11 +12,12 @@ import {
   type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
-import { mFallback, msg } from "gt-i18n";
+import { mFallback, msg, part, plural, type M } from "gt-i18n";
 
 // apps/web's lib/composerContextRecords.ts and lib/elementContext.ts, for the one record kind the
 // preview produces.
@@ -79,11 +83,16 @@ const annotationLabel = (annotation: PreviewAnnotationPayload) => {
   const comment = annotation.comment.trim().replace(/\s+/g, " ");
   if (comment) {
     if (comment.length <= PREVIEW_LABEL_MAX_CHARS) return comment;
-    let end = PREVIEW_LABEL_MAX_CHARS - 1;
-    const previous = comment.charCodeAt(end - 1);
-    const next = comment.charCodeAt(end);
-    if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
-    return `${comment.slice(0, end).trimEnd()}…`;
+    const characters = Array.from(comment);
+    let end = 0;
+    let units = 0;
+    for (const character of characters) {
+      if (units + character.length >= PREVIEW_LABEL_MAX_CHARS) break;
+      units += character.length;
+      end += 1;
+    }
+    end = graphemeCutIndex(characters, end);
+    return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}…`;
   }
   return annotation.pageTitle?.trim() || mFallback(msg("Preview annotation"));
 };
@@ -102,10 +111,14 @@ const targetSummary = (annotation: PreviewAnnotationPayload) => {
 export const previewAnnotationContextRecord = (
   annotation: PreviewAnnotationPayload,
 ): PreviewAnnotationContextRecord => {
-  const targets = annotation.elements.flatMap((target) => {
-    const element = normalizeElement(target.element);
-    return element ? [{ id: target.id, element }] : [];
-  });
+  // The screenshot still shows every target; the record keeps as many as it can hold.
+  const targets = annotation.elements
+    .flatMap((target) => {
+      const element = normalizeElement(target.element);
+      return element ? [{ id: target.id, element }] : [];
+    })
+    .slice(0, COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX);
+  const styleChanges = annotation.styleChanges.slice(0, COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX);
   return {
     version: 1,
     contextId: toKindScopedComposerContextId("preview-annotation", annotation.id),
@@ -119,8 +132,11 @@ export const previewAnnotationContextRecord = (
       COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
     ),
     targetSummary: targetSummary(annotation),
-    styleChanges: annotation.styleChanges.map(
-      (change) => `${change.property}: ${change.previousValue || "(unset)"} → ${change.value}`,
+    styleChanges: styleChanges.map((change) =>
+      truncateString(
+        `${change.property}: ${change.previousValue || "(unset)"} → ${change.value}`,
+        COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
+      ),
     ),
     ...(targets.length > 0
       ? {
@@ -128,14 +144,78 @@ export const previewAnnotationContextRecord = (
           elementIds: targets.map((target) => target.id),
         }
       : {}),
-    styleChangeDetails: annotation.styleChanges.map((change) => ({
+    styleChangeDetails: styleChanges.map((change) => ({
       ...change,
       selector: clampOptionalShortString(change.selector),
+      previousValue: truncateString(
+        change.previousValue,
+        COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS,
+      ),
+      value: truncateString(change.value, COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS),
     })),
     ...(annotation.regions.length > 0 ? { regionCount: annotation.regions.length } : {}),
     ...(annotation.strokes.length > 0 ? { strokeCount: annotation.strokes.length } : {}),
   };
 };
+
+/** apps/web's previewAnnotationTargetText: the record's `targetSummary` in the UI language when it has counts. */
+export function previewAnnotationTargetText(
+  record: Pick<
+    PreviewAnnotationContextRecord,
+    "targetSummary" | "elementIds" | "regionCount" | "strokeCount"
+  >,
+  m: M,
+): string {
+  const parts: Array<string> = [];
+  // The stored summary also counts selected elements whose details failed to normalize.
+  const summaryElements = /^(\d+) selected elements?\b/.exec(record.targetSummary)?.[1];
+  const elements =
+    summaryElements === undefined ? (record.elementIds?.length ?? 0) : Number(summaryElements);
+  // Older records keep region and drawing counts only in the English summary.
+  const summaryCount = (pattern: RegExp) => Number(pattern.exec(record.targetSummary)?.[1] ?? 0);
+  const regions = record.regionCount ?? summaryCount(/(?:^|, )(\d+) marked regions?\b/);
+  const strokes = record.strokeCount ?? summaryCount(/(?:^|, )(\d+) drawings?\b/);
+  if (elements > 0) {
+    parts.push(
+      m(
+        msg`${plural(
+          { count: elements },
+          {
+            one: part`${{ count: elements }} selected element`,
+            other: part`${{ count: elements }} selected elements`,
+          },
+        )}`,
+      ),
+    );
+  }
+  if (regions > 0) {
+    parts.push(
+      m(
+        msg`${plural(
+          { count: regions },
+          {
+            one: part`${{ count: regions }} marked region`,
+            other: part`${{ count: regions }} marked regions`,
+          },
+        )}`,
+      ),
+    );
+  }
+  if (strokes > 0) {
+    parts.push(
+      m(
+        msg`${plural(
+          { count: strokes },
+          {
+            one: part`${{ count: strokes }} drawing`,
+            other: part`${{ count: strokes }} drawings`,
+          },
+        )}`,
+      ),
+    );
+  }
+  return parts.length === 0 ? record.targetSummary : parts.join(", ");
+}
 
 /** Electron's PNG crop of the annotated area, decoded locally; a data URL fetch breaks connect-src. */
 export const previewAnnotationScreenshot = (

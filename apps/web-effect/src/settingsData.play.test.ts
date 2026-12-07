@@ -18,7 +18,7 @@ import { scopeProjectKey } from "./components/settings/CoreScopeSentence.ts";
 import { ProjectsImportRow } from "./components/settings/ProjectsImportRow.ts";
 import { ProjectsSettings } from "./components/settings/ProjectsSettings.ts";
 import { I18n } from "./i18n/I18n.ts";
-import { messagesFor } from "./i18n/messages.ts";
+import { loadLocale, messagesFor } from "./i18n/messages.ts";
 import { ScheduledTasksSettings } from "./components/settings/ScheduledTasksSettings.ts";
 import { SettingsSectionProps } from "./components/settings/SettingsSectionProps.ts";
 import { ThreadsSettings } from "./components/settings/ThreadsSettings.ts";
@@ -334,6 +334,12 @@ it.effect("all projects edits the environment's default actions", () =>
     yield* play.click(Locator.text("Save action"));
     yield* play.expect(Locator.text("bun lint")).toExist();
 
+    // Delete asks about the saved action, not a name typed since.
+    yield* play.click(HtmlLocator.role("button", { name: "Edit Lint" }));
+    yield* play.type(HtmlLocator.label("Name"), "Format");
+    yield* play.click(HtmlLocator.role("button", { name: "Delete" }));
+    yield* play.expect(Locator.text('Delete action "Lint"?')).toExist();
+
     const defaults = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
       core.serverState.pipe(
         Stream.runHead,
@@ -384,6 +390,34 @@ it.effect("maintenance turns on a cleanup rule, runs cleanup and opens diagnosti
     const router = yield* Router.Router;
     assert.strictEqual(router.location().url, "/settings/diagnostics");
   }).pipe(Effect.provide(makeTestLayer(undefined, "/settings/maintenance"))),
+);
+
+it.effect("the cleanup report counts use the app language's thousands separator", () =>
+  Effect.gen(function* () {
+    yield* loadLocale("de");
+    const play = yield* HtmlPlay.make(underI18n(MaintenanceSettings, "de"), props);
+    yield* play.click(
+      Locator.inside(Locator.attr("id", "storage-cleanup-last-run"), HtmlLocator.role("button")),
+    );
+    yield* play.expect(Locator.text("1.234", { exact: false })).toExist();
+  }).pipe(
+    Effect.provide(
+      makeTestLayer(
+        {
+          storageCleanupReport: {
+            trigger: "manual",
+            startedAt: "2026-12-01T00:00:00.000Z",
+            finishedAt: "2026-12-01T00:00:00.000Z",
+            entries: [],
+            counts: { removed: 0, kept: 0, failed: 0 },
+            omittedCount: 1_234,
+            bytesFreed: 0,
+          },
+        },
+        "/settings/maintenance",
+      ),
+    ),
+  ),
 );
 
 it.effect("Escape discards unsaved edits to a saved retention age", () =>

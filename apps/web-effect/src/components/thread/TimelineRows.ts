@@ -4,6 +4,16 @@ import { ChevronDown, ChevronUp } from "lucide";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import {
+  assistantCitationsToPlainText,
+  splitsSurrogatePair,
+} from "@t3tools/shared/assistantCitations";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
+
+import { markdownPlainText } from "../../lib/wordsMarkdown.ts";
 import { ThreadViewMessage } from "./messages.ts";
 import type { ThreadRow } from "../../domain/thread/timeline.ts";
 import { LucideIcon, PlainButton } from "../../ui/index.ts";
@@ -22,21 +32,47 @@ interface MinimapTurn {
 
 const turnsCache = new WeakMap<ReadonlyArray<ThreadRow>, ReadonlyArray<MinimapTurn>>();
 
-/** apps/web timelineMinimapItems: each user turn with the start of the reply that followed it. */
+/** apps/web timelineMinimapItems: each user turn with the final reply that followed it. */
 function minimapTurns(rows: ReadonlyArray<ThreadRow>): ReadonlyArray<MinimapTurn> {
   const cached = turnsCache.get(rows);
   if (cached !== undefined) return cached;
   const turns: Array<{ id: string; userText: string; assistantText: string }> = [];
   for (const row of rows) {
     if (row._tag === "UserMessage") {
-      turns.push({ id: row.id, userText: row.text.trim(), assistantText: "" });
+      const text = isAttachmentOnlyBootstrapPrompt(row.text) ? "" : row.text;
+      turns.push({ id: row.id, userText: text, assistantText: "" });
     } else if (row._tag === "AssistantMessage") {
       const turn = turns.at(-1);
-      if (turn !== undefined && turn.assistantText === "") turn.assistantText = row.text.trim();
+      if (turn !== undefined) turn.assistantText = row.text;
     }
   }
   turnsCache.set(rows, turns);
   return turns;
+}
+
+const previewCache = new Map<string, string>();
+
+/**
+ * apps/web markdownMinimapPreview: the text a message renders, on one line. The tooltip shows a
+ * few lines, so only the start is read.
+ */
+function minimapPreview(markdown: string, userMessage: boolean): string {
+  const key = `${userMessage ? "u" : "a"}:${markdown}`;
+  const cached = previewCache.get(key);
+  if (cached !== undefined) return cached;
+  // Before Markdown, which would reduce a citation link to "Assistant quote".
+  const source = userMessage
+    ? assistantCitationsToPlainText(
+        replaceComposerContextReferences(markdown, (reference) => reference.label),
+      )
+    : markdown;
+  const text = markdownPlainText(
+    source.slice(0, splitsSurrogatePair(source, 1_500) ? 1_499 : 1_500),
+    userMessage,
+  );
+  if (previewCache.size >= 200) previewCache.clear();
+  previewCache.set(key, text);
+  return text;
 }
 
 /** The turn holding `rowId`: the last user turn at or before it. */
@@ -93,7 +129,16 @@ export function renderMinimap(
       )
       .children(LucideIcon(h, direction === "previous" ? ChevronUp : ChevronDown, { size: 14 }));
   };
-  const preview = hover >= 0 ? turns[hover] : undefined;
+  const hovered = hover >= 0 ? turns[hover] : undefined;
+  const preview =
+    hovered === undefined
+      ? undefined
+      : {
+          userText: minimapPreview(hovered.userText, true),
+          assistantText: minimapPreview(hovered.assistantText, false),
+        };
+  const labelOf = (turn: MinimapTurn) =>
+    turn === hovered ? (preview?.userText ?? "") : turn.userText.trim();
   return h.nav
     .attr("aria-label", m(msg("Timeline")))
     .attr("data-testid", "timeline-minimap")
@@ -114,7 +159,7 @@ export function renderMinimap(
               .attr(
                 "aria-label",
                 m(
-                  msg`Jump to message: ${{ text: turn.userText.slice(0, 80) || m(msg("User message")) }}`,
+                  msg`Jump to message: ${{ text: labelOf(turn).slice(0, 80) || m(msg("User message")) }}`,
                 ),
               )
               .attr("aria-current", index === current ? "true" : undefined)

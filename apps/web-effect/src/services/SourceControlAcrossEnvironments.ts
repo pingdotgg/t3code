@@ -612,6 +612,21 @@ const make = Effect.gen(function* () {
     pullRequestListStats,
     listIssues,
     pullRequestRefreshes,
+    pullRequestRefreshesFor: (reference) =>
+      Stream.unwrap(
+        Effect.map(environments.rootId, (primaryId) =>
+          reference.environmentId === primaryId
+            ? primary.pullRequestRefreshesFor(reference)
+            : Stream.unwrap(
+                Effect.map(Effect.service(SourceControlApi.SourceControlApi), (api) =>
+                  api.pullRequestRefreshesFor(reference),
+                ),
+              ).pipe(
+                Stream.provide(services.get(reference.environmentId)),
+                Stream.catch(() => Stream.empty),
+              ),
+        ),
+      ),
     pullRequestFilterOptions: byEnvironment((api) => api.pullRequestFilterOptions),
     pullRequestDetail: byEnvironment((api) => api.pullRequestDetail),
     pullRequestActivity: byEnvironment((api) => api.pullRequestActivity),

@@ -3,9 +3,11 @@ import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import type {
   EnvironmentId,
   EnvironmentMachineKind,
+  ProviderInstanceId,
   ResolvedKeybindingsConfig,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -63,6 +65,7 @@ import { isElectron } from "../../lib/desktop.ts";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.ts";
 import { SshPasswordPromptDialog } from "../desktop/SshPasswordPromptDialog.ts";
 import { promptLinkSearch } from "../promptLinks/promptLinkSearch.ts";
+import type { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
 
 // The page's own name (index.html), as apps/web's not-found page names APP_DISPLAY_NAME.
 const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
@@ -242,11 +245,25 @@ export function AppView(
           primaryEnvironmentId:
             model.environments.find((env) => env.primary)?.environmentId ?? null,
           environmentIds: model.environments.map((env) => env.environmentId),
+          setupInstanceId: model.route.search.setup ?? null,
         },
         onEmit: (event) =>
           event._tag === "Finished"
             ? AppMessage.FinishedWelcome({ project: event.project })
-            : AppMessage.RequestedSettingsSection({ section: "providers" }),
+            : AppMessage.RequestedRoute({
+                route: AppRoute.SettingsSection({
+                  params: { section: "providers" },
+                  search:
+                    event.instanceId === undefined
+                      ? {}
+                      : {
+                          instanceId: event.instanceId,
+                          ...(event.environmentId === null
+                            ? {}
+                            : { environmentId: event.environmentId }),
+                        },
+                }),
+              }),
       }),
       hasCloudPublicConfig()
         ? T3ConnectGlobalDialogs(h, { key: "t3-connect-dialogs", props: {} })
@@ -271,7 +288,11 @@ export function AppView(
   // The environments a page can switch to.
   const connectedEnvironments = model.environments
     .filter((env) => env.primary || env.phase === "connected")
-    .map((env) => ({ environmentId: env.environmentId, label: env.label }));
+    .map((env) => ({
+      environmentId: env.environmentId,
+      label: env.label,
+      ...(env.pinned === true ? { pinned: true } : {}),
+    }));
   // The new-thread picker tells two same-named environments apart by their address.
   const draftEnvironments = model.environments
     .filter((env) => env.primary || env.phase === "connected")
@@ -282,6 +303,7 @@ export function AppView(
         label: env.label,
         address: env.address,
         ...(machine === undefined ? {} : { machine }),
+        ...(env.pinned === true ? { pinned: true } : {}),
       };
     });
   // Sidebar and palette show one row per project group, so a repository on two machines is one.
@@ -303,13 +325,32 @@ export function AppView(
       : null);
   const unreachable =
     activeThread !== null && environmentUnreachable(model.environments, activeThread);
+  // apps/web ThreadLoadFailedState: a thread the shells don't list whose own load failed.
+  const loadFailure =
+    activeThread !== null &&
+    model.unlistedThread?.status === "failed" &&
+    model.unlistedThread.environmentId === activeThread.environmentId &&
+    model.unlistedThread.threadId === activeThread.threadId
+      ? model.unlistedThread.error
+      : null;
 
   const projectOf = (ref: ScopedProjectRef) =>
     model.projects.find((p) => sameProjectRef(projectRefOf(p), ref));
+  const launchMessage = (project: ScopedProjectRef, prompt: string, draft?: AskDraft) => {
+    if (draft !== undefined) return AppMessage.RequestedOpenAskDraft({ project, prompt, draft });
+    const proj = projectOf(project);
+    const fallbackOpt = model.modelOptions[0];
+    return AppMessage.RequestedLaunchThread({
+      project,
+      provider: proj?.defaultProvider ?? fallbackOpt?.provider ?? DEV_REPLAY_PROVIDER,
+      model: proj?.defaultModel ?? fallbackOpt?.model ?? "showcase",
+      prompt,
+    });
+  };
 
   // The shown thread first, then the recent ones App keeps bound.
   const threadViewRefs: ReadonlyArray<ScopedThreadRef> = [
-    ...(shownThread === null || unreachable ? [] : [shownThread]),
+    ...(shownThread === null || unreachable || loadFailure !== null ? [] : [shownThread]),
     ...model.keptThreadViews.filter(
       (ref) => shownThread === null || !sameThreadRef(ref, shownThread),
     ),
@@ -327,10 +368,20 @@ export function AppView(
       ref.environmentId === primaryId
         ? undefined
         : model.environments.find((env) => env.environmentId === ref.environmentId);
+    const item = context.item;
+    // apps/web: the From badge names the delegating environment as it is called now.
+    const delegatedFromLabel =
+      item?.linkOrigin == null || item.delegatedFromEnvironmentId === undefined
+        ? undefined
+        : model.environments.find((env) => env.environmentId === item.delegatedFromEnvironmentId)
+            ?.label;
     return {
       threadId: ref.threadId,
       environmentId: ref.environmentId,
-      fallbackThread: context.item,
+      fallbackThread:
+        item === null || delegatedFromLabel === undefined
+          ? item
+          : { ...item, linkOrigin: delegatedFromLabel },
       projectTitle:
         project === null
           ? resolved
@@ -361,6 +412,8 @@ export function AppView(
     switch (event._tag) {
       case "RequestedOpenThreadRef":
         return AppMessage.SelectedThread({ thread: event.thread });
+      case "RequestedNextThread":
+        return AppMessage.RequestedNextThread({ thread: ref });
       case "RequestedCheckoutThread":
         return AppMessage.RequestedCheckoutThread({
           project: event.project,
@@ -368,16 +421,8 @@ export function AppView(
           worktreePath: event.worktreePath,
           prompt: event.prompt,
         });
-      case "RequestedLaunchThread": {
-        const proj = projectOf(event.project);
-        const fallbackOpt = model.modelOptions[0];
-        return AppMessage.RequestedLaunchThread({
-          project: event.project,
-          provider: proj?.defaultProvider ?? fallbackOpt?.provider ?? DEV_REPLAY_PROVIDER,
-          model: proj?.defaultModel ?? fallbackOpt?.model ?? "showcase",
-          prompt: event.prompt,
-        });
-      }
+      case "RequestedLaunchThread":
+        return launchMessage(event.project, event.prompt, event.draft);
       case "HandledRequest":
         return AppMessage.HandledRequest({ seq: event.seq });
       case "RequestedToggleDiffPanel":
@@ -451,16 +496,7 @@ export function AppView(
     listFind,
     keybindings: model.keybindings,
     workflowsEnvironmentOf,
-    launchMessage: (project, prompt) => {
-      const proj = projectOf(project);
-      const fallbackOpt = model.modelOptions[0];
-      return AppMessage.RequestedLaunchThread({
-        project,
-        provider: proj?.defaultProvider ?? fallbackOpt?.provider ?? DEV_REPLAY_PROVIDER,
-        model: proj?.defaultModel ?? fallbackOpt?.model ?? "showcase",
-        prompt,
-      });
-    },
+    launchMessage,
   };
 
   return h.div
@@ -491,6 +527,7 @@ export function AppView(
               connectionStatus: model.connectionStatus,
               theme: model.theme,
               collapsed: !model.sidebarOpen,
+              advanceRequest: model.advanceRequest,
             },
             onEmit: (event) => {
               switch (event._tag) {
@@ -502,6 +539,12 @@ export function AppView(
                 case "RequestedCreateThread":
                   return AppMessage.RequestedCreateThread({
                     project: event.project,
+                  });
+                case "AdvancedFromThread":
+                  return AppMessage.AdvancedFromThread({
+                    seq: event.seq,
+                    from: event.from,
+                    next: event.next,
                   });
                 case "RequestedSettleThread":
                   return AppMessage.RequestedSettleThread({
@@ -647,12 +690,26 @@ export function AppView(
                   onPress: AppMessage.RequestedSettingsSection({ section: "connections" }),
                 }).children(m(msg("Open Environments"))),
               ),
+          loadFailure !== null &&
+            h.div
+              .class("flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center")
+              .children(
+                h.h2
+                  .class("text-base font-semibold text-foreground")
+                  .children(m(msg("Could not load this thread"))),
+                h.p
+                  .class("text-sm text-muted-foreground")
+                  .children(threadErrorText(loadFailure, m)),
+              ),
           ThreadViews(h, {
             props: {
               views: Object.fromEntries(
                 threadViewRefs.map((ref) => [threadKey(ref), threadViewPropsOf(ref)]),
               ),
-              shown: shownThread !== null && !unreachable ? threadKey(shownThread) : null,
+              shown:
+                shownThread !== null && !unreachable && loadFailure === null
+                  ? threadKey(shownThread)
+                  : null,
             },
             onEmit: ({ key, event }) => {
               const ref = threadViewRefs.find((candidate) => threadKey(candidate) === key);
@@ -667,7 +724,7 @@ export function AppView(
         h.div
           .attr("data-sidebar-control", "")
           .class(
-            "fixed left-[calc(var(--workspace-controls-left)+1px)] top-3 z-30 flex items-center [-webkit-app-region:no-drag]",
+            "fixed left-[var(--workspace-controls-left)] top-3 z-30 flex items-center [-webkit-app-region:no-drag]",
           )
           .children(
             Tooltip.Trigger(h, {
@@ -852,7 +909,11 @@ interface PageContext {
   readonly workflowsEnvironmentOf: (
     environmentId: EnvironmentId | undefined,
   ) => EnvironmentId | null;
-  readonly launchMessage: (project: ScopedProjectRef, prompt: string) => AppMessage;
+  readonly launchMessage: (
+    project: ScopedProjectRef,
+    prompt: string,
+    draft?: AskDraft,
+  ) => AppMessage;
 }
 
 /** While a page's chunk loads, and if it fails to. */
@@ -882,7 +943,11 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
   const { m, primaryId, homeId } = page;
   const fallback = pageFallback(h, m);
   const request = model.request;
-  const settings = (section: string, projectScope: string | null) =>
+  const settings = (
+    section: string,
+    projectScope: string | null,
+    instanceId: ProviderInstanceId | null = null,
+  ) =>
     SettingsView(h, {
       // Settings and its sections are one page: a section change keeps its state.
       key: "settings",
@@ -891,6 +956,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
         section,
         serverSummary: model.serverSummary,
         projectScope,
+        instanceId,
         // All environments' projects, or the chosen one's.
         projects:
           page.settingsEnvironmentId === null
@@ -911,6 +977,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             label: env.label,
             primary: env.primary,
             address: env.address,
+            ...(env.pinned === true ? { pinned: true } : {}),
           })),
       },
       onEmit: (event) => {
@@ -1023,7 +1090,11 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
     // apps/web has no route for an unknown section, so it is the 404 page there.
     SettingsSection: (route) =>
       isSettingsSectionId(route.params.section)
-        ? settings(route.params.section, route.search.project ?? null)
+        ? settings(
+            route.params.section,
+            route.search.project ?? null,
+            route.search.instanceId ?? null,
+          )
         : notFoundPage(h, m),
     PullRequests: (route) =>
       PullRequestsView(h, {
@@ -1060,7 +1131,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
                 prompt: event.prompt,
               });
             default:
-              return page.launchMessage(event.project, event.prompt);
+              return page.launchMessage(event.project, event.prompt, event.draft);
           }
         },
       }),

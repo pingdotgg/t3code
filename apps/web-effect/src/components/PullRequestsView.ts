@@ -149,6 +149,7 @@ import {
   toPullRequestRef,
 } from "./pullRequest/pullRequestRef.ts";
 import { PrefetchPullRequest, PullRequestDetailTag } from "./pullRequest/pullRequestWrites.ts";
+import { AskDraft } from "./pullRequest/pullRequestHandoff.ts";
 import { allowedMergeMethods } from "./pullRequest/PullRequestDetailHeader.ts";
 import {
   hostActionsOf,
@@ -314,7 +315,11 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
     isDraft: Schema.Boolean,
     title: Schema.String,
   },
-  RequestedLaunchThreadFromDetail: { project: ScopedProjectRef, prompt: Schema.String },
+  RequestedLaunchThreadFromDetail: {
+    project: ScopedProjectRef,
+    prompt: Schema.String,
+    draft: Schema.optional(AskDraft),
+  },
   RequestedOpenThreadFromDetail: { thread: ScopedThreadRef },
   RequestedStackLayerFromDetail: { number: Schema.Number },
   ChangedSpeedMode: { on: Schema.Boolean },
@@ -359,6 +364,7 @@ export const PullRequestsEvents = UiSchema.TaggedEnum({
   RequestedLaunchThread: {
     project: ScopedProjectRef,
     prompt: Schema.String,
+    draft: Schema.optional(AskDraft),
   },
   RequestedOpenThread: { thread: ScopedThreadRef },
   /** The page focused its search for `findRequest`. */
@@ -1252,8 +1258,8 @@ export const PullRequestsView = Html.component({
             [pullRequestRefKey(reference)]: { state, isDraft, title },
           }),
         }),
-      RequestedLaunchThreadFromDetail: ($, { project, prompt }) =>
-        $.emit(PullRequestsEvents.RequestedLaunchThread({ project, prompt })),
+      RequestedLaunchThreadFromDetail: ($, event) =>
+        $.emit(PullRequestsEvents.RequestedLaunchThread(event)),
       RequestedOpenThreadFromDetail: ($, { thread }) =>
         $.emit(PullRequestsEvents.RequestedOpenThread({ thread })),
       ChangedSpeedMode: ($, { on }) => ($.model.speedMode === on ? $ : $.evolve({ speedMode: on })),

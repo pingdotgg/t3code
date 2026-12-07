@@ -5,7 +5,7 @@ import { msg } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { Button, Checkbox, Dialog, PlainButton, Textarea } from "../../ui/index.ts";
+import { Button, Checkbox, Dialog, PlainButton, Spinner, Textarea } from "../../ui/index.ts";
 
 /** A changed file in the working tree, as git status lists it. */
 export const CommitDialogFile = Schema.Struct({
@@ -21,7 +21,10 @@ export const CommitDialogProps = Schema.Struct({
   /** The checked-out branch; null is a detached HEAD. */
   branch: Schema.NullOr(Schema.String),
   isDefaultBranch: Schema.Boolean,
-  files: Schema.Array(CommitDialogFile),
+  /** Null while the working tree's files load; the dialog opens before they arrive. */
+  files: Schema.NullOr(Schema.Array(CommitDialogFile)),
+  /** Why the files could not be read, offered again with Retry. */
+  filesError: Schema.NullOr(Schema.String),
   /** The message a failed commit left, offered again. */
   initialMessage: Schema.String,
   /** The session may change source control; Commit is off without it. */
@@ -47,6 +50,7 @@ const CommitDialogMessage = UiSchema.TaggedEnum({
   PressedCommit: { featureBranch: Schema.Boolean },
   PressedCancel: {},
   PressedFile: { path: Schema.String },
+  PressedRetryFiles: {},
 });
 
 export const CommitDialogEvents = UiSchema.TaggedEnum({
@@ -62,6 +66,7 @@ export const CommitDialogEvents = UiSchema.TaggedEnum({
   },
   /** A file row was pressed: open it in the editor. Paths are repository-relative. */
   RequestedOpenFile: { path: Schema.String },
+  RequestedRetryFiles: {},
 });
 export type CommitDialogEvents = typeof CommitDialogEvents.Type;
 
@@ -97,12 +102,14 @@ export const CommitDialog = CommitDialogDef.make({
     ToggledAllFiles: ($) =>
       $.evolve({
         excluded:
-          selectedCommitFiles($.props.files, $.model.excluded).length === $.props.files.length
-            ? $.props.files.map((file) => file.path)
+          selectedCommitFiles($.props.files ?? [], $.model.excluded).length ===
+          ($.props.files ?? []).length
+            ? ($.props.files ?? []).map((file) => file.path)
             : [],
       }),
     PressedCommit: ($, { featureBranch }) => {
-      const selected = selectedCommitFiles($.props.files, $.model.excluded);
+      const files = $.props.files ?? [];
+      const selected = selectedCommitFiles(files, $.model.excluded);
       if (selected.length === 0) return $;
       if (!(featureBranch ? $.props.canCreateBranch : $.props.canCommit)) return $;
       return $.emit(
@@ -110,18 +117,18 @@ export const CommitDialog = CommitDialogDef.make({
           message: $.model.message.trim(),
           featureBranch,
           // All files is the server's default; a narrowed list names them.
-          filePaths:
-            selected.length === $.props.files.length ? null : selected.map((file) => file.path),
+          filePaths: selected.length === files.length ? null : selected.map((file) => file.path),
         }),
       );
     },
     PressedCancel: ($) => $.emit(CommitDialogEvents.RequestedClose()),
     PressedFile: ($, { path }) => $.emit(CommitDialogEvents.RequestedOpenFile({ path })),
+    PressedRetryFiles: ($) => $.emit(CommitDialogEvents.RequestedRetryFiles()),
   },
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const props = h.props;
-    const files = props.files;
+    const files = props.filesError === null ? (props.files ?? []) : [];
     const selected = selectedCommitFiles(files, model.excluded);
     const allSelected = selected.length === files.length;
     const noneSelected = selected.length === 0;
@@ -252,18 +259,40 @@ export const CommitDialog = CommitDialogDef.make({
                           )
                         : null,
                     ),
-                    files.length === 0
-                      ? h.p.class("font-medium").children(m(msg({ context: "no files" })`none`))
-                      : h.div
-                          .class("space-y-2")
-                          .children(
-                            h.div
-                              .class(
-                                "h-44 overflow-y-auto rounded-lg bg-card ring-1 ring-black/5 dark:bg-white/[0.025] dark:ring-white/5",
-                              )
-                              .children(h.div.class("space-y-1 p-1").children(files.map(fileRow))),
-                            h.div.class("flex justify-end").children(counts(additions, deletions)),
-                          ),
+                    props.files === null && props.filesError === null
+                      ? h.div.class("flex items-center py-2").children(Spinner(h, { size: 14 }))
+                      : props.filesError !== null
+                        ? h.div
+                            .attr("role", "alert")
+                            .class(
+                              "flex items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive",
+                            )
+                            .children(
+                              h.span
+                                .class("min-w-0 break-words")
+                                .children(props.filesError || m(msg("An error occurred."))),
+                              Button(h, {
+                                variant: "outline",
+                                size: "xs",
+                                onPress: CommitDialogMessage.PressedRetryFiles(),
+                              }).children(m(msg("Retry"))),
+                            )
+                        : files.length === 0
+                          ? h.p.class("font-medium").children(m(msg({ context: "no files" })`none`))
+                          : h.div
+                              .class("space-y-2")
+                              .children(
+                                h.div
+                                  .class(
+                                    "h-44 overflow-y-auto rounded-lg bg-card ring-1 ring-black/5 dark:bg-white/[0.025] dark:ring-white/5",
+                                  )
+                                  .children(
+                                    h.div.class("space-y-1 p-1").children(files.map(fileRow)),
+                                  ),
+                                h.div
+                                  .class("flex justify-end")
+                                  .children(counts(additions, deletions)),
+                              ),
                   ),
                 ),
               h.div.class("space-y-1").children(

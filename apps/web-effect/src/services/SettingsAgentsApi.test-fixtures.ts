@@ -104,6 +104,11 @@ export interface SettingsAgentsMemoryOptions {
   readonly access?: AgentsAccess;
   readonly peerLinks?: ReadonlyArray<AgentsPeerLink>;
   readonly sourceControl?: AgentsSourceControl;
+  /** Sees each provider refresh the page asks for. */
+  readonly onRefreshProviders?: (
+    instanceId: ProviderInstanceId | null,
+    options: { readonly reloadSecrets?: boolean } | undefined,
+  ) => void;
 }
 
 const defaultMemoryAccess: AgentsAccess = {
@@ -306,7 +311,8 @@ export const makeMemory = (options: SettingsAgentsMemoryOptions = {}) =>
                   ],
             };
           }),
-        refreshProviders: () => Effect.void,
+        refreshProviders: (instanceId, refreshOptions) =>
+          Effect.sync(() => options.onRefreshProviders?.(instanceId, refreshOptions)),
         updateProvider: ({ instanceId, targetVersion }) =>
           Ref.update(environmentRef, (environment) => ({
             ...environment,

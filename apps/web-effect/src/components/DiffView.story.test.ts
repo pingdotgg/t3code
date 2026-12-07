@@ -476,3 +476,110 @@ it("a device the agent opens gets its tab unless the user closed it there, as ap
     .send(DiffViewMessage.ReceivedAgentDevices({ targets: [{ target: phone, automatic: true }] }));
   assert.deepStrictEqual(kept.current.model.surfaces, []);
 });
+
+it("a file browsed to replaces the last one's preview tab until that tab is kept", () => {
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true);
+  const tabs = () =>
+    s.current.model.surfaces.map((surface) =>
+      surface.kind === "file" ? `${surface.path}${surface.tabMode === "preview" ? "*" : ""}` : "",
+    );
+  const settle = () => {
+    const names = pendingOf(s).map(({ name }) => name);
+    if (names.includes(PersistStoredValue.name)) s.resolve(PersistStoredValue, Component.noop);
+    if (names.includes(FocusSurface.name)) s.resolve(FocusSurface, true);
+  };
+  const browse = (path: string, preview = true) => {
+    s.send(DiffViewMessage.RequestedOpenFileFromPanel({ path, line: 0, preview }));
+    settle();
+  };
+
+  browse("a.ts");
+  browse("b.ts");
+  assert.deepStrictEqual(tabs(), ["b.ts*"]);
+  // A double click keeps the file, and the next one browsed to opens beside it.
+  browse("b.ts", false);
+  browse("c.ts");
+  assert.deepStrictEqual(tabs(), ["b.ts", "c.ts*"]);
+  // Double-clicking a preview tab keeps it.
+  s.send(DiffViewMessage.DoubleClickedTab({ id: "file:c.ts" }));
+  settle();
+  browse("d.ts");
+  assert.deepStrictEqual(tabs(), ["b.ts", "c.ts", "d.ts*"]);
+  // Unsaved edits keep it too.
+  s.send(DiffViewMessage.ChangedFilePendingSave({ id: "file:d.ts", pending: true }));
+  settle();
+  browse("e.ts");
+  assert.deepStrictEqual(tabs(), ["b.ts", "c.ts", "d.ts", "e.ts*"]);
+  // A file opened another way is kept, and an open kept file stays kept when browsed to.
+  browse("f.ts", false);
+  browse("b.ts");
+  assert.deepStrictEqual(tabs(), ["b.ts", "c.ts", "d.ts", "e.ts*", "f.ts"]);
+});
+
+it("closing a popup's tab in front returns to the tab that opened it", () => {
+  const session = (tabId: string, openerTabId?: string) =>
+    ({
+      threadId: props.threadId,
+      tabId,
+      navStatus: { _tag: "Success", url: `http://localhost:5173/${tabId}`, title: tabId },
+      canGoBack: false,
+      canGoForward: false,
+      runtime: "server",
+      updatedAt: "2026-12-02T00:00:00.000Z",
+      ...(openerTabId === undefined ? {} : { openerTabId }),
+    }) as const;
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(
+      DiffViewMessage.ListedPreviews({
+        sessions: [session("other"), session("opener"), session("popup", "opener")],
+      }),
+    )
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.PressedTab({ id: "browser:popup" }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(
+      DiffViewMessage.ReceivedPreviewEvent({
+        event: {
+          type: "closed",
+          threadId: props.threadId,
+          tabId: "popup",
+          createdAt: "2026-12-02T00:00:01.000Z",
+          serverEpoch: "epoch-1",
+          revision: 2,
+        },
+      }),
+    );
+  assert.strictEqual(s.current.model.activeId, "browser:opener");
+});
+
+it("a pull request opened on Guide keeps the tab it was left on, as apps/web's detailTab", () => {
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(
+      DiffViewMessage.RequestedOpenPullRequest({
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 142,
+        detailTab: "guide",
+      }),
+    );
+  const id = "pull-request::github.com:pingdotgg%2Ft3code:142";
+  const tabOf = () => {
+    const surface = s.current.model.surfaces.find((entry) => entry.id === id);
+    return surface?.kind === "pull-request" ? surface.detailTab : undefined;
+  };
+  assert.strictEqual(tabOf(), "guide");
+  s.resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.ChangedPullRequestTab({ id, tab: "summary" }));
+  assert.strictEqual(tabOf(), "summary");
+});

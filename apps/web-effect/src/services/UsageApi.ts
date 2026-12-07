@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -176,6 +177,12 @@ export const make = Effect.fn("UsageApi.make")(function* () {
   );
   // Infinity while a refresh is in flight, so a second one waits for the next window.
   const limitsRefreshAfter = yield* Ref.make(0);
+  // Refresh was pressed since the last read: providers that read at most once per interval, such
+  // as Antigravity, read again. It runs after an automatic refresh in flight, not with it.
+  const freshRequested = yield* Ref.make(false);
+  const limitsInFlight = yield* Ref.make<
+    Option.Option<{ readonly done: Deferred.Deferred<void>; readonly fresh: boolean }>
+  >(Option.none());
 
   // The session's config subscription already holds it, as apps/web reads it: no request.
   const readConfig = Stream.runHead(liveConfig).pipe(
@@ -255,30 +262,51 @@ export const make = Effect.fn("UsageApi.make")(function* () {
       );
       if (!refresh) return live;
       const refreshNow = Effect.gen(function* () {
+        const done = yield* Deferred.make<void>();
+        const fresh = yield* Ref.getAndSet(freshRequested, false);
+        yield* Ref.set(limitsInFlight, Option.some({ done, fresh }));
         yield* Ref.set(limitsRefreshAfter, Number.POSITIVE_INFINITY);
         yield* client.pipe(
           // apps/web asks for limits only; a full provider refresh re-probes every agent.
-          Effect.flatMap((c) => c[WS_METHODS.serverRefreshProviders]({ limitsOnly: true })),
+          Effect.flatMap((c) =>
+            c[WS_METHODS.serverRefreshProviders]({
+              limitsOnly: true,
+              omitProviders: true,
+              fresh,
+            }),
+          ),
           Effect.mapError(
             (cause) => new UsageRequestError({ operation: "refreshProviders", cause }),
           ),
           Effect.ensuring(
-            Effect.flatMap(Clock.currentTimeMillis, (now) =>
-              Ref.set(limitsRefreshAfter, now + LIMITS_REFRESH_MS),
-            ),
+            Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis;
+              yield* Ref.set(limitsRefreshAfter, now + LIMITS_REFRESH_MS);
+              yield* Ref.set(limitsInFlight, Option.none());
+              yield* Deferred.succeed(done, undefined);
+            }),
           ),
         );
       });
       return Stream.unwrap(
         Effect.gen(function* () {
+          const pending = yield* Ref.get(limitsInFlight);
+          if (Option.isSome(pending) && (yield* Ref.get(freshRequested))) {
+            yield* Deferred.await(pending.value.done);
+            // A Refresh joins one already reading fresh; after an automatic one, it reads again.
+            if (pending.value.fresh) yield* Ref.set(freshRequested, false);
+            else yield* refreshNow;
+            return live;
+          }
           const now = yield* Clock.currentTimeMillis;
           if (now >= (yield* Ref.get(limitsRefreshAfter))) yield* refreshNow;
           return live;
         }),
       );
     },
-    allowLimitsRefresh: Ref.update(limitsRefreshAfter, (after) =>
-      after === Number.POSITIVE_INFINITY ? after : 0,
+    allowLimitsRefresh: Effect.andThen(
+      Ref.set(freshRequested, true),
+      Ref.update(limitsRefreshAfter, (after) => (after === Number.POSITIVE_INFINITY ? after : 0)),
     ),
     consumeResetCredit: Effect.fn("UsageApi.consumeResetCredit")(function* (
       input: ProviderConsumeResetCreditInput,

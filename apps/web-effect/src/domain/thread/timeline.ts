@@ -17,6 +17,8 @@ import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2T
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { resolveHandoffEndpoints, resolveModelSwitchChange } from "@t3tools/client-runtime/handoff";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
+import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { deriveWorkspaceMutationId } from "@t3tools/client-runtime/state/threads";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import {
   historyGapSeamsByRow,
@@ -64,8 +66,11 @@ import {
   workEntriesViewedImages,
   workEntryDisplayIndicatesToolFailure,
   workEntryIndicatesToolFailure,
+  workEntryHiddenByToolCallVisibility,
+  workEntryIsFoldableTrailingActivity,
   type WorkLogPresentationEntry,
 } from "@t3tools/client-runtime/work-log/presentation";
+import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import {
   toolGroupSummaryIconName,
@@ -107,6 +112,7 @@ import {
   ProviderApprovalPushHooks,
   ToolActivityIcon,
   ToolActivitySurface,
+  PreviewAnnotationContextRecord,
 } from "@t3tools/contracts";
 import {
   IDLE_COMPACTING_LABELS,
@@ -320,8 +326,21 @@ export const ContextChip = Schema.Struct({
   attachmentId: Schema.NullOr(Schema.String),
   /** The screenshot a preview annotation names, which its details show. */
   screenshot: Schema.NullOr(ImageRef),
-  /** A preview annotation's page, above its comment. */
-  heading: Schema.String,
+  /** A preview annotation's record, which its details show. */
+  annotation: Schema.NullOr(PreviewAnnotationContextRecord),
+  /** A review comment's lines and text, which its details card shows. */
+  review: Schema.NullOr(
+    Schema.Struct({
+      sectionId: Schema.String,
+      sectionTitle: Schema.String,
+      filePath: Schema.String,
+      rangeLabel: Schema.String,
+      text: Schema.String,
+      diff: Schema.String,
+      fenceLanguage: Schema.optional(Schema.String),
+      pullRequest: Schema.optional(Schema.Boolean),
+    }),
+  ),
 });
 export type ContextChip = typeof ContextChip.Type;
 
@@ -706,6 +725,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
      * the step it reports (stored copy) under the provider's logo.
      */
     starting: Schema.optional(Schema.Struct({ label: Schema.String, driver: Schema.String })),
+    /** apps/web liveAnswerPreview: zen's live line, the opening of the latest reply or thought. */
+    preview: Schema.optional(Schema.String),
   },
   /** apps/web ThreadStatusLine: a settled or snoozed thread says so at its end. */
   Status: {
@@ -811,6 +832,16 @@ export const ThreadMeta = Schema.Struct({
    */
   lockedProvider: Schema.NullOr(ProviderInstanceId),
   /**
+   * A started thread's provider instance and its session's driver (apps/web deriveLockedProvider
+   * reads the catalog when there is no session); null before it starts.
+   */
+  startedProvider: Schema.NullOr(
+    Schema.Struct({
+      instanceId: ProviderInstanceId,
+      sessionDriver: Schema.NullOr(Schema.String),
+    }),
+  ),
+  /**
    * A workflow thread opens with its script: that message, and the parent whose coordinator row
    * describes the workflow (apps/web workflowOpeningParentThreadId).
    */
@@ -828,6 +859,8 @@ export const ThreadMeta = Schema.Struct({
   historyGaps: Schema.Array(
     Schema.Struct({ seamItemId: Schema.String, rowId: Schema.NullOr(Schema.String) }),
   ),
+  /** Completed turns the server folded behind their Worked-for row, whose replies load on opening. */
+  deferredTurnFolds: Schema.Number,
   /** The agent's open questions, oldest first; the composer asks the first. */
   pendingQuestions: Schema.Array(PendingQuestion),
   /** The provider session's extension status lines (apps/web deriveProviderExtensionStatuses). */
@@ -836,6 +869,8 @@ export const ThreadMeta = Schema.Struct({
   worktreePending: Schema.Boolean,
   /** apps/web's activeRuntime status (deriveThreadStructureRuntime), null before the thread ran. */
   runtimeStatus: Schema.NullOr(Schema.String),
+  /** apps/web's deriveWorkspaceMutationId: changes when the agent may have changed the workspace. */
+  workspaceRevision: Schema.NullOr(Schema.String),
 });
 export type ThreadMeta = typeof ThreadMeta.Type;
 
@@ -864,15 +899,18 @@ export const emptyThreadMeta: ThreadMeta = {
   canResume: false,
   handoffActive: false,
   lockedProvider: null,
+  startedProvider: null,
   workflowOpening: null,
   hasEarlier: false,
   loadingEarlier: false,
   earlierError: null,
   historyGaps: [],
+  deferredTurnFolds: 0,
   pendingQuestions: [],
   extensionStatuses: [],
   worktreePending: false,
   runtimeStatus: null,
+  workspaceRevision: null,
 };
 
 const iso = (value: DateTime.Utc | null | undefined): string =>
@@ -1368,6 +1406,7 @@ export function liveWorkEntryLabel(
   resolve: M,
   workspaceRoot: string,
   active: boolean,
+  windowsHost = false,
 ): string {
   const item = itemByEntry.get(entry);
   if (item === undefined) return entry.label;
@@ -1387,7 +1426,8 @@ export function liveWorkEntryLabel(
   if (tool) return tool.displayName;
   const command = presentation.command?.trim();
   if (command) {
-    const program = commandProgramName(command);
+    // A bare command on a Windows host runs in cmd or PowerShell, where `\` separates paths.
+    const program = commandProgramName(command, windowsHost);
     if (program == null) return genericCommandStatusLabel(status, resolve);
     return resolve(
       status === "inProgress"
@@ -1776,6 +1816,11 @@ interface AttemptFolds {
   readonly failedWork: ReadonlySet<string> | undefined;
   /** A pending approval keeps the running turn's last group from reading as live. */
   readonly awaitingApproval: boolean;
+  /**
+   * apps/web isHiddenDeferredTurnAnchor: anchors whose tool calls the setting hides. They stay so
+   * their turn's fold still loads them, but draw no row of their own.
+   */
+  readonly hiddenAnchors: ReadonlySet<Entry>;
 }
 
 const NO_ATTEMPT_FOLDS: AttemptFolds = {
@@ -1783,6 +1828,7 @@ const NO_ATTEMPT_FOLDS: AttemptFolds = {
   anchors: new Map(),
   failedWork: undefined,
   awaitingApproval: false,
+  hiddenAnchors: new Set(),
 };
 
 /** apps/web session-logic resolveAttempt: an item's attempt, from its execution node's root. */
@@ -1889,11 +1935,13 @@ function foldRetainedReplies(body: ReadonlyArray<Entry>): ReadonlySet<Entry> {
     if (entry.kind === "assistant") {
       if (entry.row._tag !== "AssistantMessage" || isBlankReply(entry)) continue;
       byId.set(entry.row.id, entry);
+      const assistant = entry.item.type === "assistant_message" ? entry.item : undefined;
       replies.push({
         kind: "assistant",
         id: entry.row.id,
         text: entry.row.text,
-        phase: entry.item.type === "assistant_message" ? entry.item.phase : undefined,
+        phase: assistant?.phase,
+        delivery: assistant?.delivery,
       });
     } else if (entry.kind === "work" && entry.entry.answer.length > 0) {
       replies.push({ kind: "question-answer" });
@@ -2033,6 +2081,7 @@ function appendSegment(
   foldId: string | null,
   liveRun: boolean,
   folds: AttemptFolds,
+  alone: ReadonlySet<Entry> = new Set(),
 ) {
   let pending: Array<Extract<Entry, { kind: "work" }>> = [];
   const flush = (isLast: boolean) => {
@@ -2065,13 +2114,17 @@ function appendSegment(
       );
     }
     const attemptFold = folds.idOf.get(entry);
+    if (entry.kind === "work" && folds.hiddenAnchors.has(entry)) {
+      flush(index === entries.length - 1);
+      return;
+    }
     if (entry.kind === "work") {
       // As apps/web: notices, task lists and errors stand alone, and a group stays in one run
       // and one attempt.
-      const alone = standsAlone(entry);
+      const single = standsAlone(entry) || alone.has(entry);
       const first = pending[0];
       if (
-        alone ||
+        single ||
         (first !== undefined &&
           (first.runId !== entry.runId ||
             first.attempt?.id !== entry.attempt?.id ||
@@ -2080,7 +2133,7 @@ function appendSegment(
         flush(false);
       }
       pending.push(entry);
-      if (alone || index === entries.length - 1) flush(index === entries.length - 1);
+      if (single || index === entries.length - 1) flush(index === entries.length - 1);
       return;
     }
     flush(false);
@@ -2122,7 +2175,8 @@ function contextChips(
       threadId,
       attachmentId: null,
       screenshot: null,
-      heading: "",
+      annotation: null,
+      review: null,
     });
     if ("payload" in record) return chip("");
     switch (record.kind) {
@@ -2132,14 +2186,26 @@ function contextChips(
       case "terminal":
         return chip(record.text);
       case "review-comment":
-        return chip(`${record.filePath} ${record.rangeLabel}\n${record.text}`);
+        return {
+          ...chip(`${record.filePath} ${record.rangeLabel}\n${record.text}`),
+          review: {
+            sectionId: record.sectionId,
+            sectionTitle: record.sectionTitle,
+            filePath: record.filePath,
+            rangeLabel: record.rangeLabel,
+            text: record.text,
+            diff: record.diff,
+            ...(record.fenceLanguage !== undefined ? { fenceLanguage: record.fenceLanguage } : {}),
+            ...(record.pullRequest !== undefined ? { pullRequest: true } : {}),
+          },
+        };
       case "element":
         return chip(`${record.tagName} on ${record.pageUrl}`);
       case "preview-annotation":
         return {
           ...chip(record.comment),
           screenshot: annotationScreenshot(records, record.screenshotContextId),
-          heading: record.pageTitle?.trim() || record.pageUrl,
+          annotation: record,
         };
       case "mention":
         return chip(record.path);
@@ -2414,12 +2480,149 @@ const deferredAnchors = (entries: ReadonlyArray<Entry>) =>
 
 // The rows already carry every item; the detail keeps only what ThreadView's derivedOf reads
 // (prompt history, turn count, diff files), so a snapshot doesn't hold the thread twice.
+/** apps/web timelineEntryStartsResponse: a prompt or a notification opens a response; a steer opens none. */
+const startsResponse = (entry: Entry) =>
+  (entry.kind === "user" && !entry.steer) || entry.kind === "notification";
+
+/** apps/web workShownAsFinalAnswerOnly: what zen keeps besides the replies it picks. */
+function zenKeeps(entry: Entry): boolean {
+  switch (entry.kind) {
+    case "user":
+    case "notification":
+    case "standalone":
+      return true;
+    case "assistant":
+      return false;
+    case "work":
+      return entry.item.type === "user_input_request" && entry.item.questionAnswer !== undefined;
+    case "card":
+      switch (entry.row._tag) {
+        case "Subagent":
+        case "Notice":
+          return false;
+        case "ProviderError":
+          // apps/web: a failure, or a provider error that no retry recovered.
+          return (
+            entry.item.type === "error" &&
+            (entry.item.status !== "completed" || entry.item.retry === undefined)
+          );
+        default:
+          return true;
+      }
+  }
+}
+
+/** apps/web deriveTerminalAssistantMessageIds: each response's last reply, async ones aside. */
+function terminalReplies(entries: ReadonlyArray<Entry>): ReadonlySet<Entry> {
+  const last = new Map<string, Entry>();
+  let prompts = 0;
+  for (const entry of entries) {
+    if (entry.kind === "user") prompts += 1;
+    if (entry.kind !== "assistant" || isAsyncReply(entry.item)) continue;
+    last.set(entry.runId === null ? `unkeyed:${prompts}` : `turn:${entry.runId}`, entry);
+  }
+  return new Set(last.values());
+}
+
+/** apps/web deriveInFlightSteerAnswerIds: a steer's answer, once another reply follows it. */
+function steerAnswers(entries: ReadonlyArray<Entry>): ReadonlySet<Entry> {
+  const answers = new Set<Entry>();
+  let awaitingReply = false;
+  let candidate: Entry | null = null;
+  for (const entry of entries) {
+    if (entry.kind === "work" && entry.entry.itemType === "reasoning") continue;
+    const reply = entry.kind === "assistant" ? entry : null;
+    if (candidate !== null && reply !== null) answers.add(candidate);
+    candidate = null;
+    if (entry.kind === "user" && entry.steer) {
+      awaitingReply = true;
+    } else if (entry.kind === "user") {
+      awaitingReply = false;
+    } else if (reply !== null && awaitingReply) {
+      candidate = reply;
+      awaitingReply = false;
+    }
+  }
+  return answers;
+}
+
+/** apps/web deriveFoldRetainedAssistantEntryIds across the thread: settled turns only. */
+function threadFoldRetainedReplies(entries: ReadonlyArray<Entry>): ReadonlySet<Entry> {
+  const retained = new Set<Entry>();
+  let index = 0;
+  while (index < entries.length) {
+    const runId = entries[index]!.runId;
+    let end = index;
+    while (end < entries.length && entries[end]!.runId === runId) end += 1;
+    const segment = entries.slice(index, end);
+    index = end;
+    if (segment.some((entry) => entry.item.type === "assistant_message" && entry.item.streaming)) {
+      continue;
+    }
+    const leading = segment.findIndex(
+      (entry) => entry.kind !== "user" && entry.kind !== "notification",
+    );
+    if (leading === -1) continue;
+    for (const entry of foldRetainedReplies(segment.slice(leading))) retained.add(entry);
+  }
+  return retained;
+}
+
+/**
+ * apps/web timelineRowEntries for zen: final answers only. A running turn's replies wait for it
+ * to end, but a steer's answer, a retained reply and the cited message still show.
+ */
+function zenEntries(
+  entries: ReadonlyArray<Entry>,
+  answeringRunId: string | null,
+  answering: boolean,
+  revealedMessageId: string | undefined,
+): ReadonlyArray<Entry> {
+  const answeringFrom = answering ? entries.findLastIndex(startsResponse) + 1 : entries.length;
+  const terminal = terminalReplies(entries);
+  const steered = steerAnswers(entries);
+  const retained = retainedReplies(entries);
+  const foldRetained = threadFoldRetainedReplies(entries);
+  return entries.filter((entry, index) => {
+    if (entry.kind !== "assistant") return zenKeeps(entry);
+    return (
+      (revealedMessageId !== undefined &&
+        entry.item.type === "assistant_message" &&
+        entry.item.messageId === revealedMessageId) ||
+      steered.has(entry) ||
+      retained.has(entry) ||
+      ((terminal.has(entry) || foldRetained.has(entry)) &&
+        index < answeringFrom &&
+        (answeringRunId === null || entry.runId !== answeringRunId))
+    );
+  });
+}
+
+/** apps/web liveAnswerPreview: the opening line of the running response's latest reply or thought. */
+function liveAnswerPreview(entries: ReadonlyArray<Entry>): string | null {
+  const boundary = entries.findLastIndex(startsResponse);
+  for (let index = entries.length - 1; index > boundary; index -= 1) {
+    const entry = entries[index]!;
+    const text =
+      entry.kind === "assistant" && entry.row._tag === "AssistantMessage"
+        ? entry.row.text
+        : entry.kind === "work" && entry.entry.itemType === "reasoning"
+          ? (entry.presentation.detail ?? "")
+          : "";
+    const line = liveThoughtLine(text);
+    if (line !== "") return line;
+  }
+  return null;
+}
+
 const readByThreadView = (item: OrchestrationV2TurnItem) =>
   item.type === "user_message" || item.type === "checkpoint" || item.type === "file_change";
 
 export function projectThreadSnapshot(
   projection: OrchestrationV2ThreadProjection,
   { failedWork, gaps = [], ...history }: ThreadHistoryState = NO_HISTORY,
+  toolCallVisibility: ToolCallVisibility = "showAll",
+  revealedMessageId?: string,
 ): ThreadSnapshot {
   let attemptFolds = NO_ATTEMPT_FOLDS;
   const foldWork = (hidden: ReadonlyArray<Entry>) => {
@@ -3074,12 +3277,38 @@ export function projectThreadSnapshot(
           (entry.runId === compactingOnReturn && entry.row.active))
       ),
   );
+  const latestRun = deriveThreadActivityRun(projection);
+  const zen = toolCallVisibility === "zen";
+  const turnEnded = latestRun?.turnEnded === true;
+  // apps/web timelineRowEntries: the tool calls the setting hides, except a deferred turn's
+  // anchor, which keeps its fold reachable.
+  const hidesTools = toolCallVisibility === "hideSuccessful" || toolCallVisibility === "hideAll";
+  const hiddenAnchors = new Set<Entry>();
+  const blankless = withoutSupersededBlankReplies(shown);
+  const kept = zen
+    ? zenEntries(
+        blankless,
+        activeRun !== undefined && !turnEnded ? activeRun.id : null,
+        activeRun !== undefined && !turnEnded,
+        revealedMessageId,
+      )
+    : blankless.filter((entry) => {
+        if (
+          !hidesTools ||
+          entry.kind !== "work" ||
+          !workEntryHiddenByToolCallVisibility(entry.presentation, toolCallVisibility)
+        ) {
+          return true;
+        }
+        if (entry.item.deferredWork?.deferredTurn !== true) return false;
+        hiddenAnchors.add(entry);
+        return true;
+      });
   entries.length = 0;
-  entries.push(...groupSubagents(withoutSupersededBlankReplies(shown)));
+  entries.push(...groupSubagents(kept));
 
   // Split into run segments and fold settled turns behind "Worked for", as apps/web
-  // MessagesTimeline.logic deriveTurnFolds.
-  const latestRun = deriveThreadActivityRun(projection);
+  // MessagesTimeline.logic deriveTurnFolds; zen folds none.
   // Usage-limit pauses keep their folds; any other failure itemizes the run's work.
   const itemized = new Set(failedRuns);
   if (latestRun?.status === "failed" && !usageLimitedRuns.has(latestRun.runId)) {
@@ -3090,6 +3319,7 @@ export function projectThreadSnapshot(
     ...supersededAttemptFolds(entries, itemized, retained),
     failedWork,
     awaitingApproval: pendingRequests.size > 0,
+    hiddenAnchors,
   };
   const rows: Array<ThreadRow> = [];
   let index = 0;
@@ -3107,11 +3337,14 @@ export function projectThreadSnapshot(
     const start = leading === -1 ? segment.length : leading;
     for (const entry of segment.slice(0, start)) if (entry.kind !== "work") rows.push(entry.row);
     const body = segment.slice(start);
-    const terminal = body.findLastIndex((entry) => entry.kind === "assistant");
+    // An async notification mid-turn is not the turn's answer, as apps/web's fold reads it.
+    const terminal = body.findLastIndex(
+      (entry) => entry.kind === "assistant" && !isAsyncReply(entry.item),
+    );
     const hiddenEnd = terminal === -1 ? body.length : terminal;
     const hides = body.slice(0, hiddenEnd).some(foldsWork);
     // Paged-in history has no run records; its turns fold all the same, as apps/web's do.
-    if (runId === null || active || interruptedRuns.has(runId) || itemized.has(runId) || !hides) {
+    if (zen || runId === null || active || interruptedRuns.has(runId) || !hides) {
       appendSegment(rows, body, null, active, attemptFolds);
       continue;
     }
@@ -3135,7 +3368,21 @@ export function projectThreadSnapshot(
 
     // A steer after the turn has output splits it: the steer stays visible and the work after
     // it folds under its own "Continued for" row.
-    const kept = new Set([...retained, ...foldRetainedReplies(body)]);
+    // apps/web: a failed turn folds too, its failure kept in view.
+    const kept = new Set([
+      ...retained,
+      ...foldRetainedReplies(body),
+      ...body.filter((entry) => isRunFailure(entry.item)),
+    ]);
+    // Work after the answer that is still running or failed stands alone, outside any group.
+    const alone = new Set(
+      body.filter(
+        (entry, at) =>
+          at > terminal &&
+          entry.kind === "work" &&
+          !workEntryIsFoldableTrailingActivity(entry.presentation),
+      ),
+    );
     type Break = Extract<Entry, { kind: "user" | "notification" }>;
     const parts: Array<{ breaks: Array<Break>; entries: Array<[Entry, number]> }> = [
       { breaks: [], entries: [] },
@@ -3189,11 +3436,18 @@ export function projectThreadSnapshot(
         );
       }
       appendFolded(rows, hidden, foldId, attemptFolds);
-      appendSegment(rows, shown, null, false, attemptFolds);
+      appendSegment(rows, shown, null, false, attemptFolds, alone);
     });
   }
 
-  if (activeRun) {
+  // apps/web zenAnswerLanded: once the turn ended with its answer in view, nothing is working.
+  const endedRunId = turnEnded ? (latestRun?.runId ?? null) : null;
+  const zenAnswerLanded =
+    zen &&
+    endedRunId !== null &&
+    entries.findLastIndex((entry) => entry.runId === endedRunId) >
+      entries.findLastIndex(startsResponse);
+  if (activeRun && !zenAnswerLanded) {
     // apps/web activeTurnHeaderIndex: the row heads the running turn, after the message that
     // started it (a steer starts none).
     const boundary = rows.findLastIndex(
@@ -3217,7 +3471,7 @@ export function projectThreadSnapshot(
 
   // apps/web's thinking row: the running turn shows nothing live, no reply streams and nothing
   // waits on the user.
-  if (activeRun && activeRun.status !== "preparing" && compactingOnReturn === null) {
+  if (activeRun && activeRun.status !== "preparing" && compactingOnReturn === null && !turnEnded) {
     const last = rows.at(-1);
     const live =
       last !== undefined &&
@@ -3233,11 +3487,14 @@ export function projectThreadSnapshot(
             driver: latestRun.providerStarting?.driver ?? "",
           }
         : null;
+    // apps/web: zen hides the work, so the row reads the opening of the reply or thought instead.
+    const preview = zen ? liveAnswerPreview(shown) : null;
     if (!live && !awaiting) {
       rows.push(
         ThreadRow.Thinking({
           id: `thinking:${activeRun.id}`,
           ...(starting === null ? {} : { starting }),
+          ...(preview === null ? {} : { preview }),
         }),
       );
     }
@@ -3341,9 +3598,18 @@ export function projectThreadSnapshot(
         threadHasStarted(projection, runtime) && !threadSupportsProviderHandoff(projection)
           ? projection.thread.providerInstanceId
           : null,
+      startedProvider: threadHasStarted(projection, runtime)
+        ? {
+            instanceId: projection.thread.providerInstanceId,
+            sessionDriver: runtime?.providerName ?? null,
+          }
+        : null,
       workflowOpening: workflowOpeningOf(projection),
       ...history,
       historyGaps: gapAnchors(projection, rows, gaps),
+      deferredTurnFolds: projection.visibleTurnItems.filter(
+        ({ item }) => item.deferredWork?.deferredTurn === true,
+      ).length,
       pendingQuestions: pendingQuestionsOf(projection),
       extensionStatuses: deriveProviderExtensionStatuses(projection),
       worktreePending: orchestrationV2WorktreePending(
@@ -3351,6 +3617,10 @@ export function projectThreadSnapshot(
         projection.runs,
       ),
       runtimeStatus: runtime?.status ?? null,
+      workspaceRevision: deriveWorkspaceMutationId(
+        projection.visibleTurnItems,
+        deriveThreadCheckpointSummaries(projection).at(-1)?.completedAt ?? null,
+      ),
     },
   };
 }
@@ -3385,11 +3655,14 @@ function withAssistantMeta(
   const activeRuns = new Set<string>(
     projection.runs.filter((run) => isThreadActiveStatus(run.status)).map((run) => run.id),
   );
+  const asyncReplies = new Set<string>(
+    projection.visibleTurnItems.flatMap(({ item }) => (isAsyncReply(item) ? [item.id] : [])),
+  );
   const lastByResponse = new Map<string, string>();
   let unkeyed = 0;
   for (const row of rows) {
     if (row._tag === "UserMessage") unkeyed += 1;
-    if (row._tag === "AssistantMessage") {
+    if (row._tag === "AssistantMessage" && !asyncReplies.has(row.id)) {
       lastByResponse.set(row.runId === null ? `unkeyed:${unkeyed}` : `run:${row.runId}`, row.id);
     }
   }
@@ -3403,6 +3676,13 @@ function withAssistantMeta(
       : row,
   );
 }
+
+/** apps/web timelineEntryFailedItem: the failure that ended a run, not a nested one. */
+const isRunFailure = (item: OrchestrationV2TurnItem) =>
+  item.type === "error" && item.status === "failed" && item.parentItemId === null;
+
+const isAsyncReply = (item: OrchestrationV2TurnItem) =>
+  item.type === "assistant_message" && item.delivery === "async";
 
 /** apps/web MessagesTimeline's gap rows: each before the first row at or past its seam. */
 function gapAnchors(
@@ -3494,10 +3774,35 @@ function providerSubagentOf(
 }
 
 /** Rows for a detail that came without its projection (memory server, App cache). */
-export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
+export function snapshotFromDetail(
+  detail: ThreadDetail,
+  visibility: ToolCallVisibility = "showAll",
+): ThreadSnapshot {
   const rows: Array<ThreadRow> = [];
   const pendingQuestions: Array<PendingQuestion> = [];
   const work: Array<WorkEntry> = [];
+  const zen = visibility === "zen";
+  // apps/web workEntryHiddenByToolCallVisibility for the work an old server describes; zen keeps none.
+  const pushWork = (entry: WorkEntry) => {
+    const hideable = entry.itemType === "command_execution" || entry.itemType === "file_change";
+    const hidden =
+      zen ||
+      (hideable &&
+        (visibility === "hideAll" ||
+          (visibility === "hideSuccessful" && entry.status === "completed" && !entry.failed)));
+    if (!hidden) work.push(entry);
+  };
+  // apps/web zen: each turn's last reply, once the turn is no longer running.
+  const answering = isThreadActiveStatus(detail.status);
+  const lastPrompt = detail.items.findLastIndex((item) => item._tag === "UserMessage");
+  const finalAnswers = new Set<string>();
+  let lastReply: string | null = null;
+  for (const item of detail.items) {
+    if (item._tag === "UserMessage" && lastReply !== null) finalAnswers.add(lastReply);
+    if (item._tag === "UserMessage") lastReply = null;
+    if (item._tag === "AssistantMessage") lastReply = item.id;
+  }
+  if (lastReply !== null) finalAnswers.add(lastReply);
   const flush = () => {
     if (work.length === 0) return;
     rows.push(
@@ -3531,7 +3836,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
     links: [],
     fetch: null,
   };
-  for (const item of detail.items) {
+  for (const [index, item] of detail.items.entries()) {
     const pushRow = (row: ThreadRow) => {
       flush();
       rows.push(row);
@@ -3556,7 +3861,8 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
             rewind: null,
           }),
         ),
-      AssistantMessage: ({ id, text, streaming, createdAt }) =>
+      AssistantMessage: ({ id, text, streaming, createdAt }) => {
+        if (zen && (!finalAnswers.has(id) || (answering && index > lastPrompt))) return;
         pushRow(
           ThreadRow.AssistantMessage({
             id,
@@ -3571,9 +3877,10 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
             embedsResult: false,
             canFork: false,
           }),
-        ),
+        );
+      },
       Reasoning: ({ id, text, streaming }) =>
-        work.push({
+        pushWork({
           ...blank,
           id,
           itemType: "reasoning",
@@ -3591,7 +3898,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
           ThreadRow.ProposedPlan({ id, foldId: null, markdown, streaming, status: "active" }),
         ),
       CommandExecution: ({ id, input, output, exitCode, status }) =>
-        work.push({
+        pushWork({
           ...blank,
           id,
           itemType: "command_execution",
@@ -3603,7 +3910,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
           output,
         }),
       FileChange: ({ id, fileName, additions, deletions, diffStr, oldStr, newStr, status }) =>
-        work.push({
+        pushWork({
           ...blank,
           id,
           itemType: "file_change",
@@ -3636,7 +3943,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
         if (status === "pending") {
           pendingQuestions.push({ requestId, questions, dismissible: false, canRespond: true });
         }
-        work.push({
+        pushWork({
           ...blank,
           id,
           itemType: "user_input_request",
@@ -3646,7 +3953,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
         });
       },
       TodoList: ({ id, steps }) =>
-        work.push({
+        pushWork({
           ...blank,
           id,
           itemType: "todo_list",
@@ -3670,7 +3977,8 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
             detail: message,
           }),
         ),
-      SystemNotice: ({ id, message }) =>
+      SystemNotice: ({ id, message }) => {
+        if (zen) return;
         pushRow(
           ThreadRow.Notice({
             inline: false,
@@ -3681,7 +3989,8 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
             message,
             detail: "",
           }),
-        ),
+        );
+      },
     });
   }
   flush();

@@ -4,13 +4,13 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 // oxlint-disable-next-line no-restricted-imports -- a scene stands in for the scope menu's kit child
 import { Menu, MenuEvents } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { DraftReviewComments } from "../composer/reviewComments.ts";
 import { PersistStoredValue } from "../../lib/storage.ts";
-import { DiffPanelNoDeps } from "./DiffPanel.ts";
+import { compactCount, DiffPanelMessage, DiffPanelNoDeps, RefreshDiff } from "./DiffPanel.ts";
 import { DiffWhitespaceOverride } from "./diffSession.ts";
 
 const props = (threadId: string, turnCount = 1) =>
@@ -126,4 +126,28 @@ it.effect("a diff still checking its untracked files shows only the loading skel
       .expect(Locator.text("Showing tracked changes. Checking untracked files..."))
       .toBeAbsent();
   }),
+);
+
+it("compacts line counts with the app language's decimal separator, rounding half-steps up", () => {
+  assert.strictEqual(compactCount(1050, "en"), "1.1k");
+  assert.strictEqual(compactCount(1250, "de"), "1,3k");
+  assert.strictEqual(compactCount(2000, "en"), "2k");
+  assert.strictEqual(compactCount(156_376, "en"), "156k");
+});
+
+it.effect(
+  "the branch diff reads again when the agent may have changed the workspace, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const revisioned = { ...props("thread-workspace-revision"), workspaceRevision: "turn-1" };
+      const s = yield* scene(revisioned);
+      s.keepPending("gitDiff")
+        .props({ ...revisioned, workspaceRevision: "turn-2" })
+        .subscription(
+          'workspace-revision:"turn-2"',
+          DiffPanelMessage.ChangedWorkspaceRevision({ revision: "turn-2" }),
+        )
+        .expectHas(RefreshDiff)
+        .resolve(RefreshDiff, Component.noop);
+    }),
 );

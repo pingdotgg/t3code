@@ -175,6 +175,39 @@ it.effect("file comments sit under their lines, follow edits above them, and eac
   }),
 );
 
+it.effect(
+  "a reload that removes a draft's line drops the draft, so lines can be commented again",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-reload");
+      const file = (contents: string) => ({
+        relativePath: props.relativePath,
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+        binary: false,
+      });
+      const s = yield* HtmlScene.make(FilePreviewNoDeps, { ...props, commentable: true, threadId });
+      s.shared(DraftReviewComments, [])
+        .loaded("config", ServerConfigFixtures.serverConfig())
+        .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+        .loaded("remoteEditors", [])
+        .loaded("writeAccess", true)
+        .loaded("file", file("const a = 1;\nconst b = 2;\nconst c = 3;\n"));
+      s.mounted(RenderEditableFile, { _tag: "SelectedLines", start: 3, end: 3 }).expectMount(
+        FocusFileCommentField({}),
+      );
+      s.type(HtmlLocator.label("Comment on lines L3"), "Unsent note");
+
+      // A file whose lines break on lone CR keeps a draft on a line it still has.
+      s.loaded("file", file("const a = 1;\rconst b = 2;\rconst c = 3;"));
+      s.expect(HtmlLocator.label("Comment on lines L3")).toExist();
+
+      s.loaded("file", file("const a = 1;\n"));
+      s.expect(HtmlLocator.label("Comment on lines L3")).toBeAbsent();
+    }),
+);
+
 it.effect("a document keeps its Save in the file header, with no second header row", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(FilePreviewNoDeps, {

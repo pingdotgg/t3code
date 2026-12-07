@@ -187,16 +187,14 @@ export function App() {
   );
 }
 
-function AndroidChromeSync(props: { readonly visibleTabs: ReadonlyArray<NavigationTab> }) {
+function NativeChromeSync() {
   const theme = useTheme();
   const navPreference = useAtomValue(preferencesAtom, (prefs) => prefs.androidNavigationStyle);
   const hasConnections = useAtomValue(
     workspaceConnections.environmentsAtom,
     (envs) => envs.length > 0,
   );
-  const chatsTabIndex = props.visibleTabs.indexOf("threads");
   useEffect(() => {
-    if (Platform.OS !== "android") return;
     try {
       const manufacturer = t3Platform().deviceManufacturer();
       const style = resolveAndroidNavigationStyle(navPreference, manufacturer);
@@ -205,13 +203,12 @@ function AndroidChromeSync(props: { readonly visibleTabs: ReadonlyArray<Navigati
           theme,
           style,
           hasConnections,
-          chatsTabIndex,
         }),
       );
     } catch {
       // Non-fatal on stub runtimes.
     }
-  }, [theme, navPreference, hasConnections, chatsTabIndex]);
+  }, [theme, navPreference, hasConnections]);
   return null;
 }
 
@@ -249,7 +246,7 @@ function TabsScreen() {
 
   return (
     <>
-      {Platform.OS === "android" ? <AndroidChromeSync visibleTabs={visibleTabs} /> : null}
+      <NativeChromeSync />
       <Tabs.Navigator key={visibleTabsKey} initialRouteName={initialRouteName}>
         {visibleTabs.map((tab) => {
           switch (tab) {

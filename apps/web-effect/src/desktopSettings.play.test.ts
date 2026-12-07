@@ -231,8 +231,11 @@ it.effect("the shortcut recorder checks a new shortcut with the desktop before s
     const play = yield* HtmlPlay.make(SnapShotHarness, {});
     const recorder = HtmlLocator.role("button", { name: /^Record snapshot shortcut/ });
     yield* play.expect(recorder).toExist();
+    // Only a recording button takes keys that would otherwise run app shortcuts.
+    yield* play.expect(Locator.attr("data-keybinding-capture")).toHaveCount(0);
     yield* play.click(recorder);
     yield* play.expect(Locator.text("Press your shortcut. Esc cancels.")).toExist();
+    yield* play.expect(Locator.attr("data-keybinding-capture")).toHaveCount(1);
 
     yield* play.keydown(recorder, "2", { ctrl: true, shift: true });
     yield* play.expect(Locator.text("Ready to save.")).toExist();

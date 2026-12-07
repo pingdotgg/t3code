@@ -1,10 +1,11 @@
 import type { Html } from "effect/ui/html";
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type { EnvironmentId, UsageProviderKind } from "@t3tools/contracts";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { ChevronDown, CircleAlert, SlidersHorizontal } from "lucide";
+import { ChevronDown, CircleAlert, Pin, PinOff, SlidersHorizontal } from "lucide";
 
-import { LucideIcon, Menu } from "../../ui/index.ts";
+import { Button, LucideIcon, Menu } from "../../ui/index.ts";
+import { isPinnedSectionBoundary } from "../settings/connections/environmentPin.ts";
 import { BreadcrumbText, INLINE_BUTTON_CLASS } from "../workflows/breadcrumb.ts";
 import { UsageMessage } from "../../domain/usage/usageModel.ts";
 import { ProviderMark } from "./UsageOverview.ts";
@@ -27,11 +28,49 @@ const chevron = (h: H, group: keyof typeof CHEVRON_CLASS) =>
 
 export interface EnvironmentRow {
   readonly key: string;
+  readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly pinned: boolean;
   readonly checked: boolean;
   readonly status: string;
   readonly failed: boolean;
 }
+
+// apps/web's ProjectPinButton beside the row, so pressing it does not tick the environment.
+const pinToggle = (h: H, m: M, row: EnvironmentRow) => {
+  const action = row.pinned
+    ? m(msg`Unpin ${{ name: row.label }}`)
+    : m(msg`Pin ${{ name: row.label }}`);
+  return Button(h, {
+    variant: "ghost-muted",
+    size: "icon-xs",
+    onPress: UsageMessage.PressedPinEnvironment({
+      environmentId: row.environmentId,
+      pinned: !row.pinned,
+    }),
+  })
+    .attr("tabindex", "-1")
+    .attr("aria-label", action)
+    .attr("title", action)
+    .class(
+      "group/pin shrink-0",
+      row.pinned ? "" : "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100",
+    )
+    .children(
+      row.pinned
+        ? [
+            h.span
+              .key("pin")
+              .class("inline-flex group-hover/pin:hidden")
+              .children(LucideIcon(h, Pin, { size: 14 })),
+            h.span
+              .key("unpin")
+              .class("hidden group-hover/pin:inline-flex")
+              .children(LucideIcon(h, PinOff, { size: 14 })),
+          ]
+        : LucideIcon(h, Pin, { size: 14 }),
+    );
+};
 
 /** apps/web's UsageEnvironmentFilter: which environments add up, their scan state and model prices. */
 export const EnvironmentFilter = (
@@ -47,9 +86,21 @@ export const EnvironmentFilter = (
     readonly isPartial: boolean;
     /** apps/web's UsageCoverageNotice lines: failed environments and shared transcript folders. */
     readonly coverage: ReadonlyArray<string>;
+    /** The highlighted row's key, which the thread pin shortcut pins. */
+    readonly highlighted: string | null;
+    readonly isPinShortcut: (press: Html.KeyPayload) => boolean;
   },
 ) => {
   const { m } = options;
+  const pinHighlighted = (press: Html.KeyPayload) => {
+    const row = options.rows.find((candidate) => candidate.key === options.highlighted);
+    return row !== undefined && options.isPinShortcut(press)
+      ? UsageMessage.PressedPinEnvironment({
+          environmentId: row.environmentId,
+          pinned: !row.pinned,
+        })
+      : undefined;
+  };
   return Menu.Root(h, {
     key: "environments",
     props: {
@@ -70,6 +121,7 @@ export const EnvironmentFilter = (
       onOpen: () => UsageMessage.RequestedOpenEnvironmentMenu(),
       onClose: () => UsageMessage.RequestedCloseEnvironmentMenu(),
       onPick: (value) => UsageMessage.PickedEnvironmentMenuItem({ value }),
+      onHighlight: (value) => UsageMessage.HighlightedEnvironmentRow({ value }),
     }),
     view: (menu) =>
       h.div.class("contents").children(
@@ -92,55 +144,76 @@ export const EnvironmentFilter = (
               ),
           ),
         Menu.Popup(h, menu).children(
-          Menu.CheckboxItem(h, menu, {
-            value: ALL_ENVIRONMENTS,
-            closeOnClick: false,
-          }).children(m(msg("All environments"))),
-          Menu.Separator(h, menu),
-          options.rows.map((row) =>
-            Menu.CheckboxItem(h, menu, {
-              value: row.key,
-              closeOnClick: false,
-            })
-              .key(row.key)
-              .children(
-                h.span
-                  .class("flex min-w-0 items-center gap-3")
+          // The kit owns the popup's own keydown; the focused item's bubbles through here.
+          h.div
+            .class("contents")
+            .on("keydown", pinHighlighted, { preventDefault: true })
+            .children(
+              Menu.CheckboxItem(h, menu, {
+                value: ALL_ENVIRONMENTS,
+                closeOnClick: false,
+              }).children(m(msg("All environments"))),
+              Menu.Separator(h, menu),
+              options.rows.map((row, index) =>
+                h.div
+                  .key(row.key)
+                  .attr("role", "none")
+                  .class("group/row flex min-w-0 flex-col")
                   .children(
-                    h.span.class("min-w-0 flex-1 truncate").children(row.label),
-                    options.showUsageStatus
-                      ? h.span
-                          .class(
-                            "shrink-0 text-xs text-muted-foreground",
-                            row.failed ? "text-destructive" : "",
-                          )
-                          .children(row.status)
+                    isPinnedSectionBoundary(options.rows, index, (candidate) => candidate.pinned)
+                      ? Menu.Separator(h, menu)
                       : null,
+                    h.div
+                      .attr("role", "none")
+                      .class("flex min-w-0 items-center gap-1")
+                      .children(
+                        Menu.CheckboxItem(h, menu, {
+                          value: row.key,
+                          closeOnClick: false,
+                        })
+                          .class("min-w-0 flex-1")
+                          .children(
+                            h.span
+                              .class("flex min-w-0 items-center gap-3")
+                              .children(
+                                h.span.class("min-w-0 flex-1 truncate").children(row.label),
+                                options.showUsageStatus
+                                  ? h.span
+                                      .class(
+                                        "shrink-0 text-xs text-muted-foreground",
+                                        row.failed ? "text-destructive" : "",
+                                      )
+                                      .children(row.status)
+                                  : null,
+                              ),
+                          ),
+                        pinToggle(h, options.m, row),
+                      ),
                   ),
               ),
-          ),
-          options.rows.length === 0
-            ? h.p
-                .class("px-2 py-2 text-xs text-muted-foreground")
-                .children(m(msg("No environments connected.")))
-            : null,
-          options.showUsageStatus && options.isPartial
-            ? h.p
-                .class("px-2 py-2 text-xs text-muted-foreground")
-                .children(m(msg("Totals are partial while selected environments scan.")))
-            : null,
-          options.showUsageStatus && options.coverage.length > 0
-            ? h.div
-                .class(
-                  "flex flex-col gap-1 border-t border-border px-2 py-2 text-xs text-muted-foreground",
-                )
-                .children(options.coverage.map((line) => h.span.key(line).children(line)))
-            : null,
-          Menu.Separator(h, menu),
-          Menu.Item(h, menu, { value: MODEL_PRICES }).children(
-            LucideIcon(h, SlidersHorizontal, { size: 16 }),
-            m(msg("Model prices")),
-          ),
+              options.rows.length === 0
+                ? h.p
+                    .class("px-2 py-2 text-xs text-muted-foreground")
+                    .children(m(msg("No environments connected.")))
+                : null,
+              options.showUsageStatus && options.isPartial
+                ? h.p
+                    .class("px-2 py-2 text-xs text-muted-foreground")
+                    .children(m(msg("Totals are partial while selected environments scan.")))
+                : null,
+              options.showUsageStatus && options.coverage.length > 0
+                ? h.div
+                    .class(
+                      "flex flex-col gap-1 border-t border-border px-2 py-2 text-xs text-muted-foreground",
+                    )
+                    .children(options.coverage.map((line) => h.span.key(line).children(line)))
+                : null,
+              Menu.Separator(h, menu),
+              Menu.Item(h, menu, { value: MODEL_PRICES }).children(
+                LucideIcon(h, SlidersHorizontal, { size: 16 }),
+                m(msg("Model prices")),
+              ),
+            ),
         ),
       ),
   });

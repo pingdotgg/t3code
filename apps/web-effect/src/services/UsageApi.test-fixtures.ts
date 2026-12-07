@@ -4,6 +4,7 @@ import {
   ServerProvider,
   UsageSummary,
   type ProviderUsageAccess,
+  type UsageLimitSourceSnapshots,
   type ProviderConsumeResetCreditResult,
   type UsageModelPriceOverride,
   type UsageSummaryInput,
@@ -124,6 +125,8 @@ export interface UsageMemoryOptions {
   readonly access?: SubscriptionRef.SubscriptionRef<
     Readonly<Record<ProviderInstanceId, ProviderUsageAccess>>
   >;
+  /** Hub and HTTP quota sources the environment's config reports. */
+  readonly usageLimitSources?: UsageLimitSourceSnapshots;
 }
 
 const MEMORY_ACCESS_AGENTS = [
@@ -172,6 +175,9 @@ export const makeMemory = Effect.fn("UsageApi.makeMemory")(function* (
           environmentId: memoryEnvironmentId,
           label: "This computer",
           providers: [memoryLimitProvider(left)],
+          ...(options.usageLimitSources === undefined
+            ? {}
+            : { usageLimitSources: options.usageLimitSources }),
         })),
       ),
     consumeResetCredit: () =>

@@ -67,6 +67,13 @@ export const SidebarProps = Schema.Struct({
   olderSettledCuts: Schema.optional(
     Schema.Array(Schema.Struct({ environmentId: EnvironmentId, cut: OlderSettledCut })),
   ),
+  /**
+   * apps/web's send-and-next: App asks for the row after `from` in this list's order, answered
+   * once per `seq` with `AdvancedFromThread`.
+   */
+  advanceRequest: Schema.optional(
+    Schema.NullOr(Schema.Struct({ seq: Schema.Number, from: ScopedThreadRef })),
+  ),
 });
 export type SidebarProps = typeof SidebarProps.Type;
 
@@ -435,6 +442,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   /** The custom snooze dialog's "Edit snooze options". */
   PressedSnoozeOptions: {},
   PressedShortcut: { command: Schema.String },
+  ReceivedAdvanceRequest: { seq: Schema.Number, from: ScopedThreadRef },
   PressedEscape: {},
   HeldJumpModifier: {},
   ReleasedJumpModifier: {},
@@ -545,6 +553,12 @@ export const SidebarMessage = UiSchema.TaggedEnum({
 export type SidebarMessage = typeof SidebarMessage.Type;
 
 export const SidebarEvents = UiSchema.TaggedEnum({
+  /** The answer to `advanceRequest`: the next row to open, or null at the end of the list. */
+  AdvancedFromThread: {
+    seq: Schema.Number,
+    from: ScopedThreadRef,
+    next: Schema.NullOr(ScopedThreadRef),
+  },
   /** apps/web's badge click: the thread opens with its pull request in the right panel. */
   RequestedOpenPullRequest: { thread: ScopedThreadRef, url: Schema.String },
   /** A row picked; a row listed for a message match opens find on it, as apps/web. */

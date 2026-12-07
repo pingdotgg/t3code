@@ -1,17 +1,20 @@
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { activeOrderKeyAt } from "@t3tools/client-runtime/state/thread-sort";
 import { assert, describe, it } from "@effect/vitest";
 
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import {
   environmentConnectionOf,
+  partitionThreads,
   resolveThreadStatus,
   resolveTopStatus,
   sidebarThreadOf,
 } from "./sidebarLogic.ts";
 
-const thread = (status: string) =>
+const thread = (status: string, id = "thread-1", fields: object = {}) =>
   sidebarThreadOf({
-    id: ThreadId.make("thread-1"),
+    ...fields,
+    id: ThreadId.make(id),
     environmentId: memoryEnvironmentId,
     projectId: ProjectId.make("proj-1"),
     title: "Try Effect UI",
@@ -45,5 +48,25 @@ describe("sidebar rows", () => {
     assert.strictEqual(topLabel("running", "connected"), "Working");
     // An idle thread has nothing to lose, so it keeps its own status.
     assert.isUndefined(topLabel("idle", "offline"));
+  });
+});
+
+describe("active order", () => {
+  it("keeps a thread where it was dropped while the Working shelf is on, as apps/web", () => {
+    const returnedEarlier = thread("idle", "dropped", {
+      createdAt: "2026-12-01T00:00:00.000Z",
+      activeOrderKey: activeOrderKeyAt(Date.parse("2026-12-06T00:00:00.000Z")),
+      activeOrderAt: "2026-12-06T00:00:00.000Z",
+    });
+    const returnedLater = thread("idle", "returned", {
+      createdAt: "2026-12-05T00:00:00.000Z",
+    });
+    const order = partitionThreads({
+      threads: [returnedLater, returnedEarlier],
+      projectScope: [],
+      workingShelf: true,
+      now: "2026-12-07T00:00:00.000Z",
+    }).active.map((row) => row.id);
+    assert.deepStrictEqual(order, ["dropped", "returned"]);
   });
 });

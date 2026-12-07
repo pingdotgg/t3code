@@ -75,6 +75,13 @@
 .t3-words-markdown.t3-chat-markdown strong {
   font-weight: 700;
 }
+.t3-words-markdown.t3-chat-markdown [data-markdown-math] {
+  font-weight: normal;
+  font-style: normal;
+}
+.t3-words-markdown.t3-chat-markdown [data-markdown-math] > svg {
+  font-size: 1.21em;
+}
 .t3-words-markdown.t3-chat-markdown blockquote {
   padding: 0;
   padding-inline-start: 0.8rem;
@@ -305,6 +312,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: text;
+}
+/* Italic ink overhangs the content box; the clip stops at the padding edge, so padding makes
+   room and the negative margin keeps the layout. (Safari lacks overflow-clip-margin.) */
+:is(em, i) .t3-chat-file-link {
+  padding-inline-end: 0.15em;
+  margin-inline-end: -0.15em;
 }
 .t3-chat-file-link-icon {
   display: inline-block;

@@ -1,4 +1,12 @@
-import { CommandId, isProviderAvailable, ProjectId, type ServerProvider } from "@t3tools/contracts";
+import {
+  CommandId,
+  isProviderAvailable,
+  ProjectId,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import * as Schema from "effect/Schema";
 
 export type WelcomeAgentState =
@@ -30,26 +38,54 @@ const FOUND_ORDER: Partial<Record<WelcomeAgentState, number>> = {
   attention: 2,
 };
 
-export const agentName = (provider: ServerProvider) =>
-  provider.displayName ??
-  (provider.driver === "claudeAgent"
-    ? "Claude Code"
-    : provider.driver === "codex"
-      ? "Codex"
-      : provider.instanceId);
+export const agentName = resolveProviderInstanceDisplayName;
 
-/** Agents already on the computer, and agents the user can add. Ready ones first. */
+// Dev servers register this free agent. It is always ready, so it would tell a new machine it
+// is set up; it waits under More agents instead.
+const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
+
+/** Claude Code, Codex, and Antigravity head the Welcome page in this order, whatever their state. */
+const FIRST_CLASS_AGENT_DRIVERS = ["claudeAgent", "codex", "antigravity"] as const;
+type FirstClassAgentDriver = (typeof FIRST_CLASS_AGENT_DRIVERS)[number];
+const isFirstClassAgentDriver = (driver: string): driver is FirstClassAgentDriver =>
+  FIRST_CLASS_AGENT_DRIVERS.some((candidate) => candidate === driver);
+
+/** Each first-class driver's default instance, else its first. */
+export const firstClassAgents = (providers: ReadonlyArray<ServerProvider>) =>
+  FIRST_CLASS_AGENT_DRIVERS.flatMap((driver) => {
+    const pick =
+      providers.find((provider) => provider.instanceId === driver && provider.driver === driver) ??
+      providers.find((provider) => provider.driver === driver);
+    return pick === undefined ? [] : [pick];
+  });
+
+/**
+ * Whether the Welcome page guides this instance's setup. It guides only the first-class rows, so
+ * a second account of the same agent, such as `codex-work`, is set up in Settings instead.
+ */
+export const welcomeGuidesInstance = (
+  providers: ReadonlyArray<ServerProvider>,
+  instanceId: ProviderInstanceId,
+) => firstClassAgents(providers).some((provider) => provider.instanceId === instanceId);
+
+/**
+ * First-class agents, other agents already on the computer, and agents to add. Ready ones first.
+ * `readyCount` leaves out the dev-only replay agent, which goes with the ones to add.
+ */
 export function groupWelcomeAgents(providers: ReadonlyArray<ServerProvider> | null) {
   const found: Array<{ readonly provider: ServerProvider; readonly state: WelcomeAgentState }> = [];
   const available: Array<{ readonly provider: ServerProvider; readonly state: WelcomeAgentState }> =
     [];
+  const firstClass = firstClassAgents(providers ?? []);
   let checking = providers === null;
   let readyCount = 0;
   for (const provider of providers ?? []) {
     const state = welcomeAgentState(provider);
-    if (state === "ready") readyCount += 1;
+    const devReplay = provider.instanceId === DEV_REPLAY_INSTANCE_ID;
+    if (state === "ready" && !devReplay) readyCount += 1;
     if (state === "checking") checking = true;
-    if (FOUND_ORDER[state] !== undefined) found.push({ provider, state });
+    if (firstClass.includes(provider)) continue;
+    if (FOUND_ORDER[state] !== undefined && !devReplay) found.push({ provider, state });
     else available.push({ provider, state });
   }
   const byName = (a: ServerProvider, b: ServerProvider) => agentName(a).localeCompare(agentName(b));
@@ -58,7 +94,7 @@ export function groupWelcomeAgents(providers: ReadonlyArray<ServerProvider> | nu
       (FOUND_ORDER[a.state] ?? 0) - (FOUND_ORDER[b.state] ?? 0) || byName(a.provider, b.provider),
   );
   available.sort((a, b) => byName(a.provider, b.provider));
-  return { checking, readyCount, found, available };
+  return { checking, readyCount, firstClass, found, available };
 }
 
 const SAFE_SHELL_BINARY_PATTERN = /^[A-Za-z0-9_./:\\-]+$/;
@@ -80,32 +116,26 @@ function quoteBinary(binaryPath: string, fallback: string, os: string): string {
   return fallback;
 }
 
-// These need no Node/npm and install where provider maintenance recognizes native binaries.
-const NATIVE_INSTALL_COMMANDS: Record<
-  string,
-  { readonly windows: string; readonly posix: string }
-> = {
-  claudeAgent: {
-    windows: "irm https://claude.ai/install.ps1 | iex",
-    posix: "curl -fsSL https://claude.ai/install.sh | bash",
-  },
-  codex: {
-    windows: "irm https://chatgpt.com/codex/install.ps1 | iex",
-    posix: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
-  },
-};
+const platformOf = (os: string) =>
+  os === "darwin" || os === "linux" || os === "windows" ? os : "unknown";
 
-export const isInstallableDriver = (driver: string) => driver in NATIVE_INSTALL_COMMANDS;
+/** The vendor's own install script for a first-class agent, or null for any other agent. */
+export const installCommandFor = (provider: ServerProvider, os: string) =>
+  isFirstClassAgentDriver(provider.driver)
+    ? vendorCliInstallCommand(provider.driver, platformOf(os))
+    : null;
 
-/** The command that installs the agent, or signs it in once installed. Null: Settings handles it. */
+/**
+ * apps/web's terminalCommandFor: the vendor's install script, or the CLI's sign-in once
+ * installed. Null when the agent has no such command; Settings handles it.
+ */
 export function setupCommand(
   provider: ServerProvider,
   os: string,
   binaryPaths: Readonly<Record<string, string>>,
 ): string | null {
-  const install = NATIVE_INSTALL_COMMANDS[provider.driver];
-  if (install === undefined) return null;
-  if (!provider.installed) return os === "windows" ? install.windows : install.posix;
+  if (!provider.installed) return installCommandFor(provider, os);
+  if (provider.driver !== "claudeAgent" && provider.driver !== "codex") return null;
   const fallback = provider.driver === "claudeAgent" ? "claude" : "codex";
   const binary = quoteBinary(binaryPaths[provider.instanceId] ?? fallback, fallback, os);
   return provider.driver === "claudeAgent" ? `${binary} auth login` : `${binary} login`;

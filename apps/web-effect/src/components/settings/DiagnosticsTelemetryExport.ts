@@ -21,6 +21,7 @@ import * as T3Rpc from "../../services/T3Rpc.ts";
 import { Button, Input, Settings } from "../../ui/index.ts";
 import { EnvironmentScopeNotice } from "./SettingsScopeNotice.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { sparseSettingsReply } from "../../services/serverSettingsWire.ts";
 
 // apps/web's TelemetryExportSettings.tsx: OTLP endpoints saved on the scoped environment.
 
@@ -144,7 +145,10 @@ class SaveObservability extends Command.Service<SaveObservability>()(
       return ({ patch }) =>
         rpc.client.pipe(
           Effect.flatMap((client) =>
-            client[WS_METHODS.serverUpdateSettings]({ patch: { observability: patch } }),
+            client[WS_METHODS.serverUpdateSettings]({
+              patch: { observability: patch },
+              ...sparseSettingsReply,
+            }),
           ),
           Effect.match({
             onSuccess: () => TelemetryExportMessage.CompletedSave({ error: null }),

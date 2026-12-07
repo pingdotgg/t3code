@@ -89,6 +89,36 @@ export const holdStream = <R>(connect: Effect.Effect<void, StreamRefused, R | Sc
   );
 const WHEEL_LINE_PX = 16;
 const MULTI_CLICK_MS = 500;
+// A new frame cap reconnects the stream, so it waits until resizing settles.
+const CAP_SETTLE = "300 millis";
+// Shrink hysteresis avoids reconnecting the stream on small layout jitter.
+const CAP_SHRINK_HYSTERESIS = 0.85;
+
+export interface FrameCap {
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * apps/web's frame cap: the panel's size in device pixels. It grows with the panel, and shrinks
+ * only once the panel is clearly smaller.
+ */
+export const nextFrameCap = (
+  current: FrameCap | null,
+  size: { readonly width: number; readonly height: number },
+  ratio: number,
+): FrameCap => {
+  const width = Math.max(1, Math.round(size.width * ratio));
+  const height = Math.max(1, Math.round(size.height * ratio));
+  if (current === null) return { width, height };
+  const next = (wanted: number, held: number) =>
+    wanted > held || wanted <= held * CAP_SHRINK_HYSTERESIS ? wanted : held;
+  const nextWidth = next(width, current.width);
+  const nextHeight = next(height, current.height);
+  return nextWidth === current.width && nextHeight === current.height
+    ? current
+    : { width: nextWidth, height: nextHeight };
+};
 
 const buttonOf = (button: number): PreviewStreamMouseButton =>
   button === 0 ? "left" : button === 1 ? "middle" : button === 2 ? "right" : "none";
@@ -164,16 +194,22 @@ export const StreamServerBrowser = Mount.makeStream(
               return { width: Math.round(rect.width), height: Math.round(rect.height) };
             };
 
-            // The largest frame this screen can show, so growing the panel never reconnects.
-            const ratio = window.devicePixelRatio || 1;
-            const cap = {
-              width: Math.max(1, Math.round(window.screen.width * ratio)),
-              height: Math.max(1, Math.round(window.screen.height * ratio)),
-            };
+            // The panel's sizes, which set the frame cap; each new cap connects again.
+            const sizes = yield* Queue.unbounded<{ width: number; height: number }>();
+
+            // A hidden tab streams no frames but keeps its viewer attached, as apps/web pauses it.
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                const sync = () => client?.setPaused(document.hidden);
+                document.addEventListener("visibilitychange", sync);
+                return sync;
+              }),
+              (sync) => Effect.sync(() => document.removeEventListener("visibilitychange", sync)),
+            );
 
             // One connection: its painter and client are released when its scope closes, so a
             // reconnect never leaves the previous client running.
-            const connect = Effect.gen(function* () {
+            const connect = Effect.fnUntraced(function* (cap: FrameCap) {
               const refused = yield* Deferred.make<boolean>();
               let painted = false;
               const painter = yield* Effect.acquireRelease(
@@ -195,6 +231,7 @@ export const StreamServerBrowser = Mount.makeStream(
                       tabId: initial.tabId,
                       maxWidth: cap.width,
                       maxHeight: cap.height,
+                      paused: document.hidden,
                     },
                     {
                       onFrame: (jpeg) => {
@@ -247,6 +284,8 @@ export const StreamServerBrowser = Mount.makeStream(
                   }),
               );
               client = next;
+              // A tab opened while hidden can have become visible before the client connected.
+              next.setPaused(document.hidden);
               const paintedBeforeRefusal = yield* Deferred.await(refused);
               if (!paintedBeforeRefusal) return yield* new StreamRefused();
             });
@@ -337,7 +376,18 @@ export const StreamServerBrowser = Mount.makeStream(
             };
             const preventMenu = (event: Event) => event.preventDefault();
 
-            yield* holdStream(connect).pipe(
+            yield* Stream.concat(
+              Stream.fromEffect(Queue.take(sizes)),
+              Stream.fromQueue(sizes).pipe(Stream.debounce(CAP_SETTLE)),
+            ).pipe(
+              Stream.scan(
+                (): FrameCap | null => null,
+                (cap, panel) => nextFrameCap(cap, panel, window.devicePixelRatio || 1),
+              ),
+              Stream.filter((cap): cap is FrameCap => cap !== null),
+              Stream.changes,
+              Stream.switchMap((cap) => Stream.fromEffect(holdStream(connect(cap)))),
+              Stream.runDrain,
               Effect.catch(() => Effect.sync(() => report(ServerBrowserEvent.RefusedAccess()))),
               Effect.forkScoped,
             );
@@ -357,10 +407,10 @@ export const StreamServerBrowser = Mount.makeStream(
                 const observer = new ResizeObserver(() => {
                   const next = size();
                   const key = `${next.width}x${next.height}`;
-                  if (initial.followSize === false) return;
                   if (next.width < 1 || next.height < 1 || key === last) return;
                   last = key;
-                  send({ type: "resize", ...next });
+                  Queue.offerUnsafe(sizes, next);
+                  if (initial.followSize !== false) send({ type: "resize", ...next });
                 });
                 observer.observe(node);
                 return observer;

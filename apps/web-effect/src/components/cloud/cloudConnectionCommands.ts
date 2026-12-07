@@ -326,11 +326,19 @@ export class CheckLinkMint extends Command.Service<CheckLinkMint>()("t3-connect/
   );
 }
 
+const isPeerLinkError = (cause: unknown) =>
+  typeof cause === "object" && cause !== null && "_tag" in cause && cause._tag === "PeerLinkError";
+
 export const LinkMachineOutcome = Schema.Struct({
   /** Null when linked; otherwise what failed (the toast's description, marked text). */
   error: Schema.NullOr(MarkedTextSchema),
   /** Minting failed, so the dialog asks for a pasted code instead. */
   mintFailed: Schema.Boolean,
+  /**
+   * The linking server's own advice (a `PeerLinkError`), such as how to turn linking on at the
+   * peer: shown whole, since the part a user acts on can come last.
+   */
+  fullDescription: Schema.optionalKey(Schema.Boolean),
 });
 export type LinkMachineOutcome = typeof LinkMachineOutcome.Type;
 
@@ -397,6 +405,7 @@ export class LinkToMachine extends Command.Service<LinkToMachine>()("t3-connect/
               Effect.succeed<LinkMachineOutcome>({
                 error: [failureReason(error.cause)],
                 mintFailed: false,
+                ...(isPeerLinkError(error.cause) ? { fullDescription: true } : {}),
               }),
             ),
           );

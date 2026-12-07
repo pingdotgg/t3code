@@ -1,4 +1,10 @@
-import { EnvironmentId, ProviderInstanceId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import {
+  ComposerContextId,
+  EnvironmentId,
+  ProviderInstanceId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Component } from "effect/ui";
@@ -13,6 +19,7 @@ import { MountThoughtPreview } from "../../lib/markdown/thoughtPreview.ts";
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import type { WorkflowMember } from "../../domain/thread/workflowOpening.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
+import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
 import {
   MeasureTallEnoughToFold,
   RememberToolIcon,
@@ -584,6 +591,53 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect("loads settled reasoning's full text when it opens, as apps/web (#48506)", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("here");
+      const row = workRow({
+        id: "thought-1",
+        type: "reasoning",
+        text: "Checking the clamp",
+        textOmitted: true,
+        streaming: false,
+      });
+      const entry = row.entries[0];
+      if (entry?.fetch == null) throw new Error("no fetch");
+      const s = yield* HtmlScene.make(TimelineRow, { ...base, environmentId, row });
+      s.expectMount(MountThoughtPreview({ markdown: "Checking the clamp", fallback: "Thought" }))
+        .click(HtmlLocator.role("button", { name: /Checking the clamp/ }))
+        .emitted(TimelineRowEvents.ToggledDisclosure())
+        .expect(Locator.text("Loading output…", { exact: true }))
+        .toExist()
+        .loaded("details", { environmentId, ...entry.fetch }, null)
+        .expect(Locator.text("Output is no longer available.", { exact: true }))
+        .toExist();
+    }),
+  );
+
+  it.effect("names a one-line read's line once, as apps/web", () =>
+    Effect.gen(function* () {
+      const path = "/repo/src/worker.ts";
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: workRow({
+          id: "read-one",
+          type: "dynamic_tool",
+          toolName: "read",
+          input: { path },
+          output: [{ type: "text", text: `Read file ${path}, lines 10-10\n10: const a = 1;` }],
+        }),
+      });
+      s.click(HtmlLocator.role("button", { name: /^Read / }))
+        .emitted(TimelineRowEvents.ToggledDisclosure())
+        .expect(Locator.text("L10", { exact: true }))
+        .toExist()
+        .expect(Locator.text("Line 10", { exact: true }))
+        .toExist();
+      s.expectMount(MountFileReadHighlight({ path, appearance: "dark" }));
+    }),
+  );
+
   it.effect("names a missing read's file from the workspace", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, {
@@ -856,6 +910,137 @@ describe("TimelineRow", () => {
         .expect(Locator.attr("src", "https://axiom.example/light.png"))
         .toHaveCount(0);
     }),
+  );
+});
+
+describe("TimelineRow sent review comment", () => {
+  const sentComment = (fields: { readonly sectionId: string; readonly diff: string }) =>
+    ThreadRow.UserMessage({
+      id: "u1",
+      messageId: "u1",
+      runId: null,
+      text: "Please check\n\n[fix.diff L5 to L6](t3-context://v1/review-comment/review-comment_patch)",
+      createdAt: "",
+      attachments: [],
+      images: [],
+      context: [
+        {
+          id: "review-comment_patch",
+          kind: "review-comment",
+          label: "fix.diff L5 to L6",
+          detail: "",
+          threadId: null,
+          attachmentId: null,
+          screenshot: null,
+          annotation: null,
+          review: {
+            sectionId: fields.sectionId,
+            sectionTitle: "File comment",
+            filePath: "/repo/patches/fix.diff",
+            rangeLabel: "L5 to L6",
+            text: "Is this still needed?",
+            diff: fields.diff,
+            fenceLanguage: "diff",
+          },
+        },
+      ],
+      guest: null,
+      attribution: null,
+      sender: null,
+      intent: "turn_start",
+      unread: false,
+      rewind: null,
+    });
+
+  it.effect("a comment chip's details show its card with the quoted lines (#50459)", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: sentComment({
+          sectionId: "file:/repo/patches/fix.diff",
+          diff: "-const retries = 1;\n+const retries = 3;",
+        }),
+      });
+      s.expectMount(MeasureTallEnoughToFold({}))
+        .childEmit(
+          ChatMarkdown,
+          "markdown",
+          ChatMarkdownEvents.PressedContextChip({
+            contextId: "review-comment_patch",
+            anchorId: "t3-context-chip-1",
+          }),
+        )
+        .expect(Locator.text("patches/fix.diff"))
+        .toExist()
+        .expect(Locator.text("File comment · L5 to L6"))
+        .toExist()
+        // A Files panel comment on a `.diff` file quotes its lines as code, not as a patch.
+        .expect(Locator.attr("data-review-lines", "fence"))
+        .toExist();
+    }),
+  );
+});
+
+describe("TimelineRow sent preview annotation", () => {
+  it.effect(
+    "an older annotation chip keeps the regions and drawings its summary lists, as apps/web (#50498)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TimelineRow, {
+          ...base,
+          row: ThreadRow.UserMessage({
+            id: "u1",
+            messageId: "u1",
+            runId: null,
+            text: "Look [Checkout](t3-context://v1/preview-annotation/preview-annotation_a1)",
+            createdAt: "",
+            attachments: [],
+            images: [],
+            context: [
+              {
+                id: "preview-annotation_a1",
+                kind: "preview-annotation",
+                label: "Checkout",
+                detail: "Make this bigger",
+                threadId: null,
+                attachmentId: null,
+                screenshot: null,
+                annotation: {
+                  version: 1,
+                  contextId: ComposerContextId.make("preview-annotation_a1"),
+                  kind: "preview-annotation",
+                  label: "Checkout",
+                  annotationId: "a1",
+                  pageUrl: "http://localhost:3000/checkout",
+                  pageTitle: "Checkout",
+                  comment: "Make this bigger",
+                  // Older records keep their region and drawing counts only here.
+                  targetSummary: "1 selected element, 2 marked regions, 3 drawings",
+                  styleChanges: [],
+                },
+                review: null,
+              },
+            ],
+            guest: null,
+            attribution: null,
+            sender: null,
+            intent: "turn_start",
+            unread: false,
+            rewind: null,
+          }),
+        });
+        s.expectMount(MeasureTallEnoughToFold({}))
+          .childEmit(
+            ChatMarkdown,
+            "markdown",
+            ChatMarkdownEvents.PressedContextChip({
+              contextId: "preview-annotation_a1",
+              anchorId: "t3-context-chip-1",
+            }),
+          )
+          .expect(Locator.text("1 selected element, 2 marked regions, 3 drawings"))
+          .toExist();
+      }),
   );
 });
 

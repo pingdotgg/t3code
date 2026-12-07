@@ -29,6 +29,7 @@ import * as ServerConfigFixtures from "./ServerConfig.test-fixtures.ts";
 import * as LinkedThreadsApiFixtures from "./LinkedThreadsApi.test-fixtures.ts";
 import * as LinkedThreadViews from "./LinkedThreadViews.ts";
 import * as LinkedEnvironmentsFixtures from "./LinkedEnvironments.test-fixtures.ts";
+import * as ReadAloudFixtures from "./ReadAloud.test-fixtures.ts";
 import * as DeviceApiFixtures from "./DeviceApi.test-fixtures.ts";
 import * as PreviewApiFixtures from "./PreviewApi.test-fixtures.ts";
 import * as SidebarApiFixtures from "./SidebarApi.test-fixtures.ts";
@@ -83,6 +84,7 @@ export const makeMemory = (
     LinkedThreadsApiFixtures.layerMemory,
     LinkedThreadViews.layer,
     LinkedEnvironmentsFixtures.layerMemory,
+    ReadAloudFixtures.layerMemory,
     ProjectFaviconsFixtures.layerMemory,
     ServerConfigFixtures.layerMemory,
     CloudAuth.layerDisabled,

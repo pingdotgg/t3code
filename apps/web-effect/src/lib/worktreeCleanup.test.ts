@@ -4,6 +4,7 @@ import { ThreadId } from "@t3tools/contracts";
 import {
   formatWorktreePathForDisplay,
   getOrphanedWorktreePathForThread,
+  threadDeletionCascade,
 } from "./worktreeCleanup.ts";
 
 const a = ThreadId.make("a");
@@ -30,4 +31,25 @@ it("offers a worktree only when no other thread uses it, however its path is spe
     ),
   );
   assert.strictEqual(formatWorktreePathForDisplay("C:\\repo\\wt\\"), "wt");
+});
+
+it("deleting a thread takes its subagents and side chats along, all the way down", () => {
+  const child = (id: string, parent: string, relationshipToParent: "fork" | "subagent" | null) => ({
+    id: ThreadId.make(id),
+    lineage: { parentThreadId: ThreadId.make(parent), relationshipToParent },
+  });
+  const removed = threadDeletionCascade(
+    [
+      child("sub", "a", "subagent"),
+      child("sub-sub", "sub", "subagent"),
+      {
+        ...child("side", "a", null),
+        lineage: { ...child("side", "a", null).lineage, sideChat: true },
+      },
+      child("fork", "a", "fork"),
+    ],
+    a,
+    [b],
+  );
+  assert.deepStrictEqual([...removed].toSorted(), ["b", "side", "sub", "sub-sub"]);
 });

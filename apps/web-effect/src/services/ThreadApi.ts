@@ -61,8 +61,10 @@ import {
   type ThreadHandoffOption,
   type OrchestrationV2ThreadHandoff,
   type EnvironmentId,
+  type OrchestrationV2ThreadProjection,
   type VcsStatusResult,
 } from "@t3tools/contracts";
+import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -87,6 +89,7 @@ import {
 } from "../domain/thread/worktreeSetup.ts";
 import {
   deriveThreadRelations,
+  type RemoteShell,
   untitledLineage,
   type ThreadRelations,
 } from "../domain/thread/detailsData.ts";
@@ -180,6 +183,8 @@ export interface ThreadHandoffStartInput {
 export interface EarlierHistoryRange {
   readonly throughEntryId?: string;
   readonly gapSeamItemId?: string;
+  /** With `throughEntryId`: the target's run, whose deferred turn opens instead of every one. */
+  readonly runId?: RunId | null;
 }
 
 /**
@@ -328,16 +333,26 @@ export const threadApiErrorText = (error: { readonly _tag: string; readonly mess
 /** A minted asset URL, and the image's size when the server read one. */
 export interface MintedAsset {
   readonly url: string;
+  readonly expiresAt?: number;
+  readonly fileRevision?: string;
   readonly imageDimensions?: AssetImageDimensions;
   /** What an MCP app's served document must present to get the host bridge. */
   readonly mcpAppDocumentProof?: string;
+}
+
+/** What a view's rows are projected for: its "Tool calls in chat" and the message a citation reveals. */
+export interface SnapshotDisplay {
+  readonly visibility?: ToolCallVisibility;
+  readonly revealedMessageId?: string;
 }
 
 export class ThreadApi extends Context.Service<
   ThreadApi,
   {
     /** Rich timeline snapshots; null means the caller falls back to `T3Server.threadStream`. */
-    readonly snapshots: ((threadId: ThreadId) => Stream.Stream<ThreadSnapshot>) | null;
+    readonly snapshots:
+      | ((threadId: ThreadId, display?: SnapshotDisplay) => Stream.Stream<ThreadSnapshot>)
+      | null;
     /** Forks the thread at a run and returns the new thread's id. */
     readonly forkFromRun: (input: {
       readonly sourceThreadId: ThreadId;
@@ -408,8 +423,10 @@ export class ThreadApi extends Context.Service<
     /** A folder's git status, local first and then with its remote and pull request, live. */
     /** Asks the server to read the folder's git status again; `vcsStatus` streams the result. */
     readonly refreshVcsStatus: (cwd: string) => Effect.Effect<void>;
+    /** `withFiles` asks for the working tree's file list, which statuses leave out otherwise. */
     readonly vcsStatus: (
       cwd: string,
+      options?: { readonly withFiles?: boolean },
     ) => Stream.Stream<VcsStatusResult, Environments.RpcUnavailableError>;
     /** `threadId` null for a new-thread draft's folder, which no thread owns yet. */
     readonly runGitAction: (input: {
@@ -709,19 +726,22 @@ const make = Effect.gen(function* () {
       return new Map(all).set(key, Math.max(all.get(key) ?? 0, Date.parse(signedInAt)));
     });
 
-  // One projection per (projection, history, failures): socket ticks that change only the
-  // status or sequence reuse the rows.
+  // One projection per (projection, history, failures, visibility): socket ticks that change only
+  // the status or sequence reuse the rows.
   const projected = new WeakMap<
     object,
     {
       readonly history: EnvironmentThreadState["history"];
       readonly failed: ReadonlySet<string> | undefined;
+      readonly visibility: ToolCallVisibility;
+      readonly revealed: string | undefined;
       readonly snapshot: ThreadSnapshot;
     }
   >();
   const snapshotOf = (
     state: EnvironmentThreadState,
     failed: ReadonlySet<string> | undefined,
+    { visibility = "showAll", revealedMessageId }: SnapshotDisplay,
   ): ThreadSnapshot | null => {
     if (Option.isNone(state.data)) return null;
     const projection = state.data.value;
@@ -730,26 +750,42 @@ const make = Effect.gen(function* () {
     if (
       hit !== undefined &&
       hit.failed === failed &&
+      hit.visibility === visibility &&
+      hit.revealed === revealedMessageId &&
       hit.history.hasMoreHistory === state.history.hasMoreHistory &&
       hit.history.loading === state.history.loading &&
       hit.history.error === state.history.error &&
       hit.history.gaps === state.history.gaps
     )
       return hit.snapshot;
-    const snapshot = projectThreadSnapshot(projection, {
-      hasEarlier: state.history.hasMoreHistory,
-      loadingEarlier: state.history.loading,
-      earlierError: state.history.error,
-      gaps: state.history.gaps,
-      ...(failed === undefined ? {} : { failedWork: failed }),
+    const snapshot = projectThreadSnapshot(
+      projection,
+      {
+        hasEarlier: state.history.hasMoreHistory,
+        loadingEarlier: state.history.loading,
+        earlierError: state.history.error,
+        gaps: state.history.gaps,
+        ...(failed === undefined ? {} : { failedWork: failed }),
+      },
+      visibility,
+      revealedMessageId,
+    );
+    projected.set(projection, {
+      history: state.history,
+      failed,
+      visibility,
+      revealed: revealedMessageId,
+      snapshot,
     });
-    projected.set(projection, { history: state.history, failed, snapshot });
     return snapshot;
   };
 
   // The service's current state comes first, in this tick: a thread still in the shared cache
   // (kept, prefetched or resumed) paints without waiting on the socket.
-  const snapshots = (threadId: ThreadId): Stream.Stream<ThreadSnapshot> =>
+  const snapshots = (
+    threadId: ThreadId,
+    display: SnapshotDisplay = {},
+  ): Stream.Stream<ThreadSnapshot> =>
     Stream.unwrap(
       Effect.map(refOf(threadId), (ref) =>
         Stream.zipLatest(
@@ -760,7 +796,7 @@ const make = Effect.gen(function* () {
           ),
         ).pipe(
           Stream.filterMap(([state, failed]) =>
-            Result.fromNullishOr(snapshotOf(state, failed), () => undefined),
+            Result.fromNullishOr(snapshotOf(state, failed, display), () => undefined),
           ),
           Stream.changes,
         ),
@@ -855,6 +891,123 @@ const make = Effect.gen(function* () {
     for (const id of missing) titles.set(id, byId.get(id) ?? "");
   });
 
+  // A remote task's title asked of its connected environment when its shell lacks the thread;
+  // "" once asked and not found, so it is asked once.
+  const remoteTitles = new Map<string, string>();
+  const remoteTitleKey = (environment: EnvironmentId, threadId: string) =>
+    `${environment}\u0000${threadId}`;
+  const lookUpRemoteTitles = (
+    environments: Environments.Environments["Service"],
+    environment: EnvironmentId,
+    missing: ReadonlyArray<ThreadId>,
+  ) =>
+    environments.rpc(environment).client.pipe(
+      Effect.flatMap((client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.getThreadTitles]({ threadIds: missing }),
+      ),
+      Effect.orElseSucceed(() => ({})),
+      Effect.map((found) => {
+        const byId = new Map<string, string>(Object.entries(found));
+        for (const id of missing) {
+          remoteTitles.set(remoteTitleKey(environment, id), byId.get(id) ?? "");
+        }
+      }),
+    );
+  const connectedTo = (environment: EnvironmentId) =>
+    Stream.unwrap(
+      Effect.map(
+        Effect.serviceOption(Environments.Environments),
+        Option.match({
+          onNone: () => Stream.succeed(Option.none<Environments.Environments["Service"]>()),
+          onSome: (environments) =>
+            environments.entries.pipe(
+              Stream.map((entries) =>
+                entries.some(
+                  (entry) => entry.environmentId === environment && entry.phase === "connected",
+                ),
+              ),
+              Stream.changes,
+              Stream.map((connected) => (connected ? Option.some(environments) : Option.none())),
+            ),
+        }),
+      ),
+    );
+
+  // apps/web reads a remote task's thread from the shell of its environment this client keeps,
+  // for its title and whether a follow-up has it at work again; only those threads count. The
+  // read is quiet: opening the card never starts that environment's shell sync.
+  const remoteShellsOf = (
+    projection: OrchestrationV2ThreadProjection,
+  ): Stream.Stream<ReadonlyMap<string, RemoteShell>> => {
+    const children = new Map<EnvironmentId, Set<string>>();
+    for (const { remoteChild } of projection.subagents) {
+      if (remoteChild === undefined) continue;
+      const ids = children.get(remoteChild.environmentId) ?? new Set<string>();
+      ids.add(remoteChild.threadId);
+      children.set(remoteChild.environmentId, ids);
+    }
+    if (children.size === 0) return Stream.succeed(new Map());
+    const titlesOf = (environment: EnvironmentId, ids: ReadonlySet<string>) =>
+      new Map(
+        [...ids].flatMap((id) => {
+          const title = remoteTitles.get(remoteTitleKey(environment, id));
+          return title ? [[id, title] as const] : [];
+        }),
+      );
+    return Stream.zipLatestAll(
+      ...[...children].map(([environment, ids]) =>
+        Stream.zipLatest(
+          shells.quietChanges(environment).pipe(
+            Stream.map((state) => ({
+              live: state.status === "live",
+              threads: Option.match(state.snapshot, {
+                onNone: () => [],
+                onSome: (snapshot) => snapshot.threads.filter((thread) => ids.has(thread.id)),
+              }),
+            })),
+            Stream.changesWith(
+              (a, b) =>
+                a.live === b.live &&
+                a.threads.length === b.threads.length &&
+                a.threads.every((thread, index) => thread === b.threads[index]),
+            ),
+          ),
+          connectedTo(environment),
+        ).pipe(
+          // apps/web asks the connected environment for a title its shell doesn't have.
+          Stream.switchMap(([shell, connected]) => {
+            const entry = () => ({ environment, ...shell, titles: titlesOf(environment, ids) });
+            const missing = [...ids].flatMap((id) =>
+              shell.threads.some((thread) => thread.id === id) ||
+              remoteTitles.has(remoteTitleKey(environment, id))
+                ? []
+                : [ThreadId.make(id)],
+            );
+            const now = Stream.sync(entry);
+            return Option.isNone(connected) || missing.length === 0
+              ? now
+              : Stream.concat(
+                  now,
+                  Stream.fromEffect(lookUpRemoteTitles(connected.value, environment, missing)).pipe(
+                    Stream.map(entry),
+                  ),
+                );
+          }),
+        ),
+      ),
+    ).pipe(
+      Stream.map(
+        (entries) =>
+          new Map(
+            entries.map(({ environment, live, threads, titles }) => [
+              environment,
+              { live, threads, titles },
+            ]),
+          ),
+      ),
+    );
+  };
+
   const threadRelations = (
     threadId: ThreadId,
   ): Stream.Stream<ThreadRelations, Environments.ClientError> =>
@@ -871,8 +1024,12 @@ const make = Effect.gen(function* () {
               a.contextTransfers === b.contextTransfers,
           ),
         );
-        return Stream.zipLatest(structure, shellThreads).pipe(
-          Stream.map(([projection, list]) => deriveThreadRelations(projection, list)),
+        return structure.pipe(
+          Stream.switchMap((projection) =>
+            Stream.zipLatest(shellThreads, remoteShellsOf(projection)).pipe(
+              Stream.map(([list, remote]) => deriveThreadRelations(projection, list, remote)),
+            ),
+          ),
           Stream.switchMap((relations) => {
             const missing = untitledLineage(relations).filter((id) => !titles.has(id));
             const now = Stream.succeed(withTitles(relations));
@@ -1165,18 +1322,22 @@ const make = Effect.gen(function* () {
     loadEarlier: (threadId, range) => loadHistory(threadId, range),
     loadWork,
     // One subscription per checkout, shared with every other reader, as apps/web reads it.
-    vcsStatus: (cwd) =>
+    vcsStatus: (cwd, options) =>
       Stream.unwrap(
         Effect.map(environmentId, (environment) =>
           statuses
-            .changes({ environmentId: environment, cwd })
+            .changes({
+              environmentId: environment,
+              cwd,
+              ...(options?.withFiles === true ? { omitWorkingTreeFiles: false } : {}),
+            })
             // The service resubscribes on a new session; the last status stays shown meanwhile.
             .pipe(Stream.catchCause(() => Stream.never)),
         ),
       ),
     refreshVcsStatus: (cwd) =>
       rpc.client.pipe(
-        Effect.flatMap((client) => client[WS_METHODS.vcsRefreshStatus]({ cwd })),
+        Effect.flatMap((client) => client[WS_METHODS.vcsRefreshStatus]({ cwd, omitResult: true })),
         Effect.ignore,
       ),
     runGitAction: Effect.fn("ThreadApi.runGitAction")(function* ({ cwd, threadId, action }) {
@@ -1308,6 +1469,8 @@ const make = Effect.gen(function* () {
       rpc.run(minter.mint({ resource })).pipe(
         Effect.map((result): MintedAsset => ({
           url: result.relativeUrl,
+          expiresAt: result.expiresAt,
+          ...(result.fileRevision === undefined ? {} : { fileRevision: result.fileRevision }),
           ...(result.imageDimensions === undefined
             ? {}
             : { imageDimensions: result.imageDimensions }),

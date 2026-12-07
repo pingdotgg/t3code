@@ -20,12 +20,14 @@ import * as ServerConfig from "./ServerConfig.ts";
 import * as LinkedThreadsApi from "./LinkedThreadsApi.ts";
 import * as LinkedThreadViews from "./LinkedThreadViews.ts";
 import * as LinkedEnvironments from "./LinkedEnvironments.ts";
+import * as ReadAloud from "./ReadAloud.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import * as T3Connect from "./T3Connect.ts";
 import * as T3Server from "./T3Server.ts";
 import * as CloudAuth from "./CloudAuth.ts";
 import * as Environments from "./Environments.ts";
 import * as AttachmentUploads from "./AttachmentUploads.ts";
+import * as BrowserProfileReporter from "./BrowserProfileReporter.ts";
 import * as EnvironmentServices from "./EnvironmentServices.ts";
 import * as DesktopHost from "./DesktopHost.ts";
 import * as DesktopShell from "./desktop/DesktopShell.ts";
@@ -56,6 +58,8 @@ export const layer = Layer.mergeAll(
   SourceControlAcrossEnvironments.layer.pipe(Layer.provide(SourceControlApi.layer)),
   WorkflowsApi.layer,
   OnboardingApi.layer.pipe(Layer.provide(settingsCore)),
+  ReadAloud.layer.pipe(Layer.provide(settingsCore)),
+  BrowserProfileReporter.layer.pipe(Layer.provide(settingsCore)),
   DeviceApi.layer,
   LinkedThreadsApi.layer,
   LinkedThreadViews.layer,

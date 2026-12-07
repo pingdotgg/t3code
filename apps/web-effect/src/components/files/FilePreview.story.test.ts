@@ -11,6 +11,7 @@ import {
   FilePreviewMessage,
   FilePreviewNoDeps,
   RecordFileEdit,
+  RereadFile,
 } from "./FilePreview.ts";
 
 const contents = "# Plan\n\n- [ ] ship\n- [x] test\n";
@@ -49,5 +50,39 @@ it.effect("a rendered task checkbox rewrites its marker and saves the file", () 
       "# Plan\n\n- [x] ship\n- [x] test\n",
     );
     s.resolve(RecordFileEdit, Component.noop);
+  }),
+);
+
+it.effect("an open file reads again when the agent may have changed the workspace (#49458)", () =>
+  Effect.gen(function* () {
+    const s = yield* Story.make(FilePreviewNoDeps, {
+      environmentId: memoryEnvironmentId,
+      cwd: "/repo",
+      projectName: "repo",
+      relativePath: "notes.txt",
+      theme: "dark",
+      editor: "cursor",
+      revealLine: 0,
+      explorerOpen: false,
+      commentable: false,
+      workspaceRevision: '["cmd-1",null]',
+    });
+    s.loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+      .loaded("remoteEditors", [])
+      .loaded("writeAccess", true)
+      .loaded("file", {
+        relativePath: "notes.txt",
+        contents: "first",
+        byteLength: 5,
+        truncated: false,
+        binary: false,
+      })
+      .send(FilePreviewMessage.ChangedWorkspaceRevision({ revision: '["cmd-1",null]' }))
+      .expectNone()
+      // A background command that started earlier settles late: the revision moves on.
+      .send(FilePreviewMessage.ChangedWorkspaceRevision({ revision: '["cmd-2",null,1]' }))
+      .expectExact(RereadFile);
+    s.resolve(RereadFile, Component.noop);
   }),
 );

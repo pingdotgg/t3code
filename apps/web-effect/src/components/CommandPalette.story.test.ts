@@ -3,8 +3,8 @@ import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { Toast } from "../ui/index.ts";
@@ -14,6 +14,7 @@ import {
   CommandPaletteMessage,
   CommandPaletteNoDeps,
   RunPortForward,
+  withFavicon,
 } from "./CommandPalette.ts";
 import { SidebarOperation } from "./sidebar/sidebarSchema.ts";
 import { findForMessageMatch } from "./sidebar/messageFind.ts";
@@ -420,5 +421,30 @@ describe("CommandPalette", () => {
           },
         ]);
       }),
+  );
+});
+
+it("a grouped project with no icon of its own shows a nested checkout's, as apps/web", () => {
+  const nested = ProjectId.make("nested");
+  const root = {
+    id: ProjectId.make("root"),
+    environmentId: memoryEnvironmentId,
+    ref: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("root") },
+    title: "acme",
+    workspaceRoot: "/acme",
+    defaultProvider: null,
+    defaultModel: null,
+    groupIconFallbacks: [
+      { environmentId: memoryEnvironmentId, id: nested, workspaceRoot: "/acme/web" },
+    ],
+  };
+  const favicons = new Map([
+    [projectKey({ environmentId: memoryEnvironmentId, projectId: nested }), "/favicon/web.png"],
+  ]);
+  assert.strictEqual(withFavicon(root, favicons)?.faviconUrl, "/favicon/web.png");
+  assert.strictEqual(
+    withFavicon(root, new Map([...favicons, [projectKey(root.ref), "/favicon/root.png"]]))
+      ?.faviconUrl,
+    "/favicon/root.png",
   );
 });

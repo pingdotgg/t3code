@@ -16,6 +16,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { msg } from "gt-i18n";
 import { ChevronLeft, ChevronRight, MessageSquarePlus, Pencil, X } from "lucide";
 
@@ -483,15 +484,28 @@ const relayed = Subscription.make(
   ),
 );
 
-// apps/web's drawing keys: a tool's letter, and Command/Ctrl+Z to undo.
-const drawingKeys = HtmlSubscription.shortcuts([
-  ...Object.entries(TOOL_SHORTCUTS).map(([key, tool]) => ({
-    key,
-    message: Msg.PickedTool({ tool }),
+const MAC = isMacPlatform(typeof navigator === "undefined" ? "" : navigator.platform);
+
+// apps/web's drawing keys: a tool's letter, and Command/Ctrl+Z to undo, with no other modifier.
+// CapsLock types the capital letter without Shift.
+export const DRAWING_SHORTCUTS = [
+  ...Object.entries(TOOL_SHORTCUTS).flatMap(([key, tool]) =>
+    [key, key.toUpperCase()].map((typed) => ({
+      key: typed,
+      shift: false,
+      message: Msg.PickedTool({ tool }),
+      whileModal: true,
+    })),
+  ),
+  ...["z", "Z"].map((typed) => ({
+    key: typed,
+    shift: false,
+    ...(MAC ? { meta: true } : { ctrl: true }),
+    message: Msg.PressedUndo(),
     whileModal: true,
   })),
-  { key: "z", mod: true, message: Msg.PressedUndo(), whileModal: true },
-]);
+];
+const drawingKeys = HtmlSubscription.shortcuts(DRAWING_SHORTCUTS);
 
 const drawEventMessage = (event: DrawEvent) => {
   switch (event._tag) {

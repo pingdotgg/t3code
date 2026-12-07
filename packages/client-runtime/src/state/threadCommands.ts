@@ -1,4 +1,4 @@
-import { CommandId, type ModelSelection, type ThreadId } from "@t3tools/contracts";
+import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -80,6 +80,7 @@ export type LoadEarlierThreadHistoryInput = {
   readonly workAnchorId?: string;
   readonly detach?: boolean;
   readonly gapSeamItemId?: string;
+  readonly runId?: RunId | null;
 };
 
 export function createThreadEnvironmentAtoms<R, E>(
@@ -152,6 +153,7 @@ export function createThreadEnvironmentAtoms<R, E>(
         workAnchorId: input.workAnchorId,
         detach: input.detach,
         gapSeamItemId: input.gapSeamItemId,
+        runId: input.runId,
       },
     );
   });

@@ -27,7 +27,7 @@ import {
 } from "../../services/SettingsAgentsApi.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
-import { AccountRow } from "./AgentsProviderEditor.ts";
+import { AccountRow, InstallRow } from "./AgentsProviderEditor.ts";
 import { CodexSetup, codexProviderFacts } from "./AgentsCodexSetup.ts";
 import {
   ACP_REGISTRY_DRIVER,
@@ -386,7 +386,9 @@ const SignInStep = (
       .class(`${PANEL_CLASS} min-h-72`)
       .children(
         AnimatedHeight.Root(h, {
-          children:
+          children: [
+            // apps/web's ProviderSetupSection: installs the provider's CLI first when it is missing.
+            row?.live?.canInstall === true ? InstallRow(h, m, row, model) : null,
             row?.live && (canAuthenticate || signedIn)
               ? AccountRow(h, m, row, model, environment.environmentLabel)
               : Settings.Row(h, {
@@ -411,6 +413,7 @@ const SignInStep = (
                         }).children(m(msg("Open docs")))
                       : undefined,
                 }),
+          ],
         }),
       ),
     Dialog.Footer(h, { variant: "bare" }).children(
@@ -560,6 +563,15 @@ export const AddProviderDialog = (
                             preparing,
                           ),
                           MultipleAccountsNote(h, m, model.addDriver, environment),
+                          model.addDriver === "codex" && !chatGptLocked
+                            ? Button(h, {
+                                variant: "ghost-muted",
+                                size: "xs",
+                                onPress: Msg.PressedContinueWithChatGpt(),
+                              })
+                                .class("w-fit")
+                                .children(m(msg("Connect a ChatGPT account instead")))
+                            : null,
                         ),
                         more.length > 0 || acpAllowed
                           ? Collapsible.Root(h, {
@@ -734,12 +746,11 @@ export const AddProviderDialog = (
                     size: "sm",
                     onPress: Msg.ChangedAddStep({ step: 1 }),
                   }).children(m(msg("Configure manually"))),
-                  chatGptLocked
-                    ? null
-                    : Button(h, { size: "sm", onPress: Msg.PressedContinueWithChatGpt() }).children(
-                        ProviderIcon(h, { driver: "codex", displayName: "ChatGPT", size: 16 }),
-                        m(msg("Continue with ChatGPT")),
-                      ),
+                  Button(h, {
+                    size: "sm",
+                    disabled: model.addSaving || !canManage,
+                    onPress: Msg.PressedSignInToCodex(),
+                  }).children(model.addSaving ? m(msg("Adding...")) : m(msg("Sign in to Codex"))),
                 ]
               : step < (isAcp ? 1 : 2)
                 ? Button(h, {

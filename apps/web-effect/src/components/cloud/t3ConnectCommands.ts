@@ -8,6 +8,7 @@ import {
 import {
   RelayClientDeviceRecord,
   RelayClientEnvironmentRecord,
+  RelayHostRequest,
   RelayManagedEndpointProviderKind,
   RelayT3ChatLinkResponse,
 } from "@t3tools/contracts/relay";
@@ -258,6 +259,55 @@ export class GetRelayEnvironments extends Query.Service<GetRelayEnvironments>()(
     Effect.gen(function* () {
       const connect = yield* T3Connect.T3Connect;
       return () => connect.environments.pipe(Effect.mapError(relayQueryError));
+    }),
+  );
+}
+
+export const HostRequestsTag = Query.Tag("t3-connect/host-requests");
+
+/** Lists the machine requests again, as apps/web's Retry does. */
+export class RefreshHostRequests extends Command.Service<RefreshHostRequests>()(
+  "t3-connect/RefreshHostRequests",
+  { invalidates: () => [HostRequestsTag] },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
+}
+
+/** apps/web's useManagedRelayHostRequests: machines asking to join, polled while shown. */
+export class GetRelayHostRequests extends Query.Service<GetRelayHostRequests>()(
+  "t3-connect/GetRelayHostRequests",
+  {
+    args: { accountId: Schema.String },
+    success: Schema.Array(RelayHostRequest),
+    error: RelayQueryError,
+    staleTime: "5 seconds",
+    refetchInterval: "10 seconds",
+    tags: [RelayAccountTag, HostRequestsTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const connect = yield* T3Connect.T3Connect;
+      return () => connect.hostRequests.pipe(Effect.mapError(relayQueryError));
+    }),
+  );
+}
+
+/** Adds a machine waiting to join, for the key the user was shown, or rejects it. */
+export class DecideHostRequest extends Command.Service<DecideHostRequest>()(
+  "t3-connect/DecideHostRequest",
+  {
+    args: { request: RelayHostRequest, decision: Schema.Literals(["approve", "reject"]) },
+    success: Schema.Void,
+    error: RelayQueryError,
+    invalidates: () => [RelayAccountTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const connect = yield* T3Connect.T3Connect;
+      return ({ request, decision }) =>
+        connect.decideHostRequest(request, decision).pipe(Effect.mapError(relayQueryError));
     }),
   );
 }

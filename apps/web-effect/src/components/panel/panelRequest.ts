@@ -2,6 +2,7 @@ import { UiSchema } from "effect/ui";
 import { EnvironmentId, IssueTrackerKind, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { DetailTab } from "../pullRequest/pullRequestRef.ts";
 import { SurfaceKind } from "./SurfaceLauncher.ts";
 
 /** A sent attachment, as the right panel's attachment tab shows it. */
@@ -77,6 +78,8 @@ export const PanelAsk = UiSchema.TaggedEnum({
     repository: Schema.String,
     number: Schema.Number,
     projectId: Schema.optional(ProjectId),
+    /** The tab the pull request opens on, as apps/web's detailTab. */
+    detailTab: Schema.optional(DetailTab),
   },
   /** apps/web's openIssue: the issue in its own tab; `host` is empty for the tracker's default. */
   OpenIssue: {

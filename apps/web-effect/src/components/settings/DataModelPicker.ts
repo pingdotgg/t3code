@@ -1,4 +1,4 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import {
@@ -6,9 +6,14 @@ import {
   isReasoningSelect,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
-import { ProviderInstanceId, type ProviderOptionDescriptor } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  type ProviderOptionDescriptor,
+} from "@t3tools/contracts";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -19,8 +24,10 @@ import { Check, Gauge, Search, Star } from "lucide";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
-import { DataModelOption } from "../../services/SettingsDataApi.ts";
-import { Badge, Input, LucideIcon, Menu, Popover, Tooltip } from "../../ui/index.ts";
+import { AppRoute } from "../../routes.ts";
+import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
+import { DataModelOption, DataProviderSetup } from "../../services/SettingsDataApi.ts";
+import { Badge, InlineButton, Input, LucideIcon, Menu, Popover, Tooltip } from "../../ui/index.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 
 // apps/web's settings model pickers: `ProviderModelPicker` (provider rail, search and model list)
@@ -62,6 +69,11 @@ export const DataModelPickerProps = Schema.Struct({
       }),
     ),
   ),
+  /**
+   * apps/web's `onOpenProviderSetup`: providers that need installing or signing in get a tab and
+   * a link to their settings. `textGeneration` offers only providers that generate text.
+   */
+  offerSetup: Schema.optional(Schema.Literals(["agents", "textGeneration"])),
 });
 
 const disabledReason = (
@@ -94,6 +106,8 @@ const Message = UiSchema.TaggedEnum({
   ToggledFavorite: { provider: ProviderInstanceId, model: Schema.String },
   ToggledLegacy: { instanceId: Schema.String },
   ReceivedFavorites: { favorites: Schema.Array(Favorite) },
+  ReceivedProviderSetups: { setups: Schema.Array(DataProviderSetup) },
+  PressedProviderSetup: { environmentId: EnvironmentId, instanceId: ProviderInstanceId },
 });
 
 class SaveModelFavorites extends Command.Service<SaveModelFavorites>()(
@@ -111,6 +125,34 @@ class SaveModelFavorites extends Command.Service<SaveModelFavorites>()(
               .updateClientSettings({
                 favorites: favorites.map((fav) => ({ provider: fav.provider, model: fav.model })),
               })
+              .pipe(Effect.as(Component.noop)),
+        });
+    }),
+  );
+}
+
+/** apps/web's `/settings/providers?environmentId&instanceId`, read optionally as favorites are. */
+class OpenProviderSettings extends Command.Service<OpenProviderSettings>()(
+  "settingsData/OpenProviderSettings",
+  {
+    args: { environmentId: EnvironmentId, instanceId: ProviderInstanceId },
+    success: Component.Noop,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const router = yield* Effect.serviceOption(Router.Router);
+      return ({ environmentId, instanceId }) =>
+        Option.match(router, {
+          onNone: () => Effect.succeed(Component.noop),
+          onSome: (live) =>
+            live
+              .push(
+                AppRoute.SettingsSection({
+                  params: { section: "providers" },
+                  search: { environmentId, instanceId },
+                }),
+              )
               .pipe(Effect.as(Component.noop)),
         });
     }),
@@ -139,8 +181,21 @@ const favoriteModels = Stream.unwrap(
   ),
 );
 
+const providerSetups = Stream.unwrap(
+  Effect.map(
+    Effect.serviceOption(SettingsDataApi.SettingsDataApi),
+    Option.match({ onNone: () => Stream.empty, onSome: (api) => api.providerSetups }),
+  ),
+);
+
 type Message = typeof Message.Type;
 type H = Html.H<Message>;
+
+interface RailProvider {
+  readonly provider: string;
+  readonly providerLabel: string;
+  readonly driver?: string | undefined;
+}
 
 export const DataModelPickerEvents = UiSchema.TaggedEnum({
   PickedModel: { instanceId: ProviderInstanceId, model: Schema.String },
@@ -246,7 +301,7 @@ const ROW =
   "group relative mb-0.5 flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none hover:bg-foreground/[0.09] data-highlighted:bg-foreground/[0.09]";
 
 /** apps/web's ModelPickerSidebar: Favorites, a rule, then one tile per provider instance. */
-const ProviderRail = (h: H, m: M, providers: ReadonlyArray<DataModelOption>, selected: string) => {
+const ProviderRail = (h: H, m: M, providers: ReadonlyArray<RailProvider>, selected: string) => {
   const entries = [
     { id: FAVORITES, label: m(msg("Favorites")), option: undefined },
     ...providers.map((option) => ({
@@ -330,7 +385,8 @@ const ModelListPopup = (
       readonly expandedLegacy: ReadonlyArray<string>;
     };
     readonly models: ReadonlyArray<DataModelOption>;
-    readonly providers: ReadonlyArray<DataModelOption>;
+    readonly providers: ReadonlyArray<RailProvider>;
+    readonly setups: ReadonlyArray<DataProviderSetup>;
     readonly current: { readonly instanceId: ProviderInstanceId; readonly model: string } | null;
     readonly disabled: ReadonlyArray<{
       readonly instanceId: string;
@@ -358,6 +414,12 @@ const ModelListPopup = (
     disabledReason(options.disabled, row) === null
       ? Message.PickedModel({ instanceId: row.provider, model: row.model })
       : undefined;
+  // apps/web's providerSetupEntries: the open tab's provider, or with Favorites empty, every one.
+  const setups = searching
+    ? []
+    : options.setups.filter((setup) =>
+        model.tab === FAVORITES ? rows.length === 0 : setup.provider === model.tab,
+      );
   const enterRow = rows[Math.max(highlighted, 0)];
   const enter =
     visible.legacy !== null && highlighted === rows.length
@@ -431,97 +493,99 @@ const ModelListPopup = (
                     "min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-1.5 pr-1.5 pl-3 [scrollbar-gutter:stable]",
                   )
                   .children(
-                    rows.length === 0
-                      ? h.div
-                          .class("px-2 py-1.5 text-sm text-muted-foreground")
-                          .children(
-                            model.tab === FAVORITES && !searching
-                              ? m(msg("No favorites yet"))
-                              : m(msg("No models found")),
-                          )
-                      : rows.map((row, index) => {
-                          const key = `${row.provider}${SEPARATOR}${row.model}`;
-                          const selected =
-                            options.current?.instanceId === row.provider &&
-                            options.current.model === row.model;
-                          const favorite = model.favorites.some((fav) =>
-                            sameModel(fav, { provider: row.provider, model: row.model }),
-                          );
-                          const reason = disabledReason(options.disabled, row);
-                          return (
-                            h.div
-                              .key(key)
-                              .attr("data-highlighted", index === highlighted ? "" : undefined)
-                              .attr("data-disabled", reason === null ? undefined : "")
-                              // apps/web's tooltip on a disabled row says why it can't be picked.
-                              .attr("title", reason ?? undefined)
-                              .class(ROW, reason === null ? "" : "cursor-not-allowed opacity-64")
-                              .on("pointerenter", Message.HoveredRow({ index }))
-                              .children(
-                                // The star sits beside the option, so starring never picks.
-                                h.div
-                                  .attr("role", "option")
-                                  .attr("aria-selected", selected ? "true" : "false")
-                                  .attr("aria-label", `${row.modelLabel}, ${row.providerLabel}`)
-                                  .attr("aria-disabled", reason === null ? undefined : "true")
-                                  .attr("aria-description", reason ?? undefined)
-                                  .class("flex min-w-0 flex-1 items-center gap-2 self-stretch")
-                                  .on("click", () => pick(row))
-                                  .children(
-                                    ProviderIcon(h, {
-                                      driver: row.driver ?? row.provider,
-                                      displayName: row.providerLabel,
-                                      size: 16,
-                                    }),
-                                    h.div
-                                      .class("flex min-w-0 flex-1 items-center gap-2 text-left")
-                                      .children(
-                                        h.div
-                                          .class(
-                                            "min-w-0 truncate text-sm font-normal leading-snug",
-                                          )
-                                          .children(row.modelLabel),
-                                        selected
-                                          ? LucideIcon(h, Check, { size: 14 }).attr(
-                                              "class",
-                                              "pointer-events-none size-3.5 shrink-0 text-muted-foreground",
+                    rows.length === 0 && setups.length > 0
+                      ? null
+                      : rows.length === 0
+                        ? h.div
+                            .class("px-2 py-1.5 text-sm text-muted-foreground")
+                            .children(
+                              model.tab === FAVORITES && !searching
+                                ? m(msg("No favorites yet"))
+                                : m(msg("No models found")),
+                            )
+                        : rows.map((row, index) => {
+                            const key = `${row.provider}${SEPARATOR}${row.model}`;
+                            const selected =
+                              options.current?.instanceId === row.provider &&
+                              options.current.model === row.model;
+                            const favorite = model.favorites.some((fav) =>
+                              sameModel(fav, { provider: row.provider, model: row.model }),
+                            );
+                            const reason = disabledReason(options.disabled, row);
+                            return (
+                              h.div
+                                .key(key)
+                                .attr("data-highlighted", index === highlighted ? "" : undefined)
+                                .attr("data-disabled", reason === null ? undefined : "")
+                                // apps/web's tooltip on a disabled row says why it can't be picked.
+                                .attr("title", reason ?? undefined)
+                                .class(ROW, reason === null ? "" : "cursor-not-allowed opacity-64")
+                                .on("pointerenter", Message.HoveredRow({ index }))
+                                .children(
+                                  // The star sits beside the option, so starring never picks.
+                                  h.div
+                                    .attr("role", "option")
+                                    .attr("aria-selected", selected ? "true" : "false")
+                                    .attr("aria-label", `${row.modelLabel}, ${row.providerLabel}`)
+                                    .attr("aria-disabled", reason === null ? undefined : "true")
+                                    .attr("aria-description", reason ?? undefined)
+                                    .class("flex min-w-0 flex-1 items-center gap-2 self-stretch")
+                                    .on("click", () => pick(row))
+                                    .children(
+                                      ProviderIcon(h, {
+                                        driver: row.driver ?? row.provider,
+                                        displayName: row.providerLabel,
+                                        size: 16,
+                                      }),
+                                      h.div
+                                        .class("flex min-w-0 flex-1 items-center gap-2 text-left")
+                                        .children(
+                                          h.div
+                                            .class(
+                                              "min-w-0 truncate text-sm font-normal leading-snug",
                                             )
-                                          : null,
-                                      ),
-                                  ),
-                                h.button
-                                  .attr("type", "button")
-                                  .attr(
-                                    "aria-label",
-                                    favorite
-                                      ? m(msg("Remove from favorites"))
-                                      : m(msg("Add to favorites")),
-                                  )
-                                  .attr("aria-pressed", favorite ? "true" : "false")
-                                  .class(
-                                    "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) text-muted-foreground hover:bg-accent hover:text-foreground",
-                                    favorite
-                                      ? ""
-                                      : "opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 focus-visible:opacity-100",
-                                  )
-                                  .on(
-                                    "click",
-                                    Message.ToggledFavorite({
-                                      provider: row.provider,
-                                      model: row.model,
-                                    }),
-                                  )
-                                  .children(
-                                    LucideIcon(h, Star, { size: 12 }).attr(
-                                      "class",
-                                      favorite
-                                        ? "pointer-events-none size-3 fill-current"
-                                        : "pointer-events-none size-3",
+                                            .children(row.modelLabel),
+                                          selected
+                                            ? LucideIcon(h, Check, { size: 14 }).attr(
+                                                "class",
+                                                "pointer-events-none size-3.5 shrink-0 text-muted-foreground",
+                                              )
+                                            : null,
+                                        ),
                                     ),
-                                  ),
-                              )
-                          );
-                        }),
+                                  h.button
+                                    .attr("type", "button")
+                                    .attr(
+                                      "aria-label",
+                                      favorite
+                                        ? m(msg("Remove from favorites"))
+                                        : m(msg("Add to favorites")),
+                                    )
+                                    .attr("aria-pressed", favorite ? "true" : "false")
+                                    .class(
+                                      "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) text-muted-foreground hover:bg-accent hover:text-foreground",
+                                      favorite
+                                        ? ""
+                                        : "opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 focus-visible:opacity-100",
+                                    )
+                                    .on(
+                                      "click",
+                                      Message.ToggledFavorite({
+                                        provider: row.provider,
+                                        model: row.model,
+                                      }),
+                                    )
+                                    .children(
+                                      LucideIcon(h, Star, { size: 12 }).attr(
+                                        "class",
+                                        favorite
+                                          ? "pointer-events-none size-3 fill-current"
+                                          : "pointer-events-none size-3",
+                                      ),
+                                    ),
+                                )
+                            );
+                          }),
                     visible.legacy === null
                       ? null
                       : h.div
@@ -555,6 +619,34 @@ const ModelListPopup = (
                               ),
                           ),
                   ),
+                setups.length > 0 &&
+                  h.div
+                    .key("setup")
+                    .class("max-h-44 shrink-0 overflow-y-auto border-t border-border/70 p-2")
+                    .children(
+                      setups.map((setup) =>
+                        h.div
+                          .key(setup.provider)
+                          .class("px-1 py-1.5 text-xs leading-snug")
+                          .children(
+                            h.p
+                              .class("line-clamp-3 text-muted-foreground")
+                              .children(m(setup.statusMessage)),
+                            InlineButton(h, {
+                              onPress: Message.PressedProviderSetup({
+                                environmentId: setup.environmentId,
+                                instanceId: setup.provider,
+                              }),
+                            })
+                              .class("mt-1")
+                              .children(
+                                setups.length > 1
+                                  ? m(msg`Set up ${{ provider: setup.providerLabel }}`)
+                                  : m(msg("Open provider setup")),
+                              ),
+                          ),
+                      ),
+                    ),
               ),
           ),
       ),
@@ -572,6 +664,7 @@ export const DataModelPicker = Html.component({
     tab: Schema.String,
     highlight: Schema.Number,
     favorites: Schema.Array(Favorite),
+    setups: Schema.Array(DataProviderSetup),
     /** Provider tabs whose older models are shown. */
     expandedLegacy: Schema.Array(Schema.String),
   }),
@@ -588,6 +681,7 @@ export const DataModelPicker = Html.component({
       tab: "",
       highlight: -1,
       favorites: [],
+      setups: [],
       expandedLegacy: [],
     }),
     update: {
@@ -673,12 +767,22 @@ export const DataModelPicker = Html.component({
               : [...expanded, instanceId],
         }),
       ReceivedFavorites: ($, { favorites }) => $.evolve({ favorites }),
+      ReceivedProviderSetups: ($, { setups }) => $.evolve({ setups }),
+      PressedProviderSetup: ($, { environmentId, instanceId }) =>
+        $.evolve({ open: null, query: "", highlight: -1 }).run(
+          OpenProviderSettings.make({ environmentId, instanceId }),
+        ),
     },
-    subscriptions: () => [
+    subscriptions: ({ props }) => [
       Subscription.make(
         "model-favorites",
         favoriteModels.pipe(Stream.map((favorites) => Message.ReceivedFavorites({ favorites }))),
       ),
+      props.offerSetup !== undefined &&
+        Subscription.make(
+          "provider-setups",
+          providerSetups.pipe(Stream.map((setups) => Message.ReceivedProviderSetups({ setups }))),
+        ),
     ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n?.locale);
@@ -689,10 +793,22 @@ export const DataModelPicker = Html.component({
             (option) => option.provider === current.instanceId && option.model === current.model,
           )
         : undefined;
-      const providers = props.models.filter(
+      const setups =
+        props.offerSetup === undefined
+          ? []
+          : model.setups.filter(
+              (setup) => props.offerSetup === "agents" || setup.supportsTextGeneration,
+            );
+      const modelProviders: ReadonlyArray<RailProvider> = props.models.filter(
         (option, index) =>
           props.models.findIndex((other) => other.provider === option.provider) === index,
       );
+      const providers = [
+        ...modelProviders,
+        ...setups.filter(
+          (setup) => !modelProviders.some((option) => option.provider === setup.provider),
+        ),
+      ];
       const descriptors = modelDescriptors(active, props.optionValues);
 
       const modelPicker = Popover.Root(h, {
@@ -741,6 +857,7 @@ export const DataModelPicker = Html.component({
                 model,
                 models: props.models,
                 providers,
+                setups,
                 current,
                 disabled: props.disabledModels ?? [],
               }),
@@ -878,4 +995,4 @@ export const DataModelPicker = Html.component({
         .children(modelPicker, optionsMenu);
     },
   })
-  .pipe(Component.provide(SaveModelFavorites.layer));
+  .pipe(Component.provide(Layer.merge(SaveModelFavorites.layer, OpenProviderSettings.layer)));

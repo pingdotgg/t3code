@@ -2,6 +2,7 @@ import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
 import {
+  AgentFeedbackMode,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentMachineKind,
   globalIdleCompaction,
@@ -87,6 +88,15 @@ const WRITING_STYLE_LABELS: Record<string, string> = {
   custom: msg("Custom instructions"),
 };
 
+/** The agent feedback picker's labels in Labs, which its inherited values show too. */
+export const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
+  off: msg("Off"),
+  "on-request": msg("When I ask"),
+  auto: msg("Automatic"),
+};
+
+const isAgentFeedbackMode = Schema.is(AgentFeedbackMode);
+
 const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, Marked> = {
   balanced: msg("Balanced"),
   performance: msg("Performance"),
@@ -171,7 +181,11 @@ function formatValue(key: string, value: unknown, m: Messages): string {
           : m(msg({ context: "setting value" })`Custom`);
       }
       const style =
-        key === "sourceControlWritingStyle" ? WRITING_STYLE_LABELS[value.mode] : undefined;
+        key === "sourceControlWritingStyle"
+          ? WRITING_STYLE_LABELS[value.mode]
+          : key === "agentFeedback" && isAgentFeedbackMode(value.mode)
+            ? AGENT_FEEDBACK_MODE_LABELS[value.mode]
+            : undefined;
       return style !== undefined ? m(style) : value.mode;
     }
   }

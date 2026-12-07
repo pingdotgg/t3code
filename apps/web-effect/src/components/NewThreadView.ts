@@ -17,6 +17,7 @@ import {
   type ServerConfig as ServerConfigValue,
   type ServerProvider,
   type ServerSettings,
+  type VcsStatusResult,
   EnvironmentId,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -70,6 +71,13 @@ import { I18n } from "../i18n/I18n.ts";
 import { failureReason } from "../lib/failureReason.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import {
+  environmentPinFailedToast,
+  isPinnedSectionBoundary,
+  isPinShortcut,
+  SetEnvironmentPinned,
+  setEnvironmentPinned,
+} from "./settings/connections/environmentPin.ts";
+import {
   DEV_REPLAY_PROVIDER,
   extractModelOptions,
   ProjectItem,
@@ -91,7 +99,16 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { isElectron } from "../lib/desktop.ts";
-import { storedJson } from "../lib/storage.ts";
+import { AddHandoff } from "./composer/reviewComments.ts";
+import { PullRequestHandoff } from "./pullRequest/pullRequestHandoff.ts";
+import {
+  DraftSession,
+  draftComposerKey,
+  draftSessionStore,
+  EnvironmentSelection,
+  EnvMode,
+  InteractionMode,
+} from "./newThread/draftSession.ts";
 import { AppRoute, DraftId, threadRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as Environments from "../services/Environments.ts";
@@ -110,6 +127,7 @@ import { ListIgnoredFiles } from "../queries/ListIgnoredFiles.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { LiveVcsStatus } from "../queries/LiveVcsStatus.ts";
 import { previewFilesOf } from "./preview/PreviewComposerInbox.ts";
 import {
   LiveWorktreeRepositories,
@@ -138,6 +156,7 @@ import {
   WorktreeLayoutApprovalDialog,
 } from "./newThread/WorktreeLayoutApprovalDialog.ts";
 import {
+  defaultWorktreeBaseBranch,
   RememberedWorktreeChoice,
   rememberChoice,
   rememberedChoiceOf,
@@ -181,6 +200,7 @@ import {
   RuntimeModeIcon,
 } from "./composer/ComposerControls.ts";
 import { StickyModel } from "./composer/stickyModel.ts";
+import { comboboxContains } from "../lib/comboboxFilter.ts";
 import {
   type ComposerCatalog,
   LaunchThreadInput,
@@ -197,6 +217,8 @@ export const NewThreadEnvironment = Schema.Struct({
   address: Schema.optional(Schema.NullOr(Schema.String)),
   /** The machine's icon in the "Run on" picker and project badges; a server when absent. */
   machine: Schema.optional(EnvironmentMachineKind),
+  /** Pinned on this device: listed first in "Run on", under a separator from the rest. */
+  pinned: Schema.optional(Schema.Boolean),
 });
 export type NewThreadEnvironment = typeof NewThreadEnvironment.Type;
 
@@ -241,48 +263,7 @@ export const NewThreadProps = Schema.Struct({
 });
 export type NewThreadProps = typeof NewThreadProps.Type;
 
-/** "previous" reuses the project's most recently updated worktree, as apps/web's picker offers. */
-const EnvMode = Schema.Literals(["local", "worktree", "previous"]);
-type EnvMode = typeof EnvMode.Type;
-const InteractionMode = Schema.Literals(["default", "plan"]);
-/** apps/web's draft `environmentSelection`: load balancing picks the machine, or the user did. */
-const EnvironmentSelection = Schema.Literals(["auto", "manual"]);
-
-/** What a draft session keeps across navigation and reload. */
-const DraftSession = Schema.Struct({
-  environmentId: EnvironmentId,
-  projectId: Schema.NullOr(ProjectId),
-  /** Started without a project: the scratch project is looked up when the draft opens. */
-  scratch: Schema.Boolean,
-  pickedModel: Schema.NullOr(ModelChoice),
-  extraModels: Schema.Array(ModelChoice),
-  interactionMode: InteractionMode,
-  /** Null follows the project's default permissions. */
-  runtimeMode: Schema.NullOr(RuntimeModeValue),
-  envMode: EnvMode,
-  selectedBranch: Schema.NullOr(Schema.String),
-  startFromOrigin: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** A branch checked out in another worktree moved the draft into that worktree. */
-  worktreePath: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
-  /** This draft's choice of tracked repositories; null follows the project's last choice. */
-  worktreeRepositories: Schema.NullOr(Schema.Array(Schema.String)).pipe(
-    Schema.withDecodingDefault(Effect.succeed(null)),
-  ),
-  /** Null follows Settings → Connections' load balancing until a machine is picked. */
-  environmentSelection: Schema.NullOr(EnvironmentSelection).pipe(
-    Schema.withDecodingDefault(Effect.succeed(null)),
-  ),
-  /** The machine load balancing picked; null while it hasn't. */
-  loadBalancedEnvironmentId: Schema.NullOr(EnvironmentId).pipe(
-    Schema.withDecodingDefault(Effect.succeed(null)),
-  ),
-  /**
-   * The thread id the draft starts as, minted with the session as apps/web's draft thread: its
-   * terminal and right panel are kept under it, and carry over to the thread it becomes.
-   */
-  threadId: Schema.optional(ThreadId),
-});
-type DraftSession = typeof DraftSession.Type;
+export { DRAFT_SESSION_STORAGE_PREFIX, draftComposerKey } from "./newThread/draftSession.ts";
 
 /**
  * A draft's terminal drawer, as apps/web's on a draft: the thread the draft starts as on its
@@ -292,13 +273,6 @@ export const draftTerminalProps = (environmentId: EnvironmentId, threadId: Threa
   threadId,
   environmentId,
 });
-
-/** Storage key prefix of draft sessions; the sidebar lists and discards drafts by it. */
-export const DRAFT_SESSION_STORAGE_PREFIX = "t3code.effect.draftSession.";
-/** The composer draft (text, attachments) of a draft session, under ComposerApi's draft store. */
-export const draftComposerKey = (draftId: DraftId) => `draft:${draftId}`;
-const draftSessionStore = (draftId: DraftId) =>
-  storedJson(`${DRAFT_SESSION_STORAGE_PREFIX}${draftId}`, DraftSession);
 const Picker = Schema.Literals([
   "none",
   "environment",
@@ -366,6 +340,10 @@ export const NewThreadModel = Schema.Struct({
   projectQuery: Schema.String,
   /** The picker's row order when it opened: pinning a row keeps rows in place while it's open. */
   projectOrder: Schema.Array(Schema.String),
+  /** The machines' order when "Run on" opened, so a pin does not move a row under the pointer. */
+  environmentOrder: Schema.Array(Schema.String),
+  /** The open picker's highlighted row, which the thread pin shortcut pins. */
+  pinHighlight: Schema.NullOr(Schema.String),
   favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   selectedBranch: Schema.NullOr(Schema.String),
   branchQuery: Schema.String,
@@ -472,6 +450,8 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   FailedApproveWorktreeLayout: { message: Schema.String },
   HandledComposerRequest: { seq: Schema.Number },
   LoadedRefs: { cwd: Schema.String, refs: Schema.Array(ComposerApi.DraftRef) },
+  /** The New worktree's base, found by name while the branch menu's list is not loaded. */
+  LoadedSelectedRef: { cwd: Schema.String, ref: ComposerApi.DraftRef },
   SubmittedComposerPrompt: Submission.fields,
   PickedAutoEnvironment: {},
   /** The draft's saved composer holds attachments, which stay on the machine they're on. */
@@ -484,7 +464,7 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
     failed: Schema.Boolean,
     forSend: Schema.Boolean,
   },
-  /** The machine a held send moved to has loaded the draft's project. */
+  /** The held send's machine has loaded what a send reads for the draft's project. */
   LoadedHeldSendMachine: {},
   PickedAddToMachine: { targetEnvironmentId: Schema.NullOr(EnvironmentId) },
   ClosedAddToMachine: {},
@@ -513,6 +493,8 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   ReceivedOperateAccess: { environmentId: EnvironmentId, granted: Schema.Boolean },
   PressedToggleTerminal: {},
   PressedToggleRightPanel: {},
+  /** A pull request's ask from the right panel, for this draft's composer. */
+  RequestedAddToComposer: { handoff: PullRequestHandoff },
   RequestedOpenTerminal: {},
   PressedPanelShortcut: { command: Schema.String },
   RightClickedBranch: { branch: Schema.String, x: Schema.Number, y: Schema.Number },
@@ -536,6 +518,11 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
     pinned: Schema.Boolean,
   },
   FailedPinProject: { message: Schema.String },
+  PressedPinEnvironment: { environmentId: EnvironmentId, pinned: Schema.Boolean },
+  HighlightedPickerRow: { value: Schema.NullOr(Schema.String) },
+  /** An arrow key in the project search moved the highlight to `key`. */
+  MovedProjectHighlight: { key: Schema.String },
+  CompletedPinEnvironment: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   PressedCreateRef: { name: Schema.String },
   SucceededCreateRef: { cwd: Schema.String, name: Schema.String },
   FailedCreateRef: { message: Schema.String },
@@ -788,6 +775,11 @@ class PinProjectGroup extends Command.Service<PinProjectGroup>()("t3/NewThreadPi
 
 /** The project picker's trigger; "or start without a project" moves focus to it. */
 const ProjectTriggerRef = Html.ref("NewThreadProjectTrigger", "button");
+const ProjectRowRef = Html.ref("NewThreadProjectRow", "div");
+const AddProjectRowRef = Html.ref("NewThreadAddProjectRow", "button");
+/** The project picker's Add project row, which the highlight reaches after the projects. */
+const ADD_PROJECT_ROW = "add-project";
+const projectRowId = (key: string) => `new-thread-project-${encodeURIComponent(key)}`;
 
 export class RememberWorktreeChoice extends Command.Service<RememberWorktreeChoice>()(
   "t3/NewThreadRememberWorktreeChoice",
@@ -885,18 +877,22 @@ export class CheckMachines extends Command.Service<CheckMachines>()("t3/NewThrea
                       provider.availability !== "unavailable",
                   ),
               });
-              if (!runsProvider) return null;
+              // apps/web: a machine that is often offline is picked only when no other can take it.
+              const alwaysOn = Option.getOrUndefined(config)?.environment.alwaysOn;
+              if (!runsProvider) return { resources: null, alwaysOn };
               const client = yield* Effect.flatMap(T3Rpc.T3Rpc, (rpc) => rpc.client);
-              return yield* client[WS_METHODS.serverGetHostResources]({});
+              const resources = yield* client[WS_METHODS.serverGetHostResources]({});
+              return { resources, alwaysOn };
             }),
           )
           .pipe(
             Effect.timeout("5 seconds"),
-            Effect.flatMap((resources) =>
+            Effect.flatMap(({ resources, alwaysOn }) =>
               Effect.map(Clock.currentTimeMillis, (receivedAt) => ({
                 resources,
                 receivedAt,
                 failed: false,
+                alwaysOn,
               })),
             ),
             Effect.orElseSucceed(() => ({ resources: null, receivedAt: 0, failed: true })),
@@ -1024,6 +1020,8 @@ interface EnvironmentResults {
   readonly config: AsyncResult.AsyncResult<ServerConfigValue, unknown>;
   readonly repositories?: AsyncResult.AsyncResult<WorktreeRepositories, never> | undefined;
   readonly catalog: AsyncResult.AsyncResult<ComposerCatalog, unknown>;
+  /** The project checkout's git status. */
+  readonly status?: AsyncResult.AsyncResult<VcsStatusResult, unknown> | undefined;
   readonly clientSettings?:
     | AsyncResult.AsyncResult<
         {
@@ -1204,6 +1202,7 @@ interface EnvironmentOption {
   readonly label: string;
   readonly isPrimary: boolean;
   readonly machine: EnvironmentMachineKind;
+  readonly pinned: boolean;
 }
 
 /** The machines this project is on, primary first; a scratch draft stays on its own machine. */
@@ -1233,12 +1232,34 @@ const projectEnvironments = (
             label: env.label,
             isPrimary: isPrimaryEnvironment(props, env.environmentId),
             machine: env.machine ?? "server",
+            pinned: env.pinned === true,
           },
         ];
   });
-  return [...options].sort((a, b) =>
-    a.isPrimary !== b.isPrimary ? (a.isPrimary ? -1 : 1) : a.label.localeCompare(b.label),
+  // apps/web's useLogicalProjectEnvironments: pinned first, then the primary, then by name.
+  return [...options].sort(
+    (a, b) =>
+      Number(b.pinned) - Number(a.pinned) ||
+      Number(b.isPrimary) - Number(a.isPrimary) ||
+      a.label.localeCompare(b.label) ||
+      a.environmentId.localeCompare(b.environmentId),
   );
+};
+
+/** apps/web's keepOrder: `options` in `order`, any it does not name after, in their own order. */
+const keepOrderWhileOpen = <T extends { readonly environmentId: string }>(
+  options: ReadonlyArray<T>,
+  order: ReadonlyArray<string> | null,
+): ReadonlyArray<T> => {
+  if (order === null || order.length === 0) return options;
+  const rank = new Map(order.map((id, index) => [id, index]));
+  return options
+    .map((option, index) => ({
+      option,
+      rank: rank.get(option.environmentId) ?? order.length + index,
+    }))
+    .toSorted((a, b) => a.rank - b.rank)
+    .map(({ option }) => option);
 };
 
 const isScratchDraft = (
@@ -1260,12 +1281,12 @@ const draftEnvironmentsOf = (
 const offersWorkspaceModes = (
   model: NewThreadModel,
   project: ProjectItem | undefined,
-  facts: EnvironmentFacts,
+  queries: EnvironmentResults,
   tracksGitRepositories: boolean,
 ) =>
   project !== undefined &&
-  !isScratchDraft(model, project, facts) &&
-  ((model.refsCwd === project.workspaceRoot && model.refs.length > 0) || tracksGitRepositories);
+  !isScratchDraft(model, project, environmentFactsOf(queries)) &&
+  (isRepoOf(queries) || tracksGitRepositories);
 
 /** The draft moves to a project, on its machine; another machine brings that machine's models. */
 const retarget = (model: NewThreadModel, project: ScopedProjectRef) => ({
@@ -1719,8 +1740,14 @@ const addProjectTargetsOf = (
       environmentId: env.environmentId,
       label: env.label,
       machine: env.machine ?? "server",
+      pinned: env.pinned === true,
     }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    .sort(
+      (a, b) =>
+        Number(b.pinned) - Number(a.pinned) ||
+        a.label.localeCompare(b.label) ||
+        a.environmentId.localeCompare(b.environmentId),
+    );
 };
 
 /** The machines that may be clone targets, before the session's permissions are read. */
@@ -1771,7 +1798,38 @@ const runtimeModeOf = (
     : resolveProjectSettings(facts.config.settings, project?.id ?? null).settings
         .defaultRuntimeMode);
 
-const currentRef = (model: NewThreadModel) => model.refs.find((ref) => ref.current)?.name ?? null;
+const checkoutStatusOf = (queries: EnvironmentResults) =>
+  queries.status === undefined ? null : Option.getOrNull(AsyncResult.value(queries.status));
+
+/** The checkout's status has answered, or failed to. */
+const checkoutStatusSettled = (queries: EnvironmentResults) =>
+  queries.status !== undefined && !AsyncResult.isInitial(queries.status);
+
+/** apps/web's currentGitBranch, from the checkout's git status. */
+const currentRef = (queries: EnvironmentResults) => checkoutStatusOf(queries)?.refName ?? null;
+
+/** apps/web's needsDefaultWorktreeBaseBranch: a New worktree in a repository with no base picked. */
+const needsDefaultWorktreeBase = (
+  model: NewThreadModel,
+  project: ProjectItem | undefined,
+  facts: EnvironmentFacts,
+  queries: EnvironmentResults,
+) =>
+  (model.envMode === "worktree" || extraModelsOf(model, facts).length > 0) &&
+  model.worktreePath === null &&
+  model.selectedBranch === null &&
+  isRepoOf(queries) &&
+  !isScratchDraft(model, project, facts);
+
+/** The project checkout's refs are listed (null until then). */
+const listedRefsOf = (model: NewThreadModel, project: ProjectItem | undefined) =>
+  project !== undefined && model.refsCwd === project.workspaceRoot ? model.refs : null;
+
+/** The base a New worktree with no pick starts from, once the refs are listed. */
+const defaultWorktreeBaseOf = (model: NewThreadModel, project: ProjectItem | undefined) => {
+  const refs = listedRefsOf(model, project);
+  return refs === null ? null : defaultWorktreeBaseBranch(refs);
+};
 
 const NEW_WORKTREE = msg("New worktree");
 const CURRENT_CHECKOUT = msg("Current checkout");
@@ -1783,7 +1841,8 @@ const compatibleRuntimeMode = (
   modes: ReadonlyArray<RuntimeModeValue>,
 ): RuntimeModeValue => (modes.includes(mode) ? mode : (modes[0] ?? mode));
 
-const isRepoOf = (model: NewThreadModel) => model.refsCwd !== null && model.refs.length > 0;
+/** apps/web's isGitRepo: the folder counts as a repository until its git status says otherwise. */
+const isRepoOf = (queries: EnvironmentResults) => checkoutStatusOf(queries)?.isRepo ?? true;
 
 const NO_REPOSITORIES: WorktreeRepositories = { choices: [], tracksGitRepositories: false };
 
@@ -1842,6 +1901,27 @@ const promptHandedBack = (
   };
 };
 
+/** The New worktree base to look up by name: picked or current, and not among the listed refs. */
+const selectedRefLookupOf = (
+  model: NewThreadModel,
+  project: ProjectItem | undefined,
+  queries: EnvironmentResults,
+) => {
+  const startsNewWorktree =
+    (model.envMode === "worktree" ||
+      extraModelsOf(model, environmentFactsOf(queries)).length > 0) &&
+    model.worktreePath === null;
+  const name = needsDefaultWorktreeBase(model, project, environmentFactsOf(queries), queries)
+    ? defaultWorktreeBaseOf(model, project)
+    : (model.selectedBranch ?? currentRef(queries));
+  if (project === undefined || !startsNewWorktree || !model.startFromOrigin || name === null) {
+    return null;
+  }
+  const listed =
+    model.refsCwd === project.workspaceRoot && model.refs.some((ref) => ref.name === name);
+  return listed ? null : { cwd: project.workspaceRoot, name };
+};
+
 /** Hands a held worktree send's prompt back to the composer. */
 const restoredPrompt = (model: NewThreadModel) =>
   promptHandedBack(
@@ -1856,21 +1936,40 @@ const launchStep = (
   props: NewThreadProps,
   queries: EnvironmentResults,
   now: string,
-  { text, attachments, modelOptions, threadMentions, background }: Submission,
+  submission: Submission,
   /** The UI's language, for the title seed. */
   locale?: string,
 ) => {
+  const { text, attachments, modelOptions, threadMentions, background } = submission;
   const facts = environmentFactsOf(queries);
   const project = projectOf(model, props, facts);
   if (!project)
     return { patch: { error: msg("Choose a project above to start a thread") }, commands: [] };
   const primary = resolveModel(model, props, facts, now);
   if (!primary) return { patch: { error: msg("No model to start.") }, commands: [] };
-  const branch = model.selectedBranch ?? currentRef(model);
+  // apps/web's send: until git status loads the folder counts as a repository, which would refuse
+  // a plain folder's worktree send for want of a base branch, so the send waits for the status.
+  if (
+    !checkoutStatusSettled(queries) &&
+    (model.envMode === "worktree" || extraModelsOf(model, facts).length > 0) &&
+    model.selectedBranch === null &&
+    model.worktreePath === null &&
+    !isScratchDraft(model, project, facts)
+  ) {
+    return { patch: { heldSend: { submission, moving: true }, error: null }, commands: [] };
+  }
+  const needsDefaultBase = needsDefaultWorktreeBase(model, project, facts, queries);
+  // apps/web writes the default base once the refs load; a send before then waits for them.
+  if (needsDefaultBase && listedRefsOf(model, project) === null) {
+    return { patch: { heldSend: { submission, moving: true }, error: null }, commands: [] };
+  }
+  const branch = needsDefaultBase
+    ? defaultWorktreeBaseOf(model, project)
+    : (model.selectedBranch ?? currentRef(queries));
   const extras = extraModelsOf(model, facts);
   const previous = model.previousWorktree;
   const previousBranch = model.selectedBranch ?? previous?.branch ?? null;
-  const isRepo = isRepoOf(model);
+  const isRepo = isRepoOf(queries);
   const repositories = repositoriesOf(queries.repositories);
   // A plain folder that tracks repositories still gets worktrees, one per repository.
   const offersWorktree =
@@ -1922,7 +2021,7 @@ const launchStep = (
             }
           : {
               type: "root" as const,
-              ...(model.selectedBranch !== null && model.selectedBranch !== currentRef(model)
+              ...(model.selectedBranch !== null && model.selectedBranch !== currentRef(queries)
                 ? { branch: model.selectedBranch }
                 : {}),
             };
@@ -2012,6 +2111,18 @@ export const NewThreadViewNoDeps = Html.component({
     catalog: {
       query: LiveComposerCatalog,
       args: ({ model }) => ({ environmentId: model.selectedEnvironmentId }),
+      restore: false,
+      dropPrevious: true,
+    },
+    // apps/web decides the repository and its current branch from git status, not the ref list.
+    status: {
+      query: LiveVcsStatus,
+      args: ({ model, props, queries }) => {
+        const project = projectOf(model, props, environmentFactsOf(queries));
+        return project === undefined
+          ? undefined
+          : { environmentId: model.selectedEnvironmentId, cwd: project.workspaceRoot };
+      },
       restore: false,
       dropPrevious: true,
     },
@@ -2105,6 +2216,8 @@ export const NewThreadViewNoDeps = Html.component({
       previousWorktree: null,
       projectQuery: "",
       projectOrder: [],
+      environmentOrder: [],
+      pinHighlight: null,
       favicons: {},
       startFromOrigin: session.startFromOrigin,
       worktreePath: session.worktreePath,
@@ -2264,9 +2377,9 @@ export const NewThreadViewNoDeps = Html.component({
           held.submission,
           $.reads.i18n.locale,
         );
-        return $.evolve({ ...step.patch, heldSend: null }).run(...step.commands);
+        return $.evolve({ heldSend: null, ...step.patch }).run(...step.commands);
       }
-      // The send waits for the new machine's project, config and refs (`LoadedHeldSendMachine`).
+      // The send waits for the new machine's project, config and status (`LoadedHeldSendMachine`).
       return $.evolve({ ...retargetAuto($.model, option), heldSend: { ...held, moving: true } });
     },
     LoadedHeldSendMachine: ($) => {
@@ -2280,7 +2393,7 @@ export const NewThreadViewNoDeps = Html.component({
         held.submission,
         $.reads.i18n.locale,
       );
-      return $.evolve({ ...step.patch, heldSend: null }).run(...step.commands);
+      return $.evolve({ heldSend: null, ...step.patch }).run(...step.commands);
     },
     PickedAddToMachine: ($, { targetEnvironmentId }) =>
       $.evolve({ picker: "none", addToMachine: { targetEnvironmentId } }),
@@ -2348,12 +2461,20 @@ export const NewThreadViewNoDeps = Html.component({
               preferred: project ?? null,
             }).map((row) => row.key)
           : $.model.projectOrder;
+      const environmentOrder =
+        picker === "environment" || picker === "run-context"
+          ? projectEnvironments($.props, project, isScratchDraft($.model, project, facts)).map(
+              (env) => env.environmentId,
+            )
+          : $.model.environmentOrder;
       const opened = $.evolve({
         picker,
         branchQuery: "",
         projectQuery: "",
         repositoryFilter: "",
         projectOrder,
+        environmentOrder,
+        pinHighlight: null,
       });
       // A repository can get its first commit outside the app, so the list is read again.
       return picker === "repositories" && project !== undefined
@@ -2371,7 +2492,23 @@ export const NewThreadViewNoDeps = Html.component({
       return args === undefined ? $.model : $.run(RefreshWorktreeRepositories.make(args));
     },
     RequestedClosePicker: ($) =>
-      $.evolve({ picker: "none", branchQuery: "", projectQuery: "", repositoryFilter: "" }),
+      $.evolve({
+        picker: "none",
+        branchQuery: "",
+        projectQuery: "",
+        repositoryFilter: "",
+        pinHighlight: null,
+      }),
+    HighlightedPickerRow: ($, { value }) => $.evolve({ pinHighlight: value }),
+    // Focus stays in the search field (`aria-activedescendant`), so the row is scrolled to.
+    MovedProjectHighlight: ($, { key }) =>
+      $.evolve({ pinHighlight: key }).run(
+        key === ADD_PROJECT_ROW
+          ? HtmlCommand.scrollIntoView(AddProjectRowRef, () => Component.noop, { block: "nearest" })
+          : HtmlCommand.scrollIntoView(ProjectRowRef.at(key), () => Component.noop, {
+              block: "nearest",
+            }),
+      ),
     UpdatedBranchQuery: ($, { query }) => $.evolve({ branchQuery: query }),
     // A branch picked by hand keeps the draft on this machine (apps/web's "manual").
     PickedBranch: ($, { branch }) => {
@@ -2501,6 +2638,14 @@ export const NewThreadViewNoDeps = Html.component({
       cwd === projectOf($.model, $.props, environmentFactsOf($.queries))?.workspaceRoot
         ? $.evolve({ refs, refsCwd: cwd })
         : $.model,
+    LoadedSelectedRef: ($, { cwd, ref }) => {
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      if (cwd !== project?.workspaceRoot) return $.model;
+      const refs = $.model.refsCwd === cwd ? $.model.refs : [];
+      return refs.some((listed) => listed.name === ref.name)
+        ? $.model
+        : $.evolve({ refs: [...refs, ref], refsCwd: cwd });
+    },
     SubmittedComposerPrompt: (
       $,
       { text, attachments, modelOptions, threadMentions, background },
@@ -2586,6 +2731,10 @@ export const NewThreadViewNoDeps = Html.component({
       const write = terminalWrite(draftPanelKeyOf($.model, project), $.reads);
       return write === null ? $.model : $.run(write);
     },
+    RequestedAddToComposer: ($, { handoff }) =>
+      $.model.draftId === null
+        ? $.model
+        : $.run(AddHandoff.make({ key: draftComposerKey($.model.draftId), handoff })),
     RequestedOpenTerminal: ($) => {
       const project = projectOf($.model, $.props, environmentFactsOf($.queries));
       const write = terminalWrite(draftPanelKeyOf($.model, project), $.reads, true);
@@ -2654,7 +2803,7 @@ export const NewThreadViewNoDeps = Html.component({
             previousWorktree: seed,
             envMode: (mode) => (mode === "previous" && seed === null ? "local" : mode),
           }),
-    UpdatedProjectQuery: ($, { query }) => $.evolve({ projectQuery: query }),
+    UpdatedProjectQuery: ($, { query }) => $.evolve({ projectQuery: query, pinHighlight: null }),
     PressedAddProject: ($) =>
       $.evolve({ picker: "none", projectQuery: "" }).emit(NewThreadEvents.RequestedAddProject()),
     PressedNewThreadInProject: ($, { project }) =>
@@ -2675,6 +2824,19 @@ export const NewThreadViewNoDeps = Html.component({
         }),
       ),
     FailedPinProject: ($, { message }) => $.evolve({ error: message }),
+    PressedPinEnvironment: ($, { environmentId, pinned }) =>
+      $.run(
+        setEnvironmentPinned(environmentId, pinned, (error) =>
+          NewThreadMessage.CompletedPinEnvironment({ pinned, error }),
+        ),
+      ),
+    CompletedPinEnvironment: ($, { pinned, error }) =>
+      error === null
+        ? $.model
+        : $.send(
+            Toast.Owner,
+            environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
+          ),
     PressedCreateRef: ($, { name }) => {
       const project = projectOf($.model, $.props, environmentFactsOf($.queries));
       return project === undefined
@@ -2703,7 +2865,7 @@ export const NewThreadViewNoDeps = Html.component({
       const workspaces = offersWorkspaceModes(
         $.model,
         project,
-        facts,
+        $.queries,
         repositoriesOf($.queries.repositories).tracksGitRepositories,
       );
       const environments = draftEnvironmentsOf($.model, $.props, facts);
@@ -2713,7 +2875,7 @@ export const NewThreadViewNoDeps = Html.component({
             ? $.evolve({ picker: "workspace" })
             : $.model;
         case "composer.branch":
-          return workspaces && isRepoOf($.model)
+          return workspaces && isRepoOf($.queries)
             ? $.evolve({ picker: "branch", branchQuery: "" })
             : $.model;
         case "composer.previousWorktree":
@@ -2756,6 +2918,8 @@ export const NewThreadViewNoDeps = Html.component({
       model.draftThreadId === null
         ? null
         : { environmentId: model.selectedEnvironmentId, threadId: model.draftThreadId };
+    const selectedRefLookup = selectedRefLookupOf(model, project, queries);
+    const needsDefaultBase = needsDefaultWorktreeBase(model, project, facts, queries);
     return [
       Subscription.make("thread", thread === null ? "" : scopedThreadKey(thread), () =>
         Stream.succeed(NewThreadMessage.ReportedThread({ thread })),
@@ -2792,15 +2956,16 @@ export const NewThreadViewNoDeps = Html.component({
               Stream.map(() => NewThreadMessage.ElapsedMachineCheckInterval()),
             ),
         ),
-      // A send moved by load balancing goes once its new machine has what a send reads.
+      // A held send goes once its machine has what a send reads.
       held !== null &&
         held.moving &&
         project !== undefined &&
         facts.config !== null &&
         facts.catalog !== null &&
-        model.refsCwd === project.workspaceRoot &&
+        checkoutStatusSettled(queries) &&
         queries.repositories !== undefined &&
         !AsyncResult.isInitial(queries.repositories) &&
+        !(needsDefaultBase && listedRefsOf(model, project) === null) &&
         Subscription.make("held-send", `${model.selectedEnvironmentId}:${project.id}`, () =>
           Stream.succeed(NewThreadMessage.LoadedHeldSendMachine()),
         ),
@@ -2819,9 +2984,29 @@ export const NewThreadViewNoDeps = Html.component({
           },
           { preventDefault: true },
         ),
-      // Refs follow the selected project's checkout; projects can arrive after the view mounts.
+      // apps/web's needsRemoteBranchCheck: a New worktree from remote names its base's kind.
+      selectedRefLookup !== null &&
+        Subscription.make("selected-ref", [selectedRefLookup.cwd, selectedRefLookup.name], () =>
+          Stream.fromEffect(
+            Effect.flatMap(ComposerApi.ComposerApi, (api) =>
+              api.listDraftRefs(selectedRefLookup.cwd, selectedRefLookup.name),
+            ),
+          ).pipe(
+            Stream.flatMap((refs) => {
+              const found = refs.find((ref) => ref.name === selectedRefLookup.name);
+              return found === undefined
+                ? Stream.empty
+                : Stream.succeed(
+                    NewThreadMessage.LoadedSelectedRef({ cwd: selectedRefLookup.cwd, ref: found }),
+                  );
+            }),
+          ),
+        ),
+      // apps/web lists the checkout's refs while the branch menu is open, and for a New worktree's
+      // default base; opening the menu lists them again.
       project !== undefined &&
-        Subscription.make("refs", project.workspaceRoot, (cwd) =>
+        (model.picker === "branch" || needsDefaultBase) &&
+        Subscription.make("refs", [project.workspaceRoot, model.picker === "branch"], ([cwd]) =>
           Stream.fromEffect(
             Effect.gen(function* () {
               const refs = yield* Effect.flatMap(ComposerApi.ComposerApi, (api) =>
@@ -2938,7 +3123,11 @@ export const NewThreadViewNoDeps = Html.component({
     const environment = environments.find(
       (env) => env.environmentId === model.selectedEnvironmentId,
     );
-    const environmentOptions = projectEnvironments(h.props, project, scratchDraft);
+    const pickerOpen = model.picker === "environment" || model.picker === "run-context";
+    const environmentOptions = keepOrderWhileOpen(
+      projectEnvironments(h.props, project, scratchDraft),
+      pickerOpen ? model.environmentOrder : null,
+    );
     const activeOption = environmentOptions.find(
       (env) => env.environmentId === model.selectedEnvironmentId,
     );
@@ -2985,12 +3174,12 @@ export const NewThreadViewNoDeps = Html.component({
       fileCopy?.failures == null
         ? null
         : { failures: fileCopy.failures, targetLabel: fileCopy.targetLabel };
-    const isRepo = isRepoOf(model);
+    const isRepo = isRepoOf(h.queries);
     const repositories = repositoriesOf(h.queries.repositories);
     const workspaces = offersWorkspaceModes(
       model,
       project,
-      facts,
+      h.queries,
       repositories.tracksGitRepositories,
     );
     const envMode = extraModels.length > 0 ? "worktree" : model.envMode;
@@ -2999,7 +3188,11 @@ export const NewThreadViewNoDeps = Html.component({
     const branch =
       envMode === "previous"
         ? (model.selectedBranch ?? previous?.branch ?? null)
-        : (model.selectedBranch ?? currentRef(model));
+        : (model.selectedBranch ??
+          (needsDefaultWorktreeBase(model, project, facts, h.queries)
+            ? defaultWorktreeBaseOf(model, project)
+            : null) ??
+          currentRef(h.queries));
     const branchQuery = model.branchQuery.trim();
     const normalizedBranchQuery = foldRefSearchText(branchQuery);
     const sanitizedBranchQuery = sanitizeNewRefName(normalizedBranchQuery);
@@ -3040,11 +3233,42 @@ export const NewThreadViewNoDeps = Html.component({
       model.picker === "project" ? [...rows].sort((a, b) => rank(a) - rank(b)) : rows;
     const showProjectEnvironments =
       new Set(rows.flatMap((row) => row.members.map((member) => member.environmentId))).size > 1;
-    const projectQuery = model.projectQuery.trim().toLowerCase();
-    const rowMatches =
-      projectQuery.length === 0
-        ? orderedRows
-        : orderedRows.filter((row) => row.label.toLowerCase().includes(projectQuery));
+    const projectQuery = model.projectQuery.trim();
+    const rowMatches = orderedRows.filter((row) => comboboxContains(row.label, projectQuery));
+    // apps/web's autoHighlight: the first row is highlighted until the arrows or the pointer move it.
+    const pickerKeys = [
+      ...rowMatches.map((row) => row.key),
+      ...(projectQuery.length === 0 ? [ADD_PROJECT_ROW] : []),
+    ];
+    const highlightedKey =
+      model.pinHighlight !== null && pickerKeys.includes(model.pinHighlight)
+        ? model.pinHighlight
+        : (pickerKeys[0] ?? null);
+    const highlightedRow = rowMatches.find((row) => row.key === highlightedKey);
+    const projectSearchKey = (press: Html.KeyPayload) => {
+      // apps/web: the thread pin shortcut pins the highlighted project.
+      if (highlightedRow !== undefined && isPinShortcut(press, keybindings)) {
+        return NewThreadMessage.PressedPinProject({
+          project: projectRefOf(highlightedRow.target),
+          members: highlightedRow.members.map(projectRefOf),
+          pinned: !highlightedRow.pinned,
+        });
+      }
+      if (press.key === "ArrowDown" || press.key === "ArrowUp") {
+        if (pickerKeys.length === 0) return undefined;
+        const at = highlightedKey === null ? -1 : pickerKeys.indexOf(highlightedKey);
+        const step = press.key === "ArrowDown" ? 1 : -1;
+        const next = pickerKeys[(at + step + pickerKeys.length) % pickerKeys.length];
+        return next === undefined
+          ? undefined
+          : NewThreadMessage.MovedProjectHighlight({ key: next });
+      }
+      if (press.key !== "Enter" || press.composing) return undefined;
+      if (highlightedKey === ADD_PROJECT_ROW) return NewThreadMessage.PressedAddProject();
+      return highlightedRow === undefined
+        ? undefined
+        : NewThreadMessage.SelectedProject({ project: projectRefOf(highlightedRow.target) });
+    };
     const avatar = (target: ProjectItem) =>
       ProjectAvatar(h, {
         title: target.title,
@@ -3123,6 +3347,42 @@ export const NewThreadViewNoDeps = Html.component({
         );
     };
 
+    const environmentPinButton = (env: EnvironmentOption) => {
+      const action = env.pinned
+        ? m(msg`Unpin ${{ name: env.label }}`)
+        : m(msg`Pin ${{ name: env.label }}`);
+      const keys = shortcut("thread.pin");
+      return Button(h, {
+        variant: "ghost-muted",
+        size: "icon-xs",
+        onPress: NewThreadMessage.PressedPinEnvironment({
+          environmentId: env.environmentId,
+          pinned: !env.pinned,
+        }),
+      })
+        .attr("tabindex", "-1")
+        .attr("aria-label", action)
+        .attr("title", keys === null ? action : m(msg`${{ action }} (${{ shortcut: keys }})`))
+        .class(
+          "group/pin shrink-0",
+          env.pinned ? "" : "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100",
+        )
+        .children(
+          env.pinned
+            ? [
+                h.span
+                  .key("pin")
+                  .class("inline-flex group-hover/pin:hidden")
+                  .children(LucideIcon(h, Pin, { size: 14 })),
+                h.span
+                  .key("unpin")
+                  .class("hidden group-hover/pin:inline-flex")
+                  .children(LucideIcon(h, PinOff, { size: 14 })),
+              ]
+            : LucideIcon(h, Pin, { size: 14 }),
+        );
+    };
+
     const projectTriggerLabel = scratchDraft
       ? m(msg("No project"))
       : (projectTitle ?? m(msg("Choose a project")));
@@ -3165,9 +3425,16 @@ export const NewThreadViewNoDeps = Html.component({
                   onUpdate: (query) => NewThreadMessage.UpdatedProjectQuery({ query }),
                 })
                   .attr("type", "search")
+                  .attr("role", "combobox")
+                  .attr("aria-expanded", "true")
+                  .attr(
+                    "aria-activedescendant",
+                    highlightedKey === null ? undefined : projectRowId(highlightedKey),
+                  )
                   .attr("aria-label", m(msg("Search projects")))
                   .attr("placeholder", m(msg("Search projects...")))
-                  .attr("autofocus", ""),
+                  .attr("autofocus", "")
+                  .on("keydown", projectSearchKey, { preventDefault: true }),
               ),
               h.div
                 .attr("role", "listbox")
@@ -3186,35 +3453,57 @@ export const NewThreadViewNoDeps = Html.component({
                               member.environmentId === project.environmentId &&
                               member.id === project.id,
                           );
-                        return h.div
-                          .key(row.key)
-                          .attr("role", "none")
-                          .class(
-                            "group/row flex w-full min-w-0 items-center gap-1 rounded-sm pe-1",
-                            selected ? "bg-accent" : "",
-                          )
-                          .children(
-                            Button(h, {
-                              variant: "ghost",
-                              size: "sm",
-                              align: "start",
-                              gap: "md",
-                              weight: "normal",
-                              onPress: NewThreadMessage.SelectedProject({
-                                project: projectRefOf(row.target),
-                              }),
-                            })
-                              .attr("role", "option")
-                              .attr("aria-selected", selected ? "true" : "false")
-                              .attr("aria-label", row.label)
-                              .class("min-w-0 flex-1")
-                              .children(
-                                avatar(row.target),
-                                h.span.class("truncate").children(row.label),
-                              ),
-                            pinButton(row),
-                            showProjectEnvironments && environmentBadge(row),
-                          );
+                        const highlighted = row.key === highlightedKey;
+                        return (
+                          h.div
+                            .key(row.key)
+                            .ref(ProjectRowRef.at(row.key))
+                            .attr("role", "none")
+                            .attr("data-highlighted", highlighted ? "" : undefined)
+                            .class(
+                              "group/row flex w-full min-w-0 items-center gap-1 rounded-sm pe-1",
+                              highlighted ? "bg-accent" : "",
+                            )
+                            .on("pointerenter", () =>
+                              NewThreadMessage.HighlightedPickerRow({ value: row.key }),
+                            )
+                            // The focused row is the highlighted one: the thread pin shortcut pins it.
+                            .on(
+                              "keydown",
+                              (press) =>
+                                isPinShortcut(press, keybindings)
+                                  ? NewThreadMessage.PressedPinProject({
+                                      project: projectRefOf(row.target),
+                                      members: row.members.map(projectRefOf),
+                                      pinned: !row.pinned,
+                                    })
+                                  : undefined,
+                              { preventDefault: true },
+                            )
+                            .children(
+                              Button(h, {
+                                variant: "ghost",
+                                size: "sm",
+                                align: "start",
+                                gap: "md",
+                                weight: "normal",
+                                onPress: NewThreadMessage.SelectedProject({
+                                  project: projectRefOf(row.target),
+                                }),
+                              })
+                                .attr("id", projectRowId(row.key))
+                                .attr("role", "option")
+                                .attr("aria-selected", selected ? "true" : "false")
+                                .attr("aria-label", row.label)
+                                .class("min-w-0 flex-1")
+                                .children(
+                                  avatar(row.target),
+                                  h.span.class("truncate").children(row.label),
+                                ),
+                              pinButton(row),
+                              showProjectEnvironments && environmentBadge(row),
+                            )
+                        );
                       }),
                   projectQuery.length === 0 &&
                     Button(h, {
@@ -3226,8 +3515,14 @@ export const NewThreadViewNoDeps = Html.component({
                       onPress: NewThreadMessage.PressedAddProject(),
                     })
                       .key("add-project")
+                      .ref(AddProjectRowRef)
+                      .attr("id", projectRowId(ADD_PROJECT_ROW))
                       .attr("role", "option")
-                      .class("w-full")
+                      .attr("data-highlighted", highlightedKey === ADD_PROJECT_ROW ? "" : undefined)
+                      .class("w-full", highlightedKey === ADD_PROJECT_ROW ? "bg-accent" : "")
+                      .on("pointerenter", () =>
+                        NewThreadMessage.HighlightedPickerRow({ value: ADD_PROJECT_ROW }),
+                      )
                       .children(
                         LucideIcon(h, FolderPlus, { size: 14 }),
                         h.span.children(m(msg("Add project"))),
@@ -3317,6 +3612,49 @@ export const NewThreadViewNoDeps = Html.component({
         ? undefined
         : NewThreadMessage.SelectedEnvironment({ environmentId: picked.environmentId });
     };
+    // apps/web's handleHighlightedPinKeyDown: the thread pin shortcut pins the highlighted machine.
+    const pinHighlightedMachine = (press: Html.KeyPayload) => {
+      const env = environmentOptions.find((option) => option.environmentId === model.pinHighlight);
+      return env !== undefined && isPinShortcut(press, keybindings)
+        ? NewThreadMessage.PressedPinEnvironment({
+            environmentId: env.environmentId,
+            pinned: !env.pinned,
+          })
+        : undefined;
+    };
+    // apps/web's RunContextSelector rows: pinned machines first, a separator, and a pin per row.
+    // The pin sits beside the item, so pressing it does not pick the machine.
+    const machineRows = (
+      menu: Parameters<typeof Menu.RadioItem>[1] & Parameters<typeof Menu.Separator>[1],
+    ) =>
+      environmentOptions.map((env, index) =>
+        h.div
+          .key(env.environmentId)
+          .attr("role", "none")
+          .class("group/row flex min-w-0 flex-col")
+          .children(
+            isPinnedSectionBoundary(environmentOptions, index, (option) => option.pinned)
+              ? Menu.Separator(h, menu)
+              : null,
+            h.div
+              .attr("role", "none")
+              .class("flex min-w-0 items-center gap-1")
+              .children(
+                Menu.RadioItem(h, menu, { value: env.environmentId, closeOnClick: true })
+                  .attr("aria-label", env.label)
+                  .class("min-w-0 flex-1")
+                  .children(
+                    h.span
+                      .class("col-start-2 flex min-w-0 items-center gap-1.5")
+                      .children(
+                        MachineIcon(h, env.machine, 12),
+                        h.span.class("min-w-0 flex-1 truncate").children(env.label),
+                      ),
+                  ),
+                environmentPinButton(env),
+              ),
+          ),
+      );
     const environmentControl = canPickEnvironment
       ? Menu.Root(h, {
           key: "environment",
@@ -3334,6 +3672,7 @@ export const NewThreadViewNoDeps = Html.component({
           onEmit: Menu.events(h, {
             ...pickerEvents("environment"),
             onPick: pickedMachine,
+            onHighlight: (value) => NewThreadMessage.HighlightedPickerRow({ value }),
           }),
           view: (menu) =>
             h.span.class("inline-flex min-w-0 max-w-full").children(
@@ -3352,36 +3691,27 @@ export const NewThreadViewNoDeps = Html.component({
               Menu.Popup(h, menu)
                 .attr("aria-label", m(msg("Run on")))
                 .children(
-                  menu.group({ element: h.div, group: "run-on" }).children(
-                    Menu.GroupLabel(h, menu, { group: "run-on" }).children(m(msg("Run on"))),
-                    menu.radioGroup(h.div).children(
-                      autoOffered && autoItem(menu),
-                      environmentOptions.map((env) =>
-                        Menu.RadioItem(h, menu, { value: env.environmentId, closeOnClick: true })
-                          .key(env.environmentId)
-                          .attr("aria-label", env.label)
+                  menu
+                    .group({ element: h.div, group: "run-on" })
+                    // The kit owns the popup's own keydown; the focused item's bubbles through here.
+                    .on("keydown", pinHighlightedMachine, { preventDefault: true })
+                    .children(
+                      Menu.GroupLabel(h, menu, { group: "run-on" }).children(m(msg("Run on"))),
+                      menu
+                        .radioGroup(h.div)
+                        .children(autoOffered && autoItem(menu), machineRows(menu)),
+                      addTargets.length > 0 &&
+                        Menu.Item(h, menu, { value: ADD_MACHINE_VALUE, closeOnClick: true })
+                          .key(ADD_MACHINE_VALUE)
                           .children(
                             h.span
-                              .class("col-start-2 flex min-w-0 items-center gap-1.5")
+                              .class(ADD_TO_MACHINE_LABEL)
                               .children(
-                                MachineIcon(h, env.machine, 12),
-                                h.span.class("min-w-0 truncate").children(env.label),
+                                LucideIcon(h, Plus, { size: 12 }).attr("aria-hidden", "true"),
+                                m(msg("Add to another machine")),
                               ),
                           ),
-                      ),
                     ),
-                    addTargets.length > 0 &&
-                      Menu.Item(h, menu, { value: ADD_MACHINE_VALUE, closeOnClick: true })
-                        .key(ADD_MACHINE_VALUE)
-                        .children(
-                          h.span
-                            .class(ADD_TO_MACHINE_LABEL)
-                            .children(
-                              LucideIcon(h, Plus, { size: 12 }).attr("aria-hidden", "true"),
-                              m(msg("Add to another machine")),
-                            ),
-                        ),
-                  ),
                 ),
             ),
         })
@@ -3527,6 +3857,7 @@ export const NewThreadViewNoDeps = Html.component({
       },
       onEmit: Menu.events(h, {
         ...pickerEvents("run-context"),
+        onHighlight: (value) => NewThreadMessage.HighlightedPickerRow({ value }),
         onPick: (value) => {
           if (value === ADD_MACHINE_VALUE) return undefined;
           const machine = pickedMachine(value);
@@ -3558,85 +3889,79 @@ export const NewThreadViewNoDeps = Html.component({
             .class(previous === null ? "" : "w-[min(21rem,calc(100vw-2rem))]")
             .children(
               canPickEnvironment &&
-                menu.group({ element: h.div, group: "run-context-machine" }).children(
-                  Menu.GroupLabel(h, menu, { group: "run-context-machine" }).children(
-                    m(msg("Run on")),
-                  ),
-                  menu.radioGroup(h.div).children(
-                    autoOffered && autoItem(menu),
-                    environmentOptions.map((env) =>
-                      Menu.RadioItem(h, menu, { value: env.environmentId, closeOnClick: true })
-                        .key(env.environmentId)
-                        .attr("aria-label", env.label)
-                        .children(
-                          h.span
-                            .class("col-start-2 flex min-w-0 items-center gap-1.5")
-                            .children(
-                              MachineIcon(h, env.machine, 12),
-                              h.span.class("min-w-0 truncate").children(env.label),
-                            ),
-                        ),
+                menu
+                  .group({ element: h.div, group: "run-context-machine" })
+                  .on("keydown", pinHighlightedMachine, { preventDefault: true })
+                  .children(
+                    Menu.GroupLabel(h, menu, { group: "run-context-machine" }).children(
+                      m(msg("Run on")),
                     ),
-                  ),
-                  // apps/web's "Add to another machine" submenu, one item per machine.
-                  addTargets.length > 0 &&
-                    Menu.Root(h, {
-                      key: "add-machine-submenu",
-                      props: {
-                        open: model.picker === "add-machine",
-                        items: addTargets.map((target) => ({
-                          value: target.environmentId,
-                          label: target.label,
-                        })),
-                        parentItem: ADD_MACHINE_VALUE,
-                      },
-                      onEmit: Menu.events(h, {
-                        onOpen: () =>
-                          NewThreadMessage.RequestedOpenPicker({ picker: "add-machine" }),
-                        onClose: () =>
-                          NewThreadMessage.RequestedOpenPicker({ picker: "run-context" }),
-                        onPick: (value) => {
-                          const target = addTargets.find((entry) => entry.environmentId === value);
-                          return target === undefined
-                            ? undefined
-                            : NewThreadMessage.PickedAddToMachine({
-                                targetEnvironmentId: target.environmentId,
-                              });
+                    menu
+                      .radioGroup(h.div)
+                      .children(autoOffered && autoItem(menu), machineRows(menu)),
+                    // apps/web's "Add to another machine" submenu, one item per machine.
+                    addTargets.length > 0 &&
+                      Menu.Root(h, {
+                        key: "add-machine-submenu",
+                        props: {
+                          open: model.picker === "add-machine",
+                          items: addTargets.map((target) => ({
+                            value: target.environmentId,
+                            label: target.label,
+                          })),
+                          parentItem: ADD_MACHINE_VALUE,
                         },
-                      }),
-                      view: (submenu) =>
-                        h.div.class("contents").children(
-                          Menu.SubmenuTrigger(h, menu, submenu, {
-                            value: ADD_MACHINE_VALUE,
-                            onOpen: NewThreadMessage.RequestedOpenPicker({ picker: "add-machine" }),
-                          }).children(
-                            h.span
-                              .class(ADD_TO_MACHINE_LABEL)
-                              .children(
-                                LucideIcon(h, Plus, { size: 12 }).attr("aria-hidden", "true"),
-                                h.span
-                                  .class("min-w-0 truncate")
-                                  .children(m(msg("Add to another machine"))),
-                              ),
-                            Menu.SubmenuChevron(h),
-                          ),
-                          Menu.Popup(h, submenu).children(
-                            addTargets.map((target) =>
-                              Menu.Item(h, submenu, { value: target.environmentId })
-                                .key(target.environmentId)
+                        onEmit: Menu.events(h, {
+                          onOpen: () =>
+                            NewThreadMessage.RequestedOpenPicker({ picker: "add-machine" }),
+                          onClose: () =>
+                            NewThreadMessage.RequestedOpenPicker({ picker: "run-context" }),
+                          onPick: (value) => {
+                            const target = addTargets.find(
+                              (entry) => entry.environmentId === value,
+                            );
+                            return target === undefined
+                              ? undefined
+                              : NewThreadMessage.PickedAddToMachine({
+                                  targetEnvironmentId: target.environmentId,
+                                });
+                          },
+                        }),
+                        view: (submenu) =>
+                          h.div.class("contents").children(
+                            Menu.SubmenuTrigger(h, menu, submenu, {
+                              value: ADD_MACHINE_VALUE,
+                              onOpen: NewThreadMessage.RequestedOpenPicker({
+                                picker: "add-machine",
+                              }),
+                            }).children(
+                              h.span
+                                .class(ADD_TO_MACHINE_LABEL)
                                 .children(
+                                  LucideIcon(h, Plus, { size: 12 }).attr("aria-hidden", "true"),
                                   h.span
-                                    .class("flex min-w-0 items-center gap-1.5")
-                                    .children(
-                                      MachineIcon(h, target.machine, 12),
-                                      h.span.class("min-w-0 truncate").children(target.label),
-                                    ),
+                                    .class("min-w-0 truncate")
+                                    .children(m(msg("Add to another machine"))),
                                 ),
+                              Menu.SubmenuChevron(h),
+                            ),
+                            Menu.Popup(h, submenu).children(
+                              addTargets.map((target) =>
+                                Menu.Item(h, submenu, { value: target.environmentId })
+                                  .key(target.environmentId)
+                                  .children(
+                                    h.span
+                                      .class("flex min-w-0 items-center gap-1.5")
+                                      .children(
+                                        MachineIcon(h, target.machine, 12),
+                                        h.span.class("min-w-0 truncate").children(target.label),
+                                      ),
+                                  ),
+                              ),
                             ),
                           ),
-                        ),
-                    }),
-                ),
+                      }),
+                  ),
               canPickEnvironment && Menu.Separator(h, menu),
               menu.group({ element: h.div, group: "run-context-workspace" }).children(
                 Menu.GroupLabel(h, menu, { group: "run-context-workspace" }).children(
@@ -4541,6 +4866,7 @@ export const NewThreadViewNoDeps = Html.component({
             terminalOpen,
             ...(detailsAvailable ? { detailsOpen: detailsPopover } : {}),
             environmentId: model.selectedEnvironmentId,
+            besideComposer: true,
             // A tab closed here reopens on this draft's page.
             ...(model.draftId === null
               ? {}
@@ -4563,6 +4889,8 @@ export const NewThreadViewNoDeps = Html.component({
                 return NewThreadMessage.PressedToggleTerminal();
               case "RequestedToggleDetails":
                 return NewThreadMessage.PressedToggleDetails();
+              case "RequestedAddToComposer":
+                return NewThreadMessage.RequestedAddToComposer(event);
               default:
                 return undefined;
             }
@@ -4598,10 +4926,12 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       LiveServerConfig.layer,
       LiveComposerCatalog.layer,
       LiveWorktreeRepositories.layer,
+      LiveVcsStatus.layer,
       LiveClientSettings.layer,
       GetSourceControlWriteAccess.layer,
       ListIgnoredFiles.layer,
       PinProjectGroup.layer,
+      SetEnvironmentPinned.layer,
       ShowNativeMenu.layer,
       // These reach other machines, and outlive a draft moving between them.
       CheckMachines.layer,

@@ -1,5 +1,6 @@
 import {
   AuthProvidersManageScope,
+  isManagedDriverAllowed,
   CloudSpeechError,
   CloudSpeechKeys,
   type CloudSpeechProvider,
@@ -122,6 +123,8 @@ import {
 } from "../components/composer/appsWebDraftImport.ts";
 import type { UploadedAttachment } from "../model.ts";
 import * as Environments from "./Environments.ts";
+import { welcomeGuidesInstance } from "../components/onboarding/welcomeLogic.ts";
+import { welcomeSetupFor } from "../components/onboarding/welcomeSetupLogic.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import * as AttachmentUploads from "./AttachmentUploads.ts";
 import type { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
@@ -379,8 +382,8 @@ export class ComposerApi extends Context.Service<
       input: LaunchThreadInput,
       threadId?: ThreadId,
     ) => Effect.Effect<ThreadId, ComposerError>;
-    /** A new-thread draft's branches, each with the worktree it is checked out in. */
-    readonly listDraftRefs: (cwd: string) => Effect.Effect<ReadonlyArray<DraftRef>>;
+    /** A new-thread draft's branches, each with the worktree it is checked out in; `query` finds a few by name. */
+    readonly listDraftRefs: (cwd: string, query?: string) => Effect.Effect<ReadonlyArray<DraftRef>>;
     /** apps/web's resolvePreviousWorktreeSeed: the project's most recently updated worktree. */
     readonly previousWorktree: (projectId: ProjectId) => Stream.Stream<PreviousWorktree | null>;
     /** Whether the project tracks folders, so a worktree thread can take its repositories. */
@@ -702,6 +705,11 @@ const providerStatusMessage = (status: ServerProvider, providerName: string): st
 const providerStatusNoticeOf = (
   environmentId: EnvironmentId,
   status: ServerProvider,
+  welcome: {
+    readonly canManage: boolean;
+    readonly guided: boolean;
+    readonly computer: string | null;
+  },
 ): ProviderStatusNotice | null => {
   const key = providerStatusKey(status);
   if (key === null) return null;
@@ -727,6 +735,10 @@ const providerStatusNoticeOf = (
     status: status.status,
     message: incompatible?.message ?? providerStatusMessage(status, providerName),
     hasSetup: hasProviderSetup(status),
+    welcomeSetup: welcome.canManage ? welcomeSetupFor(status) : null,
+    welcomeGuided: welcome.guided,
+    environmentId,
+    computer: welcome.computer,
   };
 };
 
@@ -1337,9 +1349,11 @@ const make = Effect.gen(function* () {
     return result.threadId;
   });
 
-  const listDraftRefs = (cwd: string) =>
+  const listDraftRefs = (cwd: string, query?: string) =>
     rpc.client.pipe(
-      Effect.flatMap((client) => client[WS_METHODS.vcsListRefs]({ cwd })),
+      Effect.flatMap((client) =>
+        client[WS_METHODS.vcsListRefs](query === undefined ? { cwd } : { cwd, query, limit: 10 }),
+      ),
       Effect.map((result) =>
         result.refs.map((ref): DraftRef => ({
           name: ref.name,
@@ -1910,6 +1924,9 @@ const make = Effect.gen(function* () {
   }) {
     const client = yield* rpc.client;
     const environmentId = yield* rpc.environmentId;
+    const startedProvider = Option.getOrNull(
+      yield* Stream.runHead(servers.config(environmentId)),
+    )?.providers.find((provider) => provider.instanceId === input.instanceId);
     const result = yield* client[WS_METHODS.serverRefreshProviders]({
       instanceId: input.instanceId,
       cwd: input.cwd,
@@ -1918,13 +1935,18 @@ const make = Effect.gen(function* () {
       ...(servers.subscription.providerCatalogsOnDemand === true
         ? { providerCatalogsOnDemand: true }
         : {}),
+      // The held slash commands and skills are stale or missing, so the reply brings the current.
+      ...(startedProvider?.catalogDigest !== undefined &&
+      startedProvider.loadedCatalogDigest !== startedProvider.catalogDigest
+        ? { machineCatalog: true }
+        : {}),
     });
     yield* servers.recordProviderRefresh(environmentId, {
       instanceId: input.instanceId,
       cwd: input.cwd,
       fresh: false,
       providers: result.providers,
-      startedProvider: undefined,
+      startedProvider,
     });
   });
 
@@ -1998,20 +2020,42 @@ const make = Effect.gen(function* () {
 
   const providerStatus = (instanceId: ProviderInstanceId) =>
     Stream.unwrap(
-      Effect.map(rpc.environmentId, (environmentId) =>
-        servers.config(environmentId).pipe(
+      Effect.gen(function* () {
+        const environmentId = yield* rpc.environmentId;
+        // Welcome refuses Set up without this, so the banner offers it only with it.
+        const canManage = yield* canManageProviders;
+        const entries = Option.getOrElse(
+          yield* Stream.runHead(environments.entries),
+          (): ReadonlyArray<Environments.EnvironmentEntry> => [],
+        );
+        const entry = entries.find((candidate) => candidate.environmentId === environmentId);
+        const computer =
+          entry === undefined ? null : Environments.environmentDisplayLabel(entry, entries);
+        return servers.config(environmentId).pipe(
           Stream.map((config) => {
             const status = config?.providers.find((p) => p.instanceId === instanceId);
-            return status === undefined ? null : providerStatusNoticeOf(environmentId, status);
+            if (config === null || status === undefined) return null;
+            const allowed = config.providers.filter((provider) =>
+              isManagedDriverAllowed(config.managedPolicy, provider.driver),
+            );
+            return providerStatusNoticeOf(environmentId, status, {
+              canManage,
+              guided: welcomeGuidesInstance(allowed, instanceId),
+              computer,
+            });
           }),
-        ),
-      ),
+        );
+      }),
     ).pipe(Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 
   const refreshProviderStatus = (instanceId: ProviderInstanceId) =>
     rpc.client.pipe(
       Effect.flatMap((client) =>
-        client[WS_METHODS.serverRefreshProviders]({ instanceId, refreshModels: true }),
+        client[WS_METHODS.serverRefreshProviders]({
+          instanceId,
+          refreshModels: true,
+          omitProviders: true,
+        }),
       ),
       Effect.ignore,
     );

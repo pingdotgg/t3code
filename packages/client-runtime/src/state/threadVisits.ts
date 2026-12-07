@@ -22,8 +22,9 @@ import { type ThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 
 // During an active turn the thread's updatedAt advances several times per
 // second, and every server-side visit is a full command dispatch plus a
-// broadcast to all shell subscribers.
-export const VISIT_DISPATCH_THROTTLE_MS = 10_000;
+// broadcast to all shell subscribers. Unseen completions and wakes still send at once.
+export const VISIT_DISPATCH_THROTTLE_MS = 60_000;
+export const VISIT_RETRY_THROTTLE_MS = 10_000;
 
 const IDLE_TRACKER: Atom.Atom<void> = Atom.make(undefined).pipe(
   Atom.withLabel("thread-visit-tracker:idle"),
@@ -37,10 +38,9 @@ interface VisitedShell {
   readonly opens?: { readonly openedAt: number } | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
   /**
-   * When a scheduled wake the user is looking at took effect. A wake later
-   * than `updatedAt` is an update the server never sent, so the watermark
-   * advances to it, and at once: leaving within the throttle would cancel
-   * the dispatch and keep the thread marked Woke.
+   * When a wake the user is looking at took effect. Any wake newer than
+   * `lastVisitedAt` bypasses the streaming throttle (and advances the watermark
+   * when later than `updatedAt`) so leaving clears Woke cleanly.
    */
   readonly wokeAt?: string | null | undefined;
 }
@@ -248,8 +248,8 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     // A rejected visit waits for a new session, even if streaming changes the shell.
     if (retryPending && hooks.sessionGeneration() === lastDispatchGeneration) return;
     const elapsed = hooks.now() - lastDispatchAt;
-    if (retryPending && elapsed < VISIT_DISPATCH_THROTTLE_MS) {
-      cancelTimer = hooks.schedule(VISIT_DISPATCH_THROTTLE_MS - elapsed, () =>
+    if (retryPending && elapsed < VISIT_RETRY_THROTTLE_MS) {
+      cancelTimer = hooks.schedule(VISIT_RETRY_THROTTLE_MS - elapsed, () =>
         onShell(hooks.shell()),
       );
       return;
@@ -292,7 +292,20 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     const hasUnseenCompletion =
       !Number.isNaN(completedAtMs) &&
       (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
-    if (hasUnseenCompletion || wakeIsLatest || elapsed >= VISIT_DISPATCH_THROTTLE_MS) {
+    // A sent or accepted wake visit covers the wake before its echo lands,
+    // so streaming in that window stays throttled.
+    const wakeSeenAtMs = Math.max(
+      Number.isNaN(lastVisitedAtMs) ? -Infinity : lastVisitedAtMs,
+      lastAcceptedUpdatedAt === null ? -Infinity : Date.parse(lastAcceptedUpdatedAt),
+      lastDispatchedUpdatedAt === null ? -Infinity : Date.parse(lastDispatchedUpdatedAt),
+    );
+    const hasUnseenWake = !Number.isNaN(wokeAtMs) && wokeAtMs > wakeSeenAtMs;
+    if (
+      retryPending ||
+      hasUnseenCompletion ||
+      hasUnseenWake ||
+      elapsed >= VISIT_DISPATCH_THROTTLE_MS
+    ) {
       dispatch(shell, visitedAt, false);
       return;
     }

@@ -5,7 +5,18 @@ import {
   togglePendingUserInputOptionSelection,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import { seedUserInputDraftAnswers } from "@t3tools/client-runtime/state/thread-requests";
-import { RuntimeRequestId } from "@t3tools/contracts";
+import {
+  RuntimeRequestId,
+  type ComposerContextRecord,
+  type PreviewAnnotationContextRecord,
+  type ReviewCommentContextRecord,
+  type ThreadContextRecord,
+} from "@t3tools/contracts";
+import {
+  projectComposerContextForProvider,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Schema from "effect/Schema";
 
 import type { PendingQuestion, QuestionAnswers, UserInputQuestion } from "../../model.ts";
@@ -145,4 +156,45 @@ export function withdrawDisplacedAnswer(
   if (before.length === 0) return after;
   if (!before.endsWith(DISPLACED_ANSWER_SEPARATOR)) return prompt;
   return after.length === 0 ? before.slice(0, -DISPLACED_ANSWER_SEPARATOR.length) : before + after;
+}
+
+/**
+ * apps/web's projectPendingUserInputAnswer: answers carry text, so a thread chip goes as a link
+ * to the thread, and a diff comment or preview annotation chip with its own text.
+ */
+export function projectQuestionAnswers(
+  answers: QuestionAnswers,
+  records: ReadonlyArray<ComposerContextRecord>,
+): QuestionAnswers {
+  const recordsById = new Map(
+    records
+      .filter(
+        (
+          record,
+        ): record is
+          | ThreadContextRecord
+          | ReviewCommentContextRecord
+          | PreviewAnnotationContextRecord =>
+          record.kind === "thread" ||
+          record.kind === "review-comment" ||
+          record.kind === "preview-annotation",
+      )
+      .map((record) => [record.contextId, record] as const),
+  );
+  if (recordsById.size === 0) return answers;
+  const project = (answer: string) =>
+    replaceComposerContextReferences(answer, (reference) => {
+      const record = recordsById.get(reference.contextId);
+      if (record === undefined || record.kind !== reference.kind) return reference.source;
+      if (record.kind === "thread") {
+        return formatThreadLink(record, reference.label);
+      }
+      return projectComposerContextForProvider({ text: reference.source, records: [record] });
+    });
+  return Object.fromEntries(
+    Object.entries(answers).map(([id, answer]) => [
+      id,
+      typeof answer === "string" ? project(answer) : answer,
+    ]),
+  );
 }

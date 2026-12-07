@@ -31,7 +31,9 @@ import { RunThreadMenuOp } from "./thread/threadMenu.ts";
 import type { ThreadItem } from "../model.ts";
 import { AppRoute } from "../routes.ts";
 import {
+  LoadCitedPage,
   LoadEarlier,
+  RefreshCheckoutStatus,
   RenameThread,
   ResolveRelatedThread,
   RestoreThreadBranch,
@@ -46,6 +48,7 @@ import {
   ThreadViewEvents,
   ThreadViewMessage,
 } from "./ThreadView.ts";
+import { type FindServer } from "./thread/threadFind.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -96,13 +99,15 @@ describe("ThreadView", () => {
         ThreadViewMessage.ReceivedFindResult({
           query: "needle",
           total: 1,
-          match: { entryId: "m-old", occurrence: 0, index: 0 },
+          match: { entryId: "m-old", runId: RunId.make("run-old"), occurrence: 0, index: 0 },
           complete: true,
         }),
       ).expectExact(LoadEarlier);
+      // The match's run, so only its deferred turn opens.
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         threadId,
         throughEntryId: "m-old",
+        runId: RunId.make("run-old"),
       });
       assert.strictEqual(s.model.findRevealEntryId, "m-old");
 
@@ -304,6 +309,33 @@ describe("ThreadView", () => {
       s.send(ThreadViewMessage.PressedFindNext());
       assert.strictEqual(s.model.findAnnouncement, "2/2");
     }),
+  );
+
+  it.effect(
+    "git status reads again when the agent may have changed the checkout, as apps/web",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(ThreadView, props);
+        const cwd = props.cwd;
+        s.loaded("worktreeSetup", null)
+          .loaded("childInputs", [])
+          .keepPending("config")
+          .keepPending("settings")
+          .loaded("thread", snapshot([["m-1", "hello"]]))
+          // The first revision seen is the one the status was read under.
+          .send(ThreadViewMessage.ChangedWorkspaceRevision({ cwd, revision: "turn-1" }))
+          .expectNone()
+          .send(ThreadViewMessage.ChangedWorkspaceRevision({ cwd, revision: "turn-1" }))
+          .expectNone()
+          .send(ThreadViewMessage.ChangedWorkspaceRevision({ cwd, revision: "turn-2" }))
+          .expectExact(RefreshCheckoutStatus.make({ cwd }))
+          .resolve(RefreshCheckoutStatus, Component.noop)
+          // Another checkout's first read is not a change.
+          .send(
+            ThreadViewMessage.ChangedWorkspaceRevision({ cwd: "/worktree", revision: "turn-3" }),
+          )
+          .expectNone();
+      }),
   );
 
   it.effect("refuses an empty title and leaves an unchanged one", () =>
@@ -894,6 +926,47 @@ describe("ThreadView timeline follow", () => {
   );
 });
 
+describe("ThreadView citations", () => {
+  it.effect("opens deferred turn folds toward a cited response, as apps/web (#48522)", () =>
+    Effect.gen(function* () {
+      const folded = (folds: number, ids: ReadonlyArray<string>) => {
+        const built = turn("idle", ids);
+        return { ...built, meta: { ...built.meta, deferredTurnFolds: folds } };
+      };
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("settings")
+        .keepPending("worktreeSetup")
+        .keepPending("childInputs")
+        .loaded("thread", folded(3, ["m-3"]));
+      const path = citationPath({
+        version: 1,
+        environmentId: props.environmentId,
+        threadId,
+        messageId: MessageId.make("m-1"),
+        text: "message m-1",
+        start: 0,
+        end: 11,
+        prefix: "",
+        suffix: "",
+      });
+      const [pathname = "", hash = ""] = path.split("#");
+      s.send(ThreadViewMessage.ReceivedCitationLocation({ pathname, hash: `#${hash}` }));
+      const nonce = s.model.citationReveal?.nonce ?? 0;
+      const page = LoadCitedPage.make({ threadId, messageId: "m-1", nonce });
+      s.expectExact(page);
+
+      // A page that opened a fold but not the response's asks for the next.
+      s.loaded("thread", folded(2, ["m-2", "m-3"]));
+      s.resolve(LoadCitedPage, ThreadViewMessage.LoadedCitedPage({ nonce, failed: false }));
+      s.expectExact(page);
+      s.loaded("thread", folded(1, ["m-1", "m-2", "m-3"]));
+      assert.strictEqual(s.model.citationReveal?.state, "revealed");
+      s.resolve(LoadCitedPage, ThreadViewMessage.LoadedCitedPage({ nonce, failed: false }));
+    }),
+  );
+});
+
 const onBranch = (branch: string) => {
   const built = snapshot([["m-1", "hello"]]);
   return { ...built, detail: { ...built.detail, branch } };
@@ -1107,6 +1180,14 @@ describe("ThreadView handoff", () => {
   );
 });
 
+/** A server that labels skills itself reads the thread's provider's. */
+const serverFind: FindServer = {
+  progressive: true,
+  theme: "dark",
+  providerInstanceId: ProviderInstanceId.make("devReplay"),
+  skills: null,
+};
+
 describe("ThreadView progressive find", () => {
   it.effect("shows the first match while the server counts, and steps once it is done", () =>
     Effect.gen(function* () {
@@ -1120,25 +1201,7 @@ describe("ThreadView progressive find", () => {
           "config",
           ServerConfigFixtures.serverConfig({
             threadFindProgressive: true,
-            // apps/web's find sends the thread provider's skills: the server matches a skill chip
-            // by the name it shows.
-            providers: [
-              {
-                instanceId: ProviderInstanceId.make("devReplay"),
-                driver: "devReplay",
-                displayName: "Replay",
-                enabled: true,
-                installed: true,
-                status: "ready",
-                auth: { status: "authenticated" },
-                version: "1.0.0",
-                checkedAt: "2026-11-01T00:00:00.000Z",
-                models: [],
-                skills: [
-                  { name: "review", displayName: "Review", path: "/s/SKILL.md", enabled: true },
-                ],
-              },
-            ],
+            threadFindServerSkills: true,
           }),
         )
         .loaded("thread", { ...loaded, meta: { ...loaded.meta, hasEarlier: true } })
@@ -1150,13 +1213,11 @@ describe("ThreadView progressive find", () => {
             start: { entryId: "m-1", occurrence: 0 },
             offset: 0,
             debounce: true,
-            progressive: true,
-            skills: [{ name: "review", displayName: "Review" }],
-            theme: "dark",
+            ...serverFind,
           }),
         );
 
-      const first = { entryId: "m-1", occurrence: 0, index: 0 };
+      const first = { entryId: "m-1", runId: null, occurrence: 0, index: 0 };
       s.send(
         ThreadViewMessage.ReceivedFindResult({
           query: "needle",
@@ -1187,9 +1248,7 @@ describe("ThreadView progressive find", () => {
           start: { entryId: "m-1", occurrence: 0 },
           offset: 1,
           debounce: false,
-          progressive: true,
-          skills: [{ name: "review", displayName: "Review" }],
-          theme: "dark",
+          ...serverFind,
         }),
       );
       s.resolve(SearchThreadFind, ThreadViewMessage.FailedFindSearch({ query: "stale" }));

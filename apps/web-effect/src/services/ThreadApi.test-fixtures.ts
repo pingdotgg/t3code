@@ -41,6 +41,8 @@ export const makeMemory = (options?: {
   readonly assetUrls?: Readonly<Record<string, string>>;
   /** Minted host media by path, with the image size the server read; others are unavailable. */
   readonly mediaFiles?: Readonly<Record<string, MintedAsset>>;
+  /** Host media whose successive mints answer in turn, the last one repeating. */
+  readonly mediaFileMints?: Readonly<Record<string, ReadonlyArray<MintedAsset>>>;
   /** The machines a thread could move to; without them it has none. */
   readonly handoffOptions?: ReadonlyArray<ThreadHandoffOption>;
   /** Threads that open beside the thread (subagents, side chats) or are gone; others open in place. */
@@ -50,6 +52,14 @@ export const makeMemory = (options?: {
     ThreadApi,
     Effect.gen(function* () {
       const calls = options?.calls ?? (yield* Ref.make<ReadonlyArray<ThreadApiCall>>([]));
+      const mintCounts = new Map<string, number>();
+      const nextMint = (path: string) => {
+        const mints = options?.mediaFileMints?.[path];
+        if (mints === undefined) return undefined;
+        const count = mintCounts.get(path) ?? 0;
+        mintCounts.set(path, count + 1);
+        return mints[Math.min(count, mints.length - 1)];
+      };
       const record = Effect.fn("ThreadApiMemory.record")(function* (call: ThreadApiCall) {
         yield* Ref.update(calls, (all) => [...all, call]);
       });
@@ -58,7 +68,8 @@ export const makeMemory = (options?: {
         snapshots: seeded
           ? (threadId: ThreadId) => {
               const snapshot = seeded[threadId];
-              return snapshot ? Stream.succeed(snapshot) : Stream.empty;
+              // A thread not seeded never loads, as one whose load has not answered.
+              return snapshot ? Stream.succeed(snapshot) : Stream.never;
             }
           : null,
         forkFromRun: Effect.fn("ThreadApiMemory.forkFromRun")(function* ({
@@ -124,18 +135,23 @@ export const makeMemory = (options?: {
             : Effect.succeed(url);
         },
         mintedAsset: (resource) => {
+          const mint = resource._tag === "media-file" ? nextMint(resource.path) : undefined;
           const url =
-            resource._tag === "attachment"
-              ? options?.assetUrls?.[resource.attachmentId]
-              : resource._tag === "media-file"
-                ? options?.mediaFiles?.[resource.path]?.url
-                : undefined;
+            mint !== undefined
+              ? mint.url
+              : resource._tag === "attachment"
+                ? options?.assetUrls?.[resource.attachmentId]
+                : resource._tag === "media-file"
+                  ? options?.mediaFiles?.[resource.path]?.url
+                  : undefined;
           const imageDimensions =
             resource._tag === "media-file"
               ? options?.mediaFiles?.[resource.path]?.imageDimensions
               : undefined;
           if (url === undefined) return Effect.fail(new Environments.RpcUnavailableError());
-          return Effect.succeed(imageDimensions === undefined ? { url } : { url, imageDimensions });
+          return Effect.succeed(
+            mint ?? (imageDimensions === undefined ? { url } : { url, imageDimensions }),
+          );
         },
         absoluteAssetUrl: () => Effect.fail(new Environments.RpcUnavailableError()),
         answerSecret: (input) => record({ _tag: "answerSecret", input }),

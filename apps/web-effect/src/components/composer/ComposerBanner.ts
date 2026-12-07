@@ -230,15 +230,17 @@ export const BannerAttachment = <Msg, R = never>(
  * apps/web's ComposerBannerStack in its Dock: each notice is its own attached card, consecutive
  * cards join edge to edge, and the last tucks under the composer surface below it.
  */
-export const ComposerBannerStack = <R = never, RC = never>(
+export const ComposerBannerStack = <R = never, RC = never, P = never>(
   h: H,
   items: ReadonlyArray<ComposerBannerItem<RC>>,
   /** apps/web's top drawer, such as an open question: the last card, against the composer. */
   drawer: View.Content<ComposerMessage, R> | null = null,
   /** apps/web's shoulder tab beside the cards, such as the stash badge. */
   shoulder: View.Content<ComposerMessage> | null = null,
+  /** apps/web's ReadAloudBar, after the notices; it draws nothing while nothing is read. */
+  player: View.Content<ComposerMessage, P> | null = null,
 ) => {
-  if (items.length === 0 && !drawer && !shoulder) return null;
+  if (items.length === 0 && !drawer && !shoulder && !player) return null;
   const ordered = GROUPS.flatMap((group) =>
     items.filter((item) => (item.group ?? "attention") === group),
   );
@@ -248,6 +250,12 @@ export const ComposerBannerStack = <R = never, RC = never>(
     .children(
       h.div.class(COLUMN).children(
         ordered.map((item) => BannerAttachment(h, item.id, item.card ?? NoticeCard(h, item))),
+        player !== null &&
+          h.div
+            .key("read-aloud")
+            .attr("data-slot", "composer-banner-attachment")
+            .class(ATTACHMENT, FADE_IN, "not-has-data-[composer-banner-surface=attached]:hidden")
+            .children(player),
         drawer !== null &&
           h.div
             .key("drawer")
@@ -486,6 +494,29 @@ const providerStatusItem = (
 ): ComposerBannerItem => {
   const provider = notice.providerName;
   const version = notice.version;
+  if (notice.welcomeSetup !== null) {
+    const computer = notice.computer ?? m(msg("this computer"));
+    return {
+      id: `provider-status:${notice.key}`,
+      variant: "info",
+      icon: LucideIcon(h, Info, { size: 12 }),
+      title:
+        notice.welcomeSetup === "install"
+          ? m(msg`${{ provider }} is not set up on ${{ computer }}`)
+          : m(msg`${{ provider }} is not signed in on ${{ computer }}`),
+      description:
+        notice.welcomeSetup === "install"
+          ? m(msg("Install it and sign in. It takes about a minute."))
+          : m(msg("Sign in to use it here.")),
+      actions: [
+        BannerAction(h, m(msg`Set up ${{ provider }}`), ComposerMessage.PressedSetUpProvider()),
+      ],
+      dismiss: {
+        label: m(msg`Dismiss ${{ provider }} setup`),
+        message: ComposerMessage.DismissedProviderStatus({ key: notice.key }),
+      },
+    };
+  }
   return {
     id: `provider-status:${notice.key}`,
     variant: notice.variant,
@@ -501,7 +532,11 @@ const providerStatusItem = (
     description: m(notice.message),
     actions: [
       notice.hasSetup &&
-        BannerAction(h, m(msg("Open provider setup")), ComposerMessage.PressedOpenProviderSetup()),
+        BannerAction(
+          h,
+          m(msg("Open provider setup")),
+          ComposerMessage.PressedOpenProviderSetup({ instanceId: notice.instanceId }),
+        ),
       Button(h, {
         size: "xs",
         variant: "ghost",

@@ -1,6 +1,7 @@
 import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKey,
+  groupIconFallbacks,
   deriveProjectGroupLabel,
   isRepositoryRootProject,
   selectGroupDefaultProject,
@@ -139,6 +140,15 @@ function computeGroups<P extends ProjectItem, T extends ThreadItem>(
       archived: members.every((member) => member.archived === true),
       groupMembers: members.map(projectRefOf),
       layoutKeys: layoutKeysOf(key, members),
+      groupIconFallbacks: groupIconFallbacks(members, representative).map(
+        ({ environmentId, id, workspaceRoot, faviconPath, icon }) => ({
+          environmentId,
+          id,
+          workspaceRoot,
+          ...(faviconPath == null ? {} : { faviconPath }),
+          ...(icon == null ? {} : { icon }),
+        }),
+      ),
     };
   });
   return {

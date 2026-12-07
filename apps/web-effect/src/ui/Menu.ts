@@ -97,7 +97,7 @@ export const Root = <Msg, RV = never, RF = never>(
 
 export type MenuParts = Component.Headless.Parts<typeof KitMenu>;
 
-/** Maps the kit's events onto the three a caller usually cares about; the rest are ignored. */
+/** Maps the kit's events onto the ones a caller usually cares about; the rest are ignored. */
 export const events =
   <M>(
     _h: Html.H<M>,
@@ -107,6 +107,8 @@ export const events =
       readonly onPick?:
         | ((value: string, checked: boolean | undefined) => M | undefined)
         | undefined;
+      /** The item the keyboard or pointer now highlights, such as for a shortcut acting on it. */
+      readonly onHighlight?: ((value: string | null) => M | undefined) | undefined;
     },
   ) =>
   (event: MenuEvents): M | undefined => {
@@ -117,6 +119,8 @@ export const events =
         return handlers.onClose();
       case "Picked":
         return handlers.onPick?.(event.value, event.checked);
+      case "Highlighted":
+        return handlers.onHighlight?.(event.value);
       default:
         return undefined;
     }

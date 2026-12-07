@@ -90,6 +90,7 @@ import {
   PanelLeft,
   PanelRight,
   Pin,
+  PinOff,
   RotateCcw,
   Search,
   Settings,
@@ -114,6 +115,7 @@ import {
   PickerRowContent,
   PlainButton,
   Toast,
+  Button,
 } from "../ui/index.ts";
 import { GuestShareDialog } from "./palette/GuestShareDialog.ts";
 import {
@@ -125,6 +127,7 @@ import {
   PaletteRowRef,
 } from "./palette/ProjectContentSearch.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
+import { fileMatchRanges, type MatchRange } from "./palette/filePickerMatches.ts";
 import { GetStoredDraft, promptLinksOf } from "./palette/palettePromptLinks.ts";
 import {
   type CoreThemeState,
@@ -142,6 +145,7 @@ import {
   keybindingsOf,
   type KeyPressLike,
   currentPlatform,
+  shortcutLabelForCommand,
   resolveShortcutCommand,
   threadJumpIndexFromCommand,
 } from "../lib/keybindings.ts";
@@ -194,10 +198,16 @@ import {
   type PaletteAction,
   type PaletteGroup,
   type PaletteItem,
+  type PalettePin,
   submenuTitle,
   type ThreadStatusPill,
   type ThreadSubtitle,
 } from "./sidebar/paletteLogic.ts";
+import {
+  environmentPinFailedToast,
+  SetEnvironmentPinned,
+  setEnvironmentPinned,
+} from "./settings/connections/environmentPin.ts";
 import { SidebarProject, SidebarThread, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
 import { projectGroupMembers } from "../lib/projectGroups.ts";
 import { scopeProjectKey } from "./settings/CoreScopeSentence.ts";
@@ -279,6 +289,7 @@ const PaletteEnvironmentSchema = Schema.Struct({
   /** A backend the desktop app runs, such as its WSL one, whose folders the native picker sees. */
   desktopLocal: Schema.optional(Schema.Boolean),
   wsl: Schema.optional(Schema.Boolean),
+  pinned: Schema.optional(Schema.Boolean),
 });
 
 const InputMode = Schema.Literals([
@@ -331,6 +342,8 @@ export const CommandPaletteModel = Schema.Struct({
   cloneLookingUp: Schema.Boolean,
   /** Connected environments with display labels, for the add-project machine step. */
   environments: Schema.Array(PaletteEnvironmentSchema),
+  /** The environment rows' order when one was pinned, so rows stay in place while open. */
+  heldEnvironmentOrder: Schema.Array(EnvironmentId),
   /** How many machines are saved, connected or not; with two or more, search matches their names. */
   environmentCount: Schema.Number,
   /** The time rows are ranked and labelled at, from the clock while the palette is open. */
@@ -396,6 +409,8 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   PressedEnd: {},
   PressedBackspaceOnEmpty: {},
   PressedItem: { paletteItemId: Schema.String },
+  PressedPinItem: { paletteItemId: Schema.String },
+  CompletedPinEnvironment: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   HoveredItem: { index: Schema.Number },
   /** A machine answered the message search. */
   AnsweredMessageSearch: {},
@@ -964,10 +979,15 @@ function searchModeGroups(
   ) {
     return [];
   }
+  const ranges =
+    mode === "files" && /\S/.test(model.searchQuery) ? fileMatchRanges(model.searchQuery) : null;
   const items: ReadonlyArray<PaletteItem> = model.searchResults.map((result, index) => {
     const slash = result.path.lastIndexOf("/");
     const name = slash === -1 ? result.path : result.path.slice(slash + 1);
     return {
+      ...(ranges === null
+        ? {}
+        : { fuzzy: { label: ranges(name), description: ranges(result.path) } }),
       id:
         mode === "files"
           ? `files:${result.path}:${result.line}`
@@ -1145,23 +1165,47 @@ const faviconsOf = (
   const cached = faviconMaps.get(results);
   if (cached?.projects === projects) return cached.urls;
   const urls = new Map<string, string>();
-  for (const project of projects) {
+  for (const folder of projects.flatMap(faviconFolders)) {
     const url = results.find(
       ({ args }) =>
-        args.environmentId === project.ref.environmentId && args.cwd === project.workspaceRoot,
+        args.environmentId === folder.ref.environmentId && args.cwd === folder.workspaceRoot,
     );
     const found = url === undefined ? null : Option.getOrNull(AsyncResult.value(url.result));
-    if (found != null) urls.set(projectKey(project.ref), found);
+    if (found != null) urls.set(projectKey(folder.ref), found);
   }
   faviconMaps.set(results, { projects, urls });
   return urls;
 };
 
-const withFavicon = (project: SidebarProject | undefined, favicons: ProjectFaviconUrls) => {
-  const url = project === undefined ? undefined : favicons.get(projectKey(project.ref));
-  return url === undefined || project === undefined || project.icon != null
-    ? project
-    : { ...project, faviconUrl: url };
+/** The folders whose icon files a project row may show: its own, then a group's fallbacks. */
+const faviconFolders = (project: SidebarProject) => [
+  { ref: project.ref, workspaceRoot: project.workspaceRoot, faviconPath: project.faviconPath },
+  ...(project.groupIconFallbacks ?? []).map((member) => ({
+    ref: { environmentId: member.environmentId, projectId: member.id },
+    workspaceRoot: member.workspaceRoot,
+    faviconPath: member.faviconPath,
+  })),
+];
+
+/**
+ * A project's icon setting, else its folder's icon file, else the next group member's, as
+ * apps/web's ProjectFavicon falls back: a repository root often has none while a nested one does.
+ */
+export const withFavicon = (
+  project: SidebarProject | undefined,
+  favicons: ProjectFaviconUrls,
+): SidebarProject | undefined => {
+  if (project === undefined || project.icon != null) return project;
+  const own = favicons.get(projectKey(project.ref));
+  if (own !== undefined) return { ...project, faviconUrl: own };
+  for (const member of project.groupIconFallbacks ?? []) {
+    if (member.icon != null) return { ...project, icon: member.icon };
+    const url = favicons.get(
+      projectKey({ environmentId: member.environmentId, projectId: member.id }),
+    );
+    if (url !== undefined) return { ...project, faviconUrl: url };
+  }
+  return project;
 };
 
 const configIn = (configs: PaletteResults["configs"], environmentId: EnvironmentId | null) => {
@@ -1480,6 +1524,7 @@ function buildGroups(
       messageOrder: model.messageOrder,
       olderThreads: search.threads,
       environments: model.environments,
+      heldEnvironmentOrder: model.heldEnvironmentOrder,
       environmentCount: model.environmentCount,
       capabilities: capabilitiesOf(props, results.configs),
       promptLinks: promptLinksFor(props, results),
@@ -1773,6 +1818,7 @@ const reset = {
   workspaceFolder: null,
   workspaceFolderPending: false,
   addingProject: null,
+  heldEnvironmentOrder: [],
 } satisfies Partial<CommandPaletteModel>;
 
 const ACTION_ICONS: Record<string, LucideIconNode> = {
@@ -1867,6 +1913,24 @@ function RowLabel(h: Html.H<CommandPaletteMessage>, item: PaletteItem) {
   ];
 }
 
+/** apps/web's HighlightedFuzzyText: the matched characters bold over muted text. */
+function FuzzyText(
+  h: Html.H<CommandPaletteMessage>,
+  value: string,
+  ranges: ReadonlyArray<MatchRange>,
+) {
+  let cursor = 0;
+  const parts = ranges.flatMap(([start, end]) => {
+    const before = value.slice(cursor, start);
+    cursor = end;
+    return [
+      before,
+      h.strong.class("font-semibold text-foreground").children(value.slice(start, end)),
+    ];
+  });
+  return h.span.class("text-muted-foreground").children(parts, value.slice(cursor));
+}
+
 const metaDot = (h: Html.H<CommandPaletteMessage>) =>
   h.span.class("shrink-0 text-muted-foreground/50").children("·");
 
@@ -1949,6 +2013,7 @@ function PaletteRow(
     readonly index: number;
     readonly look: RowLook;
     readonly m: M;
+    readonly pinShortcut: string | null;
   },
 ) {
   const icon = rowIcon(h, item, options.look);
@@ -1959,11 +2024,15 @@ function PaletteRow(
         ? SearchMatchHintText(h, options.m, item.hint)
         : item.subtitle !== undefined
           ? ThreadSubtitleLine(h, options.m, item, item.subtitle, options.look)
-          : item.description;
+          : item.fuzzy !== undefined && item.description !== undefined
+            ? FuzzyText(h, item.description, item.fuzzy.description)
+            : item.description;
   const title =
-    item.status === undefined
-      ? RowLabel(h, item)
-      : [StatusPill(h, item.status), h.span.class("truncate").children(RowLabel(h, item))];
+    item.fuzzy !== undefined
+      ? FuzzyText(h, item.label, item.fuzzy.label)
+      : item.status === undefined
+        ? RowLabel(h, item)
+        : [StatusPill(h, item.status), h.span.class("truncate").children(RowLabel(h, item))];
   const titleClass =
     item.status === undefined
       ? "truncate text-sm text-foreground"
@@ -1984,69 +2053,115 @@ function PaletteRow(
           .draggable({ [THREAD_DRAG_TYPE]: threadKey(action.thread) }, { effectAllowed: "move" })
           .on("dragstart", () => CommandPaletteMessage.StartedThreadDrag())
       : row;
-  return (
-    draggableRow
-      .key(item.id)
-      .ref(PaletteRowRef.at(item.id))
-      .attr("id", `palette-item-${item.id}`)
-      .attr("role", "option")
-      .attr("aria-selected", options.active ? "true" : "false")
-      .attr("aria-disabled", item.disabled ? "true" : undefined)
-      .attr("aria-label", item.label)
-      .attr("data-active", options.active ? "true" : undefined)
-      // Moves only: a row that opens under a resting pointer is not picked, as in apps/web.
-      .on("pointermove", CommandPaletteMessage.HoveredItem({ index: options.index }))
-      .class(
-        "flex min-h-8 w-full select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-base outline-none sm:min-h-7 sm:text-sm",
-        item.disabled
-          ? "cursor-default opacity-64"
-          : options.active
-            ? "cursor-pointer bg-accent text-accent-foreground"
-            : "cursor-pointer",
-      )
-      .children(
-        // apps/web keeps the slot when a row has no icon, so titles still line up.
-        PickerRowContent(h, {
-          variant: "palette",
-          icon,
-          title: [
-            h.span.class(titleClass).children(title),
-            hasDescription && item.context !== undefined
-              ? h.span
-                  .class("max-w-[45%] shrink-0 truncate text-xs text-muted-foreground/70")
-                  .children(item.context)
-              : null,
-          ],
-          description: hasDescription
-            ? h.span.class("min-w-0 truncate text-xs text-muted-foreground/70").children(subtitle)
-            : undefined,
-        }),
-        item.trailing !== undefined &&
-          h.span.class("ms-auto shrink-0 text-xs text-muted-foreground/70").children(item.trailing),
-        // apps/web's Setup Required button; the row itself opens the host's settings here.
-        item.setupRequired !== undefined &&
-          h.span
-            .class("ms-auto flex shrink-0")
-            .attr("title", item.setupRequired)
-            .children(
-              Badge(h, { variant: "warning", size: "sm" }).children(
-                options.m(msg("Setup Required")),
-              ),
-            ),
-        item.shortcut !== undefined &&
-          h.kbd
-            .attr("data-slot", "command-shortcut")
-            .class(
-              "ms-auto shrink-0 font-sans text-xs font-medium tracking-widest text-secondary-label",
-            )
-            .children(item.shortcut),
-        item.action._tag === "Submenu" &&
-          LucideIcon(h, ChevronRight, { size: 16 }).attr(
-            "class",
-            "-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70",
+  const button = draggableRow
+    .key(item.id)
+    .ref(PaletteRowRef.at(item.id))
+    .attr("id", `palette-item-${item.id}`)
+    .attr("role", "option")
+    .attr("aria-selected", options.active ? "true" : "false")
+    .attr("aria-disabled", item.disabled ? "true" : undefined)
+    .attr("aria-label", item.label)
+    .attr("data-active", options.active ? "true" : undefined)
+    // Moves only: a row that opens under a resting pointer is not picked, as in apps/web.
+    .on("pointermove", CommandPaletteMessage.HoveredItem({ index: options.index }))
+    .class(
+      "flex min-h-8 w-full select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-base outline-none sm:min-h-7 sm:text-sm",
+      item.disabled
+        ? "cursor-default opacity-64"
+        : options.active
+          ? "cursor-pointer bg-accent text-accent-foreground"
+          : "cursor-pointer",
+    )
+    .children(
+      // apps/web keeps the slot when a row has no icon, so titles still line up.
+      PickerRowContent(h, {
+        variant: "palette",
+        icon,
+        title: [
+          h.span.class(titleClass).children(title),
+          hasDescription && item.context !== undefined
+            ? h.span
+                .class("max-w-[45%] shrink-0 truncate text-xs text-muted-foreground/70")
+                .children(item.context)
+            : null,
+        ],
+        description: hasDescription
+          ? h.span.class("min-w-0 truncate text-xs text-muted-foreground/70").children(subtitle)
+          : undefined,
+      }),
+      item.trailing !== undefined &&
+        h.span.class("ms-auto shrink-0 text-xs text-muted-foreground/70").children(item.trailing),
+      // apps/web's Setup Required button; the row itself opens the host's settings here.
+      item.setupRequired !== undefined &&
+        h.span
+          .class("ms-auto flex shrink-0")
+          .attr("title", item.setupRequired)
+          .children(
+            Badge(h, { variant: "warning", size: "sm" }).children(options.m(msg("Setup Required"))),
           ),
-      )
-  );
+      item.shortcut !== undefined &&
+        h.kbd
+          .attr("data-slot", "command-shortcut")
+          .class(
+            "ms-auto shrink-0 font-sans text-xs font-medium tracking-widest text-secondary-label",
+          )
+          .children(item.shortcut),
+      item.action._tag === "Submenu" &&
+        LucideIcon(h, ChevronRight, { size: 16 }).attr(
+          "class",
+          "-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70",
+        ),
+    );
+  const pin = item.pin;
+  if (pin === undefined) return button;
+  // apps/web's ProjectPinButton: a pinned row always shows its pin, others while highlighted.
+  // A sibling of the row's button, since a button cannot hold another.
+  const pinLabel = pin.pinned
+    ? options.m(msg`Unpin ${{ name: pin.name }}`)
+    : options.m(msg`Pin ${{ name: pin.name }}`);
+  return h.div
+    .key(item.id)
+    .attr("role", "none")
+    .class("relative flex min-w-0 flex-col")
+    .children(
+      button.class(item.action._tag === "Submenu" ? "pe-14" : "pe-9"),
+      h.span
+        .class(
+          "absolute top-1/2 flex -translate-y-1/2",
+          item.action._tag === "Submenu" ? "end-7" : "end-1.5",
+          pin.pinned || options.active ? "" : "opacity-0 pointer-coarse:opacity-100",
+        )
+        .children(
+          Button(h, {
+            variant: "ghost-muted",
+            size: "icon-xs",
+            onPress: CommandPaletteMessage.PressedPinItem({ paletteItemId: item.id }),
+          })
+            .attr("tabindex", "-1")
+            .attr("aria-label", pinLabel)
+            .attr(
+              "title",
+              options.pinShortcut === null
+                ? pinLabel
+                : options.m(msg`${{ action: pinLabel }} (${{ shortcut: options.pinShortcut }})`),
+            )
+            .class("group/pin")
+            .children(
+              pin.pinned
+                ? [
+                    h.span
+                      .key("pin")
+                      .class("inline-flex group-hover/pin:hidden")
+                      .children(LucideIcon(h, Pin, { size: 14 })),
+                    h.span
+                      .key("unpin")
+                      .class("hidden group-hover/pin:inline-flex")
+                      .children(LucideIcon(h, PinOff, { size: 14 })),
+                  ]
+                : LucideIcon(h, Pin, { size: 14 }),
+            ),
+        ),
+    );
 }
 
 function FooterHint(
@@ -2163,10 +2278,11 @@ const CommandPaletteDef = Html.component({
         props.open
           ? props.projects
               .filter((project) => project.icon == null)
-              .map((project) => ({
-                environmentId: project.ref.environmentId,
-                cwd: project.workspaceRoot,
-                faviconPath: project.faviconPath ?? null,
+              .flatMap(faviconFolders)
+              .map((folder) => ({
+                environmentId: folder.ref.environmentId,
+                cwd: folder.workspaceRoot,
+                faviconPath: folder.faviconPath ?? null,
               }))
           : [],
       restore: false,
@@ -2455,28 +2571,9 @@ const pressedShortcut = (command: string) =>
   CommandPaletteDef.update(($) => {
     const items = itemsOf($);
     if (command === "thread.pin") {
-      // Pins the highlighted project row, as its trailing pin button does in apps/web.
-      const action = items[activeIndexIn($.model, items)]?.action;
-      if (action?._tag !== "CreateThread") return $.model;
-      const project = projectIn($.props, action.project);
-      const organizing = capabilitiesOf($.props, $.queries.configs).projectOrganization;
-      if (
-        project === undefined ||
-        !projectGroupMembers(project).every((member) => organizing.includes(member.environmentId))
-      ) {
-        return $.model;
-      }
-      return $.run(
-        RunPaletteOperations.make({
-          operations: [
-            SidebarOperation.PinProject({
-              project: project.ref,
-              members: projectGroupMembers(project),
-              pinned: project.pinned !== true,
-            }),
-          ],
-        }),
-      );
+      // Pins the highlighted row, as its trailing pin button does in apps/web.
+      const pin = items[activeIndexIn($.model, items)]?.pin;
+      return pin === undefined ? $.model : $.combine(togglePin(pin));
     }
     if (command === "thread.copyReference") {
       const thread = threadIn($.props, $.props.activeThread ?? null);
@@ -2574,6 +2671,37 @@ const submitPath = (raw: string, environmentId: EnvironmentId | null) =>
   });
 
 // A closed palette shows nothing, so a failure that lands after it closed is a toast.
+/** apps/web's ProjectPinButton on a palette row: pins the row's project or environment. */
+const togglePin = (pin: PalettePin) =>
+  CommandPaletteDef.update(($) => {
+    if (pin._tag === "Environment") {
+      // apps/web keeps the rows in place while the palette is open.
+      const shown = itemsOf($).flatMap((item) =>
+        item.pin?._tag === "Environment" ? [item.pin.environmentId] : [],
+      );
+      return $.evolve({
+        heldEnvironmentOrder: (held) => (held.length > 0 ? held : shown),
+      }).run(
+        setEnvironmentPinned(pin.environmentId, !pin.pinned, (error) =>
+          CommandPaletteMessage.CompletedPinEnvironment({ pinned: !pin.pinned, error }),
+        ),
+      );
+    }
+    const project = projectIn($.props, pin.project);
+    if (project === undefined) return $.model;
+    return $.run(
+      RunPaletteOperations.make({
+        operations: [
+          SidebarOperation.PinProject({
+            project: project.ref,
+            members: projectGroupMembers(project),
+            pinned: project.pinned !== true,
+          }),
+        ],
+      }),
+    );
+  });
+
 const failedOperation = (message: string) =>
   CommandPaletteDef.update(($) => {
     if ($.props.open) return $.evolve({ error: message, addingProject: null });
@@ -2778,6 +2906,17 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       contentSearchBusy($.model)
         ? $.model
         : $.combine(choose(itemsOf($).find((item) => item.id === paletteItemId))),
+    PressedPinItem: ($, { paletteItemId }) => {
+      const pin = itemsOf($).find((item) => item.id === paletteItemId)?.pin;
+      return pin === undefined ? $.model : $.combine(togglePin(pin));
+    },
+    CompletedPinEnvironment: ($, { pinned, error }) =>
+      error === null
+        ? $.model
+        : $.send(
+            Toast.Owner,
+            environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
+          ),
     PressedBack: ($) => $.combine(back),
     PressedBackspaceOnEmpty: ($) =>
       $.model.submenu !== null || $.model.inputMode !== null ? $.combine(back) : $.model,
@@ -3123,6 +3262,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                     address: entry.address,
                     desktopLocal: desktopBackendIdOf(entry.address) !== null,
                     wsl: desktopBackendIdOf(entry.address)?.startsWith("wsl:") === true,
+                    pinned: entry.pinned === true,
                   })),
               }),
             ),
@@ -3239,6 +3379,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         const groups = groupsFor(h.props, model, m, h.queries);
         const messageSearch = messageSearchOf(messageResultsOf(h.queries));
         const keybindings = keybindingsIn(h.props, h.queries.configs);
+        const pinShortcut = shortcutLabelForCommand("thread.pin", { keybindings });
         const items = flattenPalette(groups);
         const activeIndex = Math.min(activeIndexIn(model, items), Math.max(0, items.length - 1));
         const activeId = items[activeIndex]?.id;
@@ -3517,6 +3658,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                                     index: indexById.get(item.id) ?? 0,
                                     look,
                                     m,
+                                    pinShortcut,
                                   }),
                                 ),
                               ),
@@ -3603,4 +3745,4 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(GetStoredDraft.layer),
   Component.provide(HighlightSearchLines.layer),
   Component.provide(MoveThreadWorkspace.layer),
-);
+).pipe(Component.provide(SetEnvironmentPinned.layer));

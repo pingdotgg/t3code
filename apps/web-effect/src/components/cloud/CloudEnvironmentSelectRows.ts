@@ -26,13 +26,14 @@ import {
 import { RefreshRelayDiscovery } from "./t3ConnectCommands.ts";
 
 // apps/web's CloudEnvironmentConnectRows in selection mode, as the hosted home's "Run t3 connect"
-// step uses it: every machine on the account this client has not saved, each ticked and added
-// once its relay check settles, and the list polled while it is empty.
+// step uses it: every machine on the account this client has not saved, polled while it is empty.
+// The connection runtime adds compatible machines by itself, which unmounts this screen. A
+// checkbox adds one it left out: a machine removed on this device earlier.
 
 // apps/web's EMPTY_DISCOVERY_REFRESH_INTERVAL_MS.
 const EMPTY_REFRESH_INTERVAL = "5 seconds";
 
-const Msg = UiSchema.TaggedEnum({
+export const CloudEnvironmentSelectRowsMessage = UiSchema.TaggedEnum({
   ReceivedDiscovery: { discovery: ConnectDiscovery },
   ChangedEnvironments: { environments: Schema.Array(Environments.EnvironmentEntry) },
   ToggledMachine: { environmentId: EnvironmentId, label: Schema.String, checked: Schema.Boolean },
@@ -40,6 +41,7 @@ const Msg = UiSchema.TaggedEnum({
   PolledEmpty: {},
   PressedTryAgain: {},
 });
+const Msg = CloudEnvironmentSelectRowsMessage;
 type Msg = typeof Msg.Type;
 type H = Html.H<Msg>;
 
@@ -47,8 +49,6 @@ const Model = Schema.Struct({
   discovery: Schema.NullOr(ConnectDiscovery),
   environments: Schema.Array(Environments.EnvironmentEntry),
   selected: Schema.Array(EnvironmentId),
-  /** Machines already ticked (or turned down) once, so a later untick sticks. */
-  seen: Schema.Array(EnvironmentId),
   connecting: Schema.Array(EnvironmentId),
 });
 type Model = typeof Model.Type;
@@ -68,7 +68,7 @@ export const CloudEnvironmentSelectRows = Html.component({
   restore: (model) => ({ ...model, connecting: [] }),
 })
   .make({
-    init: () => ({ discovery: null, environments: [], selected: [], seen: [], connecting: [] }),
+    init: () => ({ discovery: null, environments: [], selected: [], connecting: [] }),
     subscriptions: ({ model }) => {
       const pollWhileEmpty =
         visibleMachines(model).length === 0 && model.discovery?.offline !== true;
@@ -100,14 +100,8 @@ export const CloudEnvironmentSelectRows = Html.component({
       ];
     },
     update: {
-      ReceivedDiscovery: ($, { discovery }) => {
-        const { patch, commands } = autoSelect({ ...$.model, discovery });
-        return $.evolve({ discovery, ...patch }).run(...commands);
-      },
-      ChangedEnvironments: ($, { environments }) => {
-        const { patch, commands } = autoSelect({ ...$.model, environments });
-        return $.evolve({ environments, ...patch }).run(...commands);
-      },
+      ReceivedDiscovery: ($, { discovery }) => $.evolve({ discovery }),
+      ChangedEnvironments: ($, { environments }) => $.evolve({ environments }),
       ToggledMachine: ($, { environmentId, label, checked }) => {
         const machine = $.model.discovery?.machines.find(
           (candidate) => candidate.environmentId === environmentId,
@@ -205,41 +199,6 @@ const addMachine = (environmentId: EnvironmentId, label: string) =>
   ConnectRelayEnvironment.make({ environmentId, label }).pipe(
     Command.map((outcome) => Msg.CompletedAdd({ environmentId, label, outcome })),
   );
-
-/**
- * apps/web's selectNewComputers: once every machine's relay check has settled, tick and add each
- * machine not seen before; one this client cannot talk to is never ticked.
- */
-const autoSelect = (model: Model) => {
-  const machines = model.discovery?.machines ?? [];
-  const settled =
-    machines.length > 0 && machines.every((machine) => machine.availability !== "checking");
-  const seen = new Set<EnvironmentId>(model.seen);
-  const selected = new Set<EnvironmentId>(model.selected);
-  const adds: Array<{ readonly environmentId: EnvironmentId; readonly label: string }> = [];
-  if (settled) {
-    for (const machine of visibleMachines(model)) {
-      const id = machine.environmentId;
-      if (machine.compatibilityError !== null) {
-        seen.add(id);
-        selected.delete(id);
-        continue;
-      }
-      if (seen.has(id)) continue;
-      seen.add(id);
-      selected.add(id);
-      adds.push({ environmentId: id, label: machine.label });
-    }
-  }
-  return {
-    patch: {
-      seen: [...seen],
-      selected: [...selected],
-      connecting: [...model.connecting, ...adds.map((entry) => entry.environmentId)],
-    },
-    commands: adds.map((entry) => addMachine(entry.environmentId, entry.label)),
-  };
-};
 
 const row = (h: H, m: M, model: Model, machine: ConnectMachine) => {
   const id = machine.environmentId;

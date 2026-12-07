@@ -1,4 +1,4 @@
-import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderDriverKind, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { describe, it } from "@effect/vitest";
@@ -441,6 +441,7 @@ const nowProps = {
   runIsLive: false,
   working: false,
   canOperate: true,
+  driver: ProviderDriverKind.make("codex"),
   canForceStop: true,
   streamsOutput: true,
   appearance: "dark" as const,
@@ -587,6 +588,39 @@ describe("ThreadNow", () => {
         .toBeAbsent()
         .expect(button("Clear"))
         .toExist();
+    }),
+  );
+
+  it.effect("the goal line offers only the controls the thread's provider accepts", () =>
+    Effect.gen(function* () {
+      const goal = { objective: "Ship the release", status: "paused" as const };
+      const claude = yield* HtmlScene.make(ThreadNow, {
+        ...nowProps,
+        driver: ProviderDriverKind.make("claudeAgent"),
+      });
+      claude
+        .shared(I18n, { locale: "en" })
+        .loaded("runStop", null)
+        .loaded("goal", goal)
+        .expect(button("Resume"))
+        .toBeAbsent()
+        .expect(button("Clear"))
+        .toExist();
+
+      const antigravity = yield* HtmlScene.make(ThreadNow, {
+        ...nowProps,
+        driver: ProviderDriverKind.make("antigravity"),
+      });
+      antigravity
+        .shared(I18n, { locale: "en" })
+        .loaded("runStop", null)
+        .loaded("goal", goal)
+        .expect(button("Goal paused"))
+        .toExist()
+        .expect(button("Resume"))
+        .toBeAbsent()
+        .expect(button("Clear"))
+        .toBeAbsent();
     }),
   );
 });

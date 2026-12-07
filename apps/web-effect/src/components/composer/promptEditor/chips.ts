@@ -3,6 +3,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { NodeView } from "@tiptap/pm/view";
 import type { AssistantCitation, EnvironmentMachineKind } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
+import { fileDisplayName } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
 import {
   Bot,
@@ -58,6 +59,8 @@ export interface PromptEditorRecord {
   readonly ariaLabel?: string | undefined;
   /** A machine chip's kind, drawn with apps/web's EnvironmentMachineIcon glyph. */
   readonly machine?: EnvironmentMachineKind | undefined;
+  /** The accessible name of a chip whose press shows its details, as apps/web's ContextChipPopover. */
+  readonly details?: string | undefined;
 }
 
 interface ChipState {
@@ -71,7 +74,12 @@ type ChipEvent =
   | { readonly _tag: "PressedCitationComment"; readonly start: number }
   | { readonly _tag: "PressedCitationSource"; readonly path: string }
   | { readonly _tag: "PressedMention"; readonly path: string }
-  | { readonly _tag: "PressedAttachment"; readonly contextId: string };
+  | { readonly _tag: "PressedAttachment"; readonly contextId: string }
+  | {
+      readonly _tag: "PressedContextDetails";
+      readonly contextId: string;
+      readonly anchorId: string;
+    };
 
 /** What the chips share with their editor. */
 export interface ChipContext {
@@ -198,12 +206,6 @@ const chipShell = (tag: "span" | "button" | "a", kind: string): HTMLElement => {
   return chip;
 };
 
-const basename = (path: string) =>
-  path
-    .replace(/[\\/]+$/, "")
-    .split(/[\\/]/)
-    .pop() ?? path;
-
 /** One chip node view: its wrapper and the chip drawn into it from the node and shared state. */
 export function chipView(props: NodeViewRendererProps, context: ChipContext): NodeView {
   let node = props.node;
@@ -238,7 +240,7 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     const glyph = el("span", "inline-block shrink-0 self-center");
     glyph.setAttribute("aria-hidden", "true");
     glyph.setAttribute("style", fileTypeIconStyle(path, 14) ?? "");
-    chip.append(glyph, el("span", CHIP_LABEL, basename(path).normalize("NFC")));
+    chip.append(glyph, el("span", CHIP_LABEL, fileDisplayName(path)));
     chip.addEventListener("click", () => context.emit({ _tag: "PressedMention", path }));
     return chip;
   }
@@ -315,6 +317,8 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     const m = messagesFor(context.state().locale);
     const size = record?.size ?? null;
     if (record?.reattach === true && size !== null) return drawReattach(record, label, size, m);
+    if (record?.details !== undefined)
+      return drawDetails(record.details, kind, contextId, label, m);
     // apps/web's ImageChipButton and FileChip: an attachment's chip shows its size and opens it.
     const opens = record !== undefined && size !== null && (kind === "image" || kind === "file");
     const chip = chipShell(opens ? "button" : "span", record ? kind : "unresolved");
@@ -382,6 +386,34 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     }
     // Paste and drop still add chips while dictation makes the editor read-only; a focused chip
     // removes itself.
+    chip.tabIndex = -1;
+    chip.addEventListener("keydown", (event) => {
+      if (context.isEditable() || (event.key !== "Backspace" && event.key !== "Delete")) return;
+      const pos = getPos();
+      if (pos === undefined) return;
+      event.preventDefault();
+      context.removeChip(pos, node.nodeSize);
+    });
+    return chip;
+  }
+
+  // apps/web's ContextChipPopover trigger: the press shows the record's details over the chip.
+  function drawDetails(
+    details: string,
+    kind: string,
+    contextId: string,
+    label: string,
+    m: ReturnType<typeof messagesFor>,
+  ): HTMLElement {
+    const chip = chipShell("button", kind);
+    // Stable across redraws, so an open popover keeps its anchor.
+    const anchorId = `composer-context-details-${contextId.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+    chip.id = anchorId;
+    chip.setAttribute("aria-label", m(msg`${{ label: details }}. Show details`));
+    chip.append(icon(CONTEXT_ICON[kind] ?? FileIcon), el("span", `${CHIP_LABEL} max-w-72`, label));
+    chip.addEventListener("click", () =>
+      context.emit({ _tag: "PressedContextDetails", contextId, anchorId }),
+    );
     chip.tabIndex = -1;
     chip.addEventListener("keydown", (event) => {
       if (context.isEditable() || (event.key !== "Backspace" && event.key !== "Delete")) return;

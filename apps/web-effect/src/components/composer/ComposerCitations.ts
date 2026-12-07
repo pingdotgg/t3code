@@ -15,6 +15,7 @@ import type { M } from "gt-i18n";
 import type { SpeechStreamText } from "@t3tools/contracts";
 import { Mic } from "lucide";
 
+import { localeOf } from "../../i18n/messages.ts";
 import { Button, LucideIcon, Popover } from "../../ui/index.ts";
 import { VoiceErrorPill, VoicePill } from "./ComposerVoice.ts";
 import { citationCommentAnchorId } from "./promptEditor/citationAnchor.ts";
@@ -74,7 +75,7 @@ const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
       .on(
         "keydown",
         (press) =>
-          press.key === "Enter" && !press.shift && !press.composing
+          press.key === "Enter" && !press.shift && !press.alt && !press.composing
             ? ComposerMessage.SubmittedCitationComment({ send: press.meta || press.ctrl })
             : undefined,
         { preventDefault: true },
@@ -85,7 +86,7 @@ const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
         .class("pt-1 text-xs text-destructive")
         .children(
           m(
-            msg`Comments can contain up to ${{ count: ASSISTANT_CITATION_MAX_COMMENT_LENGTH.toLocaleString() }} characters.`,
+            msg`Comments can contain up to ${{ count: new Intl.NumberFormat(localeOf(m)).format(ASSISTANT_CITATION_MAX_COMMENT_LENGTH) }} characters.`,
           ),
         ),
     h.div.class("mt-2 flex flex-wrap items-center justify-end gap-2").children(

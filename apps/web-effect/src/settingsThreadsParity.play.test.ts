@@ -1,4 +1,5 @@
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Router } from "effect/ui";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
@@ -91,3 +92,47 @@ it("scheduled tasks: a new task runs on weekdays and names what is missing as ap
     timeOfDay: "09:00",
   });
 });
+
+it.effect(
+  "threads: a model picker offers setup for a signed-out provider and opens its settings, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(underI18n(ThreadsSettings), props);
+      const inRow = (id: string, name: string) =>
+        Locator.inside(Locator.attr("id", id), HtmlLocator.role("button", { name }));
+
+      // A provider that can't generate text gets no tab on the text generation picker.
+      yield* play.click(inRow("text-generation-model", "Text generation model"));
+      yield* play.expect(HtmlLocator.role("button", { name: "Codex" })).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "OpenCode" })).toBeAbsent();
+      yield* play.keydown(HtmlLocator.label("Search models"), "Escape");
+
+      yield* play.click(inRow("default-model", "GPT-5.5"));
+      yield* play.click(HtmlLocator.role("button", { name: "OpenCode" }));
+      yield* play.expect(Locator.text("Open provider setup to sign in.")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Open provider setup" }));
+      yield* play.expect(HtmlLocator.label("Search models")).toBeAbsent();
+      assert.strictEqual(
+        (yield* Router.Router).location().url,
+        `/settings/providers?environmentId=${memoryEnvironmentId}&instanceId=opencode`,
+      );
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          { url: "/settings/threads" },
+          SettingsDataApiFixtures.makeMemory({
+            providerSetups: [
+              {
+                environmentId: memoryEnvironmentId,
+                provider: ProviderInstanceId.make("opencode"),
+                providerLabel: "OpenCode",
+                driver: "opencode",
+                statusMessage: "Open provider setup to sign in.",
+                supportsTextGeneration: false,
+              },
+            ],
+          }),
+        ),
+      ),
+    ),
+);

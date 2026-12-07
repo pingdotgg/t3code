@@ -160,3 +160,54 @@ it.effect(
       yield* play.expect(shownToast).toBeAbsent();
     }).pipe(Effect.provide(TestHost.layer())),
 );
+
+const ErrorsMessage = UiSchema.TaggedEnum({ PressedShow: {} });
+const clamped = "Clamped: the peer said no. ".repeat(8).trim();
+const whole = "Whole: the peer said no. ".repeat(8).trim();
+
+const Errors = Html.component({ name: "Errors", model: Schema.Null, message: ErrorsMessage }).make({
+  init: () => null,
+  update: {
+    PressedShow: ($) =>
+      $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "clamped",
+          title: "Clamped error",
+          description: clamped,
+          variant: "error",
+        }),
+      ).send(
+        Toast.Owner,
+        Toast.add({
+          id: "whole",
+          title: "Whole error",
+          description: whole,
+          variant: "error",
+          fullDescription: true,
+        }),
+      ),
+  },
+  view: (h) => h.button.on("click", () => ErrorsMessage.PressedShow()).children("Show"),
+});
+
+const ErrorsHarness = Html.component({
+  name: "ErrorsHarness",
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => Toast.Provider(h, { children: [Errors(h, {})] }),
+});
+
+it.effect("clamps a long error description unless the toast asks for all of it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(ErrorsHarness, {});
+    yield* play.click(HtmlLocator.role("button", { name: "Show" }));
+    yield* play.expect(Locator.text(whole)).toExist();
+    // Only the ordinary error is clamped.
+    yield* play.expect(Locator.className("line-clamp-4")).toHaveCount(1);
+    yield* play.expect(Locator.className("line-clamp-4")).toHaveText(clamped);
+  }).pipe(Effect.provide(TestHost.layer())),
+);

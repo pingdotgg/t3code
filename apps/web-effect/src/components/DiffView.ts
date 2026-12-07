@@ -109,6 +109,8 @@ import {
 import { AppRoute } from "../routes.ts";
 import { AttachmentPreview } from "./files/AttachmentPreview.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
+import { DetailTab } from "./pullRequest/pullRequestRef.ts";
+import { AskDraft, PullRequestHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
 import { ThreadRelations } from "../domain/thread/detailsData.ts";
 import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
@@ -179,6 +181,8 @@ export const DiffViewProps = Schema.Struct({
   threadId: ThreadId,
   /** Completed turns with checkpoints, newest last, for the Turn scopes. */
   turnCount: Schema.optional(Schema.Number),
+  /** Changes when the agent may have changed the workspace, so open files read again. */
+  workspaceRevision: Schema.optional(Schema.NullOr(Schema.String)),
   editor: Schema.optional(EditorId),
   projectName: Schema.optional(Schema.String),
   /** Given, the panel draws apps/web's terminal drawer toggle beside its own controls. */
@@ -213,6 +217,8 @@ export const DiffViewProps = Schema.Struct({
   historyProjectKey: Schema.optional(Schema.String),
   /** The thread's or draft's project, which browser favicons are kept by. */
   projectId: Schema.optional(ProjectId),
+  /** A composer sits beside the panel: a pull request's asks go into it, as apps/web's. */
+  besideComposer: Schema.optional(Schema.Boolean),
 });
 export type DiffViewProps = typeof DiffViewProps.Type;
 
@@ -256,6 +262,18 @@ const environmentHostname = (environmentId: EnvironmentId) =>
       }),
     ),
   );
+const isPreviewFile = (surface: Surface) =>
+  surface.kind === "file" && surface.tabMode === "preview" && surface.attachment === undefined;
+
+const keptFile = (surface: Surface): Surface => {
+  if (!isPreviewFile(surface) || surface.kind !== "file") return surface;
+  const { tabMode: _tabMode, ...kept } = surface;
+  return kept;
+};
+
+/** apps/web's keepFile: a preview tab stays open when the next file is browsed to. */
+const keepFileTab = (surfaces: ReadonlyArray<Surface>, id: string) =>
+  surfaces.map((surface) => (surface.id === id ? keptFile(surface) : surface));
 
 const storedPanel = (props: DiffViewProps) =>
   storedJson(
@@ -374,7 +392,11 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   HandledPreviewFind: { seq: Schema.Number },
   PressedToggleTerminal: {},
   PressedToggleDetails: {},
-  RequestedOpenFileFromPanel: { path: Schema.String, line: Schema.Number },
+  RequestedOpenFileFromPanel: {
+    path: Schema.String,
+    line: Schema.Number,
+    preview: Schema.optional(Schema.Boolean),
+  },
   RequestedOpenAttachment: { attachment: AttachmentTarget },
   ReceivedOpenChanges: {},
   RequestedMentionFromPanel: { path: Schema.String },
@@ -434,13 +456,20 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
     repository: Schema.String,
     number: Schema.Number,
     projectId: Schema.optional(ProjectId),
+    detailTab: Schema.optional(DetailTab),
   },
+  ChangedPullRequestTab: { id: Schema.String, tab: DetailTab },
   RequestedOpenIssue: { issue: IssueTarget },
   PressedBackToLinkedItems: { id: Schema.String },
   RequestedLinkPullRequest: {},
   ClosedLinkDialog: {},
-  RequestedLaunchThreadFromPullRequest: { project: ScopedProjectRef, prompt: Schema.String },
+  RequestedLaunchThreadFromPullRequest: {
+    project: ScopedProjectRef,
+    prompt: Schema.String,
+    draft: Schema.optional(AskDraft),
+  },
   RequestedOpenThreadFromPullRequest: { thread: ScopedThreadRef },
+  RequestedAddToComposerFromPullRequest: { handoff: PullRequestHandoff },
   RequestedCheckoutThreadFromPullRequest: {
     project: ScopedProjectRef,
     branch: Schema.String,
@@ -464,8 +493,14 @@ export const DiffViewEvents = UiSchema.TaggedEnum({
   /** The panel acted on `request`. */
   HandledRequest: { seq: Schema.Number },
   /** The Pull request tab's thread actions, which the app routes as the pull request page's. */
-  RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
+  RequestedLaunchThread: {
+    project: ScopedProjectRef,
+    prompt: Schema.String,
+    draft: Schema.optional(AskDraft),
+  },
   RequestedOpenThread: { thread: ScopedThreadRef },
+  /** A pull request's ask, for the composer beside the panel. */
+  RequestedAddToComposer: { handoff: PullRequestHandoff },
   RequestedCheckoutThread: {
     project: ScopedProjectRef,
     branch: Schema.String,
@@ -790,6 +825,7 @@ const tabMenuItems = (
     ...(surface.kind === "thread" || surface.kind === "linked-thread"
       ? [{ id: "open-in-main-view", label: m(msg("Open in main view")) }]
       : []),
+    ...(isPreviewFile(surface) ? [{ id: "keep-open", label: m(msg("Keep open")) }] : []),
     ...(surface.kind === "device" ? [{ id: "rename", label: m(msg("Rename")) }] : []),
     ...(surface.kind === "file" && surface.attachment === undefined
       ? [{ id: "copy-path", label: m(msg("Copy path")) }]
@@ -839,6 +875,25 @@ function reconcilePreviewTabs(
     .map((session) => previewSurface(session.tabId));
   return added.length === 0 && kept.length === surfaces.length ? surfaces : [...kept, ...added];
 }
+
+/**
+ * apps/web's closed-popup return: when the tab in front was a popup whose session ended, the tab
+ * that opened it comes to the front, while it is still open.
+ */
+const openerAfterClose = (
+  surfaces: ReadonlyArray<Surface>,
+  activeId: string,
+  previous: DiffViewModel["sessions"],
+  sessions: DiffViewModel["sessions"],
+) => {
+  const closed = Object.values(previous).find(
+    (session) => previewSurfaceId(session.tabId) === activeId && !sessions[session.tabId],
+  );
+  const opener = closed?.openerTabId;
+  if (opener === undefined || !sessions[opener]) return activeId;
+  const id = previewSurfaceId(opener);
+  return surfaces.some((surface) => surface.id === id) ? id : activeId;
+};
 
 const activeAfter = (surfaces: ReadonlyArray<Surface>, activeId: string, fallbackIndex = 0) =>
   surfaces.some((surface) => surface.id === activeId)
@@ -1014,6 +1069,14 @@ const closeSurface = ($: Update, id: string, how?: "closed" | "deleted" | "moved
   closeSurfaces($, [id], how);
 
 /** Opens `surface` in front; `replace` also takes its fields over an open tab with its id. */
+/** apps/web's keepFile: the preview tab stays open when the next file is browsed to. */
+function keepFile($: Update, id: string) {
+  const surface = $.model.surfaces.find((entry) => entry.id === id);
+  if (surface === undefined || !isPreviewFile(surface)) return $.evolve({});
+  const surfaces = keepFileTab($.model.surfaces, id);
+  return $.evolve({ surfaces }).run(persistPanel($.props, { ...$.model, surfaces }));
+}
+
 function openSurface($: Update, surface: Surface, replace = false) {
   const surfaces = $.model.surfaces.some((entry) => entry.id === surface.id)
     ? replace
@@ -1230,12 +1293,13 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
     ToggleDiff: ({ show }) => DiffViewMessage.ReceivedDiffToggle({ show }),
     FindInPreview: () => DiffViewMessage.ReceivedPreviewFind(),
     ShowPreviewTab: ({ tabId }) => DiffViewMessage.RequestedShowPreviewTab({ tabId }),
-    OpenPullRequest: ({ host, repository, number, projectId }) =>
+    OpenPullRequest: ({ host, repository, number, projectId, detailTab }) =>
       DiffViewMessage.RequestedOpenPullRequest({
         host,
         repository,
         number,
         ...(projectId === undefined ? {} : { projectId }),
+        ...(detailTab === undefined ? {} : { detailTab }),
       }),
     OpenIssue: ({ projectId, tracker, host, scope, key }) =>
       DiffViewMessage.RequestedOpenIssue({ issue: { projectId, tracker, host, scope, key } }),
@@ -1277,7 +1341,14 @@ export const DiffViewNoDeps = Html.component({
         scopedThreadKey({ environmentId: $.props.environmentId, threadId: $.props.threadId }),
       );
     // Earlier builds could save a tab twice, which stops the panel drawing.
-    const surfaces = Arr.dedupeWith(stored?.surfaces ?? [], (a, b) => a.id === b.id);
+    const deduped = Arr.dedupeWith(stored?.surfaces ?? [], (a, b) => a.id === b.id);
+    // One preview tab at most: the active one, else the first.
+    const previewId =
+      deduped.find((surface) => surface.id === stored?.activeId && isPreviewFile(surface))?.id ??
+      deduped.find(isPreviewFile)?.id;
+    const surfaces = deduped.map((surface) =>
+      surface.id === previewId ? surface : keptFile(surface),
+    );
     const activeId = activeAfter(surfaces, stored?.activeId ?? "");
     const step = $.set({
       surfaces,
@@ -1339,6 +1410,7 @@ export const DiffViewNoDeps = Html.component({
           }),
     DoubleClickedTab: ($, { id }) => {
       const surface = $.model.surfaces.find((entry) => entry.id === id);
+      if (surface !== undefined && isPreviewFile(surface)) return keepFile($, id);
       return surface?.kind === "device"
         ? $.evolve({
             renaming: {
@@ -1470,7 +1542,18 @@ export const DiffViewNoDeps = Html.component({
       openSurface($, FILES_SURFACE).evolve({ filesReveal: path.endsWith("/") ? path : `${path}/` }),
     // apps/web's openPullRequest: each pull request in a tab of its own, the list kept.
     RequestedOpenPullRequest: ($, link) =>
-      openSurface($, pullRequestTab(link, $.model.relations?.projectId ?? null)),
+      openSurface($, {
+        ...pullRequestTab(link, $.model.relations?.projectId ?? null),
+        ...(link.detailTab === undefined ? {} : { detailTab: link.detailTab }),
+      }),
+    ChangedPullRequestTab: ($, { id, tab }) => {
+      const surfaces = $.model.surfaces.map((surface) =>
+        surface.id === id && surface.kind === "pull-request"
+          ? { ...surface, detailTab: tab }
+          : surface,
+      );
+      return $.evolve({ surfaces }).run(persistPanel($.props, { ...$.model, surfaces }));
+    },
     RequestedOpenIssue: ($, { issue }) => {
       const next = issueSurface(issue);
       const surfaces = $.model.surfaces.some((surface) => surface.id === next.id)
@@ -1490,6 +1573,8 @@ export const DiffViewNoDeps = Html.component({
       $.emit(DiffViewEvents.RequestedLaunchThread(event)),
     RequestedOpenThreadFromPullRequest: ($, event) =>
       $.emit(DiffViewEvents.RequestedOpenThread(event)),
+    RequestedAddToComposerFromPullRequest: ($, event) =>
+      $.emit(DiffViewEvents.RequestedAddToComposer(event)),
     RequestedCheckoutThreadFromPullRequest: ($, event) =>
       $.emit(DiffViewEvents.RequestedCheckoutThread(event)),
     ReceivedDiffReveal: ($, { path, scope }) =>
@@ -1576,6 +1661,8 @@ export const DiffViewNoDeps = Html.component({
                     }),
                   )
               : step;
+        case "keep-open":
+          return keepFile($, surface.id).evolve({ tabMenu: null });
         case "copy-path":
           return surface.kind === "file" && surface.attachment === undefined
             ? step.run(CopyText.make({ text: surface.path }))
@@ -1688,19 +1775,31 @@ export const DiffViewNoDeps = Html.component({
       $.model.previewFind === seq ? $.evolve({ previewFind: null }) : $,
     PressedToggleTerminal: ($) => $.emit(DiffViewEvents.RequestedToggleTerminal()),
     PressedToggleDetails: ($) => $.emit(DiffViewEvents.RequestedToggleDetails()),
-    RequestedOpenFileFromPanel: ($, { path, line }) => {
+    RequestedOpenFileFromPanel: ($, { path, line, preview: browsing }) => {
       const id = `file:${path}`;
       // A file tab carries its own explorer, so it takes the place of the Files tab, as in apps/web.
-      const kept = $.model.surfaces.flatMap((surface) =>
-        surface.kind === "files"
-          ? []
-          : surface.id === id && line > 0
-            ? [{ ...surface, revealLine: line }]
-            : [surface],
-      );
-      const surfaces = kept.some((surface) => surface.id === id)
-        ? kept
-        : [...kept, { id, kind: "file" as const, path, revealLine: line }];
+      const others = $.model.surfaces.filter((surface) => surface.kind !== "files");
+      const existing = others.find((surface) => surface.id === id);
+      // apps/web's preview tab: a browsed-to file replaces the last one browsed to, unless kept.
+      const preview = browsing === true && (existing === undefined || isPreviewFile(existing));
+      const opened = (surface: Surface): Surface => {
+        const moved = line > 0 ? { ...surface, revealLine: line } : surface;
+        return preview ? moved : keptFile(moved);
+      };
+      const fresh: Surface = {
+        id,
+        kind: "file",
+        path,
+        revealLine: line,
+        ...(preview ? { tabMode: "preview" as const } : {}),
+      };
+      const previewIndex = preview ? others.findIndex(isPreviewFile) : -1;
+      const surfaces =
+        existing !== undefined
+          ? others.map((surface) => (surface.id === id ? opened(surface) : surface))
+          : previewIndex < 0
+            ? [...others, fresh]
+            : others.map((surface, index) => (index === previewIndex ? fresh : surface));
       const next = { ...$.model, surfaces, activeId: id };
       return $.evolve({ surfaces, activeId: id }).run(
         persistPanel($.props, next),
@@ -1724,7 +1823,8 @@ export const DiffViewNoDeps = Html.component({
     },
     ReceivedOpenChanges: ($) => openSurface($, DIFF_SURFACE),
     ChangedFilePendingSave: ($, { id, pending }) =>
-      $.evolve({
+      // An edited preview tab stays open, as apps/web keeps a file once it has unsaved edits.
+      (pending ? keepFile($, id) : $.evolve({})).evolve({
         pendingSaves: (ids) =>
           pending ? (ids.includes(id) ? ids : [...ids, id]) : ids.filter((entry) => entry !== id),
       }),
@@ -1741,7 +1841,10 @@ export const DiffViewNoDeps = Html.component({
     ListedPreviews: ($, { sessions }) => {
       const byTab = Object.fromEntries(sessions.map((session) => [session.tabId, session]));
       const surfaces = reconcilePreviewTabs($.model.surfaces, byTab);
-      const activeId = activeAfter(surfaces, $.model.activeId);
+      const activeId = activeAfter(
+        surfaces,
+        openerAfterClose(surfaces, $.model.activeId, $.model.sessions, byTab),
+      );
       return $.evolve({ sessions: byTab, surfaces, activeId }).run(
         ...focusChanged($.model.activeId, activeId),
       );
@@ -1751,7 +1854,10 @@ export const DiffViewNoDeps = Html.component({
       if (event.type === "closed") {
         const { [event.tabId]: _closed, ...sessions } = $.model.sessions;
         const surfaces = reconcilePreviewTabs($.model.surfaces, sessions);
-        const activeId = activeAfter(surfaces, $.model.activeId);
+        const activeId = activeAfter(
+          surfaces,
+          openerAfterClose(surfaces, $.model.activeId, $.model.sessions, sessions),
+        );
         return $.evolve({ sessions, surfaces, activeId }).run(
           ...focusChanged($.model.activeId, activeId),
         );
@@ -2388,6 +2494,7 @@ export const DiffViewNoDeps = Html.component({
                           )
                       : undefined,
                   dirty: model.pendingSaves.includes(surface.id),
+                  italic: isPreviewFile(surface),
                   selected: selectedIds.includes(surface.id),
                 })),
                 activeId: active?.id ?? null,
@@ -2487,6 +2594,9 @@ export const DiffViewNoDeps = Html.component({
           return DiffPanel(h, {
             key: surface.id,
             props: {
+              ...(props.onScreen === false || props.open === false || surface.id !== active?.id
+                ? { onScreen: false }
+                : {}),
               cwd: props.cwd,
               threadId,
               turnCount: props.turnCount ?? 0,
@@ -2494,6 +2604,7 @@ export const DiffViewNoDeps = Html.component({
               timelineFiles: props.files,
               theme: props.theme,
               revealRequest: model.diffReveal,
+              workspaceRevision: props.workspaceRevision ?? null,
             },
             onEmit: (event) => {
               switch (event._tag) {
@@ -2516,7 +2627,11 @@ export const DiffViewNoDeps = Html.component({
             },
             onEmit: (event) =>
               event._tag === "RequestedOpenFile"
-                ? DiffViewMessage.RequestedOpenFileFromPanel({ path: event.path, line: 0 })
+                ? DiffViewMessage.RequestedOpenFileFromPanel({
+                    path: event.path,
+                    line: 0,
+                    preview: event.preview,
+                  })
                 : DiffViewMessage.RequestedMentionFromPanel({ path: event.path }),
           });
         case "file":
@@ -2525,6 +2640,7 @@ export const DiffViewNoDeps = Html.component({
               key: surface.id,
               props: {
                 attachment: surface.attachment,
+                environmentId: props.environmentId,
                 theme: props.theme,
                 ...(threadId.length > 0 ? { attachTo: threadId } : {}),
               },
@@ -2548,6 +2664,7 @@ export const DiffViewNoDeps = Html.component({
               commentable: threadId.length > 0,
               threadId,
               active: surface.id === active?.id,
+              workspaceRevision: props.workspaceRevision ?? null,
             },
             onEmit: (event) => {
               switch (event._tag) {
@@ -2557,6 +2674,7 @@ export const DiffViewNoDeps = Html.component({
                   return DiffViewMessage.RequestedOpenFileFromPanel({
                     path: event.path,
                     line: 0,
+                    ...(event.preview === undefined ? {} : { preview: event.preview }),
                   });
                 case "RequestedMention":
                   return DiffViewMessage.RequestedMentionFromPanel({ path: event.path });
@@ -2810,13 +2928,21 @@ export const DiffViewNoDeps = Html.component({
                 theme: props.theme,
                 ...(threadId.length > 0 ? { shortcutScope: threadId } : {}),
                 ...(props.onScreen === false ? { onScreen: false } : {}),
+                ...(surface.kind === "pull-request" && surface.detailTab !== undefined
+                  ? { initialTab: surface.detailTab }
+                  : {}),
+                ...(props.besideComposer === true ? { besideComposer: true } : {}),
               },
               onEmit: (event) => {
                 switch (event._tag) {
                   case "RequestedLaunchThread":
-                    return DiffViewMessage.RequestedLaunchThreadFromPullRequest({
-                      project: event.project,
-                      prompt: event.prompt,
+                    return DiffViewMessage.RequestedLaunchThreadFromPullRequest(event);
+                  case "RequestedAddToComposer":
+                    return DiffViewMessage.RequestedAddToComposerFromPullRequest(event);
+                  case "ChangedTab":
+                    return DiffViewMessage.ChangedPullRequestTab({
+                      id: surface.id,
+                      tab: event.tab,
                     });
                   case "RequestedOpenThread":
                     return DiffViewMessage.RequestedOpenThreadFromPullRequest({

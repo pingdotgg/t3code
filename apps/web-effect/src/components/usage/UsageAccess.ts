@@ -89,7 +89,9 @@ export const usageAccessReadsText = (driver: string, m: Messages): string => {
     case "opencode":
       return m(msg("Reads its usage database, and its Go key to ask OpenCode for your Go limits."));
     case "antigravity":
-      return m(msg("Reads its conversation history."));
+      return m(
+        msg("Reads its conversation history, and its sign-in to ask Google for your limits."),
+      );
     case "cursor":
       return m(msg("Asks Cursor for your account's usage, using the API key you gave T3 Code."));
     default:

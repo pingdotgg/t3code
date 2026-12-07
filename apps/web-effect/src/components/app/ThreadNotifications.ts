@@ -88,8 +88,19 @@ const SeenThread = Schema.Struct({
   completedAt: Schema.NullOr(Schema.String),
   failed: Schema.Boolean,
   guestMessages: Schema.Number,
+  visitedAt: Schema.NullOr(Schema.String),
 });
 type SeenThread = typeof SeenThread.Type;
+
+const visitedAtMs = (visitedAt: string | null | undefined) =>
+  visitedAt ? Date.parse(visitedAt) : Number.NEGATIVE_INFINITY;
+
+/**
+ * Visits are only recorded while a window is focused, so a later visit means another client read
+ * the thread, and its notification here is stale.
+ */
+export const readSince = (thread: ThreadItem, prev: SeenThread): boolean =>
+  visitedAtMs(thread.lastVisitedAt) > visitedAtMs(prev.visitedAt);
 
 const threadFailed = (thread: ThreadItem) => thread.status === "failed" || !!thread.lastError;
 
@@ -210,7 +221,12 @@ class CheckPageInView extends Command.Service<CheckPageInView>()("t3/CheckPageIn
 class ShowSystemNotification extends Command.Service<ShowSystemNotification>()(
   "t3/ShowSystemNotification",
   {
-    args: { thread: ScopedThreadRef, title: Schema.String, body: Schema.String },
+    args: {
+      thread: ScopedThreadRef,
+      title: Schema.String,
+      body: Schema.String,
+      kind: ThreadNotificationKind,
+    },
     success: Schema.Union([ThreadNotificationsMessage, Component.Noop]),
   },
 ) {
@@ -218,12 +234,14 @@ class ShowSystemNotification extends Command.Service<ShowSystemNotification>()(
     Effect.map(
       SystemNotifications,
       (notifications) =>
-        ({ thread, title, body }) =>
+        ({ thread, title, body, kind }) =>
           Effect.callback<ThreadNotificationsMessage | Component.Noop>((resume) => {
             const shown = notifications.show({
               title,
               body,
               tag: threadNotificationTag(thread.environmentId, thread.threadId),
+              // Windows drops clicks after a toast moves into Notification Center.
+              sticky: kind === "completion",
               onClick: () =>
                 resume(
                   Effect.succeed(ThreadNotificationsMessage.ClickedSystemNotification({ thread })),
@@ -282,9 +300,19 @@ export const ThreadNotificationsNoDeps = Html.component({
           completedAt: thread.latestRunCompletedAt ?? null,
           failed: threadFailed(thread),
           guestMessages: thread.pendingGuestMessageCount ?? 0,
+          visitedAt: thread.lastVisitedAt ?? null,
         };
       }
-      const step = $.evolve({ seen });
+      const read = hasDesktopNotifications($.props.notificationMode)
+        ? threads.flatMap((thread) => {
+            const ref = threadRefOf(thread);
+            const prev = $.model.seen[threadKey(ref)];
+            return prev !== undefined && readSince(thread, prev)
+              ? [CloseThreadNotification.make({ thread: ref })]
+              : [];
+          })
+        : [];
+      const step = $.evolve({ seen }).run(...read);
       const enabled = $.props.inAppNotifications || $.props.notificationMode !== "off";
       if (!enabled || Object.keys($.model.seen).length === 0) return step;
       // Every thread, other than the open one, that newly finished or started waiting.
@@ -334,6 +362,7 @@ export const ThreadNotificationsNoDeps = Html.component({
               thread: notification.thread,
               title,
               body: notification.title,
+              kind: notification.kind,
             }),
           )
         : $;

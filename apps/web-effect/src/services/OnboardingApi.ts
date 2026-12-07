@@ -6,7 +6,9 @@ import {
   AuthMcpApprovalError,
   AuthMcpApprovalRedirect,
   AuthMcpAuthorizationRequest,
+  AuthProvidersManageScope,
   AuthSessionState,
+  AuthTerminalOperateScope,
   type CommandId,
   DEFAULT_TERMINAL_ID,
   type EnvironmentId,
@@ -20,8 +22,12 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   WS_METHODS,
+  isManagedDriverAllowed,
+  type ProviderAuthResponse,
   type ProviderAuthState,
+  type ProviderInstallState,
   type ProviderInstanceConfig,
+  type ServerConfig as ServerConfigValue,
   type ServerSettings,
   type AuthMcpApprovalDecision,
   type ServerProvider,
@@ -45,10 +51,13 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import type * as Environments from "./Environments.ts";
+import { desktopBridge } from "../lib/desktop.ts";
+import * as Environments from "./Environments.ts";
 import * as EnvironmentServices from "./EnvironmentServices.ts";
+import * as ServerConfig from "./ServerConfig.ts";
 import * as SettingsCoreApi from "./SettingsCoreApi.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+import { sparseSettingsReply } from "./serverSettingsWire.ts";
 
 /** What the pairing page needs to word itself: how this environment lets a browser in. */
 export interface PairingAuthInfo {
@@ -72,13 +81,11 @@ export interface WelcomeEnvironment {
   readonly cwd: string;
   /** How each Codex instance is set up: T3 Code's own runtime, or the CLI already there. */
   readonly codexModes: Readonly<Record<string, "managed" | "existing">>;
-}
-
-/** A provider sign-in in progress, as the Welcome page shows it. */
-export interface WelcomeSignIn {
-  readonly phase: string;
-  readonly url: string | null;
-  readonly message: string | null;
+  /** The drivers whose setup mode the organization's policy holds. */
+  readonly setupModeLocked: ReadonlyArray<string>;
+  /** Whether this session may turn agents on, install them and sign them in. */
+  readonly canManageProviders: boolean;
+  readonly canOperateTerminal: boolean;
 }
 
 /** Where the Welcome page's install and sign-in commands run. */
@@ -98,8 +105,8 @@ const ONBOARDING_FAILURES = {
   runSetupCommand: "Run setup command failed",
   refreshProviders: "Refresh agents failed",
   scanProjects: "Scan projects failed",
-  startSignIn: "Start sign-in failed",
-  signInUpdates: "Sign-in updates failed",
+  install: "Could not install.",
+  signIn: "Could not sign in. Try again.",
   importThreads: "Import threads failed",
   createProject: "Add project failed",
 } as const;
@@ -116,8 +123,8 @@ class OnboardingRequestError extends Schema.TaggedError<OnboardingRequestError>(
       "runSetupCommand",
       "refreshProviders",
       "scanProjects",
-      "startSignIn",
-      "signInUpdates",
+      "install",
+      "signIn",
       "importThreads",
       "createProject",
     ]),
@@ -260,6 +267,8 @@ export class OnboardingApi extends Context.Service<
       decision: AuthMcpApprovalDecision,
     ) => Effect.Effect<McpApprovalAnswer<void>>;
     readonly welcome: Effect.Effect<WelcomeEnvironment, OnboardingError>;
+    /** The computer's agents and settings as they change, such as while an agent installs. */
+    readonly welcomeUpdates: Stream.Stream<WelcomeEnvironment, OnboardingError>;
     readonly refreshProviders: Effect.Effect<void, OnboardingError>;
     readonly scanProjects: Effect.Effect<AgentSessionScanResult, OnboardingError>;
     /** Allows usage stats from every turned-on agent whose history is scanned and not yet asked. */
@@ -274,16 +283,46 @@ export class OnboardingApi extends Context.Service<
     readonly turnOnProvider: (
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<void, OnboardingError>;
-    readonly setCodexMode: (
+    /** apps/web's setUpInstance: turned on, and out of ChatGPT account mode unless policy holds it. */
+    readonly setUpProvider: (
       instanceId: ProviderInstanceId,
-      mode: "managed" | "existing",
+      setupModeLocked: boolean,
     ) => Effect.Effect<void, OnboardingError>;
-    readonly startSignIn: (
+    readonly installUpdates: (
       instanceId: ProviderInstanceId,
-    ) => Effect.Effect<WelcomeSignIn, OnboardingError>;
-    readonly signInUpdates: (
+    ) => Stream.Stream<ProviderInstallState, OnboardingError>;
+    readonly startInstall: (
       instanceId: ProviderInstanceId,
-    ) => Stream.Stream<WelcomeSignIn, OnboardingError>;
+    ) => Effect.Effect<ProviderInstallState, OnboardingError>;
+    readonly cancelInstall: (input: {
+      readonly instanceId: ProviderInstanceId;
+      readonly operationId: string;
+    }) => Effect.Effect<void, OnboardingError>;
+    readonly authUpdates: (
+      instanceId: ProviderInstanceId,
+    ) => Stream.Stream<ProviderAuthState, OnboardingError>;
+    /** Starts a sign-in; its callback goes to the server when this client runs on its machine. */
+    readonly startAuth: (input: {
+      readonly instanceId: ProviderInstanceId;
+      readonly methodId: string | null;
+    }) => Effect.Effect<ProviderAuthState, OnboardingError>;
+    readonly cancelAuth: (input: {
+      readonly instanceId: ProviderInstanceId;
+      readonly flowId: string;
+    }) => Effect.Effect<void, OnboardingError>;
+    readonly respondAuth: (input: {
+      readonly instanceId: ProviderInstanceId;
+      readonly flowId: string;
+      readonly interactionId: string;
+      readonly response: ProviderAuthResponse;
+    }) => Effect.Effect<void, OnboardingError>;
+    readonly completeAuth: (input: {
+      readonly instanceId: ProviderInstanceId;
+      readonly flowId: string;
+      readonly callbackUrl: string;
+    }) => Effect.Effect<void, OnboardingError>;
+    /** Opens a sign-in page in the user's browser; false when it could not. */
+    readonly openSignInPage: (url: string) => Effect.Effect<boolean>;
     /**
      * Brings an agent's past sessions for a project into T3 Code as threads: how many came, and
      * how many could not.
@@ -388,6 +427,8 @@ const providerBinaryPaths = (settings: unknown): Readonly<Record<string, string>
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
   const settings = yield* SettingsCoreApi.SettingsCoreApi;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const environments = yield* Environments.Environments;
   const http = rpc.http;
 
   const authInfo = http.execute(HttpClientRequest.get("/api/auth/session")).pipe(
@@ -460,20 +501,42 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const scopes = rpc.environmentId.pipe(
+    Effect.flatMap(environments.sessionGrants),
+    Effect.map((grants) => grants.scopes),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  );
+  const welcomeOf = (config: ServerConfigValue, granted: ReadonlyArray<string>) => {
+    const policy = config.managedPolicy;
+    const locked = policy?.limits?.providers?.lockedInstanceFields ?? {};
+    return {
+      label: config.environment.label,
+      os: config.environment.platform.os,
+      providers: config.providers.filter((provider) =>
+        isManagedDriverAllowed(policy, provider.driver),
+      ),
+      binaryPaths: providerBinaryPaths(config.settings),
+      cwd: config.cwd,
+      codexModes: codexModes(config.settings),
+      setupModeLocked: Object.entries(locked).flatMap(([driver, paths]) =>
+        paths?.includes("config.setupMode") ? [driver] : [],
+      ),
+      canManageProviders: granted.includes(AuthProvidersManageScope),
+      canOperateTerminal: granted.includes(AuthTerminalOperateScope),
+    };
+  };
   const welcome = Effect.gen(function* () {
     const client = yield* rpc.client;
     const config = yield* client[WS_METHODS.serverGetConfig]({}).pipe(
       Effect.mapError((cause) => new OnboardingRequestError({ operation: "welcome", cause })),
     );
-    return {
-      label: config.environment.label,
-      os: config.environment.platform.os,
-      providers: config.providers,
-      binaryPaths: providerBinaryPaths(config.settings),
-      cwd: config.cwd,
-      codexModes: codexModes(config.settings),
-    };
+    return welcomeOf(config, yield* scopes);
   });
+  const welcomeUpdates = Stream.unwrap(
+    Effect.map(scopes, (granted) =>
+      serverConfig.config.pipe(Stream.map((config) => welcomeOf(config, granted))),
+    ),
+  );
 
   const upsertInstance = Effect.fn("OnboardingApi.upsertInstance")(function* (
     instanceId: ProviderInstanceId,
@@ -491,6 +554,7 @@ const make = Effect.gen(function* () {
       driver: provider?.driver ?? ProviderDriverKind.make(instanceId),
     };
     yield* client[WS_METHODS.serverUpdateSettings]({
+      ...sparseSettingsReply,
       patch: {},
       providerInstanceMutation: {
         operation: "upsert",
@@ -502,7 +566,9 @@ const make = Effect.gen(function* () {
         (cause) => new OnboardingRequestError({ operation: "updateProvider", cause }),
       ),
     );
-    yield* client[WS_METHODS.serverRefreshProviders]({ instanceId: id }).pipe(Effect.ignore);
+    yield* client[WS_METHODS.serverRefreshProviders]({ instanceId: id, omitProviders: true }).pipe(
+      Effect.ignore,
+    );
   });
 
   const runSetupCommand = Effect.fn("OnboardingApi.runSetupCommand")(function* (input: {
@@ -526,15 +592,41 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const signInOf = (state: ProviderAuthState): WelcomeSignIn => ({
-    phase: state.phase,
-    url: state.authorizationUrl,
-    message: state.message,
+  const request = <A, E>(
+    operation: "install" | "signIn",
+    run: (client: Effect.Success<typeof rpc.client>) => Effect.Effect<A, E>,
+  ) =>
+    Effect.flatMap(rpc.client, (client) =>
+      run(client).pipe(
+        Effect.mapError((cause) => new OnboardingRequestError({ operation, cause })),
+      ),
+    );
+  const updates = <A, E>(
+    operation: "install" | "signIn",
+    run: (client: Effect.Success<typeof rpc.client>) => Stream.Stream<A, E>,
+  ) =>
+    Stream.unwrap(
+      Effect.map(rpc.client, (client) =>
+        run(client).pipe(
+          Stream.mapError((cause) => new OnboardingRequestError({ operation, cause })),
+        ),
+      ),
+    );
+
+  // apps/web's readProviderAuthCallbackMode: a server on this client's machine takes the callback.
+  const callbackMode = Effect.gen(function* () {
+    const environmentId = yield* rpc.environmentId;
+    const entries = Option.getOrElse(
+      yield* Stream.runHead(environments.entries),
+      (): ReadonlyArray<Environments.EnvironmentEntry> => [],
+    );
+    const target = entries.find((entry) => entry.environmentId === environmentId);
+    return Environments.isLocalEnvironment(target) ? "server" : "client";
   });
 
   const refreshProviders = Effect.gen(function* () {
     const client = yield* rpc.client;
-    yield* client[WS_METHODS.serverRefreshProviders]({}).pipe(
+    yield* client[WS_METHODS.serverRefreshProviders]({ omitProviders: true }).pipe(
       Effect.mapError(
         (cause) => new OnboardingRequestError({ operation: "refreshProviders", cause }),
       ),
@@ -563,6 +655,7 @@ const make = Effect.gen(function* () {
       ),
       (provider) =>
         client[WS_METHODS.serverUpdateSettings]({
+          ...sparseSettingsReply,
           patch: {},
           providerInstanceMutation: {
             operation: "upsert",
@@ -603,27 +696,33 @@ const make = Effect.gen(function* () {
 
   const guestStream = (shareId: GuestShareId): Stream.Stream<GuestFrame> => {
     const connect = Stream.unwrap(
-      http.execute(HttpClientRequest.get(guestUrl("stream", shareId))).pipe(
-        Effect.map((response) =>
-          response.stream.pipe(
-            Stream.decodeText,
-            Stream.splitLines,
-            // An event is its `data:` lines up to a blank line.
-            Stream.mapAccum(
-              () => [] as ReadonlyArray<string>,
-              (lines, line): readonly [ReadonlyArray<string>, ReadonlyArray<string>] =>
-                line === ""
-                  ? [[], lines.length === 0 ? [] : [lines.join("\n")]]
-                  : line.startsWith("data:")
-                    ? [[...lines, line.slice(5).replace(/^ /, "")], []]
-                    : [lines, []],
+      http
+        .execute(
+          HttpClientRequest.get(
+            guestUrl("stream", shareId, "&compactTurnItems=1&dedupeBodies=1&compactIds=1"),
+          ),
+        )
+        .pipe(
+          Effect.map((response) =>
+            response.stream.pipe(
+              Stream.decodeText,
+              Stream.splitLines,
+              // An event is its `data:` lines up to a blank line.
+              Stream.mapAccum(
+                () => [] as ReadonlyArray<string>,
+                (lines, line): readonly [ReadonlyArray<string>, ReadonlyArray<string>] =>
+                  line === ""
+                    ? [[], lines.length === 0 ? [] : [lines.join("\n")]]
+                    : line.startsWith("data:")
+                      ? [[...lines, line.slice(5).replace(/^ /, "")], []]
+                      : [lines, []],
+              ),
+              Stream.map((data) => decodeGuestEvent(data)),
+              Stream.filter(Option.isSome),
+              Stream.map((event): GuestFrame => ({ _tag: "event", event: event.value })),
             ),
-            Stream.map((data) => decodeGuestEvent(data)),
-            Stream.filter(Option.isSome),
-            Stream.map((event): GuestFrame => ({ _tag: "event", event: event.value })),
           ),
         ),
-      ),
     );
     // A refused session is a status the server sends; anything else is the network. As an
     // EventSource, a response that ends cleanly reconnects too, until a refusal or "ended".
@@ -643,7 +742,8 @@ const make = Effect.gen(function* () {
     );
   };
 
-  return {
+  // The project reads come from the root's shells (`makeShellReads`).
+  const api: Omit<OnboardingApi["Service"], "projectAt" | "awaitProject"> = {
     guestSession: Effect.fn("OnboardingApi.guestSession")(function* (shareId: GuestShareId) {
       return yield* http.execute(HttpClientRequest.get(guestUrl("session", shareId))).pipe(
         Effect.as(true),
@@ -678,7 +778,7 @@ const make = Effect.gen(function* () {
       const response = yield* http
         .execute(
           HttpClientRequest.get(
-            `${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(input.shareId)}&cursor=${encodeURIComponent(input.cursor)}`,
+            `${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(input.shareId)}&cursor=${encodeURIComponent(input.cursor)}&compactIds=1`,
           ),
         )
         .pipe(Effect.catchTags({ HttpClientError: (error) => guestFailure("history", error) }));
@@ -711,6 +811,7 @@ const make = Effect.gen(function* () {
     mcpApproval,
     mcpDecision,
     welcome,
+    welcomeUpdates,
     refreshProviders,
     scanProjects,
     allowUsageAccess,
@@ -725,39 +826,57 @@ const make = Effect.gen(function* () {
     ) {
       yield* upsertInstance(instanceId, turnedOn);
     }),
-    setCodexMode: Effect.fn("OnboardingApi.setCodexMode")(function* (
+    setUpProvider: Effect.fn("OnboardingApi.setUpProvider")(function* (
       instanceId: ProviderInstanceId,
-      mode: "managed" | "existing",
+      setupModeLocked: boolean,
     ) {
       yield* upsertInstance(instanceId, (instance) => {
         const on = turnedOn(instance);
         const config = isRecord(on.config) ? on.config : {};
-        return { ...on, config: { ...config, enabled: true, setupMode: mode } };
+        return setupModeLocked || config.setupMode !== "managed"
+          ? on
+          : { ...on, config: { ...config, setupMode: "existing" } };
       });
     }),
-    startSignIn: Effect.fn("OnboardingApi.startSignIn")(function* (instanceId: ProviderInstanceId) {
-      const client = yield* rpc.client;
-      const state = yield* client[WS_METHODS.providerAuthStart]({
-        instanceId: instanceId,
-        callbackMode: "server",
-      }).pipe(
-        Effect.mapError((cause) => new OnboardingRequestError({ operation: "startSignIn", cause })),
-      );
-      return signInOf(state);
-    }),
-    signInUpdates: (instanceId: ProviderInstanceId) =>
-      Stream.unwrap(
-        Effect.map(rpc.client, (client) =>
-          client[WS_METHODS.providerAuthSubscribe]({
-            instanceId: instanceId,
-          }).pipe(
-            Stream.map(signInOf),
-            Stream.mapError(
-              (cause) => new OnboardingRequestError({ operation: "signInUpdates", cause }),
-            ),
-          ),
+    installUpdates: (instanceId) =>
+      updates("install", (client) => client[WS_METHODS.providerInstallSubscribe]({ instanceId })),
+    startInstall: (instanceId) =>
+      request("install", (client) => client[WS_METHODS.providerInstallStart]({ instanceId })),
+    cancelInstall: (input) =>
+      request("install", (client) => client[WS_METHODS.providerInstallCancel](input)).pipe(
+        Effect.asVoid,
+      ),
+    authUpdates: (instanceId) =>
+      updates("signIn", (client) => client[WS_METHODS.providerAuthSubscribe]({ instanceId })),
+    startAuth: ({ instanceId, methodId }) =>
+      Effect.flatMap(callbackMode, (mode) =>
+        request("signIn", (client) =>
+          client[WS_METHODS.providerAuthStart]({
+            instanceId,
+            callbackMode: mode,
+            ...(methodId === null ? {} : { methodId }),
+          }),
         ),
       ),
+    cancelAuth: (input) =>
+      request("signIn", (client) => client[WS_METHODS.providerAuthCancel](input)).pipe(
+        Effect.asVoid,
+      ),
+    respondAuth: (input) =>
+      request("signIn", (client) => client[WS_METHODS.providerAuthRespond](input)).pipe(
+        Effect.asVoid,
+      ),
+    completeAuth: (input) =>
+      request("signIn", (client) => client[WS_METHODS.providerAuthComplete](input)).pipe(
+        Effect.asVoid,
+      ),
+    openSignInPage: (url) => {
+      const bridge = desktopBridge;
+      if (!/^https?:\/\//i.test(url)) return Effect.succeed(false);
+      return bridge === undefined
+        ? Effect.sync(() => window.open(url, "_blank", "noopener,noreferrer") !== null)
+        : Effect.promise(() => bridge.openExternal(url).catch(() => false));
+    },
     importThreads: Effect.fn("OnboardingApi.importThreads")(function* (input: {
       readonly projectId: ProjectId;
       readonly workspaceRoot: string;
@@ -800,6 +919,7 @@ const make = Effect.gen(function* () {
       settings.updateClientSettings({ onboardingCompletedAt: DateTime.formatIso(at) }),
     ),
   };
+  return api;
 });
 
 /** Reads of the app's shells, which every environment shares. */
@@ -849,6 +969,7 @@ export const layer = Layer.effect(
 export const forEnvironment = Effect.gen(function* () {
   const root = yield* OnboardingApi;
   const settings = yield* SettingsCoreApi.SettingsCoreApi;
+  const registry = yield* Environments.Environments;
   const environments = yield* EnvironmentServices.EnvironmentServices;
   return (environmentId: EnvironmentId | null): Effect.Effect<OnboardingApi["Service"]> =>
     environmentId === null
@@ -858,6 +979,7 @@ export const forEnvironment = Effect.gen(function* () {
             ? Effect.succeed(root)
             : make.pipe(
                 Effect.provideService(SettingsCoreApi.SettingsCoreApi, settings),
+                Effect.provideService(Environments.Environments, registry),
                 Effect.provide(environments.get(environmentId)),
                 // The root's shells serve every environment.
                 Effect.map((api) =>

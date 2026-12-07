@@ -7,11 +7,12 @@ import { I18n } from "./I18n.ts";
 
 /**
  * Mounts `component` under the language and Toast owners App gives every page, for a Play; events
- * pass up.
+ * pass up. A `locale` other than English needs `loadLocale` first.
  */
 export const underI18n = <Props, Events, R>(
   component: Component.Mountable.Members<Props, Events, R> &
     Component.Mountable.Call<Props, Events, R>,
+  locale?: string,
 ) =>
   Html.component({
     name: "UnderI18n",
@@ -24,7 +25,7 @@ export const underI18n = <Props, Events, R>(
     update: ($, event) => $.emit(event),
     view: (h) =>
       I18n(h, {
-        props: {},
+        props: { locale },
         view: () =>
           Toast.Provider(h, {
             children: [component(h, { props: h.props, onEmit: (event: Events) => event })],

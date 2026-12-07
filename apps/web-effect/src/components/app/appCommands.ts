@@ -2,6 +2,7 @@ import { Command, Component, Router, UiAtom } from "effect/ui";
 import { Toaster } from "../../ui/Toaster.ts";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import {
@@ -11,7 +12,7 @@ import {
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
-  type ThreadId,
+  ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
 
@@ -27,10 +28,14 @@ import * as Environments from "../../services/Environments.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as SidebarApi from "../../services/SidebarApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
-import { AppRoute } from "../../routes.ts";
+import { AppRoute, DraftId } from "../../routes.ts";
 import { makeReopenInterruptedSnapShotSetup } from "../desktop/snapshot/snapShotSetupResume.ts";
+import { forgetThreadDetailsExpanded } from "../thread/threadDetailsExpanded.ts";
 import { AppMessage } from "./appSchema.ts";
 import { emptyStore, type PanelStores } from "./appState.ts";
+import { draftComposerKey, draftSessionStore } from "../newThread/draftSession.ts";
+import { savePullRequestGuidePanel } from "../panel/panelFront.ts";
+import { AskDraft, handoffDraftText } from "../pullRequest/pullRequestHandoff.ts";
 
 export class CheckAuth extends Command.Service<CheckAuth>()("t3/CheckAuth", {
   args: {},
@@ -68,6 +73,57 @@ export class CheckAuth extends Command.Service<CheckAuth>()("t3/CheckAuth", {
                 }),
           ),
         );
+    }),
+  );
+}
+
+/**
+ * apps/web's startAsk: a draft session whose composer holds the question and its context chips,
+ * and, for an ask from the Guide, whose right panel opens on the pull request's Guide. Nothing is
+ * sent.
+ */
+export class OpenAskDraft extends Command.Service<OpenAskDraft>()("t3/OpenAskDraft", {
+  args: { project: ScopedProjectRef, prompt: Schema.String, draft: AskDraft },
+  success: AppMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const composer = yield* ComposerApi.ComposerApi;
+      return ({ project, prompt, draft }) =>
+        Effect.gen(function* () {
+          const draftId = DraftId.make(SecureRandom.uuidV4Unsafe());
+          const threadId = ThreadId.make(SecureRandom.uuidV4Unsafe());
+          yield* draftSessionStore(draftId).set({
+            environmentId: project.environmentId,
+            projectId: project.projectId,
+            scratch: false,
+            pickedModel: null,
+            extraModels: [],
+            interactionMode: "default",
+            runtimeMode: null,
+            envMode: "local",
+            selectedBranch: null,
+            startFromOrigin: false,
+            worktreePath: null,
+            worktreeRepositories: null,
+            environmentSelection: null,
+            loadBalancedEnvironmentId: null,
+            threadId,
+          });
+          yield* composer.saveDraft(draftComposerKey(draftId), {
+            text: handoffDraftText({ prompt, reviewComments: draft.reviewComments }),
+            attachments: [],
+          });
+          if (draft.pullRequest !== undefined) {
+            yield* savePullRequestGuidePanel(threadId, draft.pullRequest);
+          }
+          return AppMessage.OpenedAskDraft({
+            draftId,
+            thread: { environmentId: project.environmentId, threadId },
+            reviewComments: draft.reviewComments,
+            keepGuide: draft.pullRequest !== undefined,
+          });
+        });
     }),
   );
 }
@@ -271,7 +327,23 @@ export class DeleteThread extends Command.Service<DeleteThread>()("t3/DeleteThre
               AppMessage.FailedCommand({ message: T3Server.t3ServerErrorText(error) }),
           }),
         );
+        if (failure === null) {
+          yield* Effect.forEach(
+            [threadId, ...(worktree?.removedThreadIds ?? [])],
+            (id) => forgetThreadDetailsExpanded({ environmentId, threadId: id }),
+            { discard: true },
+          );
+        }
         if (failure !== null || !removeWorktree || worktree === null) return failure;
+        // Another thread may have joined the worktree while the confirmation was open.
+        const stillOrphaned = yield* withSidebar(environmentId, (api) =>
+          api.worktreeStillOrphaned({
+            threadId,
+            path: worktree.path,
+            removedThreadIds: worktree.removedThreadIds,
+          }),
+        );
+        if (!stillOrphaned) return null;
         const path = formatWorktreePathForDisplay(worktree.path);
         const toastFailure = (title: string, description: string) =>
           toaster.add({

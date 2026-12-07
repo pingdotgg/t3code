@@ -47,8 +47,10 @@ import {
   type ClientSettings,
   type ServerConfig,
   VoiceMicrophoneEntry,
+  type ProviderRuntimeModeLimit,
 } from "@t3tools/contracts";
 import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
+import { appendCodexArtifactTemplateUsePrompt } from "@t3tools/shared/codexArtifactTemplates";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -70,7 +72,7 @@ import {
   isUsageLimitsCommand,
   USAGE_LIMITS_COMMAND,
 } from "@t3tools/shared/usageLimits";
-import { isClaudeUltrathinkPrompt } from "@t3tools/shared/model";
+import { isClaudeUltrathinkPrompt, trimMessageText } from "@t3tools/shared/model";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import * as Clock from "effect/Clock";
@@ -78,6 +80,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import {
+  ArrowRight,
   Check,
   CircleAlert,
   ChevronLeft,
@@ -105,6 +108,7 @@ import {
   MakeLocalPreview,
   PickComposerFolder,
   PlayUploadedVideo,
+  ResolveLocalFilePaths,
   ShowUploadedDraftImages,
   ImportDroppedThread,
   ImportPastedAttachment,
@@ -118,13 +122,19 @@ import { THREAD_DRAG_TYPE, threadOfDomKey } from "./sidebar/SidebarRows.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import {
+  currentPlatform,
   DEFAULT_RESOLVED_KEYBINDINGS,
   type KeyPressLike,
   resolveShortcutCommand,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { asText, localeOf, messagesFor, storedMessages } from "../i18n/messages.ts";
-import { isHeicImageFile, prepareImageForAttachment } from "../lib/imageCompression.ts";
+import {
+  isHeicImageFile,
+  MAX_COMPRESSIBLE_SOURCE_BYTES,
+  prepareImageForAttachment,
+} from "../lib/imageCompression.ts";
 import type { UploadedAttachment } from "../model.ts";
 import { AppRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
@@ -182,6 +192,8 @@ import {
   NoticeUpdatesRunning,
   StoredVersionMismatchDismissals,
 } from "../domain/updates/versionSkew.ts";
+import { ReadAloudBar } from "./thread/ReadAloud.ts";
+import { providerRuntimeModeLimitMessage } from "@t3tools/client-runtime/contract-labels";
 import { composerOwnsPress } from "./composer/shortcutOwner.ts";
 import { StickyModel } from "./composer/stickyModel.ts";
 import { fallbackNoticeDismissal } from "./composer/noticeDismissals.ts";
@@ -195,7 +207,9 @@ import {
   ModelPickerRailRef,
   PermissionModeRef,
   PermissionsChip,
+  type RuntimeModeReasons,
   StashDrawer,
+  StashEntryRef,
   SuggestionDrawer,
   WithTooltip,
 } from "./composer/ComposerControls.ts";
@@ -280,6 +294,7 @@ import {
   promptSuggestionKey,
   type PendingAttachment,
   type QuestionAttachment,
+  type QuestionImport,
   type SetAsideAnswer,
   type VoiceError,
   type VoiceSetupModel,
@@ -296,6 +311,7 @@ import {
   withdrawDisplacedAnswer,
   moveToQuestion,
   pickOption,
+  projectQuestionAnswers,
   type QuestionProgress,
   questionProgress,
   typeAnswer,
@@ -303,6 +319,7 @@ import {
 import { microphoneOrder, preferMicrophone } from "../domain/composer/microphones.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
+import { GetProviderRuntimeModeLimits } from "../queries/GetProviderRuntimeModeLimits.ts";
 import { LiveComposerNotices } from "../queries/LiveComposerNotices.ts";
 import {
   LiveMentionableEnvironments,
@@ -310,6 +327,12 @@ import {
 } from "./composer/environmentMentions.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewComments.ts";
+import { appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
+import {
+  contextDetailsLabel,
+  ContextDetailsPopover,
+  type ContextDetails,
+} from "./composer/ComposerContextDetails.ts";
 import { CodexFeedbackSubmissions, upsertSubmission } from "./composer/codexFeedback.ts";
 import {
   type CodexFeedbackSubmission,
@@ -320,6 +343,7 @@ import { nextId, nextMessageId } from "../lib/clientIds.ts";
 import { PendingQueuedSends, pendingQueuedSendOf } from "./composer/pendingQueuedSends.ts";
 import { MeasurePermissionsFit } from "./composer/permissionsFit.ts";
 import {
+  isPullRequestSummaryContext,
   reviewCommentContextId,
   reviewCommentContextLabel,
   reviewCommentContextRecord,
@@ -352,6 +376,38 @@ const PromptRef = Html.ref("ComposerPrompt", "div");
 
 const DRAFT_SAVE_DELAY = "300 millis";
 const OPTION_ADVANCE_DELAY = "200 millis";
+
+/** apps/web's `/settings/providers?environmentId&instanceId`: one instance's settings, or the page. */
+const openProviderSettings = (
+  environmentId: EnvironmentId,
+  instanceId: ProviderInstanceId | undefined,
+) =>
+  Router.push(
+    AppRoute,
+    AppRoute.SettingsSection({
+      params: { section: "providers" },
+      search: instanceId === undefined ? {} : { environmentId, instanceId },
+    }),
+  ).pipe(Command.asNoop);
+
+/** apps/web's banner Set up: Welcome sets up its first-class agents on the banner's computer. */
+class OpenWelcomeSetup extends Command.Service<OpenWelcomeSetup>()("t3/ComposerOpenWelcomeSetup", {
+  args: { environmentId: EnvironmentId, instanceId: ProviderInstanceId },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Router.Router,
+      (router) =>
+        ({ environmentId, instanceId }) =>
+          router
+            .navigate(
+              `/welcome?setup=${encodeURIComponent(instanceId)}#agents:${encodeURIComponent(environmentId)}`,
+            )
+            .pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
 
 class SearchFiles extends Command.Service<SearchFiles>()("t3/ComposerSearchFiles", {
   args: { cwd: Schema.String, query: Schema.String },
@@ -1556,6 +1612,8 @@ const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
       }),
     CheckRoom: ({ count }) => ComposerMessage.ReceivedRoomCheck({ seq, count }),
     Focus: () => ComposerMessage.ReceivedFocusRequest({ seq }),
+    UseArtifactTemplate: ({ template }) =>
+      ComposerMessage.ReceivedArtifactTemplateRequest({ seq, template }),
     Attach: ({ files }) => ComposerMessage.ReceivedAttachRequest({ seq, files: [...files] }),
     PasteAtEnd: ({ text, asText }) => ComposerMessage.ReceivedPasteRequest({ seq, text, asText }),
     SendQueued: ({ text }) => ComposerMessage.ReceivedSendQueuedRequest({ seq, text }),
@@ -1597,6 +1655,9 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
         value: event.value,
         cursor: event.cursor,
         textChanged: event.textChanged,
+        ...(event.selectionEnd !== undefined && event.selectionEnd > event.cursor
+          ? { selectionEnd: event.selectionEnd }
+          : {}),
       });
     case "PastedFiles":
       // A pasted folder becomes an `@path` mention, as a dropped one does.
@@ -1621,6 +1682,11 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
       return ComposerMessage.PressedMention({ path: event.path });
     case "PressedAttachment":
       return ComposerMessage.PressedAttachmentChip({ contextId: event.contextId });
+    case "PressedContextDetails":
+      return ComposerMessage.PressedContextDetails({
+        contextId: event.contextId,
+        anchorId: event.anchorId,
+      });
     case "AnchoredCitation":
       return ComposerMessage.AnchoredCitation({ start: event.start });
     case "SubmitRequested":
@@ -1767,18 +1833,32 @@ const scanningWorkspace = (
     (entry) => entry.cwd === props.cwd,
   ) === false;
 
+/**
+ * The text apps/web's composer trigger reads: the draft, or while the agent asks, the answer the
+ * prompt holds. An answer that can't be typed, or one with a literal starting text, has no menu.
+ */
+const menuSource = (
+  model: Pick<ComposerModel, "draft" | "cursor" | "questionDraft" | "shownQuestion">,
+  props: ComposerProps,
+) => {
+  const question = openQuestion(model, props);
+  if (question === null) return { text: model.draft, cursor: model.cursor, question: null };
+  return answerTyping(question, props) && question.question.initialAnswer === undefined
+    ? { text: question.customAnswer, cursor: question.draft.cursor, question }
+    : null;
+};
+
 function menuStateOf(
   model: ComposerView,
   props: ComposerProps,
   { pullRequests, environments }: MenuQueries,
   resolve: Messages = mFallback,
 ) {
-  const trigger = activeTrigger(
-    model.draft,
-    model.cursor,
-    model.dismissedTrigger,
-    model.caretClosedTrigger,
-  );
+  const source = menuSource(model, props);
+  const trigger =
+    source === null
+      ? null
+      : activeTrigger(source.text, source.cursor, model.dismissedTrigger, model.caretClosedTrigger);
   const items =
     trigger === null
       ? []
@@ -1811,6 +1891,7 @@ function menuStateOf(
             settings: model.settings,
             freshContextAvailable: model.catalog?.freshContextSupported === true,
             compactAvailable:
+              source?.question === null &&
               trigger.kind === "slash-command" &&
               canSendDirectly(props) &&
               props.sendDisabledReason === undefined &&
@@ -1939,7 +2020,14 @@ const composerFocusKey = (props: ComposerProps) => storageKeyOf(props) ?? "compo
 export const promptEditorRecords = (
   model: Pick<
     ComposerView,
-    "draft" | "attachments" | "replacing" | "previews" | "pending" | "reattach" | "annotations"
+    | "draft"
+    | "attachments"
+    | "replacing"
+    | "previews"
+    | "pending"
+    | "reattach"
+    | "annotations"
+    | "screenshots"
   >,
   locale: string | undefined,
 ) => [
@@ -1988,19 +2076,69 @@ export const promptEditorRecords = (
           },
     ),
   ),
-  ...model.annotations.map((record) => ({
-    contextId: record.contextId,
-    title:
-      record.kind === "terminal"
-        ? `${record.terminalLabel}\n${record.text.slice(0, 2_000)}`
-        : record.kind === "preview-annotation"
-          ? [record.pageTitle || record.pageUrl, record.comment.trim()]
-              .filter((line) => line.length > 0)
-              .join("\n\n")
-          : record.label,
-    previewUrl: null,
-  })),
+  ...model.annotations.map((record) => {
+    const details = annotationDetails(model, record);
+    return {
+      contextId: record.contextId,
+      title:
+        record.kind === "terminal"
+          ? `${record.terminalLabel}\n${record.text.slice(0, 2_000)}`
+          : record.kind === "preview-annotation"
+            ? [record.pageTitle || record.pageUrl, record.comment.trim()]
+                .filter((line) => line.length > 0)
+                .join("\n\n")
+            : record.label,
+      previewUrl: null,
+      ...(details === null ? {} : { details: contextDetailsLabel(details, messagesFor(locale)) }),
+    };
+  }),
 ];
+
+/** What a draft's terminal, annotation or comment chip shows when pressed, as apps/web's popovers. */
+const annotationDetails = (
+  model: Pick<ComposerView, "attachments" | "previews" | "screenshots">,
+  record: CitedContextRecord,
+): ContextDetails | null => {
+  switch (record.kind) {
+    case "terminal":
+      // apps/web: an expired excerpt keeps its tooltip, which says to add it again.
+      return record.text.length > 0 ? { _tag: "Terminal", label: record.label, record } : null;
+    case "preview-annotation": {
+      const screenshot = model.attachments.find(
+        (entry) => model.screenshots[entry.id] === record.contextId,
+      );
+      return {
+        _tag: "PreviewAnnotation",
+        label: record.label,
+        record,
+        screenshotUrl: (screenshot && model.previews[screenshot.id]) ?? null,
+      };
+    }
+    case "review-comment":
+      return reviewDetails(record.label, record);
+    default:
+      return null;
+  }
+};
+
+const reviewDetails = (
+  label: string,
+  comment: Extract<ContextDetails, { _tag: "ReviewComment" }>["comment"],
+): ContextDetails | null =>
+  // A pull request named as a whole draws as its own chip, not these details.
+  isPullRequestSummaryContext(comment) ? null : { _tag: "ReviewComment", label, comment };
+
+/** The details of the chip `contextId` names, from the draft's records. */
+const contextDetailsOf = (
+  model: Pick<ComposerView, "attachments" | "previews" | "screenshots" | "annotations">,
+  reviewComments: ReadonlyArray<ReviewCommentContext>,
+  contextId: string,
+): ContextDetails | null => {
+  const comment = reviewComments.find((entry) => reviewCommentContextId(entry.id) === contextId);
+  if (comment !== undefined) return reviewDetails(reviewCommentContextLabel(comment), comment);
+  const record = model.annotations.find((entry) => entry.contextId === contextId);
+  return record === undefined ? null : annotationDetails(model, record);
+};
 
 const questionPlaceholder = (progress: QuestionProgress) =>
   progress.question.allowCustomAnswer === false
@@ -2075,6 +2213,49 @@ const environmentChipRecords = (
       },
     ];
   });
+/** apps/web's highlighted stash entry: the one the user moved to, or else the first. */
+const highlightedStash = (model: Pick<ComposerModel, "stash" | "stashHighlight">) =>
+  model.stash.find((entry) => entry.id === model.stashHighlight) ?? model.stash[0];
+
+/**
+ * apps/web's ComposerStashMenu keys while the stash is open: arrows move the highlight, Enter
+ * restores it and Mod+Backspace deletes it. Shift and Alt leave each to the editor.
+ */
+const stashKeyMessage = (
+  press: Pick<Html.KeyPayload, "key" | "shift" | "alt" | "meta" | "ctrl" | "repeat">,
+  model: Pick<ComposerModel, "panel" | "stash" | "stashHighlight">,
+): ComposerMessage | null => {
+  if (model.panel !== "stash") return null;
+  const modified = press.shift || press.alt || press.meta || press.ctrl;
+  if (press.key === "ArrowDown" || press.key === "ArrowUp") {
+    if (model.stash.length === 0 || modified) return null;
+    return ComposerMessage.MovedStashHighlight({ delta: press.key === "ArrowDown" ? 1 : -1 });
+  }
+  const highlighted = highlightedStash(model);
+  if (press.key === "Enter" && !modified && highlighted !== undefined) {
+    return press.repeat
+      ? ComposerMessage.RepeatedStashKey()
+      : ComposerMessage.RestoredStash({ id: highlighted.id });
+  }
+  if (
+    press.key === "Backspace" &&
+    (press.meta || press.ctrl) &&
+    !press.shift &&
+    !press.alt &&
+    highlighted !== undefined
+  ) {
+    return press.repeat
+      ? ComposerMessage.RepeatedStashKey()
+      : ComposerMessage.DeletedStash({ id: highlighted.id });
+  }
+  return null;
+};
+
+const composerTheme = (props: Pick<ComposerProps, "theme">) =>
+  props.theme ??
+  (typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+    ? "dark"
+    : "light");
 
 /** What the prompt editor draws: the draft, and what its chips name. */
 const promptEditorArgs = (
@@ -2119,11 +2300,15 @@ const promptEditorArgs = (
     ...environmentChipRecords(model.annotations, environments, m),
     ...promptEditorRecords(model, locale),
     // apps/web's ReviewCommentContextChip details: the lines, then the comment.
-    ...reviewComments.map((comment) => ({
-      contextId: reviewCommentContextId(comment.id),
-      title: `${reviewCommentContextLabel(comment, m)}\n\n${comment.text}`,
-      previewUrl: null,
-    })),
+    ...reviewComments.map((comment) => {
+      const details = reviewDetails(reviewCommentContextLabel(comment, m), comment);
+      return {
+        contextId: reviewCommentContextId(comment.id),
+        title: `${reviewCommentContextLabel(comment, m)}\n\n${comment.text}`,
+        previewUrl: null,
+        ...(details === null ? {} : { details: contextDetailsLabel(details, m) }),
+      };
+    }),
   ],
   openCitationStart: model.citationComment?.start ?? null,
   locale: locale ?? null,
@@ -2184,12 +2369,32 @@ const resolveComposerCommand = (
       ...model.threadShortcuts,
       ...props.chatShortcuts,
       composerFocus,
+      // apps/web: a queued edit, a question's answer, dictation or an attachment owns the composer.
+      composerEmpty:
+        model.replacing === null &&
+        props.pendingQuestion == null &&
+        model.attachments.length === 0 &&
+        model.pending.length === 0 &&
+        model.annotations.length === 0 &&
+        model.uploading === 0 &&
+        model.voice === "idle" &&
+        model.draft.trim().length === 0,
+      composerRequiresModifier: composerRequiresModifier(model.settings.sendShortcut, model.draft),
       turnRunning: props.isRunning,
       draftThreadRoute: props.threadId === undefined,
       terminalFocus: activeElementMatches("[data-terminal-owner]"),
       ...composerShortcutValues(model, props),
     },
   });
+
+/** Ctrl+Enter alone off a Mac, which apps/web gives to the queue before a migrated Mod+Enter. */
+const isPlainCtrlEnter = (press: KeyPressLike) =>
+  press.key === "Enter" &&
+  press.ctrl &&
+  !press.meta &&
+  !press.shift &&
+  !press.alt &&
+  !isMacPlatform(currentPlatform());
 
 /** The composer's part of apps/web's getShortcutContext, which the chat's other shortcuts read. */
 const composerShortcutValues = (model: ComposerView, props: ComposerProps): ShortcutValues => ({
@@ -2404,6 +2609,7 @@ function RestingRow(
   props: ComposerProps,
   m: Messages,
   promptText: string,
+  suggestion: string | null,
 ) {
   const hasContent = model.draft.trim().length > 0 || model.attachments.length > 0;
   const held = model.sendAfterUpload && model.uploading > 0;
@@ -2453,7 +2659,7 @@ function RestingRow(
             ? preview
             : noProvider
               ? m(msg("Enable a provider in Settings"))
-              : m(msg("Ask anything...")),
+              : (suggestion ?? m(msg("Ask anything..."))),
         ),
       (props.isRunning || stopWaiting) && !hasContent && model.replacing === null
         ? h.span
@@ -2554,6 +2760,26 @@ const PermissionsSlot = (h: Html.H<ComposerMessage>, slot: "chip" | "overflow", 
     .attr("inert", shown ? undefined : "")
     .class("flex shrink-0 items-center", !shown && "pointer-events-none invisible absolute end-0");
 
+const NO_LIMITS: ReadonlyArray<ProviderRuntimeModeLimit> = [];
+
+/**
+ * apps/web's resolveRuntimeModeOptions: a mode the policy refuses, or one the provider cannot run
+ * in this folder, stays listed but can't be picked, and says why.
+ */
+const runtimeModeReasonsOf = (
+  props: ComposerProps,
+  modes: ReadonlyArray<RuntimeModeValue>,
+  limits: ReadonlyArray<ProviderRuntimeModeLimit>,
+  m: Messages,
+): RuntimeModeReasons =>
+  Object.fromEntries(
+    modes.flatMap((mode) => {
+      const reason =
+        props.runtimeModeDenials?.[mode]?.title ?? providerRuntimeModeLimitMessage(limits, mode, m);
+      return reason === undefined ? [] : [[mode, reason]];
+    }),
+  );
+
 function ComposerFooter(
   h: Html.H<ComposerMessage>,
   props: ComposerProps,
@@ -2572,6 +2798,8 @@ function ComposerFooter(
   promptUltrathink: boolean,
   /** apps/web's showInlineRestingControls: the resting phone composer keeps only its controls. */
   resting: boolean,
+  /** The modes the provider cannot run in this folder, from the server. */
+  runtimeModeLimits: ReadonlyArray<ProviderRuntimeModeLimit>,
   ...inputs: ReadonlyArray<unknown>
 ) {
   const model = footerModelFrom(inputs);
@@ -2626,7 +2854,7 @@ function ComposerFooter(
   });
   const compactTokens =
     props.compactBeforeSendTokens !== undefined && canSendDirectly(props)
-      ? formatContextWindowTokens(props.compactBeforeSendTokens)
+      ? formatContextWindowTokens(props.compactBeforeSendTokens, localeOf(m))
       : null;
   const compactShown = compactTokens !== null && !props.isRunning && !editingQueued;
   const dictationShortcut =
@@ -2690,6 +2918,7 @@ function ComposerFooter(
         : sendLabel);
   const stopButton = StopButton(h, m, model.stopPhase === "pending");
   const runtimeModes = compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes);
+  const runtimeModeReasons = runtimeModeReasonsOf(props, runtimeModes, runtimeModeLimits, m);
   const providers = model.catalog?.providers ?? [];
   const pickerProvider = pickerTabOf(model, props);
   // apps/web's ComposerControlsBar: the model picker, or the way to set a provider up.
@@ -2700,7 +2929,12 @@ function ComposerFooter(
         .attr("data-chat-provider-unavailable", "true")
         .attr("disabled", setupAvailable ? undefined : "")
         .class(COMPOSER_CONTROL, "shrink-0")
-        .on("click", ComposerMessage.PressedOpenProviderSetup())
+        .on(
+          "click",
+          ComposerMessage.PressedOpenProviderSetup({
+            instanceId: enabledProviders(model.catalog)[0]?.instanceId,
+          }),
+        )
         .children(
           LucideIcon(h, CircleAlert, { size: 16 }).attr("class", "size-4"),
           setupAvailable ? m(msg("Open provider settings")) : m(msg("No provider available")),
@@ -2725,6 +2959,7 @@ function ComposerFooter(
         descriptors,
         runtimeMode,
         runtimeModes,
+        runtimeModeReasons,
         permissionsOpen: model.pickerPermissionsOpen,
         expandedLegacy: model.expandedLegacy,
         expandedSubProviders: model.expandedSubProviders,
@@ -2773,6 +3008,7 @@ function ComposerFooter(
                         open: model.panel === "runtime",
                         mode: runtimeMode,
                         modes: runtimeModes,
+                        reasons: runtimeModeReasons,
                         iconOnly: true,
                         emphasized: true,
                       }),
@@ -2783,6 +3019,7 @@ function ComposerFooter(
                         open: model.panel === "overflow",
                         mode: runtimeMode,
                         modes: runtimeModes,
+                        reasons: runtimeModeReasons,
                         overflow: true,
                       }),
                     ),
@@ -2825,6 +3062,7 @@ function ComposerFooter(
                         open: model.panel === "runtime",
                         mode: runtimeMode,
                         modes: runtimeModes,
+                        reasons: runtimeModeReasons,
                         compact: model.permissionsCompact,
                       }),
                     ),
@@ -2836,6 +3074,7 @@ function ComposerFooter(
                         open: model.panel === "overflow",
                         mode: runtimeMode,
                         modes: runtimeModes,
+                        reasons: runtimeModeReasons,
                         overflow: true,
                       }),
                     ),
@@ -3548,11 +3787,7 @@ function AttachmentPreviewDialog(
         : attachment !== undefined
           ? ComposerMessage.RemovedAttachment({ id: attachment.id })
           : ComposerMessage.ClosedAttachmentPreview();
-  const theme =
-    props.theme ??
-    (typeof document !== "undefined" && document.documentElement.classList.contains("dark")
-      ? "dark"
-      : "light");
+  const theme = composerTheme(props);
   return Dialog.Root(h, {
     key: `attachment-preview-${id}`,
     props: { open: true },
@@ -3570,6 +3805,9 @@ function AttachmentPreviewDialog(
               fallback: () => h.div.class("min-h-0 flex-1"),
               props: {
                 attachment: target,
+                ...(props.environmentId === undefined
+                  ? {}
+                  : { environmentId: props.environmentId }),
                 theme,
                 origin: m(
                   msg({ context: "where an attachment comes from: the unsent message" })`Draft`,
@@ -3764,6 +4002,10 @@ interface ComposerDataResults {
   readonly catalog: AsyncResult.AsyncResult<ComposerCatalog, unknown>;
   readonly notices: AsyncResult.AsyncResult<ComposerEnvironmentNotices, unknown>;
   readonly serverConfig: AsyncResult.AsyncResult<ServerConfig, unknown>;
+  readonly runtimeModeLimits: AsyncResult.AsyncResult<
+    ReadonlyArray<ProviderRuntimeModeLimit>,
+    unknown
+  >;
 }
 
 /**
@@ -3893,6 +4135,20 @@ const ComposerDef = Html.component({
           : undefined,
       restore: false,
     },
+    // apps/web's useProviderRuntimeModeLimits: the local path fallback checks it in full access, and
+    // an open permissions picker asks again so it shows the modes this folder rules out.
+    runtimeModeLimits: {
+      query: GetProviderRuntimeModeLimits,
+      args: ({ model, props }) =>
+        props.cwd.length > 0 &&
+        (effectiveRuntimeMode(model, props) === "full-access" ||
+          model.panel === "runtime" ||
+          model.panel === "overflow" ||
+          model.pickerPermissionsOpen)
+          ? { environmentId: props.environmentId, instanceId: props.provider, cwd: props.cwd }
+          : undefined,
+      restore: false,
+    },
     pullRequests: {
       query: ListMentionablePullRequests,
       debounce: "180 millis",
@@ -3956,7 +4212,7 @@ const editPrompt = ($: ComposerStep, text: string, cursor: number) =>
 
 /** A caret move without an edit, which can close a suggestion menu but never opens one. */
 const moveCaret = ($: ComposerStep, cursor: number) => {
-  if (cursor === $.model.cursor) return $.model;
+  if (cursor === $.model.cursor) return $.evolve({});
   const { commands, fields } = triggerSearches($, $.model.draft, cursor);
   return $.evolve({
     cursor,
@@ -4368,6 +4624,38 @@ const threadReference = (environmentId: EnvironmentId, mention: ThreadMention) =
     threadContextRecord({ environmentId, threadId: mention.threadId }, mention.title),
   )} `;
 
+/**
+ * apps/web's thread drop while the agent asks: the chips go in the answer at the caret, a space
+ * before them when the text runs up to it; an answer that can't be typed now refuses them.
+ */
+const dropThreadsIntoAnswer = (
+  $: ComposerStep,
+  m: Messages,
+  question: QuestionProgress,
+  mentions: ReadonlyArray<ThreadMention>,
+) => {
+  if (!answerTyping(question, $.props)) {
+    return $.send(
+      Toast.Owner,
+      Toast.add({
+        id: "composer-thread-drop",
+        variant: "error",
+        title: m(msg("Unable to add thread")),
+        description: m(msg("The composer is busy; try again once it is ready.")),
+      }),
+    );
+  }
+  const text = mentions.map((mention) => threadReference($.props.environmentId, mention)).join("");
+  const answer = question.customAnswer;
+  const caret = Math.min(question.draft.cursor ?? answer.length, answer.length);
+  const leading = caret > 0 && !/\s/.test(answer[caret - 1] ?? "") ? " " : "";
+  const next = replaceRange(answer, caret, caret, `${leading}${text}`);
+  return $.evolve({
+    questionDraft: typeAnswer(question, next.text, next.cursor),
+    threadMentions: (list) => mentions.reduce((acc, mention) => withMention(mention)(acc), list),
+  }).run(focusPrompt());
+};
+
 const withMention = (mention: ThreadMention) => (list: ReadonlyArray<ThreadMention>) => [
   ...list.filter((entry) => entry.threadId !== mention.threadId),
   mention,
@@ -4578,6 +4866,77 @@ const admitFile = (
 };
 
 /**
+ * apps/web canFallbackLocalFileToPath: in full access the agent can read a file the server cannot
+ * take, so its path goes in instead. Whether the server reads this disk is the command's check.
+ */
+const localPathFallback = ($: ComposerStep) => {
+  const catalogProvider = findCatalogProvider(viewOf($).catalog, $.props.provider);
+  const limits = Option.getOrElse(AsyncResult.value($.queries.runtimeModeLimits), () => []);
+  return (
+    effectiveRuntimeMode($.model, $.props) === "full-access" &&
+    compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes).includes("full-access") &&
+    $.props.runtimeModeDenials?.["full-access"] === undefined &&
+    // apps/web: a provider that cannot run full access in this folder cannot read the path either.
+    !limits.some((limit) => limit.mode === "full-access")
+  );
+};
+
+/**
+ * apps/web's canInsertComposerText for an answer: writing it clears picked options, and a
+ * multi-select that needs a few picks ignores typed text.
+ */
+const answerTakesPaths = (progress: QuestionProgress, props: ComposerProps) =>
+  answerTyping(progress, props) &&
+  progress.selected.length === 0 &&
+  !(
+    progress.question.multiSelect === true &&
+    progress.question.required === true &&
+    progress.question.minSelections !== undefined
+  );
+
+/**
+ * apps/web's commitLocalFileFallbackPaths: the paths go in at the caret, a space before them when
+ * the text runs up to it and one after; an answer with a literal starting text takes them bare.
+ */
+const insertLocalPaths = ($: ComposerStep, paths: ReadonlyArray<string>) => {
+  const question = openQuestion($.model, $.props);
+  if (question !== null && !answerTakesPaths(question, $.props)) return $.model;
+  const literal = question !== null && question.question.initialAnswer !== undefined;
+  const text = `${paths.map((path) => (literal ? path : serializeComposerFileLink(path))).join(" ")} `;
+  const prompt = question === null ? $.model.draft : question.customAnswer;
+  const caret = Math.min(
+    (question === null ? $.model.cursor : question.draft.cursor) ?? prompt.length,
+    prompt.length,
+  );
+  // apps/web replaces the live selection; one the editor reported from this caret still holds.
+  const selected =
+    $.model.selection !== undefined &&
+    $.model.selection.start === caret &&
+    $.model.selection.end <= prompt.length
+      ? $.model.selection.end
+      : caret;
+  const leading = caret > 0 && !/\s/.test(prompt[caret - 1] ?? "") ? " " : "";
+  const end = prompt[selected] === " " ? selected + 1 : selected;
+  const next = replaceRange(prompt, caret, end, `${leading}${text}`);
+  return question === null
+    ? writeDraft($, next.text, next.cursor, { placeCaret: true }).evolve({ selection: undefined })
+    : $.evolve({
+        questionDraft: typeAnswer(question, next.text, next.cursor),
+        selection: undefined,
+      });
+};
+
+/** Why the server cannot take `source`, when the path fallback can stand in for it. */
+const unstageableError = (source: File, fileLimit: number | null, m: Messages) => {
+  if (source.size <= 0) return null;
+  const admitted = admitFile(source, fileLimit, m);
+  if ("error" in admitted) return admitted.error;
+  return admitted.type === "image" && source.size > MAX_COMPRESSIBLE_SOURCE_BYTES
+    ? m(msg`'${{ name: source.name }}' is too large to attach, even after compression.`)
+    : null;
+};
+
+/**
  * apps/web's attachment intake: each file is checked before anything reads it (the per-message
  * limit, image types, the server's file limit), then gets its tile at once and uploads.
  */
@@ -4602,8 +4961,15 @@ const intake = (
   let reserved = $.model.attachments.length + $.model.pending.length + markers.length;
   let error: string | null = null;
   const accepted: Array<PendingAttachment> = [];
+  const fallback = options.annotation === undefined && localPathFallback($);
+  const byPath: Array<{ readonly file: File; readonly error: string }> = [];
   for (const [index, source] of files.entries()) {
     const kind = classifyComposerAttachmentFile(source);
+    const unstageable = fallback ? unstageableError(source, fileLimit, m) : null;
+    if (unstageable !== null) {
+      byPath.push({ file: source, error: unstageable });
+      continue;
+    }
     const marker =
       kind === "file"
         ? markers.find(
@@ -4701,6 +5067,15 @@ const intake = (
             }),
           ]),
       ...accepted.map((entry) => uploadFile($, entry.file, { pendingId: entry.id })),
+      ...(byPath.length === 0
+        ? []
+        : [
+            ResolveLocalFilePaths.make({
+              environmentId: $.props.environmentId,
+              files: byPath.map((entry) => entry.file),
+              errors: byPath.map((entry) => entry.error),
+            }),
+          ]),
       ...accepted.flatMap((entry) =>
         entry.type === "image" && entry.annotation === null && entry.dataUrl === null
           ? [ReadDraftImage.make({ id: entry.id, file: entry.file })]
@@ -4727,7 +5102,7 @@ const uploadFiles = (
   const target = intakeTarget($);
   if (target === "refused") return $.model;
   if (target === "question refused") return questionRefusedFiles($, m);
-  if (target !== "draft") return attachToQuestion($, m, target, files);
+  if (target !== "draft") return attachToQuestion($, m, questionTargetOf(target), files);
   const { fields, uploads } = intake($, m, files, options);
   return $.evolve(fields).run(...uploads);
 };
@@ -4767,21 +5142,56 @@ const requestAttachments = (
   progress: QuestionProgress,
 ) => model.questionAttachments.filter((entry) => entry.requestId === progress.pending.requestId);
 
+/** The question an answer's files belong to. */
+interface QuestionTarget {
+  readonly requestId: RuntimeRequestId;
+  readonly questionId: string;
+}
+
+const questionTargetOf = (progress: QuestionProgress): QuestionTarget => ({
+  requestId: progress.pending.requestId,
+  questionId: progress.question.id,
+});
+
+/** The files a request's answers hold or are still downloading; each takes a send slot. */
+const reservedRequestAttachments = (
+  model: Pick<ComposerModel, "questionAttachments" | "questionImports">,
+  requestId: RuntimeRequestId,
+) =>
+  model.questionAttachments.filter((entry) => entry.requestId === requestId).length +
+  model.questionImports.filter((entry) => entry.live && entry.requestId === requestId).length;
+
 /** apps/web's intake into a question's attachment draft: checked the same, uploaded at once. */
 const attachToQuestion = (
   $: ComposerStep,
   m: Messages,
-  progress: QuestionProgress,
+  target: QuestionTarget,
   files: ReadonlyArray<File>,
+  /** The download slot these files came in on, which they release. */
+  landed?: QuestionImport,
 ) => {
   const catalog = viewOf($).catalog;
   const fileLimit = fileAttachmentStagingLimit(
     catalog === null ? undefined : catalog.fileAttachmentMaxBytes,
   );
-  let reserved = requestAttachments($.model, progress).length;
+  let reserved =
+    reservedRequestAttachments($.model, target.requestId) - (landed?.live === true ? 1 : 0);
   let error: string | null = null;
   const accepted: Array<QuestionAttachment> = [];
+  const progress = openQuestion($.model, $.props);
+  const fallback =
+    progress !== null &&
+    progress.pending.requestId === target.requestId &&
+    progress.question.id === target.questionId &&
+    answerTakesPaths(progress, $.props) &&
+    localPathFallback($);
+  const byPath: Array<{ readonly file: File; readonly error: string }> = [];
   for (const source of files) {
+    const unstageable = fallback ? unstageableError(source, fileLimit, m) : null;
+    if (unstageable !== null) {
+      byPath.push({ file: source, error: unstageable });
+      continue;
+    }
     const empty = emptyImageError(source, m);
     if (empty !== null) {
       error = empty;
@@ -4801,8 +5211,8 @@ const attachToQuestion = (
     pendingSeq += 1;
     accepted.push({
       id: `question-${pendingTag}-${pendingSeq}`,
-      requestId: progress.pending.requestId,
-      questionId: progress.question.id,
+      requestId: target.requestId,
+      questionId: target.questionId,
       file: admitted.file,
       type: admitted.type,
       status: "uploading",
@@ -4814,9 +5224,21 @@ const attachToQuestion = (
   }
   return $.evolve({
     questionAttachments: (list) => [...list, ...accepted],
+    questionImports: (list) => list.filter((entry) => entry !== landed),
     uploadError: error,
     dragActive: false,
-  }).run(...accepted.map((entry) => uploadFile($, entry.file, { pendingId: entry.id })));
+  }).run(
+    ...accepted.map((entry) => uploadFile($, entry.file, { pendingId: entry.id })),
+    ...(byPath.length === 0
+      ? []
+      : [
+          ResolveLocalFilePaths.make({
+            environmentId: $.props.environmentId,
+            files: byPath.map((entry) => entry.file),
+            errors: byPath.map((entry) => entry.error),
+          }),
+        ]),
+  );
 };
 
 const questionAttachment = ($: ComposerStep, id: string | undefined) =>
@@ -4959,7 +5381,7 @@ const attachLongPaste = (
   if (target === "refused") return $.model;
   if (target === "question refused") return questionRefusedFiles($, m);
   if (target !== "draft") {
-    return attachToQuestion($, m, target, [file]).evolve({
+    return attachToQuestion($, m, questionTargetOf(target), [file]).evolve({
       pastedNames: [...$.model.pastedNames, name],
     });
   }
@@ -5030,6 +5452,9 @@ const pasteContext = (
   $: ComposerStep,
   prepared: Extract<ComposerMessage, { readonly _tag: "PreparedPastedContext" }>,
 ) => {
+  const target = intakeTarget($);
+  if (target === "refused") return $.model;
+  if (target !== "draft") return pasteContextIntoAnswer($, prepared, target);
   const imported = importPastedContext({
     paste: { text: prepared.text, context: prepared.context },
     environmentId: $.props.environmentId,
@@ -5080,6 +5505,96 @@ const pasteContext = (
       ),
     );
 };
+
+/** Marks the downloads held for a question's answer as ended (apps/web's ended slot). */
+const endQuestionImports = (target: QuestionTarget) => (list: ReadonlyArray<QuestionImport>) =>
+  list.map((entry) =>
+    entry.requestId === target.requestId && entry.questionId === target.questionId
+      ? { ...entry, live: false }
+      : entry,
+  );
+
+/**
+ * apps/web's useComposerContextImport with a question open: the pasted text goes into the answer
+ * and its images and files into the answer's attachments, each download holding a slot on the
+ * question until it lands. An answer holds its files as tiles, so their chips leave the text.
+ * Threads are not carried into an answer.
+ */
+const pasteContextIntoAnswer = (
+  $: ComposerStep,
+  prepared: Extract<ComposerMessage, { readonly _tag: "PreparedPastedContext" }>,
+  progress: QuestionProgress | "question refused",
+) => {
+  const m = messagesFor($.reads.i18n.locale);
+  const imported = importPastedContext({
+    paste: { text: prepared.text, context: prepared.context },
+    environmentId: $.props.environmentId,
+    linked: new Set(),
+    existing: new Map(
+      draftContextRecords($.model, $.props.environmentId, $.reads.reviewComments).map((record) => [
+        record.contextId,
+        record,
+      ]),
+    ),
+    ids: prepared.ids,
+  });
+  if (progress === "question refused") {
+    return imported.attachments.length > 0 ? questionRefusedFiles($, m) : $.model;
+  }
+  if (!answerTyping(progress, $.props)) return $.model;
+  const tiles = new Set(
+    imported.attachments.flatMap((entry) => (entry.annotation === null ? [entry.contextId] : [])),
+  );
+  const text = replaceComposerContextReferences(imported.text, (reference) =>
+    tiles.has(reference.contextId) ? "" : reference.source,
+  );
+  const current = progress.customAnswer;
+  const caret = Math.min(progress.draft.cursor ?? current.length, current.length);
+  const at = current === prepared.draft ? prepared.selection : { start: caret, end: caret };
+  const next = replaceRange(current, at.start, at.end, text);
+  const added = new Set(imported.annotations.map((record) => record.contextId));
+  const target = questionTargetOf(progress);
+  return $.evolve({
+    questionDraft: typeAnswer(progress, next.text, next.cursor),
+    // apps/web keeps a pasted thread chip's record for the answer, which sends it as a link.
+    threadMentions: (list) =>
+      imported.threadMentions.reduce((mentions, mention) => withMention(mention)(mentions), list),
+    annotations: (list) => [
+      ...list.filter((entry) => !added.has(entry.contextId)),
+      ...imported.annotations,
+    ],
+    questionImports: (list) => [
+      ...list,
+      ...imported.attachments.map((entry) => ({
+        contextId: entry.contextId,
+        ...target,
+        live: true,
+      })),
+    ],
+  }).run(
+    ...imported.attachments.map((entry) =>
+      ImportPastedAttachment.make({
+        sourceEnvironmentId: prepared.context.source.environmentId,
+        record: entry.record,
+        contextId: entry.contextId,
+        annotation: entry.annotation,
+      }),
+    ),
+    focusPrompt(),
+  );
+};
+
+/**
+ * A pasted file downloaded for a question's answer lands there while its slot is live and the
+ * question is still asked; otherwise it lands nowhere.
+ */
+const landQuestionImport = ($: ComposerStep, held: QuestionImport, file: File) =>
+  !held.live || $.props.pendingQuestion?.requestId !== held.requestId
+    ? $.evolve({ questionImports: (list) => list.filter((entry) => entry !== held) })
+    : attachToQuestion($, messagesFor($.reads.i18n.locale), held, [file], held);
+
+const heldQuestionImport = ($: ComposerStep, contextId: string) =>
+  $.model.questionImports.find((entry) => entry.contextId === contextId);
 
 const pasteTooLarge = ($: ComposerStep, m: Messages, reason: "message" | "attachment") =>
   $.send(
@@ -5261,10 +5776,23 @@ const sendArmed = ($: ComposerStep) => $.model.sendAfterUpload && $.model.upload
 
 const applyMenuItem = ($: ComposerStep, item: ComposerMenuItem, queries: MenuQueries) => {
   const { trigger } = menuStateOf(viewOf($), $.props, queries);
-  if (!trigger) return $.model;
+  const source = menuSource($.model, $.props);
+  if (!trigger || source === null) return $.model;
+  const answer = source.question;
+  // apps/web: a pick while the agent asks goes in the answer the prompt holds.
+  const write = (text: string, cursor: number) =>
+    answer === null
+      ? editPrompt($, text, cursor)
+      : $.evolve({
+          questionDraft: typeAnswer(answer, text, cursor),
+          menuIndex: 0,
+          menuHovered: false,
+          dismissedTrigger: null,
+          caretClosedTrigger: null,
+        }).run(focusPrompt());
   const replace = (replacement: string) => {
-    const next = replaceRange($.model.draft, trigger.rangeStart, trigger.rangeEnd, replacement);
-    return editPrompt($, next.text, next.cursor);
+    const next = replaceRange(source.text, trigger.rangeStart, trigger.rangeEnd, replacement);
+    return write(next.text, next.cursor);
   };
   switch (item.kind) {
     case "path":
@@ -5293,8 +5821,8 @@ const applyMenuItem = ($: ComposerStep, item: ComposerMenuItem, queries: MenuQue
     }
     case "provider-command":
       if (item.name === USAGE_LIMITS_COMMAND.name && usageLimitsOffered($)) {
-        const cleared = replaceRange($.model.draft, trigger.rangeStart, trigger.rangeEnd, "");
-        const step = editPrompt($, cleared.text, cleared.cursor);
+        const cleared = replaceRange(source.text, trigger.rangeStart, trigger.rangeEnd, "");
+        const step = write(cleared.text, cleared.cursor);
         return usageLimitsAvailable($)
           ? step.run(ReadUsageLimitsClock.make())
           : step
@@ -5306,8 +5834,8 @@ const applyMenuItem = ($: ComposerStep, item: ComposerMenuItem, queries: MenuQue
       if (item.command === "side" || item.command === "btw") {
         return $.props.sideChatDisabledReason ? $.model : replace(`/${item.command} `);
       }
-      const cleared = replaceRange($.model.draft, trigger.rangeStart, trigger.rangeEnd, "");
-      const step = editPrompt($, cleared.text, cleared.cursor);
+      const cleared = replaceRange(source.text, trigger.rangeStart, trigger.rangeEnd, "");
+      const step = write(cleared.text, cleared.cursor);
       switch (item.command) {
         case "model":
           return step.evolve({ panel: "model", modelQuery: "" });
@@ -5326,7 +5854,7 @@ const blockedSideChat = ($: ComposerStep) =>
     ? $.props.sideChatDisabledReason
     : null;
 
-type SendVariant = "background" | "newThread" | undefined;
+type SendVariant = "background" | "newThread" | "next" | undefined;
 
 /** The composer's thread as a toast scope (`scopedThreadKey`); null on a new-thread draft. */
 const threadScopeOf = (props: ComposerProps) =>
@@ -5423,7 +5951,10 @@ const advanceQuestion = ($: ComposerStep, progress: QuestionProgress) => {
   return $.evolve({ questionDraft: progress.draft }).emit(
     ComposerEvents.AnsweredQuestion({
       requestId: progress.pending.requestId,
-      answers: progress.answers,
+      answers: projectQuestionAnswers(
+        progress.answers,
+        draftContextRecords($.model, $.props.environmentId, $.reads.reviewComments),
+      ),
       attachments,
     }),
   );
@@ -5588,17 +6119,15 @@ const pickQuestionOption = (
 ) => {
   const picked = { questionDraft: pickOption(progress, value) };
   const displaced = progress.customAnswer;
+  const textDisplaced = displaced.trim().length > 0;
+  // apps/web: the answer can be attachments alone, so they leave the question with or without text.
+  const files = $.model.questionAttachments.filter(
+    (entry) =>
+      entry.requestId === progress.pending.requestId && entry.questionId === progress.question.id,
+  );
   const setAside = () => {
-    const files = $.model.questionAttachments.filter(
-      (entry) =>
-        entry.requestId === progress.pending.requestId && entry.questionId === progress.question.id,
-    );
-    const room = Math.max(
-      0,
-      PROVIDER_SEND_TURN_MAX_ATTACHMENTS - $.model.attachments.length - $.model.pending.length,
-    );
-    // apps/web's moveDraftAttachments: a copy of an image the draft holds, or one it has no room
-    // for, is released, and undo can't bring it back.
+    // apps/web's moveDraftAttachments: a copy of an image the draft holds is released, and undo
+    // can't bring it back.
     const keys = new Set(Object.values($.model.imageKeys));
     const copies = files.filter((entry) => {
       if (entry.status !== "ready" || entry.dedupKey === undefined) return false;
@@ -5606,9 +6135,7 @@ const pickQuestionOption = (
       keys.add(entry.dedupKey);
       return false;
     });
-    const kept = files.filter((entry) => !copies.includes(entry));
-    const moved = kept.slice(0, room);
-    const released = [...copies, ...kept.slice(room)];
+    const moved = files.filter((entry) => !copies.includes(entry));
     const landed = moved.flatMap((entry) =>
       entry.status === "ready" && entry.uploaded !== null ? [entry.uploaded] : [],
     );
@@ -5633,7 +6160,7 @@ const pickQuestionOption = (
       ...$.model.pending,
       ...moved.filter((entry) => entry.status !== "ready").map(draftPendingOf),
     ];
-    const text = carryDisplacedAnswer($.model.draft, displaced);
+    const text = textDisplaced ? carryDisplacedAnswer($.model.draft, displaced) : $.model.draft;
     const step = writeDraft($, text, null, {
       stored: {
         attachments,
@@ -5651,19 +6178,22 @@ const pickQuestionOption = (
         pending,
         uploading: $.model.uploading + moved.filter((entry) => entry.status === "uploading").length,
         questionAttachments: (list) => list.filter((entry) => !files.includes(entry)),
-        setAsideAnswers: [
-          ...$.model.setAsideAnswers,
-          {
-            requestId: progress.pending.requestId,
-            questionId: progress.question.id,
-            text: displaced,
-            attachments: moved,
-          },
-        ],
+        questionImports: endQuestionImports(questionTargetOf(progress)),
+        ...(textDisplaced && {
+          setAsideAnswers: [
+            ...$.model.setAsideAnswers,
+            {
+              requestId: progress.pending.requestId,
+              questionId: progress.question.id,
+              text: displaced,
+              attachments: moved,
+            },
+          ],
+        }),
       })
       .run(
-        ...revokeQuestionPreviews(released),
-        ...released.map((entry) =>
+        ...revokeQuestionPreviews(copies),
+        ...copies.map((entry) =>
           ReleaseUpload.make({
             id: entry.id,
             environmentId: $.props.environmentId,
@@ -5671,6 +6201,7 @@ const pickQuestionOption = (
           }),
         ),
       );
+    if (!textDisplaced) return step;
     const toast: Toast.ToastInput = {
       id: "composer-question-set-aside",
       variant: "info",
@@ -5683,7 +6214,24 @@ const pickQuestionOption = (
       ? step.send(Toast.Owner, Toast.add(toast))
       : step.send(Toast.ScopedOwner, Toast.addScoped(scope, toast));
   };
-  const step = displaced.trim().length === 0 ? $.evolve(picked) : setAside();
+  // apps/web: without room for all of them the option is not taken; they would be sent with it.
+  const room =
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - $.model.attachments.length - $.model.pending.length;
+  if (files.length > room) {
+    const toast: Toast.ToastInput = {
+      id: "composer-question-set-aside-limit",
+      variant: "error",
+      title: m(msg("The attachment limit has been reached.")),
+    };
+    const scope = threadScopeOf($.props);
+    return scope === null
+      ? $.send(Toast.Owner, Toast.add(toast))
+      : $.send(Toast.ScopedOwner, Toast.addScoped(scope, toast));
+  }
+  const step =
+    !textDisplaced && files.length === 0
+      ? $.evolve({ ...picked, questionImports: endQuestionImports(questionTargetOf(progress)) })
+      : setAside();
   return progress.question.multiSelect
     ? step
     : step.run(
@@ -5758,7 +6306,7 @@ const endReplacement = (
 /** apps/web's queued edit save: text, the kept and new attachments, and the context, together. */
 const submitReplacement = ($: ComposerStep, replacing: NonNullable<ComposerModel["replacing"]>) => {
   // The alert resolves these when it draws.
-  const edited = $.model.draft.trim();
+  const edited = trimMessageText($.model.draft);
   const existing = replacing.existing;
   if ($.model.uploading > 0) return $.model;
   if ($.model.pending.some((entry) => entry.status === "failed")) {
@@ -6018,7 +6566,7 @@ const previewFilesPendingNotice = ($: ComposerStep, retry: "send" | "stash") => 
 const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   const replacing = $.model.replacing;
   if (replacing !== null) return submitReplacement($, replacing);
-  const text = $.model.draft.trim();
+  const text = trimMessageText($.model.draft);
   const linked = new Set<string>(
     collectComposerContextReferences(text).map((ref) => ref.contextId),
   );
@@ -6204,7 +6752,10 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
         )
       : side === null
         ? // Its thread holds the sent message in view as the turn starts, as for SubmittedPrompt.
-          sent.emit(ComposerEvents.SentPrompt())
+          sent.emit(
+            ComposerEvents.SentPrompt(),
+            ...(variant === "next" ? [ComposerEvents.RequestedNextThread()] : []),
+          )
         : sent;
   }
   return cleared.run(...clearStored).emit(
@@ -6372,7 +6923,7 @@ const stashDraft = ($: ComposerStep) => {
   if ($.model.previewFilesPending) return previewFilesPendingNotice($, "stash");
   const text = $.model.draft;
   if (text.trim().length === 0 && $.model.attachments.length === 0) {
-    return $.model.stash.length > 0 ? $.evolve({ panel: "stash" }) : $.model;
+    return $.model.stash.length > 0 ? $.evolve({ panel: "stash", stashHighlight: null }) : $.model;
   }
   // A file still uploading goes into the stash as apps/web's marker, to attach again on restore.
   const files = draftFiles($.model, text);
@@ -6681,6 +7232,8 @@ export const ComposerNoDeps = ComposerDef.make({
       mobileViewport: false,
       citationComment: null,
       citationAnchor: null,
+      contextDetails: null,
+      stashHighlight: null,
       panel: "none",
       modelQuery: "",
       pickerProvider: null,
@@ -6735,6 +7288,7 @@ export const ComposerNoDeps = ComposerDef.make({
       heldQuestion: null,
       setAsideAnswers: [],
       questionAttachments: [],
+      questionImports: [],
     }).run(
       LoadComposerState.make({ draftKey: key }),
       CheckFolderPicking.make({ environmentId: $.props.environmentId }),
@@ -6794,6 +7348,11 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     ReceivedFocusRequest: ($, { seq }) =>
       $.run(focusPrompt()).emit(ComposerEvents.HandledRequest({ seq })),
+    ReceivedArtifactTemplateRequest: ($, { seq, template }) => {
+      const next = appendCodexArtifactTemplateUsePrompt($.model.draft, template);
+      const step = next === $.model.draft ? $ : writeDraft($, next, next.length);
+      return step.run(focusPrompt()).emit(ComposerEvents.HandledRequest({ seq }));
+    },
     ReceivedPendingFileDrops: ($) => {
       const key = storageKeyOf($.props);
       const files = $.reads.pendingDrops;
@@ -6970,17 +7529,30 @@ export const ComposerNoDeps = ComposerDef.make({
         ($) => (drops === undefined ? $.model : takePendingFileDrops($, drops)),
       ),
     MovedCaret: ($, { cursor }) => moveCaret($, cursor),
-    EditedPrompt: ($, { value, cursor, textChanged }) => {
+    EditedPrompt: ($, { value, cursor, textChanged, selectionEnd }) => {
+      const selection =
+        selectionEnd === undefined ? undefined : { start: cursor, end: selectionEnd };
       const question = openQuestion($.model, $.props);
       if (question !== null) {
         if (!answerTyping(question, $.props)) return $.model;
-        return textChanged
-          ? withdrawRestoredAnswer($, question, value, cursor)
-          : $.evolve({ questionDraft: { ...question.draft, cursor } });
+        // apps/web's trigger follows the answer, so its `@` menu searches as the prompt's does.
+        const { commands, fields } = triggerSearches($, value, cursor);
+        return (
+          textChanged
+            ? withdrawRestoredAnswer($, question, value, cursor).evolve({
+                selection,
+                menuIndex: 0,
+                ...triggerStateAfterEdit(value, cursor, $.model.dismissedTrigger),
+              })
+            : $.evolve({ questionDraft: { ...question.draft, cursor }, selection })
+        )
+          .evolve(fields)
+          .run(...commands);
       }
-      if (!textChanged) return moveCaret($, cursor);
+      if (!textChanged) return moveCaret($, cursor).evolve({ selection });
       // Typing in the prompt returns focus from any open panel.
       return writeDraft($, value, cursor, { typed: true }).evolve({
+        selection,
         panel: "none",
         ...triggerStateAfterEdit(value, cursor, $.model.dismissedTrigger),
       });
@@ -7160,6 +7732,12 @@ export const ComposerNoDeps = ComposerDef.make({
         ($) => (errors.length === 0 ? $.model : $.evolve({ uploadError: errors.join(" ") })),
         ($) => (files.length === 0 && mentions.length === 0 ? $.model : $.run(focusPrompt())),
       ),
+    ResolvedLocalFilePaths: ($, { paths, errors }) =>
+      $.combine(
+        ($) => (paths.length === 0 ? $.model : insertLocalPaths($, paths)),
+        ($) => (errors.length === 0 ? $.model : $.evolve({ uploadError: errors.join(" ") })),
+        ($) => (paths.length === 0 ? $.model : $.run(focusPrompt())),
+      ),
     // An annotation's Send waits for its screenshot, as apps/web sends both in one message.
     ReceivedPreviewDelivery: ($, { files, annotation, send }) =>
       $.combine(
@@ -7224,13 +7802,15 @@ export const ComposerNoDeps = ComposerDef.make({
           text,
           context,
           selection,
-          draft: $.model.draft,
+          draft: openQuestion($.model, $.props)?.customAnswer ?? $.model.draft,
           readLinks: pastedForeignThreads({ text, context }, $.props.environmentId),
         }),
       ),
     PreparedPastedContext: ($, prepared) => pasteContext($, prepared),
-    ReceivedPastedAttachment: ($, { contextId, annotation, file }) =>
-      $.combine(
+    ReceivedPastedAttachment: ($, { contextId, annotation, file }) => {
+      const held = heldQuestionImport($, contextId);
+      if (held !== undefined) return landQuestionImport($, held, file);
+      return $.combine(
         ($) => $.evolve({ uploading: Math.max(0, $.model.uploading - 1) }),
         ($) => {
           // apps/web: a chip removed while its bytes were on their way takes nothing in.
@@ -7251,14 +7831,22 @@ export const ComposerNoDeps = ComposerDef.make({
         },
         ($) => (sendArmed($) ? submit($, false) : $.model),
         ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
-      ),
-    FailedPastedAttachment: ($, { name, reason }) => {
+      );
+    },
+    FailedPastedAttachment: ($, { contextId, name, reason }) => {
       const m = messagesFor($.reads.i18n.locale);
-      return $.evolve({
-        uploading: Math.max(0, $.model.uploading - 1),
-        // apps/web cancels a held send when one of its files cannot come.
-        sendAfterUpload: false,
-      }).send(
+      const held = heldQuestionImport($, contextId);
+      // A download held for an answer counts against neither the draft nor its send.
+      const step =
+        held === undefined
+          ? $.evolve({
+              uploading: Math.max(0, $.model.uploading - 1),
+              // apps/web cancels a held send when one of its files cannot come.
+              sendAfterUpload: false,
+            })
+          : $.evolve({ questionImports: (list) => list.filter((entry) => entry !== held) });
+      if (held !== undefined && !held.live) return step;
+      return step.send(
         Toast.Owner,
         Toast.add({
           id: `composer-paste-import:${name}`,
@@ -7727,6 +8315,9 @@ export const ComposerNoDeps = ComposerDef.make({
       });
     },
     PressedAttachmentFile: ($, { id }) => openAttachment($, id),
+    PressedContextDetails: ($, { contextId, anchorId }) =>
+      $.evolve({ contextDetails: { contextId, anchorId } }),
+    ClosedContextDetails: ($) => $.evolve({ contextDetails: null }),
     PressedAttachmentChip: ($, { contextId }) => {
       // A rewound message's file, still uploading or failed, opens from its staged copy.
       const staged = $.model.pending.find((entry) => entry.replaces.includes(contextId));
@@ -7810,6 +8401,10 @@ export const ComposerNoDeps = ComposerDef.make({
       ),
     ResolvedDroppedThreads: ($, { mentions, imports }) => {
       const m = messagesFor($.reads.i18n.locale);
+      const question = openQuestion($.model, $.props);
+      if (question !== null && mentions.length > 0) {
+        return dropThreadsIntoAnswer($, m, question, mentions);
+      }
       const current = $.model.draft;
       const added = mentions
         .map((mention) => threadReference($.props.environmentId, mention))
@@ -7961,12 +8556,25 @@ export const ComposerNoDeps = ComposerDef.make({
     ArrivedQuestion: ($, { requestId }) => {
       // apps/web's onThreadRequestsResolved: answered questions' files go with them.
       const resolved = $.model.questionAttachments.filter((entry) => entry.requestId !== requestId);
+      const ended = $.model.questionImports.some(
+        (entry) => entry.live && entry.requestId !== requestId,
+      )
+        ? $.evolve({
+            questionImports: (list) =>
+              list.map((entry) =>
+                entry.requestId === requestId ? entry : { ...entry, live: false },
+              ),
+          })
+        : $;
       const step =
         resolved.length === 0
-          ? $
-          : $.evolve({
-              questionAttachments: (list) => list.filter((entry) => entry.requestId === requestId),
-            }).run(...revokeQuestionPreviews(resolved));
+          ? ended
+          : ended
+              .evolve({
+                questionAttachments: (list) =>
+                  list.filter((entry) => entry.requestId === requestId),
+              })
+              .run(...revokeQuestionPreviews(resolved));
       return $.model.typingEdits > 0
         ? step.evolve({ heldQuestion: requestId })
         : step.evolve({ shownQuestion: requestId, heldQuestion: null });
@@ -8103,7 +8711,24 @@ export const ComposerNoDeps = ComposerDef.make({
       const text = $.model.suggestion;
       return text === null || $.model.draft.length > 0 ? $.model : editPrompt($, text, text.length);
     },
-    ToggledStash: ($) => $.evolve({ panel: $.model.panel === "stash" ? "none" : "stash" }),
+    ToggledStash: ($) =>
+      $.evolve({ panel: $.model.panel === "stash" ? "none" : "stash", stashHighlight: null }),
+    HighlightedStash: ($, { id }) => $.evolve({ stashHighlight: id }),
+    MovedStashHighlight: ($, { delta }) => {
+      const entries = $.model.stash;
+      if (entries.length === 0) return $.model;
+      const current = entries.findIndex((entry) => entry.id === highlightedStash($.model)?.id);
+      const from = current >= 0 ? current : delta > 0 ? -1 : 0;
+      const next = entries[(from + delta + entries.length) % entries.length];
+      return next === undefined
+        ? $.model
+        : $.evolve({ stashHighlight: next.id }).run(
+            HtmlCommand.scrollIntoView(StashEntryRef.at(next.id), () => Component.noop, {
+              block: "nearest",
+            }),
+          );
+    },
+    RepeatedStashKey: ($) => $.model,
     PressedStashShortcut: ($) => stashDraft($),
     PressedStashShortcutBehindModal: ($) => $.model,
     RestoredStash: ($, { id }) => {
@@ -8156,6 +8781,7 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
     RepeatedRestoreKey: ($) => $.model,
+    RepeatedQueueKey: ($) => $.model,
     ReleasedRestoreKey: ($) => $.evolve({ holdingRestoreKey: false }),
     BlurredWindow: ($, { at }) => {
       const press = $.model.voicePress;
@@ -8373,6 +8999,13 @@ export const ComposerNoDeps = ComposerDef.make({
               reviewCommentContextReference(comment),
             );
       return writeDraft($, next.text, next.cursor, { reviewComments: [...others, comment] });
+    },
+    ReceivedHandoff: ($, { handoff }) => {
+      const next = appendHandoff(
+        { text: $.model.draft, reviewComments: $.reads.reviewComments },
+        handoff,
+      );
+      return writeDraft($, next.text, next.text.length, { reviewComments: next.reviewComments });
     },
     ReceivedReviewCommentRemoval: ($, { id }) => {
       const next = withoutReference($.model.draft, $.model.cursor, reviewCommentContextId(id));
@@ -8652,13 +9285,23 @@ export const ComposerNoDeps = ComposerDef.make({
       ),
     DismissedProviderStatus: ($, { key }) =>
       $.run(DismissedProviderStatuses.set([...$.reads.dismissedProviderStatus, key])),
-    PressedOpenProviderSetup: ($) =>
-      $.evolve({ panel: "none" }).run(
-        Router.push(
-          AppRoute,
-          AppRoute.SettingsSection({ params: { section: "providers" }, search: {} }),
-        ).pipe(Command.asNoop),
-      ),
+    PressedSetUpProvider: ($) => {
+      const notice = $.model.providerStatus;
+      if (notice === null) return $.model;
+      // Welcome sets up only its first-class rows; another instance opens its provider settings.
+      return notice.welcomeGuided
+        ? $.evolve({ panel: "none" }).run(
+            OpenWelcomeSetup.make({
+              environmentId: notice.environmentId,
+              instanceId: notice.instanceId,
+            }),
+          )
+        : $.evolve({ panel: "none" }).run(
+            openProviderSettings(notice.environmentId, notice.instanceId),
+          );
+    },
+    PressedOpenProviderSetup: ($, { instanceId }) =>
+      $.evolve({ panel: "none" }).run(openProviderSettings($.props.environmentId, instanceId)),
     ReceivedProjectClone: ($, { clone }) => $.evolve({ projectClone: clone }),
     PressedProjectCloneAction: ($, { action }) =>
       $.props.projectId === undefined
@@ -8872,6 +9515,21 @@ export const ComposerNoDeps = ComposerDef.make({
             if (press.key === "Escape" && !press.modal && dictating(model)) {
               return ComposerMessage.CancelledVoice();
             }
+            // apps/web: the open stash takes its keys from the page, its drawer and the prompt, but
+            // Enter on another of the drawer's buttons presses that button.
+            if (
+              !press.modal &&
+              (!press.editable || active?.closest("[data-slot=composer-stash-menu]"))
+            ) {
+              const stashKey =
+                press.key === "Enter" && active?.closest("[data-stash-delete]")
+                  ? null
+                  : stashKeyMessage(press, model);
+              if (stashKey !== null) return stashKey;
+              if (press.key === "Escape" && model.panel === "stash") {
+                return ComposerMessage.DismissedPanels();
+              }
+            }
             const option = questionOptionForKey(press, model, props);
             if (option !== null) {
               return press.repeat
@@ -8890,6 +9548,14 @@ export const ComposerNoDeps = ComposerDef.make({
             const command = resolveComposerCommand(press, model, props, focused);
             if (command === null || PROMPT_COMMANDS.has(command)) return undefined;
             if (!handlesDocumentCommand(command, model, props)) return undefined;
+            // apps/web: dictation blurs the prompt, and off a Mac its Ctrl+Enter submits it.
+            if (
+              command === "thread.steerQueuedMessage" &&
+              model.voice !== "idle" &&
+              isPlainCtrlEnter(press)
+            ) {
+              return undefined;
+            }
             // apps/web: Mod+S neither stashes nor restores behind a dialog or context menu, and the
             // message still cancels the browser's save dialog.
             if (command === "composer.stash" && press.modal) {
@@ -9062,7 +9728,9 @@ export const ComposerNoDeps = ComposerDef.make({
                   Stream.map((delivery) =>
                     delivery._tag === "Add"
                       ? ComposerMessage.ReceivedReviewComment({ comment: delivery.comment })
-                      : ComposerMessage.ReceivedReviewCommentRemoval({ id: delivery.id }),
+                      : delivery._tag === "Handoff"
+                        ? ComposerMessage.ReceivedHandoff({ handoff: delivery.handoff })
+                        : ComposerMessage.ReceivedReviewCommentRemoval({ id: delivery.id }),
                   ),
                 ),
             ),
@@ -9094,12 +9762,16 @@ export const ComposerNoDeps = ComposerDef.make({
     const question = openQuestion(model, props);
     // apps/web: while the agent asks, the prompt holds the answer and the thread's draft waits.
     const promptText = question === null ? model.draft : question.customAnswer;
-    const menuOpen = question === null && menu.trigger !== null && model.panel === "none";
+    const menuOpen = menu.trigger !== null && model.panel === "none";
     const catalogProvider = providerForCwd(
       findCatalogProvider(model.catalog, props.provider),
       props.cwd,
     );
     const hasContent = model.draft.trim().length > 0 || model.attachments.length > 0;
+    const contextDetails =
+      model.contextDetails === null
+        ? null
+        : contextDetailsOf(model, h.reads.reviewComments, model.contextDetails.contextId);
     // apps/web's isComposerCollapsedMobile: a question, an open panel or popover, or a multi-line
     // prompt keeps it open.
     const resting =
@@ -9129,6 +9801,8 @@ export const ComposerNoDeps = ComposerDef.make({
       if (model.holdingRestoreKey && p.key === "Enter" && p.repeat) {
         return ComposerMessage.RepeatedRestoreKey();
       }
+      const stashKey = stashKeyMessage(p, model);
+      if (stashKey !== null) return stashKey;
       const modKey = p.meta || p.ctrl;
       if (menuOpen && menu.items.length > 0) {
         // A modified arrow is the editor's: line and document jumps, or word selection.
@@ -9148,19 +9822,55 @@ export const ComposerNoDeps = ComposerDef.make({
         if (suggestion !== null) return ComposerMessage.DismissedPromptSuggestion();
         return undefined;
       }
-      if (p.key === "Tab" && !p.shift && !modKey && suggestion !== null) {
+      if (
+        (p.key === "Tab" || p.key === "ArrowRight") &&
+        !p.shift &&
+        !p.alt &&
+        !modKey &&
+        !menuOpen &&
+        suggestion !== null
+      ) {
         return ComposerMessage.AcceptedPromptSuggestion();
       }
       if (isSoftwareKeyboardEnter(p)) return undefined;
       if (p.key === "Enter" || p.meta || p.ctrl || p.alt) {
         const command = resolveComposerCommand(p, model, props, true);
+        // apps/web: a migrated non-Mac keymap keeps Mod+Enter after Ctrl+Enter, so Ctrl+Enter
+        // in an empty composer still sends the first queued message.
+        const draftEmpty =
+          model.draft.trim().length === 0 &&
+          model.attachments.length === 0 &&
+          model.pending.length === 0 &&
+          model.replacing === null;
+        // Send-and-next takes the queue's Mod+Shift+Enter when sending needs a modifier.
+        const steers =
+          props.hasQueuedMessages === true &&
+          (command === "thread.steerQueuedMessage" ||
+            (draftEmpty &&
+              ((command === "composer.sendAlternate" && isPlainCtrlEnter(p)) ||
+                (command === "composer.sendAndNextThread" &&
+                  (isPlainCtrlEnter(p) ||
+                    composerRequiresModifier(model.settings.sendShortcut, model.draft))))));
+        if (steers) {
+          return p.repeat
+            ? ComposerMessage.RepeatedQueueKey()
+            : ComposerMessage.PressedShortcut({ command: "thread.steerQueuedMessage" });
+        }
         switch (command) {
+          // With no queued message, the queue's Ctrl+Enter sends as Enter does.
+          case "thread.steerQueuedMessage":
+            if (p.key === "Enter" && !p.shift && !p.alt) {
+              return ComposerMessage.PressedSendKey({ alternate: false });
+            }
+            break;
           case "composer.sendAlternate":
             return ComposerMessage.PressedSendKey({ alternate: true });
           case "composer.sendBackground":
             return ComposerMessage.PressedSendKey({ alternate: false, variant: "background" });
           case "composer.sendAndNewThread":
             return ComposerMessage.PressedSendKey({ alternate: false, variant: "newThread" });
+          case "composer.sendAndNextThread":
+            return ComposerMessage.PressedSendKey({ alternate: false, variant: "next" });
           case "thread.editQueuedMessage":
             if (props.hasQueuedMessages === true) {
               return ComposerMessage.PressedShortcut({ command });
@@ -9262,6 +9972,7 @@ export const ComposerNoDeps = ComposerDef.make({
                 open: model.panel === "stash",
                 pulseKey: model.stashPulse,
               }),
+              ReadAloudBar(h, { key: "read-aloud", props: {} }),
             )?.key("banners"),
             h.div
               .key("surface")
@@ -9296,7 +10007,7 @@ export const ComposerNoDeps = ComposerDef.make({
               )
               .attr("data-chat-composer-mobile-collapsed", resting ? "true" : undefined)
               .children(
-                resting && RestingRow(h, model, props, m, promptText),
+                resting && RestingRow(h, model, props, m, promptText, suggestion),
                 // Keyed: the resting row coming and going would otherwise rebuild the prompt editor.
                 h.div
                   .key("body")
@@ -9393,13 +10104,37 @@ export const ComposerNoDeps = ComposerDef.make({
                                 .attr("tabindex", "-1")
                                 .attr("aria-label", m(msg("Use suggested prompt")))
                                 .class(
-                                  "pointer-events-auto ml-2 inline-flex cursor-pointer rounded align-[1px] [&:hover_kbd]:text-foreground",
+                                  "pointer-events-auto relative ml-2 inline-flex cursor-pointer rounded align-[1px] pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground",
                                 )
                                 .on("pointerdown", () => undefined, { preventDefault: "always" })
                                 .on("click", ComposerMessage.AcceptedPromptSuggestion())
-                                .children(Kbd(h, { variant: "outline" }).children("⇥ Tab")),
+                                .children(
+                                  h.span
+                                    .class("pointer-coarse:hidden")
+                                    .children(Kbd(h, { variant: "outline" }).children("⇥ Tab")),
+                                  h.span
+                                    .attr("aria-hidden", "true")
+                                    .class(
+                                      "hidden h-5 items-center justify-center rounded-full border border-foreground/15 px-1.5 text-muted-foreground pointer-coarse:inline-flex",
+                                    )
+                                    .children(LucideIcon(h, ArrowRight, { size: 14 })),
+                                ),
                           ),
                     ),
+                    contextDetails !== null &&
+                      model.contextDetails !== null &&
+                      h.span
+                        .key("context-details")
+                        .class("contents")
+                        .children(
+                          ContextDetailsPopover(
+                            h,
+                            m,
+                            model.contextDetails.anchorId,
+                            contextDetails,
+                            composerTheme(props),
+                          ),
+                        ),
                     model.citationComment !== null &&
                       model.citationAnchor === model.citationComment.start &&
                       h.span
@@ -9444,6 +10179,7 @@ export const ComposerNoDeps = ComposerDef.make({
                   question !== null && questionTakesFiles(model.catalog, question),
                   isClaudeUltrathinkPrompt(model.draft),
                   resting && !voiceShown(model),
+                  Option.getOrElse(AsyncResult.value(h.queries.runtimeModeLimits), () => NO_LIMITS),
                   ...footerInputs(model),
                 ),
               ),
@@ -9457,7 +10193,12 @@ export const ComposerNoDeps = ComposerDef.make({
               }),
             !menuOpen &&
               model.panel === "stash" &&
-              StashDrawer(h, { m, entries: model.stash, mod: MOD_LABEL }).key("stash"),
+              StashDrawer(h, {
+                m,
+                entries: model.stash,
+                mod: MOD_LABEL,
+                highlighted: highlightedStash(model)?.id ?? null,
+              }).key("stash"),
             menuOpen &&
               SuggestionDrawer(h, {
                 m,
@@ -9501,6 +10242,7 @@ export const Composer = ComposerNoDeps.pipe(
       UploadCodexFeedback.layer,
       CopyFeedbackId.layer,
       RefreshProviderStatus.layer,
+      OpenWelcomeSetup.layer,
       RunProjectCloneAction.layer,
       SendPrompt.layer,
       SendQueuedMessage.layer,
@@ -9522,6 +10264,7 @@ export const Composer = ComposerNoDeps.pipe(
       ResolveComposerDrop.layer,
       CheckFolderPicking.layer,
       PickComposerFolder.layer,
+      ResolveLocalFilePaths.layer,
       PlayUploadedVideo.layer,
       ShowUploadedDraftImages.layer,
       ResolveDroppedThreads.layer,
@@ -9530,6 +10273,7 @@ export const Composer = ComposerNoDeps.pipe(
       ImportPastedAttachment.layer,
       LiveClientSettings.layer,
       LiveComposerCatalog.layer,
+      GetProviderRuntimeModeLimits.layer,
       LiveComposerNotices.layer,
       LiveMentionableEnvironments.layer,
       LiveServerConfig.layer,

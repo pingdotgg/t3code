@@ -66,6 +66,8 @@ type GitRunMessage = typeof GitRunMessage.Type;
 export const gitControlFields = {
   /** Commit opens the panel's commit dialog, as apps/web's git actions do. */
   commitOpen: Schema.Boolean,
+  /** Counts the commit dialog's file reads; Retry reads them again after a failure. */
+  commitFilesAttempt: Schema.Number,
   /** The message the commit dialog opens with: a failed commit's, offered again. */
   commitDraft: Schema.String,
   /** The message of the commit in flight, kept until it settles. */
@@ -81,6 +83,7 @@ export const gitControlFields = {
 
 export const initialGitControl = {
   commitOpen: false,
+  commitFilesAttempt: 0,
   commitDraft: "",
   commitInFlight: null,
   publishOpen: false,

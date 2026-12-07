@@ -112,6 +112,18 @@ const isServerName = Schema.is(McpServerName);
 const VARIABLE_NAME = /^[^\s=:]+$/;
 const isHttpUrl = (value: string) =>
   URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
+// The server expands `${NAME}`, `${NAME:-default}` and `${env:NAME}` when a session starts.
+const ENVIRONMENT_REFERENCE = /\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}/g;
+
+/** Whether `url` is an http(s) URL once expanded. A leading reference can supply the scheme. */
+function isServerUrl(url: string) {
+  if (url.search(ENVIRONMENT_REFERENCE) === 0) return true;
+  // A port needs digits, but a numeric last host label (`mcp.0`) is parsed as a bad IPv4.
+  const filled = url.replace(ENVIRONMENT_REFERENCE, (_, offset: number) =>
+    /:\d*$/.test(url.slice(0, offset)) ? "0" : "x",
+  );
+  return isHttpUrl(filled);
+}
 
 /** The first thing stopping a save, if any. `taken` holds the other servers' names. */
 export function draftProblem(
@@ -126,7 +138,7 @@ export function draftProblem(
   }
   if (draft.kind === "http") {
     if (draft.url.trim().length === 0) return { field: "url", reason: "missing" };
-    if (!isHttpUrl(draft.url.trim())) return { field: "url", reason: "invalid" };
+    if (!isServerUrl(draft.url.trim())) return { field: "url", reason: "invalid" };
     const { oauth } = draft;
     if (oauth.manual) {
       if (oauth.clientId.trim().length === 0) return { field: "clientId", reason: "missing" };

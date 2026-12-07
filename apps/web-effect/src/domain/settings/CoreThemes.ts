@@ -209,8 +209,31 @@ export function resolveCoreTheme(state: CoreThemeState, systemDark: boolean): Re
   };
 }
 
+const comparableThemeName = (name: string) => name.trim().normalize("NFC").toLowerCase();
+
+/**
+ * apps/web's editor merge target: the installed theme a draft named `name` pairs with, by id or
+ * by a canonically equal name, so a light and a dark theme of one name are one theme.
+ */
+export function themeMergeTarget(
+  state: CoreThemeState,
+  name: string,
+  editingId: string | null,
+): CoreThemeDefinition | null {
+  const comparable = comparableThemeName(name);
+  if (comparable === "") return null;
+  const id = themeIdFromName(name);
+  return (
+    state.customThemes.find(
+      (theme) =>
+        theme.id !== editingId &&
+        (theme.id === id || comparableThemeName(theme.label) === comparable),
+    ) ?? null
+  );
+}
+
 export function themeIdFromName(name: string): string {
-  const label = name.trim().toLowerCase();
+  const label = name.trim().normalize("NFC").toLowerCase();
   const normalized = label
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")

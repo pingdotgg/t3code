@@ -566,7 +566,7 @@ interface PromptEdit {
   readonly cursor: number;
 }
 
-const LIST_MARKER = /^([ \t]*)(?:(\d+)([.)])|([-*+])(?: \[[ xX]\])?)([ \t]+)/;
+const LIST_MARKER = /^([ \t]*)(?:(\d{1,9})([.)])|([-*+])(?: \[[ xX]\])?)([ \t]+)/;
 
 const lineBounds = (text: string, index: number) => {
   const start = text.lastIndexOf("\n", index - 1) + 1;
@@ -646,7 +646,7 @@ export function editForTab(
 
 type SendIntent = "foreground" | "alternate";
 
-function composerRequiresModifier(
+export function composerRequiresModifier(
   sendShortcut: ComposerSettings["sendShortcut"],
   text: string,
 ): boolean {

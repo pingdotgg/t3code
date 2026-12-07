@@ -11,8 +11,9 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 
 import { PlainButton, Skeleton, VirtualList } from "../../ui/index.ts";
+import { FollowReadAloudTimeline } from "./ReadAloud.ts";
 import { Icons } from "../Icons.ts";
-import { AnchorEndSpace, TrackTimelineNavigation } from "./mounts.ts";
+import { AnchorEndSpace, PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
 import { findInRows } from "./threadFind.ts";
 import { ThreadRow } from "../../domain/thread/timeline.ts";
 import {
@@ -71,6 +72,8 @@ export const ThreadTimelineProps = Schema.Struct({
   environmentId: Schema.optional(EnvironmentId),
   /** The owner can show HTML and PDF files in the thread's integrated browser. */
   canOpenInBrowser: Schema.optional(Schema.Boolean),
+  /** The thread's host runs Windows: command labels read its shells' paths. */
+  windowsHost: Schema.optional(Schema.Boolean),
   /**
    * A selector for the element that scrolls the list. Without one the list looks for the nearest
    * scrolling ancestor, reading each ancestor's computed style on every sync.
@@ -104,6 +107,10 @@ export const ThreadTimelineMessage = UiSchema.TaggedEnum({
   PressedLoadGap: { seamItemId: Schema.String },
   ScrolledList: { first: Schema.Number, atEnd: Schema.Boolean, scrolling: Schema.Boolean },
   NavigatedUp: {},
+  /** The reader neared unloaded history: the page above the top when null, else the gap's. */
+  NearedUnloadedHistory: { seamItemId: Schema.NullOr(Schema.String) },
+  /** Read aloud's Jump to current asked for a reply virtualization dropped. */
+  RequestedReadAloudReveal: { messageId: Schema.String },
 });
 
 /** How near the end counts as at it: the list follows new content from there. */
@@ -131,6 +138,12 @@ type AttemptFoldRow = Extract<ThreadRow, { _tag: "AttemptFold" }>;
 type FoldRow = TurnFoldRow | AttemptFoldRow;
 
 const Opening = Schema.Struct({ nonce: Schema.Number, rowId: Schema.NullOr(Schema.String) });
+/** The reply read aloud's Jump to current scrolls back in, for the request it was made under. */
+const ReadAloudReveal = Schema.Struct({
+  rowId: Schema.String,
+  nonce: Schema.Number,
+  request: Schema.Number,
+});
 
 /**
  * Where the list scrolls: the reader's place while the request it opened on is current, else the
@@ -138,10 +151,24 @@ const Opening = Schema.Struct({ nonce: Schema.Number, rowId: Schema.NullOr(Schem
  */
 function scrollTarget(
   props: ThreadTimelineProps,
-  model: { readonly opening: typeof Opening.Type | null; readonly reopened: number },
+  model: {
+    readonly opening: typeof Opening.Type | null;
+    readonly reopened: number;
+    readonly readAloudReveal: typeof ReadAloudReveal.Type | null;
+  },
   itemKeyOfRow: ReadonlyMap<string, string>,
 ) {
   const request = props.scrollRequest;
+  const reveal = model.readAloudReveal;
+  const revealKey = reveal === null ? undefined : itemKeyOfRow.get(reveal.rowId);
+  // Until the next scroll request, which the reader's own navigation makes.
+  if (reveal !== null && reveal.request === request.nonce && revealKey !== undefined) {
+    return {
+      key: revealKey,
+      align: "center" as const,
+      id: `${props.threadId}:read-aloud:${reveal.nonce}`,
+    };
+  }
   const opening = openingOf(props, model);
   const resumes = opening !== null && opening.nonce === request.nonce;
   const rowId = resumes ? opening.rowId : request.rowId;
@@ -357,6 +384,8 @@ function row(
       cwd: props.cwd ?? "",
       ...(props.environmentId === undefined ? {} : { environmentId: props.environmentId }),
       ...(props.canOpenInBrowser === true ? { canOpenInBrowser: true } : {}),
+      // Only a work group's live label reads it, so it reaches no other row.
+      ...(value._tag === "WorkGroup" && props.windowsHost === true ? { windowsHost: true } : {}),
       // Only an app row reads it, so a switch re-renders no other row.
       ...(value._tag === "McpApp" && props.onScreen === false ? { onScreen: false } : {}),
       ...(value._tag === "McpApp" && layout.awaitingUser ? { awaitingUser: true } : {}),
@@ -579,6 +608,7 @@ export const ThreadTimeline = Html.component({
     placement: Schema.Literals(["waiting", "scrolling", "placed"]),
     /** apps/web fullscreenAppRowId: the app or page row in full screen stays rendered. */
     fullscreenRowId: Schema.NullOr(Schema.String),
+    readAloudReveal: Schema.NullOr(ReadAloudReveal),
   }),
   message: ThreadTimelineMessage,
   events: ThreadTimelineEvents,
@@ -594,6 +624,7 @@ export const ThreadTimeline = Html.component({
     reopened: model.reopened + 1,
     placement: "waiting" as const,
     fullscreenRowId: null,
+    readAloudReveal: null,
   }),
 }).make({
   init: ($) => ({
@@ -608,6 +639,7 @@ export const ThreadTimeline = Html.component({
     reopened: 0,
     fullscreenRowId: null,
     released: false,
+    readAloudReveal: null,
   }),
   update: {
     ToggledFold: ($, { foldId, open }) => {
@@ -644,6 +676,26 @@ export const ThreadTimeline = Html.component({
     PressedLoadEarlier: ($) => $.emit(ThreadTimelineEvents.RequestedLoadEarlier()),
     PressedLoadGap: ($, { seamItemId }) =>
       $.emit(ThreadTimelineEvents.RequestedLoadGap({ seamItemId })),
+    RequestedReadAloudReveal: ($, { messageId }) => {
+      const row = $.props.rows.find(
+        (candidate) => candidate._tag === "AssistantMessage" && candidate.messageId === messageId,
+      );
+      return row === undefined
+        ? $
+        : $.evolve({
+            readAloudReveal: {
+              rowId: row.id,
+              nonce: ($.model.readAloudReveal?.nonce ?? 0) + 1,
+              request: $.props.scrollRequest.nonce,
+            },
+          });
+    },
+    NearedUnloadedHistory: ($, { seamItemId }) =>
+      $.emit(
+        seamItemId === null
+          ? ThreadTimelineEvents.RequestedLoadEarlier()
+          : ThreadTimelineEvents.RequestedLoadGap({ seamItemId }),
+      ),
     ScrolledList: ($, { first, atEnd, scrolling }) => {
       const layout = timelineLayout($.props.rows);
       const toRow = scrollTarget($.props, $.model, layout.itemKeyOfRow).key !== undefined;
@@ -696,7 +748,9 @@ export const ThreadTimeline = Html.component({
           label: props.loadingEarlier
             ? m(msg("Loading skipped turns…"))
             : m(msg("Load skipped turns")),
-        }).class("mb-4"),
+        })
+          .attr("data-history-gap", seamItemId)
+          .class("mb-4"),
       );
     const placed = model.placement === "placed";
     const root = h.div
@@ -706,7 +760,46 @@ export const ThreadTimeline = Html.component({
           Mount.map(() => ThreadTimelineMessage.NavigatedUp()),
         ),
       );
+    const firstRow = props.rows[0];
+    const leadingRowId =
+      firstRow === undefined
+        ? null
+        : firstRow._tag === "WorkGroup"
+          ? (firstRow.entries[0]?.id ?? firstRow.id)
+          : firstRow.id;
     return root.children(
+      h.span
+        .key("read-aloud")
+        .attr("hidden", "")
+        .onMount(
+          FollowReadAloudTimeline({
+            threadKey: `${props.environmentId ?? ""}:${props.threadId}`,
+          }).pipe(
+            Mount.map((messageId) => ThreadTimelineMessage.RequestedReadAloudReveal({ messageId })),
+          ),
+        ),
+      h.div
+        .key("history-prefetch")
+        .attr("aria-hidden", "true")
+        .onMount(
+          PrefetchEarlierHistory({
+            threadId: props.threadId,
+            scrollContainer,
+            edge: {
+              hasEarlier: props.hasEarlier,
+              loading: props.loadingEarlier,
+              error: props.earlierError,
+              leadingRowId,
+              gaps: (props.historyGaps ?? []).map((gap) => ({
+                seamItemId: gap.seamItemId,
+                atEnd: gap.rowId === null,
+              })),
+              suppressed: !placed || anchorKey !== undefined || props.findQuery.trim() !== "",
+            },
+          }).pipe(
+            Mount.map((seamItemId) => ThreadTimelineMessage.NearedUnloadedHistory({ seamItemId })),
+          ),
+        ),
       // apps/web TimelineHistoryControl: a ruled "Load earlier turns" row.
       (props.hasEarlier || props.earlierError !== null) &&
         h.div.class("flex flex-col gap-1.5 pb-2").children(

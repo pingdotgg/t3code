@@ -122,6 +122,9 @@ export const branchDiffTotals = (input: {
     }),
   );
 
+export const invalidateBranchDiffTotals = (input: Parameters<typeof branchDiffTotals>[0]) =>
+  GitDiffQuery.invalidate({ ...input, source: "branch-range", commitSha: "", trackedOnly: false });
+
 /** The untracked files joined to a tracked-only read; a token names one read, so it never ages. */
 export class GitDiffCompletion extends Query.Service<GitDiffCompletion>()(
   "t3/panel/GitDiffCompletion",

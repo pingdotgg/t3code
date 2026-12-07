@@ -9,6 +9,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import { readableReplies } from "../thread/ReadAloud.ts";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { AsyncResult } from "effect/reactivity";
@@ -23,6 +24,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import {
   keybindingsOf,
   resolveShortcutCommand,
+  shortcutForCommand,
   shortcutLabelForCommand,
 } from "../../lib/keybindings.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -38,7 +40,8 @@ import {
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
-import { LiveThreadSnapshot } from "../../queries/LiveThreadSnapshot.ts";
+import { LiveThreadSnapshot, liveThreadSnapshotArgs } from "../../queries/LiveThreadSnapshot.ts";
+import { UnlistedThread, unlistedThreadStates } from "../app/appRouting.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as T3Server from "../../services/T3Server.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
@@ -71,13 +74,14 @@ import {
   findAnnouncementPatch,
   findBarState,
   FindSearchArgs,
+  type FindServer,
+  findServerOf,
   landedFindPatch,
   receivedFindPlan,
   searchFindPlan,
   ServerFind,
   stepFindPlan,
   threadFindResults,
-  findSkillsOf,
 } from "../thread/threadFind.ts";
 import { ServerFindMatch } from "../thread/messages.ts";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
@@ -139,6 +143,8 @@ const SideChatPaneModel = Schema.Struct({
   pendingCommitLink: Schema.optional(Schema.NullOr(PendingCommitLink)),
   /** The environment's thread list has named this side chat, so leaving it means a delete. */
   listed: Schema.Boolean,
+  /** apps/web useEnvironmentThread: the thread's own load, while the list does not name it. */
+  unlisted: Schema.optional(Schema.NullOr(UnlistedThread)),
   /**
    * apps/web SideThreadPane's own find, as the thread's (threadFind.ts FindModel): the loaded
    * turns at once, and the server for history not loaded.
@@ -157,6 +163,7 @@ const SideChatPaneModel = Schema.Struct({
 export const SideChatPaneMessage = UiSchema.TaggedEnum({
   ReceivedSnapshot: {},
   ReceivedShells: {},
+  ReceivedUnlistedThread: { thread: UnlistedThread },
   /** An MCP app's approved message: sent as the user's, queued after the active turn. */
   RequestedSendAppMessage: { text: Schema.String },
   CitedSelection: { citation: AssistantCitation },
@@ -310,15 +317,22 @@ export class LoadEarlier extends Command.Service<LoadEarlier>()("t3/sideChat/Loa
     threadId: ThreadId,
     /** Loads the turns around this message or item, for a find match, instead of the next page. */
     throughEntryId: Schema.optional(Schema.String),
+    /** The `throughEntryId` target's run, whose deferred turn opens. */
+    runId: Schema.optional(Schema.NullOr(RunId)),
   },
   success: Schema.Union([SideChatPaneMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, throughEntryId }) =>
+      return ({ threadId, throughEntryId, runId }) =>
         noopOrFailed(
-          api.loadEarlier(threadId, throughEntryId === undefined ? undefined : { throughEntryId }),
+          api.loadEarlier(
+            threadId,
+            throughEntryId === undefined
+              ? undefined
+              : { throughEntryId, ...(runId == null ? {} : { runId }) },
+          ),
         );
     }),
   );
@@ -447,9 +461,10 @@ const SideChatPaneBase = Html.component({
   events: SideChatPaneEvents,
   reads: { i18n: I18n },
   queries: {
+    client: { query: LiveClientSettings, args: () => ({}), restore: false },
     thread: {
       query: LiveThreadSnapshot,
-      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      args: ({ props }) => liveThreadSnapshotArgs(props),
       restore: false,
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? SideChatPaneMessage.ReceivedSnapshot() : undefined,
@@ -459,7 +474,6 @@ const SideChatPaneBase = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId }),
       restore: false,
     },
-    client: { query: LiveClientSettings, args: () => ({}), restore: false },
     // apps/web SideThreadPane decides a deleted side chat from the environment's thread list. The
     // query cache is app-wide, so this shares App's entry and stream.
     shells: {
@@ -504,6 +518,17 @@ const SideChatPaneBase = Html.component({
       !$.model.listed && listedIn($.queries.shells, $.props.threadId)
         ? $.evolve({ listed: true })
         : $.model,
+    ReceivedUnlistedThread: ($, { thread }) => {
+      const previous = $.model.unlisted;
+      // apps/web useThreadLoadFailure: a retry clears the error while it runs, so the failure
+      // stays until one succeeds.
+      const held =
+        thread.status === "loading" &&
+        previous?.status === "failed" &&
+        previous.environmentId === thread.environmentId &&
+        previous.threadId === thread.threadId;
+      return held ? $.model : $.evolve({ unlisted: thread });
+    },
     RequestedSendAppMessage: ($, { text }) => askComposer($, ComposerAsk.SendQueued({ text })),
     ComposerHandledRequest: ($, { seq }) =>
       $.model.composerRequest?.seq === seq ? $.evolve({ composerRequest: null }) : $.model,
@@ -747,6 +772,7 @@ const SideChatPaneBase = Html.component({
             LoadEarlier.make({
               threadId: $.props.threadId,
               throughEntryId: plan.loadThroughEntryId,
+              runId: plan.loadThroughRunId,
             }),
           );
     },
@@ -762,7 +788,17 @@ const SideChatPaneBase = Html.component({
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
   },
-  subscriptions: ({ props }) => [
+  subscriptions: ({ props, queries }) => [
+    // apps/web SideThreadPane: the shells can leave an idle subagent or an older thread out, so
+    // its own load says whether it still exists.
+    AsyncResult.isSuccess(queries.shells) &&
+      !listedIn(queries.shells, props.threadId) &&
+      Subscription.make("unlisted-thread", [props.environmentId, props.threadId], () =>
+        unlistedThreadStates({
+          environmentId: props.environmentId,
+          threadId: props.threadId,
+        }).pipe(Stream.map((thread) => SideChatPaneMessage.ReceivedUnlistedThread({ thread }))),
+      ),
     Subscription.make("shortcut-context", props.threadId, (threadId) =>
       Stream.unwrap(
         Effect.map(ThreadShortcutContext, (context) =>
@@ -849,18 +885,35 @@ const SideChatPaneBase = Html.component({
     }
 
     // apps/web resolveThreadRouteRenderState: a side chat the thread list named and no longer
-    // does was deleted. One just forked may not be listed yet, so it is not missing until then.
-    const deleted = streamFailed || (model.listed && !listedIn(h.queries.shells, props.threadId));
-    if (snapshot === null || deleted) {
+    // does was deleted. One just forked may not be listed yet, so its own load decides.
+    const inShells = listedIn(h.queries.shells, props.threadId);
+    const unlisted =
+      !inShells &&
+      model.unlisted?.environmentId === props.environmentId &&
+      model.unlisted.threadId === props.threadId
+        ? model.unlisted
+        : null;
+    const missing = (model.listed && !inShells) || unlisted?.status === "missing";
+    const loadFailed =
+      snapshot === null && (unlisted?.status === "failed" || (streamFailed && inShells));
+    if (snapshot === null || missing) {
+      // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
+      const sideChat = snapshot?.meta.parentLink === "sideChat";
       return h.div
         .attr("data-side-chat-pane", props.threadId)
         .class("flex h-full min-h-0 min-w-0 flex-1 flex-col")
         .children(
           header,
-          deleted &&
+          (missing || loadFailed) &&
             h.p
               .class("p-3 text-xs text-muted-foreground")
-              .children(m(msg("This side chat was deleted."))),
+              .children(
+                missing
+                  ? sideChat
+                    ? m(msg("This side chat was deleted."))
+                    : m(msg("This thread is no longer available."))
+                  : m(msg("Could not load this thread")),
+              ),
         );
     }
 
@@ -931,7 +984,11 @@ const SideChatPaneBase = Html.component({
             .children(
               CiteSelectionToolbar(h, {
                 key: "cite-selection",
-                props: { environmentId: props.environmentId, threadId: props.threadId },
+                props: {
+                  environmentId: props.environmentId,
+                  threadId: props.threadId,
+                  readable: readableReplies(snapshot?.rows ?? []),
+                },
                 onEmit: ({ citation }) => SideChatPaneMessage.CitedSelection({ citation }),
               }),
               h.div
@@ -975,6 +1032,10 @@ const SideChatPaneBase = Html.component({
                             modelNames: modelNamesOf(
                               Option.getOrNull(AsyncResult.value(h.queries.config)),
                             ),
+                            ...(Option.getOrNull(AsyncResult.value(h.queries.config))?.environment
+                              .platform.os === "windows"
+                              ? { windowsHost: true }
+                              : {}),
                             cwd: snapshot.meta.worktreePath ?? props.cwd,
                             environmentId: props.environmentId,
                           },
@@ -1015,7 +1076,7 @@ const SideChatPaneBase = Html.component({
                       workspaceMissing: false,
                       showAll: model.showAllQueued,
                       editingRunId: model.editingQueuedRunId,
-                      steerShortcut: shortcutLabelForCommand("thread.steerQueuedMessage", {
+                      steerShortcut: shortcutForCommand("thread.steerQueuedMessage", {
                         keybindings: keybindingsOf(h.queries.config),
                         context: { terminalFocus: false },
                       }),
@@ -1139,19 +1200,16 @@ const findEnabled = (result: AsyncResult.AsyncResult<ServerConfig, unknown>) =>
 interface FindContext {
   readonly snapshot: ThreadSnapshot | null;
   readonly threadId: ThreadId;
-  /** apps/web ChatView: the server streams find's first match before its count. */
-  readonly progressive: boolean;
-  /** The side chat's skill chips, which the server's find matches by their names. */
-  readonly skills: ReadonlyArray<{ readonly name: string; readonly displayName: string }>;
-  readonly theme: "dark" | "light";
+  /** apps/web ChatView's find options, for the thread's provider and folder. */
+  readonly server: FindServer;
   readonly m: M;
 }
 
 const findContext = ($: {
   readonly props: {
     readonly threadId: ThreadId;
-    readonly cwd: string;
     readonly theme: "dark" | "light";
+    readonly cwd: string;
   };
   readonly queries: {
     readonly thread: AsyncResult.AsyncResult<ThreadSnapshot, unknown>;
@@ -1161,16 +1219,11 @@ const findContext = ($: {
 }): FindContext => ({
   snapshot: snapshotOf($.queries.thread),
   threadId: $.props.threadId,
-  progressive:
-    Option.getOrNull(AsyncResult.value($.queries.config))?.threadFindProgressive === true,
-  skills: findSkillsOf(
-    markdownMentionsOf(
-      Option.getOrNull(AsyncResult.value($.queries.config)),
-      snapshotOf($.queries.thread)?.detail.provider,
-      snapshotOf($.queries.thread)?.meta.worktreePath ?? $.props.cwd,
-    ),
-  ),
-  theme: $.props.theme,
+  server: findServerOf(Option.getOrNull(AsyncResult.value($.queries.config)), {
+    theme: $.props.theme,
+    provider: snapshotOf($.queries.thread)?.detail.provider,
+    cwd: snapshotOf($.queries.thread)?.meta.worktreePath ?? $.props.cwd,
+  }),
   m: messagesFor($.reads.i18n.locale),
 });
 
@@ -1184,9 +1237,7 @@ function searchFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, va
         SearchSideChatFind.make({
           ...plan.search,
           threadId: context.threadId,
-          progressive: context.progressive,
-          skills: context.skills,
-          theme: context.theme,
+          ...context.server,
         }),
       );
 }
@@ -1200,9 +1251,7 @@ function stepFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, delt
         SearchSideChatFind.make({
           ...plan.search,
           threadId: context.threadId,
-          progressive: context.progressive,
-          skills: context.skills,
-          theme: context.theme,
+          ...context.server,
         }),
       );
 }

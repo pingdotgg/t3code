@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   ProviderInstanceId,
   ServerProvider,
+  UsageLimitSourceId,
   type ProviderUsageAccess,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -16,10 +17,13 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { TestClock } from "effect/testing";
 
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+
 import { AppNoDeps } from "./components/App.ts";
 import { AppMessage } from "./components/app/appSchema.ts";
 import { ConnectAgentView } from "./components/auth/ConnectAgentView.ts";
 import { PairingScreen } from "./components/PairingScreen.ts";
+import { currentPlatform } from "./lib/keybindings.ts";
 import { AppRoute } from "./routes.ts";
 import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
@@ -362,6 +366,47 @@ it.effect("a waiting question keeps focus and its typed reason when the run's st
   }),
 );
 
+it.effect("the decision hint offers the modified Enter while the reason field has focus", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const reason = HtmlLocator.label("Reason for Ship release 2.0.1?");
+    const modifiedEnter = isMacPlatform(currentPlatform()) ? "⌘ Enter" : "Ctrl Enter";
+
+    yield* play.expect(pickedOption(/Release 2\.0\.1/)).toExist();
+    yield* play.focus(HtmlLocator.role("listbox", { name: "Questions" }));
+    yield* play.press("1");
+    yield* play.expect(Locator.text("Answer Ship? Press")).toExist();
+    yield* play.expect(Locator.text(modifiedEnter)).toBeAbsent();
+
+    yield* play.focus(reason);
+    yield* play.expect(Locator.text(modifiedEnter)).toExist();
+    yield* play.blur(reason);
+    yield* play.expect(Locator.text(modifiedEnter)).toBeAbsent();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?view=queue" }, twoReleases)),
+  ),
+);
+
+it.effect(
+  "an unsent reason survives the page unmounting, as while its environment reconnects",
+  () =>
+    Effect.gen(function* () {
+      const reason = HtmlLocator.label("Reason for Ship release 2.0.1?");
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+          yield* play.type(reason, "Waiting on QA");
+        }),
+      );
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(reason).toHaveValue("Waiting on QA");
+
+      // Answered, the reason is spent: the next visit starts blank.
+      yield* play.click(HtmlLocator.role("button", { name: /Hold/ }));
+      yield* play.expect(HtmlLocator.role("article", { name: "Release 2.0.1" })).toExist();
+    }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
 /** The default runs, and an older one the list leaves out that a link can still name. */
 const withOldRun = (() => {
   if (releaseRun === undefined || releaseQuestion === undefined || releaseDetail === undefined) {
@@ -428,6 +473,84 @@ it.effect("says why a linked run could not be read, rather than that it is not t
       yield* play.expect(Locator.text("The connection to Laptop was lost.")).toBeAbsent();
     }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?run=gone" }, offline)));
   }),
+);
+
+/** The triage run invoked an older run the list has dropped; only its own detail names it. */
+const withDroppedChild = (() => {
+  const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+  const triage = state.details["wf-1"];
+  if (triage === undefined) throw new Error("the default workflows fixture lost its triage run");
+  const step = triage.steps[0];
+  if (step === undefined) throw new Error("the triage run lost its first step");
+  const later = "2026-11-26T00:04:00.000Z";
+  const child = {
+    ...triage.run,
+    runId: "dropped",
+    workflow: "label-sync",
+    title: "Label sync",
+    parentRunId: "wf-1",
+    parentStep: "sync",
+  };
+  return WorkflowsApiFixtures.makeMemory({
+    ...state,
+    details: {
+      ...state.details,
+      "wf-1": {
+        ...triage,
+        steps: [
+          ...triage.steps,
+          { ...step, name: "sync/start", kind: "step", startedAt: later, endedAt: later },
+          { ...step, name: "sync", kind: "wait", startedAt: later, endedAt: later },
+        ],
+        children: [child],
+      },
+      dropped: { ...triage, run: child, steps: [], references: [] },
+    },
+  });
+})();
+
+it.effect("a run's feed shows the runs it invoked that the list has dropped", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    // The invoked run stands in for the wait on it, under its own title.
+    yield* play.expect(Locator.text("Label sync")).toExist();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?run=wf-1" }, withDroppedChild)),
+  ),
+);
+
+/** The release run was invoked by an older run the list has dropped. */
+const withDroppedParent = (() => {
+  if (releaseRun === undefined || releaseDetail === undefined) {
+    throw new Error("the default workflows fixture lost its release run");
+  }
+  const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+  const child = { ...releaseRun, parentRunId: "old-parent", parentStep: "release" };
+  const parent = { ...releaseRun, runId: "old-parent", title: "Quarterly release train" };
+  return WorkflowsApiFixtures.makeMemory({
+    ...state,
+    snapshot: {
+      ...state.snapshot,
+      runs: state.snapshot.runs.map((run) => (run.runId === "wf-2" ? child : run)),
+    },
+    details: {
+      ...state.details,
+      "wf-2": { ...releaseDetail, run: child },
+      "old-parent": { ...releaseDetail, run: parent, steps: [] },
+    },
+  });
+})();
+
+it.effect("a run whose parent the list has dropped still links to it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Ship release 2.0.1?")).toExist();
+    yield* play.press("o");
+    yield* play.click(HtmlLocator.role("button", { name: "Part of Quarterly release train" }));
+    yield* play.expect(HtmlLocator.role("heading", { name: "Quarterly release train" })).toExist();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?run=wf-2" }, withDroppedParent)),
+  ),
 );
 
 it.effect("a link to a run the server does not have says it is not there", () =>
@@ -503,6 +626,35 @@ it.effect("a step's time uses the app language's decimal separator", () =>
       yield* settings.updateClientSettings({ language: "en" });
       yield* play.expect(Locator.text("1.5s")).toExist();
     }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows" }, quickFetch)));
+  }),
+);
+
+it.effect("a step's row sums up a failure or a reply in its first sentence, as apps/web", () =>
+  Effect.gen(function* () {
+    const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+    const triage = state.details["wf-1"];
+    if (triage === undefined) throw new Error("the default workflows fixture lost its triage run");
+    const summed = WorkflowsApiFixtures.makeMemory({
+      ...state,
+      details: {
+        ...state.details,
+        "wf-1": {
+          ...triage,
+          steps: triage.steps.map((step) =>
+            step.name === "fetch-prs"
+              ? { ...step, status: "failed", detail: "The token expired. Sign in again." }
+              : { ...step, said: "最初の確認です。次に進みます。" },
+          ),
+        },
+      },
+    });
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("option", { name: /Nightly PR triage/ }));
+      const steps = HtmlLocator.role("navigation", { name: "Steps so far" });
+      yield* play.expect(Locator.inside(steps, Locator.text("The token expired."))).toExist();
+      yield* play.expect(Locator.inside(steps, Locator.text("最初の確認です。"))).toExist();
+    }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows" }, summed)));
   }),
 );
 
@@ -909,6 +1061,60 @@ it.effect("shows usage totals, switches metrics, opens a model, and lists limits
   }).pipe(Effect.provide(makeTestLayer("/usage"))),
 );
 
+it.effect("Usage token counts use the app language's decimal separator", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(HtmlLocator.role("button", { name: "Tokens" }));
+    yield* play.expect(Locator.text("1.50M")).toExist();
+
+    // The catalog is a lazy chunk; load it here so the switch does not race the import.
+    yield* loadLocale("de");
+    const settings = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* settings.updateClientSettings({ language: "de" });
+    yield* play.expect(Locator.text("1,50M")).toExist();
+    yield* settings.updateClientSettings({ language: "en" });
+  }).pipe(Effect.provide(makeTestLayer("/usage"))),
+);
+
+it.effect("lists a hub's quota accounts under Limits, as apps/web (#49716)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const gateway = HtmlLocator.role("heading", { name: "Gateway" });
+    yield* play.expect(gateway).toHaveCount(1);
+    yield* play.expect(HtmlLocator.role("heading", { name: "Team pool" })).toExist();
+    yield* play.expect(Locator.text("Daily")).toExist();
+    yield* play.expect(Locator.text("75% left")).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/usage" },
+        WorkflowsApiFixtures.makeMemory({
+          ...WorkflowsApiFixtures.defaultWorkflowsMemoryState,
+          usage: {
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("gateway"),
+                kind: "http",
+                label: "Gateway",
+                endpoint: "http://100.64.0.1:8320/quota",
+                checkedAt: "2026-11-26T00:00:00.000Z",
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "team",
+                    label: "Team pool",
+                    windows: [{ id: "daily", kind: "session", label: "Daily", usedPercent: 25 }],
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+      ),
+    ),
+  ),
+);
+
 it.effect("asks which agents' usage to read and saves the answer for each", () =>
   Effect.gen(function* () {
     const access = yield* SubscriptionRef.make<
@@ -1033,7 +1239,7 @@ it.effect("an import link for another computer leaves welcome instead of using t
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
-    yield* play.expect(Locator.text("Welcome to T3 Code")).toBeAbsent();
+    yield* play.expect(Locator.text("Set up your agents")).toBeAbsent();
     assert.notMatch(router.location().url, /^\/welcome/);
   }).pipe(Effect.provide(welcomeWithClaude("/welcome#projects:elsewhere"))),
 );
@@ -1042,7 +1248,7 @@ it.effect("a resume link for another known computer sets that computer up, as ap
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
-    yield* play.expect(Locator.text("Welcome to T3 Code")).toExist();
+    yield* play.expect(Locator.text("Set up your agents")).toExist();
     assert.match(router.location().url, /^\/welcome/);
     // It asks the build box, which this test can't reach, not this computer's ready agent.
     yield* play.expect(HtmlLocator.role("alert")).toExist();
@@ -1081,9 +1287,92 @@ it.effect("welcome without an agent scans nothing and starts", () =>
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
 
-    yield* play.expect(Locator.text("Welcome to T3 Code")).toExist();
+    yield* play.expect(Locator.text("Set up your agents")).toExist();
     yield* play.expect(Locator.text("Find my projects")).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "Start without an agent" }));
     assert.notStrictEqual(router.location().url, "/welcome");
   }).pipe(Effect.provide(makeTestLayer("/welcome"))),
+);
+
+const missingClaude = Schema.decodeSync(ServerProvider)({
+  instanceId: "claudeAgent",
+  driver: "claudeAgent",
+  enabled: true,
+  installed: false,
+  version: null,
+  status: "error",
+  auth: { status: "unknown" },
+  checkedAt: "2026-11-26T12:00:00.000Z",
+  models: [],
+  setup: { canInstall: true, canAuthenticate: true },
+});
+
+it.effect("welcome installs Claude Code, then signs in with a pasted code (#49783)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Set up your agents.")).toExist();
+    yield* play.expect(Locator.text("Projects · after your first agent is ready")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Set up Claude" }));
+    yield* play.expect(Locator.text("Installed · 1.0.0")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Open claude.ai" }));
+    yield* play
+      .expect(Locator.text("claude.ai shows a code when you finish. Paste it here."))
+      .toExist();
+    yield* play.type(HtmlLocator.label("Code from claude.ai"), "code-123");
+    yield* play.click(HtmlLocator.role("button", { name: "Finish" }));
+    yield* play.expect(Locator.text("You're set.")).toExist();
+    yield* play.expect(Locator.text("Bring in your projects")).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/welcome" },
+        OnboardingApiFixtures.makeMemory({
+          ...OnboardingApiFixtures.defaultOnboardingMemoryState,
+          welcome: {
+            ...OnboardingApiFixtures.defaultOnboardingMemoryState.welcome,
+            providers: [missingClaude],
+          },
+        }),
+      ),
+    ),
+  ),
+);
+
+const failingCodex = Schema.decodeSync(ServerProvider)({
+  instanceId: "codex",
+  driver: "codex",
+  enabled: true,
+  installed: true,
+  version: "0.51.0",
+  status: "error",
+  message: "Codex could not start.",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-11-26T12:00:00.000Z",
+  models: [],
+});
+
+it.effect(
+  "an agent's settings on welcome open that instance's provider settings, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* play.click(HtmlLocator.role("button", { name: "Details: Codex" }));
+      const url = new URL(router.location().url, "http://localhost");
+      assert.strictEqual(url.pathname, "/settings/providers");
+      assert.strictEqual(url.searchParams.get("instanceId"), "codex");
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          { url: "/welcome" },
+          OnboardingApiFixtures.makeMemory({
+            ...OnboardingApiFixtures.defaultOnboardingMemoryState,
+            welcome: {
+              ...OnboardingApiFixtures.defaultOnboardingMemoryState.welcome,
+              providers: [failingCodex],
+            },
+          }),
+        ),
+      ),
+    ),
 );

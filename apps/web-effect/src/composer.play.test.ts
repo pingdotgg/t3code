@@ -2,6 +2,7 @@ import {
   type AssistantCitation,
   ChatAttachmentId,
   EnvironmentId,
+  GitRefName,
   MessageId,
   OrchestrationV2ThreadShell,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -68,6 +69,7 @@ import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtur
 import * as AttachmentUploadsFixtures from "./services/AttachmentUploads.test-fixtures.ts";
 import { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
 import * as LinkedEnvironmentsFixtures from "./services/LinkedEnvironments.test-fixtures.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 
@@ -291,6 +293,50 @@ it.effect("on a phone the resting composer is one row that opens on a press", ()
       ),
     ),
   ),
+);
+
+it.effect("a phone's resting composer shows an offered prompt suggestion (#49796)", () =>
+  Effect.gen(function* () {
+    yield* TestMediaQueries.set("(width < 40rem)", true);
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Expand composer" }))
+      .toHaveText("Run the tests");
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/threads/thread-1" },
+        Layer.merge(
+          ComposerApiFixtures.makeMemory({ suggestion: "Run the tests" }),
+          TestMediaQueries.layer,
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect(
+  "Ctrl+Enter sends the first queued message, and sends the draft with none queued (#49707)",
+  () => {
+    const sent: Array<SendPromptInput> = [];
+    return Effect.gen(function* () {
+      const ctrlEnter = { ctrl: true, code: "Enter" } as const;
+      const queued = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        hasQueuedMessages: true,
+      });
+      yield* queued.mounted(MountPromptEditor, edited("Ship"));
+      yield* queued.keydown(HtmlLocator.label("Message"), "Enter", ctrlEnter);
+      yield* queued.mounted(MountPromptEditor, submitRequested(1, "Ship"));
+      assert.strictEqual(sent.length, 0);
+
+      const empty = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* empty.mounted(MountPromptEditor, edited("Ship"));
+      yield* empty.keydown(HtmlLocator.label("Message"), "Enter", ctrlEnter);
+      yield* empty.mounted(MountPromptEditor, submitRequested(1, "Ship"));
+      assert.strictEqual(sent.length, 1);
+    }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
+  },
 );
 
 it.effect("Enter sends what the editor shows, even when its last edits arrive late", () => {
@@ -729,11 +775,70 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
     Effect.provide(
       LayersFixtures.makeTestWith(
         { url: "/new" },
-        ComposerApiFixtures.makeMemory({ onLaunch: (input) => launched.push(input) }),
+        Layer.mergeAll(
+          ComposerApiFixtures.makeMemory({ onLaunch: (input) => launched.push(input) }),
+          ThreadApiFixtures.makeMemory({
+            vcs: {
+              status: {
+                isRepo: true,
+                hasPrimaryRemote: false,
+                isDefaultRef: true,
+                refName: GitRefName.make("main"),
+                hasWorkingTreeChanges: false,
+                workingTree: { files: [], insertions: 0, deletions: 0 },
+                hasUpstream: false,
+                aheadCount: 0,
+                behindCount: 0,
+                pr: null,
+              },
+            },
+          }),
+        ),
       ),
     ),
   );
 });
+
+it.effect(
+  "the new-thread project picker highlights with the arrow keys and picks on Enter, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const project = (id: string, title: string) => ({
+        id: ProjectId.make(id),
+        environmentId: memoryEnvironmentId,
+        title,
+        workspaceRoot: `/workspace/${title}`,
+        defaultProvider: ProviderInstanceId.make("devReplay"),
+        defaultModel: "showcase",
+      });
+      const play = yield* HtmlPlay.make(HostedNewThreadView, {
+        projects: [project("proj-1", "codething-mvp"), project("proj-2", "docs-site")],
+        modelOptions,
+        primaryEnvironmentId: memoryEnvironmentId,
+      });
+      const highlighted = (name: string) =>
+        Locator.inside(Locator.attr("data-highlighted"), HtmlLocator.role("option", { name }));
+      yield* play.click(Locator.attr("data-draft-project-trigger"));
+      const search = HtmlLocator.label("Search projects");
+      yield* play.expect(highlighted("codething-mvp")).toExist();
+      yield* play.keydown(search, "ArrowDown");
+      yield* play.expect(highlighted("docs-site")).toExist();
+      yield* play.expect(highlighted("codething-mvp")).toBeAbsent();
+      yield* play.keydown(search, "ArrowUp");
+      yield* play.keydown(search, "ArrowUp");
+      yield* play
+        .expect(Locator.inside(Locator.attr("data-highlighted"), Locator.text("Add project")))
+        .toExist();
+      yield* play.keydown(search, "ArrowUp");
+      yield* play.keydown(search, "Enter");
+      yield* play.expect(search).toBeAbsent();
+      yield* play.expect(HtmlLocator.role("heading", { name: /docs-site/ })).toExist();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith({ url: "/new" }, ComposerApiFixtures.makeMemory({})),
+      ),
+    ),
+);
 
 it.effect("a file dropped anywhere on a new thread's canvas attaches to its composer", () =>
   Effect.gen(function* () {
@@ -1161,6 +1266,23 @@ it.effect("an offered prompt suggestion shows a Tab key that puts it in the prom
   }).pipe(Effect.provide(composerLayers({ suggestion: "Run the tests" }))),
 );
 
+it.effect("Right Arrow puts an offered suggestion in the prompt, unless modified (#49818)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const prompt = HtmlLocator.label("Message");
+    const use = Locator.text("⇥ Tab");
+    yield* play.expect(use).toExist();
+    for (const modifier of [{ shift: true }, { alt: true }, { ctrl: true }, { meta: true }]) {
+      yield* play.keydown(prompt, "ArrowRight", modifier);
+      yield* play.expectIgnored();
+      yield* play.expect(use).toExist();
+    }
+    yield* play.keydown(prompt, "ArrowRight");
+    yield* play.expect(use).toBeAbsent();
+    yield* play.expect(Locator.text("Run the tests")).toExist();
+  }).pipe(Effect.provide(composerLayers({ suggestion: "Run the tests" }))),
+);
+
 it.effect("Escape in an empty prompt sets the offered suggestion aside", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -1232,20 +1354,21 @@ it.effect("a thread from a linked machine dropped on the composer becomes a ment
     lastVisitedAt: null,
     deletedAt: null,
   });
+  const shellState = Stream.succeed({
+    ...EMPTY_SHELL_STATE,
+    snapshot: Option.some({
+      schemaVersion: 1,
+      snapshotSequence: 0,
+      projects: [],
+      threads: [thread],
+      archivedThreads: [],
+    }),
+  });
   const shells = Layer.succeed(
     EnvironmentShells.EnvironmentShells,
     EnvironmentShells.EnvironmentShells.of({
-      changes: () =>
-        Stream.succeed({
-          ...EMPTY_SHELL_STATE,
-          snapshot: Option.some({
-            schemaVersion: 1,
-            snapshotSequence: 0,
-            projects: [],
-            threads: [thread],
-            archivedThreads: [],
-          }),
-        }),
+      changes: () => shellState,
+      quietChanges: () => shellState,
     }),
   );
   const linked = LinkedEnvironmentsFixtures.makeMemory(
@@ -1468,6 +1591,41 @@ it.effect("the stash badge sits in the banner dock and opens the stash over the 
       .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: Park this idea" }))
       .toExist();
   }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect(
+  "the open stash's arrows move its highlight and Mod+Backspace, without Shift or Alt, deletes it (#49473)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("First idea"));
+      yield* play.press("s", { meta: true });
+      yield* play.mounted(MountPromptEditor, edited("Second idea"));
+      yield* play.press("s", { meta: true });
+      yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 2. Open stash." }));
+      const prompt = HtmlLocator.label("Message");
+      const highlighted = play.expect(Locator.attr("data-highlighted"));
+      yield* highlighted.toHaveText(/Second idea/);
+      yield* play.keydown(prompt, "ArrowDown");
+      yield* play.expect(Locator.attr("data-highlighted")).toHaveText(/First idea/);
+      yield* play.keydown(prompt, "ArrowDown");
+      yield* play.expect(Locator.attr("data-highlighted")).toHaveText(/Second idea/);
+
+      yield* play.keydown(prompt, "Backspace", { meta: true, shift: true });
+      yield* play.expectIgnored();
+      yield* play.keydown(prompt, "Backspace", { meta: true, alt: true });
+      yield* play.expectIgnored();
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: Second idea" }))
+        .toExist();
+      yield* play.keydown(prompt, "Backspace", { meta: true });
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: Second idea" }))
+        .toBeAbsent();
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: First idea" }))
+        .toExist();
+    }).pipe(Effect.provide(composerLayers({}))),
 );
 
 it.effect("a stashed Hebrew prompt opening with an English word reads right to left", () =>

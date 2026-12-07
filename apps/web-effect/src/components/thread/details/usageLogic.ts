@@ -12,6 +12,7 @@ import {
   displayLimitWindows,
   hubRoutes,
   instanceHubs,
+  sortUsageWindows,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
@@ -37,9 +38,10 @@ export function resolveThreadDetailsLimits(
   const report = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
   // Only this instance's data: the report keeps one instance per login, and any other entry may be
   // a different login or workspace, so fall back to the instance's own snapshot.
+  const fallback = provider.usageLimits;
   const own =
     report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
-    provider.usageLimits;
+    (fallback && { ...fallback, windows: sortUsageWindows(provider.driver, fallback.windows) });
   if (!own) return null;
   const hubs = instanceHubs(provider, sources);
   if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
@@ -121,11 +123,27 @@ export function poolSources(window: LimitPoolWindow) {
   return { hubs: [...new Set(hubs)], signedIn };
 }
 
-/** apps/web formatContextWindowTokens. */
-export function formatContextWindowTokens(value: number | null): string {
+const fractionFormats = new Map<string, Intl.NumberFormat>();
+
+/** One decimal at most, in the formatting locale, without grouping. */
+function formatFraction(value: number, locale: string | undefined): string {
+  const key = locale ?? "";
+  let format = fractionFormats.get(key);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(locale, { maximumFractionDigits: 1, useGrouping: false });
+    fractionFormats.set(key, format);
+  }
+  return format.format(value);
+}
+
+/** apps/web formatContextWindowTokens: the decimal separator is the formatting locale's. */
+export function formatContextWindowTokens(
+  value: number | null,
+  locale: string | undefined,
+): string {
   if (value === null || !Number.isFinite(value)) return "0";
   if (value < 1_000) return `${Math.round(value)}`;
-  if (value < 10_000) return `${Math.round(value / 100) / 10}k`;
+  if (value < 10_000) return `${formatFraction(Math.round(value / 100) / 10, locale)}k`;
   if (value < 999_500) return `${Math.round(value / 1_000)}k`;
-  return `${Math.round(value / 100_000) / 10}m`;
+  return `${formatFraction(Math.round(value / 100_000) / 10, locale)}m`;
 }

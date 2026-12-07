@@ -14,6 +14,7 @@ import {
   LoadEarlierTurns,
   ReadGuestEntry,
   SendGuestMessage,
+  sendsGuestMessage,
 } from "./GuestView.ts";
 
 const decodeGuestEvent = Schema.decodeSync(GuestStreamEvent);
@@ -33,6 +34,14 @@ it("Enter while a message is sending sends nothing more until it settles", () =>
   s.resolve(SendGuestMessage, GuestMessage.FailedSend({ message: "offline" }));
   s.send(GuestMessage.SubmittedMessage()).keepPending(SendGuestMessage);
   assert.strictEqual(sends().length, 1);
+});
+
+it("Alt+Enter, Shift+Enter and IME composition send no guest message", () => {
+  const press = { key: "Enter", shift: false, alt: false, composing: false };
+  assert.isTrue(sendsGuestMessage(press));
+  assert.isFalse(sendsGuestMessage({ ...press, alt: true }));
+  assert.isFalse(sendsGuestMessage({ ...press, shift: true }));
+  assert.isFalse(sendsGuestMessage({ ...press, composing: true }));
 });
 
 it("keeps the same text retyped while the send is pending (#49203)", () => {

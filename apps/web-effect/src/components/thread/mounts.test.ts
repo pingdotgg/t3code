@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 
-import { findTextNodeOffset } from "./mounts.ts";
+import { findTextNodeOffset, scrollsUp } from "./mounts.ts";
 
 it("maps find offsets past a CRLF onto the text node's two code units (#49190)", () => {
   // "first\r\nneedle" reads "first needle" to find; "needle" starts at 6 there and 7 in the node.
@@ -14,4 +14,19 @@ it("maps find offsets past a CRLF onto the text node's two code units (#49190)",
     "needle",
   );
   assert.strictEqual(findTextNodeOffset("a\r\nb\r\nc", 4), 6);
+});
+
+it("pages up with Shift+Space, which lets go of the live end, as apps/web", () => {
+  const key = (key: string, shiftKey = false) => ({
+    key,
+    shiftKey,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    target: null,
+  });
+  assert.isTrue(scrollsUp(key(" ", true)));
+  assert.isFalse(scrollsUp(key(" ")));
+  assert.isTrue(scrollsUp(key("PageUp")));
+  assert.isFalse(scrollsUp(key("PageUp", true)));
 });

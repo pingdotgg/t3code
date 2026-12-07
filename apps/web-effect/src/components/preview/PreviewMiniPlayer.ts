@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { ThreadId } from "@t3tools/contracts";
+import { type PreviewEvent, type PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
@@ -58,6 +58,7 @@ export const PreviewMiniPlayerMessage = UiSchema.TaggedEnum({
   FailedPictureInPicture: { desktop: Schema.Boolean, description: Schema.NullOr(Schema.String) },
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
+  EndedSession: { openerTabId: Schema.NullOr(Schema.String) },
 });
 export type PreviewMiniPlayerMessage = typeof PreviewMiniPlayerMessage.Type;
 
@@ -165,10 +166,37 @@ const ForgetPlacement = Command.make(
 
 export const PreviewMiniPlayerEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
+  /** The tab's session ended; a popup's opener, still open, floats in its place. */
+  EndedSession: { openerTabId: Schema.NullOr(Schema.String) },
   /** Moves the tab back into the right panel. */
   RequestedExpand: { tabId: Schema.String },
 });
 export type PreviewMiniPlayerEvents = typeof PreviewMiniPlayerEvents.Type;
+
+type PreviewSessions = Readonly<Record<string, PreviewSessionSnapshot>>;
+
+const withPreviewEvent = (sessions: PreviewSessions, event: PreviewEvent): PreviewSessions => {
+  if (event.type === "closed") {
+    const { [event.tabId]: _closed, ...rest } = sessions;
+    return rest;
+  }
+  return event.type === "failed" ? sessions : { ...sessions, [event.tabId]: event.snapshot };
+};
+
+/**
+ * Once `tabId`'s session ends: the tab whose page opened it as a popup, while that tab is still
+ * open, else null. Undefined while the session runs.
+ */
+export const endedSessionOpener = (
+  previous: PreviewSessions,
+  sessions: PreviewSessions,
+  tabId: string,
+) => {
+  const closed = previous[tabId];
+  if (closed === undefined || sessions[tabId] !== undefined) return undefined;
+  const opener = closed.openerTabId;
+  return opener !== undefined && sessions[opener] !== undefined ? opener : null;
+};
 
 /**
  * apps/web's floating preview over the chat, for a server-hosted tab: the same stream as the
@@ -278,8 +306,45 @@ const PreviewMiniPlayerNoDeps = Html.component({
     },
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
+    EndedSession: ($, { openerTabId }) =>
+      $.emit(PreviewMiniPlayerEvents.EndedSession({ openerTabId })),
   },
   subscriptions: ({ props }) => [
+    Subscription.make("mini-session", [props.threadId, props.tabId], () =>
+      Stream.unwrap(
+        Effect.map(PreviewApi.PreviewApi, (preview) =>
+          Stream.concat(
+            Stream.fromEffect(preview.list(props.threadId)).pipe(
+              Stream.map(
+                (list) => (_: PreviewSessions) =>
+                  Object.fromEntries(list.map((session) => [session.tabId, session])),
+              ),
+            ),
+            preview.events.pipe(
+              Stream.filter((event) => event.threadId === props.threadId),
+              Stream.map(
+                (event) => (sessions: PreviewSessions) => withPreviewEvent(sessions, event),
+              ),
+            ),
+          ).pipe(
+            Stream.mapAccum(
+              (): PreviewSessions => ({}),
+              (sessions, update) => {
+                const next = update(sessions);
+                const opener = endedSessionOpener(sessions, next, props.tabId);
+                return [
+                  next,
+                  opener === undefined
+                    ? []
+                    : [PreviewMiniPlayerMessage.EndedSession({ openerTabId: opener })],
+                ] as const;
+              },
+            ),
+            Stream.catch(() => Stream.empty),
+          ),
+        ),
+      ),
+    ),
     Subscription.make("mini-recording", [props.threadId, props.tabId], () =>
       Stream.unwrap(
         Effect.map(DesktopPreviewHost.DesktopPreviewHost, (host) =>

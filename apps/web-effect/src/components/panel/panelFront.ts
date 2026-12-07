@@ -21,3 +21,47 @@ export const rightPanelFrontKind = (threadId: string): Effect.Effect<string | nu
         surfaces.find((surface) => surface.id === activeId)?.kind ?? null,
     }),
   );
+
+/** A pull request tab's `path`: `host\nrepository\nnumber[\nprojectId]`. */
+export const pullRequestPath = (link: {
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly projectId?: string | undefined;
+}) =>
+  `${link.host}\n${link.repository}\n${link.number}${link.projectId === undefined ? "" : `\n${link.projectId}`}`;
+
+/**
+ * A thread's right panel saved with the pull request in front on its Guide, as apps/web's
+ * openPullRequest leaves a draft it opens for a guide ask.
+ */
+export const savePullRequestGuidePanel = (
+  threadId: string,
+  link: Parameters<typeof pullRequestPath>[0],
+) =>
+  storedJson(
+    rightPanelStorageKey(threadId),
+    Schema.Struct({
+      surfaces: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          kind: Schema.Literal("pull-request"),
+          path: Schema.String,
+          revealLine: Schema.Number,
+          detailTab: Schema.Literal("guide"),
+        }),
+      ),
+      activeId: Schema.String,
+    }),
+  ).set({
+    surfaces: [
+      {
+        id: "pull-request",
+        kind: "pull-request",
+        path: pullRequestPath(link),
+        revealLine: 0,
+        detailTab: "guide",
+      },
+    ],
+    activeId: "pull-request",
+  });
