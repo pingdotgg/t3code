@@ -40,7 +40,11 @@ import {
   useThreadListNow,
 } from "../../state/threadList.ts";
 import { pendingThreadOrderAtom, threadDropBusyAtom } from "../../state/threadOrder.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
+import {
+  steadyNavigationThreadShellsAtom,
+  steadyShellsHoldingAtom,
+  useLiveThreadRows,
+} from "../../state/threads.ts";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -197,7 +201,10 @@ export function ThreadArrangementSheet() {
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeArea("top", "bottom", "left", "right");
-  const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const threads = useAtomValue(steadyNavigationThreadShellsAtom);
+  // Moves plan from the server's rows, so the sheet lists them as they come.
+  useLiveThreadRows();
+  const holdingRows = useAtomValue(steadyShellsHoldingAtom);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
@@ -511,6 +518,7 @@ export function ThreadArrangementSheet() {
               const handleDisabled =
                 dropBusy ||
                 pendingOrder !== null ||
+                holdingRows ||
                 (thread !== undefined &&
                   !listEnvironments.pinReorderEnvironmentIds.has(thread.environmentId) &&
                   !listEnvironments.activeReorderEnvironmentIds.has(thread.environmentId));
