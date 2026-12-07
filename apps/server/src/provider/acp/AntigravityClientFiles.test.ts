@@ -312,7 +312,7 @@ it.layer(NodeServices.layer)("AntigravityClientFiles", (it) => {
       );
 
       const grown = path.join(linked!.path, "grown.txt");
-      yield* fileSystem.writeFileString(grown, "small\n");
+      yield* fileSystem.writeFileString(grown, "a".repeat(64 * 1024));
       const growth = swapOnce(
         grown,
         fileSystem.writeFileString(grown, "a".repeat(9 * 1024 * 1024)),
