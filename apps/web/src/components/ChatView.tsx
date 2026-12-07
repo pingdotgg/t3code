@@ -4159,8 +4159,8 @@ export default function ChatView(props: ChatViewProps) {
                               />
                             ) : null}
                             {detailsTaskList ? (
-                              <div className="h-6 overflow-hidden border-t bg-background [&>section]:px-0 [&>section]:py-0">
-                                <ThreadDetailsTasks plan={detailsTaskList} compact />
+                              <div className="max-h-64 overflow-y-auto border-t bg-background [&>section]:px-0 [&>section]:py-0">
+                                <ThreadDetailsTasks plan={detailsTaskList} compact={false} />
                               </div>
                             ) : null}
                             {!composerMounted ? null : (
