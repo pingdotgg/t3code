@@ -192,6 +192,8 @@ function makeWorld() {
     promptModels: [] as Array<unknown>,
     /** The images each prompt came with. */
     promptImages: [] as Array<ReadonlyArray<{ readonly name: string; readonly mimeType: string }>>,
+    /** The model cannot take images and fails when given some. */
+    imagesRefused: false,
     /** The host's stored messages, which the group AI reads as history. */
     history: [] as Array<LanGroupMessage>,
     files: new Map<string, Uint8Array>(),
@@ -439,14 +441,16 @@ function makeWorld() {
     Layer.mock(Orchestrator.OrchestratorV2)({ streamDomainEvents: Stream.never }),
     Layer.mock(TextGeneration.TextGeneration)({
       generateTranscriptionPostProcessing: (input) =>
-        Effect.sync(() => {
-          world.prompts.push(input.prompt);
-          world.promptModels.push(input.modelSelection);
-          world.promptImages.push(
-            (input.attachments ?? []).map(({ name, mimeType }) => ({ name, mimeType })),
-          );
-          return { transcription: world.modelAnswer };
-        }),
+        world.imagesRefused && (input.attachments ?? []).length > 0
+          ? Effect.fail(new Error("cannot read images") as never)
+          : Effect.sync(() => {
+              world.prompts.push(input.prompt);
+              world.promptModels.push(input.modelSelection);
+              world.promptImages.push(
+                (input.attachments ?? []).map(({ name, mimeType }) => ({ name, mimeType })),
+              );
+              return { transcription: world.modelAnswer };
+            }),
     }),
     Layer.mock(ServerSettings.ServerSettingsService)({
       getSettings: Effect.succeed({ textGenerationModelSelection: {} } as never),
@@ -1030,6 +1034,14 @@ it.effect(
         yield* ai.drain;
         assert.include(world.prompts[1], "could not be passed to you");
         assert.deepStrictEqual(world.promptImages[1], []);
+
+        // A model that cannot read images answers without them, told it could not see them.
+        world.imagesRefused = true;
+        yield* ai.chat.onHumanMessage(GROUP, { ...asked, id: "msg-again" as LanGroupMessageId });
+        yield* ai.drain;
+        assert.include(world.prompts.at(-1), "could not be passed to you");
+        assert.deepStrictEqual(world.promptImages.at(-1), []);
+        assert.strictEqual(world.posted.at(-1)?.text, "看到了，是空指针。");
       }),
     ),
 );

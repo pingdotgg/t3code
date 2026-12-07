@@ -142,6 +142,31 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
+  it.effect("says it cannot read images instead of answering without them", () =>
+    Effect.gen(function* () {
+      const test = fixture(finish('{"transcription":"ok"}'));
+      const service = yield* test.make;
+      const failed = yield* service
+        .generateTranscriptionPostProcessing({
+          cwd: titleInput.cwd,
+          prompt: "What does the screenshot show?",
+          modelSelection,
+          attachments: [
+            {
+              type: "image",
+              id: "shot",
+              name: "shot.png",
+              mimeType: "image/png",
+              sizeBytes: 4,
+            } as never,
+          ],
+        })
+        .pipe(Effect.flip);
+      expect(failed.detail).toBe("Muse Code cannot read images.");
+      expect(test.createHost).not.toHaveBeenCalled();
+    }),
+  );
+
   it.effect("uses low effort by default and normalizes stale efforts against the model", () =>
     Effect.gen(function* () {
       for (const { saved, variants, expected } of [

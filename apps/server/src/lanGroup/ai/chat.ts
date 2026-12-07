@@ -99,19 +99,14 @@ export const makeChat = Effect.gen(function* () {
       bus.readAttachment(groupId, attachment.id).pipe(Effect.option),
     );
     const images = read.flatMap((image) => (image._tag === "Some" ? [image.value] : []));
-    const prompt = chatPrompt({
-      group,
-      members,
-      history,
-      tasks,
-      message,
-      images:
-        wanted.length === 0 ? "none" : images.length === wanted.length ? "attached" : "missing",
-    });
-    return yield* ask(
-      prompt,
-      images.length === wanted.length ? images : [],
-      group.groupAi.modelSelection ?? null,
+    const promptWith = (shown: "attached" | "missing" | "none") =>
+      chatPrompt({ group, members, history, tasks, message, images: shown });
+    const chosen = group.groupAi.modelSelection ?? null;
+    if (wanted.length === 0) return yield* ask(promptWith("none"), [], chosen);
+    if (images.length < wanted.length) return yield* ask(promptWith("missing"), [], chosen);
+    // A model that cannot take images says so by failing: it answers without them, told so.
+    return yield* ask(promptWith("attached"), images, chosen).pipe(
+      Effect.catch(() => ask(promptWith("missing"), [], chosen)),
     );
   });
 
