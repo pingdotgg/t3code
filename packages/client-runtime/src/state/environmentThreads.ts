@@ -8,6 +8,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
+  type RunId,
   type ScopedThreadRef,
   type EnvironmentId as EnvironmentIdType,
   type ThreadId as ThreadIdType,
@@ -1334,6 +1335,7 @@ export class EnvironmentThreads extends Context.Service<
         readonly workAnchorId?: string | undefined;
         readonly detach?: boolean | undefined;
         readonly gapSeamItemId?: string | undefined;
+        readonly runId?: RunId | null | undefined;
       },
     ) => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
     /** Asks the server about the open thread's pending background items and settles them. */
@@ -1387,13 +1389,16 @@ const make = Effect.gen(function* () {
         ref.threadId,
         options?.throughEntryId,
         options?.workAnchorId,
-        options?.detach === undefined && options?.gapSeamItemId === undefined
+        options?.detach === undefined &&
+          options?.gapSeamItemId === undefined &&
+          options?.runId === undefined
           ? undefined
           : {
               ...(options.detach === undefined ? {} : { detach: options.detach }),
               ...(options.gapSeamItemId === undefined
                 ? {}
                 : { gapSeamItemId: options.gapSeamItemId }),
+              ...(options.runId === undefined ? {} : { runId: options.runId }),
             },
       );
     }),

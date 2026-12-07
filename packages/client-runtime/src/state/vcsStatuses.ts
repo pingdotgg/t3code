@@ -15,11 +15,15 @@ import { type EnvironmentRpcStreamFailure, subscribe } from "../rpc/client.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as SharedSubscriptions from "./sharedSubscriptions.ts";
 
-/** A checkout whose status to follow; `includeRemote: false` asks for cached remote status only. */
+/**
+ * A checkout whose status to follow; `includeRemote: false` asks for cached remote status only.
+ * The working-tree file list is left out unless `omitWorkingTreeFiles` is `false`.
+ */
 export interface VcsStatusTarget {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly includeRemote?: boolean | undefined;
+  readonly omitWorkingTreeFiles?: boolean | undefined;
 }
 
 export type VcsStatusError = EnvironmentRpcStreamFailure<typeof WS_METHODS.subscribeVcsStatus>;
@@ -48,6 +52,7 @@ interface StatusKey {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly includeRemote: boolean;
+  readonly includeFiles: boolean;
 }
 
 // A control that remounts within this time keeps the subscription instead of resubscribing.
@@ -55,11 +60,15 @@ const IDLE_TIME_TO_LIVE = "10 seconds";
 
 const make = Effect.gen(function* () {
   const statuses = yield* SharedSubscriptions.make({
-    lookup: ({ environmentId, cwd, includeRemote }: StatusKey) =>
+    lookup: ({ environmentId, cwd, includeRemote, includeFiles }: StatusKey) =>
       Stream.suspend(() =>
         followStreamInEnvironment(
           environmentId,
-          makeVcsStatusChanges(includeRemote ? { cwd } : { cwd, includeRemote: false }),
+          makeVcsStatusChanges({
+            cwd,
+            ...(includeRemote ? {} : { includeRemote: false }),
+            omitWorkingTreeFiles: !includeFiles,
+          }),
         ),
       ),
     idleTimeToLive: IDLE_TIME_TO_LIVE,
@@ -71,6 +80,7 @@ const make = Effect.gen(function* () {
         environmentId: target.environmentId,
         cwd: target.cwd,
         includeRemote: target.includeRemote !== false,
+        includeFiles: target.omitWorkingTreeFiles === false,
       }),
   });
 });

@@ -929,6 +929,29 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
         projectCommands: "permitted",
       });
       const root = taskFolder.root;
+      setTaskFolders(taskFolders);
+      setThreads([
+        shell({ branch: "task", worktreePath: root }),
+        shell({
+          id: ThreadId.make("thread-recent-checkout"),
+          branch: "task",
+          worktreePath: `${root}/dist/api`,
+          lineage: {
+            rootThreadId: ThreadId.make("thread-recent-checkout"),
+            parentThreadId: null,
+            relationshipToParent: null,
+          },
+          createdAt: at(-DAY_MS),
+          updatedAt: at(-DAY_MS),
+        }),
+      ]);
+      const shared = yield* service.runNow;
+      expect(shared.entries.find((entry) => entry.path === root)).toMatchObject({
+        outcome: "kept",
+        reason: "Shared by 2 threads",
+      });
+      expect(yield* fs.exists(`${root}/dist/api/tracked.txt`)).toBe(true);
+
       // A nested worktree's uncommitted work must survive its thread's cleanup.
       yield* fs.writeFileString(`${root}/dist/api/tracked.txt`, "uncommitted\n");
       setTaskFolders(taskFolders);
@@ -1091,6 +1114,113 @@ it.live.each([
       expect(yield* fs.exists(root)).toBe(outcome === "kept");
     }),
   ),
+);
+
+const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean) =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, command, setTaskFolders, setThreads, setBranchPullRequests } =
+        yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: true,
+          worktreeOnDelete: true,
+          worktreeAfterDays: null,
+          worktreeSettledAfterDays: null,
+        });
+      const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+      yield* command(remote, ["init", "--bare", "-b", "main"]);
+      yield* command(repo, ["remote", "add", "origin", remote]);
+      const folder = `${repo}/nested`;
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* command(folder, ["init", "-b", "main"]);
+      yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(folder, ["config", "user.name", "Cleanup test"]);
+      yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
+      yield* command(folder, ["add", "."]);
+      yield* command(folder, ["commit", "-m", "initial"]);
+      // An embedded repository added without a .gitmodules entry is recorded as a gitlink.
+      yield* command(repo, ["add", "nested"]);
+      if (unregisteredGitlinkFiles) {
+        const commit = (yield* command(folder, ["rev-parse", "HEAD"])).stdout.trim();
+        yield* command(repo, ["update-index", "--add", "--cacheinfo", `160000,${commit},other`]);
+      }
+      yield* command(repo, ["commit", "-m", "record nested gitlink"]);
+      yield* command(repo, ["push", "origin", "main"]);
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          workspaceRoot: repo,
+          trackedFolders: [{ name: "nested", path: folder }],
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      const root = taskFolder.root;
+      const projectCheckout = taskFolder.projectPath;
+      // Git status cannot see files inside a gitlink directory without its own repository.
+      if (unregisteredGitlinkFiles)
+        yield* fs.writeFileString(`${projectCheckout}/other/precious.txt`, "local\n");
+      yield* fs.writeFileString(`${projectCheckout}/tracked.txt`, "shipped\n");
+      yield* command(projectCheckout, ["commit", "-m", "ship", "--", "tracked.txt"]);
+      yield* command(projectCheckout, ["push", "origin", "task"]);
+      yield* command(repo, ["merge", "--no-ff", "-m", "merge pull request", "task"]);
+      yield* command(repo, ["push", "origin", "main"]);
+      setBranchPullRequests({
+        task: {
+          number: 7,
+          title: "Task",
+          url: "https://github.com/example/repo/pull/7",
+          baseRef: "main",
+          headRef: "task",
+          headSha: (yield* command(repo, ["rev-parse", "task"])).stdout.trim(),
+          state: "merged",
+          repositoryKey: null,
+          updatedAt: "2026-06-08T12:00:00.000Z",
+        } as GitManager.GitBranchPullRequest,
+      });
+      setTaskFolders(taskFolders);
+      setThreads([
+        shell({
+          branch: "task",
+          worktreePath: projectCheckout,
+          status: "completed",
+          createdAt: at(-3 * DAY_MS),
+          latestRunCompletedAt: at(-2 * DAY_MS),
+          updatedAt: at(-2 * DAY_MS),
+        }),
+      ]);
+
+      const report = yield* service.runNow;
+
+      if (unregisteredGitlinkFiles) {
+        expect(report.entries.find((entry) => entry.path === root)).toMatchObject({
+          outcome: "kept",
+        });
+        expect(yield* fs.exists(`${projectCheckout}/other/precious.txt`)).toBe(true);
+        return;
+      }
+      expect(report.entries.find((entry) => entry.path === root)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(yield* fs.exists(root)).toBe(false);
+    }),
+  );
+
+it.live(
+  "removes a merged task folder whose outer repository records a tracked folder as a gitlink",
+  () => mergedTaskFolderWithGitlink(false),
+);
+
+it.live(
+  "keeps a merged task folder whose checkout has files inside another repository's gitlink",
+  () => mergedTaskFolderWithGitlink(true),
 );
 
 it.live("removes clean submodules recursively, including deinitialized repositories", () =>
@@ -2238,8 +2368,82 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.live("never probes a WSL share", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const sql = yield* SqlClient.SqlClient;
+        const wslRoot = "\\\\wsl.localhost\\Ubuntu\\home\\dev\\app";
+        const probed: Array<string> = [];
+        const probe = <A>(target: string, result: A) =>
+          Effect.sync(() => {
+            probed.push(target);
+            return result;
+          });
+        const { service, repo, setProjectRoots } = yield* cleanupFixture(undefined, sql).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            exists: (target) =>
+              target.includes("wsl.localhost") ? probe(target, false) : fs.exists(target),
+            realPath: (target) =>
+              target.includes("wsl.localhost") ? probe(target, target) : fs.realPath(target),
+          }),
+        );
+        setProjectRoots([repo, wslRoot]);
+        const timestamp = DateTime.formatIso(at(0));
+        yield* sql`INSERT INTO projection_projects ${sql.insert({
+          project_id: "project-wsl",
+          title: "app",
+          workspace_root: wslRoot,
+          scripts_json: "[]",
+          created_at: timestamp,
+          updated_at: timestamp,
+          deleted_at: timestamp,
+        })}`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+          thread_id: "thread-wsl",
+          project_id: "project-wsl",
+          title: "app",
+          default_provider: "codex",
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_at: timestamp,
+          updated_at: timestamp,
+          deleted_at: timestamp,
+          payload_json: JSON.stringify(
+            shell({
+              id: ThreadId.make("thread-wsl"),
+              branch: "wsl-feature",
+              worktreePath: `${wslRoot}-worktree`,
+            }),
+          ),
+        })}`;
+        yield* sql`INSERT INTO orchestration_v2_projection_provider_sessions ${sql.insert({
+          provider_session_id: "session-wsl",
+          provider: "codex",
+          status: "error",
+          updated_at: timestamp,
+          payload_json: JSON.stringify({
+            id: "session-wsl",
+            driver: "codex",
+            providerInstanceId: "codex",
+            status: "error",
+            cwd: wslRoot,
+            model: null,
+            capabilities: CodexProviderCapabilitiesV2,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            lastError: null,
+          }),
+        })}`;
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+        expect(probed).toEqual([]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
   it.effect.each([
     { days: 8, reason: "Inactive for 1 of 8 days" },
+    { days: 1, reason: "Inactive for 1 of 1 day" },
     { days: null, reason: "No rules apply" },
   ])("keeps an ineligible age/delete-only worktree without Git ($days)", ({ days, reason }) =>
     runCleanupTest(

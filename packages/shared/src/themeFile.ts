@@ -106,7 +106,7 @@ export function getThemeModes(theme: ThemeDefinition): ReadonlyArray<ThemeAppear
 }
 
 export function themeIdFromName(name: string): string {
-  const label = name.trim().toLowerCase();
+  const label = name.trim().normalize("NFC").toLowerCase();
   const normalized = label
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")

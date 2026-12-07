@@ -275,6 +275,50 @@ function layerBackgroundPolicy(shouldRunScopeWork: (scope: BackgroundScope) => b
 }
 
 describe("VcsStatusBroadcaster", () => {
+  it.effect("does not replay an older status over the initial snapshot while connecting", () => {
+    const state: Parameters<typeof layerTestFor>[0] = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: null,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+      fileSystem: FileSystem.makeNoop({ realPath: (cwd) => Effect.succeed(cwd) }),
+    };
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const startingWatch = yield* Deferred.make<void>();
+      const resumeWatch = yield* Deferred.make<void>();
+      state.beforeHeadPath = Deferred.succeed(startingWatch, undefined).pipe(
+        Effect.andThen(Deferred.await(resumeWatch)),
+      );
+      const messages = yield* Queue.unbounded<VcsStatusStreamEvent>();
+      yield* broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }).pipe(
+        Stream.runForEach((event) => Queue.offer(messages, event)),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(startingWatch);
+      yield* broadcaster.refreshLocalStatus("/repo");
+      state.currentLocalStatus = { ...baseLocalStatus, refName: "feature/new-branch" };
+      yield* Deferred.succeed(resumeWatch, undefined);
+
+      const snapshot = yield* Queue.take(messages);
+      assert.equal(snapshot._tag, "snapshot");
+      let displayed = applyGitStatusStreamEvent(null, snapshot);
+      assert.equal(displayed?.refName, "feature/new-branch");
+      // A later refresh also gives the stream an observable end to the queued setup events.
+      state.currentLocalStatus = { ...state.currentLocalStatus, hasWorkingTreeChanges: true };
+      yield* broadcaster.refreshLocalStatus("/repo");
+      let update = yield* Queue.take(messages);
+      while (true) {
+        displayed = applyGitStatusStreamEvent(displayed, update);
+        assert.equal(displayed?.refName, "feature/new-branch");
+        if (update._tag === "localUpdated" && update.local.hasWorkingTreeChanges) break;
+        update = yield* Queue.take(messages);
+      }
+    }).pipe(Effect.provide(layerTestFor(state)));
+  });
+
   it.effect("keeps a watched cwd's snapshot until its last subscriber leaves", () => {
     const state = {
       currentLocalStatus: baseLocalStatus,
@@ -1114,8 +1158,12 @@ describe("VcsStatusBroadcaster", () => {
           clientStates.filter((status) => status.refName === "repro").map((status) => status.pr),
           [null, null],
         );
-        // A checkout must not trigger a network fetch.
-        assert.deepStrictEqual(state.remoteStatusRefreshUpstreamValues.slice(1), [false]);
+        // A checkout must not trigger a network fetch. Its two HEAD.lock events can arrive apart
+        // and refresh twice.
+        assert.deepStrictEqual(
+          [...new Set(state.remoteStatusRefreshUpstreamValues.slice(1))],
+          [false],
+        );
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -1543,3 +1591,100 @@ it.effect("publishes overlapping branch reads in checkout order", () => {
     ]);
   }).pipe(Effect.provide(layerTestFor(state)));
 });
+it.effect(
+  "omits workingTree.files for opt-in subscribers while serving cached files to full subscribers",
+  () => {
+    const state = newState();
+    state.currentLocalStatus = {
+      ...baseLocalStatus,
+      hasWorkingTreeChanges: true,
+      workingTree: {
+        files: [
+          { path: "a.ts", insertions: 3, deletions: 1 },
+          { path: "b.ts", insertions: 2, deletions: 0 },
+        ],
+        insertions: 5,
+        deletions: 1,
+      },
+    };
+    return Effect.gen(function* () {
+      const b = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const summaryPull = yield* Stream.toPull(
+        b.streamStatus({ cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true }),
+      );
+      const [summarySnapshot] = yield* summaryPull;
+      assert.equal(summarySnapshot?._tag, "snapshot");
+      if (summarySnapshot?._tag !== "snapshot") return;
+      assert.deepEqual(summarySnapshot.local.workingTree.files, []);
+      assert.equal(summarySnapshot.local.workingTree.filesOmitted, true);
+      assert.equal(summarySnapshot.local.workingTree.fileCount, 2);
+      assert.equal(summarySnapshot.local.workingTree.insertions, 5);
+      assert.equal(summarySnapshot.local.workingTree.deletions, 1);
+      const initialDigest = summarySnapshot.local.workingTree.filesDigest;
+      assert.isDefined(initialDigest);
+      assert.equal(state.localStatusCalls, 1);
+
+      const fullPull = yield* Stream.toPull(
+        b.streamStatus({ cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: false }),
+      );
+      const [fullSnapshot] = yield* fullPull;
+      assert.equal(fullSnapshot?._tag, "snapshot");
+      if (fullSnapshot?._tag !== "snapshot") return;
+      assert.deepEqual(
+        fullSnapshot.local.workingTree.files,
+        state.currentLocalStatus.workingTree.files,
+      );
+      assert.isUndefined(fullSnapshot.local.workingTree.filesOmitted);
+      // Served from the shared broadcaster cache without spawning another git status read.
+      assert.equal(state.localStatusCalls, 1);
+
+      const legacySnapshot = yield* b
+        .streamStatus({ cwd: "/repo", includeRemote: false })
+        .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
+      assert.equal(legacySnapshot._tag, "snapshot");
+      if (legacySnapshot._tag === "snapshot") {
+        assert.deepEqual(
+          legacySnapshot.local.workingTree.files,
+          state.currentLocalStatus.workingTree.files,
+        );
+        assert.isUndefined(legacySnapshot.local.workingTree.filesOmitted);
+      }
+      assert.equal(state.localStatusCalls, 1);
+
+      // Different file at identical totals must move filesDigest on localUpdated.
+      state.currentLocalStatus = {
+        ...baseLocalStatus,
+        hasWorkingTreeChanges: true,
+        workingTree: {
+          files: [
+            { path: "a.ts", insertions: 3, deletions: 1 },
+            { path: "c.ts", insertions: 2, deletions: 0 },
+          ],
+          insertions: 5,
+          deletions: 1,
+        },
+      };
+      yield* b.refreshLocalStatus("/repo");
+
+      const [summaryUpdate] = yield* summaryPull;
+      assert.equal(summaryUpdate?._tag, "localUpdated");
+      if (summaryUpdate?._tag === "localUpdated") {
+        assert.deepEqual(summaryUpdate.local.workingTree.files, []);
+        assert.equal(summaryUpdate.local.workingTree.filesOmitted, true);
+        assert.equal(summaryUpdate.local.workingTree.fileCount, 2);
+        assert.isDefined(summaryUpdate.local.workingTree.filesDigest);
+        assert.notEqual(summaryUpdate.local.workingTree.filesDigest, initialDigest);
+      }
+
+      const [fullUpdate] = yield* fullPull;
+      assert.equal(fullUpdate?._tag, "localUpdated");
+      if (fullUpdate?._tag === "localUpdated") {
+        assert.deepEqual(
+          fullUpdate.local.workingTree.files,
+          state.currentLocalStatus.workingTree.files,
+        );
+        assert.isUndefined(fullUpdate.local.workingTree.filesOmitted);
+      }
+    }).pipe(Effect.provide(layerTestFor(state)));
+  },
+);

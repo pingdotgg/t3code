@@ -70,10 +70,9 @@ export declare class T3UIKit extends HybridObject {
   dismiss(): void;
 
   /**
-   * Presents `content` (with a React root already rendered into it) as a page sheet inside a
-   * navigation controller: medium and large detents, a close button and a native search field;
-   * an empty placeholder leaves the search field out.
-   * One sheet at a time; presenting again replaces the callbacks.
+   * Presents `content` (its React root already rendered) as a page sheet with medium and large
+   * detents. An empty title leaves the bar and its close button out; an empty placeholder leaves
+   * the search field out. A sheet presented over another stacks on iOS and replaces it on Android.
    */
   presentSheet(
     content: ViewController,
@@ -83,6 +82,7 @@ export declare class T3UIKit extends HybridObject {
     onDismiss: () => void,
   ): void;
 
+  /** Dismisses the topmost sheet. */
   dismissSheet(): void;
 
   /**
@@ -195,6 +195,12 @@ export declare class T3UIKit extends HybridObject {
   pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
 
   /**
+   * The system camera for one photo, fitted like a photo pick. Resolves empty when cancelled;
+   * rejects when there is no camera or access is denied.
+   */
+  takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+
+  /**
    * The document picker (UIDocumentPickerViewController) for any file, multi-select. Pictures in
    * an image MIME type under `maxImageBytes` come back as fitted images; the rest as files.
    */
@@ -273,7 +279,10 @@ export declare class T3UIKit extends HybridObject {
   /** Removes the floating dictation pill, if shown. */
   hideVoicePill(): void;
 
-  /** Android-only: switches the bottom navigation style and syncs native chrome palette. */
+  /**
+   * Syncs the native chrome palette. Android also switches its bottom navigation style; iOS takes
+   * only the TextInput colors.
+   */
   setAndroidNavigationStyle(style: string): void;
 
   /**

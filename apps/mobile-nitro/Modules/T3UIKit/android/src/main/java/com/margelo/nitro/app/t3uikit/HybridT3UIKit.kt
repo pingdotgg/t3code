@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -22,6 +23,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -31,6 +33,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
@@ -57,6 +60,8 @@ import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.HybridViewController
 import com.margelo.nitro.renderer.HybridViewControllerSpec
 import com.margelo.nitro.renderer.ListScrollActivity
+import com.margelo.nitro.renderer.TextInputColors
+import com.margelo.nitro.renderer.TextInputTheme
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -71,6 +76,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import org.json.JSONObject
 
 class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   init {
@@ -87,6 +93,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     mainHandler.post {
       styleTabBar(activity)
       AndroidHitchMonitor.attach(activity)
+      // A recreated Activity holds the camera's result under the same key until it is re-registered.
+      pendingCapture?.let { registerCapture(activity, it) }
     }
   }
 
@@ -114,7 +122,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     val controller = content as? HybridViewController ?: return
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
-      activeSheet?.dismiss()
+      dismissActiveSheet()
 
       val density = activity.resources.displayMetrics.density
       val dp = { value: Int -> (value * density).toInt() }
@@ -146,6 +154,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(16), dp(4), dp(12), dp(8))
+        visibility = if (title.isEmpty()) View.GONE else View.VISIBLE
       }
       val titleView = TextView(activity).apply {
         text = title
@@ -191,7 +200,26 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
       val contentView = controller.rootState.view
       (contentView.parent as? ViewGroup)?.removeView(contentView)
-      val host = FrameLayout(activity)
+      // BottomSheetBehavior hands drags to its first scrolling child only and takes the rest for
+      // itself, so a second list (the model picker's, beside its provider rail) never scrolled.
+      val host = object : FrameLayout(activity) {
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+          when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+              val lists = ArrayList<View>()
+              collectScrollingChildren(this, lists)
+              val touched = lists.firstOrNull { list ->
+                val bounds = Rect()
+                list.getGlobalVisibleRect(bounds) &&
+                  bounds.contains(event.rawX.toInt(), event.rawY.toInt())
+              }
+              dialog.behavior.isDraggable = touched == null || touched === lists.first()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dialog.behavior.isDraggable = true
+          }
+          return super.dispatchTouchEvent(event)
+        }
+      }
       host.addView(
         contentView,
         FrameLayout.LayoutParams(
@@ -217,7 +245,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         }
       }
       dialog.setOnDismissListener {
-        (contentView.parent as? ViewGroup)?.removeView(contentView)
+        // A stale sheet can dismiss after a newer one has taken the content.
+        if (contentView.parent === host) host.removeView(contentView)
         if (activeSheet === dialog) activeSheet = null
         onDismiss.callAndForget()
       }
@@ -226,11 +255,28 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
-  override fun dismissSheet() {
-    mainHandler.post {
-      activeSheet?.dismiss()
-      activeSheet = null
+  // In the order BottomSheetBehavior searches, so the first is the one it lets scroll.
+  private fun collectScrollingChildren(view: View, into: MutableList<View>) {
+    if (view.visibility != View.VISIBLE) return
+    if (view.isNestedScrollingEnabled) {
+      into.add(view)
+      return
     }
+    if (view is ViewGroup) {
+      for (index in 0 until view.childCount) collectScrollingChildren(view.getChildAt(index), into)
+    }
+  }
+
+  override fun dismissSheet() {
+    mainHandler.post { dismissActiveSheet() }
+  }
+
+  // A sheet left open across an activity recreation (a theme change) has lost its window, and
+  // dismissing it then throws.
+  private fun dismissActiveSheet() {
+    val sheet = activeSheet ?: return
+    activeSheet = null
+    runCatching { sheet.dismiss() }
   }
 
   override fun installComposeTab(
@@ -837,6 +883,47 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
+  override fun takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
+    Promise.async {
+      if (!requestCameraPermission().await()) throw Error("Camera access was denied.")
+      val dir = File(AndroidHost.context.cacheDir, "t3code/camera").apply { mkdirs() }
+      val file = File(dir, "photo-${System.currentTimeMillis()}.jpg")
+      try {
+        val taken = suspendCancellableCoroutine<Boolean> { cont ->
+          mainHandler.post {
+            val activity = runCatching { AndroidHost.activity }.getOrNull()
+            if (activity == null) {
+              if (cont.isActive) cont.resume(false)
+              return@post
+            }
+            // Both captures share one result key, so an older one can never be delivered; settle it.
+            pendingCapture?.let { finishCapture(it, Result.success(false)) }
+            val capture = PendingCapture { result -> if (cont.isActive) cont.resumeWith(result) }
+            cont.invokeOnCancellation { mainHandler.post { finishCapture(capture, Result.success(false)) } }
+            try {
+              val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+              pendingCapture = capture
+              registerCapture(activity, capture)
+              capture.launcher?.launch(uri)
+            } catch (error: Exception) {
+              finishCapture(capture, Result.failure(error))
+            }
+          }
+        }
+        if (!taken || file.length() == 0L) return@async AttachmentPickResult(emptyArray(), emptyArray())
+        withContext(Dispatchers.IO) {
+          AttachmentImporter.importUris(
+            AndroidHost.context,
+            listOf(Uri.fromFile(file)),
+            options,
+            treatImagesOnlyAsImage = true,
+          )
+        }
+      } finally {
+        file.delete()
+      }
+    }
+
   override fun pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
     Promise.async {
       val uris = suspendCancellableCoroutine<List<Uri>> { cont ->
@@ -1044,9 +1131,23 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun setAndroidNavigationStyle(style: String) {
     mainHandler.post {
+      applyTextInputColors(style)
       val activity = runCatching { AndroidHost.activity }.getOrNull()
       AndroidNavigationChrome.applyNavigationConfig(style, activity)
     }
+  }
+
+  // Nitro UI's TextInput takes no color props, so the theme's colors ride on the chrome config.
+  // A bundle that predates them leaves the inputs on the Activity theme.
+  private fun applyTextInputColors(config: String) {
+    fun color(json: JSONObject, key: String): Int? =
+      json.optString(key).takeIf { it.isNotEmpty() }?.let(HybridComposerEditorView::parseColor)
+    val json = runCatching { JSONObject(config) }.getOrNull() ?: return
+    val text = color(json, "inputText") ?: return
+    val placeholder = color(json, "inputPlaceholder") ?: return
+    val cursor = color(json, "inputCursor") ?: return
+    val selection = (cursor and 0x00FFFFFF) or (0x52 shl 24)
+    TextInputTheme.colors = TextInputColors(text, placeholder, cursor, selection)
   }
 
   override fun chromePosture(): String = "phone"
@@ -1055,7 +1156,27 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     // iOS-only Duo/iPad chrome posture; Android uses width-driven layout directly.
   }
 
+  private class PendingCapture(val onDone: (Result<Boolean>) -> Unit) {
+    var launcher: ActivityResultLauncher<Uri>? = null
+  }
+
+  private fun registerCapture(activity: FragmentActivity, capture: PendingCapture) {
+    capture.launcher = activity.activityResultRegistry.register(
+      CAPTURE_KEY,
+      ActivityResultContracts.TakePicture(),
+    ) { saved -> finishCapture(capture, Result.success(saved)) }
+  }
+
+  private fun finishCapture(capture: PendingCapture, result: Result<Boolean>) {
+    if (pendingCapture === capture) pendingCapture = null
+    capture.launcher?.unregister()
+    capture.launcher = null
+    capture.onDone(result)
+  }
+
   companion object : HybridT3UIKitSpec.Companion {
+    private const val CAPTURE_KEY = "t3_uikit_camera_photo"
+    @Volatile private var pendingCapture: PendingCapture? = null
     private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
     private const val KEY_ASKED_CAMERA = "asked_camera"
     private val requestSeq = AtomicInteger(0)
