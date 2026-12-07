@@ -1,4 +1,9 @@
-import { normalizeSearchQuery, scoreQueryMatch } from "@t3tools/shared/searchRanking";
+import {
+  normalizeSearchQuery as normalizeRawSearchQuery,
+  scoreQueryMatch,
+} from "@t3tools/shared/searchRanking";
+
+const normalizeSearchQuery = (value: string) => normalizeRawSearchQuery(value).normalize("NFC");
 
 export type ModelPickerSearchableModel = {
   driverKind: string;
