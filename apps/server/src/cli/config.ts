@@ -50,6 +50,12 @@ export const baseDirFlag = Flag.String("base-dir").pipe(
   ),
   Flag.optional,
 );
+const separateFlag = Flag.Boolean("separate").pipe(
+  Flag.withDescription(
+    "Run this folder in its own T3 Code server, with its own data and port, beside any other running server.",
+  ),
+  Flag.optional,
+);
 const devUrlFlag = Flag.String("dev-url").pipe(
   Flag.withSchema(Schema.URLFromString),
   Flag.withDescription("Dev web URL to proxy/redirect to (equivalent to VITE_DEV_SERVER_URL)."),
@@ -211,6 +217,7 @@ export interface CliServerFlags {
   readonly tailscaleServeEnabled: Option.Option<boolean>;
   readonly tailscaleServePort: Option.Option<number>;
   readonly lan: Option.Option<boolean>;
+  readonly separate: Option.Option<boolean>;
 }
 
 export interface CliAuthLocationFlags {
@@ -246,6 +253,7 @@ export const sharedServerCommandFlags = {
   tailscaleServeEnabled: tailscaleServeFlag,
   tailscaleServePort: tailscaleServePortFlag,
   lan: lanFlag,
+  separate: separateFlag,
 } as const;
 
 const resolveOptionPrecedence = <Value>(
@@ -306,6 +314,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     tailscaleServeEnabled: flags.tailscaleServeEnabled ?? Option.none(),
     tailscaleServePort: flags.tailscaleServePort ?? Option.none(),
     lan: flags.lan ?? Option.none(),
+    separate: flags.separate ?? Option.none(),
   } satisfies CliServerFlags;
   const bootstrapFd = Option.getOrUndefined(normalizedFlags.bootstrapFd) ?? env.bootstrapFd;
   const bootstrapEnvelope =
@@ -333,7 +342,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     normalizedFlags.baseDir,
     Option.fromUndefinedOr(env.t3Home),
   ).pipe(Option.filter((value) => value.trim().length > 0));
-  const baseDir = yield* resolveBaseDir(
+  const rootBaseDir = yield* resolveBaseDir(
     Option.getOrUndefined(
       resolveOptionPrecedence(explicitBaseDir, Option.fromUndefinedOr(bootstrap?.t3Home)),
     ),
@@ -342,6 +351,11 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ? yield* normalizeServerCwdArgument(normalizedFlags.cwd.value)
     : process.cwd().trim();
   const cwd = path.resolve(yield* expandHomePath(rawCwd));
+  // Named by the whole path so same-named folders never share a home.
+  const separate = Option.getOrElse(normalizedFlags.separate, () => false);
+  const baseDir = separate
+    ? path.join(rootBaseDir, "separate", cwd.replace(/[^\w.]+/g, "-"))
+    : rootBaseDir;
   const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, devUrl, {
     baseDirIsExplicit: Option.isSome(explicitBaseDir),
   });
@@ -365,7 +379,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
         baseDir,
       ]);
       return yield* new CliError.UserError({
-        cause: `A T3 Code server is already running for ${baseDir} (pid ${runtime.value.pid}, ${runtime.value.origin}). To open it, run \`${pairCommand}\` and open the pairing URL it prints. To start another server, stop this one first or use a different --base-dir.`,
+        cause: `A T3 Code server is already running for ${baseDir} (pid ${runtime.value.pid}, ${runtime.value.origin}). To open it, run \`${pairCommand}\` and open the pairing URL it prints.${separate ? "" : " To run this folder in its own server instead, add --separate."}`,
       });
     }
   }
@@ -586,6 +600,7 @@ export const resolveCliAuthConfig = (
       tailscaleServeEnabled: Option.none(),
       tailscaleServePort: Option.none(),
       lan: Option.none(),
+      separate: Option.none(),
     },
     cliLogLevel,
     options,

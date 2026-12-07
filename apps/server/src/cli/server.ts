@@ -77,8 +77,12 @@ export const startCommand = Command.make("start", { ...sharedServerCommandFlags 
   Command.withHandler((flags) => runServerCommand(flags, { rejectRunningServer: true })),
 );
 
-// Serve never bootstraps a project, so it does not offer the flag that asks for one.
-const { autoBootstrapProjectFromCwd: _, ...serveCommandFlags } = sharedServerCommandFlags;
+// Serve never bootstraps a project, so it does not offer the flags that start from one.
+const {
+  autoBootstrapProjectFromCwd: _,
+  separate: _separate,
+  ...serveCommandFlags
+} = sharedServerCommandFlags;
 
 export const serveCommand = Command.make("serve", serveCommandFlags).pipe(
   Command.withShortDescription("Run T3 Code in this terminal, with no browser."),
@@ -87,7 +91,7 @@ export const serveCommand = Command.make("serve", serveCommandFlags).pipe(
   ),
   Command.withHandler((flags) =>
     runServerCommand(
-      { ...flags, autoBootstrapProjectFromCwd: Option.none() },
+      { ...flags, autoBootstrapProjectFromCwd: Option.none(), separate: Option.none() },
       {
         startupPresentation: "headless",
         forceAutoBootstrapProjectFromCwd: false,

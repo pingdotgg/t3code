@@ -168,10 +168,12 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       Effect.provideService(HostProcess.Environment, {}),
     );
 
-  const resolveManualWebLaunch = (baseDir: string, cwd: string) =>
-    resolveServerConfig({ ...minimalWebFlags(baseDir), cwd: Option.some(cwd) }, Option.none(), {
-      rejectRunningServer: true,
-    }).pipe(
+  const resolveManualWebLaunch = (baseDir: string, cwd: string, separate = false) =>
+    resolveServerConfig(
+      { ...minimalWebFlags(baseDir), cwd: Option.some(cwd), separate: Option.some(separate) },
+      Option.none(),
+      { rejectRunningServer: true },
+    ).pipe(
       Effect.provide(
         Layer.merge(NetService.layer, ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
       ),
@@ -199,7 +201,13 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       assert(Result.isFailure(result));
       expect(result.failure).toContain("A T3 Code server is already running");
       expect(result.failure).toContain(`pid ${child.pid}`);
+      expect(result.failure).toContain("--separate");
       expect(yield* fs.exists(cwd)).toBe(false);
+
+      const separate = yield* resolveManualWebLaunch(baseDir, cwd, true);
+      assert(Result.isSuccess(separate));
+      expect(path.dirname(separate.success.baseDir)).toBe(path.join(baseDir, "separate"));
+      expect(separate.success.dbPath.startsWith(separate.success.baseDir)).toBe(true);
     }),
   );
 
@@ -251,6 +259,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         tailscaleServeEnabled: Option.none<boolean>(),
         tailscaleServePort: Option.none<number>(),
         lan: Option.none<boolean>(),
+        separate: Option.none<boolean>(),
       };
       const layerConfig = ConfigProvider.layer(
         ConfigProvider.fromEnv({ env: { T3CODE_DEV_AUTH_TOKEN: secret } }),
@@ -311,6 +320,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
+          separate: Option.none(),
         },
         Option.some("Debug"),
       ).pipe(
@@ -376,6 +386,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
+          separate: Option.none(),
         },
         Option.none(),
         {
@@ -433,6 +444,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     tailscaleServeEnabled: Option.none<boolean>(),
     tailscaleServePort: Option.none<number>(),
     lan: Option.none<boolean>(),
+    separate: Option.none<boolean>(),
   });
 
   it.effect("binds, selects a port for and announces 127.0.0.1 when the host is localhost", () =>
