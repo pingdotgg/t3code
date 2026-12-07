@@ -86,7 +86,7 @@ export function audioPlayback(speech: EnvironmentSpeech, speed: number): SpeechP
   // CORS mode, like the environment's API requests, so the waveform can read what plays.
   audio.crossOrigin = "anonymous";
   audio.src = speech.url;
-  audio.playbackRate = speech.rate(speed);
+  audio.defaultPlaybackRate = audio.playbackRate = speech.rate(speed);
   // Where in the speech the element's audio starts, once a seek opened it again.
   let opensAt = 0;
   let done: () => void = () => {};
@@ -141,7 +141,7 @@ export function audioPlayback(speech: EnvironmentSpeech, speed: number): SpeechP
       return true;
     },
     setSpeed: (next) => {
-      audio.playbackRate = speech.rate(next);
+      audio.defaultPlaybackRate = audio.playbackRate = speech.rate(next);
       timed?.refresh();
     },
     levels: (listener) =>
