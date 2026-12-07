@@ -458,6 +458,33 @@ describe("acpRegistrySnapshotReadiness", () => {
     },
   );
 
+  it("keeps the agent's reason when the probe fails without an advertised auth method", () => {
+    const snapshot = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({ agentId: "test-agent" }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: {
+        status: "ready",
+        agentId: "test-agent",
+        version: "1.0.0",
+        distribution: "binary",
+      },
+      probeError: new AcpRegistryOperationError({
+        reason: "probe_failed",
+        message: "The ACP agent could not create a test session.",
+        cause: new EffectAcpErrors.AcpRequestError({
+          code: -32603,
+          errorMessage: "Internal error",
+          data: { details: "Missing API key for openai auth." },
+        }),
+      }),
+    });
+
+    expect(snapshot.message).toBe(
+      "The ACP agent could not create a test session. Internal error: Missing API key for openai auth.",
+    );
+  });
+
   it("keeps a richer probed catalog when a live session reports one provisional model", () => {
     const provider = providerWithModels(
       [

@@ -422,12 +422,9 @@ export function acpRegistryProbeFailure(
     /\b(?:authenticat(?:e|ed|es|ing|ion)|credentials?|log(?:[\s-]+)?in)\b/iu.test(detail);
   return new AcpRegistryOperationError({
     reason: authenticationFailed ? "authentication_failed" : "probe_failed",
-    message: appendDetail(
-      authenticationFailed
-        ? "The ACP agent could not complete authentication."
-        : "The ACP agent could not create a test session.",
-      error._tag === "AcpRequestError" ? acpRequestErrorReason(error) : "",
-    ),
+    message: authenticationFailed
+      ? "The ACP agent could not complete authentication."
+      : "The ACP agent could not create a test session.",
     cause: error,
     ...(authMethods.length > 0 ? { authMethods } : {}),
     ...(authAction === undefined ? {} : { authAction }),

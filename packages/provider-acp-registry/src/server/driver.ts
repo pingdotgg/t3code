@@ -504,11 +504,7 @@ export function buildCheckedAcpRegistrySnapshot(
           }
         : { status: "unknown" },
     ...(input.probeError
-      ? {
-          message: authenticationMessage
-            ? appendDetail(authenticationMessage, agentReason)
-            : input.probeError.message,
-        }
+      ? { message: appendDetail(authenticationMessage ?? input.probeError.message, agentReason) }
       : readiness.message
         ? { message: readiness.message }
         : {}),
