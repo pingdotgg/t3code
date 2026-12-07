@@ -193,7 +193,7 @@ describe("context-agent usage limits", () => {
       unavailable: {
         reason: "probeFailed",
         message:
-          "Sign in to Claude again in the context-agent app to see its usage limits. The context-agent app could not read the ChatGPT usage limits.",
+          "Sign in to Claude again to see its usage limits. The context-agent app could not read the ChatGPT usage limits.",
       },
     });
 
@@ -226,9 +226,13 @@ describe("context-agent usage limits", () => {
 describe("context-agent status", () => {
   /**
    * An app on a compatible endpoint, with Claude signed in and ChatGPT signed out. Without a
-   * release it is an app older than `/api/version`.
+   * release it is an app older than `/api/version`; `current` is the provider it runs on.
    */
-  const app = (quota: { readonly status: number; readonly body: object }, release?: string) => {
+  const app = (
+    quota: { readonly status: number; readonly body: object },
+    release?: string,
+    current = "openai-compatible",
+  ) => {
     const asked: Array<string> = [];
     const client = HttpClient.make((request) => {
       const url = new URL(request.url);
@@ -238,7 +242,7 @@ describe("context-agent status", () => {
       const provider = url.searchParams.get("provider");
       switch (url.pathname) {
         case "/api/auth":
-          return json({ _tag: "signed-in", provider: "openai-compatible" });
+          return json({ _tag: "signed-in", provider: current });
         case "/api/accounts":
           return json({ _tag: "compatible-endpoint", accounts: [{ id: "local", label: "Local" }] });
         case "/api/accounts/quota":
@@ -316,12 +320,22 @@ describe("context-agent status", () => {
     }),
   );
 
+  it.effect("offers to sign out of the subscription the app runs on", () =>
+    Effect.gen(function* () {
+      const { client } = app({ status: 503, body: {} }, "1.2.3", "anthropic");
+      assert.isTrue((yield* check(client)).auth.canLogout);
+    }),
+  );
+
   it.effect("stays ready when the app cannot answer the quota", () =>
     Effect.gen(function* () {
       const { client } = app({ status: 503, body: { error: "quota_status_unavailable" } });
       const provider = yield* check(client);
       assert.strictEqual(provider.status, "ready");
       assert.strictEqual(provider.auth.status, "authenticated");
+      // An endpoint has no sign-in to end; accounts are still added from T3.
+      assert.isFalse(provider.auth.canLogout);
+      assert.deepEqual(provider.setup, { canAuthenticate: true, canInstall: false });
       assert.strictEqual(provider.message, undefined);
       // An app that does not name its release still runs.
       assert.strictEqual(provider.version, null);
