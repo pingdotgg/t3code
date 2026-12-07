@@ -61,6 +61,8 @@ interface AppearancePreferencesContextValue {
   readonly themeMode: MobileThemeMode;
   readonly androidNavigationStyle: AndroidNavigationStyle;
   readonly setAndroidNavigationStyle: (value: AndroidNavigationStyle) => void;
+  readonly androidRoundedScreenCorners: boolean;
+  readonly setAndroidRoundedScreenCorners: (value: boolean) => void;
   readonly themeAppearance: MobileThemeAppearance;
   readonly systemColorsAvailable: boolean;
   readonly systemColorsActive: boolean;
@@ -294,6 +296,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const setAndroidNavigationStyle = (value: AndroidNavigationStyle) =>
     updatePreferences({ androidNavigationStyle: value });
 
+  const androidRoundedScreenCorners = storedPreferences?.androidRoundedScreenCorners !== false;
+  const setAndroidRoundedScreenCorners = (value: boolean) =>
+    updatePreferences({ androidRoundedScreenCorners: value });
+
   const setBaseFontSize = (value: number) => {
     applyThemeRuntime({ ...currentRuntimeState(), baseFontSize: value });
     updatePreferences({ baseFontSize: value });
@@ -335,6 +341,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeMode,
       androidNavigationStyle,
       setAndroidNavigationStyle,
+      androidRoundedScreenCorners,
+      setAndroidRoundedScreenCorners,
       themeAppearance,
       systemColorsAvailable: isSystemColorsAvailable,
       systemColorsActive,
@@ -365,6 +373,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeMode,
       androidNavigationStyle,
       setAndroidNavigationStyle,
+      androidRoundedScreenCorners,
+      setAndroidRoundedScreenCorners,
       themeAppearance,
       systemColorsActive,
       themeVariables,
@@ -407,4 +417,9 @@ export function useAppearancePreferences(): AppearancePreferencesContextValue {
 export function useAndroidFloatingTabs() {
   const { androidNavigationStyle } = useAppearancePreferences();
   return Platform.OS === "android" && androidNavigationStyle === "one-ui";
+}
+
+export function useAndroidRoundedScreenCorners() {
+  const context = use(AppearancePreferencesContext);
+  return Platform.OS === "android" && (context?.androidRoundedScreenCorners ?? true);
 }
