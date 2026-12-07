@@ -162,3 +162,66 @@ it.effect("a thread on a checkout added after the rename heads with the renamed 
     ),
   );
 });
+
+const twoMachines = LayersFixtures.makeTest({
+  url: "/",
+  environments: [
+    LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+    {
+      environmentId: EnvironmentId.make("remote-env"),
+      label: "Build box",
+      primary: false,
+      phase: "connected",
+      error: null,
+      address: "https://build-box.example",
+    },
+  ],
+  seeds: {
+    "remote-env": {
+      shell: shellOn(
+        EnvironmentId.make("remote-env"),
+        "proj-box",
+        "t3code-box",
+        "Build box thread",
+      ),
+    },
+  },
+  server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
+});
+
+it.effect("pinning an environment in a picker leaves the picked one as it was", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* router.push(AppRoute.Usage());
+    yield* play.click(HtmlLocator.role("button", { name: /All environments/ }));
+    const buildBox = HtmlLocator.role("menuitemcheckbox", { name: /Build box/ });
+    yield* play.expect(buildBox).toHaveAttribute("aria-checked", "true");
+    yield* play.click(HtmlLocator.role("button", { name: "Pin Build box" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Unpin Build box" })).toExist();
+    yield* play.expect(buildBox).toHaveAttribute("aria-checked", "true");
+    yield* play.press("Escape");
+
+    yield* router.push(AppRoute.SettingsSection({ params: { section: "labs" } }));
+    const scope = HtmlLocator.role("button", { name: /^Environment scope: / });
+    yield* play.click(scope);
+    yield* play.click(HtmlLocator.role("button", { name: "Unpin Build box" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Pin Build box" })).toExist();
+    yield* play.expect(scope).toHaveAttribute("aria-expanded", "true");
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Environment scope: Build box" }))
+      .toBeAbsent();
+    yield* play.press("Escape");
+
+    yield* router.push(AppRoute.NewThread());
+    const runOn = HtmlLocator.role("button", { name: "Run on" });
+    yield* play.click(runOn);
+    const local = HtmlLocator.role("menuitemradio", { name: "Local" });
+    yield* play.expect(local).toHaveAttribute("aria-checked", "true");
+    yield* play.click(HtmlLocator.role("button", { name: "Pin Build box" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Unpin Build box" })).toExist();
+    yield* play.expect(local).toHaveAttribute("aria-checked", "true");
+    yield* play.expect(runOn).toHaveAttribute("aria-expanded", "true");
+  }).pipe(Effect.provide(twoMachines)),
+);
