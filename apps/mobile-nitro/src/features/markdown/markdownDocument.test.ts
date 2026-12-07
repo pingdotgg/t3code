@@ -27,6 +27,11 @@ describe("markdownParts", () => {
         text: "```\n![code](./code.png)\n```\n- ![listed](./listed.png)",
       },
     ]);
+
+    const listedExample = ["- ```markdown", "  ![Architecture](./architecture.png)", "  ```"].join(
+      "\n",
+    );
+    expect(markdownParts(listedExample).map((part) => part.kind)).toEqual(["markdown"]);
   });
 
   it("splits consecutive absolute-path images directly under a heading/caption line", () => {
