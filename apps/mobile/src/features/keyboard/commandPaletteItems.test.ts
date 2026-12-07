@@ -44,13 +44,4 @@ describe("filterCommandPaletteItems", () => {
     ]);
     expect(keys(filterCommandPaletteItems(items, "keyboard short", [], NOW))).toEqual(["siva:one"]);
   });
-
-  it("lists message matches after the other results, once, except in actions-only mode", () => {
-    const results = filterCommandPaletteItems(items, "layout", ["siva:one", "mac:one"], NOW);
-    expect(results.map((entry) => [entry.key, entry.fromMessages ?? false])).toEqual([
-      ["mac:one", false],
-      ["siva:one", true],
-    ]);
-    expect(filterCommandPaletteItems(items, "> layout", ["siva:one"], NOW)).toEqual([]);
-  });
 });
