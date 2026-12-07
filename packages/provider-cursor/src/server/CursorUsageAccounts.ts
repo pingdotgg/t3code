@@ -31,7 +31,7 @@ import {
 import * as CursorAccountReader from "./CursorAccountReader.ts";
 import { readStoredCursorApiKey } from "./credentialStore.ts";
 import {
-  type CursorRemoteCoverage,
+  type CursorRemoteAccountUsage,
   makeCursorLocalSdkUsageReader,
   resolveCursorLocalSdkProjectsDir,
 } from "./localSdkUsage.ts";
@@ -318,8 +318,8 @@ const make = Effect.gen(function* () {
         credentialKeys.set(apiKey, yield* credentialKeyFor(apiKey));
       }
       let remoteSources: ReadonlyArray<ProviderUsageScan> = [];
-      // Coverage comes from the remote records actually returned, so a dropped source never hides local runs.
-      const remoteByCredential = new Map<string, CursorRemoteCoverage>();
+      // Only remote records actually returned may offset local runs, so a dropped source hides none.
+      const remoteByCredential = new Map<string, CursorRemoteAccountUsage>();
       if (uniqueApiKeys.length > 0) {
         const sources: ReadonlyArray<ProviderUsageScan | null> = yield* Effect.forEach(
           uniqueApiKeys,
@@ -338,37 +338,28 @@ const make = Effect.gen(function* () {
         // must follow up on.
         const rank = (source: ProviderUsageScan) =>
           source.status === "ok" ? 2 : source.refreshing ? 1 : 0;
-        const byAccount = new Map<
-          string,
-          { readonly source: ProviderUsageScan; readonly credentialKey: string }
-        >();
-        sources.forEach((source, index) => {
-          if (source === null) return;
+        const byAccount = new Map<string, ProviderUsageScan>();
+        for (const source of sources) {
+          if (source === null) continue;
           const kept = byAccount.get(source.dir);
-          if (kept === undefined || rank(source) > rank(kept.source)) {
-            byAccount.set(source.dir, {
-              source,
-              credentialKey: credentialKeys.get(uniqueApiKeys[index]!)!,
-            });
+          if (kept === undefined || rank(source) > rank(kept)) {
+            byAccount.set(source.dir, source);
           }
-        });
-        remoteSources = [...byAccount.values()].map(({ source }) => source);
+        }
+        remoteSources = [...byAccount.values()];
         uniqueApiKeys.forEach((apiKey, index) => {
           const source = sources[index];
           if (source === null || source === undefined) return;
           const kept = byAccount.get(source.dir);
-          const cache = kept === undefined ? undefined : caches.get(kept.credentialKey);
-          if (kept?.source.files == null || cache === undefined) return;
-          // A refresh that failed partway leaves older history unfetched; only its range is covered.
+          if (kept?.files == null) return;
           remoteByCredential.set(credentialKeys.get(apiKey)!, {
             account: source.dir,
-            coveredSinceMs: cache.sinceMs,
-            records: kept.source.files.flatMap((file) => file.records),
+            records: kept.files.flatMap((file) => file.records),
           });
         });
       }
 
-      // Scope remote coverage to the instances sharing each projects dir.
+      // Scope remote usage to the instances sharing each projects dir.
       const keysByProjectsDir = new Map<string, Set<string>>();
       for (const { projectsDir, apiKey } of resolvedInstances) {
         let keys = keysByProjectsDir.get(projectsDir);
@@ -384,8 +375,8 @@ const make = Effect.gen(function* () {
       const targets = [...keysByProjectsDir].map(([projectsDir, keys]) => ({
         projectsDir,
         remote: [...keys].flatMap((credentialKey) => {
-          const coverage = remoteByCredential.get(credentialKey);
-          return coverage === undefined ? [] : [coverage];
+          const account = remoteByCredential.get(credentialKey);
+          return account === undefined ? [] : [account];
         }),
       }));
       const localSources = yield* localSdkUsage.scan({

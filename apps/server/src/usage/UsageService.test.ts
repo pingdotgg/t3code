@@ -1457,10 +1457,11 @@ describe("UsageService", () => {
             "sdk-agent-store",
             "store-hash-1",
           );
-          await NodeFSP.mkdir(storeDir, { recursive: true });
-          const db = new NodeSqlite.DatabaseSync(NodePath.join(storeDir, "index.db"));
-          try {
-            db.exec(`
+          const openStore = async (storeHash: string) => {
+            const dir = NodePath.join(NodePath.dirname(storeDir), storeHash);
+            await NodeFSP.mkdir(dir, { recursive: true });
+            const store = new NodeSqlite.DatabaseSync(NodePath.join(dir, "index.db"));
+            store.exec(`
               CREATE TABLE runs (
                 run_id TEXT PRIMARY KEY,
                 agent_id TEXT NOT NULL,
@@ -1474,12 +1475,19 @@ describe("UsageService", () => {
                 created_at TEXT NOT NULL
               )
             `);
-            const insert = db.prepare(`
+            return store;
+          };
+          const db = await openStore("store-hash-1");
+          const otherDb = await openStore("store-hash-2");
+          try {
+            const prepareInsert = (store: NodeSqlite.DatabaseSync) =>
+              store.prepare(`
               INSERT INTO runs (
                 run_id, agent_id, model, model_params_json, usage_json,
                 started_at, finished_at, cancelled_at, updated_at, created_at
               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `);
+            const insert = prepareInsert(db);
             const isoAt = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
             const olderTs = isoAt(CURSOR_NOW - 4 * HOUR_MS);
             const afterRemoteTs = isoAt(CURSOR_NOW - 3 * HOUR_MS + 30_000);
@@ -1582,9 +1590,12 @@ describe("UsageService", () => {
               cancelEnd,
               cancelStart,
             );
-            // Two runs span the same remote event; its usage may offset only one of them.
-            for (const runId of ["run-spans-remote", "run-spans-remote-2"]) {
-              insert.run(
+            // Runs in two databases span the same remote event; it may offset only one of them.
+            for (const [runId, store] of [
+              ["run-spans-remote", db],
+              ["run-spans-remote-2", otherDb],
+            ] as const) {
+              prepareInsert(store).run(
                 runId,
                 "agent-1",
                 "grok-4.7",
@@ -1605,6 +1616,7 @@ describe("UsageService", () => {
             }
           } finally {
             db.close();
+            otherDb.close();
           }
         };
 
@@ -1638,10 +1650,10 @@ describe("UsageService", () => {
         assert.strictEqual(grokBucket.totals.reasoningTokens, 140);
         assert.strictEqual(grokBucket.sessions, 3);
 
-        // 2. Remote reports grok-4.7 through CURSOR_NOW - 3h and claude-fable-5 through CURSOR_NOW.
-        // The older grok-4.7 local run is suppressed; runs started after it remain, including one
-        // 30s later, even though claude-fable-5 has a newer remote timestamp. The run spanning the
-        // remote event keep 53 + 70 output tokens: remote history reported 17 of them, once.
+        // 2. Remote reports one grok-4.7 request at CURSOR_NOW - 3h and a newer claude-fable-5 one.
+        // Remote history can omit SDK runs, so only usage of remote events inside a local run's
+        // window offsets it: the 17 grok-4.7 tokens come off exactly one of the runs spanning that
+        // event, across both databases, and no local run is dropped for being older.
         const laggingRemote = makeFakeCursor();
         laggingRemote.state.events = [
           { timestampMs: CURSOR_NOW - 3 * HOUR_MS, outputTokens: 17, model: "grok-4.7" },
@@ -1667,21 +1679,27 @@ describe("UsageService", () => {
         assert.strictEqual(mergedGrokBuckets.length, 2);
         assert.strictEqual(
           mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.uncachedInputTokens, 0),
-          1_800,
+          2_000,
         );
         assert.strictEqual(
           mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.cachedInputTokens, 0),
-          2_200,
+          3_000,
         );
         assert.strictEqual(
           mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
-          530,
+          630,
         );
-        // Auto ("default") local run before overall remote cutoff is also suppressed.
-        assert.isFalse(
-          mergedSummary.buckets.some(
+        assert.strictEqual(
+          mergedGrokBuckets.find((bucket) => !bucket.sourcePath?.startsWith("cursor-account:"))
+            ?.totals.outputTokens,
+          613,
+        );
+        // The Auto ("default") run keeps its usage: the grok-4.7 runs claimed that remote event.
+        assert.strictEqual(
+          mergedSummary.buckets.find(
             (bucket) => bucket.provider === "cursor" && bucket.model === "default",
-          ),
+          )?.totals.outputTokens,
+          30,
         );
         const remoteClaudeBucket = mergedSummary.buckets.find(
           (bucket) => bucket.provider === "cursor" && bucket.model === "claude-fable-5",
