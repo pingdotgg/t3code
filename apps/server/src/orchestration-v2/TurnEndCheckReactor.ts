@@ -153,6 +153,10 @@ const make = Effect.gen(function* () {
         const cwd =
           thread.worktreePath ??
           Option.match(project, { onNone: () => undefined, onSome: (row) => row.workspaceRoot });
+        const started = yield* projections.getThreadRecords(event.threadId, ["messages"], {
+          messageIds: [run.userMessageId],
+        });
+        const opening = started.messages.at(0);
         const input = hookInput({
           hook_event_name: "Stop",
           session_id: thread.id,
@@ -160,6 +164,11 @@ const make = Effect.gen(function* () {
           provider: thread.providerInstanceId,
           cwd,
           last_assistant_message: final.text,
+          // The message that started the run; created_by is "user" only when a person typed it.
+          user_message:
+            opening === undefined
+              ? null
+              : { text: opening.text, created_by: opening.createdBy },
           stop_hook_active: depth > 0,
           tool_calls: toolCallsOf(records.turnItems),
         });
