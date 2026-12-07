@@ -15667,12 +15667,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 const nativeThreadId = context.nativeThreadId;
                 const buffered = (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [];
                 const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
-                // This run carries the Monitor tag, which starts no delegated follow-up, so a wake
-                // buffered behind the Monitor event is left for a continuation of its own.
-                const ownEndIndex =
-                  latch?.monitorEvent === true && latch.end !== undefined
-                    ? buffered.indexOf(latch.end)
-                    : -1;
+                // A wake buffered behind this run's own end is left for a continuation of its own.
+                const ownEndIndex = latch?.end === undefined ? -1 : buffered.indexOf(latch.end);
                 const leavesLaterWake =
                   ownEndIndex !== -1 &&
                   (yield* holdsBufferedWake(nativeThreadId, buffered.slice(ownEndIndex + 1)));
