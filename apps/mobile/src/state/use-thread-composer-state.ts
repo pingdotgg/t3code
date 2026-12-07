@@ -441,9 +441,11 @@ export function useThreadComposerState(input: {
   // A stop or a restart holds the queue, completion wakes included, until it
   // is resumed; the queue sheet lists only the user's own messages.
   const queueHeld = queueWorkflow?.isHeld === true;
-  const resumableRunId = selectedThreadProjection
-    ? deriveResumableRunId(selectedThreadProjection.projection, selectedThreadRuntime)
-    : null;
+  // Continuing the interrupted run would stay in the session /clear is about to replace.
+  const resumableRunId =
+    selectedThreadProjection && threadDraftSettings.freshContext !== true
+      ? deriveResumableRunId(selectedThreadProjection.projection, selectedThreadRuntime)
+      : null;
   const canResume = selectedThreadProjection
     ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
     : queueHeld;
