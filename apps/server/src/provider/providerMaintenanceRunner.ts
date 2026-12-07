@@ -600,7 +600,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                       ? "This version is no longer recommended or this installer cannot install a specific version. Refresh provider settings."
                       : unverifiedLatest
                         ? "Could not verify the latest provider version. Check the network connection and try again."
-                        : "The latest provider version is incompatible with this T3 Code release. Review provider settings.",
+                        : "The latest provider version is incompatible with this NoeHarness release. Review provider settings.",
                 }),
               );
             }
@@ -681,7 +681,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                             rechecked.advisory?.status === "unsupported"
                           ) {
                             postDrainFailure =
-                              "The latest provider version is incompatible with this T3 Code release. Review provider settings.";
+                              "The latest provider version is incompatible with this NoeHarness release. Review provider settings.";
                             return MANAGED_UPDATE_SUCCEEDED;
                           }
                         }
