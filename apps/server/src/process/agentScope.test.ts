@@ -51,6 +51,7 @@ const withFakeSystemd = <A, E>(
     noBinSh = false,
     noScopes = false,
     relativePath = false,
+    refusedScopes = 0,
   }: {
     readonly oomPolicy?: boolean;
     readonly stopFails?: boolean;
@@ -59,6 +60,8 @@ const withFakeSystemd = <A, E>(
     readonly noBinSh?: boolean;
     readonly noScopes?: boolean;
     readonly relativePath?: boolean;
+    /** systemd-run calls refused while the user manager re-executes. */
+    readonly refusedScopes?: number;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -71,6 +74,7 @@ const withFakeSystemd = <A, E>(
     const units = new Map<string, FakeUnit>();
     const calls: Array<ReadonlyArray<string>> = [];
     const failingVerbs = new Set<string>();
+    let refused = 0;
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -89,6 +93,14 @@ const withFakeSystemd = <A, E>(
             return output("", 1);
           }
           const [, verb, unit = ""] = args;
+          if (verb === "--scope" && refused < refusedScopes) {
+            refused++;
+            return {
+              ...output("", 1),
+              stderr:
+                "Failed to connect to user scope bus via local transport: Connection refused\n",
+            };
+          }
           if (failingVerbs.has(verb!)) return output("", 1);
           if (stopFails && verb === "stop") {
             return {
@@ -285,6 +297,22 @@ describe("AgentScope service", () => {
           }),
         { oomPolicy },
       ),
+  );
+
+  it.live("keeps agent scopes on when the startup probe lands in a user manager re-exec", () =>
+    withFakeSystemd(
+      ({ scope, stateDir }) =>
+        Effect.gen(function* () {
+          const launch = yield* scope.wrap({
+            command: "agent",
+            args: [],
+            name: "t",
+            threadId: "a",
+          });
+          expect(sliceOf({ args: launch.args.map(String) })).toBe(ownedAgentSlice(stateDir));
+        }),
+      { refusedScopes: 2 },
+    ),
   );
 
   it.effect("follows a live memory or swap change at the next launch", () => {
