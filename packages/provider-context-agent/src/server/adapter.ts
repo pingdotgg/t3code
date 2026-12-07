@@ -43,6 +43,7 @@ import {
   CONTEXT_AGENT_DEFAULT_MODEL_SLUG,
   CONTEXT_AGENT_DRIVER_KIND,
   CONTEXT_AGENT_EFFORT_CONFIG_ID,
+  contextAgentApprovalOptions,
   contextAgentForkFromTurn,
   contextAgentModeForPolicy,
   contextAgentReportedGoal,
@@ -191,6 +192,8 @@ export function makeContextAgentAcpAdapterFlavor(
     // Under its mode the engine asks only about calls a person should answer, so T3 never
     // answers one by policy.
     permissionDisposition: () => "ask",
+    // The card offers the bridge's choices by its names, as a paid image or a kept consent needs.
+    approvalOptions: contextAgentApprovalOptions,
     // The engine's Goal outlives the prompt that set it; the bridge reports how it stands.
     supportsNativeGoals: Effect.succeed(true),
     readGoal: contextAgentReportedGoal,

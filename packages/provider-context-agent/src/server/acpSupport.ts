@@ -6,6 +6,8 @@
  */
 import {
   OrchestrationV2ProviderGoal,
+  type ProviderApprovalDecision,
+  type ProviderApprovalOption,
   type ProviderOptionDescriptor,
   ProviderDriverKind,
   type RuntimeMode,
@@ -87,9 +89,37 @@ export function contextAgentModeForPolicy(policy: {
     : CONTEXT_AGENT_MODE_FOR_RUNTIME_MODE[policy.runtimeMode];
 }
 
+/** T3's answer for each kind of choice the bridge offers; it offers no `reject_always`. */
+const CONTEXT_AGENT_DECISIONS = [
+  ["allow_once", "accept"],
+  ["allow_always", "acceptForSession"],
+  ["reject_once", "decline"],
+] as const satisfies ReadonlyArray<
+  readonly [EffectAcpSchema.PermissionOption["kind"], ProviderApprovalDecision]
+>;
+
+/**
+ * The bridge's choices, by the names it gave them: "Make" for a paid image, "Always allow" for a
+ * consent the engine keeps in its settings. T3's own "Always allow this session" would name a
+ * grant the engine does not keep, so it is offered only when the bridge offers `allow_always`.
+ */
+export function contextAgentApprovalOptions(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): ReadonlyArray<ProviderApprovalOption> {
+  return CONTEXT_AGENT_DECISIONS.flatMap(([kind, decision]) => {
+    // T3 answers with the first option of the kind (`selectPermissionOptionId`), so it names it.
+    const option = request.options.find((candidate) => candidate.kind === kind);
+    const label = option?.name.trim() ?? "";
+    return option === undefined || label.length === 0 || option.optionId.trim().length === 0
+      ? []
+      : [{ decision, label }];
+  });
+}
+
 /**
  * The composer commands the engine's bridge acts on. `/goal` starts, pauses, resumes and clears
- * the conversation's Goal; `/execute` approves its Plan; `/chat` leaves Goal mode.
+ * the conversation's Goal; `/execute` approves its Plan; `/chat` leaves Goal mode; `/board` shows
+ * and edits the board without a model; `/image` makes an image, asking before the paid run.
  */
 export const CONTEXT_AGENT_SLASH_COMMANDS = [
   {
@@ -99,6 +129,16 @@ export const CONTEXT_AGENT_SLASH_COMMANDS = [
   },
   { name: "execute", description: "Approve the Plan and start the board" },
   { name: "chat", description: "Leave Goal mode" },
+  {
+    name: "board",
+    description: "Show the Goal board and edit its cards and decisions. Calls no model",
+    input: { hint: "show, add, edit, move, hold, approve, answer… (alone: every action)" },
+  },
+  {
+    name: "image",
+    description: "Make an image from a description. Paid; asks before it runs",
+    input: { hint: "What the image shows" },
+  },
 ] as const satisfies ReadonlyArray<ServerProviderSlashCommand>;
 
 const ReportedGoal = Schema.Struct({
