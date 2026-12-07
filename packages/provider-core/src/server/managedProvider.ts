@@ -350,10 +350,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           const differs = (a: string | undefined, b: string | undefined) =>
             a !== undefined && b !== undefined && a !== b;
           const switchedAccount =
-            differs(
-              probedSnapshot.usageLimits?.credentialFingerprint,
-              state.snapshot.usageLimits?.credentialFingerprint,
-            ) ||
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
             (probedSnapshot.auth.workspaceId !== undefined &&
               probedSnapshot.auth.workspaceId !== previous.workspaceId);
@@ -527,11 +523,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         differs(state.snapshot.auth.email?.toLowerCase(), before.auth.email?.toLowerCase()) ||
         differs(state.snapshot.auth.workspaceId, before.auth.workspaceId);
       if (concurrentSwitch) return [null, state] as const;
-      // A provider without an account email is told apart by its credential alone.
       const probedSwitched =
-        differs(probed.credentialFingerprint, state.snapshot.usageLimits?.credentialFingerprint) ||
-        differs(probedAuth?.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
-        differs(probedAuth?.workspaceId, state.snapshot.auth.workspaceId);
+        probedAuth !== undefined &&
+        (differs(probedAuth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
+          differs(probedAuth.workspaceId, state.snapshot.auth.workspaceId));
       const usageLimits = probedSwitched
         ? probed
         : resolveUsageLimitsAfterProbe({
@@ -540,13 +535,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           });
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;
-      if (probedSwitched) {
+      if (probedSwitched && probedAuth) {
         const { email: _e, workspaceId: _w, label: _l, ...restAuth } = baseAuth;
         nextAuth = {
           ...restAuth,
-          ...(probedAuth?.email ? { email: probedAuth.email } : {}),
-          ...(probedAuth?.workspaceId ? { workspaceId: probedAuth.workspaceId } : {}),
-          ...(probedAuth?.label ? { label: probedAuth.label } : {}),
+          ...(probedAuth.email ? { email: probedAuth.email } : {}),
+          ...(probedAuth.workspaceId ? { workspaceId: probedAuth.workspaceId } : {}),
+          ...(probedAuth.label ? { label: probedAuth.label } : {}),
         };
       } else if (probedAuth) {
         const email = baseAuth.email ?? probedAuth.email;

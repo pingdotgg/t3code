@@ -142,10 +142,11 @@ export const make = Effect.gen(function* () {
     Effect.suspend(() => {
       if (chunk.length === 0 && !replace) return Effect.void;
       const key = commandKey(target);
-      const current = tails.get(key) ?? finished.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN;
-      const previous = replace ? EMPTY_TERMINAL_OUTPUT_SCREEN : current;
-      const tail = appendTerminalOutputScreen(previous, chunk);
-      if (finished.has(key)) {
+      const tail = appendTerminalOutputScreen(
+        replace ? EMPTY_TERMINAL_OUTPUT_SCREEN : (tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
+        chunk,
+      );
+      if (replace && finished.has(key)) {
         setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
         return wakeAll(key, chunk, replace);
       }

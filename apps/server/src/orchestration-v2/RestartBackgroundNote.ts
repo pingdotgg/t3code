@@ -424,12 +424,11 @@ export function continuationStartRetryDelayMs(
 ): number | undefined {
   if (!continuationFailedBeforePrompt(run, projection.providerTurns)) return;
   // These fail the same way however often they start.
-  const failure = latestRootProviderFailure(run, projection.turnItems);
+  const failureClass = latestRootProviderFailure(run, projection.turnItems)?.class;
   if (
-    failure?.retryable === false ||
-    failure?.class === "usage_limit" ||
-    failure?.class === "permission_error" ||
-    failure?.class === "validation_error"
+    failureClass === "usage_limit" ||
+    failureClass === "permission_error" ||
+    failureClass === "validation_error"
   )
     return;
   let failedStarts = 0;

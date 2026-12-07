@@ -722,26 +722,14 @@ describe("makeManagedServerProvider", () => {
             windows: [],
             unavailable: { reason: "probeFailed" as const },
           };
-          const firstKeyLimits = {
-            ...updatedLimits,
-            checkedAt: "2026-04-10T00:07:00.000Z",
-            credentialFingerprint: "first-key",
-          };
-          const secondKeyFailure = {
-            ...switchedFailure,
-            checkedAt: "2026-04-10T00:08:00.000Z",
-            credentialFingerprint: "second-key",
-          };
           const probeResults = yield* Ref.make<
             ReadonlyArray<{
               readonly usageLimits: ServerProvider["usageLimits"];
-              readonly auth?: { readonly email: string; readonly label?: string };
+              readonly auth: { readonly email: string; readonly label?: string };
             }>
           >([
             { usageLimits: updatedLimits, auth: { email: "a@example.com", label: "Pro" } },
             { usageLimits: switchedFailure, auth: { email: "b@example.com" } },
-            { usageLimits: firstKeyLimits, auth: { email: "b@example.com", label: "Pro" } },
-            { usageLimits: secondKeyFailure },
           ]);
           const staleEnrichment = yield* Deferred.make<() => Effect.Effect<void>>();
           const provider = yield* makeManagedServerProvider<TestSettings>({
@@ -781,13 +769,6 @@ describe("makeManagedServerProvider", () => {
           assert.deepStrictEqual(switched.usageLimits, switchedFailure);
           yield* (yield* Deferred.await(staleEnrichment))();
           assert.strictEqual((yield* provider.getSnapshot).auth.email, "b@example.com");
-          // A different credential is a different account even when the read names no email.
-          yield* provider.refreshUsage!();
-          assert.strictEqual((yield* provider.getSnapshot).auth.label, "Pro");
-          yield* provider.refreshUsage!();
-          const rekeyed = yield* provider.getSnapshot;
-          assert.deepStrictEqual(rekeyed.usageLimits, secondKeyFailure);
-          assert.isUndefined(rekeyed.auth.label);
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );

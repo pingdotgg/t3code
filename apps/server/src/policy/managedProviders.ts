@@ -4,7 +4,6 @@ import {
   CodexSettings,
   defaultInstanceIdForDriver,
   disallowedProviderMessage,
-  isUnconfiguredDefaultInstanceEnabled,
   type ManagedProviderInstance,
   type ManagedProviderLimits,
   type ManagedPolicySummary,
@@ -567,13 +566,12 @@ export function makeManagedProviders(
     for (const [instanceId, instance] of Object.entries(next.providerInstances)) {
       const stored = current.providerInstances[instanceId as ProviderInstanceId];
       // Clients echo instances with policy fields laid over them, so compare only whether it runs.
-      // Some default instances run before they are configured.
-      const id = instanceId as ProviderInstanceId;
+      // A driver's default instance runs before it is configured; Vibe's starts disabled.
       const wasEnabled =
         stored !== undefined
           ? stored.driver === instance.driver && resolveProviderInstanceEnabled(stored)
-          : id === defaultInstanceIdForDriver(instance.driver) &&
-            isUnconfiguredDefaultInstanceEnabled(id);
+          : instanceId === defaultInstanceIdForDriver(instance.driver) &&
+            instance.driver !== "vibe";
       if (
         !isDriverAllowed(instance.driver) &&
         resolveProviderInstanceEnabled(instance) &&
