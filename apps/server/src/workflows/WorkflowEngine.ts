@@ -14,6 +14,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -284,6 +285,49 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (wait !== undefined) yield* seeTurn(wait);
   });
 
+  // A start cut off between its row and the engine left a run nothing executes. Executing one
+  // the engine has is a no-op.
+  const dispatch = (row: WorkflowStore.RunRow) => {
+    const engine = byTag.get(row.engine_tag);
+    if (engine === undefined || row.input_json === null) return Effect.void;
+    return withEngine(
+      engine.execute(
+        { idempotencyKey: row.idempotency_key, input: WorkflowStore.jsonValue(row.input_json) },
+        { discard: true },
+      ),
+    );
+  };
+  const dispatched = new Set<string>();
+  const handingOver = new Map<string, Deferred.Deferred<void>>();
+  // A cancel's interrupt finds nothing the engine has not got yet, so a cancel waits for a
+  // hand-off in flight, and a run being cancelled or ended since its row was read is not handed
+  // over. Checked and marked with no yield between, as `cancelRun` marks and checks.
+  const handOver = Effect.fn("WorkflowEngine.handOver")(function* <E, R>(
+    runId: string,
+    execute: Effect.Effect<unknown, E, R>,
+  ) {
+    return yield* Effect.uninterruptibleMask((restore) => {
+      if (cancelling.has(runId) || handingOver.has(runId)) return Effect.succeed(false);
+      const handedOver = Deferred.makeUnsafe<void>();
+      handingOver.set(runId, handedOver);
+      return restore(
+        Effect.gen(function* () {
+          const now = yield* store.run(runId);
+          if (now === undefined || now.ended_at !== null) return false;
+          yield* execute;
+          return true;
+        }),
+      ).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            handingOver.delete(runId);
+            return Deferred.succeed(handedOver, undefined);
+          }),
+        ),
+      );
+    });
+  });
+
   const start: Workflows["Service"]["start"] = Effect.fn("Workflows.start")(
     function* (name, input, options) {
       // A parent written against one version of a child must not get another one's payload.
@@ -312,20 +356,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             problem: `Run ${earlier.run_id} of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
           });
         }
-        // A start cut off between its row and the engine left a run nothing executes. Executing
-        // one the engine has is a no-op.
-        const its = byTag.get(earlier.engine_tag);
-        if (earlier.ended_at === null && its !== undefined && earlier.input_json !== null) {
-          yield* withEngine(
-            its.execute(
-              {
-                idempotencyKey: earlier.idempotency_key,
-                input: WorkflowStore.jsonValue(earlier.input_json),
-              },
-              { discard: true },
-            ),
-          );
-        }
+        if (earlier.ended_at === null) yield* handOver(earlier.run_id, dispatch(earlier));
         return { runId: earlier.run_id };
       });
       const earlier = yield* store.runByKey(name, options.idempotencyKey);
@@ -372,7 +403,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (earlier === undefined && options.subject !== undefined) {
         yield* subjectSet(store, runId, options.subject);
       }
-      yield* withEngine(engine.execute(payload, { discard: true }));
+      yield* handOver(runId, withEngine(engine.execute(payload, { discard: true })));
       if (options.parent !== undefined) {
         // The key named a run that someone else started: it would never tell this parent.
         const row = yield* store.run(runId);
@@ -482,8 +513,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const openedPoll = yield* Semaphore.make(1);
   /**
    * Pull request listings put the most recently updated first, so a new one can sit behind any
-   * number of older ones updated since. One is never updated before it was created: read on until
-   * a row was last updated before the mark, and every one opened since has been read.
+   * number of older ones updated since. One is never updated before it was created. A page merges
+   * repositories each listed on its own, so read on until every repository on the page has a row
+   * last updated before the mark, and every one opened since has been read.
    */
   const pullRequestsUpdatedSince = Effect.fnUntraced(function* (
     trigger: { readonly project: string; readonly query?: string | undefined },
@@ -500,10 +532,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         cursors,
       });
       read.push(...page.entries);
-      const oldest = Math.min(
-        ...page.entries.map((entry) => millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY),
-      );
-      cursors = page.entries.length === 0 || oldest < sinceMillis ? undefined : page.cursors;
+      const oldestByRepository = new Map<string, number>();
+      for (const entry of page.entries) {
+        const key = `${entry.host}\n${entry.repository}`;
+        const updated = millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY;
+        oldestByRepository.set(key, Math.min(oldestByRepository.get(key) ?? updated, updated));
+      }
+      const readOn = [...oldestByRepository.values()].some((oldest) => oldest >= sinceMillis);
+      cursors = readOn ? page.cursors : undefined;
     } while (cursors !== undefined);
     return read;
   });
@@ -787,6 +823,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // Resumed already, and held back until it has its places again or its engine is resumed.
     if (yield* store.placesPending(row.run_id)) return;
     const result = yield* withEngine(engine.poll(row.run_id));
+    // No result may be a start cut off before the engine got it: once a process is enough,
+    // but a dispatch that failed is tried again by the next sweep.
+    if (Option.isNone(result) && !dispatched.has(row.run_id)) {
+      if (yield* handOver(row.run_id, dispatch(row))) dispatched.add(row.run_id);
+      return;
+    }
     if (Option.isNone(result) || result.value._tag !== "Suspended") return;
     if (result.value.failed !== true) return;
     const cause = result.value.cause;
@@ -1357,6 +1399,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     const engine = byTag.get(row.engine_tag);
     cancelling.add(runId);
     const cancelled = yield* Effect.gen(function* () {
+      const handedOver = handingOver.get(runId);
+      if (handedOver !== undefined) yield* Deferred.await(handedOver);
       // Ended first, so nothing the run still does can be recorded as its outcome. A run that
       // finished in the meantime keeps its own ending, and its cleanup is its own. Not cut off
       // midway: the engine would go on with a cancelled run, or its parent wait forever.
@@ -1463,22 +1507,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     get: Effect.fn("Workflows.get")(function* (runId) {
       const row = yield* requireRun(runId);
       const steps = yield* store.steps(runId);
-      const children = yield* store.children(runId, "all");
+      const children = yield* store.children(runId, "all", "preview");
       return {
         run: toRun(row),
         references: yield* store.references(runId),
         questions: yield* questionsOf(yield* store.requestsOf([runId])),
-        ...(children.length === 0
-          ? {}
-          : {
-              children: children.map((child) =>
-                toRun({
-                  ...child,
-                  result_json:
-                    WorkflowStore.resultPreviewJson(child.result_json) ?? child.result_json,
-                }),
-              ),
-            }),
+        ...(children.length === 0 ? {} : { children: children.map(toRun) }),
         steps: steps.map((step) => ({
           name: step.name,
           kind: step.kind,
