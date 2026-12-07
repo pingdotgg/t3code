@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 
-import { holdStream, StreamRefused } from "./serverBrowser.ts";
+import { holdStream, nextFrameCap, StreamRefused } from "./serverBrowser.ts";
 
 // A connection that logs its life and ends as `outcome` says for its attempt number.
 const connections = (outcome: (attempt: number) => "refused" | "open") => {
@@ -51,3 +51,12 @@ it.effect("releases the reconnected client and cancels a pending retry when the 
     expect(waiting.log).toEqual(["open 1", "close 1"]);
   }),
 );
+
+it("caps frames at the panel's device pixels, shrinking only once it is clearly smaller", () => {
+  const first = nextFrameCap(null, { width: 400, height: 300 }, 2);
+  expect(first).toEqual({ width: 800, height: 600 });
+  // A small shrink keeps the cap, so the stream does not reconnect on layout jitter.
+  expect(nextFrameCap(first, { width: 380, height: 290 }, 2)).toBe(first);
+  expect(nextFrameCap(first, { width: 300, height: 300 }, 2)).toEqual({ width: 600, height: 600 });
+  expect(nextFrameCap(first, { width: 500, height: 300 }, 2)).toEqual({ width: 1000, height: 600 });
+});
