@@ -168,8 +168,11 @@ export function useNewChatContext(draft: NewChatDraft) {
   // The default may only exist as origin/<default>, so remote refs count too.
   const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
+  // Offline, unread refs may still be a repository; startNewChat settles it on delivery.
+  const refsUnreadOffline = branchList === null && target?.connected !== true;
   // A non-Git project folder can still start a worktree of each tracked repository.
-  const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
+  const canWorktree =
+    !isScratchDraft && (refsUnreadOffline || isGitRepo || repositories.tracksGitRepositories);
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
     : "local";
