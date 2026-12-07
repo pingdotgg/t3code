@@ -21,6 +21,15 @@ export const StoredVersionMismatchDismissals = UiAtom.share(
   { name: "StoredVersionMismatchDismissals", schema: VersionMismatchDismissals },
 );
 
+/**
+ * Whether the notice's Update all is still running. The notice stays in the composer until it
+ * reports how each machine went, though the machines it listed are already up to date.
+ */
+export const NoticeUpdatesRunning = UiAtom.share(Atom.make(false).pipe(Atom.keepAlive), {
+  name: "NoticeUpdatesRunning",
+  schema: Schema.Boolean,
+});
+
 /** apps/web's dismissedServerUpdateFailures: failed updates whose notice was closed this session. */
 export const DismissedUpdateFailures = UiAtom.share(
   Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive),

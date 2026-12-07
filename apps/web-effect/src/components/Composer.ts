@@ -171,6 +171,12 @@ import {
   projectCloneSendBlockReason,
   recoveryDeadlines,
 } from "./composer/ComposerBanner.ts";
+import { LiveUpdateMachines, visibleUpdateMachines } from "./composer/AutoBalanceUpdateBanner.ts";
+import {
+  DismissedUpdateFailures,
+  NoticeUpdatesRunning,
+  StoredVersionMismatchDismissals,
+} from "../domain/updates/versionSkew.ts";
 import { composerOwnsPress } from "./composer/shortcutOwner.ts";
 import { StickyModel } from "./composer/stickyModel.ts";
 import { fallbackNoticeDismissal } from "./composer/noticeDismissals.ts";
@@ -3736,6 +3742,9 @@ const ComposerDef = Html.component({
     i18n: I18n,
     dismissedProviderStatus: DismissedProviderStatuses,
     dismissedPromptSuggestions: DismissedPromptSuggestions,
+    dismissedUpdateFailures: DismissedUpdateFailures,
+    versionMismatchDismissals: StoredVersionMismatchDismissals,
+    noticeUpdatesRunning: NoticeUpdatesRunning,
     // A draft without a thread has no feedback; "" is that empty member.
     feedback: {
       owner: CodexFeedbackSubmissions,
@@ -3768,6 +3777,13 @@ const ComposerDef = Html.component({
   },
   queries: {
     settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    // apps/web's autoUpdateEnvironments: only while load balancing picks a draft's machine.
+    updateMachines: {
+      query: LiveUpdateMachines,
+      args: ({ props }) =>
+        (props.autoBalanceUpdateEnvironments ?? []).length > 0 ? {} : undefined,
+      restore: false,
+    },
     catalog: {
       query: LiveComposerCatalog,
       args: ({ props }) => ({ environmentId: props.environmentId }),
@@ -9064,6 +9080,15 @@ export const ComposerNoDeps = ComposerDef.make({
                 onThread: props.threadId !== undefined,
                 disconnecting: h.isRunning(DisconnectServer),
                 extensionStatuses: props.extensionStatuses ?? [],
+                autoBalanceUpdatesRunning: h.reads.noticeUpdatesRunning,
+                autoBalanceUpdates: visibleUpdateMachines(
+                  Option.getOrElse(AsyncResult.value(h.queries.updateMachines), () => []),
+                  props.autoBalanceUpdateEnvironments ?? [],
+                  {
+                    failures: h.reads.dismissedUpdateFailures,
+                    mismatches: h.reads.versionMismatchDismissals,
+                  },
+                ),
                 usageLimits: usageLimitsBanner(
                   model,
                   props,
@@ -9306,6 +9331,7 @@ export const ComposerNoDeps = ComposerDef.make({
 export const Composer = ComposerNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
+      LiveUpdateMachines.layer,
       SearchFiles.layer,
       SearchThreads.layer,
       ListMentionablePullRequests.layer,

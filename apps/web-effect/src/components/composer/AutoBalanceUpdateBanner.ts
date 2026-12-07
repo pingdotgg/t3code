@@ -5,8 +5,6 @@ import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { CircleAlert, Download } from "lucide";
@@ -18,6 +16,7 @@ import {
   BannerMachine,
   BannerMachineInput,
   DismissedUpdateFailures,
+  NoticeUpdatesRunning,
   StoredVersionMismatchDismissals,
 } from "../../domain/updates/versionSkew.ts";
 import { I18n } from "../../i18n/I18n.ts";
@@ -32,7 +31,7 @@ import {
   Toast,
 } from "../../ui/index.ts";
 import { CLIENT_VERSION, ServerUpdateAction } from "../settings/connections/ServerUpdate.ts";
-import { BannerAttachment, NoticeCard } from "./ComposerBanner.ts";
+import { NoticeCard } from "./ComposerBanner.ts";
 
 // apps/web's useAutoBalanceUpdateBanner: while load balancing picks a new thread's machine, one
 // notice for every machine of the project whose server is behind this client or mid-update.
@@ -183,8 +182,8 @@ class UpdateServers extends Command.Service<UpdateServers>()("composer/UpdateSer
 }
 
 export const AutoBalanceUpdateBannerProps = Schema.Struct({
-  /** The project's machines, in the order the notice lists them. */
-  environmentIds: Schema.Array(EnvironmentId),
+  /** What `visibleUpdateMachines` lists; the composer adds the notice only when there are some. */
+  machines: Schema.Array(BannerMachine),
 });
 
 const BannerMessage = UiSchema.TaggedEnum({
@@ -291,24 +290,6 @@ const machineDetail = (h: Html.H<BannerMsg>, m: M, machine: BannerMachine) => {
     .children(h.div.class("font-medium").children(machine.label), detail);
 };
 
-interface BannerReads {
-  readonly props: typeof AutoBalanceUpdateBannerProps.Type;
-  readonly reads: {
-    readonly failures: ReadonlyArray<string>;
-    readonly mismatches: { readonly keys: ReadonlyArray<string> };
-  };
-  readonly queries: {
-    readonly machines: AsyncResult.AsyncResult<ReadonlyArray<BannerMachineInput>, unknown>;
-  };
-}
-
-const machinesOf = ({ props, reads, queries }: BannerReads) =>
-  visibleUpdateMachines(
-    Option.getOrElse(AsyncResult.value(queries.machines), () => []),
-    props.environmentIds,
-    reads,
-  );
-
 /** apps/web's auto-balance update notice, drawn as one composer banner card. */
 export const AutoBalanceUpdateBanner = Html.component({
   name: "AutoBalanceUpdateBanner",
@@ -324,7 +305,6 @@ export const AutoBalanceUpdateBanner = Html.component({
     failures: DismissedUpdateFailures,
     mismatches: StoredVersionMismatchDismissals,
   },
-  queries: { machines: { query: LiveUpdateMachines, args: () => ({}), restore: false } },
 })
   .make({
     init: () => ({ open: false, confirming: false, pending: false }),
@@ -333,26 +313,30 @@ export const AutoBalanceUpdateBanner = Html.component({
       RequestedClose: ($) => $.evolve({ open: false }),
       PressedUpdate: ($) => {
         if ($.model.pending) return $.evolve({});
-        const targets = updateTargets(machinesOf($)).filter(eligible);
+        const targets = updateTargets($.props.machines).filter(eligible);
         if (targets.length === 0) return $.evolve({});
         // A desktop-managed server's app closes and relaunches, so apps/web asks first.
         return targets.some((machine) => machine.selfUpdate === "desktop-managed")
           ? $.evolve({ confirming: true })
-          : $.evolve({ pending: true }).run(
-              UpdateServers.make({ machines: targets, locale: $.reads.i18n.locale }).pipe(
-                Command.map((outcomes) => BannerMessage.CompletedUpdates({ outcomes })),
-              ),
-            );
+          : $.evolve({ pending: true })
+              .run(NoticeUpdatesRunning.set(true))
+              .run(
+                UpdateServers.make({ machines: targets, locale: $.reads.i18n.locale }).pipe(
+                  Command.map((outcomes) => BannerMessage.CompletedUpdates({ outcomes })),
+                ),
+              );
       },
       ConfirmedDesktopUpdate: ($) => {
-        const targets = updateTargets(machinesOf($)).filter(eligible);
+        const targets = updateTargets($.props.machines).filter(eligible);
         return $.model.pending || targets.length === 0
           ? $.evolve({ confirming: false })
-          : $.evolve({ confirming: false, pending: true }).run(
-              UpdateServers.make({ machines: targets, locale: $.reads.i18n.locale }).pipe(
-                Command.map((outcomes) => BannerMessage.CompletedUpdates({ outcomes })),
-              ),
-            );
+          : $.evolve({ confirming: false, pending: true })
+              .run(NoticeUpdatesRunning.set(true))
+              .run(
+                UpdateServers.make({ machines: targets, locale: $.reads.i18n.locale }).pipe(
+                  Command.map((outcomes) => BannerMessage.CompletedUpdates({ outcomes })),
+                ),
+              );
       },
       CancelledDesktopUpdate: ($) => $.evolve({ confirming: false }),
       CompletedUpdates: ($, { outcomes }) => {
@@ -380,7 +364,7 @@ export const AutoBalanceUpdateBanner = Html.component({
             ),
           ];
         });
-        const done = $.evolve({ pending: false });
+        const done = $.evolve({ pending: false }).run(NoticeUpdatesRunning.set(false));
         const [first, ...rest] = toasts;
         return first === undefined
           ? done
@@ -390,7 +374,7 @@ export const AutoBalanceUpdateBanner = Html.component({
             );
       },
       PressedDismiss: ($) => {
-        const machines = machinesOf($);
+        const machines = $.props.machines;
         const failures = machines.flatMap((machine) =>
           machine.state.status === "failed" && machine.sessionKey !== null
             ? [machine.sessionKey]
@@ -412,8 +396,8 @@ export const AutoBalanceUpdateBanner = Html.component({
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const machines = machinesOf(h);
-      // Not a stack card while there is nothing to say, so the cards around it join as usual.
+      const machines = h.props.machines;
+      // Kept only to report an Update all that outlived the machines it listed.
       if (machines.length === 0) return h.span.class("hidden");
       const running = machines.filter((machine) => machine.state.status === "running").length;
       const failed = machines.filter((machine) => machine.state.status === "failed").length;
@@ -423,111 +407,107 @@ export const AutoBalanceUpdateBanner = Html.component({
       const desktopTargets = targets
         .filter(eligible)
         .filter((machine) => machine.selfUpdate === "desktop-managed");
-      return BannerAttachment(
-        h,
-        "auto-balance-server-updates",
-        h.span.class("contents").children(
-          NoticeCard(h, {
-            id: "auto-balance-server-updates",
-            variant: failed ? "error" : "default",
-            group: "environment",
-            icon: failed
-              ? LucideIcon(h, CircleAlert, { size: 12 }).attr("class", "text-error")
-              : LucideIcon(h, Download, { size: 12 }),
-            title: Popover.Root(h, {
-              key: "auto-balance-machines",
-              props: { open: model.open, side: "top", align: "start" },
-              onEmit: Popover.events(h, {
-                onOpen: () => (model.open ? undefined : BannerMessage.RequestedOpen()),
-                onClose: () => BannerMessage.RequestedClose(),
-              }),
-              view: (popover) =>
-                h.span.class("contents").children(
-                  popover
-                    .trigger({
-                      element: h.button
-                        .attr("type", "button")
-                        .attr("data-slot", "inline-button")
-                        .class(inlineButtonClass(), "max-w-full"),
-                    })
-                    .attr("aria-label", m(msg`${{ title }}. View machines`))
-                    .children(h.span.class("min-w-0 truncate").children(title)),
-                  Popover.Content(h, popover, {
-                    popupClass: "w-80",
-                    children: [
-                      h.div
-                        .class("space-y-3 text-xs")
-                        .children(...machines.map((machine) => machineDetail(h, m, machine))),
-                    ],
-                  }),
-                ),
+      return h.span.class("contents").children(
+        NoticeCard(h, {
+          id: "auto-balance-server-updates",
+          variant: failed ? "error" : "default",
+          group: "environment",
+          icon: failed
+            ? LucideIcon(h, CircleAlert, { size: 12 }).attr("class", "text-error")
+            : LucideIcon(h, Download, { size: 12 }),
+          title: Popover.Root(h, {
+            key: "auto-balance-machines",
+            props: { open: model.open, side: "top", align: "start" },
+            onEmit: Popover.events(h, {
+              onOpen: () => (model.open ? undefined : BannerMessage.RequestedOpen()),
+              onClose: () => BannerMessage.RequestedClose(),
             }),
-            ...(manual > 0
-              ? {
-                  description: m(
-                    msg`${plural(
-                      { manual },
-                      {
-                        one: part`${{ manual }} needs a manual update`,
-                        other: part`${{ manual }} need a manual update`,
-                      },
-                    )}`,
-                  ),
-                }
-              : {}),
-            ...(running === 0 && targets.length > 0
-              ? {
-                  actions: [
-                    Button(h, {
-                      size: "xs",
-                      variant: "ghost",
-                      disabled: model.pending || targets.filter(eligible).length === 0,
-                      onPress: BannerMessage.PressedUpdate(),
-                    }).children(
-                      failed > 0
-                        ? m(msg({ context: "verb, retries the server updates" })`Retry`)
-                        : targets.length === machines.length
-                          ? m(msg("Update all"))
-                          : m(
-                              msg`${plural(
-                                { count: targets.length },
-                                {
-                                  one: part`Update ${{ count: targets.length }} machine`,
-                                  other: part`Update ${{ count: targets.length }} machines`,
-                                },
-                              )}`,
-                            ),
-                    ),
+            view: (popover) =>
+              h.span.class("contents").children(
+                popover
+                  .trigger({
+                    element: h.button
+                      .attr("type", "button")
+                      .attr("data-slot", "inline-button")
+                      .class(inlineButtonClass(), "max-w-full"),
+                  })
+                  .attr("aria-label", m(msg`${{ title }}. View machines`))
+                  .children(h.span.class("min-w-0 truncate").children(title)),
+                Popover.Content(h, popover, {
+                  popupClass: "w-80",
+                  children: [
+                    h.div
+                      .class("space-y-3 text-xs")
+                      .children(...machines.map((machine) => machineDetail(h, m, machine))),
                   ],
-                }
-              : {}),
-            ...(running
-              ? {}
-              : {
-                  dismiss: {
-                    label: m(msg("Dismiss update notice")),
-                    message: BannerMessage.PressedDismiss(),
-                  },
                 }),
+              ),
           }),
-          ConfirmDialog.Root(h, {
-            key: "auto-balance-update-confirm",
-            m,
-            state: model.confirming
-              ? {
-                  open: true,
-                  question: {
-                    title: m(
-                      msg`Update the T3 Code desktop apps on ${{ servers: desktopTargets.map((machine) => machine.label).join(", ") }}? They will close and relaunch on those machines.`,
-                    ),
-                  },
-                }
-              : null,
-            onConfirm: BannerMessage.ConfirmedDesktopUpdate(),
-            onCancel: BannerMessage.CancelledDesktopUpdate(),
-          }),
-        ),
+          ...(manual > 0
+            ? {
+                description: m(
+                  msg`${plural(
+                    { manual },
+                    {
+                      one: part`${{ manual }} needs a manual update`,
+                      other: part`${{ manual }} need a manual update`,
+                    },
+                  )}`,
+                ),
+              }
+            : {}),
+          ...(running === 0 && targets.length > 0
+            ? {
+                actions: [
+                  Button(h, {
+                    size: "xs",
+                    variant: "ghost",
+                    disabled: model.pending || targets.filter(eligible).length === 0,
+                    onPress: BannerMessage.PressedUpdate(),
+                  }).children(
+                    failed > 0
+                      ? m(msg({ context: "verb, retries the server updates" })`Retry`)
+                      : targets.length === machines.length
+                        ? m(msg("Update all"))
+                        : m(
+                            msg`${plural(
+                              { count: targets.length },
+                              {
+                                one: part`Update ${{ count: targets.length }} machine`,
+                                other: part`Update ${{ count: targets.length }} machines`,
+                              },
+                            )}`,
+                          ),
+                  ),
+                ],
+              }
+            : {}),
+          ...(running
+            ? {}
+            : {
+                dismiss: {
+                  label: m(msg("Dismiss update notice")),
+                  message: BannerMessage.PressedDismiss(),
+                },
+              }),
+        }),
+        ConfirmDialog.Root(h, {
+          key: "auto-balance-update-confirm",
+          m,
+          state: model.confirming
+            ? {
+                open: true,
+                question: {
+                  title: m(
+                    msg`Update the T3 Code desktop apps on ${{ servers: desktopTargets.map((machine) => machine.label).join(", ") }}? They will close and relaunch on those machines.`,
+                  ),
+                },
+              }
+            : null,
+          onConfirm: BannerMessage.ConfirmedDesktopUpdate(),
+          onCancel: BannerMessage.CancelledDesktopUpdate(),
+        }),
       );
     },
   })
-  .pipe(Component.provide([UpdateServers.layer, LiveUpdateMachines.layer]));
+  .pipe(Component.provide([UpdateServers.layer]));

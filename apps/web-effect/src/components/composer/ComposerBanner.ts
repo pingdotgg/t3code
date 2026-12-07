@@ -46,6 +46,7 @@ import { RUNTIME_MODE_CONFIG } from "../../domain/composer/composerLogic.ts";
 import { ComposerMessage, type ComposerProps, type ComposerView } from "./composerState.ts";
 import { type UsageLimitsBanner, usageLimitsBannerItem } from "./ComposerUsageLimits.ts";
 import { AutoBalanceUpdateBanner } from "./AutoBalanceUpdateBanner.ts";
+import type { BannerMachine } from "../../domain/updates/versionSkew.ts";
 
 type H = Html.H<ComposerMessage>;
 
@@ -70,10 +71,7 @@ export interface BannerCardItem<Msg, R = never> {
 }
 
 export interface ComposerBannerItem<R = never> extends BannerCardItem<ComposerMessage> {
-  /**
-   * A card a component draws itself, with its own state, in place of this item's fields. It
-   * draws its own `BannerAttachment`, or an element without one while it has nothing to show.
-   */
+  /** A card a component draws itself, with its own state, in place of this item's fields. */
   readonly card?: View.Content<ComposerMessage, R>;
 }
 
@@ -249,7 +247,7 @@ export const ComposerBannerStack = <R = never, RC = never>(
     .class(DOCK)
     .children(
       h.div.class(COLUMN).children(
-        ordered.map((item) => item.card ?? BannerAttachment(h, item.id, NoticeCard(h, item))),
+        ordered.map((item) => BannerAttachment(h, item.id, item.card ?? NoticeCard(h, item))),
         drawer !== null &&
           h.div
             .key("drawer")
@@ -783,6 +781,10 @@ export const composerBannerItems = (
     /** A disconnect is on its way, so its action is disabled. */
     readonly disconnecting: boolean;
     readonly extensionStatuses: ReadonlyArray<string>;
+    /** apps/web's auto-balance update notice's machines; empty hides it. */
+    readonly autoBalanceUpdates: ReadonlyArray<BannerMachine>;
+    /** Its Update all still runs, so it stays to report the outcome. */
+    readonly autoBalanceUpdatesRunning: boolean;
     /** apps/web's opened usage limits panel, with the report its server config gives. */
     readonly usageLimits: UsageLimitsBanner | null;
     /** This thread's Codex `/feedback` submissions, which apps/web lists first. */
@@ -797,21 +799,6 @@ export const composerBannerItems = (
       const item = feedbackItem(h, submission, m);
       return item === null ? [] : [item];
     });
-  const autoUpdateEnvironments = props.autoBalanceUpdateEnvironments ?? [];
-  // First, so while it draws nothing it is not the stack's last card.
-  if (autoUpdateEnvironments.length > 0) {
-    items.unshift({
-      id: "auto-balance-server-updates",
-      variant: "default",
-      group: "environment",
-      icon: h.span,
-      title: "",
-      card: AutoBalanceUpdateBanner(h, {
-        key: "auto-balance-server-updates",
-        props: { environmentIds: autoUpdateEnvironments },
-      }),
-    });
-  }
   const fallback = props.modelFallback ?? null;
   if (fallback !== null && model.dismissedFallback !== fallback.key) {
     items.push(modelFallbackItem(h, model, fallback, m));
@@ -957,6 +944,23 @@ export const composerBannerItems = (
             },
           }
         : {}),
+    });
+  }
+  // apps/web adds its auto-balance update notice last among the machine's notices.
+  if (
+    (props.autoBalanceUpdateEnvironments ?? []).length > 0 &&
+    (input.autoBalanceUpdates.length > 0 || input.autoBalanceUpdatesRunning)
+  ) {
+    items.push({
+      id: "auto-balance-server-updates",
+      variant: "default",
+      group: "environment",
+      icon: h.span,
+      title: "",
+      card: AutoBalanceUpdateBanner(h, {
+        key: "auto-balance-server-updates",
+        props: { machines: input.autoBalanceUpdates },
+      }),
     });
   }
   if (model.limitRecovery !== null) items.push(limitRecoveryItem(h, model, model.limitRecovery, m));
