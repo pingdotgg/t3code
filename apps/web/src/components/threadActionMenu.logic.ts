@@ -250,7 +250,13 @@ export function buildThreadActionMenuItems(
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),
     ...(state.canShareWithGuest
-      ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
+      ? [
+          {
+            id: "share-guest" as const,
+            label: resolve(msg("Share with guests")),
+            icon: "user-plus",
+          },
+        ]
       : []),
     ...(state.canContinueElsewhere
       ? [

@@ -26,11 +26,12 @@ export function guestShareView(
   model: GuestThreadModel,
 ): GuestShareView | null {
   const share = thread.guestShare;
-  if (!share || share.guestName === null) return null;
+  if (!share || (!share.viewOnly && share.guestName === null)) return null;
   return {
     shareId: share.id,
     title: thread.title,
     guestName: share.guestName,
+    ...(share.viewOnly ? { viewOnly: share.viewOnly } : {}),
     expiresAt: share.expiresAt,
     messages: share.messages,
     model,

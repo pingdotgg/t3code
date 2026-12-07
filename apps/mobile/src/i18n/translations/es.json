@@ -2577,7 +2577,7 @@
   "4e18c52d87681416": "Abrir terminal",
   "e880959d9520231a": "Revisar cambios",
   "9e25940062052a95": "Copiar enlace de la PR o hilo",
-  "67f5b13c3c7bcd40": "Compartir con un invitado",
+  "0e255ee0cf81829b": "Compartir con invitados",
   "bf1d7ee7d6d7cea7": "Continuar en otra máquina",
   "6a433e2e6d1cfd88": "Nuevo hilo · {environment}",
   "fb49961cfffa5467": "Cerrar paleta de comandos",
@@ -5874,5 +5874,8 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
   "d0736cbb08e4e627": "GitHub Issues",
-  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected."
+  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
+  "5881e37841f176fc": "Cualquiera que tenga el enlace puede seguir este hilo en directo durante 24 horas. El enlace es de solo lectura.",
+  "3dc18daa860638cf": "Cualquiera que tenga el enlace puede seguir este hilo en directo durante 24 horas. El enlace es de solo lectura.",
+  "47a980b28739953d": "Este host creó un enlace de un solo uso que permite al invitado proponer mensajes."
 }

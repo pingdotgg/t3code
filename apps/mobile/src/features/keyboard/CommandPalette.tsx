@@ -423,7 +423,7 @@ export function CommandPalette(props: {
         actions.push({
           key: "shareWithGuest",
           kind: "action",
-          title: gt("Share with guest"),
+          title: gt("Share with guests"),
           searchTerms: ["share", "guest", "invite", "link", "teammate"],
           run: () => navigation.navigate("ThreadGuestShare", activeThreadRef),
         });

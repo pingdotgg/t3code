@@ -2581,7 +2581,7 @@
   "4e18c52d87681416": "Otwórz terminal",
   "e880959d9520231a": "Przejrzyj zmiany",
   "9e25940062052a95": "Skopiuj link PR lub wątek",
-  "67f5b13c3c7bcd40": "Udostępnij gościowi",
+  "0e255ee0cf81829b": "Udostępnij gościom",
   "6a433e2e6d1cfd88": "Nowy wątek · {environment}",
   "fb49961cfffa5467": "Zamknij paletę poleceń",
   "6fdd3baa7bafa38b": "Szukaj poleceń, projektów i wątków",
@@ -5882,5 +5882,8 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
   "d0736cbb08e4e627": "GitHub Issues",
-  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected."
+  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
+  "5881e37841f176fc": "Każdy, kto ma link, może śledzić ten wątek na żywo przez 24 godziny. Link pozwala tylko na odczyt.",
+  "3dc18daa860638cf": "Każdy, kto ma link, może śledzić ten wątek na żywo przez 24 godziny. Link pozwala tylko na odczyt.",
+  "47a980b28739953d": "Ten host utworzył jednorazowy link, który pozwala gościowi proponować wiadomości."
 }

@@ -122,6 +122,7 @@ export function decideGuestShareCommand(input: {
         createdAt: DateTime.formatIso(now),
         expiresAt: command.expiresAt,
         guestName: null,
+        ...(command.viewOnly ? { viewOnly: command.viewOnly } : {}),
         messages: [],
       });
     }
@@ -131,13 +132,14 @@ export function decideGuestShareCommand(input: {
       if (share === null || share.id !== command.shareId || isExpired(share, now)) {
         return Result.fail(GUEST_FAILURE.inactive);
       }
-      if (share.guestName !== null) return Result.fail(GUEST_FAILURE.used);
+      if (share.viewOnly || share.guestName !== null) return Result.fail(GUEST_FAILURE.used);
       return withShare({ ...share, guestName: command.guestName });
     }
     case "thread.guest-message.submit": {
       if (
         share === null ||
         share.id !== command.shareId ||
+        share.viewOnly ||
         share.guestName === null ||
         isExpired(share, now)
       ) {

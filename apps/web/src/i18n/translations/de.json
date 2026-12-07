@@ -1878,7 +1878,7 @@
   "a1fcc064a5cece14": "Thread kopieren",
   "2eb493c9e7a5fe9a": "Pull Request mit Thread verknüpfen",
   "abbbacfec60327d7": "Verknüpfte Elemente anzeigen",
-  "67f5b13c3c7bcd40": "Mit Gast teilen",
+  "0e255ee0cf81829b": "Mit Gästen teilen",
   "82da5b8b340217ac": "Agentensitzung neu starten",
   "963d099509eabcd6": "Die Agentensitzung wird neu gestartet",
   "71ed7c0da0b93c77": "Deine nächste Nachricht startet den Agenten neu. Diese Unterhaltung bleibt erhalten.",
@@ -3695,7 +3695,7 @@
   "50ddfa242f74c4b1": "{count, plural, one {{count} Gastnachricht wartet} other {{count} Gastnachrichten warten}}",
   "ed5eb75060e6513f": "Nachricht von {guestName} verwerfen",
   "438efc8205a48969": "Nachricht von {guestName} senden",
-  "1b8e5125412bfefb": "Mit Gast teilen",
+  "d8fd64a5b00560c8": "Mit Gästen teilen",
   "356ec2ce33231586": "Der Gast sieht den Thread wie du, einschließlich Befehlsausgabe und Überlegungen des Agenten. Jede Nachricht, die er sendet, wartet auf dich.",
   "abd89e9eefedf11b": "Fertig",
   "18d166056c1ab6ff": "Freigabe beenden",
@@ -13299,5 +13299,9 @@
   "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
   "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch",
   "d0736cbb08e4e627": "GitHub Issues",
-  "d89c0f8c9cc60ea7": "Chat-Trace-Details zurücksetzen"
+  "d89c0f8c9cc60ea7": "Chat-Trace-Details zurücksetzen",
+  "5881e37841f176fc": "Jeder mit dem Link kann diesen Thread 24 Stunden lang live verfolgen. Der Link erlaubt nur das Ansehen.",
+  "47a980b28739953d": "Dieser Host hat einen Einmal-Link erstellt, über den der Gast Nachrichten vorschlagen kann.",
+  "170024092befb7c0": "Bitte den Besitzer um einen neuen Link.",
+  "79e3d439788c4c37": "Thread ansehen"
 }

@@ -1878,7 +1878,7 @@
   "a1fcc064a5cece14": "스레드 복사",
   "2eb493c9e7a5fe9a": "스레드에 풀 리퀘스트 연결",
   "abbbacfec60327d7": "연결된 항목 표시",
-  "67f5b13c3c7bcd40": "게스트와 공유",
+  "0e255ee0cf81829b": "게스트와 공유",
   "82da5b8b340217ac": "에이전트 세션 다시 시작",
   "963d099509eabcd6": "에이전트 세션이 다시 시작됩니다",
   "71ed7c0da0b93c77": "다음 메시지를 보내면 에이전트가 다시 시작됩니다. 이 대화는 유지됩니다.",
@@ -3690,7 +3690,7 @@
   "50ddfa242f74c4b1": "{count, plural, other {게스트 메시지 {count}개 대기 중}}",
   "ed5eb75060e6513f": "{guestName}님의 메시지 닫기",
   "438efc8205a48969": "{guestName}님의 메시지 보내기",
-  "1b8e5125412bfefb": "게스트와 공유",
+  "d8fd64a5b00560c8": "게스트와 공유",
   "356ec2ce33231586": "게스트는 명령 출력과 에이전트의 추론을 포함해 스레드를 나와 똑같이 봅니다. 게스트가 보내는 각 메시지는 내 승인을 기다립니다.",
   "abd89e9eefedf11b": "완료",
   "18d166056c1ab6ff": "공유 중지",
@@ -13232,5 +13232,9 @@
   "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
   "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch",
   "d0736cbb08e4e627": "GitHub Issues",
-  "d89c0f8c9cc60ea7": "채팅 추적 세부 정보 재설정"
+  "d89c0f8c9cc60ea7": "채팅 추적 세부 정보 재설정",
+  "5881e37841f176fc": "링크가 있는 사람은 누구나 이 스레드를 24시간 동안 실시간으로 볼 수 있습니다. 링크는 읽기 전용입니다.",
+  "47a980b28739953d": "이 호스트는 게스트가 메시지를 제안할 수 있는 일회용 링크를 만들었습니다.",
+  "170024092befb7c0": "소유자에게 새 링크를 요청하세요.",
+  "79e3d439788c4c37": "스레드 보기"
 }

@@ -2581,7 +2581,7 @@
   "4e18c52d87681416": "Öppna terminal",
   "e880959d9520231a": "Granska ändringar",
   "9e25940062052a95": "Kopiera PR-länk eller tråd",
-  "67f5b13c3c7bcd40": "Dela med en gäst",
+  "0e255ee0cf81829b": "Dela med gäster",
   "bf1d7ee7d6d7cea7": "Fortsätt på en annan dator",
   "6a433e2e6d1cfd88": "Ny tråd · {environment}",
   "fb49961cfffa5467": "Stäng kommandopaletten",
@@ -5880,5 +5880,8 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Försökte söka efter pull requests} other {Försökte söka efter pull requests {count} gånger}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}",
   "d0736cbb08e4e627": "GitHub Issues",
-  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected."
+  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
+  "5881e37841f176fc": "Alla med länken kan följa den här tråden live i 24 timmar. Länken är skrivskyddad.",
+  "3dc18daa860638cf": "Alla med länken kan följa den här tråden live i 24 timmar. Länken är skrivskyddad.",
+  "47a980b28739953d": "Den här värden skapade en engångslänk som låter gästen föreslå meddelanden."
 }

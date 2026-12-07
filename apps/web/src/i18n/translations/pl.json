@@ -1879,7 +1879,7 @@
   "a1fcc064a5cece14": "Skopiuj wątek",
   "2eb493c9e7a5fe9a": "Powiąż pull request z wątkiem",
   "abbbacfec60327d7": "Pokaż powiązane elementy",
-  "67f5b13c3c7bcd40": "Udostępnij gościowi",
+  "0e255ee0cf81829b": "Udostępnij gościom",
   "82da5b8b340217ac": "Uruchom ponownie sesję agenta",
   "963d099509eabcd6": "Sesja agenta zostanie uruchomiona ponownie",
   "71ed7c0da0b93c77": "Twoja następna wiadomość zrestartuje agenta. Ta rozmowa zostanie zachowana.",
@@ -3693,7 +3693,7 @@
   "50ddfa242f74c4b1": "{count, plural, one {czeka {count} wiadomość gościa} few {czekają {count} wiadomości gościa} many {czeka {count} wiadomości gościa} other {czeka {count} wiadomości gościa}}",
   "ed5eb75060e6513f": "Zamknij wiadomość od {guestName}",
   "438efc8205a48969": "Wyślij wiadomość od {guestName}",
-  "1b8e5125412bfefb": "Udostępnij gościowi",
+  "d8fd64a5b00560c8": "Udostępnij gościom",
   "356ec2ce33231586": "Gość widzi wątek tak jak Ty, łącznie z wynikami poleceń i rozumowaniem agenta. Każda wiadomość od niego czeka na Ciebie.",
   "abd89e9eefedf11b": "Gotowe",
   "18d166056c1ab6ff": "Przestań udostępniać",
@@ -13307,5 +13307,9 @@
   "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
   "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch",
   "d0736cbb08e4e627": "GitHub Issues",
-  "d89c0f8c9cc60ea7": "Resetuj szczegóły śledzenia czatu"
+  "d89c0f8c9cc60ea7": "Resetuj szczegóły śledzenia czatu",
+  "5881e37841f176fc": "Każdy, kto ma link, może śledzić ten wątek na żywo przez 24 godziny. Link pozwala tylko na odczyt.",
+  "47a980b28739953d": "Ten host utworzył jednorazowy link, który pozwala gościowi proponować wiadomości.",
+  "170024092befb7c0": "Poproś właściciela o nowy link.",
+  "79e3d439788c4c37": "Obserwuj wątek"
 }

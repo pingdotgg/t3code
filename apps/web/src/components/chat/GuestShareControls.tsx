@@ -61,7 +61,7 @@ export function GuestShareDialogHost() {
 type CreateState =
   | { readonly status: "idle" }
   | { readonly status: "creating" }
-  | { readonly status: "created"; readonly url: string }
+  | { readonly status: "created"; readonly url: string; readonly viewOnly: boolean }
   | { readonly status: "failed"; readonly message: string };
 
 function GuestShareDialog({
@@ -92,10 +92,14 @@ function GuestShareDialog({
     setState({ status: "creating" });
     const result = await createGuestShare({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
+      input: { threadId: threadRef.threadId, viewOnly: true },
     });
     if (result._tag === "Success") {
-      setState({ status: "created", url: result.value.url });
+      setState({
+        status: "created",
+        url: result.value.url,
+        viewOnly: result.value.share.viewOnly === true,
+      });
       return;
     }
     if (isAtomCommandInterrupted(result)) {
@@ -119,13 +123,14 @@ function GuestShareDialog({
       <DialogPopup className="max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            <T>Share with guest</T>
+            <T>Share with guests</T>
           </DialogTitle>
           <DialogDescription>
-            <T>
-              The guest sees the thread as you do, including command output and the agent&apos;s
-              reasoning. Each message they send waits for you.
-            </T>
+            {state.status === "created" && !state.viewOnly
+              ? gt("This host created a single-use link that lets the guest propose messages.")
+              : gt(
+                  "Anyone with the link can watch this thread live for 24 hours. The link is view-only.",
+                )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -142,13 +147,11 @@ function GuestShareDialog({
                 {isCopied ? gt("Copied") : gt("Copy", { $context: "verb, copy the link" })}
               </Button>
             </div>
-          ) : (
+          ) : activeShare !== null ? (
             <p className="text-muted-foreground text-sm">
-              {activeShare !== null
-                ? gt("A new link ends the current one.")
-                : gt("The link works once and expires in 24 hours.")}
+              <T>A new link ends the current one.</T>
             </p>
-          )}
+          ) : null}
           {state.status === "failed" ? (
             <p role="alert" className="text-destructive text-xs">
               {state.message}

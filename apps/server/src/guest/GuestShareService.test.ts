@@ -224,6 +224,57 @@ it.effect("counts a guest joining and sending, without their name or text", () =
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("streams a reusable viewer link to several guests and revokes all of them", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares } = yield* shareThread;
+    const { url, share } = yield* guestShares.create({ threadId, viewOnly: true });
+    assert.isTrue(url.startsWith("https://env.t3.test/guest?view=1#"));
+    assert.equal(Date.parse(share.expiresAt) - Date.parse(share.createdAt), GUEST_SHARE_TTL_MS);
+    const credential = url.slice(url.indexOf("#") + 1);
+    const guests = yield* Effect.all(
+      Array.from({ length: 3 }, () => guestShares.redeem({ credential })),
+      { concurrency: "unbounded" },
+    );
+    const streams = yield* Effect.forEach(guests, ({ token, shareId }) =>
+      Effect.gen(function* () {
+        assert.equal((yield* Effect.flip(guestShares.check(token, "write"))).reason, "view_only");
+        assert.equal(
+          (yield* Effect.flip(guestShares.submit(token, { shareId, text: "Hello" }, []))).reason,
+          "view_only",
+        );
+        return yield* guestShares.stream(token);
+      }),
+    );
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("viewer-update"),
+      threadId,
+      messageId: MessageId.make("message:viewer-update"),
+      text: "Live update for all viewers",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.close",
+      commandId: CommandId.make("close-viewer-link"),
+      threadId,
+    });
+    yield* TestClock.adjust("1 second");
+    for (const stream of streams) {
+      const events = Array.from(yield* Stream.runCollect(stream));
+      assert.equal(events[0]?.type === "view" && events[0].view.viewOnly, true);
+      assert.include(JSON.stringify(events), "Live update for all viewers");
+      assert.equal(events.at(-1)?.type, "ended");
+    }
+    for (const { token } of guests) {
+      assert.equal((yield* Effect.flip(guestShares.check(token))).reason, "inactive");
+    }
+    assert.equal((yield* Effect.flip(guestShares.redeem({ credential }))).reason, "invalid");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("streams the owner's thread events after the share and a snapshot", () =>
   Effect.gen(function* () {
     const { orchestrator, guestShares, credential } = yield* shareThread;

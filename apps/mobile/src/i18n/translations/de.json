@@ -2581,7 +2581,7 @@
   "4e18c52d87681416": "Terminal öffnen",
   "e880959d9520231a": "Änderungen prüfen",
   "9e25940062052a95": "PR-Link oder Thread kopieren",
-  "67f5b13c3c7bcd40": "Mit Gast teilen",
+  "0e255ee0cf81829b": "Mit Gästen teilen",
   "bf1d7ee7d6d7cea7": "Auf einem anderen Rechner fortsetzen",
   "6a433e2e6d1cfd88": "Neuer Thread · {environment}",
   "fb49961cfffa5467": "Befehlspalette schließen",
@@ -5880,5 +5880,8 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
   "d0736cbb08e4e627": "GitHub Issues",
-  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected."
+  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
+  "5881e37841f176fc": "Jeder mit dem Link kann diesen Thread 24 Stunden lang live verfolgen. Der Link erlaubt nur das Ansehen.",
+  "3dc18daa860638cf": "Jeder mit dem Link kann diesen Thread 24 Stunden lang live verfolgen. Der Link erlaubt nur das Ansehen.",
+  "47a980b28739953d": "Dieser Host hat einen Einmal-Link erstellt, über den der Gast Nachrichten vorschlagen kann."
 }

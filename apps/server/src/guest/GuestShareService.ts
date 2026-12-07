@@ -3,6 +3,7 @@ import {
   ChatAttachmentId,
   CommandId,
   GUEST_SHARE_TTL_MS,
+  GUEST_VIEW_PARAM,
   GuestMessageId,
   GuestShareCreateError,
   type GuestShareCreateInput,
@@ -85,6 +86,7 @@ const GUEST_ACCESS_MESSAGES = {
   stale_page: "This page is for an older guest link. Reload it to continue.",
   unavailable: "This item is not available.",
   rejected: "The owner's server rejected this request.",
+  view_only: "This guest link is view-only.",
   empty: "Write a message or attach a file.",
   too_many_files: "Attach up to 4 files to a message.",
   too_large: "Attached files can total up to 10 MB per message.",
@@ -104,6 +106,7 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
       "stale_page",
       "unavailable",
       "rejected",
+      "view_only",
       "empty",
       "too_many_files",
       "too_large",
@@ -152,7 +155,10 @@ export class GuestShareService extends Context.Service<
       GuestShareAccessError
     >;
     /** Succeeds while the session can still open its share. */
-    readonly check: (session: string) => Effect.Effect<void, GuestShareAccessError>;
+    readonly check: (
+      session: string,
+      purpose?: "write",
+    ) => Effect.Effect<void, GuestShareAccessError>;
     /** Stores the guest's files as the thread's attachments and records the message with them. */
     readonly submit: (
       session: string,
@@ -320,7 +326,7 @@ const make = Effect.gen(function* () {
   /** Checks a token against the live share: same id, not expired, and Connect still serving it. */
   const authorize = Effect.fn("GuestShareService.authorize")(function* (
     token: string,
-    kind: "invite" | "session",
+    kind: "invite" | "session" | "write",
   ) {
     const claims = yield* kind === "invite" ? verifyInvite(token) : verifySession(token);
     if (Option.isNone(claims)) {
@@ -338,10 +344,13 @@ const make = Effect.gen(function* () {
       thread.archivedAt !== null ||
       thread.deletedAt !== null ||
       DateTime.toEpochMillis(now) >= Date.parse(share.expiresAt) ||
-      (kind === "session" && share.guestName === null) ||
+      (kind !== "invite" && !share.viewOnly && share.guestName === null) ||
       (yield* connectHostname) !== share.host
     ) {
       return yield* inactive;
+    }
+    if (kind === "write" && share.viewOnly) {
+      return yield* new GuestShareAccessError({ reason: "view_only" });
     }
     return { thread, share };
   });
@@ -365,6 +374,7 @@ const make = Effect.gen(function* () {
         shareId,
         host,
         expiresAt,
+        ...(input.viewOnly ? { viewOnly: input.viewOnly } : {}),
       })
       .pipe(Effect.mapError(() => new GuestShareCreateError({ reason: "thread_unavailable" })));
     const { thread } = yield* orchestrator
@@ -374,26 +384,35 @@ const make = Effect.gen(function* () {
       return yield* new GuestShareCreateError({ reason: "changed" });
     }
     const credential = yield* signInvite(shareId);
-    return { url: `https://${host}/guest#${credential}`, share: thread.guestShare };
+    const query = thread.guestShare.viewOnly ? `?${GUEST_VIEW_PARAM}=1` : "";
+    return { url: `https://${host}/guest${query}#${credential}`, share: thread.guestShare };
   });
 
   const redeem = Effect.fn("GuestShareService.redeem")(function* (request: GuestRedeemRequest) {
     const { thread, share } = yield* authorize(request.credential, "invite");
-    yield* dispatchGuestCommand({
-      type: "thread.guest-share.redeem",
-      commandId: yield* commandId("redeem"),
-      threadId: thread.id,
-      shareId: share.id,
-      guestName: request.name,
-    });
+    if (!share.viewOnly) {
+      if (request.name === undefined) {
+        return yield* new GuestShareAccessError({ reason: "invalid" });
+      }
+      yield* dispatchGuestCommand({
+        type: "thread.guest-share.redeem",
+        commandId: yield* commandId("redeem"),
+        threadId: thread.id,
+        shareId: share.id,
+        guestName: request.name,
+      });
+    }
     // Guests have no client connection, so their events carry no surface.
     yield* analytics.record("feature.used", { feature: "guest_share.join" });
     const token = yield* signSession({ kind: "session", threadId: thread.id, shareId: share.id });
     return { token, shareId: share.id };
   });
 
-  const check = Effect.fn("GuestShareService.check")(function* (session: string) {
-    yield* authorize(session, "session");
+  const check = Effect.fn("GuestShareService.check")(function* (
+    session: string,
+    purpose?: "write",
+  ) {
+    yield* authorize(session, purpose ?? "session");
   });
 
   const uploadFailed = new GuestShareAccessError({ reason: "rejected" });
@@ -467,7 +486,7 @@ const make = Effect.gen(function* () {
     request: GuestSubmitRequest,
     uploads: ReadonlyArray<GuestUpload>,
   ) {
-    const { thread, share } = yield* authorize(session, "session");
+    const { thread, share } = yield* authorize(session, "write");
     if (request.shareId !== share.id) {
       return yield* new GuestShareAccessError({ reason: "stale_page" });
     }

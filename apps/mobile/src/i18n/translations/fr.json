@@ -2577,7 +2577,7 @@
   "4e18c52d87681416": "Ouvrir le terminal",
   "e880959d9520231a": "Vérifier les modifications",
   "9e25940062052a95": "Copier le lien de la PR ou le fil",
-  "67f5b13c3c7bcd40": "Partager avec un invité",
+  "0e255ee0cf81829b": "Partager avec des invités",
   "bf1d7ee7d6d7cea7": "Continuer sur une autre machine",
   "6a433e2e6d1cfd88": "Nouveau fil · {environment}",
   "fb49961cfffa5467": "Fermer la palette de commandes",
@@ -5874,5 +5874,8 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentative de recherche de pull requests} other {{count} tentatives de recherche de pull requests}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}",
   "d0736cbb08e4e627": "GitHub Issues",
-  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected."
+  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
+  "5881e37841f176fc": "Toute personne disposant du lien peut suivre ce fil en direct pendant 24 heures. Le lien est en lecture seule.",
+  "3dc18daa860638cf": "Toute personne disposant du lien peut suivre ce fil en direct pendant 24 heures. Le lien est en lecture seule.",
+  "47a980b28739953d": "Cet hôte a créé un lien à usage unique qui permet à l’invité de proposer des messages."
 }

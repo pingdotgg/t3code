@@ -1879,7 +1879,7 @@
   "a1fcc064a5cece14": "Copiar hilo",
   "2eb493c9e7a5fe9a": "Vincular una pull request al hilo",
   "abbbacfec60327d7": "Mostrar elementos vinculados",
-  "67f5b13c3c7bcd40": "Compartir con un invitado",
+  "0e255ee0cf81829b": "Compartir con invitados",
   "82da5b8b340217ac": "Reiniciar sesión del agente",
   "963d099509eabcd6": "La sesión del agente se reiniciará",
   "71ed7c0da0b93c77": "Tu próximo mensaje reinicia el agente. Esta conversación se conserva.",
@@ -3694,7 +3694,7 @@
   "50ddfa242f74c4b1": "{count, plural, one {{count} mensaje de invitado en espera} other {{count} mensajes de invitado en espera}}",
   "ed5eb75060e6513f": "Descartar el mensaje de {guestName}",
   "438efc8205a48969": "Enviar el mensaje de {guestName}",
-  "1b8e5125412bfefb": "Compartir con un invitado",
+  "d8fd64a5b00560c8": "Compartir con invitados",
   "356ec2ce33231586": "El invitado ve el hilo igual que tú, incluida la salida de los comandos y el razonamiento del agente. Cada mensaje que envía espera tu aprobación.",
   "abd89e9eefedf11b": "Listo",
   "18d166056c1ab6ff": "Dejar de compartir",
@@ -13294,5 +13294,9 @@
   "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
   "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch",
   "d0736cbb08e4e627": "GitHub Issues",
-  "d89c0f8c9cc60ea7": "Restablecer los detalles de la traza del chat"
+  "d89c0f8c9cc60ea7": "Restablecer los detalles de la traza del chat",
+  "5881e37841f176fc": "Cualquiera que tenga el enlace puede seguir este hilo en directo durante 24 horas. El enlace es de solo lectura.",
+  "47a980b28739953d": "Este host creó un enlace de un solo uso que permite al invitado proponer mensajes.",
+  "170024092befb7c0": "Pide al propietario un enlace nuevo.",
+  "79e3d439788c4c37": "Ver hilo"
 }

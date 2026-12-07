@@ -1879,7 +1879,7 @@
   "a1fcc064a5cece14": "复制会话",
   "2eb493c9e7a5fe9a": "为会话关联 PR",
   "abbbacfec60327d7": "显示已关联项",
-  "67f5b13c3c7bcd40": "与访客共享",
+  "0e255ee0cf81829b": "与访客分享",
   "82da5b8b340217ac": "重启智能体会话",
   "963d099509eabcd6": "智能体会话将重启",
   "71ed7c0da0b93c77": "你的下一条消息将重启智能体，当前对话会保留。",
@@ -3699,7 +3699,7 @@
   "50ddfa242f74c4b1": "{count, plural, other {{count} 条访客消息待处理}}",
   "ed5eb75060e6513f": "关闭来自 {guestName} 的消息",
   "438efc8205a48969": "发送来自 {guestName} 的消息",
-  "1b8e5125412bfefb": "与访客共享",
+  "d8fd64a5b00560c8": "与访客分享",
   "356ec2ce33231586": "访客看到的会话与你相同，包括命令输出和智能体的推理过程。访客发送的每条消息都需要你处理。",
   "abd89e9eefedf11b": "完成",
   "18d166056c1ab6ff": "停止分享",
@@ -13313,5 +13313,9 @@
   "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
   "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch",
   "d0736cbb08e4e627": "GitHub Issues",
-  "d89c0f8c9cc60ea7": "重置聊天跟踪详情"
+  "d89c0f8c9cc60ea7": "重置聊天跟踪详情",
+  "5881e37841f176fc": "拥有链接的人都可以在 24 小时内实时查看此会话。该链接仅供查看。",
+  "47a980b28739953d": "此主机创建了一个一次性链接，访客可以通过它提议发送消息。",
+  "170024092befb7c0": "请向所有者索取新链接。",
+  "79e3d439788c4c37": "查看会话"
 }
