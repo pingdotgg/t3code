@@ -22028,6 +22028,7 @@
   "693a46777fff9c2c": "Lit sa base de données d’utilisation, ainsi que sa clé Go pour demander à OpenCode vos limites Go.",
   "642b2fc0473884a4": "Lit son historique de conversations, ainsi que sa connexion pour demander à Google vos limites.",
   "c28218a21b0c1bc4": "Demande à Grok Build l’utilisation de votre compte, avec la clé d’API fournie à T3 Code.",
+  "4502174851148148": "Reads its session history, and its ChatGPT sign-in to name your account.",
   "dd05e52097323d6a": "Lit son historique de sessions.",
   "7c9ec5cf59c9dbda": "En avance : consommation plus rapide que l’écoulement de la fenêtre",
   "5c8b7faca2aff2b3": "Au rythme de la fenêtre",

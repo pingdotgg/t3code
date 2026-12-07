@@ -20978,6 +20978,7 @@
   "693a46777fff9c2c": "使用状況データベースと、OpenCode に Go の上限を問い合わせるための Go キーを読み取ります。",
   "642b2fc0473884a4": "会話履歴と、Google に上限を問い合わせるためのサインイン情報を読み取ります。",
   "c28218a21b0c1bc4": "T3 Code に設定した API キーを使って、Grok Build にアカウントの使用状況を問い合わせます。",
+  "4502174851148148": "Reads its session history, and its ChatGPT sign-in to name your account.",
   "dd05e52097323d6a": "セッション履歴を読み取ります。",
   "7c9ec5cf59c9dbda": "ペース超過: 期間の経過より速く消費しています",
   "5c8b7faca2aff2b3": "期間に対して適正なペース",

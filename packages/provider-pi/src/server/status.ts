@@ -3,8 +3,10 @@ import {
   ProviderDriverKind,
   type CustomModelSetting,
   type ServerProvider,
+  type ServerProviderAuth,
   type ServerProviderModel,
 } from "@t3tools/contracts";
+import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import type { PiSettings } from "../settings.ts";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -81,6 +83,8 @@ const PI_DEFAULT_MODEL: ServerProviderModel = {
 interface PiDiscovery extends PiDiscoveredCommands {
   readonly models: ReadonlyArray<ServerProviderModel>;
   readonly authenticated: boolean;
+  /** The provider of Pi's active model, whose sign-in names the account. */
+  readonly activeProvider: string | undefined;
   /** Pi's active model when Pi lists no model of its provider, so it cannot start a turn. */
   readonly unavailableActiveModel: { readonly provider: string; readonly id: string } | undefined;
   /** Pi without extensions can load no model, so text generation fails for every entry. */
@@ -290,6 +294,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
     slashCommands: withPiBuiltinSlashCommands(slashCommands),
     skills,
     authenticated: discoveredModels.length > 0,
+    activeProvider,
     unavailableActiveModel:
       activeProvider !== undefined &&
       activeModelId !== undefined &&
@@ -437,6 +442,10 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   environment: NodeJS.ProcessEnv = process.env,
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
+  readAccount: (
+    activeProvider: string | undefined,
+  ) => Effect.Effect<Pick<ServerProviderAuth, "email" | "emailUnavailable">> = () =>
+    Effect.succeed({}),
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const fallbackModels = piModelsFromSettings(piSettings.customModels);
@@ -651,9 +660,18 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version,
         // Other Pi models still work when only the default is unavailable, so keep the picker usable.
         status: discovery.authenticated ? "ready" : "warning",
-        auth: { status: discovery.authenticated ? "authenticated" : "unauthenticated", type: "pi" },
+        auth: {
+          status: discovery.authenticated ? "authenticated" : "unauthenticated",
+          type: "pi",
+          ...(discovery.authenticated ? yield* readAccount(discovery.activeProvider) : {}),
+        },
         ...(message === undefined ? {} : { message }),
       },
+    }),
+    usageLimits: makeUnavailableUsageLimits({
+      checkedAt,
+      reason: "unsupported",
+      message: "Pi has no usage command and reads no limits from its providers.",
     }),
     ...(discovery.textGenerationUnavailable ? { supportsTextGeneration: false } : {}),
   };
