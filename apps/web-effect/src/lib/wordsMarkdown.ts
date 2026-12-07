@@ -43,6 +43,7 @@ import {
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
+import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 
 import { LINK_HERE } from "../model.ts";
@@ -67,6 +68,7 @@ import {
   isFileChipMenuAction,
   type FileChipGesture,
 } from "./markdown/fileLinks.ts";
+import { preserveBareAnchorPlaceholders } from "./markdown/bareAnchors.ts";
 import { replaceWithCitationCard } from "./markdown/citations.ts";
 import { breakSoftLines, drawContextChips, MarkdownContextChip } from "./markdown/contextChips.ts";
 import {
@@ -226,7 +228,7 @@ function renderUncachedWordsHtml(
       wordsRenderOptions(sourcePositions, userMessage, math),
     );
     const rawHtml = decoder.decode(bytes);
-    return DOMPurify.sanitize(rawHtml, {
+    return DOMPurify.sanitize(userMessage ? rawHtml : preserveBareAnchorPlaceholders(rawHtml), {
       USE_PROFILES: { html: true, svg: true, svgFilters: true },
       ADD_ATTR: ["target", "rel", "class"],
       // DOMPurify's own list plus `t3-thread:`, the links agents write to other threads,
@@ -1016,10 +1018,23 @@ function decorateExternalLink(anchor: HTMLAnchorElement, host: string) {
   anchor.replaceChildren(lead, ...rest);
 }
 
-function autolink(node: HTMLElement, find: (text: string) => ReadonlyArray<ReferenceAutolink>) {
+type TextLink = Pick<ReferenceAutolink, "index" | "text" | "label" | "url"> & {
+  readonly kind?: ReferenceAutolink["kind"];
+};
+
+/** apps/web's remarkLinkAbsoluteFilePaths: a bare absolute file path in prose links to itself. */
+const absoluteFilePathLinks = (text: string): ReadonlyArray<TextLink> =>
+  absoluteFilePathMatches(text).map(({ index, path }) => ({
+    index,
+    text: path,
+    label: path,
+    url: path,
+  }));
+
+function autolink(node: HTMLElement, find: (text: string) => ReadonlyArray<TextLink>) {
   const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
     acceptNode: (text) =>
-      text.parentElement?.closest("a, code, pre")
+      text.parentElement?.closest("a, code, pre, svg")
         ? NodeFilter.FILTER_REJECT
         : NodeFilter.FILTER_ACCEPT,
   });
@@ -1040,7 +1055,7 @@ function autolink(node: HTMLElement, find: (text: string) => ReadonlyArray<Refer
       const anchor = document.createElement("a");
       anchor.href = reference.url;
       anchor.textContent = reference.label;
-      anchor.dataset.pullRequestAutolink = reference.kind;
+      if (reference.kind !== undefined) anchor.dataset.pullRequestAutolink = reference.kind;
       parts.push(anchor);
       start = reference.index + reference.text.length;
     }
@@ -1278,6 +1293,7 @@ function renderMarkdown(
       handlers.openFiles,
     );
     node.replaceChildren(template.content);
+    autolink(node, absoluteFilePathLinks);
     const find = changeRequestReferenceAutolinker(input.changeRequest);
     if (find !== null) autolink(node, find);
     // Ahead of file chips, which would read a citation's path as a file.
