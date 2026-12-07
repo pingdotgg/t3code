@@ -427,7 +427,7 @@ function sessionScopedArtifactThreadId(
     case "turn_item.updated":
       if (event.turnItem.type === "command_execution")
         return event.sessionScoped === true ? event.turnItem.threadId : undefined;
-      return event.turnItem.runId === null &&
+      return (event.turnItem.runId === null || event.sessionScoped === true) &&
         (event.turnItem.type === "approval_request" || event.turnItem.type === "user_input_request")
         ? event.turnItem.threadId
         : undefined;
