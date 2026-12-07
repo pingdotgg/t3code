@@ -95,6 +95,25 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown, { breaks: true })).toBe(
       '<p dir="ltr">one<br>\ntwo <strong>three<br>\nfour</strong></p>\n<ul dir="ltr">\n<li>item<br>\nnext\n<ul>\n<li>sub</li>\n</ul>\n</li>\n</ul>\n<pre><code>kept\nlines\n</code></pre>',
     );
+    // An underlined heading written over two lines keeps both, as remark-breaks broke them.
+    expect(wordsHtml("Plan for today\nthen tomorrow\n===", { breaks: true })).toBe(
+      '<h1 id="user-content-plan-for-todaythen-tomorrow" dir="ltr">Plan for today<br>\nthen tomorrow</h1>',
+    );
+    // A heading tag named in code leaves the heading Markdown, raw HTML escaped or not.
+    for (const escapeHtml of [false, true]) {
+      expect(
+        wordsHtml("Plan for today\nthen tomorrow\n===\n\nUse `<h2>` here.", {
+          breaks: true,
+          escapeHtml,
+        }),
+      ).toContain("Plan for today<br>");
+    }
+    // Without breaks a heading keeps main's lines, images included.
+    expect(wordsHtml("Caption\n![x](u)\n===")).not.toContain("<br>");
+    // A raw HTML heading keeps its lines as written.
+    expect(wordsHtml("<div>\n<h2>\n  Summary\n</h2>\n</div>", { breaks: true })).toBe(
+      '<div dir="ltr">\n<h2 id="user-content-summary">\n  Summary\n</h2>\n</div>',
+    );
     const rawHtml =
       '<p align="center">\n  <img src="https://x.dev/a.png" width="400">\n</p>\n\n<ul>\n<li>\none\ntwo\n</li>\n</ul>';
     expect(wordsHtml(rawHtml, { breaks: true })).toBe(
@@ -158,6 +177,19 @@ describe("wordsHast", () => {
     };
     visitMath(wordsHast(withInsight, { ...ASSISTANT, math: true, insights: true }));
     expect(mathSlices).toEqual(["$x^2$", "$$\ny = 1\n$$", "$z$"]);
+  });
+
+  it("drops the line ending right after a raw HTML <pre>, as an HTML parser does", () => {
+    const preText = (markdown: string) => {
+      const pre = wordsHast(markdown, ASSISTANT).children.find(
+        (node): node is Element => node.type === "element" && node.tagName === "pre",
+      );
+      return pre?.children.map((node) => (node.type === "text" ? node.value : "")).join("");
+    };
+    expect(preText("<pre>\n$ npm install\n</pre>")).toBe("$ npm install\n");
+    expect(preText("<pre>\r\n$ npm install\r\n</pre>")).toBe("$ npm install\n");
+    expect(preText("<pre>\n\nafter a blank line\n</pre>")).toBe("\nafter a blank line\n");
+    expect(preText("<pre>  kept indent\n</pre>")).toBe("  kept indent\n");
   });
 
   it("shows raw HTML as its text when asked", () => {

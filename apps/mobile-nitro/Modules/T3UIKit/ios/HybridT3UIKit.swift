@@ -453,6 +453,10 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func preloadSymbols(symbols: [SymbolPreload]) throws {
+    MainActor.assumeIsolated { HybridSymbolIconView.preload(symbols) }
+  }
+
   func rasterizeSvg(svg: String, pixelSize: Double) throws -> any Promise<ArrayBuffer> {
     return .async {
       try ArrayBuffer.copy(data: try SvgRasterizer.png(Data(svg.utf8), pixelSize: pixelSize))
@@ -648,7 +652,7 @@ private final class DatePickerController: UIViewController,
 }
 
 @MainActor
-private func topViewController() -> UIViewController? {
+func topViewController() -> UIViewController? {
   let window = UIApplication.shared.connectedScenes
     .compactMap { ($0 as? UIWindowScene)?.keyWindow }
     .first
