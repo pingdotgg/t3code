@@ -212,10 +212,15 @@ private constructor(
     textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize)
     textView.setLinkTextColor(style.linkColor)
     val selfRef = WeakReference(this)
-    val rendered = renderCached(markdown, styleJson, linksJson, style, links, density, preserveSoftBreaks) {
+    // What this render caches, which may no longer be what the view shows when its image arrives.
+    val shown = markdown
+    val shownStyle = styleJson
+    val shownLinks = linksJson
+    val softBreaks = preserveSoftBreaks
+    val rendered = renderCached(shown, shownStyle, shownLinks, style, links, density, softBreaks) {
       mainHandler.post {
         val host = selfRef.get() ?: return@post
-        host.onImageBitmapLoaded()
+        host.onImageBitmapLoaded(cacheKey(shownStyle, shownLinks, density, softBreaks, shown))
       }
     }
     textView.text = rendered
@@ -223,11 +228,13 @@ private constructor(
     nativeState.layoutNode.markDirty()
   }
 
-  private fun onImageBitmapLoaded() {
-    // Evict stale rendered cache entry containing placeholder and re-render with loaded bitmap.
-    val density = textView.resources.displayMetrics.density
-    val key = cacheKey(styleJson, linksJson, density, preserveSoftBreaks, markdown)
+  private fun onImageBitmapLoaded(key: String) {
+    // Evict stale rendered cache entry containing placeholder and re-render with loaded bitmap:
+    // the render that asked for the image, and what the view shows now, which may be a prewarmed
+    // entry with the same image and nobody waiting for it.
     renderedCache.remove(key)
+    val density = textView.resources.displayMetrics.density
+    renderedCache.remove(cacheKey(styleJson, linksJson, density, preserveSoftBreaks, markdown))
     applyRenderedMarkdown()
     onLayoutInvalidatedListener?.callAndForget()
   }
@@ -878,23 +885,34 @@ private constructor(
             sb.setSpan(LeadingMarginSpan.Standard(itemIndent, itemMargin), itemStart, sb.length, EXCLUSIVE)
             itemStart = -1
           }
+          var itemBreak = false
+          // An indented line continues the item above it.
+          fun continuesItem(at: Int): Boolean {
+            val next = lines.getOrNull(at) ?: return false
+            return next.isNotBlank() &&
+              next.startsWith("  ") &&
+              !UL_RE.matches(next) &&
+              !OL_RE.matches(next) &&
+              !startsBlock(next.trim())
+          }
           while (i < lines.size) {
             val cur = lines[i]
             val u = UL_RE.matchEntire(cur)
             val o = if (u == null) OL_RE.matchEntire(cur) else null
             if (u == null && o == null) {
-              // An indented line continues the item above it.
-              val continuation = cur.trim()
-              if (
-                itemStart < 0 ||
-                  continuation.isEmpty() ||
-                  !cur.startsWith("  ") ||
-                  startsBlock(continuation)
-              ) {
-                break
+              if (itemStart < 0 || !continuesItem(i)) break
+              if (itemBreak || context.softBreaks) {
+                // The line after a break is a paragraph of its own, which hangs at the item's text.
+                closeItem()
+                sb.append('\n')
+                itemStart = sb.length
+                itemIndent = itemMargin
+              } else {
+                sb.append(' ')
               }
-              sb.append(' ')
-              appendInline(sb, continuation, context)
+              val drawn = markdownLine(cur, continuesItem(i + 1))
+              itemBreak = drawn.hardBreak
+              appendInline(sb, drawn.text, context)
               i++
               continue
             }
@@ -930,7 +948,9 @@ private constructor(
               itemStart + marker.length,
               EXCLUSIVE,
             )
-            appendInline(sb, body.trimEnd(), context)
+            val drawn = markdownLine(body, continuesItem(i + 1))
+            itemBreak = drawn.hardBreak
+            appendInline(sb, drawn.text, context)
             i++
           }
           closeItem()
@@ -949,10 +969,15 @@ private constructor(
             break
           }
           if (sb.length > paraStart) sb.append(if (hardBreak || context.softBreaks) '\n' else ' ')
-          val continues = i + 1 < lines.size && lines[i + 1].isNotBlank()
-          val backslash = continues && curTrim.endsWith("\\") && !curTrim.endsWith("\\\\")
-          hardBreak = backslash || cur.endsWith("  ")
-          appendInline(sb, if (backslash) curTrim.dropLast(1) else curTrim, context)
+          val next = lines.getOrNull(i + 1)
+          val continues = next != null &&
+            next.isNotBlank() &&
+            !startsBlock(next.trim()) &&
+            !UL_RE.matches(next) &&
+            !OL_RE.matches(next)
+          val drawn = markdownLine(cur, continues)
+          hardBreak = drawn.hardBreak
+          appendInline(sb, drawn.text, context)
           i++
         }
         if (sb.length > paraStart) {
