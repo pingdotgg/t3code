@@ -468,8 +468,17 @@ function claudeCommand(text: string): { readonly text: string; readonly titleTex
   return { text: args.length === 0 ? name : `${name} ${args}`, titleText: args };
 }
 
+// Claude Desktop injects this reminder into sessions without a chosen folder.
+const CLAUDE_DESKTOP_SCRATCH_REMINDER =
+  /^<system-reminder>\s*The user started this session without choosing a project folder, so your working directory is a scratch workspace the app created for it:[\s\S]*?<\/system-reminder>(?:\r?\n)?/;
+
 /** What a Claude user turn shows the user typed, and the part of it that may name the thread. */
 function claudeUserText(text: string): { readonly text: string; readonly titleText: string } {
+  const reminder = CLAUDE_DESKTOP_SCRATCH_REMINDER.exec(text);
+  if (reminder !== null) {
+    const request = text.slice(reminder[0].length);
+    return { text: request, titleText: request };
+  }
   const outputEnd = claudeUiOutputEnd(text);
   if (
     outputEnd === text.length ||
