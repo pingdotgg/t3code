@@ -47,6 +47,50 @@
       "summary": "The server pushes thread alerts (input needed, run finished or failed) straight to subscribed browsers over Web Push with its own VAPID key, without a relay or account",
       "terms": ["web push", "service worker notifications", "pwa push notifications", "vapid"],
       "upstream": ["https://github.com/pingdotgg/t3code/pull/6308"]
+    },
+    {
+      "id": "providers-readout",
+      "summary": "t3 providers [--json] [--watch] and GET /api/providers print each provider instance's auth status, account email (or why it is unknown, via emailUnavailable) and usage limits; --watch long-polls one JSON line per change",
+      "terms": [
+        "t3 providers",
+        "providers cli json",
+        "provider account email",
+        "usage limits cli",
+        "providers readout"
+      ],
+      "upstream": []
+    },
+    {
+      "id": "pi-usage-limits",
+      "summary": "Pi model errors naming an account limit (Codex usage limit, ChatGPT plan limit with its reset) fail the turn as usage_limit; the snapshot names the ChatGPT account from Pi's auth.json",
+      "terms": [
+        "pi usage limit",
+        "pi usage_limit",
+        "pi chatgpt usage limit",
+        "provider-pi usage limit"
+      ],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/pull/33283",
+        "https://github.com/pingdotgg/t3code/issues/33247"
+      ]
+    },
+    {
+      "id": "fx-usage-limits",
+      "summary": "Port of upstream #48314 (fx limits in Usage); drop the port commit at the rebase that brings the upstream merge",
+      "terms": ["fx usage limits", "fx usage --json", "fx token pass", "fx credits"],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/48314"]
+    },
+    {
+      "id": "fx-parked-out-of-credits",
+      "summary": "An fx turn fx parks on an exhausted account (modelResponseRecovery need_user quota or daily_limit) is cancelled and fails as usage_limit, through a parkedTurnFailure hook on ACP flavors",
+      "terms": ["fx out of credits", "fx usage_limit", "modelResponseRecovery", "fx daily limit"],
+      "upstream": []
+    },
+    {
+      "id": "kiro-usage-limits",
+      "summary": "Kiro's monthly usage limit error fails the turn as usage_limit; Kiro credits are read from kiro-cli /usage on a user's limits refresh",
+      "terms": ["kiro monthly usage limit", "kiro usage limits", "kiro credits", "kiro-cli usage"],
+      "upstream": []
     }
   ]
 }
