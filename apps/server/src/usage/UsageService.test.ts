@@ -12,6 +12,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import {
   EnvironmentId,
@@ -2603,7 +2604,7 @@ describe("UsageService", () => {
 
   it.effect.each([
     { label: "a symlinked root", symlinkFile: false },
-    { label: "a symlinked root and file", symlinkFile: true },
+    ...(symlinksSupported ? [{ label: "a symlinked root and file", symlinkFile: true }] : []),
   ])("counts Pi usage scoped by a transcript path through $label", ({ symlinkFile }) =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
@@ -2938,6 +2939,316 @@ describe("UsageService", () => {
         ),
       );
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses scoped walk reuse when transcript roots overlap", () =>
+    Effect.gen(function* () {
+      const { home, transcript, settings } = yield* setup;
+      const claudeProjects = NodePath.join(home, "claude", "projects");
+      const nestedCodexHome = NodePath.join(claudeProjects, "nested-codex");
+      const codexRollout = NodePath.join(nestedCodexHome, "sessions", "rollout.jsonl");
+      const threadId = ThreadId.make("usage-nested-roots");
+      const start = DateTime.makeUnsafe("2026-08-01T09:00:00Z");
+      yield* TestClock.setTime(Date.parse("2026-08-01T10:01:00Z"));
+      const getThreadRecords = (() =>
+        Effect.succeed({
+          thread: { createdAt: start },
+          runs: [
+            {
+              id: RunId.make("nested-roots-run"),
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              startedAt: start,
+              completedAt: DateTime.makeUnsafe("2026-08-01T10:00:30Z"),
+            },
+          ],
+          providerThreads: [
+            {
+              appThreadId: threadId,
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              nativeThreadRef: { nativeId: "session-1" },
+            },
+            {
+              appThreadId: threadId,
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              nativeThreadRef: { nativeId: "codex-nested" },
+            },
+          ],
+          subagents: [],
+          attempts: [],
+        })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
+
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.dirname(codexRollout), { recursive: true });
+        await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+        await NodeFSP.writeFile(
+          codexRollout,
+          [
+            {
+              type: "session_meta",
+              timestamp: "2026-08-01T09:30:00Z",
+              payload: { id: "codex-nested" },
+            },
+            { type: "turn_context", payload: { model: "gpt-6-astra" } },
+            {
+              type: "event_msg",
+              timestamp: "2026-08-01T10:00:00Z",
+              payload: {
+                type: "token_count",
+                info: {
+                  last_token_usage: { input_tokens: 10, output_tokens: 7, total_tokens: 17 },
+                  total_token_usage: { input_tokens: 10, output_tokens: 7, total_tokens: 17 },
+                },
+              },
+            },
+          ]
+            .map((line) => encodeUnknownJsonString(line))
+            .join("\n") + "\n",
+        );
+      });
+      const canonicalClaudeProjects = yield* Effect.promise(() => NodeFSP.realpath(claudeProjects));
+      const canonicalCodexDir = yield* Effect.promise(() =>
+        NodeFSP.realpath(NodePath.dirname(codexRollout)),
+      );
+      const nestedSettings = {
+        ...settings,
+        providerInstances: {
+          ...settings.providerInstances,
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { homePath: nestedCodexHome },
+          },
+        },
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const read = service.readSummary({ ...WINDOW, threadId });
+        const claudeWalks = () =>
+          vi.mocked(NodeFSP.readdir).mock.calls.filter(([p]) => p === canonicalClaudeProjects)
+            .length;
+        const codexWalks = () =>
+          vi.mocked(NodeFSP.readdir).mock.calls.filter(([p]) => p === canonicalCodexDir).length;
+
+        assert.strictEqual(totalOutputTokens(yield* read), 12);
+        assert.strictEqual(claudeWalks(), 1);
+        assert.strictEqual(codexWalks(), 2);
+
+        yield* TestClock.adjust(Duration.seconds(5));
+        assert.strictEqual(totalOutputTokens(yield* read), 12);
+        assert.strictEqual(claudeWalks(), 2);
+        assert.strictEqual(codexWalks(), 4);
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-nested-roots",
+            home,
+            settings: nestedSettings,
+            projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rechecks scoped walk age after awaiting an in-flight walk", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const threadA = ThreadId.make("usage-inflight-walk-a");
+      const threadB = ThreadId.make("usage-inflight-walk-b");
+      const start = DateTime.makeUnsafe("2026-08-01T09:00:00Z");
+      yield* TestClock.setTime(Date.parse("2026-08-01T10:01:00Z"));
+      const getThreadRecords = ((id: ThreadId) =>
+        Effect.succeed({
+          thread: { createdAt: start },
+          runs: [
+            {
+              id: RunId.make(`run-${id}`),
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              startedAt: start,
+              completedAt: DateTime.makeUnsafe("2026-08-01T10:00:30Z"),
+            },
+          ],
+          providerThreads: [
+            {
+              appThreadId: id,
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              nativeThreadRef: { nativeId: id === threadA ? "session-1" : "session-2" },
+            },
+          ],
+          subagents: [],
+          attempts: [],
+        })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
+
+      const dir = yield* Effect.promise(() => NodeFSP.realpath(NodePath.dirname(transcript)));
+      const claudeRoot = yield* Effect.promise(() =>
+        NodeFSP.realpath(NodePath.join(home, "claude", "projects")),
+      );
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(transcript, claudeLine(1, 5, undefined, "session-1")),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const actualFs = yield* Effect.promise(() =>
+          vi.importActual<typeof import("node:fs/promises")>("node:fs/promises"),
+        );
+        const walk1Started = Promise.withResolvers<void>();
+        const releaseWalk1 = Promise.withResolvers<void>();
+        const threadBStatted = Promise.withResolvers<void>();
+        let watchThreadBStat = false;
+        let blockedWalk1 = false;
+
+        const readdir = vi.mocked(NodeFSP.readdir);
+        const stat = vi.mocked(NodeFSP.stat);
+        readdir.mockImplementation((async (...args: Parameters<typeof NodeFSP.readdir>) => {
+          if (args[0] === claudeRoot && !blockedWalk1) {
+            blockedWalk1 = true;
+            walk1Started.resolve();
+            await releaseWalk1.promise;
+          }
+          return (actualFs.readdir as (...a: unknown[]) => Promise<unknown>)(...args);
+        }) as typeof NodeFSP.readdir);
+        stat.mockImplementation((async (...args: Parameters<typeof NodeFSP.stat>) => {
+          const result = await actualFs.stat(...args);
+          if (watchThreadBStat && args[0] === claudeRoot) {
+            watchThreadBStat = false;
+            threadBStatted.resolve();
+          }
+          return result;
+        }) as typeof NodeFSP.stat);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            releaseWalk1.resolve();
+            readdir.mockImplementation(actualFs.readdir);
+            stat.mockImplementation(actualFs.stat);
+          }),
+        );
+
+        const walkCount = () => readdir.mock.calls.filter(([p]) => p === claudeRoot).length;
+        const first = yield* service
+          .readSummary({ ...WINDOW, threadId: threadA })
+          .pipe(Effect.forkChild);
+        yield* Effect.promise(() => walk1Started.promise);
+
+        yield* TestClock.adjust(Duration.seconds(30));
+        watchThreadBStat = true;
+        const second = yield* service
+          .readSummary({ ...WINDOW, threadId: threadB })
+          .pipe(Effect.forkChild);
+        yield* Effect.promise(() => threadBStatted.promise);
+
+        yield* TestClock.adjust(Duration.seconds(35));
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(dir, "late.jsonl"),
+            claudeLine(2, 7, undefined, "session-2"),
+          ),
+        );
+        releaseWalk1.resolve();
+
+        const [firstSummary, secondSummary] = yield* Effect.all(
+          [Fiber.join(first), Fiber.join(second)],
+          { concurrency: "unbounded" },
+        );
+        assert.strictEqual(totalOutputTokens(firstSummary), 5);
+        assert.strictEqual(totalOutputTokens(secondSummary), 7);
+        assert.strictEqual(walkCount(), 2);
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-inflight-walk-age",
+            home,
+            settings,
+            projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "forces a fresh walk when a settled walk's live transcript crosses retention while pruning deleted ones",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const now = Date.parse("2026-08-02T12:00:00Z");
+        yield* TestClock.setTime(now);
+        const fileTimeMs = now - 92 * 86_400_000 + 5_000;
+        const fileIso = DateTime.formatIso(DateTime.makeUnsafe(fileTimeMs));
+        const window = { ...WINDOW, sinceDay: UsageDay.make("2024-01-01") };
+        const dir = yield* Effect.promise(() => NodeFSP.realpath(NodePath.dirname(transcript)));
+        const livePath = NodePath.join(dir, "live.jsonl");
+        const deletedPath = NodePath.join(dir, "deleted.jsonl");
+        const threadId = ThreadId.make("usage-retention-walk-reuse");
+        const start = DateTime.makeUnsafe("2026-05-01T00:00:00Z");
+        const getThreadRecords = (() =>
+          Effect.succeed({
+            thread: { createdAt: start },
+            runs: [
+              {
+                id: RunId.make("retention-reuse-run"),
+                providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+                startedAt: start,
+                completedAt: DateTime.makeUnsafe("2026-08-02T11:59:00Z"),
+              },
+            ],
+            providerThreads: [
+              {
+                appThreadId: threadId,
+                providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+                nativeThreadRef: { nativeId: "session-live" },
+              },
+              {
+                appThreadId: threadId,
+                providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+                nativeThreadRef: { nativeId: "session-deleted" },
+              },
+            ],
+            subagents: [],
+            attempts: [],
+          })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
+
+        yield* Effect.promise(async () => {
+          for (const [filePath, id, output, sessionId] of [
+            [livePath, 1, 5, "session-live"],
+            [deletedPath, 2, 7, "session-deleted"],
+          ] as const) {
+            await NodeFSP.writeFile(
+              filePath,
+              claudeLine(id, output, undefined, sessionId).replace("2026-08-01T10:00:00Z", fileIso),
+            );
+            await NodeFSP.utimes(filePath, fileTimeMs / 1000, fileTimeMs / 1000);
+          }
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const read = service.readSummary({ ...window, threadId });
+          const walkCount = () =>
+            vi.mocked(NodeFSP.readdir).mock.calls.filter(([p]) => p === dir).length;
+
+          assert.strictEqual(totalOutputTokens(yield* read), 12);
+          assert.strictEqual(walkCount(), 1);
+
+          yield* Effect.promise(() => NodeFSP.rm(deletedPath));
+          yield* TestClock.adjust(Duration.seconds(10));
+          assert.strictEqual(totalOutputTokens(yield* read), 5);
+          assert.strictEqual(walkCount(), 2);
+          yield* service.awaitPersisted;
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-retention-walk-reuse",
+              home,
+              settings,
+              projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.effect.each([
@@ -3328,9 +3639,10 @@ describe("UsageService", () => {
           tier("priority"),
           bad,
         ].join("\n");
-        yield* Effect.promise(async () => {
+        const resolvedTranscript = yield* Effect.promise(async () => {
           await NodeFSP.mkdir(dir, { recursive: true });
           await NodeFSP.writeFile(transcript, content);
+          return NodeFSP.realpath(transcript);
         });
         yield* Effect.gen(function* () {
           const verify = (
@@ -3357,14 +3669,14 @@ describe("UsageService", () => {
           yield* Effect.addFinalizer(() => Effect.sync(() => open.mockRestore()));
           const first = yield* UsageService.make;
           const cold = yield* first.readSummary(WINDOW);
-          assert.isTrue(open.mock.calls.some(([path]) => path === transcript));
+          assert.isTrue(open.mock.calls.some(([path]) => path === resolvedTranscript));
           verify(cold, 20, 20, 1);
           yield* first.awaitPersisted;
           const restarted = yield* UsageService.make;
           open.mockClear();
           verify(yield* first.readSummary(WINDOW), 20, 20, 1);
           verify(yield* restarted.readSummary(WINDOW), 20, 20, 1);
-          assert.isFalse(open.mock.calls.some(([path]) => path === transcript));
+          assert.isFalse(open.mock.calls.some(([path]) => path === resolvedTranscript));
           open.mockRestore();
 
           const append = "\n" + counted(10, 2, 140, 30) + "\n";

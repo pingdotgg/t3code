@@ -448,6 +448,8 @@ export const make = Effect.gen(function* () {
         activityKey: string | undefined;
         /** Roots the walk found missing; a reuse lists them again in case they appeared. */
         absentDirs: Set<string>;
+        /** Live transcript paths found by the walk, to detect retention cutoffs on reuse. */
+        livePaths: Set<string>;
         done: Deferred.Deferred<void>;
       }
     | undefined;
@@ -1909,9 +1911,13 @@ export const make = Effect.gen(function* () {
         Effect.provideContext(readerContext),
       );
       // A window no complete scan has read would show partial totals, so every directory must cover it.
-      // Saved files are keyed by path, so two providers reading one directory keep only one parse.
-      const distinctRoots =
-        new Set(resolved.dirs.map((source) => source.dir)).size === resolved.dirs.length;
+      // Saved files are keyed by path, so overlapping roots can keep only one provider's parse.
+      const normalizedDirs = resolved.dirs.map((source) => path.resolve(source.dir));
+      const distinctRoots = !normalizedDirs.some((dir, index) =>
+        normalizedDirs.some(
+          (other, otherIndex) => otherIndex !== index && isWithinDirectory(other, dir),
+        ),
+      );
       const coversWindow = () =>
         resolved.dirs.every(
           (source) => (coveredSince.get(coverageKey(source)) ?? Infinity) <= windowStartMs,
@@ -1938,7 +1944,25 @@ export const make = Effect.gen(function* () {
           (candidate.threadId !== scope.threadId || candidate.activityKey === scope.activityKey)
         ) {
           yield* Deferred.await(candidate.done);
-          skipWalk = lastWalk === candidate && coversWindow();
+          const resumedAtMs = yield* Clock.currentTimeMillis;
+          const retentionExcludesCandidateLive = () => {
+            if (retentionCutoffMs <= windowStartMs) return false;
+            for (const filePath of candidate.livePaths) {
+              const mtimeMs = fileCache.get(filePath)?.mtimeMs;
+              if (
+                mtimeMs === undefined ||
+                (mtimeMs >= windowStartMs && mtimeMs < retentionCutoffMs)
+              ) {
+                return true;
+              }
+            }
+            return false;
+          };
+          skipWalk =
+            lastWalk === candidate &&
+            resumedAtMs - candidate.startedAtMs <= SCOPED_WALK_REUSE_MS &&
+            coversWindow() &&
+            !retentionExcludesCandidateLive();
           if (skipWalk) rewalkDirs = candidate.absentDirs;
         }
         const scan = collectDirs(
@@ -1964,6 +1988,7 @@ export const make = Effect.gen(function* () {
               threadId: scope?.threadId,
               activityKey: scope?.activityKey,
               absentDirs: new Set<string>(),
+              livePaths: new Set<string>(),
               done: Deferred.makeUnsafe<void>(),
             };
             lastWalk = walk;
@@ -1974,7 +1999,11 @@ export const make = Effect.gen(function* () {
               Effect.tap((collected) =>
                 Effect.sync(() => {
                   for (const [index, { dir }] of resolved.dirs.entries()) {
-                    if (collected.scanned[index]?.files === null) walk.absentDirs.add(dir);
+                    const files = collected.scanned[index]?.files;
+                    if (files === null) walk.absentDirs.add(dir);
+                    else if (files !== undefined) {
+                      for (const file of files) walk.livePaths.add(file.path);
+                    }
                   }
                 }),
               ),
