@@ -150,7 +150,7 @@ const unauthorized = (input: {
   return HttpServerResponse.jsonUnsafe(
     {
       error: "invalid_mcp_credential",
-      message: "A valid T3 Code MCP credential is required.",
+      message: "A valid S3 Code MCP credential is required.",
     },
     {
       status: 401,
@@ -1734,7 +1734,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         if (invocation?.thread === undefined) {
           return Effect.fail(
             new McpSchema.InvalidParams({
-              message: "tool_call requires an active T3 thread session.",
+              message: "tool_call requires an active S3 thread session.",
             }),
           );
         }

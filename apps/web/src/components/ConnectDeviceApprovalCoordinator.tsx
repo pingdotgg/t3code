@@ -116,7 +116,7 @@ function NewConnectDeviceToast({
       description:
         unseen.length === 1 && first
           ? m(
-              msg`${{ device: describeConnectDeviceClient(first) }} connected through ${{ product: "T3 Connect" }}. Not you? Review it.`,
+              msg`${{ device: describeConnectDeviceClient(first) }} connected through ${{ product: "S3 Connect" }}. Not you? Review it.`,
             )
           : m(
               msg`${plural(
@@ -125,7 +125,7 @@ function NewConnectDeviceToast({
                   one: part`${{ count: unseen.length }} device`,
                   other: part`${{ count: unseen.length }} devices`,
                 },
-              )} connected through ${{ product: "T3 Connect" }}. Not you? Review them.`,
+              )} connected through ${{ product: "S3 Connect" }}. Not you? Review them.`,
             ),
       timeout: 0,
       actionProps: {

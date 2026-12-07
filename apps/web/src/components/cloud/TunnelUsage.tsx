@@ -24,14 +24,14 @@ export function tunnelUpgradeCopy(
   switch (upgrade) {
     case "link":
       return resolve(
-        msg`Link T3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
+        msg`Link S3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
       );
     case "pro":
       return resolve(
-        msg`Upgrade to T3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
+        msg`Upgrade to S3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
       );
     case "premier":
-      return resolve(msg`Upgrade to T3 Chat Premier for up to ${{ premier }} tunnels.`);
+      return resolve(msg`Upgrade to S3 Chat Premier for up to ${{ premier }} tunnels.`);
   }
 }
 
@@ -72,7 +72,7 @@ export function TunnelUsageMeter({
       </div>
       <div
         role="meter"
-        aria-label={gt`T3 Connect tunnels in use`}
+        aria-label={gt`S3 Connect tunnels in use`}
         aria-valuemin={0}
         aria-valuemax={limit}
         aria-valuenow={used}
@@ -112,14 +112,14 @@ export function TunnelLimitAlert({
   const action =
     upgrade === "link" && onLinkT3Chat ? (
       <Button size="sm" onClick={onLinkT3Chat}>
-        <T>Link T3 Chat</T>
+        <T>Link S3 Chat</T>
       </Button>
     ) : upgrade === "pro" || upgrade === "premier" ? (
       <Button
         size="sm"
         render={<a href={T3CHAT_SUBSCRIPTION_URL} target="_blank" rel="noopener noreferrer" />}
       >
-        <T>Upgrade on T3 Chat</T>
+        <T>Upgrade on S3 Chat</T>
       </Button>
     ) : onManageTunnels ? (
       <Button size="sm" variant="outline" onClick={onManageTunnels}>
@@ -134,9 +134,9 @@ export function TunnelLimitAlert({
       </AlertTitle>
       <AlertDescription>
         {upgrade === "link"
-          ? gt`Switch to Tailscale or get more tunnels by linking your T3 Chat sub (sorry!)`
+          ? gt`Switch to Tailscale or get more tunnels by linking your S3 Chat sub (sorry!)`
           : upgrade
-            ? gt`Switch to Tailscale or get more tunnels by upgrading your T3 Chat sub (sorry!)`
+            ? gt`Switch to Tailscale or get more tunnels by upgrading your S3 Chat sub (sorry!)`
             : gt`Switch to Tailscale or deregister an environment you no longer use (sorry!)`}
       </AlertDescription>
       {action ? <AlertAction>{action}</AlertAction> : null}

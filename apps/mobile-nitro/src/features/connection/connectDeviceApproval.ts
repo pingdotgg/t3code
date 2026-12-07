@@ -36,7 +36,7 @@ export function connectDeviceApprovalPrompts(input: {
       pairingLinkId: link.id,
       title: m(msg("Approve this device?")),
       message: m(
-        msg`${{ device: describeConnectDevice(device) }} wants to connect to ${{ environment: input.environmentLabel }} through ${{ product: "T3 Connect" }}. It shows code ${{ code: verificationCode }}. Approve it only if that code matches.`,
+        msg`${{ device: describeConnectDevice(device) }} wants to connect to ${{ environment: input.environmentLabel }} through ${{ product: "S3 Connect" }}. It shows code ${{ code: verificationCode }}. Approve it only if that code matches.`,
       ),
     }));
 }

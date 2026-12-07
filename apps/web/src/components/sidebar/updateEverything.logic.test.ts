@@ -112,7 +112,7 @@ describe("collectServerUpdateTargets", () => {
       ["no-scope", "no permission"],
       ["busy", "already updating"],
       ["manual", "needs a manual update"],
-      ["wsl-backend", "update T3 Code on that machine"],
+      ["wsl-backend", "update S3 Code on that machine"],
     ]);
   });
 
@@ -182,7 +182,7 @@ describe("collectServerUpdateTargets", () => {
         entry.label,
         entry.reason,
       ]),
-    ).toEqual([["off", "Example Corp manages T3 Code updates."]]);
+    ).toEqual([["off", "Example Corp manages S3 Code updates."]]);
     expect(
       collectServerUpdateTargets(
         machines.map((entry) => ({
@@ -307,10 +307,10 @@ describe("collectChannelSwitchTargets", () => {
         `its database has changes ${NIGHTLY} does not support yet; stay on Stable until Nightly has them`,
       ],
       ["old-desktop", "change the update track on that machine"],
-      ["behind-desktop", "update T3 Code on that machine"],
+      ["behind-desktop", "update S3 Code on that machine"],
       [
         "no-nightly",
-        "Example Corp manages T3 Code updates. Only stable releases can be installed.",
+        "Example Corp manages S3 Code updates. Only stable releases can be installed.",
       ],
     ]);
   });

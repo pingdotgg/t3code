@@ -500,7 +500,7 @@ function MachineRow(props: {
     : machine.connected
       ? null
       : machine.connectOnly
-        ? "T3 Connect"
+        ? "S3 Connect"
         : gt`Not connected`;
   return (
     <Pressable

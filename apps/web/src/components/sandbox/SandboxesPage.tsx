@@ -186,7 +186,7 @@ async function executeOpenSandboxFlow(input: {
       return;
     }
     const message =
-      error instanceof Error ? error.message : m(msg("Could not open sandbox in T3 Code."));
+      error instanceof Error ? error.message : m(msg("Could not open sandbox in S3 Code."));
     setOperation((previous) => ({
       targetLabel: previous?.targetLabel ?? input.targetLabel,
       stageLabel: input.failedLabel,
@@ -706,7 +706,7 @@ export function SandboxesPage({
               <T>Host environment unavailable</T>
             </EmptyTitle>
             <EmptyDescription>
-              <T>Connect to your local T3 Code server to inspect and manage sbxctl sandboxes.</T>
+              <T>Connect to your local S3 Code server to inspect and manage sbxctl sandboxes.</T>
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -834,7 +834,7 @@ export function SandboxesPage({
                 <EmptyDescription>
                   {sandboxes.length === 0 ? (
                     <T>
-                      Create a sandbox to clone a repo, boot T3 Code inside an isolated VM, and run
+                      Create a sandbox to clone a repo, boot S3 Code inside an isolated VM, and run
                       prompts remotely.
                     </T>
                   ) : (

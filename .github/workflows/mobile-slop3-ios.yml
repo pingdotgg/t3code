@@ -71,7 +71,7 @@ jobs:
           EXPO_TOKEN: ${{ secrets.SLOP3_EXPO_TOKEN }}
           SUBMIT: ${{ inputs.submit }}
           # The CLI reads app.config.ts before the profile's env applies.
-          T3CODE_MOBILE_APP_NAME: slop3
+          T3CODE_MOBILE_APP_NAME: "S3 Code"
           T3CODE_MOBILE_IOS_BUNDLE_ID: com.alexgodfrey.slop3
           T3CODE_MOBILE_APPLE_TEAM_ID: 9F8XR7QHYM
           T3CODE_MOBILE_EAS_OWNER: godfreyy

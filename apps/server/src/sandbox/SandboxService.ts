@@ -613,7 +613,7 @@ const make = Effect.gen(function* () {
         } else if (profileInfo?.hasT3Plugin) {
           yield* emit({
             stage: "connecting",
-            message: `Pairing T3 Code with "${sandboxName}"…`,
+            message: `Pairing S3 Code with "${sandboxName}"…`,
             sandboxName,
             ...(resolvedProfileName ? { profile: resolvedProfileName } : {}),
           });
@@ -624,7 +624,7 @@ const make = Effect.gen(function* () {
             return yield* new SandboxOperationError({
               message:
                 lastMeaningfulLines(pairOutput) ||
-                `Failed to get T3 pairing link for sandbox "${sandboxName}".`,
+                `Failed to get S3 pairing link for sandbox "${sandboxName}".`,
             });
           }
           connection = {
@@ -645,7 +645,7 @@ const make = Effect.gen(function* () {
           } else {
             yield* emit({
               stage: "connecting",
-              message: `Starting T3 server inside "${sandboxName}" over SSH…`,
+              message: `Starting S3 server inside "${sandboxName}" over SSH…`,
               sandboxName,
               ...(resolvedProfileName ? { profile: resolvedProfileName } : {}),
             });
@@ -670,14 +670,14 @@ const make = Effect.gen(function* () {
                 Effect.provide(runtimeContext),
                 Effect.mapError((cause) =>
                   toOperationError(
-                    `Failed to bootstrap T3 server over SSH (${resolvedSshHost})`,
+                    `Failed to bootstrap S3 server over SSH (${resolvedSshHost})`,
                     cause,
                   ),
                 ),
               );
             if (!bootstrap.pairingToken) {
               return yield* new SandboxOperationError({
-                message: `Connected to ${resolvedSshHost}, but failed to issue a T3 pairing token.`,
+                message: `Connected to ${resolvedSshHost}, but failed to issue an S3 pairing token.`,
               });
             }
             const pairingUrl = setPairingTokenOnUrl(
@@ -694,7 +694,7 @@ const make = Effect.gen(function* () {
           }
         } else {
           return yield* new SandboxOperationError({
-            message: `Profile "${resolvedProfileName ?? "default"}" has neither the [ssh] nor [t3] plugin enabled. Enable [ssh] enabled = true (or [t3] enabled = true) in ~/.config/sbx/config.toml to connect from T3 Code.`,
+            message: `Profile "${resolvedProfileName ?? "default"}" has neither the [ssh] nor [t3] plugin enabled. Enable [ssh] enabled = true (or [t3] enabled = true) in ~/.config/sbx/config.toml to connect from S3 Code.`,
           });
         }
 

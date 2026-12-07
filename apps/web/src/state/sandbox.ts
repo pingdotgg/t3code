@@ -565,7 +565,7 @@ export async function streamSandboxEnsure(input: {
     throw new Error(finalEvent.error ?? finalEvent.message);
   }
   if (finalEvent.stage !== "ready" || !finalEvent.connection) {
-    throw new Error(m(msg("Sandbox did not become ready with a T3 Code connection.")));
+    throw new Error(m(msg("Sandbox did not become ready with an S3 Code connection.")));
   }
 
   invalidateSandboxStatus(input.environmentId, true);
@@ -1175,7 +1175,7 @@ export async function connectAndPrepareSandboxEnvironment(
       if (pairResult._tag !== "Success") {
         throw new Error(
           thrownErrorMessage(squashAtomCommandFailure(pairResult), m) ??
-            m(msg("Could not pair with sandbox T3 server.")),
+            m(msg("Could not pair with sandbox S3 server.")),
         );
       }
       environmentId = pairResult.value;
@@ -1183,7 +1183,7 @@ export async function connectAndPrepareSandboxEnvironment(
       const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
       if (!bridge) {
         throw new Error(
-          m(msg("Direct SSH sandbox connections require the T3 desktop app or host SSH bridge.")),
+          m(msg("Direct SSH sandbox connections require the S3 desktop app or host SSH bridge.")),
         );
       }
       const target = await raceWithAbort(bridge.resolveSshHost(connection.sshHost), signal);
@@ -1228,7 +1228,7 @@ export async function connectAndPrepareSandboxEnvironment(
   );
   if (!becameReady) {
     throw new Error(
-      m(msg`Timed out waiting for ${{ sandbox: sandboxName }} to finish syncing with T3 Code.`),
+      m(msg`Timed out waiting for ${{ sandbox: sandboxName }} to finish syncing with S3 Code.`),
     );
   }
 

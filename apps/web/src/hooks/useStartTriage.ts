@@ -87,7 +87,7 @@ export function useStartTriage() {
     await handleNewThread(scopeProjectRef(project.value.environmentId, project.value.id), {
       prompt: prepared.value.prompt,
       preserveEnvironment: true,
-    }).catch(() => fail(m(msg("T3 Code could not open a new thread."))));
+    }).catch(() => fail(m(msg("S3 Code could not open a new thread."))));
   };
 
   return async (environmentId: EnvironmentId) => {

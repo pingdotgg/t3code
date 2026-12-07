@@ -17,7 +17,7 @@ function FailureScreen(props: { readonly error: unknown }) {
       <ScrollViewContent layout={{ padding: 20, paddingTop: 80, gap: 12 }}>
         <Text fontWeight="bold" color={0xd70015ff}>
           {/* oxlint-disable-next-line t3code/no-untranslated-copy -- renders before the app and its catalogs load */}
-          T3 Nitro failed to start
+          S3 Nitro failed to start
         </Text>
         <Text fontSize={12} color={0x1c1c1eff}>
           {text}

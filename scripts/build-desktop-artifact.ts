@@ -2801,8 +2801,8 @@ export function resolveDesktopProductName(version: string): string {
   const override = process.env.T3CODE_DESKTOP_PRODUCT_NAME?.trim();
   if (override) return override;
   return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "T3 Code (Nightly)"
-    : (desktopPackageJson.productName ?? "T3 Code");
+    ? "S3 Code (Nightly)"
+    : (desktopPackageJson.productName ?? "S3 Code");
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (

@@ -110,8 +110,11 @@ const WHOLE_TEXT_NAMES = new Set([
 // Names shown as-is in every language. Removed from the text before looking for words.
 const PROPER_NOUNS = [
   "T3 Code",
+  "S3 Code",
   "T3 Connect",
+  "S3 Connect",
   "T3 Chat",
+  "S3 Chat",
   "GitHub",
   "GitLab",
   "Bitbucket",

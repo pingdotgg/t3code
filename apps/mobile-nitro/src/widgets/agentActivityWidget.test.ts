@@ -23,7 +23,7 @@ describe("agentActivityWidget", () => {
     const now = Date.parse("2026-12-01T10:00:00.000Z");
     const signedOut = buildAgentActivityWidgetPayload({ kind: "signed-out" }, now);
     expect(signedOut.props.activities).toEqual([]);
-    expect(signedOut.props.subtitle).toContain("T3 Connect");
+    expect(signedOut.props.subtitle).toContain("S3 Connect");
     expect(signedOut.expiries).toEqual([]);
 
     const loading = buildAgentActivityWidgetPayload({ kind: "loading" }, now);

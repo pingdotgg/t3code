@@ -143,9 +143,9 @@ const REQUEST_TIMED_OUT_TEXT: Record<ManagedRelayRequestActivity, string> = {
   "Relay mobile device unregistration": msg("Relay mobile device unregistration timed out."),
   "Relay Live Activity registration": msg("Relay Live Activity registration timed out."),
   "Relay agent activity snapshot": msg("Relay agent activity snapshot timed out."),
-  "Relay T3 Chat link lookup": msg("Relay T3 Chat link lookup timed out."),
-  "Relay T3 Chat link request": msg("Relay T3 Chat link request timed out."),
-  "Relay T3 Chat unlinking": msg("Relay T3 Chat unlinking timed out."),
+  "Relay T3 Chat link lookup": msg("Relay S3 Chat link lookup timed out."),
+  "Relay T3 Chat link request": msg("Relay S3 Chat link request timed out."),
+  "Relay T3 Chat unlinking": msg("Relay S3 Chat unlinking timed out."),
 };
 
 export class ManagedRelayRequestTimeoutError extends Schema.TaggedError<ManagedRelayRequestTimeoutError>()(
@@ -233,16 +233,16 @@ const REQUEST_FAILED_TEXT: Record<
     failedWithDetail: msg("Could not read relay agent activity snapshot:"),
   },
   "read linked T3 Chat account": {
-    failed: msg("Could not read linked T3 Chat account."),
-    failedWithDetail: msg("Could not read linked T3 Chat account:"),
+    failed: msg("Could not read linked S3 Chat account."),
+    failedWithDetail: msg("Could not read linked S3 Chat account:"),
   },
   "start T3 Chat linking": {
-    failed: msg("Could not start T3 Chat linking."),
-    failedWithDetail: msg("Could not start T3 Chat linking:"),
+    failed: msg("Could not start S3 Chat linking."),
+    failedWithDetail: msg("Could not start S3 Chat linking:"),
   },
   "unlink T3 Chat account": {
-    failed: msg("Could not unlink T3 Chat account."),
-    failedWithDetail: msg("Could not unlink T3 Chat account:"),
+    failed: msg("Could not unlink S3 Chat account."),
+    failedWithDetail: msg("Could not unlink S3 Chat account:"),
   },
 };
 
