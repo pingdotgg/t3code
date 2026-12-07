@@ -173,6 +173,7 @@ export function HostPressurePill(props: {
             fontWeight="medium"
             color={theme.warningForeground}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={{ flex: 1, minWidth: 0 }}
           >
             {title}
@@ -463,7 +464,7 @@ function HostPressureAgentRow(props: {
         }}
         layout={{ flex: 1, minWidth: 0 }}
       >
-        <Text fontSize={13} color={theme.foreground} numberOfLines={1}>
+        <Text fontSize={13} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
           {name}
         </Text>
       </Pressable>

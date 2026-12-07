@@ -9,8 +9,10 @@ import { useSheetStackOptions } from "../layout/nested-stacks";
 import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
 import type { ModelPin } from "@t3tools/contracts/settings";
 import {
+  modelFavoriteChanges,
   modelPinsEqual,
   modelPreferencesMigrationPatch,
+  resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
 import type {
@@ -122,6 +124,7 @@ import {
 } from "./ThreadSettingsPinnedModels";
 import {
   compatibleRuntimeModeForChoices,
+  runtimeModeChoicesForBoth,
   runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
   withProviderRuntimeModeLimits,
@@ -451,30 +454,33 @@ function ThreadSettingsSessionProvider(
     saveSettings,
     settings,
   ]);
+  // A favorite saved under an alias sits on its catalog row, in the catalog the rows come from.
+  const catalogProviders = serverConfigForCwd(config, props.cwd)?.providers ?? [];
   const favoriteKeys = new Set(
-    modelFavorites.map((favorite) => modelFavoriteKey(favorite.provider, favorite.model)),
+    modelFavorites.map((favorite) =>
+      modelFavoriteKey(favorite.provider, resolveModelFavoriteSlug(catalogProviders, favorite)),
+    ),
   );
   const toggleFavorite = async (option: ModelOption) => {
     const environmentId = props.environmentId;
     if (!favoritesLoaded || !environmentId) return;
-    const currentSettings = registry.get(environmentServerConfigsAtom).get(environmentId)?.settings;
+    const currentConfig = registry.get(environmentServerConfigsAtom).get(environmentId);
+    const currentSettings = currentConfig?.settings;
     if (!currentSettings) return;
+    const providers = serverConfigForCwd(currentConfig, props.cwd)?.providers ?? [];
+    const row = { provider: option.selection.instanceId, model: option.slug };
     const favorites = resolveModelPreferences(currentSettings, {
       favorites: legacyFavorites,
     }).favorites;
-    const key = JSON.stringify([
-      environmentId,
-      option.selection.instanceId,
-      option.selection.model,
-    ]);
+    const key = JSON.stringify([environmentId, option.selection.instanceId, option.slug]);
     const previous = pendingFavorites.current.get(key);
     const previousFavorite =
       previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)
         ? previous.favorite
         : favorites.some(
             (favorite) =>
-              favorite.provider === option.selection.instanceId &&
-              favorite.model === option.selection.model,
+              favorite.provider === row.provider &&
+              resolveModelFavoriteSlug(providers, favorite) === row.model,
           );
     const pending = { favorite: !previousFavorite, settings: currentSettings, pending: true };
     pendingFavorites.current.set(key, pending);
@@ -483,13 +489,7 @@ function ThreadSettingsSessionProvider(
       environmentId: environmentId,
       input: {
         patch: {
-          setModelFavorites: [
-            {
-              provider: option.selection.instanceId,
-              model: option.selection.model,
-              favorite: pending.favorite,
-            },
-          ],
+          setModelFavorites: modelFavoriteChanges(providers, favorites, row, pending.favorite),
           ...(currentSettings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
         },
       },
@@ -532,7 +532,7 @@ function ThreadSettingsSessionProvider(
           setModelsHidden: [
             {
               provider: option.selection.instanceId,
-              model: option.selection.model,
+              model: option.slug,
               hidden: !option.isHidden,
             },
           ],
@@ -566,7 +566,14 @@ function ThreadSettingsSessionProvider(
   };
   const [searchQuery, setSearchQuery] = useState("");
   const [pendingModel, setPendingModel] = useState<ModelOption | null>(null);
-  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
+  // A staged prompt rewrites the draft text it was made from; if that text changes while the
+  // sheet is open (outbox recovery appends a message), the rewrite is dropped, not saved over it.
+  const [stagedPrompt, setStagedPrompt] = useState<{
+    readonly source: string;
+    readonly prompt: string;
+  } | null>(null);
+  const pendingPrompt =
+    stagedPrompt !== null && stagedPrompt.source === props.prompt ? stagedPrompt.prompt : null;
   const displayedPrompt = pendingModel ? (pendingPrompt ?? props.prompt) : props.prompt;
 
   const isApplied = (option: ModelOption) =>
@@ -582,28 +589,41 @@ function ThreadSettingsSessionProvider(
       })
     : props.optionDescriptors;
   const promptTraits = getPromptControlledTraits(displayedDescriptors, displayedPrompt);
-  const displayedModel =
-    pendingModel ??
+  const appliedModel =
     props.providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ??
     null;
   // The sheet mounts when it opens, which asks again once the last answer is a few seconds old.
-  const runtimeModeLimits = useEnvironmentQuery(
-    props.environmentId && props.cwd && displayedModel
+  const runtimeModeLimitsFor = (model: ModelOption | null) =>
+    props.environmentId && props.cwd && model
       ? serverEnvironment.providerRuntimeModeLimits({
           environmentId: props.environmentId,
-          input: { instanceId: displayedModel.selection.instanceId, cwd: props.cwd },
+          input: { instanceId: model.selection.instanceId, cwd: props.cwd },
         })
-      : null,
-  ).data?.limits;
-  const runtimeModeChoices = withProviderRuntimeModeLimits(
-    withManagedRuntimeModeLimits(
-      runtimeModeChoicesForSupportedModes(displayedModel?.supportedRuntimeModes),
-      [config?.managedPolicy],
+      : null;
+  const appliedRuntimeModeLimits = useEnvironmentQuery(runtimeModeLimitsFor(appliedModel)).data
+    ?.limits;
+  const pendingRuntimeModeLimits = useEnvironmentQuery(runtimeModeLimitsFor(pendingModel)).data
+    ?.limits;
+  const runtimeModeChoicesFor = (
+    model: ModelOption | null,
+    limits: typeof appliedRuntimeModeLimits,
+  ) =>
+    withProviderRuntimeModeLimits(
+      withManagedRuntimeModeLimits(
+        runtimeModeChoicesForSupportedModes(model?.supportedRuntimeModes),
+        [config?.managedPolicy],
+        messages,
+      ),
+      limits,
       messages,
-    ),
-    runtimeModeLimits,
-    messages,
-  );
+    );
+  const appliedRuntimeModeChoices = runtimeModeChoicesFor(appliedModel, appliedRuntimeModeLimits);
+  const runtimeModeChoices = pendingModel
+    ? runtimeModeChoicesForBoth(
+        runtimeModeChoicesFor(pendingModel, pendingRuntimeModeLimits),
+        appliedRuntimeModeChoices,
+      )
+    : appliedRuntimeModeChoices;
   const compatibleRuntimeMode = compatibleRuntimeModeForChoices(
     props.runtimeMode,
     runtimeModeChoices,
@@ -625,6 +645,10 @@ function ThreadSettingsSessionProvider(
       props.onSelectModel(pendingModel);
       if (pendingPrompt !== null && pendingPrompt !== props.prompt) {
         props.onPromptChange(pendingPrompt);
+      }
+      // The sheet previews the staged model's runtime; Save keeps what it showed.
+      if (compatibleRuntimeMode !== props.runtimeMode) {
+        props.onUpdateRuntimeMode(compatibleRuntimeMode);
       }
     }
     return true;
@@ -779,7 +803,7 @@ function ThreadSettingsSessionProvider(
       if (!change) return;
       if (change.prompt !== displayedPrompt) {
         if (pendingModel) {
-          setPendingPrompt(change.prompt);
+          setStagedPrompt({ source: props.prompt, prompt: change.prompt });
         } else {
           props.onPromptChange(change.prompt);
         }
@@ -815,7 +839,7 @@ function ThreadSettingsSessionProvider(
   const pressModel = (option: ModelOption) => {
     void Haptics.selectionAsync();
     if (isApplied(option) || option.key !== pendingModel?.key) {
-      setPendingPrompt(null);
+      setStagedPrompt(null);
     }
     setPendingModel((current) =>
       pendingModelAfterPress({
@@ -1877,6 +1901,8 @@ export function ExistingThreadSettingsRouteScreen({
 
   return (
     <ThreadSettingsPickerScreen
+      // A pick staged for a queued edit that has since ended must not land on the thread's draft.
+      key={draftKey}
       environmentId={selectedThread.environmentId}
       projectId={selectedThread.projectId}
       cwd={selectedThreadCwd}
