@@ -114,7 +114,7 @@ export function ThreadWorkflowGroup(props: {
               fontWeight="medium"
               color={theme.foreground}
               numberOfLines={1}
-              iosRenderer="core-text"
+              iosRenderer="label"
             >
               {label}
             </Text>
@@ -188,7 +188,7 @@ export function ThreadWorkflowGroup(props: {
                     fontWeight="medium"
                     color={isSelected ? theme.primaryForeground : theme.foreground}
                     numberOfLines={1}
-                    iosRenderer="core-text"
+                    iosRenderer="label"
                   >
                     {count ? `${count} ${item.title}` : item.title}
                   </Text>
@@ -283,7 +283,7 @@ function WorkflowMemberRow(props: {
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
             layout={{ flexShrink: 1 }}
           >
             {presentation.title}
@@ -308,7 +308,7 @@ function WorkflowMemberRow(props: {
               fontSize={11}
               color={theme.muted}
               numberOfLines={1}
-              iosRenderer="core-text"
+              iosRenderer="label"
               layout={{ flexShrink: 1 }}
             >
               {[...labels, ...(metadata.speed !== null ? [metadata.speed] : [])].join(" · ")}
@@ -316,12 +316,12 @@ function WorkflowMemberRow(props: {
           </View>
         ) : null}
         {detail ? (
-          <Text fontSize={11} color={theme.muted} numberOfLines={1} iosRenderer="core-text">
+          <Text fontSize={11} color={theme.muted} numberOfLines={1} iosRenderer="label">
             {detail}
           </Text>
         ) : null}
         {error ? (
-          <Text fontSize={11} color={theme.danger} numberOfLines={1} iosRenderer="core-text">
+          <Text fontSize={11} color={theme.danger} numberOfLines={1} iosRenderer="label">
             {error}
           </Text>
         ) : null}

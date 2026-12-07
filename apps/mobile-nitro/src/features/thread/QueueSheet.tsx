@@ -221,7 +221,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                     fontSize={14}
                     color={isEditing ? theme.muted : theme.foreground}
                     numberOfLines={1}
-                    iosRenderer="core-text"
+                    iosRenderer="label"
                   >
                     {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
                   </Text>

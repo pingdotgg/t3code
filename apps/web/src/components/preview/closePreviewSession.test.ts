@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentId,
   PreviewCloseInput,
@@ -7,17 +8,18 @@ import type {
 import { Atom, AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { useClosedViewStore } from "~/closedViewStore";
 import {
   applyPreviewServerSnapshot,
   readThreadPreviewState,
   resetPreviewStateForTests,
 } from "~/previewStateStore";
-
-import { useClosedViewStore } from "~/closedViewStore";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import * as entities from "~/state/entities";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
+import { startAgentOpenedPreviews } from "./agentOpenedPreviews";
 import { closePreviewSession } from "./closePreviewSession";
 
 vi.mock("~/env", async (importOriginal) => ({
@@ -121,4 +123,57 @@ describe("closePreviewSession", () => {
       expect(readThreadPreviewState(threadRef).sessions).toEqual({});
     },
   );
+
+  it("keeps a desktop tab closed while the server close is in flight", async () => {
+    using _desktopBrowser = vi
+      .spyOn(entities, "readEnvironmentHasDesktopBrowser")
+      .mockReturnValue(true);
+    setPrimaryEnvironment(threadRef.environmentId);
+    useRightPanelStore.setState({ byThreadKey: {} });
+    const stopFollowing = startAgentOpenedPreviews();
+    const serverTab = (tabId: string): PreviewSessionSnapshot => ({
+      ...snapshot,
+      tabId,
+      runtime: "server",
+    });
+    const browserTabs = () =>
+      useRightPanelStore
+        .getState()
+        .byThreadKey[scopedThreadKey(threadRef)]?.surfaces.map((surface) => surface.id);
+    try {
+      applyPreviewServerSnapshot(threadRef, serverTab("tab-1"));
+      applyPreviewServerSnapshot(threadRef, serverTab("tab-2"));
+      expect(browserTabs()).toEqual(["browser:tab-1", "browser:tab-2"]);
+
+      let finishClose: (() => void) | undefined;
+      useRightPanelStore.getState().closeSurfaces(threadRef, ["browser:tab-1"]);
+      const closing = closePreviewSession({
+        closePreview: () =>
+          new Promise<ReturnType<typeof AsyncResult.success<void>>>((resolve) => {
+            finishClose = () => resolve(AsyncResult.success(undefined));
+          }),
+        snapshot: serverTab("tab-1"),
+        tabId: "tab-1",
+        threadRef,
+      });
+      expect(browserTabs()).toEqual(["browser:tab-2"]);
+      expect(readThreadPreviewState(threadRef).sessions["tab-1"]).toEqual(serverTab("tab-1"));
+      expect(readThreadPreviewState(threadRef).closingTabIds.has("tab-1")).toBe(true);
+
+      // Another tab finishes loading before the server confirms the close.
+      applyPreviewServerSnapshot(threadRef, {
+        ...serverTab("tab-2"),
+        updatedAt: "2026-06-18T19:00:01.000Z",
+      });
+      expect(browserTabs()).toEqual(["browser:tab-2"]);
+
+      finishClose?.();
+      await closing;
+      expect(browserTabs()).toEqual(["browser:tab-2"]);
+      expect(readThreadPreviewState(threadRef).sessions["tab-1"]).toBeUndefined();
+      expect(readThreadPreviewState(threadRef).closingTabIds.has("tab-1")).toBe(false);
+    } finally {
+      stopFollowing();
+    }
+  });
 });
