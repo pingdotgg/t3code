@@ -174,6 +174,7 @@ export const PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE = 4503;
 export const PreviewSessionSnapshot = Schema.Struct({
   threadId: TrimmedNonEmptyString,
   tabId: PreviewTabId,
+  openerTabId: Schema.optional(PreviewTabId),
   navStatus: PreviewNavStatus,
   canGoBack: Schema.Boolean,
   canGoForward: Schema.Boolean,

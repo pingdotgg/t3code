@@ -284,6 +284,7 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     tabIds: readonly string[],
     hiddenTabIds?: ReadonlySet<string>,
+    openerByTabId?: ReadonlyMap<string, string>,
   ) => void;
   reconcileFileSurfaces: (ref: ScopedThreadRef, workspaceAvailable: boolean) => void;
   /** Drops panel terminals the server listed before, in the same snapshot, and no longer does. */
@@ -1444,7 +1445,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return { ...current, surfaces };
           }),
         ),
-      reconcileBrowserSurfaces: (ref, tabIds, hiddenTabIds) => {
+      reconcileBrowserSurfaces: (ref, tabIds, hiddenTabIds, openerByTabId) => {
         const state = get();
         const next = automaticUpdate(state, scopedThreadKey(ref), (current) => {
           const validIds = new Set(tabIds.map((tabId) => `browser:${tabId}`));
@@ -1470,7 +1471,18 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           const activeStillExists = surfaces.some(
             (surface) => surface.id === current.activeSurfaceId,
           );
-          const fallbackBrowser = surfaces.find((surface) => surface.kind === "preview");
+          const closedActiveSurface = activeStillExists
+            ? null
+            : (current.surfaces.find((surface) => surface.id === current.activeSurfaceId) ?? null);
+          const openerTabId =
+            closedActiveSurface?.kind === "preview" && closedActiveSurface.resourceId
+              ? openerByTabId?.get(closedActiveSurface.resourceId)
+              : undefined;
+          const openerSurface = openerTabId
+            ? surfaces.find((surface) => surface.id === `browser:${openerTabId}`)
+            : undefined;
+          const fallbackBrowser =
+            openerSurface ?? surfaces.find((surface) => surface.kind === "preview");
           // A closed session tab was the last surface: hide the panel rather than leave it on
           // the empty picker, as a user close would. A dropped `browser:new` placeholder does not count.
           const closedLastSessionTab =

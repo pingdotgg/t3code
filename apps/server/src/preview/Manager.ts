@@ -12,6 +12,7 @@ import {
   FILL_PREVIEW_VIEWPORT,
   PreviewSessionLookupError,
   type PreviewSessionSnapshot,
+  type PreviewTabId,
 } from "@t3tools/contracts";
 import {
   isPreviewUrlNormalizationError,
@@ -34,6 +35,7 @@ export class PreviewManager extends Context.Service<
   {
     readonly open: (
       input: PreviewOpenInput & {
+        readonly openerTabId?: PreviewTabId;
         readonly automationOwner?: string;
         /** Runs before the `opened` event publishes, so subscribers find state keyed by the tab. */
         readonly beforePublish?: (snapshot: PreviewSessionSnapshot) => void;
@@ -197,6 +199,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       const snapshot: PreviewSessionSnapshot = {
         threadId: input.threadId,
         tabId,
+        ...(input.openerTabId === undefined ? {} : { openerTabId: input.openerTabId }),
         navStatus: input.url
           ? { _tag: "Loading", url: yield* normalizeUrl(input.url), title: "" }
           : { _tag: "Idle" },

@@ -147,10 +147,12 @@ const latestSnapshot = (
     .at(-1) ?? null;
 
 const removeSession = (current: ThreadPreviewState, tabId: string): ThreadPreviewState => {
-  if (!current.sessions[tabId]) return current;
+  const closed = current.sessions[tabId];
+  if (!closed) return current;
   const { [tabId]: _closed, ...sessions } = current.sessions;
   const { [tabId]: _desktop, ...desktopByTabId } = current.desktopByTabId;
-  const nextSnapshot = latestSnapshot(sessions);
+  const openerSnapshot = closed.openerTabId ? (sessions[closed.openerTabId] ?? null) : null;
+  const nextSnapshot = openerSnapshot ?? latestSnapshot(sessions);
   const activeTabId =
     current.activeTabId === tabId ? (nextSnapshot?.tabId ?? null) : current.activeTabId;
   const snapshot = activeTabId ? (sessions[activeTabId] ?? nextSnapshot) : nextSnapshot;
@@ -325,7 +327,12 @@ export function reconcilePreviewServerSessions(
       recentlySeenUrls = rememberSnapshotUrl(recentlySeenUrls, next);
     }
 
-    const fallback = latestSnapshot(sessions);
+    const closedActiveOpener =
+      sameServer && current.activeTabId && !sessions[current.activeTabId]
+        ? current.sessions[current.activeTabId]?.openerTabId
+        : undefined;
+    const fallback =
+      (closedActiveOpener ? sessions[closedActiveOpener] : undefined) ?? latestSnapshot(sessions);
     const activeTabId =
       current.activeTabId && sessions[current.activeTabId]
         ? current.activeTabId

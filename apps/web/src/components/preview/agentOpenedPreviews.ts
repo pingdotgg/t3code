@@ -64,14 +64,35 @@ export function revealServerTabs(
   }
 }
 
+function closedOpenerTabIds(
+  previousSessions: Readonly<Record<string, PreviewSessionSnapshot>>,
+  nextSessions: Readonly<Record<string, PreviewSessionSnapshot>>,
+): ReadonlyMap<string, string> | undefined {
+  let openers: Map<string, string> | undefined;
+  for (const [tabId, session] of Object.entries(previousSessions)) {
+    if (session.openerTabId && !nextSessions[tabId]) {
+      openers ??= new Map();
+      openers.set(tabId, session.openerTabId);
+    }
+  }
+  return openers;
+}
+
 /**
  * Keeps a thread's browser panel tabs and floating browser in step with its
  * preview sessions. Server-hosted sessions are only complete once the first
  * list has loaded; before that, a missing session is not a closed one.
  */
-export function followPreviewSessions(threadRef: ScopedThreadRef, state: ThreadPreviewState): void {
+export function followPreviewSessions(
+  threadRef: ScopedThreadRef,
+  state: ThreadPreviewState,
+  previousSessions?: Readonly<Record<string, PreviewSessionSnapshot>>,
+): void {
   if (readEnvironmentSupportsServerBrowser(threadRef.environmentId) && !state.listLoaded) return;
   const sessions = Object.values(state.sessions);
+  const openerByTabId = previousSessions
+    ? closedOpenerTabIds(previousSessions, state.sessions)
+    : undefined;
   useRightPanelStore.getState().reconcileBrowserSurfaces(
     threadRef,
     sessions.map((session) => session.tabId),
@@ -80,10 +101,25 @@ export function followPreviewSessions(threadRef: ScopedThreadRef, state: ThreadP
         .filter((session) => session.runtime === "server" && session.reveal === false)
         .map((session) => session.tabId),
     ),
+    openerByTabId,
   );
   const miniPlayer = usePreviewMiniPlayerStore.getState();
   const source = miniPlayer.byThreadKey[scopedThreadKey(threadRef)]?.source;
-  if (source?.kind === "browser" && !state.sessions[source.tabId]) miniPlayer.close(threadRef);
+  if (source?.kind === "browser" && !state.sessions[source.tabId]) {
+    const openerTabId = previousSessions?.[source.tabId]?.openerTabId;
+    const opener = openerTabId ? state.sessions[openerTabId] : undefined;
+    const activePanelSurface = selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      threadRef,
+    );
+    const openerShownInPanel =
+      activePanelSurface?.kind === "preview" && activePanelSurface.resourceId === openerTabId;
+    if (opener && opener.reveal !== false && !openerShownInPanel) {
+      miniPlayer.open(threadRef, browserMiniPlayerSource(opener.tabId));
+    } else {
+      miniPlayer.close(threadRef);
+    }
+  }
 }
 
 /**
@@ -120,7 +156,7 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
       });
     }
     if (before.sessions !== next.sessions || before.listLoaded !== next.listLoaded) {
-      followPreviewSessions(threadRef, next);
+      followPreviewSessions(threadRef, next, before.sessions);
     }
   });
 }
