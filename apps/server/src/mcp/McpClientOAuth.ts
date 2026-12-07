@@ -67,6 +67,8 @@ interface Discovery {
   readonly authorizationEndpoint: string;
   readonly tokenEndpoint: string;
   readonly registrationEndpoint: string | undefined;
+  /** Takes a client ID that is the URL of the client's metadata document. */
+  readonly clientMetadataDocuments: boolean;
   readonly scopes: ReadonlyArray<string>;
   readonly basicAuthOnly: boolean;
 }
@@ -106,6 +108,8 @@ const MAX_RESPONSE_BYTES = 256 * 1024;
  */
 const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set(["invalid_grant"]);
 const REQUEST_TIMEOUT = "15 seconds";
+/** T3 Code's Client ID Metadata Document, served by the marketing site. */
+const CLIENT_METADATA_DOCUMENT_URL = "https://t3.codes/oauth/client-metadata.json";
 
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -224,6 +228,7 @@ function discoveryFrom(
     // Like the token endpoint, wherever the issuer's verified metadata puts it: registration
     // sends no secret, and any secret it issues is the issuer's own.
     registrationEndpoint: endpoint(authServer?.registration_endpoint),
+    clientMetadataDocuments: authServer?.client_id_metadata_document_supported === true,
     scopes: Array.isArray(scopes)
       ? scopes.filter((scope): scope is string => typeof scope === "string")
       : [],
@@ -509,6 +514,8 @@ const make = Effect.gen(function* () {
       client = { clientId: registered, issuedClientSecret: undefined };
     } else if (discovery.registrationEndpoint !== undefined) {
       client = yield* register(server, discovery.registrationEndpoint, redirectUri);
+    } else if (discovery.clientMetadataDocuments) {
+      client = { clientId: CLIENT_METADATA_DOCUMENT_URL, issuedClientSecret: undefined };
     } else {
       return yield* fail(
         server,
