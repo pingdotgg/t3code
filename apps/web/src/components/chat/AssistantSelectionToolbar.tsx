@@ -219,6 +219,7 @@ export function AssistantSelectionToolbar({
         actions.selectionReported();
       } else if (frameSelectionRef.current?.frame === frame) {
         frameSelectionRef.current = null;
+        actions.cancel();
         clear();
       }
     };
@@ -272,10 +273,10 @@ export function AssistantSelectionToolbar({
   };
   const { messageId } = selection.citation;
   // An HTML render's selection lives in its frame, so it has no anchor to read from.
-  const sourceAnchor = selection.sourceAnchor;
+  const { sourceAnchor } = selection;
   const readable = sourceAnchor !== undefined && readFromHere?.canRead(messageId) === true;
   const read = () => {
-    if (sourceAnchor === undefined) return;
+    if (!sourceAnchor) return;
     const { range } = sourceAnchor;
     readFromHere?.read(messageId, range.startContainer, range.startOffset);
     window.getSelection()?.removeAllRanges();

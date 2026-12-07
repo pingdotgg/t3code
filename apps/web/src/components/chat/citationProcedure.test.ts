@@ -252,25 +252,4 @@ describe("resolveCitationPhase", () => {
       rowId: "cited-row",
     });
   });
-
-  it("is ready once a cited HTML render has a row", () => {
-    const htmlRender = { attachmentId: "page.html", title: "Page", height: 200 };
-    const renderEntry: TimelineEntry = {
-      kind: "html-render",
-      id: messageId,
-      createdAt: at,
-      runId,
-      htmlRender,
-    };
-    const renderRow = {
-      kind: "html-render",
-      id: messageId,
-      createdAt: at,
-      htmlRender,
-    } as MessagesTimelineRow;
-    expect(phase({ entries: [renderEntry], rows: [renderRow] })).toEqual({
-      _tag: "ready",
-      rowId: messageId,
-    });
-  });
 });

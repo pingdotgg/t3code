@@ -3078,7 +3078,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     position: "cursor" | "end",
     options?: {
       ensureLeadingBoundary?: boolean;
-      citationCommentAnchor?: AssistantCitationSourceAnchor | undefined;
+      citationComment?: { sourceAnchor: AssistantCitationSourceAnchor | undefined };
       clipboardPaste?: PastedComposerClipboard;
       focus?: boolean;
     },
@@ -3086,7 +3086,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       text.length === 0 ||
       !canInsertComposerText ||
-      (options !== undefined && "citationCommentAnchor" in options && !composerEditorRef.current)
+      (options?.citationComment !== undefined && !composerEditorRef.current)
     ) {
       return false;
     }
@@ -3104,11 +3104,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       cursor,
       rangeEnd,
       needsLeadingSpace ? ` ${text}` : text,
-      options !== undefined && "citationCommentAnchor" in options
+      options?.citationComment
         ? {
             citationComment: {
               start: cursor + (needsLeadingSpace ? 1 : 0),
-              sourceAnchor: options.citationCommentAnchor,
+              sourceAnchor: options.citationComment.sourceAnchor,
               insertedSpaces: { before: needsLeadingSpace, after: rangeEnd === cursor },
             },
             focusEditorAfterReplace: false,
@@ -3840,7 +3840,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         insertComposerTextStable(
           formatAssistantCitationForComposer(citation, citation.comment),
           "cursor",
-          { ensureLeadingBoundary: true, citationCommentAnchor: sourceAnchor },
+          { ensureLeadingBoundary: true, citationComment: { sourceAnchor } },
         ),
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.

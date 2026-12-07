@@ -100,17 +100,25 @@ describe("HtmlRenderDocument", () => {
   });
 
   it("reports the page's text selection to the host only while the frame has focus", async () => {
-    const html = injectHtmlRenderBootstrap(`<!doctype html><p id="quote">Quoted words</p>
+    const html = injectHtmlRenderBootstrap(`<!doctype html>
+      <div id="quote-box" style="height: 30px; overflow: auto">
+        <p id="quote" style="margin: 0">Quoted words</p>
+        <div style="height: 80px"></div>
+      </div>
       <div id="ticker" style="height: 20px; overflow: auto"><div style="height: 60px">News</div></div>
       <script>
       var quote = document.getElementById("quote");
+      var quoteBox = document.getElementById("quote-box");
       var ticker = document.getElementById("ticker");
+      quoteBox.addEventListener("scroll", function() { parent.postMessage("quote-scrolled", "*"); });
       ticker.addEventListener("scroll", function() { parent.postMessage("ticker-scrolled", "*"); });
       window.addEventListener("message", function(event) {
         if (event.source !== window.parent || typeof event.data !== "string") return;
-        if (event.data === "scroll-ticker") {
-          ticker.scrollTop += 10;
-          return;
+        if (event.data === "scroll-ticker") return void (ticker.scrollTop += 10);
+        if (event.data === "scroll-quote") return void (quoteBox.scrollTop += 10);
+        if (event.data === "pointerdown") {
+          window.dispatchEvent(new PointerEvent("pointerdown", { isPrimary: true, button: 0 }));
+          return parent.postMessage("pointer-done", "*");
         }
         // Registered after the bootstrap's listener, so the host sees its report first.
         document.addEventListener("selectionchange", function() {
@@ -139,21 +147,24 @@ describe("HtmlRenderDocument", () => {
     );
     await vi.waitFor(() => expect(onContentHeight).toHaveBeenCalled());
     const frame = screen.getByTitle("Quote").element() as HTMLIFrameElement;
-    const post = (command: "select" | "collapse" | "scroll-ticker") => {
-      const settled = new Promise<void>((resolve) =>
-        window.addEventListener(
-          "message",
-          (event) => {
-            if (
-              event.source === frame.contentWindow &&
-              event.data === (command === "scroll-ticker" ? "ticker-scrolled" : "selection-settled")
-            ) {
-              resolve();
-            }
-          },
-          { signal: listeners.signal },
-        ),
-      );
+    const expectedAck = {
+      select: "selection-settled",
+      collapse: "selection-settled",
+      "scroll-ticker": "ticker-scrolled",
+      "scroll-quote": "quote-scrolled",
+      pointerdown: "pointer-done",
+    } as const;
+    const post = (command: keyof typeof expectedAck) => {
+      const ack = expectedAck[command];
+      const settled = new Promise<void>((resolve) => {
+        const onMessage = (event: MessageEvent) => {
+          if (event.source === frame.contentWindow && event.data === ack) {
+            window.removeEventListener("message", onMessage);
+            resolve();
+          }
+        };
+        window.addEventListener("message", onMessage, { signal: listeners.signal });
+      });
       frame.contentWindow?.postMessage(command, "*");
       return settled;
     };
@@ -165,16 +176,17 @@ describe("HtmlRenderDocument", () => {
 
     await post("select");
     expect(selections).toEqual([]);
-    // A press inside an existing selection would drag that text instead of selecting anew.
     await post("collapse");
 
-    // The page reports a drag only once the button is released.
+    // Drag selection emits once on release with coordinates clamped to the frame.
+    const beforeDrag = selections.length;
     const quote = page.frameLocator(screen.getByTitle("Quote")).getByText("Quoted words");
     await userEvent.dragAndDrop(quote, quote, {
       sourcePosition: { x: 0, y: 5 },
       targetPosition: { x: 250, y: 5 },
     });
     await vi.waitFor(() => expect(selections.at(-1)).toEqual(reported));
+    expect(selections.slice(beforeDrag)).toHaveLength(1);
     for (const box of [selections.at(-1)!.rect, selections.at(-1)!.bounds]) {
       expect(box.left).toBeGreaterThanOrEqual(0);
       expect(box.top).toBeGreaterThanOrEqual(0);
@@ -184,16 +196,25 @@ describe("HtmlRenderDocument", () => {
       expect(box.bottom).toBeLessThanOrEqual(frame.clientHeight);
     }
 
-    // Scrolling content that holds none of the selection keeps it.
+    // Scrolling unrelated content keeps the selection; scrolling its container clears it.
     await post("scroll-ticker");
     expect(selections.at(-1)).toEqual(reported);
-
-    await post("collapse");
+    await post("scroll-quote");
     expect(selections.at(-1)).toBeNull();
 
+    // While held down, selection waits; blurring resets the pressed state and clears on focus loss.
+    await post("collapse");
+    await post("pointerdown");
+    const countDuringDrag = selections.length;
+    await post("select");
+    expect(selections).toHaveLength(countDuringDrag);
+    screen.getByRole("button", { name: "Outside" }).element().focus();
+    frame.focus();
+    await post("collapse");
     await post("select");
     expect(selections.at(-1)).toEqual(reported);
-    screen.getByRole("button", { name: "Outside" }).element().focus();
+
+    await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(selections.at(-1)).toBeNull());
   });
 

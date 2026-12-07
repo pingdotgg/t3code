@@ -98,6 +98,19 @@ export async function loadCitedHistory(input: {
   }
 }
 
+function matchesCitedTimelineItem(
+  item: TimelineEntry | MessagesTimelineRow,
+  messageId: string,
+): boolean {
+  return (
+    (item.kind === "message" && item.message.id === messageId) ||
+    ((item.kind === "sent-message" ||
+      item.kind === "proposed-plan" ||
+      item.kind === "html-render") &&
+      item.id === messageId)
+  );
+}
+
 /** Where the citation stands for the rows the timeline currently shows. */
 export function resolveCitationPhase(input: {
   readonly history: CitedHistory;
@@ -106,25 +119,11 @@ export function resolveCitationPhase(input: {
   readonly rows: ReadonlyArray<MessagesTimelineRow>;
 }): CitationPhase {
   if (input.history._tag === "failed") return { _tag: "failed" };
-  const source = input.entries.find(
-    (entry) =>
-      (entry.kind === "message" && entry.message.id === input.messageId) ||
-      ((entry.kind === "sent-message" ||
-        entry.kind === "proposed-plan" ||
-        entry.kind === "html-render") &&
-        entry.id === input.messageId),
-  );
+  const source = input.entries.find((entry) => matchesCitedTimelineItem(entry, input.messageId));
   // The history store can hold the message a render before the entries do.
   if (!source) return { _tag: "loading" };
   if (source.kind === "message" && source.message.role !== "assistant") return { _tag: "failed" };
-  const row = input.rows.find(
-    (candidate) =>
-      (candidate.kind === "message" && candidate.message.id === input.messageId) ||
-      ((candidate.kind === "sent-message" ||
-        candidate.kind === "proposed-plan" ||
-        candidate.kind === "html-render") &&
-        candidate.id === input.messageId),
-  );
+  const row = input.rows.find((candidate) => matchesCitedTimelineItem(candidate, input.messageId));
   if (row) return { _tag: "ready", rowId: row.id };
   return { _tag: "expanding" };
 }
@@ -153,9 +152,8 @@ export function citedThreadSnapshot(input: {
       ? null
       : { message: null, hasMoreHistory: false, deferredTurnFolds: 0, loadFailed: true };
   }
-  // Older pages merge into the visible turn items, not the message list. As in history
-  // paging, messages match by message id and other items, such as sent messages and
-  // HTML renders, by item id.
+  // Older pages merge into the visible turn items, not the message list. Messages match by
+  // message id, other cited items by item id.
   const item = input.thread.projection.visibleTurnItems.find(({ item }) =>
     item.type === "assistant_message" || item.type === "user_message"
       ? item.messageId === input.messageId

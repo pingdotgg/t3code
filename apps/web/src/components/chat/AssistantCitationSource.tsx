@@ -379,6 +379,7 @@ export function AssistantCitationSource({
       data-assistant-citation-source={messageId}
       data-assistant-citation-environment={threadRef?.environmentId}
       data-assistant-citation-thread={threadRef?.threadId}
+      data-assistant-citation-opaque={opaque ? "true" : undefined}
     >
       {children}
     </div>

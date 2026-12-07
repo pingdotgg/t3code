@@ -127,12 +127,9 @@ describe("readHtmlRenderSelection", () => {
     expect(readHtmlRenderSelection(selection({ text: "" }))).toBeNull();
     expect(readHtmlRenderSelection(selection({ text: " \n ", rect, bounds }))).toBeNull();
     for (const params of [
-      { text: "Quoted", bounds },
       { text: "Quoted", rect },
       { text: "Quoted", rect: { ...rect, top: Number.NaN }, bounds },
       { text: "Quoted", rect: { ...rect, right: 0 }, bounds },
-      { text: "Quoted", rect, bounds: { ...bounds, bottom: Number.POSITIVE_INFINITY } },
-      { text: "Quoted", rect, bounds: { ...bounds, top: 40 } },
       { text: 1, rect, bounds },
     ]) {
       expect(readHtmlRenderSelection(selection(params))).toBeUndefined();

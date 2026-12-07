@@ -84,6 +84,16 @@ const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
  */
 export const HTML_RENDER_SELECTION_EVENT = "t3:html-render-selection";
 
+function clampBoxToFrame(box: HtmlRenderBox, frame: HTMLIFrameElement): HtmlRenderBox {
+  const clamp = (value: number, max: number) => Math.min(Math.max(value, 0), max);
+  return {
+    left: clamp(box.left, frame.clientWidth),
+    top: clamp(box.top, frame.clientHeight),
+    right: clamp(box.right, frame.clientWidth),
+    bottom: clamp(box.bottom, frame.clientHeight),
+  };
+}
+
 export const isPdfPreviewFile = (path: string): boolean => /\.pdf$/i.test(path);
 
 const PdfViewer = lazy(() => import("./PdfViewer"));
@@ -437,18 +447,14 @@ export function HtmlRenderDocument(props: {
     const selection = readHtmlRenderSelection(event.data);
     if (selection !== undefined) {
       if (selection !== null && document.activeElement !== frame) return;
-      const clamp = (value: number, max: number) => Math.min(Math.max(value, 0), max);
-      const inFrame = (box: HtmlRenderBox) => ({
-        left: clamp(box.left, frame.clientWidth),
-        top: clamp(box.top, frame.clientHeight),
-        right: clamp(box.right, frame.clientWidth),
-        bottom: clamp(box.bottom, frame.clientHeight),
-      });
-      const detail = selection && {
-        text: selection.text,
-        rect: inFrame(selection.rect),
-        bounds: inFrame(selection.bounds),
-      };
+      const detail =
+        selection === null
+          ? null
+          : {
+              text: selection.text,
+              rect: clampBoxToFrame(selection.rect, frame),
+              bounds: clampBoxToFrame(selection.bounds, frame),
+            };
       frame.dispatchEvent(new CustomEvent(HTML_RENDER_SELECTION_EVENT, { bubbles: true, detail }));
       return;
     }
