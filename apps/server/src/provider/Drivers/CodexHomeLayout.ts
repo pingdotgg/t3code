@@ -13,7 +13,6 @@ export interface CodexHomeLayout {
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string | undefined;
   readonly continuationKey: string;
-  readonly modelProvider?: string;
 }
 
 export interface ResolveCodexHomeLayoutOptions {
@@ -136,7 +135,6 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
     sharedHomePath,
     effectiveHomePath,
     continuationKey,
-    ...(options?.modelProvider ? { modelProvider: options.modelProvider } : {}),
   };
 });
 
@@ -584,16 +582,35 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
 
   if (mode === "configOverlay") {
     const bundledEntryName = path.join(".tmp", BUNDLED_MARKETPLACES_DIR);
+    const bundledLinkPath = path.join(effectiveHomePath, bundledEntryName);
     const sharedBundledExists = yield* fileSystem
       .exists(path.join(layout.sharedHomePath, bundledEntryName))
       .pipe(Effect.orElseSucceed(() => false));
     if (sharedBundledExists) {
-      yield* makeDirectory(path.join(effectiveHomePath, ".tmp"));
-      yield* ensureSymlink({
+      const bundledState = yield* readLinkState({
         fileSystem,
         sharedHomePath: layout.sharedHomePath,
         effectiveHomePath,
         entryName: bundledEntryName,
+        linkPath: bundledLinkPath,
+      });
+      // Codex may already have created a local bundled-marketplaces cache before the shared one existed.
+      if (bundledState._tag !== "NotSymlink") {
+        yield* makeDirectory(path.join(effectiveHomePath, ".tmp"));
+        yield* ensureSymlink({
+          fileSystem,
+          sharedHomePath: layout.sharedHomePath,
+          effectiveHomePath,
+          entryName: bundledEntryName,
+        });
+      }
+    } else {
+      yield* removeStaleSharedSymlink({
+        fileSystem,
+        sharedHomePath: layout.sharedHomePath,
+        effectiveHomePath,
+        entryName: bundledEntryName,
+        removePrivate: false,
       });
     }
   }

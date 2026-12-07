@@ -2200,17 +2200,21 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
       ? yield* resolveManagedCodexHomeLayout(serverConfig.stateDir, instanceId, config)
       : yield* resolveCodexHomeLayout(config);
 
-  yield* materializeCodexShadowHome(homeLayout).pipe(
-    Effect.mapError(
-      (cause) =>
-        new ProviderAdapterDriverCreateError({
-          driver: CODEX_DRIVER_KIND,
-          instanceId,
-          detail: "Failed to materialize the Codex shadow home.",
-          cause,
-        }),
-    ),
-  );
+  // Managed instances defer shadow-home materialization to runtime.resolve so boot stays
+  // side-effect-free and setup errors remain recoverable in Settings.
+  if (config.setupMode !== "managed") {
+    yield* materializeCodexShadowHome(homeLayout).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderAdapterDriverCreateError({
+            driver: CODEX_DRIVER_KIND,
+            instanceId,
+            detail: "Failed to materialize the Codex shadow home.",
+            cause,
+          }),
+      ),
+    );
+  }
 
   const settings = {
     ...config,
