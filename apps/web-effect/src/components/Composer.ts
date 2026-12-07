@@ -214,6 +214,7 @@ import {
 } from "../domain/composer/composerLogic.ts";
 import { CitationCommentPopover, CitationCommentRef } from "./composer/ComposerCitations.ts";
 import { HeldSendFailures, HeldUpload, type HeldSendFailure } from "./composer/heldSends.ts";
+import { PendingFileDrops } from "./composer/pendingFileDrops.ts";
 import { MountPromptEditor, type PromptEditorEvent } from "./composer/promptEditor/PromptEditor.ts";
 import { shouldTypeToFocusComposer } from "./composer/promptEditor/typeToFocus.ts";
 import { citationPath, OpenCitationSource } from "../lib/markdown/citations.ts";
@@ -662,11 +663,17 @@ export class LoadComposerState extends Command.Service<LoadComposerState>()(
           ).pipe(Effect.map((lists) => lists.flat()));
           // Held sends that failed while the draft was away; the draft takes them back now.
           const away = draftKey === null ? [] : registry.get(HeldSendFailures.family(draftKey));
+          // Files dropped on the thread's row while the composer was away; it takes them now.
+          const drops = draftKey === null ? [] : registry.get(PendingFileDrops.family(draftKey));
+          if (draftKey !== null && drops.length > 0) {
+            registry.set(PendingFileDrops.family(draftKey), []);
+          }
           return ComposerMessage.CompletedLoadComposerState({
             draft: Option.getOrNull(draft),
             stash: [...stash],
             ...(held.length === 0 ? {} : { held }),
             ...(away.length === 0 ? {} : { heldFailures: [...away] }),
+            ...(drops.length === 0 ? {} : { drops: [...drops] }),
           });
         });
     }),
@@ -3671,6 +3678,13 @@ const ComposerDef = Html.component({
       onChange: (failures) =>
         failures.length > 0 ? ComposerMessage.ReceivedHeldSendFailures() : undefined,
     },
+    // apps/web's pending file drops: files dropped on this thread's sidebar row.
+    pendingDrops: {
+      owner: PendingFileDrops,
+      select: (_model, props) => storageKeyOf(props) ?? "",
+      onChange: (files) =>
+        files.length > 0 ? ComposerMessage.ReceivedPendingFileDrops() : undefined,
+    },
     // The draft's uploads, which the page's queue runs; "" holds a keyless draft's.
     uploads: {
       owner: AttachmentUploads.DraftUploads,
@@ -5728,6 +5742,16 @@ const restoreFailedSend = (
  * Held sends that failed, maybe while this draft was away: they come back as one failed send,
  * and the files they waited for return as tiles from the page's queue.
  */
+/** apps/web's queued file drop: the composer takes the files in as a drop on itself. */
+const takePendingFileDrops = ($: ComposerStep, files: ReadonlyArray<File>) =>
+  $.run(
+    ResolveComposerDrop.make({
+      files: [...files],
+      environmentId: $.props.environmentId,
+      locale: $.reads.i18n.locale ?? "en",
+    }).pipe(Command.map((drop) => ComposerMessage.ResolvedDrop(drop))),
+  );
+
 const takeBackHeldSends = ($: ComposerStep, failures: ReadonlyArray<HeldSendFailure>) => {
   const last = failures.at(-1);
   if (last === undefined) return $.model;
@@ -6471,6 +6495,13 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     ReceivedFocusRequest: ($, { seq }) =>
       $.run(focusPrompt()).emit(ComposerEvents.HandledRequest({ seq })),
+    ReceivedPendingFileDrops: ($) => {
+      const key = storageKeyOf($.props);
+      const files = $.reads.pendingDrops;
+      return key === null || files.length === 0
+        ? $.model
+        : takePendingFileDrops($, files).run(PendingFileDrops.set(key, []));
+    },
     ReceivedAttachRequest: ($, { seq, files }) =>
       $.combine(
         ($) => $.emit(ComposerEvents.HandledRequest({ seq })),
@@ -6613,7 +6644,7 @@ export const ComposerNoDeps = ComposerDef.make({
       // Typing in the prompt returns focus from any open panel.
       return writeDraft($, value, cursor, { typed: true }).evolve({ panel: "none" });
     },
-    CompletedLoadComposerState: ($, { draft, stash, held, heldFailures }) =>
+    CompletedLoadComposerState: ($, { draft, stash, held, heldFailures, drops }) =>
       $.combine(
         ($) =>
           $.evolve({
@@ -6637,6 +6668,7 @@ export const ComposerNoDeps = ComposerDef.make({
           ),
         // A held send that failed while this draft was away comes back now.
         ($) => takeBackHeldSends($, heldFailures ?? []),
+        ($) => (drops === undefined ? $.model : takePendingFileDrops($, drops)),
       ),
     MovedCaret: ($, { cursor }) => moveCaret($, cursor),
     EditedPrompt: ($, { value, cursor, textChanged }) => {

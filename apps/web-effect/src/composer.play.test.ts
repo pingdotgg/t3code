@@ -34,7 +34,9 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/state/shell";
+import { AppNoDeps } from "./components/App.ts";
 import { Composer, ComposerProps } from "./components/Composer.ts";
+import { AppRoute } from "./routes.ts";
 import { ComposerAsk } from "./components/composer/composerState.ts";
 import {
   MountPromptEditor,
@@ -1745,3 +1747,25 @@ it.effect("/feedback on Codex uploads the session and shows the feedback thread 
     ),
   );
 });
+
+it.effect("files dropped on another thread's row join its draft on that thread's machine", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    const api = yield* ComposerApi.ComposerApi;
+    const row = HtmlLocator.role("button", { name: /^Try Effect UI/ });
+    yield* play.expect(row).toExist();
+
+    yield* play.drop(row, { files: [new File(["hello"], "notes.txt", { type: "text/plain" })] });
+    yield* play.expect(Locator.text("notes.txt")).toExist();
+    const match = /^\/([^/]+)\/([^/]+)$/.exec(router.location().url);
+    assert.isNotNull(match);
+    const draft = yield* api.loadDraft(
+      threadKey({ environmentId: memoryEnvironmentId, threadId: ThreadId.make(match![2]!) }),
+    );
+    const attachment = Option.getOrThrow(draft).attachments[0];
+    assert.strictEqual(attachment?.name, "notes.txt");
+    // As a file attached in the composer: a machine switch later knows where it is.
+    assert.strictEqual(attachment?.environmentId, memoryEnvironmentId);
+  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, TestMediaQueries.layer))),
+);

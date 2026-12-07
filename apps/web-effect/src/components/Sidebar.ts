@@ -1,5 +1,5 @@
 import { Command, Component, Mount, Router, Subscription } from "effect/ui";
-import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { parseProjectKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   AuthOrchestrationOperateScope,
@@ -11,7 +11,7 @@ import {
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -39,12 +39,12 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
+import { PendingFileDrops } from "./composer/pendingFileDrops.ts";
 import { unsentDraftSummary } from "./sidebar/draftPreview.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
 import { draftIdOfComposerKey, listDraftSessions } from "./sidebar/draftSessions.ts";
-import { messagesFor } from "../i18n/messages.ts";
 import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
@@ -52,7 +52,6 @@ import * as ThreadApi from "../services/ThreadApi.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as Environments from "../services/Environments.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
-import * as T3Server from "../services/T3Server.ts";
 import {
   Badge,
   Button,
@@ -412,7 +411,10 @@ export class ReturnToMainApp extends Command.Service<ReturnToMainApp>()("sidebar
   );
 }
 
-/** Uploads dropped files and adds them to the thread's composer draft. */
+/**
+ * apps/web's queuePendingFileDrop: dropped files go to the thread's composer, which takes them in
+ * as a drop on itself, so they upload to the thread's machine like any file it is given.
+ */
 export class AttachDroppedFiles extends Command.Service<AttachDroppedFiles>()(
   "sidebar/AttachDroppedFiles",
   {
@@ -426,50 +428,19 @@ export class AttachDroppedFiles extends Command.Service<AttachDroppedFiles>()(
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const server = yield* T3Server.T3Server;
-      const composer = yield* ComposerApi.ComposerApi;
-      return ({ thread, files, locale }) => {
-        // Composer drafts are stored under the thread's `threadKey`.
-        const draftKey = threadKey(thread);
-        return Effect.forEach(files, (file) =>
-          HtmlFiles.readAsBytes(file).pipe(
-            Effect.mapError(() =>
-              file.name
-                ? messagesFor(locale)(msg`Could not read ${{ name: file.name }}.`)
-                : messagesFor(locale)(msg("Could not read this file.")),
-            ),
-            Effect.flatMap((bytes) =>
-              server.uploadAttachment({
-                name: file.name || "file",
-                mimeType: file.type || "application/octet-stream",
-                bytes,
-              }),
-            ),
-          ),
-        ).pipe(
-          Effect.flatMap((uploaded) =>
-            composer.loadDraft(draftKey).pipe(
-              Effect.flatMap((draft) => {
-                const current = Option.getOrElse(draft, () => ({ text: "", attachments: [] }));
-                return composer.saveDraft(draftKey, {
-                  text: current.text,
-                  attachments: [...current.attachments, ...uploaded],
-                });
-              }),
-            ),
-          ),
-          Effect.match({
-            onSuccess: () => SidebarMessage.SucceededAttachFiles({ thread }),
-            onFailure: (error) =>
-              SidebarMessage.FailedAttachFiles({
-                thread,
-                message: typeof error === "string" ? error : T3Server.t3ServerErrorText(error),
-              }),
+    Effect.map(
+      AtomRegistry.AtomRegistry,
+      (registry) =>
+        ({ thread, files }) =>
+          Effect.sync(() => {
+            // Composer drafts are stored under the thread's `threadKey`.
+            registry.update(PendingFileDrops.family(threadKey(thread)), (queued) => [
+              ...queued,
+              ...files,
+            ]);
+            return SidebarMessage.SucceededAttachFiles({ thread });
           }),
-        );
-      };
-    }),
+    ),
   );
 }
 

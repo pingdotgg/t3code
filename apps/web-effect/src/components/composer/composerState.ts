@@ -846,6 +846,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     /** An image's uploaded bytes as a data URL, which the draft keeps to upload it again. */
     dataUrl: Schema.optional(Schema.String),
   },
+  /** Files dropped on this thread's sidebar row arrived for the draft. */
+  ReceivedPendingFileDrops: {},
   /** The draft moved to another machine while it held uploads on the one it left. */
   MovedUploadsMachine: { environmentId: EnvironmentId },
   /** Those uploads, with the files the page's queue still holds for them. */
@@ -992,6 +994,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     stash: Schema.Array(StashEntry),
     /** Sends that waited on uploads and failed while the draft was away. */
     heldFailures: Schema.optional(Schema.Array(HeldSendFailure)),
+    /** Files dropped on the thread's sidebar row while its composer was away. */
+    drops: Schema.optional(Schema.Array(Schema.instanceOf(File))),
     /** The draft's files the page's queue still holds, which come back as live tiles. */
     held: Schema.optional(
       Schema.Array(Schema.Struct({ id: Schema.String, file: Schema.instanceOf(File) })),
