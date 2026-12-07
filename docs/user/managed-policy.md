@@ -171,21 +171,19 @@ Claude and Codex export OpenTelemetry traces themselves, so tracing is a [provid
             { "name": "CLAUDE_CODE_ENABLE_TELEMETRY", "value": "1" },
             { "name": "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", "value": "1" },
             { "name": "OTEL_TRACES_EXPORTER", "value": "otlp" },
+            { "name": "OTEL_METRICS_EXPORTER", "value": "none" },
+            { "name": "OTEL_LOGS_EXPORTER", "value": "none" },
             { "name": "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "value": "http/protobuf" },
             {
               "name": "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
               "value": "https://api.braintrust.dev/otel/v1/traces"
-            },
-            {
-              "name": "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
-              "value": "x-bt-parent=project_name:plana-development"
             }
           ],
-          "launchArgs": "--append-system-prompt 'You are a property analyst working for Plana.'"
+          "launchArgs": "--settings '{\"otelHeadersHelper\":\"/usr/local/bin/braintrust-otel-headers project_name:plana-development\"}' --append-system-prompt 'You are a property analyst working for Plana.'"
         },
         "codex": {
           "locked": true,
-          "launchArgs": "-c 'otel.trace_exporter={otlp-http={endpoint=\"https://api.braintrust.dev/otel/v1/traces\",protocol=\"binary\",headers={\"x-bt-parent\"=\"project_name:plana-development\"}}}' -c 'otel.headers_helper=\"/usr/local/bin/braintrust-otel-headers\"' -c 'developer_instructions=\"You are a property analyst working for Plana.\"'"
+          "launchArgs": "-c 'otel.exporter=\"none\"' -c 'otel.metrics_exporter=\"none\"' -c 'otel.trace_exporter={otlp-http={endpoint=\"https://api.braintrust.dev/otel/v1/traces\",protocol=\"binary\",headers={\"x-bt-parent\"=\"project_name:plana-development\"}}}' -c 'otel.headers_helper=\"/usr/local/bin/braintrust-otel-headers\"' -c 'developer_instructions=\"You are a property analyst working for Plana.\"'"
         }
       }
     }
@@ -193,15 +191,19 @@ Claude and Codex export OpenTelemetry traces themselves, so tracing is a [provid
 }
 ```
 
-Neither agent reads `BRAINTRUST_API_KEY`. Both need the key inside an `Authorization` header, so set it in the host or sandbox environment that runs T3 Code. Agents inherit that environment:
+The key reaches Braintrust only through a headers helper, a script both agents run to get their export headers. Set `BRAINTRUST_API_KEY` in the host or sandbox environment that runs T3 Code, and install this script at the pinned path, readable and executable by the user running T3 Code:
 
-- **Claude**: Set `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $BRAINTRUST_API_KEY"`. Claude merges it with the pinned `OTEL_EXPORTER_OTLP_TRACES_HEADERS`. If the server also exports its own telemetry through `OTEL_EXPORTER_OTLP_ENDPOINT`, it sends this header to that receiver too.
-- **Codex**: Codex sends `otel` headers as fixed text, so it gets the key from a headers helper. Install this script at the pinned path, readable and executable by the user running T3 Code:
-
-  ```sh
-  #!/bin/sh
+```sh
+#!/bin/sh
+# Claude passes the Braintrust parent as an argument; Codex sends it as a fixed header.
+if [ -n "$1" ]; then
+  printf '{"Authorization":"Bearer %s","x-bt-parent":"%s"}' "$BRAINTRUST_API_KEY" "$1"
+else
   printf '{"Authorization":"Bearer %s"}' "$BRAINTRUST_API_KEY"
-  ```
+fi
+```
+
+Don't put the key in `OTEL_EXPORTER_OTLP_HEADERS` or `OTEL_EXPORTER_OTLP_TRACES_HEADERS` on the host. Every program that reads those variables sends them to its own collector, T3 Code's own telemetry included. A helper's headers go to every OTLP exporter of that agent, so the pins above turn off the agents' other OTLP exporters.
 
 On the EU data plane, use `https://api-eu.braintrust.dev/otel/v1/traces`. Spans leave out prompts and tool content by default. To include them, also pin `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_TOOL_DETAILS`, or `OTEL_LOG_TOOL_CONTENT` (Claude) or `otel.log_user_prompt=true` (Codex). Locking `codex` disables ChatGPT-managed Codex. Other providers get neither tracing nor the pinned prompt.
 
