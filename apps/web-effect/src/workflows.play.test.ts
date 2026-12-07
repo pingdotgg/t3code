@@ -15,9 +15,12 @@ import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { TestClock } from "effect/testing";
 
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+
 import { AppNoDeps } from "./components/App.ts";
 import { ConnectAgentView } from "./components/auth/ConnectAgentView.ts";
 import { PairingScreen } from "./components/PairingScreen.ts";
+import { currentPlatform } from "./lib/keybindings.ts";
 import { AppRoute } from "./routes.ts";
 import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
@@ -329,6 +332,27 @@ it.effect("a waiting question keeps focus and its typed reason when the run's st
         .toHaveValue("Waiting on QA");
     }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows" }, heldSteps)));
   }),
+);
+
+it.effect("the decision hint offers the modified Enter while the reason field has focus", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const reason = HtmlLocator.label("Reason for Ship release 2.0.1?");
+    const modifiedEnter = isMacPlatform(currentPlatform()) ? "⌘ Enter" : "Ctrl Enter";
+
+    yield* play.expect(pickedOption(/Release 2\.0\.1/)).toExist();
+    yield* play.focus(HtmlLocator.role("listbox", { name: "Questions" }));
+    yield* play.press("1");
+    yield* play.expect(Locator.text("Answer Ship? Press")).toExist();
+    yield* play.expect(Locator.text(modifiedEnter)).toBeAbsent();
+
+    yield* play.focus(reason);
+    yield* play.expect(Locator.text(modifiedEnter)).toExist();
+    yield* play.blur(reason);
+    yield* play.expect(Locator.text(modifiedEnter)).toBeAbsent();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?view=queue" }, twoReleases)),
+  ),
 );
 
 /** The default runs, and an older one the list leaves out that a link can still name. */

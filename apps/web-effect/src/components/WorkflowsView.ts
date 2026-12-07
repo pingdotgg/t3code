@@ -231,6 +231,8 @@ export const WorkflowsModel = Schema.Struct({
   pending: Schema.Record(Schema.String, Decision),
   errors: Schema.Record(Schema.String, Schema.String),
   reasons: Schema.Record(Schema.String, Schema.String),
+  /** The reason field has focus: Enter there is a new line, so the hint offers the modified Enter. */
+  reasonFocused: Schema.Boolean,
   /** A number only arms a choice; Enter sends it, so a stray key never answers. */
   armed: Schema.NullOr(Schema.Struct({ key: Schema.String, choice: Schema.String })),
   /**
@@ -307,6 +309,8 @@ export const WorkflowsMessage = UiSchema.TaggedEnum({
   RequestedOpenFileDefinitions: { name: Schema.NullOr(Schema.String) },
   RequestedOpenRunFeed: { runId: Schema.String },
   FocusedArea: { area: FocusArea, layer: Schema.NullOr(Schema.Literals(["run", "viewer"])) },
+  FocusedReason: {},
+  BlurredReason: {},
   FocusedFeedOpener: { found: Schema.Boolean },
   RequestedOpenThreadFeed: {
     runId: Schema.String,
@@ -1081,6 +1085,7 @@ const WorkflowsViewBase = Html.component({
       pending: {},
       errors: {},
       reasons: {},
+      reasonFocused: false,
       armed: null,
       armedOffList: false,
       picks: 0,
@@ -1420,7 +1425,10 @@ const WorkflowsViewBase = Html.component({
         .run(...plan.commands);
     },
     FocusedArea: ($, { area, layer }) =>
-      $.evolve({ focusArea: area, focusLayer: layer, armedOffList: false }),
+      $.evolve({ focusArea: area, focusLayer: layer, armedOffList: false, reasonFocused: false }),
+    FocusedReason: ($) =>
+      $.evolve({ focusArea: "field", focusLayer: null, armedOffList: false, reasonFocused: true }),
+    BlurredReason: ($) => $.evolve({ reasonFocused: false }),
     // The feed took focus back for its control, or found it gone: then the run takes it.
     FocusedFeedOpener: ($, { found }) => {
       const step = $.evolve({ focusPending: null });
@@ -2533,7 +2541,8 @@ const WorkflowsViewBase = Html.component({
                     ),
                   Textarea(h, { size: "sm" })
                     .ref(ReasonRef)
-                    .on("focusin", () => focusedIn("field"))
+                    .on("focusin", () => WorkflowsMessage.FocusedReason())
+                    .on("focusout", () => WorkflowsMessage.BlurredReason())
                     .attr("rows", "2")
                     .class("mt-2")
                     .value(reason)
@@ -2575,11 +2584,7 @@ const WorkflowsViewBase = Html.component({
                                     : m(msg`Answer ${{ choice: armedChoice.value }}? Press`),
                                 ),
                                 Kbd(h).children(
-                                  !needsReason &&
-                                    !(
-                                      armedChoice.requireReason === true &&
-                                      model.focusArea === "field"
-                                    )
+                                  !needsReason && !(model.reasonFocused && !locked)
                                     ? "Enter"
                                     : isMacPlatform(currentPlatform())
                                       ? "⌘ Enter"
