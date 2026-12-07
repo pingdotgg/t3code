@@ -58,6 +58,8 @@ export type ThreadToastData = {
     | "link"
     | "outline"
     | "secondary";
+  /** The description is written for the user and must be read whole, so long errors keep it unclamped. */
+  fullDescription?: boolean;
   expandableContent?: ReactNode;
   expandableLabels?: { expand?: string; collapse?: string };
   expandableDescriptionTrigger?: boolean;
@@ -117,8 +119,14 @@ const TOAST_ICONS = {
   warning: TriangleAlertIcon,
 } as const;
 
-function errorDescriptionClampClass(type: unknown, description: unknown): string | undefined {
-  return isLongErrorToastDescription(type, description) ? "line-clamp-4" : undefined;
+function errorDescriptionClampClass(
+  type: unknown,
+  description: unknown,
+  fullDescription: boolean | undefined,
+): string | undefined {
+  return !fullDescription && isLongErrorToastDescription(type, description)
+    ? "line-clamp-4"
+    : undefined;
 }
 
 const toastCornerDismissClass = "absolute z-20 -top-1.5 -right-1.5";
@@ -260,12 +268,12 @@ function ToastDescriptionAndExpandable({
   const gt = useGT();
   const descriptionClassName = cn(
     "min-w-0 select-text wrap-break-word text-muted-foreground",
-    errorDescriptionClampClass(toastType, toastDescription),
+    errorDescriptionClampClass(toastType, toastDescription, toastData?.fullDescription),
   );
   const [open, setOpen] = useState(false);
 
   if (!expandableContent) {
-    if (isLongErrorToastDescription(toastType, toastDescription)) {
+    if (!toastData?.fullDescription && isLongErrorToastDescription(toastType, toastDescription)) {
       return <ToastLongErrorDescription />;
     }
     return <Toast.Description className={descriptionClassName} data-slot="toast-description" />;
@@ -315,7 +323,7 @@ function ToastDescriptionAndExpandable({
           <Toast.Description
             className={cn(
               "min-w-0 select-none wrap-break-word text-muted-foreground",
-              errorDescriptionClampClass(toastType, toastDescription),
+              errorDescriptionClampClass(toastType, toastDescription, toastData?.fullDescription),
               "underline-offset-2 decoration-muted-foreground/60 group-hover:underline",
             )}
             data-slot="toast-description"
