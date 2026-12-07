@@ -131,7 +131,7 @@ jobs:
             rust_target: aarch64-apple-darwin
             resource_key: darwin-arm64
           - label: macOS x64
-            runner: macos-15-intel
+            runner: macos-26-intel
             platform: mac
             target: dmg
             arch: x64
