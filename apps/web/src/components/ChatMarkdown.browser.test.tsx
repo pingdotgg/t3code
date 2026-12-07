@@ -197,6 +197,7 @@ import {
   readAloudHighlightRoot,
   readAloudSourceAt,
 } from "../speech/readAloudHighlight";
+import { shellScriptCommand } from "./chat/MarkdownCodeBlock.logic";
 
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown = "Intro.\n\n- The cat saw the **cat** nap.\n  - nested cat";
@@ -551,7 +552,7 @@ describe("ChatMarkdown details", () => {
 });
 
 describe("ChatMarkdown streaming", () => {
-  it("runs only a complete single-line shell block after a click", async () => {
+  it("runs only a complete single-line or run-marked shell block after a click", async () => {
     setup();
     const onRunShellCommand = vi.fn();
     const message = (text: string, isStreaming = false) => (
@@ -590,6 +591,7 @@ describe("ChatMarkdown streaming", () => {
       "```bash\necho hello\\\n```",
       "```bash\necho safe \u202e#\n```",
       "```bash\necho incomplete",
+      "```bash run\necho one\necho incomplete",
       "~~~bash\necho incomplete",
       "````bash\necho incomplete\n```",
       '<pre><code class="language-bash">echo html</code></pre>',
@@ -597,6 +599,14 @@ describe("ChatMarkdown streaming", () => {
       await rerender(message(text));
       expect(runButtons()).toHaveLength(0);
     }
+
+    const script = "cat > /tmp/check.py <<'EOF'\nprint(1)\nEOF\npython3 /tmp/check.py\n";
+    await rerender(message(`\`\`\`bash run title="check.sh"\n${script}\`\`\``));
+    expect(container.querySelector(".chat-markdown-codeblock-header")?.textContent).toBe(
+      "check.sh",
+    );
+    await act(async () => runButtons()[0]!.click());
+    expect(onRunShellCommand).toHaveBeenLastCalledWith(shellScriptCommand("bash", script));
   });
 
   it("edits the current task text and marker after reusing a renderer", async () => {
