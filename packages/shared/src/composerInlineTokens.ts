@@ -226,7 +226,9 @@ export function restoreTrailingTokenSpace(
   text: string,
   collect: (text: string) => ReadonlyArray<{ readonly end: number }>,
 ): string {
-  const endsInToken = (value: string) => collect(value).some((token) => token.end === text.length);
+  // Sentence punctuation typed after a chip, as in `[a.md](a.md).`, is not part of it.
+  const endsInToken = (value: string) =>
+    collect(value).some((token) => /^[.,!?;:)]*$/.test(text.slice(token.end)));
   return !endsInToken(text) && endsInToken(`${text} `) ? `${text} ` : text;
 }
 
