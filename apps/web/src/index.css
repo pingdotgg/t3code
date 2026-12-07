@@ -1,7 +1,4 @@
-/* Clerk injects its component styles into the clerk layer (clerkAppearance.cssLayerName).
-   Token rules run palette (theme colors) -> roles (contrast tiers derived from them) ->
-   material (surface styles), each layer outranking the last without !important.
-   They sit after utilities, and unlayered rules outrank all three. */
+/* Clerk injects its component styles into the clerk layer (clerkAppearance.cssLayerName). */
 @layer theme, base, clerk, components, utilities, palette, roles, material;
 @import "tailwindcss";
 
@@ -2995,24 +2992,6 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
 }
 :root {
   color-scheme: light;
-  /* Window chrome and the pane that sits on it. */
-  /* themePalette's STOCK_SHELL_COLORS mirrors these two; change both. */
-  /* Diff and file-preview surfaces sit on the canvas by default; named
-     themes point this at their own code surface. */
-  /* Status colors: the base hue stays the design's dark-mode hex (tints,
-     dots, strokes); the foreground is the readable text/icon value. */
-  /* Text and icons on a solid destructive fill. */
-  /* Focus strokes keep the dark-mode ring in both appearances. */
-  /* Messages from a guest link, and the sidebar Request status. */
-  /* Keep every sidebar primitive on the same surface hierarchy, including
-     portaled mobile sheets and settings navigation outside the app sidebar. */
-
-  /* Recipe parts (see the surface-* utilities). Fills are images so a recipe
-     can be a flat color or a gradient. Rims, shadows and hover overlays are
-     black alpha in light mode and white alpha in dark mode, which keeps them
-     theme-agnostic; the fills are remapped per named theme. */
-  /* Light toggles are toned (pen Q8BIJ): a flat ink fill with a lit top edge
-     and flat white thumbs. */
 }
 
 /* The default theme's dark tokens: the dark appearance, and the black chrome
@@ -3153,9 +3132,6 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
 :root.dark,
 :root.black-chrome [data-chrome-scope] {
   color-scheme: dark;
-  /* themePalette's STOCK_SHELL_COLORS mirrors these two; change both. */
-  /* Dark toggles are toned too (pen w5zMA): the primary fill with a lit top
-     edge, a flat ink thumb when on and a flat light thumb when off. */
 }
 
 /* The app sidebar sits on the window chrome in the default theme. Both
@@ -4074,10 +4050,7 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
    of the role's anchor (--primary, --foreground or --background), reds follow
    --destructive, and blues the accent (--ring). Lit labels keep the theme's
    --primary-foreground, picked for contrast with its primary, so one accent
-   gets one label color in every style; only Aqua blue's blue jelly forces white.
-   The material layer outranks any theme declaration on body; black chrome
-   re-derives the tokens on [data-chrome-scope], so the dark values repeat
-   there. */
+   gets one label color in every style; only Aqua blue's blue jelly forces white. */
 @layer material {
   :root {
     --ss-none: linear-gradient(transparent, transparent);
