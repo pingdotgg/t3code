@@ -1,3 +1,4 @@
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { readWorkflowPane } from "../components/workflows/workflowPane.logic";
@@ -16,6 +17,8 @@ const sliceParam = (value: unknown) => {
       if (index + segment.length > PARAM_MAX) break;
       end = index + segment.length;
     }
+    // A single cluster longer than the limit still keeps a nonblank prefix, so an explicit env stays explicit.
+    if (end === 0) end = splitsSurrogatePair(value, PARAM_MAX) ? PARAM_MAX - 1 : PARAM_MAX;
     sliced = value.slice(0, end);
   }
   return sliced.trim() ? sliced : undefined;
