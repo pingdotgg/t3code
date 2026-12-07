@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { McpSchema, McpServer } from "effect/ai";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { vi } from "vitest";
 
 import * as ServerConfig from "../config.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -236,6 +237,22 @@ const cli: McpInvocationContext.McpInvocationScope = {
   capabilities: new Set(["orchestration"]),
   issuedAt: 0,
   linkedEnvironments: true,
+};
+
+const handOffFromCallingThread = (threadId: ThreadId, file: string) => {
+  const scope: McpInvocationContext.McpInvocationScope = {
+    ...cli,
+    requestNamespace: "provider:the-caller",
+    client: undefined,
+    thread: {
+      threadId,
+      providerSessionId: "session:caller",
+      providerInstanceId: instanceId,
+    },
+  };
+  return freshHandoff(scope, { file }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+  );
 };
 
 interface Reply {
@@ -461,24 +478,82 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("t3_thread_fresh_ha
 
   it.effect("hands off the calling thread when no threadId is given", () =>
     Effect.gen(function* () {
-      const { write } = yield* arrange;
+      const { fs, path } = yield* arrange;
       const source = yield* createSource("thread:the-caller", null);
-      const file = yield* write("handoff.md", content);
-      const scope: McpInvocationContext.McpInvocationScope = {
-        ...cli,
-        requestNamespace: "provider:the-caller",
-        client: undefined,
-        thread: {
-          threadId: source,
-          providerSessionId: "session:caller",
-          providerInstanceId: instanceId,
-        },
-      };
-      const started = yield* freshHandoff(scope, { file }).pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-      );
+      const file = path.join(world.projectRoot, "handoff.md");
+      yield* fs.writeFileString(file, content);
+      const started = yield* handOffFromCallingThread(source, file);
       assert.equal((yield* shellOf(started.threadId))?.handedOffFrom?.threadId, source);
       assert.equal((yield* shellOf(source))?.handedOffTo?.threadId, started.threadId);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    ["an existing file outside the workspace", "outside.md"],
+    ["a nonexistent file outside the workspace", "missing.md"],
+    ["a symlink to a file outside the workspace", "proj/link.md"],
+    ["a file in a directory sharing the worktree's path prefix", "proj-other/handoff.md"],
+  ] as const)("refuses %s for a limited caller", ([, relativeFile]) =>
+    Effect.gen(function* () {
+      const { dir, fs, path, write } = yield* arrange;
+      const worktree = path.join(dir, "proj");
+      yield* fs.makeDirectory(worktree);
+      yield* fs.makeDirectory(path.join(dir, "proj-other"));
+      const outside = yield* write("outside.md", content);
+      yield* write("proj-other/handoff.md", content);
+      yield* fs.symlink(outside, path.join(worktree, "link.md"));
+      const source = yield* createSource("thread:limited-source", {
+        worktreePath: worktree,
+        branch: "feature/auth",
+      });
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      using dispatch = vi.spyOn(threads, "dispatch");
+
+      const error = yield* Effect.flip(
+        handOffFromCallingThread(source, path.join(dir, relativeFile)),
+      );
+
+      assert.equal(error.code, "invalid_request");
+      assert.equal(
+        error.message,
+        "The handoff file must be inside this thread's worktree or project root unless the caller has full access. Save it there and call again.",
+      );
+      assert.lengthOf(world.launched, 0);
+      assert.isFalse(
+        dispatch.mock.calls.some(([command]) => command.type === "thread.handed-off.record"),
+      );
+      assert.isUndefined((yield* shellOf(source))?.handedOffTo);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("accepts a file inside the worktree for a limited caller", () =>
+    Effect.gen(function* () {
+      const { dir, write } = yield* arrange;
+      const source = yield* createSource("thread:worktree-source", {
+        worktreePath: dir,
+        branch: "feature/auth",
+      });
+      const file = yield* write("handoff.md", content);
+
+      const started = yield* handOffFromCallingThread(source, file);
+
+      assert.lengthOf(world.launched, 1);
+      assert.equal(world.launched[0]?.threadId, started.threadId);
+      assert.include(world.launched[0]?.initialMessage?.text, content);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("accepts a file outside the workspace for a full-access caller", () =>
+    Effect.gen(function* () {
+      const { write } = yield* arrange;
+      const source = yield* createSource("thread:full-access-source", null);
+      const file = yield* write("handoff.md", content);
+
+      const reply = yield* handOff({ threadId: source, file });
+
+      assert.isFalse(reply.isError, JSON.stringify(reply));
+      assert.lengthOf(world.launched, 1);
+      assert.include(world.launched[0]?.initialMessage?.text, content);
     }).pipe(Effect.scoped),
   );
 
