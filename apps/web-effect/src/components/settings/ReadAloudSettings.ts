@@ -17,7 +17,7 @@ import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { msg, type M } from "gt-i18n";
+import { msg, part, plural, type M } from "gt-i18n";
 import { ArrowDownUp, Check, Download, KeyRound, Languages, Star, Trash2, Unplug, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -731,7 +731,7 @@ const ReadAloudLocalModels = Html.component({
                       languagesOf.length > 1
                         ? h.span.children(
                             m(
-                              msg`${{ count: languagesOf.length }} ${{ unit: languagesOf.length === 1 ? m(msg("language")) : m(msg("languages")) }}`,
+                              msg`${plural({ count: languagesOf.length }, { one: part`${{ count: languagesOf.length }} language`, other: part`${{ count: languagesOf.length }} languages` })}`,
                             ),
                           )
                         : languagesOf[0] !== undefined
