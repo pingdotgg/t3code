@@ -195,6 +195,35 @@ it.effect("a number arms a choice from a focused button and hands Enter to the l
   ),
 );
 
+it.effect("sends the armed choice, not a focused one, where the list is hidden", () =>
+  Effect.gen(function* () {
+    yield* TestMediaQueries.set("(max-width: 767px)", true);
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const hold = HtmlLocator.role("button", { name: /Hold/ });
+
+    yield* play.expect(hold).toExist();
+    yield* play.expect(HtmlLocator.role("listbox", { name: "Questions" })).toBeAbsent();
+    yield* play.focus(hold);
+    yield* play.press("1");
+    yield* play.expect(Locator.text("Answer Ship? Press")).toExist();
+    yield* play.press("Enter");
+    yield* play.expect(Locator.text("Answer Ship? Press")).toBeAbsent();
+    const api = yield* WorkflowsApi.WorkflowsApi;
+    const detail = yield* api.getRun("wf-2");
+    assert.deepInclude(
+      detail.steps.flatMap((step) => (step.result === null ? [] : [step.result])),
+      { choice: "Ship", reason: null, answeredBy: null, answeredAt: "2026-11-26T01:05:00.000Z" },
+    );
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/workflows?view=queue&run=wf-2" },
+        TestMediaQueries.layer,
+      ),
+    ),
+  ),
+);
+
 it.effect("a long list mounts only the rows near the picked one, which says where it is", () =>
   Effect.gen(function* () {
     if (releaseRun === undefined || releaseQuestion === undefined) {
