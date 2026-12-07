@@ -3,6 +3,7 @@ import {
   LanGroupError,
   LanGroupJob,
   lanGroupJobId,
+  LanGroupJobId,
   LanGroupTaskId,
   type LanGroupAiRef as LanGroupAiRefType,
   type LanGroupAssignee,
@@ -11,6 +12,7 @@ import {
   type LanGroupMemberId,
   type LanGroupRoundKind,
   type LanGroupTask,
+  type LanGroupTaskChange,
   type LanGroupTaskProgress,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -20,7 +22,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { LanGroupJobCommand, LanGroupJobEvent } from "../ports/LanGroupAi.ts";
-import { LanGroupBoard } from "../ports/LanGroupBoard.ts";
+import { LanGroupBoard, type LanGroupBoardCaller } from "../ports/LanGroupBoard.ts";
 import { LanGroupBus } from "../ports/LanGroupBus.ts";
 import { ensureLanGroupAiSchema } from "./aiSchema.ts";
 import { LanGroupAiBackground } from "./background.ts";
@@ -220,6 +222,8 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
         code: "forbidden",
       });
     }
+    // A change to the task withdrew this job; what its machine sent meanwhile counts no more.
+    if (row.decision === "withdrawn") return {} satisfies LanGroupCommandResult;
     const at = yield* now;
     if (command.type === "job.decide") {
       yield* sql`
@@ -258,6 +262,52 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
     return {} satisfies LanGroupCommandResult;
   }, Effect.mapError(unavailable));
 
+  /**
+   * A person changes or deletes a task. Under the offer lock, so no offer of the old content goes
+   * out meanwhile; an open offer the change replaces is withdrawn from the AI's machine, and the
+   * next `offerReady` offers the new round.
+   */
+  const changeTask = Effect.fn("LanGroupJobs.changeTask")(function* (
+    caller: LanGroupBoardCaller,
+    taskId: LanGroupTaskId,
+    change: LanGroupTaskChange,
+  ) {
+    return yield* lock.withPermit(
+      Effect.gen(function* () {
+        const task = yield* board.getTask(caller.groupId, taskId);
+        const row = (yield* sql<OfferRow>`
+          SELECT * FROM lan_group_job_offers
+          WHERE job_id = ${lanGroupJobId(task.id, task.round)} AND group_id = ${caller.groupId}
+        `)[0];
+        const after = yield* board.changeTask(caller, taskId, change, {
+          offered: row !== undefined,
+          accepted: row?.decision === "accept",
+        });
+        if (
+          row === undefined ||
+          row.decision !== null ||
+          (after.round === row.round && after.archivedAt == null)
+        ) {
+          return after;
+        }
+        yield* sql`
+          UPDATE lan_group_job_offers SET decision = 'withdrawn', updated_at = ${yield* now}
+          WHERE job_id = ${row.job_id}
+        `;
+        const ai = yield* decodeAi(row);
+        // Through the bus even for the group AI, so its machine never waits on this command.
+        const runner =
+          ai.type === "group-ai" ? yield* bus.ownerMemberId(caller.groupId) : ai.memberId;
+        yield* bus.publish(
+          caller.groupId,
+          { type: "job.withdrawn", jobId: LanGroupJobId.make(row.job_id) },
+          { to: runner },
+        );
+        return after;
+      }),
+    );
+  }, Effect.mapError(unavailable));
+
   const resendPending = Effect.fn("LanGroupJobs.resendPending")(function* (
     groupId: LanGroupId,
     memberId: LanGroupMemberId,
@@ -278,5 +328,5 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
     }
   }, Effect.mapError(unavailable));
 
-  return { offerReady, handleCommand, resendPending };
+  return { offerReady, handleCommand, resendPending, changeTask };
 });

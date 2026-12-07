@@ -34,6 +34,10 @@ export const LanGroupAttachmentId = TrimmedNonEmptyString.pipe(
   Schema.brand("LanGroupAttachmentId"),
 );
 export type LanGroupAttachmentId = typeof LanGroupAttachmentId.Type;
+export const LanGroupTaskChangeId = TrimmedNonEmptyString.pipe(
+  Schema.brand("LanGroupTaskChangeId"),
+);
+export type LanGroupTaskChangeId = typeof LanGroupTaskChangeId.Type;
 /** Chosen by the sender of a command; the host answers a repeated id with the first result. */
 export const LanGroupRequestId = TrimmedNonEmptyString.pipe(Schema.brand("LanGroupRequestId"));
 export type LanGroupRequestId = typeof LanGroupRequestId.Type;
@@ -55,6 +59,8 @@ export const LAN_GROUP_ATTACHMENTS_TOTAL_MAX_BYTES = 256 * 1024 * 1024;
 /** Tasks AIs may hand out under one task a person asked for, and how deep the hand-offs go. */
 export const LAN_GROUP_DELEGATION_MAX_TASKS = 8;
 export const LAN_GROUP_DELEGATION_MAX_DEPTH = 3;
+/** Changes to group tasks one AI job may propose. */
+export const LAN_GROUP_TASK_CHANGE_PROPOSALS_MAX = 5;
 /** Image types shown inline; every other file is only offered as a download. */
 export const LAN_GROUP_INLINE_IMAGE_TYPES = [
   "image/png",
@@ -173,6 +179,8 @@ export const LanGroupMessageCard = Schema.Union([
     jobId: LanGroupJobId,
     requestId: TrimmedNonEmptyString,
   }),
+  /** An AI at work proposes to change or delete a task; a person agrees or not. */
+  Schema.Struct({ type: Schema.Literal("task-change"), proposalId: LanGroupTaskChangeId }),
 ]);
 export type LanGroupMessageCard = typeof LanGroupMessageCard.Type;
 
@@ -284,7 +292,7 @@ export const LanGroupTask = Schema.Struct({
   aiModel: Schema.optional(Schema.NullOr(ModelSelection)),
   /** Why the current round started: the first offer, a review sent it back, or a retry. */
   roundKind: Schema.optional(LanGroupRoundKind),
-  /** Taken off the board (only a failed task nothing depends on); never counts as done. */
+  /** Taken off the board (removed or deleted, when nothing waits on it); never counts as done. */
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -420,6 +428,62 @@ export const LanGroupJobMessage = Schema.Struct({
 });
 export type LanGroupJobMessage = typeof LanGroupJobMessage.Type;
 
+/** What changes on a task; the fields left out stay as they are. */
+export const LanGroupTaskEdit = Schema.Struct({
+  title: Schema.optional(TrimmedNonEmptyString),
+  details: Schema.optional(Schema.String),
+  acceptanceCriteria: Schema.optional(Schema.Array(Schema.String)),
+  assignee: Schema.optional(LanGroupAssignee),
+});
+export type LanGroupTaskEdit = typeof LanGroupTaskEdit.Type;
+
+export const LanGroupTaskChange = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("update"), fields: LanGroupTaskEdit }),
+  Schema.Struct({ kind: Schema.Literal("delete") }),
+]);
+export type LanGroupTaskChange = typeof LanGroupTaskChange.Type;
+
+export const LanGroupTaskChangeStatus = Schema.Literals([
+  "pending",
+  "approved",
+  "declined",
+  /** Approved, but the task could no longer be changed that way (it started, say). */
+  "stale",
+]);
+export type LanGroupTaskChangeStatus = typeof LanGroupTaskChangeStatus.Type;
+
+/**
+ * An AI at work proposes to change or delete a group task. The task's requester or the group
+ * owner agrees or not; an agreed change is made as that person, by the same rules.
+ */
+export const LanGroupTaskChangeProposal = Schema.Struct({
+  id: LanGroupTaskChangeId,
+  /** The job of the AI that proposed it; that AI hears how it was settled. */
+  jobId: LanGroupJobId,
+  proposedBy: LanGroupAiRef,
+  taskId: LanGroupTaskId,
+  change: LanGroupTaskChange,
+  /** The task as it was when proposed, so the card shows before and after. */
+  before: Schema.Struct({
+    title: TrimmedNonEmptyString,
+    details: Schema.String,
+    acceptanceCriteria: Schema.Array(Schema.String),
+    assignee: LanGroupAssignee,
+  }),
+  reason: Schema.String,
+  /** The task's requester and the group owner. */
+  deciders: Schema.Array(LanGroupMemberId),
+  status: LanGroupTaskChangeStatus,
+  resolvedBy: Schema.NullOr(LanGroupMemberId),
+  /** declined: the reason given, if any. */
+  declineReason: Schema.NullOr(Schema.String),
+  /** stale: why the change could not be made. */
+  staleReason: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type LanGroupTaskChangeProposal = typeof LanGroupTaskChangeProposal.Type;
+
 export const LanGroupJobDecision = Schema.Literals(["accept", "decline"]);
 export type LanGroupJobDecision = typeof LanGroupJobDecision.Type;
 
@@ -433,6 +497,8 @@ export const LanGroupSnapshot = Schema.Struct({
   drafts: Schema.Array(LanGroupDraft),
   /** Requests of AIs at work that are pending or were settled recently. */
   jobRequests: Schema.optional(Schema.Array(LanGroupJobRequest)),
+  /** Task changes AIs proposed that are pending or were settled recently. */
+  taskChanges: Schema.optional(Schema.Array(LanGroupTaskChangeProposal)),
   /** The last event sequence the snapshot includes; subscribe after it. */
   lastSeq: NonNegativeInt,
   /** The last message sequence `me` has read. */
@@ -459,6 +525,10 @@ export const LanGroupEvent = Schema.Union([
   /** Only to the machine running the job's AI: someone replied to the task's progress card. */
   Schema.Struct({ type: Schema.Literal("job.message"), message: LanGroupJobMessage }),
   Schema.Struct({ type: Schema.Literal("job-request.upserted"), request: LanGroupJobRequest }),
+  Schema.Struct({
+    type: Schema.Literal("task-change.upserted"),
+    proposal: LanGroupTaskChangeProposal,
+  }),
   /** Only to the removed member; the connection closes after it. */
   Schema.Struct({ type: Schema.Literal("you.removed") }),
   /** The host no longer has the events after the subscriber's position: take a new snapshot. */
@@ -564,6 +634,26 @@ export const LanGroupCommand = Schema.Union([
   }),
   /** A failed task nothing waits on, off the board: its requester or the group owner. */
   Schema.Struct({ type: Schema.Literal("task.remove"), taskId: LanGroupTaskId }),
+  /**
+   * Its requester or the group owner changes a task that has not started or that failed; who it
+   * is for only before it starts.
+   */
+  Schema.Struct({
+    type: Schema.Literal("task.update"),
+    taskId: LanGroupTaskId,
+    ...LanGroupTaskEdit.fields,
+  }),
+  /** Its requester or the group owner takes such a task off the board, when nothing waits on it. */
+  Schema.Struct({ type: Schema.Literal("task.delete"), taskId: LanGroupTaskId }),
+  /** A decider agrees to an AI's proposed task change, which is then made as them, or not. */
+  Schema.Struct({
+    type: Schema.Literal("task-change.answer"),
+    proposalId: LanGroupTaskChangeId,
+    decision: Schema.Literals(["approve", "decline"]),
+    reason: Schema.optional(
+      Schema.NullOr(TrimmedString.check(Schema.isMaxLength(LAN_GROUP_RETURN_REASON_MAX_LENGTH))),
+    ),
+  }),
   /** A member settling an AI's request in the group; the host passes it to the AI's machine. */
   Schema.Struct({
     type: Schema.Literal("job-request.answer"),
@@ -617,6 +707,19 @@ export const LanGroupCommand = Schema.Union([
     /** Attachments of the parent task to pass on. */
     attachmentIds: Schema.optional(LanGroupAttachmentIds),
   }),
+  /**
+   * The AI working on `parentJobId` proposes to change or delete a task (the
+   * `lan_group_propose_task_change` tool); a person settles it with `task-change.answer`.
+   */
+  Schema.Struct({
+    type: Schema.Literal("task-change.propose"),
+    parentJobId: LanGroupJobId,
+    /** Stable per tool call, so a retried call files one proposal. */
+    callId: TrimmedNonEmptyString,
+    taskId: LanGroupTaskId,
+    change: LanGroupTaskChange,
+    reason: TrimmedString.check(Schema.isMaxLength(LAN_GROUP_RETURN_REASON_MAX_LENGTH)),
+  }),
   Schema.Struct({
     type: Schema.Literal("attachment.upload"),
     name: TrimmedNonEmptyString,
@@ -648,6 +751,8 @@ export const LanGroupCommandResult = Schema.Struct({
   messageId: Schema.optional(LanGroupMessageId),
   /** task.create, job.delegate, and message.send with a work plan: the tasks created. */
   taskIds: Schema.optional(Schema.Array(LanGroupTaskId)),
+  /** task-change.propose */
+  proposalId: Schema.optional(LanGroupTaskChangeId),
 });
 export type LanGroupCommandResult = typeof LanGroupCommandResult.Type;
 

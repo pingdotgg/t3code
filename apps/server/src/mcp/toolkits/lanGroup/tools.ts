@@ -1,5 +1,8 @@
 import {
+  LAN_GROUP_RETURN_REASON_MAX_LENGTH,
+  LAN_GROUP_TASK_CHANGE_PROPOSALS_MAX,
   LanGroupAttachmentId,
+  LanGroupTaskChangeId,
   LanGroupTaskId,
   OrchestratorMcpFailure,
   TrimmedNonEmptyString,
@@ -49,4 +52,36 @@ const LanGroupDelegateTool = Tool.make("lan_group_delegate", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideLanGroupJobThreads);
 
-export const LanGroupToolkit = Toolkit.make(LanGroupDelegateTool);
+const LanGroupProposeTaskChangeTool = Tool.make("lan_group_propose_task_change", {
+  description: `Propose to change or delete a task on your LAN group's board, e.g. one you handed out with \`lan_group_delegate\`. \`change.kind: "update"\` names only the fields to change (\`assignee\` as in \`lan_group_delegate\`); \`"delete"\` takes the task off the board. Say why in \`reason\`. The task's requester or the group owner agrees or not in the group chat; you hear how it went in this thread. Only a task that has not started, or whose AI failed, can change. At most ${LAN_GROUP_TASK_CHANGE_PROPOSALS_MAX} proposals per round of your own task. Returns the proposal's id, or why the group refused.`,
+  parameters: Schema.Struct({
+    taskId: LanGroupTaskId,
+    change: Schema.Union([
+      Schema.Struct({
+        kind: Schema.Literal("update"),
+        title: Schema.optionalKey(TrimmedNonEmptyString),
+        details: Schema.optionalKey(Schema.String),
+        acceptanceCriteria: Schema.optionalKey(Schema.Array(Schema.String)),
+        assignee: Schema.optionalKey(LanGroupDelegateTarget),
+      }),
+      Schema.Struct({ kind: Schema.Literal("delete") }),
+    ]),
+    reason: TrimmedNonEmptyString.check(Schema.isMaxLength(LAN_GROUP_RETURN_REASON_MAX_LENGTH)),
+  }),
+  success: Schema.Struct({ proposalId: LanGroupTaskChangeId }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    LanGroupJobThreads,
+    LanGroupClient,
+    LanGroupUplink,
+    Digest.Digest,
+  ],
+})
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideLanGroupJobThreads);
+
+export const LanGroupToolkit = Toolkit.make(LanGroupDelegateTool, LanGroupProposeTaskChangeTool);

@@ -211,6 +211,8 @@ const cardKey = (card: LanGroupMessageCard): string => {
       return `member-event:${card.event}:${card.memberId}`;
     case "job-request":
       return `job-request:${card.jobId}:${card.requestId}`;
+    case "task-change":
+      return `task-change:${card.proposalId}`;
   }
 };
 

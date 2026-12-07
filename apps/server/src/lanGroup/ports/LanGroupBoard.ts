@@ -12,6 +12,7 @@ import type {
   LanGroupMessageId,
   LanGroupAssignee,
   LanGroupTask,
+  LanGroupTaskChange,
   LanGroupTaskId,
   LanGroupTaskProgress,
 } from "@t3tools/contracts";
@@ -66,6 +67,18 @@ export class LanGroupBoard extends Context.Service<
       caller: LanGroupBoardCaller,
       command: LanGroupBoardCommand,
     ) => Effect.Effect<LanGroupCommandResult, LanGroupError>;
+    /**
+     * Its requester or the group owner changes or deletes a task (`task.update`, `task.delete`,
+     * or an AI's proposal they agreed to). `job` is what the AI line knows of the current round's
+     * offer: an accepted one counts as started; an open one is replaced by the next round, which
+     * the AI line offers again with the new content. Returns the task as it is now.
+     */
+    readonly changeTask: (
+      caller: LanGroupBoardCaller,
+      taskId: LanGroupTaskId,
+      change: LanGroupTaskChange,
+      job: { readonly offered: boolean; readonly accepted: boolean },
+    ) => Effect.Effect<LanGroupTask, LanGroupError>;
     /** The group AI's plan, shown as a draft card until the owner confirms it. */
     readonly createDraft: (
       groupId: LanGroupId,

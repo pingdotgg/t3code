@@ -11,6 +11,7 @@ import {
   LanGroupMemberId,
   type LanGroupMessageId,
   type LanGroupTask,
+  type LanGroupTaskChange,
   type LanGroupTaskId,
   type LanGroupTaskProgress,
 } from "@t3tools/contracts";
@@ -852,6 +853,188 @@ it.layer(layer)("LanGroupBoard", (it) => {
         (yield* board.readyAiTasks(groupId)).map((task) => task.id),
         side.id,
       );
+    }),
+  );
+
+  it.effect("lets its requester or the owner edit a task until it starts, or after it failed", () =>
+    Effect.gen(function* () {
+      const board = yield* LanGroupBoard;
+      const groupId = LanGroupId.make("group-edit");
+      const side = yield* board.createTask(groupId, {
+        title: "Try a faster writer",
+        details: "",
+        acceptanceCriteria: [],
+        assignee: { type: "member-ai", memberId: LISI },
+        requestedBy: XIAOWANG,
+        sourceMessageId: null,
+      });
+      const notOffered = { offered: false, accepted: false };
+      const open = { offered: true, accepted: false };
+      const edit = (
+        memberId: LanGroupMemberId,
+        fields: Extract<LanGroupTaskChange, { kind: "update" }>,
+        job = notOffered,
+      ) => board.changeTask(caller(groupId, memberId), side.id, fields, job);
+      const retitle = (title: string) => ({ kind: "update" as const, fields: { title } });
+
+      const stranger = yield* Effect.flip(edit(LISI, retitle("x")));
+      assert.strictEqual(stranger.code, "forbidden");
+      const before = published.length;
+      const edited = yield* edit(XIAOWANG, {
+        kind: "update",
+        fields: {
+          title: " Faster writer ",
+          details: "Use a streaming writer.",
+          acceptanceCriteria: ["1 GB in a minute"],
+        },
+      });
+      assert.strictEqual(edited.title, "Faster writer");
+      assert.strictEqual(edited.details, "Use a streaming writer.");
+      assert.deepStrictEqual(edited.acceptanceCriteria, ["1 GB in a minute"]);
+      assert.strictEqual(edited.round, 0);
+      assert.isTrue(
+        published
+          .slice(before)
+          .some(
+            ({ event }) => event.type === "task.upserted" && event.task.title === "Faster writer",
+          ),
+      );
+      assert.strictEqual(
+        (yield* board.getTask(groupId, side.id)).details,
+        "Use a streaming writer.",
+      );
+      // Nothing changes, nothing moves on.
+      assert.strictEqual((yield* edit(OWNER, retitle("Faster writer"), open)).round, 0);
+
+      // Offered and not taken: the next round goes out with the new content.
+      assert.strictEqual((yield* edit(OWNER, retitle("Faster writer v2"), open)).round, 1);
+      yield* board.applyProgress(groupId, side.id, progress(1, "waiting-approval"));
+      const reoffered = yield* edit(
+        OWNER,
+        { kind: "update", fields: { assignee: { type: "group-ai" } } },
+        open,
+      );
+      assert.strictEqual(reoffered.round, 2);
+      assert.deepStrictEqual(reoffered.assignee, { type: "group-ai" });
+      assert.strictEqual(reoffered.progress?.round, 2);
+      assert.strictEqual(reoffered.progress?.stage, "offered");
+      assert.deepStrictEqual(readyTitles(yield* board.readyAiTasks(groupId)), ["Faster writer v2"]);
+      // No AI of ZHAO's to give it to.
+      const noAi = yield* Effect.flip(
+        edit(OWNER, {
+          kind: "update",
+          fields: { assignee: { type: "member-ai", memberId: ZHAO } },
+        }),
+      );
+      assert.strictEqual(noAi.code, "invalid");
+
+      // Taken by its AI, or under way: no more changes.
+      const accepted = yield* Effect.flip(
+        edit(OWNER, retitle("x"), { offered: true, accepted: true }),
+      );
+      assert.strictEqual(accepted.code, "conflict");
+      yield* board.applyProgress(groupId, side.id, progress(2, "started"));
+      const started = yield* Effect.flip(edit(OWNER, retitle("x")));
+      assert.strictEqual(started.code, "conflict");
+
+      // Failed: what it says may change, who it is for may not.
+      yield* board.applyProgress(groupId, side.id, progress(2, "failed"));
+      const fixed = yield* edit(XIAOWANG, retitle("Faster writer, smaller batches"), {
+        offered: true,
+        accepted: true,
+      });
+      assert.strictEqual(fixed.title, "Faster writer, smaller batches");
+      assert.strictEqual(fixed.round, 2);
+      const reassign = yield* Effect.flip(
+        edit(XIAOWANG, {
+          kind: "update",
+          fields: { assignee: { type: "member", memberId: LISI } },
+        }),
+      );
+      assert.strictEqual(reassign.code, "conflict");
+      assert.include(reassign.message, "before it starts");
+
+      // Done is done.
+      yield* board.handleCommand(caller(groupId, XIAOWANG), {
+        type: "task.retry",
+        taskId: side.id,
+        expectedRound: 2,
+      });
+      yield* board.applyProgress(groupId, side.id, progress(3, "awaiting-review"));
+      const done = yield* Effect.flip(edit(OWNER, retitle("x")));
+      assert.strictEqual(done.code, "conflict");
+    }),
+  );
+
+  it.effect("keeps a review with a person when it is edited", () =>
+    Effect.gen(function* () {
+      const { board, groupId, idOf } = yield* confirmedPlan("edit-review");
+      const toAi = yield* Effect.flip(
+        board.changeTask(
+          caller(groupId, OWNER),
+          idOf("check"),
+          { kind: "update", fields: { assignee: { type: "group-ai" } } },
+          { offered: false, accepted: false },
+        ),
+      );
+      assert.strictEqual(toAi.code, "invalid");
+      const toXiaowang = yield* board.changeTask(
+        caller(groupId, OWNER),
+        idOf("check"),
+        { kind: "update", fields: { assignee: { type: "member", memberId: XIAOWANG } } },
+        { offered: false, accepted: false },
+      );
+      assert.deepStrictEqual(toXiaowang.assignee, { type: "member", memberId: XIAOWANG });
+    }),
+  );
+
+  it.effect("deletes a task nothing waits on, names those that do, never counts it done", () =>
+    Effect.gen(function* () {
+      const { board, groupId, idOf } = yield* confirmedPlan("delete");
+      const notStarted = { offered: false, accepted: false };
+      const remove = (memberId: LanGroupMemberId, ref: string) =>
+        board.changeTask(caller(groupId, memberId), idOf(ref), { kind: "delete" }, notStarted);
+
+      const waitedOn = yield* Effect.flip(remove(OWNER, "export"));
+      assert.strictEqual(waitedOn.code, "conflict");
+      assert.include(waitedOn.message, '"Task tests" waits on this task');
+      // The review both waits on and checks the tests.
+      const reviewed = yield* Effect.flip(remove(OWNER, "tests"));
+      assert.include(reviewed.message, '"Task check"');
+      // The owner asked for these tasks; 李四 did not.
+      assert.strictEqual((yield* Effect.flip(remove(LISI, "release"))).code, "forbidden");
+
+      const before = published.length;
+      const deleted = yield* remove(OWNER, "release");
+      assert.isNotNull(deleted.archivedAt);
+      assert.notStrictEqual(deleted.column, "done");
+      assert.isTrue(
+        published
+          .slice(before)
+          .some(({ event }) => event.type === "task.upserted" && event.task.archivedAt != null),
+      );
+      // Deleting again only sends it out again; it can no longer change or be waited on.
+      yield* remove(OWNER, "release");
+      const edit = yield* Effect.flip(
+        board.changeTask(
+          caller(groupId, OWNER),
+          idOf("release"),
+          { kind: "update", fields: { title: "x" } },
+          notStarted,
+        ),
+      );
+      assert.strictEqual(edit.code, "conflict");
+      // With release gone, nothing waits on the review any more.
+      yield* remove(OWNER, "check");
+      yield* remove(OWNER, "tests");
+      yield* board.handleCommand(caller(groupId, XIAOWANG), {
+        type: "task.complete",
+        taskId: idOf("fields"),
+      });
+      assert.deepStrictEqual(readyTitles(yield* board.readyAiTasks(groupId)), ["export"]);
+      const started = yield* board.applyProgress(groupId, idOf("export"), progress(0, "started"));
+      assert.strictEqual(started.column, "doing");
+      assert.strictEqual((yield* Effect.flip(remove(OWNER, "export"))).code, "conflict");
     }),
   );
 

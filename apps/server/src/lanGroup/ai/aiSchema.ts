@@ -101,4 +101,17 @@ export const ensureLanGroupAiSchema = Effect.gen(function* () {
       PRIMARY KEY (group_id, job_id, request_id)
     )
   `;
+  // Host: task changes AIs proposed. The id comes from the job and the tool call, so a retried
+  // call files one.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS lan_group_task_changes (
+      group_id TEXT NOT NULL,
+      proposal_id TEXT NOT NULL,
+      job_id TEXT NOT NULL,
+      proposal TEXT NOT NULL,
+      status TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (group_id, proposal_id)
+    )
+  `;
 });

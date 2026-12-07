@@ -58,6 +58,7 @@ import {
   LanGroupJobRequests,
   LanGroupJobs,
   LanGroupPersonalAi,
+  LanGroupTaskChanges,
 } from "../ports/LanGroupAi.ts";
 import { LanGroupBus } from "../ports/LanGroupBus.ts";
 import { LanGroupClient } from "../ports/LanGroupClient.ts";
@@ -74,7 +75,12 @@ import {
   signCertificate,
 } from "./tls.ts";
 
-type AiPorts = LanGroupJobs | LanGroupAiChat | LanGroupPersonalAi | LanGroupJobRequests;
+type AiPorts =
+  | LanGroupJobs
+  | LanGroupAiChat
+  | LanGroupPersonalAi
+  | LanGroupJobRequests
+  | LanGroupTaskChanges;
 
 const layerJobRequests = Layer.succeed(
   LanGroupJobRequests,
@@ -85,9 +91,18 @@ const layerJobRequests = Layer.succeed(
   }),
 );
 
+const layerTaskChanges = Layer.succeed(
+  LanGroupTaskChanges,
+  LanGroupTaskChanges.of({
+    handleCommand: () => Effect.succeed({}),
+    list: () => Effect.succeed([]),
+  }),
+);
+
 /** The AI and board lines, stubbed so the host is tested on its own. */
 const layerAi = Layer.mergeAll(
   layerJobRequests,
+  layerTaskChanges,
   Layer.succeed(
     LanGroupJobs,
     LanGroupJobs.of({
@@ -269,6 +284,7 @@ const openEvents = Effect.fn("test.openEvents")(function* (
 const layerRecordingAi = (received: Queue.Queue<LanGroupJobEvent>) =>
   Layer.mergeAll(
     layerJobRequests,
+    layerTaskChanges,
     Layer.succeed(
       LanGroupJobs,
       LanGroupJobs.of({

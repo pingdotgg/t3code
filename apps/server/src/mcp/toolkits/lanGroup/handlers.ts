@@ -3,6 +3,7 @@ import {
   type LanGroupAssignee,
   type LanGroupId,
   type LanGroupMember,
+  type LanGroupTaskChange,
 } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
@@ -64,18 +65,33 @@ const resolveTarget = Effect.fn("mcp.lanGroupTarget")(function* (
   return { type: target.type, memberId: found.id } satisfies LanGroupAssignee;
 });
 
+/** The group job this thread runs now, or a refusal saying the tool is only for those. */
+const runningJob = Effect.fn("mcp.lanGroupRunningJob")(function* (refusal: string) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const jobThreads = yield* LanGroupJobThreads;
+  const threadId = scope.thread?.threadId;
+  const job = threadId === undefined ? null : yield* jobThreads.runningJob(threadId);
+  return job ?? (yield* refuse(refusal));
+});
+
+/** The same call made again (a retry) gives the same id, so the group acts on it once. */
+const callIdOf = Effect.fn("mcp.lanGroupCallId")(function* (command: unknown) {
+  const digest = yield* Digest.Digest;
+  // @effect-diagnostics-next-line globalJsonInEffect:off - plain data the schema already checked.
+  const bytes = new TextEncoder().encode(JSON.stringify(command));
+  return Hex.encode(
+    yield* digest
+      .digest(Digest.sha256, bytes)
+      .pipe(Effect.mapError(() => refuse("The group could not be asked. Try again."))),
+  );
+});
+
 export const layer = McpToolAccess.toLayer(LanGroupToolkit, {
   lan_group_delegate: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      const jobThreads = yield* LanGroupJobThreads;
-      const threadId = scope.thread?.threadId;
-      const job = threadId === undefined ? null : yield* jobThreads.runningJob(threadId);
-      if (job === null) {
-        return yield* refuse(
-          "This thread is not working on a LAN group task now, so it cannot hand out group work.",
-        );
-      }
+      const job = yield* runningJob(
+        "This thread is not working on a LAN group task now, so it cannot hand out group work.",
+      );
       const assignee = yield* resolveTarget(job.groupId, input.target);
       const attachmentIds = input.attachmentIds ?? [];
       const own = new Set((job.attachments ?? []).map((attachment) => attachment.id));
@@ -92,15 +108,7 @@ export const layer = McpToolAccess.toLayer(LanGroupToolkit, {
         afterParent: input.afterParent,
         ...(attachmentIds.length === 0 ? {} : { attachmentIds }),
       };
-      // The same call made again (a retry) names the same task, so the group creates it once.
-      const digest = yield* Digest.Digest;
-      // @effect-diagnostics-next-line globalJsonInEffect:off - plain data the schema already checked.
-      const bytes = new TextEncoder().encode(JSON.stringify(command));
-      const callId = Hex.encode(
-        yield* digest
-          .digest(Digest.sha256, bytes)
-          .pipe(Effect.mapError(() => refuse("The task could not be handed out. Try again."))),
-      );
+      const callId = yield* callIdOf(command);
       const uplink = yield* LanGroupUplink;
       const result = yield* uplink
         .send(job.groupId, { ...command, callId })
@@ -108,6 +116,42 @@ export const layer = McpToolAccess.toLayer(LanGroupToolkit, {
       const taskId = result.taskIds?.[0];
       if (taskId === undefined) return yield* refuse("The group did not create the task.");
       return { taskId };
+    }),
+  ),
+  lan_group_propose_task_change: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const job = yield* runningJob(
+        "This thread is not working on a LAN group task now, so it cannot propose task changes.",
+      );
+      let change: LanGroupTaskChange = { kind: "delete" };
+      if (input.change.kind === "update") {
+        const { kind: _kind, assignee, ...fields } = input.change;
+        change = {
+          kind: "update",
+          fields: {
+            ...fields,
+            ...(assignee === undefined
+              ? {}
+              : { assignee: yield* resolveTarget(job.groupId, assignee) }),
+          },
+        };
+      }
+      const command = {
+        type: "task-change.propose" as const,
+        parentJobId: job.id,
+        taskId: input.taskId,
+        change,
+        reason: input.reason,
+      };
+      const callId = yield* callIdOf(command);
+      const uplink = yield* LanGroupUplink;
+      const result = yield* uplink
+        .send(job.groupId, { ...command, callId })
+        .pipe(Effect.mapError((error) => refuse(error.message)));
+      if (result.proposalId === undefined) {
+        return yield* refuse("The group did not take the proposal.");
+      }
+      return { proposalId: result.proposalId };
     }),
   ),
 });

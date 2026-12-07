@@ -44,6 +44,28 @@ export const currentStage = (task: LanGroupTask): LanGroupJobStage | null =>
 export const isArchived = (task: LanGroupTask) => task.archivedAt != null;
 
 /**
+ * Whether a person may still change or delete a task: before it starts (in to-do, and its AI
+ * has not taken the current round), or after its AI failed. Null when neither.
+ */
+export function changeableState(
+  task: LanGroupTask,
+  accepted: boolean,
+): "not-started" | "failed" | null {
+  if (isArchived(task) || task.column !== "todo") return null;
+  if (isAiWork(task) && currentStage(task) === "failed") return "failed";
+  return accepted ? null : "not-started";
+}
+
+/** Tasks on the board that wait on this one or review it. */
+export const dependentsOf = (task: LanGroupTask, tasks: ReadonlyArray<LanGroupTask>) =>
+  tasks.filter(
+    (other) =>
+      other.id !== task.id &&
+      !isArchived(other) &&
+      (other.waitsOn.includes(task.id) || other.reviews.includes(task.id)),
+  );
+
+/**
  * AI work in todo whose waits are done: the AI line offers each round of these once. A round that
  * failed or was declined waits for a person to retry or remove it, and a removed task never goes.
  */
@@ -95,7 +117,7 @@ export function waitsFor(
   return [...waits];
 }
 
-const aiKey = (ai: LanGroupAssignee) =>
+export const aiKey = (ai: LanGroupAssignee) =>
   ai.type === "group-ai" ? "group-ai" : `${ai.type}:${ai.memberId}`;
 
 /**

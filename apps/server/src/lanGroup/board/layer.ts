@@ -16,6 +16,7 @@ import {
   type LanGroupMessageId,
   LanGroupRoundKind,
   LanGroupTask,
+  type LanGroupTaskChange,
   LanGroupTaskId,
   LanGroupTaskOrigin,
   LanGroupTaskProgress,
@@ -36,10 +37,13 @@ import type * as SqlError from "effect/sql/SqlError";
 import { LanGroupBoard, type LanGroupBoardCaller } from "../ports/LanGroupBoard.ts";
 import { LanGroupBus } from "../ports/LanGroupBus.ts";
 import {
+  aiKey,
   assigneeProblem,
+  changeableState,
   columnForStage,
   currentStage,
   delegationPlace,
+  dependentsOf,
   draftProblem,
   isAiWork,
   isArchived,
@@ -273,13 +277,15 @@ const make = Effect.gen(function* () {
       Effect.flatMap((row) => sql`INSERT INTO lan_group_tasks ${sql.insert(row)}`),
     );
 
-  // Only what the rules change after a task is made.
+  // Only what the rules and edits change after a task is made.
   const updateTask = (task: LanGroupTask) =>
     encodeTaskRow(toTaskRow(task)).pipe(
       Effect.flatMap(
         (row) => sql`
           UPDATE lan_group_tasks
-          SET column_key = ${row.column_key}, round_no = ${row.round_no},
+          SET title = ${row.title}, details = ${row.details},
+            acceptance_criteria = ${row.acceptance_criteria},
+            column_key = ${row.column_key}, round_no = ${row.round_no},
             return_reason = ${row.return_reason}, progress = ${row.progress},
             assignee = ${row.assignee}, ai_model = ${row.ai_model},
             round_kind = ${row.round_kind}, archived_at = ${row.archived_at},
@@ -699,6 +705,97 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const changeTask = Effect.fn("LanGroupBoard.changeTask")(function* (
+    caller: LanGroupBoardCaller,
+    taskId: LanGroupTaskId,
+    change: LanGroupTaskChange,
+    job: { readonly offered: boolean; readonly accepted: boolean },
+  ) {
+    const fields = change.kind === "update" ? change.fields : {};
+    const title = fields.title === undefined ? undefined : yield* requireTitle(fields.title);
+    if (fields.assignee !== undefined) yield* requireAssignable(caller.groupId, fields.assignee);
+    const after = yield* commit(caller.groupId, (tasks, now) =>
+      Effect.gen(function* () {
+        const task = yield* requireTask(tasks, taskId);
+        if (!caller.isOwner && caller.memberId !== task.requestedBy) {
+          return yield* boardError(
+            "forbidden",
+            "Only the person who asked for the task or the group owner can change or delete it.",
+          );
+        }
+        // Deleting again sends the deletion out again, in case delivering it failed.
+        if (isArchived(task) && change.kind === "delete") return { tasks: [task] };
+        const state = changeableState(task, job.accepted);
+        if (state === null) {
+          return yield* boardError(
+            "conflict",
+            isArchived(task)
+              ? "The task was taken off the board."
+              : "The task has started or is done. Only a task that has not started, or whose AI failed, can be changed or deleted.",
+          );
+        }
+        if (change.kind === "delete") {
+          const waiting = dependentsOf(task, tasks);
+          if (waiting.length > 0) {
+            const titles = waiting.map((other) => `"${other.title}"`).join(", ");
+            return yield* boardError(
+              "conflict",
+              `${titles} ${waiting.length === 1 ? "waits" : "wait"} on this task, so it cannot be deleted.`,
+            );
+          }
+          return { tasks: [{ ...task, archivedAt: now, updatedAt: now }] };
+        }
+        const assignee = fields.assignee ?? task.assignee;
+        const reassigned = aiKey(assignee) !== aiKey(task.assignee);
+        if (reassigned && state !== "not-started") {
+          return yield* boardError(
+            "conflict",
+            "Who the task is for can only change before it starts.",
+          );
+        }
+        if (reassigned && task.kind === "review" && assignee.type !== "member") {
+          return yield* boardError("invalid", "A review has to go to a person.");
+        }
+        const edited: LanGroupTask = {
+          ...task,
+          title: title ?? task.title,
+          details: fields.details ?? task.details,
+          acceptanceCriteria: fields.acceptanceCriteria ?? task.acceptanceCriteria,
+          assignee,
+          // The old assignee's pick of model means nothing to the new one.
+          aiModel: reassigned ? null : task.aiModel,
+        };
+        if (
+          !reassigned &&
+          edited.title === task.title &&
+          edited.details === task.details &&
+          edited.acceptanceCriteria.length === task.acceptanceCriteria.length &&
+          edited.acceptanceCriteria.every((line, index) => line === task.acceptanceCriteria[index])
+        ) {
+          return { tasks: [task] };
+        }
+        // An offer nobody took yet goes out again as the next round, with what the task says now:
+        // the machine that got it keeps each job as first offered.
+        const reoffer = job.offered && state === "not-started";
+        const round = reoffer ? task.round + 1 : task.round;
+        return {
+          tasks: [
+            {
+              ...edited,
+              round,
+              progress:
+                reoffer && task.progress !== null
+                  ? { ...task.progress, round, stage: "offered" as const, updatedAt: now }
+                  : task.progress,
+              updatedAt: now,
+            },
+          ],
+        };
+      }),
+    );
+    return after.get(taskId) as LanGroupTask;
+  });
+
   const delegate = Effect.fn("LanGroupBoard.delegate")(function* (
     caller: LanGroupBoardCaller,
     command: Extract<LanGroupCommand, { readonly type: "job.delegate" }>,
@@ -842,6 +939,8 @@ const make = Effect.gen(function* () {
       }
       return {};
     }),
+
+    changeTask,
 
     createWorkPlan: Effect.fn("LanGroupBoard.createWorkPlan")(function* (groupId, input) {
       const members = yield* bus.listMembers(groupId);

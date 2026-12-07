@@ -21,7 +21,12 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
-import { LanGroupAiChat, LanGroupJobRequests, LanGroupJobs } from "../ports/LanGroupAi.ts";
+import {
+  LanGroupAiChat,
+  LanGroupJobRequests,
+  LanGroupJobs,
+  LanGroupTaskChanges,
+} from "../ports/LanGroupAi.ts";
 import { LanGroupBoard } from "../ports/LanGroupBoard.ts";
 import { safeFileName, storedMimeType } from "./attachmentFiles.ts";
 import { LanGroupHostStore, type MemberState } from "./HostStore.ts";
@@ -64,11 +69,15 @@ const PERMISSIONS: { readonly [Type in LanGroupCommandType]: Rule } = {
   "job.report": "the machine running the job's AI",
   "job-request.upsert": "the machine running the job's AI",
   "job.delegate": "the machine running the job's AI",
+  "task-change.propose": "the machine running the job's AI",
   // The board and the request store check who may act on the task or request itself.
   "task.create": "any member",
   "task.assignToMyAi": "a desktop member, about its own task",
   "task.retry": "any member",
   "task.remove": "any member",
+  "task.update": "any member",
+  "task.delete": "any member",
+  "task-change.answer": "any member",
   "job-request.answer": "any member",
   "attachment.upload":
     "a member for chat files; for screenshots a machine whose AI has work in progress",
@@ -124,6 +133,7 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
   const board = yield* LanGroupBoard;
   const jobs = yield* LanGroupJobs;
   const jobRequests = yield* LanGroupJobRequests;
+  const taskChanges = yield* LanGroupTaskChanges;
   const aiChat = yield* LanGroupAiChat;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const sql = yield* SqlClient.SqlClient;
@@ -232,6 +242,7 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
           case "job-request.upsert":
             return yield* requireAiRunner(caller, command.request.jobId);
           case "job.delegate":
+          case "task-change.propose":
             return yield* requireAiRunner(caller, command.parentJobId);
         }
         return;
@@ -328,6 +339,13 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
       case "job-request.upsert":
       case "job-request.answer":
         return { result: yield* jobRequests.handleCommand({ groupId, memberId }, command) };
+      case "task.update":
+      case "task.delete":
+      case "task-change.propose":
+      case "task-change.answer":
+        return {
+          result: yield* taskChanges.handleCommand({ groupId, memberId, isOwner }, command),
+        };
       case "group.update": {
         if (command.directCommanders !== undefined) {
           yield* requireMembers(groupId, command.directCommanders);
@@ -474,6 +492,7 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
     const view = yield* store.view(caller.groupId, caller.memberId);
     const { tasks, drafts } = yield* board.snapshot(caller.groupId);
     const jobRequestList = yield* jobRequests.list(caller.groupId);
+    const taskChangeList = yield* taskChanges.list(caller.groupId);
     return {
       group: view.group,
       me: caller.memberId,
@@ -482,6 +501,7 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
       tasks,
       drafts,
       jobRequests: jobRequestList,
+      taskChanges: taskChangeList,
       lastSeq: view.lastSeq,
       readSeq: view.readSeq,
       inviteUrl: caller.role === "owner" ? yield* inviteUrl(caller.groupId) : null,

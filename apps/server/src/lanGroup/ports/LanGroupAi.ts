@@ -11,13 +11,14 @@ import type {
   LanGroupPersonalAiDecideInput,
   LanGroupPersonalAiSettings,
   LanGroupPersonalAiState,
+  LanGroupTaskChangeProposal,
   LanGroupWorkPlan,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 
-/** The AI line (`../ai/`) implements these three services. */
+/** The AI line (`../ai/`) implements these services. */
 
 export type LanGroupJobCommand = Extract<
   LanGroupCommand,
@@ -61,6 +62,36 @@ export class LanGroupJobRequests extends Context.Service<
     readonly onHumanMessage: (groupId: LanGroupId, message: LanGroupMessage) => Effect.Effect<void>;
   }
 >()("t3/lanGroup/ports/LanGroupAi/LanGroupJobRequests") {}
+
+export type LanGroupTaskChangeCommand = Extract<
+  LanGroupCommand,
+  {
+    readonly type: "task.update" | "task.delete" | "task-change.propose" | "task-change.answer";
+  }
+>;
+
+/**
+ * Host: people change and delete tasks, and AIs at work propose such changes for a person to
+ * agree to (`../ai/taskChanges.ts`). Either way the board's rules apply as that person, and an
+ * offer the change makes stale is withdrawn from the AI's machine.
+ */
+export class LanGroupTaskChanges extends Context.Service<
+  LanGroupTaskChanges,
+  {
+    readonly handleCommand: (
+      caller: {
+        readonly groupId: LanGroupId;
+        readonly memberId: LanGroupMemberId;
+        readonly isOwner: boolean;
+      },
+      command: LanGroupTaskChangeCommand,
+    ) => Effect.Effect<LanGroupCommandResult, LanGroupError>;
+    /** Pending and recently settled proposals, for the snapshot. */
+    readonly list: (
+      groupId: LanGroupId,
+    ) => Effect.Effect<ReadonlyArray<LanGroupTaskChangeProposal>, LanGroupError>;
+  }
+>()("t3/lanGroup/ports/LanGroupAi/LanGroupTaskChanges") {}
 
 export class LanGroupJobs extends Context.Service<
   LanGroupJobs,

@@ -11,6 +11,7 @@ import {
   type LanGroupJob,
   type LanGroupMemberId,
   type LanGroupSnapshot,
+  type LanGroupTaskChangeId,
   type LanGroupTaskId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -54,6 +55,18 @@ interface DelegateParams {
   readonly attachmentIds?: ReadonlyArray<LanGroupAttachmentId>;
 }
 
+interface ProposeParams {
+  readonly taskId: string;
+  readonly change:
+    | { readonly kind: "delete" }
+    | {
+        readonly kind: "update";
+        readonly title?: string;
+        readonly assignee?: DelegateParams["target"];
+      };
+  readonly reason: string;
+}
+
 const run = (threadId: ThreadId) => {
   const sent: Array<LanGroupCommand> = [];
   const snapshot = {
@@ -88,7 +101,9 @@ const run = (threadId: ThreadId) => {
       send: (_groupId, command) =>
         Effect.sync(() => {
           sent.push(command);
-          return { taskIds: ["task-new" as LanGroupTaskId] };
+          return command.type === "task-change.propose"
+            ? { proposalId: "proposal-1" as LanGroupTaskChangeId }
+            : { taskIds: ["task-new" as LanGroupTaskId] };
         }),
     }),
     PlatformCrypto.layer,
@@ -96,10 +111,13 @@ const run = (threadId: ThreadId) => {
   const layer = McpToolAccess.HandlersLayer.layer(LanGroupHandlers.layer).pipe(
     Layer.provideMerge(layerDependencies),
   );
-  const call = (params: DelegateParams) =>
+  const call = (
+    params: DelegateParams | ProposeParams,
+    tool: "lan_group_delegate" | "lan_group_propose_task_change" = "lan_group_delegate",
+  ) =>
     Effect.gen(function* () {
       const toolkit = yield* LanGroupToolkit;
-      return yield* toolkit.handle("lan_group_delegate", params as never).pipe(
+      return yield* toolkit.handle(tool, params as never).pipe(
         Stream.unwrap,
         Stream.runCollect,
         Effect.map((parts): unknown => parts.at(-1)?.result),
@@ -157,3 +175,51 @@ it.effect("hands out a task by member name, once however often the same call is 
     expect(sent).toHaveLength(2);
   });
 });
+
+it.effect(
+  "proposes a task change only from a thread working on a group task, once per call",
+  () => {
+    const propose = (threadId: ThreadId, params: ProposeParams) =>
+      run(threadId).call(params, "lan_group_propose_task_change");
+    const params: ProposeParams = {
+      taskId: "task-tests",
+      change: {
+        kind: "update",
+        title: "补导入测试",
+        assignee: { type: "member-ai", member: "李四" },
+      },
+      reason: "导入也要测",
+    };
+    return Effect.gen(function* () {
+      const elsewhere = run(ThreadId.make("thread:someone-else"));
+      expect(yield* elsewhere.call(params, "lan_group_propose_task_change")).toMatchObject({
+        code: "invalid_request",
+      });
+      expect(elsewhere.sent).toEqual([]);
+
+      const { sent, call } = run(JOB_THREAD);
+      expect(yield* call(params, "lan_group_propose_task_change")).toEqual({
+        proposalId: "proposal-1",
+      });
+      yield* call(params, "lan_group_propose_task_change");
+      expect(sent[0]).toMatchObject({
+        type: "task-change.propose",
+        parentJobId: JOB.id,
+        taskId: "task-tests",
+        change: {
+          kind: "update",
+          fields: { title: "补导入测试", assignee: { type: "member-ai", memberId: LISI } },
+        },
+        reason: "导入也要测",
+      });
+      expect(sent[1]).toEqual(sent[0]);
+      expect(
+        yield* propose(JOB_THREAD, {
+          taskId: "task-tests",
+          change: { kind: "delete" },
+          reason: "重复了",
+        }),
+      ).toEqual({ proposalId: "proposal-1" });
+    });
+  },
+);
