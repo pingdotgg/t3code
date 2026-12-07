@@ -5,6 +5,7 @@ import {
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
+  activeThreadSortKey,
   getThreadSortTimestamp,
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
@@ -13,6 +14,7 @@ import {
   sortSettledThreads,
 } from "@t3tools/client-runtime/state/thread-sort";
 import {
+  inboxThreadSortKey,
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
@@ -69,6 +71,7 @@ export const SidebarThread = Schema.Struct({
   createdAt: Schema.optional(Schema.String),
   pinOrderKey: Schema.optional(Schema.NullOr(Schema.String)),
   activeOrderKey: Schema.optional(Schema.NullOr(Schema.String)),
+  activeOrderAt: Schema.optional(Schema.NullOr(Schema.String)),
   unsettledAt: Schema.optional(Schema.NullOr(Schema.String)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.String)),
   autoSettleDisabled: Schema.optional(Schema.Boolean),
@@ -409,6 +412,8 @@ function withSortFields(thread: SidebarThread) {
     createdAt: thread.createdAt ?? thread.updatedAt,
     settledAt: thread.settledAt ?? null,
     unsettledAt: thread.unsettledAt ?? null,
+    activeOrderKey: thread.activeOrderKey ?? null,
+    activeOrderAt: thread.activeOrderAt ?? null,
     latestUserMessageAt: thread.latestUserMessageAt ?? null,
     latestRun:
       thread.latestRunCompletedAt != null || thread.latestRunRequestedAt != null
@@ -424,6 +429,15 @@ function withSortFields(thread: SidebarThread) {
         : null,
   };
 }
+
+/**
+ * The key an Active row sorts by, as apps/web's: its drop order, overtaken by a newer return from
+ * Working while that shelf is on.
+ */
+export const activeSortKeyOf = (thread: SidebarThread, workingShelf: boolean): string =>
+  workingShelf
+    ? inboxThreadSortKey(withSortFields(thread))
+    : activeThreadSortKey(withSortFields(thread));
 
 export function threadActivityTimestamp(thread: SidebarThread): string | null {
   return resolveThreadActivityTimestamp(withSortFields(thread));

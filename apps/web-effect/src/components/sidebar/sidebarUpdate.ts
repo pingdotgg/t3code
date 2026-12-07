@@ -2,7 +2,7 @@ import { Command, Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { AsyncResult } from "effect/reactivity";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import { activeThreadSortKey, planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
+import { activeOrderKeyAt, planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
 import { planThreadUndo } from "@t3tools/client-runtime/state/thread-undo";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { rememberSearchQuery } from "@t3tools/client-runtime/search-query-history";
@@ -38,6 +38,7 @@ import {
 } from "./sidebarDerive.ts";
 import { SidebarDef } from "./sidebarDef.ts";
 import {
+  activeSortKeyOf,
   canSnoozeNow,
   currentPullRequestUrl,
   includesProject,
@@ -1466,6 +1467,7 @@ function planReorder(
   target: SidebarThread,
   position: "before" | "after",
   orderKeyOf: (thread: SidebarThread) => string | null,
+  topKey: string | null = null,
 ) {
   const byKey = new Map(rows.map((thread) => [threadKey(thread.ref), thread]));
   const draggedKey = threadKey(dragged.ref);
@@ -1480,7 +1482,13 @@ function planReorder(
     rows.map((thread) => [threadKey(thread.ref), orderKeyOf(thread)]),
   );
   if (!keysById.has(draggedKey)) keysById.set(draggedKey, null);
-  return planPinnedReorder({ orderedIds, keysById, movedId: draggedKey }).map((write) => ({
+  return planPinnedReorder({
+    orderedIds,
+    keysById,
+    movedId: draggedKey,
+    writableIds: new Set(orderedIds),
+    topKey,
+  }).map((write) => ({
     thread: write.id === draggedKey ? dragged.ref : byKey.get(write.id)!.ref,
     dragged: write.id === draggedKey,
     orderKey: write.orderKey,
@@ -1549,12 +1557,9 @@ export const droppedOnThread = (input: {
         dragged,
         target,
         position,
-        (thread) =>
-          activeThreadSortKey({
-            createdAt: thread.createdAt ?? thread.updatedAt,
-            unsettledAt: thread.unsettledAt ?? null,
-            activeOrderKey: thread.activeOrderKey ?? null,
-          }),
+        (thread) => activeSortKeyOf(thread, ctx.props.workingShelf === true),
+        // Leaves space above the first Active row for future returns.
+        activeOrderKeyAt(Date.parse(ctx.derived.now)),
       );
       const reorder = SidebarDef.update(($) =>
         $.evolve({ dragging: null })
