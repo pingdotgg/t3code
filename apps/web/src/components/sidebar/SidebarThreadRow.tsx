@@ -138,6 +138,8 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
+import { useThreadDiscoveredPorts } from "../../portDiscoveryState";
+import { ThreadServerChips } from "../ThreadServerChips";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
@@ -852,6 +854,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   });
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
   const terminalProcessCount = runningTerminalIds.length;
+  // Subscribes to the port scanner only while the layout shows servers.
+  const runningServers = useThreadDiscoveredPorts({
+    environmentId:
+      props.preview || props.layout.hidden.some((token) => token.id === "servers")
+        ? null
+        : thread.environmentId,
+    threadId: thread.id,
+  });
   const hasUnsentDraft = useThreadHasUnsentDraft(props.isRouteThread ? null : threadRef);
   const handleDiscardDraftClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1600,6 +1610,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         );
       case "terminals":
         return runningTerminalIds.length > 0 ? terminalStatusIcon : null;
+      case "servers":
+        return runningServers.length > 0 ? (
+          <ThreadServerChips
+            threadRef={threadRef}
+            servers={runningServers}
+            onOpened={onThreadActivate}
+          />
+        ) : null;
       case "subagents":
         return subagentsBadge;
       case "pullRequest":

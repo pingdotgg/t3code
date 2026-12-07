@@ -11,6 +11,7 @@ export const SIDEBAR_ROW_ITEMS = [
   { id: "environment", label: msg("Environment") },
   { id: "branch", label: msg("Branch and worktree") },
   { id: "terminals", label: msg("Running terminals") },
+  { id: "servers", label: msg({ context: "local dev servers a thread started" })`Running servers` },
   { id: "pullRequest", label: msg("Pull request") },
   { id: "issues", label: msg("Linked issues") },
   // Stored as "agents" from before it was named; it is the provider running the thread.
@@ -83,6 +84,7 @@ const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
   bottom: [
     "environment:compact",
     "branch:wide",
+    "servers",
     "spacer",
     "terminals",
     "subagents",
@@ -110,7 +112,7 @@ export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
   top: ["projectIcon", "title:wrap", "time"],
   middle: [],
   bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
-  hidden: ["projectName", "branch:wide", "terminals", "subagents", "issues"],
+  hidden: ["projectName", "branch:wide", "terminals", "servers", "subagents", "issues"],
   keep: ["middle", "bottom"],
 };
 

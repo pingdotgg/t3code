@@ -17,6 +17,13 @@ const ids = (tokens: ReadonlyArray<{ id: string }> | null) => tokens?.map((token
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 const VISIBLE_LINES = ["top", "middle", "bottom"] as const;
 
+describe("default thread row layout", () => {
+  it("shows running servers right after the branch", () => {
+    const bottom = ids(resolveSidebarRowLayout({}).bottom) ?? [];
+    expect(bottom.indexOf("servers")).toBe(bottom.indexOf("branch") + 1);
+  });
+});
+
 describe("stored thread row layouts", () => {
   it.each([
     {

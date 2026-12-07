@@ -29,6 +29,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 
 import { isElectron } from "../../env";
 import { readLocalApi } from "../../localApi";
+import { useThreadDiscoveredPorts } from "../../portDiscoveryState";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { cn } from "../../lib/utils";
@@ -37,6 +38,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { sortScopedProjectsForSidebar } from "../Sidebar.logic";
+import { ThreadServerChips } from "../ThreadServerChips";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -545,6 +547,11 @@ function ThreadFacts(props: {
   readonly projectTitle: string | null;
 }) {
   const { thread } = props;
+  const navigate = useNavigate();
+  const servers = useThreadDiscoveredPorts({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+  });
   const status = resolveThreadListRowStatus(thread);
   const pr = openPullRequestOf(thread.pullRequests) ?? thread.pullRequests[0] ?? null;
   return (
@@ -570,6 +577,16 @@ function ThreadFacts(props: {
             {pr.snapshot ? ` · ${pr.snapshot.state}` : ""}
           </a>
         ) : null}
+        <ThreadServerChips
+          threadRef={scopeThreadRef(thread.environmentId, thread.id)}
+          servers={servers}
+          onOpened={(threadRef) =>
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(threadRef),
+            })
+          }
+        />
       </span>
     </div>
   );

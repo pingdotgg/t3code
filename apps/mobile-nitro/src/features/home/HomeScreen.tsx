@@ -821,8 +821,11 @@ function ChatsContent() {
   const threadRowLayout = useMemo(
     () =>
       withoutSidebarRowItem(
-        resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT),
-        "terminals",
+        withoutSidebarRowItem(
+          resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT),
+          "terminals",
+        ),
+        "servers",
       ),
     [preferences.threadRowLayout],
   );
