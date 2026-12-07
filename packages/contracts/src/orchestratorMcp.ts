@@ -568,11 +568,14 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 
+export const OrchestratorMcpThreadSendMode = Schema.Literals(["auto", "queue", "steer", "restart"]);
+export type OrchestratorMcpThreadSendMode = typeof OrchestratorMcpThreadSendMode.Type;
+
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
-  mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+  mode: Schema.optional(OrchestratorMcpThreadSendMode),
   freshContext: Schema.optional(
     Schema.Boolean.annotate({
       description:

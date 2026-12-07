@@ -694,90 +694,107 @@ it.effect("send refuses --output-schema with --mode steer or restart before any 
   }),
 );
 
-it.effect("send --mode steer --wait waits for the running run it joined and prints its reply", () =>
-  Effect.gen(function* () {
-    const runningRun = RunId.make("run-running");
-    const reply = {
-      position: 3,
-      visibility: "local",
-      sourceThreadId: threadId,
-      itemId: "item-3",
-      runId: runningRun,
-      messageId: null,
-      createdBy: "agent",
-      creationSource: null,
-      type: "assistant_message",
-      status: "completed",
-      title: null,
-      text: "DONE STEERED",
-      textTruncated: false,
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    };
-    const thread = {
-      threadId,
-      projectId: "project-1",
-      title: "Thread",
-      createdBy: "user",
-      creationSource: "web",
-      status: "completed",
-      latestRunId: runningRun,
-      activeRunId: null,
-      providerInstanceId: "codex",
-      model: "test",
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      linkedPullRequest: null,
-      titleRegeneration: null,
-      branch: null,
-      worktreePath: null,
-      parentThreadId: null,
-      relationshipToParent: null,
-      runCount: 1,
-      itemCount: 4,
-      pendingRequestCount: 0,
-      archived: false,
-      settled: false,
-      settledAt: null,
-      snoozed: false,
-      snoozedUntil: null,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    };
-    const { error, calls, logs } = yield* runSend(["--mode", "steer", "--wait"], (tool) => {
-      switch (tool) {
-        case "t3_thread_send":
-          return Effect.succeed(sendResult("steered", runningRun));
-        case "t3_thread_wait":
-          return Effect.succeed({
-            structuredContent: {
-              threadId,
-              runId: runningRun,
-              status: "completed",
-              timedOut: false,
-            },
-          });
-        case "t3_thread_read":
-          return Effect.succeed({
-            structuredContent: {
-              thread,
-              recentRuns: [],
-              items: [reply],
-              nextPosition: null,
-              hasMore: false,
-            },
-          });
-        default:
-          return Effect.die(`unexpected ${tool} call`);
-      }
-    });
+it.effect(
+  "send --mode steer --wait waits for the run that holds the steer and prints its reply",
+  () =>
+    Effect.gen(function* () {
+      const runningRun = RunId.make("run-running");
+      const item = (position: number, fields: Record<string, unknown>) => ({
+        position,
+        visibility: "local",
+        sourceThreadId: threadId,
+        itemId: `item-${position}`,
+        messageId: null,
+        createdBy: "agent",
+        creationSource: null,
+        status: "completed",
+        title: null,
+        textTruncated: false,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        ...fields,
+      });
+      const thread = {
+        threadId,
+        projectId: "project-1",
+        title: "Thread",
+        createdBy: "user",
+        creationSource: "web",
+        status: "completed",
+        latestRunId: runningRun,
+        activeRunId: null,
+        providerInstanceId: "codex",
+        model: "test",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        linkedPullRequest: null,
+        titleRegeneration: null,
+        branch: null,
+        worktreePath: null,
+        parentThreadId: null,
+        relationshipToParent: null,
+        runCount: 2,
+        itemCount: 4,
+        pendingRequestCount: 0,
+        archived: false,
+        settled: false,
+        settledAt: null,
+        snoozed: false,
+        snoozedUntil: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      };
+      // The running run read the steer, or ended first and the server moved it to a new run.
+      for (const holder of [runningRun, RunId.make("run-requeued")]) {
+        const items = [
+          item(0, { runId: runningRun, type: "assistant_message", text: "REPLY BEFORE STEER" }),
+          item(1, {
+            runId: holder,
+            type: "user_message",
+            messageId: "message-1",
+            createdBy: "user",
+            text: "Add STEERED",
+          }),
+          item(2, { runId: holder, type: "assistant_message", text: "DONE STEERED" }),
+        ];
+        const { error, calls, logs } = yield* runSend(
+          ["--mode", "steer", "--wait"],
+          (tool, args) => {
+            switch (tool) {
+              case "t3_thread_send":
+                return Effect.succeed(sendResult("steered", runningRun));
+              case "t3_thread_wait":
+                return Effect.succeed({
+                  structuredContent: {
+                    threadId,
+                    runId: args.runId,
+                    status: "completed",
+                    timedOut: false,
+                  },
+                });
+              case "t3_thread_read":
+                return Effect.succeed({
+                  structuredContent: {
+                    thread,
+                    recentRuns: [],
+                    items,
+                    nextPosition: null,
+                    hasMore: false,
+                  },
+                });
+              default:
+                return Effect.die(`unexpected ${tool} call`);
+            }
+          },
+        );
 
-    assert.strictEqual(error, undefined);
-    assert.deepStrictEqual(
-      calls.filter((entry) => entry.tool === "t3_thread_wait").map((entry) => entry.args),
-      [{ threadId, runId: runningRun, timeoutMs: 15_000 }],
-    );
-    assert.strictEqual(logs.at(-1), "DONE STEERED");
-  }),
+        assert.strictEqual(error, undefined);
+        assert.deepStrictEqual(
+          calls.filter((entry) => entry.tool === "t3_thread_wait").map((entry) => entry.args.runId),
+          [...new Set([runningRun, holder])],
+        );
+        assert.strictEqual(logs.at(-1), "DONE STEERED");
+      }
+    }),
 );
 
 it.effect("send --mode steer on an idle thread fails with the server's one-line reason", () =>
