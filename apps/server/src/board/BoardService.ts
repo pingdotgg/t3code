@@ -33,7 +33,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as BoardMoveEffects from "./boardMoveEffects.ts";
 
-export const BOARD_UNDO_WINDOW = Duration.seconds(5);
+const BOARD_UNDO_WINDOW = Duration.seconds(5);
 
 // A pending move resumed after restart and a retry have no caller left; both only come from the UI.
 const UI_ACTOR: BoardMoveEffects.BoardMoveActor = { createdBy: "user", creationSource: "web" };

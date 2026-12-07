@@ -558,3 +558,35 @@ it.effect("an MCP caller's modes bound the sessions its moves start", () =>
     }),
   ),
 );
+
+it.effect("an MCP caller cannot continue a session broader than itself", () =>
+  withBoard((board, fakes) =>
+    Effect.gen(function* () {
+      const added = yield* board.addCard(issue);
+      yield* updateColumn(board, columnNamed(added, "Review"), { sessionMode: "continue" });
+      yield* moveTo(board, "In progress");
+      const [first] = yield* Ref.get(fakes.launches);
+      yield* Ref.set(
+        fakes.shells,
+        new Map([[first!.threadId!, { runtimeMode: "full-access", interactionMode: "default" }]]),
+      );
+      const current = yield* board.get(projectId);
+      yield* board.moveCard(
+        {
+          projectId,
+          id: current.cards[0]!.id,
+          columnId: columnNamed(current, "Review").id,
+          position: 0,
+          undoable: false,
+        },
+        {
+          createdBy: "agent",
+          creationSource: "mcp",
+          limits: { runtimeMode: "approval-required", interactionMode: "default" },
+        },
+      );
+      assert.equal((yield* Ref.get(fakes.sends)).length, 0);
+      assert.match((yield* board.get(projectId)).cards[0]!.lastError ?? "", /above this caller's/);
+    }),
+  ),
+);

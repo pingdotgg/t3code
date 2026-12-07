@@ -28,6 +28,7 @@ import {
   resolveInteractionMode,
   resolveRuntimeMode,
 } from "../mcp/delegatedTaskModes.ts";
+import { assertTargetWithinLimits } from "../mcp/threadAccess.ts";
 import { DispatchModeLimit, type DispatchModes } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -258,6 +259,10 @@ export const make = Effect.gen(function* () {
     );
     const latest = live.at(-1);
     if (input.column.sessionMode === "continue" && latest != null) {
+      const refused = failed("Could not send to the session");
+      if (input.actor.limits !== undefined) {
+        yield* assertTargetWithinLimits(input.actor.limits, latest).pipe(Effect.mapError(refused));
+      }
       const id = yield* idOf(input.card, input.moveId, "send");
       yield* threads
         .sendToThread({
@@ -271,7 +276,7 @@ export const make = Effect.gen(function* () {
           createdBy: input.actor.createdBy,
           creationSource: input.actor.creationSource,
         })
-        .pipe(Effect.mapError(failed("Could not send to the session")));
+        .pipe(Effect.mapError(refused));
       return;
     }
     yield* launchStage(input, instruction, shells);
