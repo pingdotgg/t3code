@@ -30,6 +30,7 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../../config.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import type * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
@@ -168,6 +169,11 @@ function makeWorld() {
     runs: new Map<string, Array<FakeRun>>(),
     replies: new Map<string, string>(),
     prompts: [] as Array<string>,
+    /** The images each prompt came with. */
+    promptImages: [] as Array<ReadonlyArray<{ readonly name: string; readonly mimeType: string }>>,
+    /** The host's stored messages, which the group AI reads as history. */
+    history: [] as Array<LanGroupMessage>,
+    files: new Map<string, Uint8Array>(),
     modelAnswer: "",
     /** The host cannot be reached: every command to it fails. */
     hostDown: false,
@@ -203,6 +209,22 @@ function makeWorld() {
           world.posted.push(posted);
           return posted;
         }),
+      readMessages: (_groupId, uptoSeq) =>
+        Effect.sync(() => world.history.filter((entry) => entry.seq <= uptoSeq)),
+      readAttachment: (_groupId, attachmentId) => {
+        const data = world.files.get(attachmentId);
+        return data === undefined
+          ? Effect.fail(new LanGroupError({ message: "No such attachment.", code: "not-found" }))
+          : Effect.succeed({
+              attachment: {
+                id: attachmentId,
+                name: `${attachmentId}.png`,
+                mimeType: "image/png",
+                bytes: data.byteLength,
+              },
+              data,
+            });
+      },
       findMessageByCard: (_groupId, card) =>
         Effect.sync(
           () =>
@@ -353,6 +375,9 @@ function makeWorld() {
       generateTranscriptionPostProcessing: (input) =>
         Effect.sync(() => {
           world.prompts.push(input.prompt);
+          world.promptImages.push(
+            (input.attachments ?? []).map(({ name, mimeType }) => ({ name, mimeType })),
+          );
           return { transcription: world.modelAnswer };
         }),
     }),
@@ -372,6 +397,9 @@ function makeWorld() {
           },
         }),
     }),
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-lan-ai-" }).pipe(
+      Layer.provide(NodeServices.layer),
+    ),
     NodeServices.layer,
   );
   return { world, reports, layer };
@@ -832,6 +860,59 @@ it.effect("answers @group AI with a reply and a draft, and turns @someone's AI i
       assert.strictEqual(world.prompts.length, 1);
     }),
   ),
+);
+
+it.effect(
+  "answers from the whole history and the board, and shows the model the request's image",
+  () =>
+    run(({ world }) =>
+      Effect.gen(function* () {
+        const ai = yield* buildAi;
+        world.modelAnswer = JSON.stringify({ reply: "看到了，是空指针。", draft: null });
+        world.history = Array.from({ length: 30 }, (_, index) => ({
+          ...message({ type: "member", memberId: LISI }, `第 ${index + 1} 条`, []),
+          id: `history-${index + 1}` as LanGroupMessageId,
+          seq: index + 1,
+        }));
+        world.tasks.set("code", task("code", { assignee: { type: "group-ai" }, column: "doing" }));
+        world.files.set("img-1", new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+        const asked: LanGroupMessage = {
+          ...message({ type: "member", memberId: OWNER }, "@群AI 这个报错怎么回事", [
+            { type: "group-ai" },
+          ]),
+          seq: 31,
+          attachments: [
+            { id: "img-1" as never, name: "报错.png", mimeType: "image/png", bytes: 4 },
+          ],
+        };
+        world.history.push(asked);
+        yield* ai.chat.onHumanMessage(GROUP, asked);
+        yield* ai.drain;
+        const prompt = world.prompts[0]!;
+        assert.include(prompt, "All 30 earlier messages");
+        assert.include(prompt, "李四: 第 1 条");
+        assert.include(prompt, '- "Task code"; assignee: Group AI; column: in progress');
+        assert.include(prompt, "这个报错怎么回事 [图片 报错.png]");
+        assert.deepStrictEqual(world.promptImages[0], [
+          { name: "img-1.png", mimeType: "image/png" },
+        ]);
+        assert.strictEqual(world.posted[0]?.text, "看到了，是空指针。");
+
+        // An image that cannot be read is not guessed at: the model is told to say so.
+        const lost: LanGroupMessage = {
+          ...asked,
+          id: "msg-lost" as LanGroupMessageId,
+          seq: 32,
+          attachments: [
+            { id: "img-gone" as never, name: "丢了.png", mimeType: "image/png", bytes: 4 },
+          ],
+        };
+        yield* ai.chat.onHumanMessage(GROUP, lost);
+        yield* ai.drain;
+        assert.include(world.prompts[1], "could not be passed to you");
+        assert.deepStrictEqual(world.promptImages[1], []);
+      }),
+    ),
 );
 
 const ZHANGSAN_ENTRY = {

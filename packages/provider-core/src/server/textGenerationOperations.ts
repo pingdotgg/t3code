@@ -201,6 +201,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
         prompt: input.prompt,
         outputSchema: TranscriptionPostProcessingOutput,
         modelSelection: input.modelSelection,
+        attachments: input.attachments,
       });
     });
 

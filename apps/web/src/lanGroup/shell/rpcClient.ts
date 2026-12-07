@@ -150,12 +150,8 @@ export function createRpcLanGroupClient(): LanGroupClient {
         failed,
       );
     },
-    command: (groupId, command) =>
-      run(commands.command, {
-        groupId,
-        requestId: LanGroupRequestId.make(newLanGroupRequestId()),
-        command,
-      }),
+    command: (groupId, command, requestId = newLanGroupRequestId()) =>
+      run(commands.command, { groupId, requestId: LanGroupRequestId.make(requestId), command }),
     create: (input) => run(commands.create, input),
     join: (input) => run(commands.join, input),
     leave: async (groupId) => {

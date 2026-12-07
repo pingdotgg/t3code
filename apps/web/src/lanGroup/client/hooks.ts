@@ -61,8 +61,9 @@ export function useLanGroupView(groupId: LanGroupId): LanGroupViewState {
 export function sendLanGroupCommand(
   groupId: LanGroupId,
   command: LanGroupCommand,
+  requestId?: string,
 ): Promise<LanGroupCommandResult> {
-  return getLanGroupClient().command(groupId, command);
+  return getLanGroupClient().command(groupId, command, requestId);
 }
 
 export function usePersonalAiState(): LanGroupPersonalAiState | null {

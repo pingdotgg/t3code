@@ -48,23 +48,14 @@ export const LAN_GROUP_RETURN_REASON_MAX_LENGTH = 4_000;
 /** Messages a snapshot carries; older ones are not shown in the first version. */
 export const LAN_GROUP_SNAPSHOT_MESSAGE_LIMIT = 300;
 export const LAN_GROUP_ATTACHMENT_MAX_BYTES = 4 * 1024 * 1024;
-/**
- * Files one chat message can carry.
- * @public Round 2 work lines use these limits; drop the tag once one does.
- */
+/** Files one chat message can carry. */
 export const LAN_GROUP_MESSAGE_ATTACHMENTS_MAX = 4;
-/**
- * All chat files a group keeps, uploaded but not yet sent included.
- * @public
- */
+/** All chat files a group keeps, uploaded but not yet sent included. */
 export const LAN_GROUP_ATTACHMENTS_TOTAL_MAX_BYTES = 256 * 1024 * 1024;
 /** Tasks AIs may hand out under one task a person asked for, and how deep the hand-offs go. */
 export const LAN_GROUP_DELEGATION_MAX_TASKS = 8;
 export const LAN_GROUP_DELEGATION_MAX_DEPTH = 3;
-/**
- * Image types shown inline; every other file is only offered as a download.
- * @public
- */
+/** Image types shown inline; every other file is only offered as a download. */
 export const LAN_GROUP_INLINE_IMAGE_TYPES = [
   "image/png",
   "image/jpeg",
@@ -77,6 +68,11 @@ export const LAN_GROUP_HOST_PREFIX = "/lan-group/v1";
 /** Browser pages, served by the group port from the web bundle. */
 export const LAN_GROUP_BROWSER_JOIN_PATH = "/lan-group/join";
 export const LAN_GROUP_BROWSER_APP_PATH = "/lan-group/app";
+/**
+ * On a member's own T3 server: `${path}/<groupId>/<attachmentId>` reads a group's file for this
+ * machine's screens, from its store when it hosts the group, over the member link when it joined.
+ */
+export const LAN_GROUP_LOCAL_ATTACHMENT_PATH = "/api/lan-group/attachments";
 /** One cookie per group a browser joined. */
 export const lanGroupSessionCookieName = (groupId: string) => `t3_lan_group_${groupId}`;
 

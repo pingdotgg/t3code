@@ -26,3 +26,30 @@ it.effect("fails a thread title reply that is only the schema key", () =>
     assert.strictEqual(outcome.operation, "generateThreadTitle");
   }),
 );
+
+it.effect("passes the images of a free-form prompt on to the runner", () =>
+  Effect.gen(function* () {
+    const seen: Array<unknown> = [];
+    const textGeneration = fromRunner("Stub", (request) => {
+      seen.push(request.attachments);
+      return decodeJsonReply(request, "Stub", '{"transcription":"ok"}');
+    });
+    const image = {
+      type: "image" as const,
+      id: "pending-00000000-0000-4000-8000-000000000000-png",
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    };
+
+    const result = yield* textGeneration.generateTranscriptionPostProcessing({
+      cwd: process.cwd(),
+      prompt: "What does the screenshot show?",
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      attachments: [image],
+    });
+
+    assert.strictEqual(result.transcription, "ok");
+    assert.deepStrictEqual(seen, [[image]]);
+  }),
+);

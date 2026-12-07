@@ -3,6 +3,9 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  LAN_GROUP_LOCAL_ATTACHMENT_PATH,
+  LanGroupAttachmentId,
+  LanGroupId,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import {
@@ -69,6 +72,8 @@ import {
   DESKTOP_RENDERER_ORIGINS,
   MCP_HTTP_PATH,
 } from "./httpCors.ts";
+import { attachmentResponse } from "./lanGroup/host/attachmentFiles.ts";
+import { LanGroupUplink } from "./lanGroup/ports/LanGroupUplink.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
@@ -570,6 +575,63 @@ export const layerAssetRoute = HttpRouter.add(
     );
   }),
   SIGNED_URL_ROUTE_OPTIONS,
+);
+
+const lanGroupErrorStatus = (code: string | undefined) =>
+  code === "not-found" ? 404 : code === "forbidden" || code === "unauthorized" ? 403 : 502;
+
+/**
+ * A LAN group's file for this app's own screens (a desktop member, or the host's owner): read from
+ * the store when this machine hosts the group, over the pinned member link when it joined, where
+ * the host checks the membership on every read.
+ */
+export const layerLanGroupAttachmentRoute = HttpRouter.add(
+  "GET",
+  `${LAN_GROUP_LOCAL_ATTACHMENT_PATH}/*`,
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const url = requestUrl(request);
+    if (Option.isNone(url)) return HttpServerResponse.text("Bad Request", { status: 400 });
+    const [groupId, attachmentId, extra] = url.value.pathname
+      .slice(`${LAN_GROUP_LOCAL_ATTACHMENT_PATH}/`.length)
+      .split("/")
+      .map((part) => {
+        try {
+          return decodeURIComponent(part).trim();
+        } catch {
+          return "";
+        }
+      });
+    if (!groupId || !attachmentId || extra !== undefined) {
+      return HttpServerResponse.text("Not Found", { status: 404 });
+    }
+    const uplink = yield* LanGroupUplink;
+    return yield* uplink
+      .fetchAttachment(LanGroupId.make(groupId), LanGroupAttachmentId.make(attachmentId))
+      .pipe(
+        Effect.map((file) => attachmentResponse({ name: file.attachment.name, data: file.data })),
+        Effect.catchTags({
+          LanGroupError: (error) =>
+            Effect.succeed(
+              HttpServerResponse.text(
+                JSON.stringify({ code: error.code ?? "invalid", message: error.message }),
+                {
+                  status: lanGroupErrorStatus(error.code),
+                  contentType: "application/json",
+                  headers: { "cache-control": "no-store" },
+                },
+              ),
+            ),
+        }),
+      );
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
 );
 
 export const layerAttachmentUploadRoute = HttpRouter.add(

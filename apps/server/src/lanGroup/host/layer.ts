@@ -61,14 +61,20 @@ const makeClient = Effect.gen(function* () {
     );
   const uplinkRequestId = random.uuidV4().pipe(Effect.map((id) => `uplink:${id}`));
 
+  // Files are read as this machine's member: the owner here, the joined member over its link.
   yield* uplink.registerLocal(
     store.bus.isHosted,
     (groupId, command) =>
       Effect.flatMap(uplinkRequestId, (requestId) => hostedCommand(groupId, requestId, command)),
-    store.bus.readAttachment,
+    (groupId, attachmentId) =>
+      owner(groupId).pipe(
+        Effect.flatMap((caller) => store.readAttachment(groupId, attachmentId, caller.memberId)),
+      ),
   );
-  yield* uplink.registerRemote((groupId, command) =>
-    Effect.flatMap(uplinkRequestId, (requestId) => links.command(groupId, requestId, command)),
+  yield* uplink.registerRemote(
+    (groupId, command) =>
+      Effect.flatMap(uplinkRequestId, (requestId) => links.command(groupId, requestId, command)),
+    links.attachment,
   );
 
   // Job events for the owner's machine (the group AI, or the owner's own AI) go to its executor.

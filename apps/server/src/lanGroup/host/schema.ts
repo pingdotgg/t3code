@@ -59,6 +59,16 @@ export const ensureLanGroupHostSchema = Effect.gen(function* () {
       PRIMARY KEY (group_id, message_id)
     )
   `;
+  // Added in round 2: the files a message carries and where its @s sit.
+  const messageColumns = yield* sql<{ readonly name: string }>`
+    PRAGMA table_info(lan_group_messages)
+  `;
+  if (!messageColumns.some((column) => column.name === "attachments_json")) {
+    yield* sql`ALTER TABLE lan_group_messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'`;
+  }
+  if (!messageColumns.some((column) => column.name === "mention_spans_json")) {
+    yield* sql`ALTER TABLE lan_group_messages ADD COLUMN mention_spans_json TEXT NOT NULL DEFAULT '[]'`;
+  }
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_lan_group_messages_seq ON lan_group_messages (group_id, seq)
   `;
@@ -99,6 +109,17 @@ export const ensureLanGroupHostSchema = Effect.gen(function* () {
       PRIMARY KEY (group_id, attachment_id)
     )
   `;
+  // Added in round 2: chat files (`message`) stay with their uploader until a message binds them;
+  // earlier rows are AI screenshots.
+  const attachmentColumns = yield* sql<{ readonly name: string }>`
+    PRAGMA table_info(lan_group_attachments)
+  `;
+  if (!attachmentColumns.some((column) => column.name === "purpose")) {
+    yield* sql`ALTER TABLE lan_group_attachments ADD COLUMN purpose TEXT NOT NULL DEFAULT 'screenshot'`;
+  }
+  if (!attachmentColumns.some((column) => column.name === "message_id")) {
+    yield* sql`ALTER TABLE lan_group_attachments ADD COLUMN message_id TEXT`;
+  }
   yield* sql`
     CREATE TABLE IF NOT EXISTS lan_group_requests (
       group_id TEXT NOT NULL,

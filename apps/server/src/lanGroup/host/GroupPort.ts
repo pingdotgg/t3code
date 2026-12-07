@@ -46,6 +46,7 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerHttp from "../../http.ts";
 import { requestUrl } from "../../requestUrl.ts";
 import { LanGroupJobs } from "../ports/LanGroupAi.ts";
+import { attachmentResponse } from "./attachmentFiles.ts";
 import { type LanGroupDispatcher, makeDispatcher } from "./dispatch.ts";
 import { type HubEvent, LanGroupHostStore, type MemberState } from "./HostStore.ts";
 import { isLanAddress, lanAddresses } from "./network.ts";
@@ -75,13 +76,6 @@ const ADDRESS_CHECK_INTERVAL = Duration.minutes(1);
 const TCP_KEEPALIVE_MS = 15_000;
 const REMOVED_CLOSE_CODE = 4001;
 const NO_STORE = { "cache-control": "no-store" };
-// Attachments never run as a page on the group's origin.
-const FILE_HEADERS = {
-  ...NO_STORE,
-  "x-content-type-options": "nosniff",
-  "content-security-policy": "default-src 'none'; sandbox",
-};
-const INLINE_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 const Claims = Schema.Struct({
   k: Schema.Literal("lan-group-member"),
@@ -385,18 +379,8 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const member = yield* authenticate(request, url, "read");
         const attachmentId = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
-        const attachment = yield* store.getAttachment(member.groupId, attachmentId);
-        if (attachment === null) {
-          return yield* new LanGroupError({ message: "No such attachment.", code: "not-found" });
-        }
-        const inline = INLINE_IMAGE_TYPES.has(attachment.mimeType);
-        return HttpServerResponse.uint8Array(attachment.data, {
-          contentType: inline ? attachment.mimeType : "application/octet-stream",
-          headers: {
-            ...FILE_HEADERS,
-            "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(attachment.name)}`,
-          },
-        });
+        const file = yield* store.readAttachment(member.groupId, attachmentId, member.memberId);
+        return attachmentResponse({ name: file.attachment.name, data: file.data });
       }),
     ),
   );
