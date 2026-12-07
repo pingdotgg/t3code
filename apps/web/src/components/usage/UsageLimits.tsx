@@ -387,11 +387,13 @@ export function ResetCredits({
 export function UsageLimitsSection({
   selectedEnvironmentIds,
   hiddenProviders,
+  selectedEnvironmentId = null,
   selectedInstanceId = null,
   now,
 }: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
+  readonly selectedEnvironmentId?: EnvironmentId | null;
   readonly selectedInstanceId?: string | null;
   readonly now: number;
 }) {
@@ -403,6 +405,13 @@ export function UsageLimitsSection({
   const selected = new Map(
     [...presentations].flatMap(([id, presentation]) => {
       if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
+      if (
+        selectedInstanceId !== null &&
+        selectedEnvironmentId !== null &&
+        id !== selectedEnvironmentId
+      ) {
+        return [];
+      }
       const config = presentation.serverConfig;
       if ((hiddenDrivers.size === 0 && selectedInstanceId === null) || config === null) {
         return [[id, presentation] as const];

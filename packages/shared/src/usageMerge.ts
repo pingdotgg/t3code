@@ -92,6 +92,7 @@ export interface AccountSummary {
   readonly key: string;
   readonly provider: UsageProviderKind;
   readonly sourcePath: string;
+  readonly environmentId?: EnvironmentId;
   readonly instanceId?: ProviderInstanceId;
   readonly label: string;
   readonly costUsd: number;
@@ -104,8 +105,10 @@ export interface AccountSummary {
 }
 
 export interface MergedUsageSession {
+  readonly sessionKey: string;
   readonly sessionId: string;
   readonly provider: UsageProviderKind;
+  readonly environmentId?: EnvironmentId;
   readonly accountKey?: string;
   readonly sourcePath?: string;
   readonly instanceId?: ProviderInstanceId;
@@ -207,7 +210,10 @@ function claimSources(
   environments: readonly EnvironmentUsage[],
   sourceKey: (fingerprint: UsageSourceFingerprint) => string,
 ): {
-  readonly ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>;
+  readonly ownerScanByFingerprint: ReadonlyMap<
+    string,
+    { readonly environment: EnvironmentUsage; readonly source: UsageSource }
+  >;
   readonly supplementalBucketsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlySet<UsageBucket>>;
   readonly sessionsByFingerprint: ReadonlyMap<string, number>;
   readonly duplicates: readonly string[];
@@ -527,6 +533,7 @@ export function mergeUsage(
     {
       provider: UsageProviderKind;
       sourcePath: string;
+      environmentId?: EnvironmentId;
       instanceId?: ProviderInstanceId;
       label: string;
       costUsd: number;
@@ -540,10 +547,11 @@ export function mergeUsage(
   >();
   // Pre-seed every winning source before iterating environments so supplemental buckets
   // from earlier environments never miss their owning AccountSummary.
-  for (const [accountKey, { source }] of ownerScanByFingerprint) {
+  for (const [accountKey, { environment, source }] of ownerScanByFingerprint) {
     accountAccumulator.set(accountKey, {
       provider: source.fingerprint.provider,
       sourcePath: source.fingerprint.resolvedHomePath,
+      environmentId: environment.environmentId,
       ...(source.instanceId === undefined ? {} : { instanceId: source.instanceId }),
       label: defaultAccountLabel(source),
       costUsd: 0,
@@ -584,8 +592,10 @@ export function mergeUsage(
       const existing = sessionAccumulator.get(sKey);
       if (existing === undefined) {
         sessionAccumulator.set(sKey, {
+          sessionKey: sKey,
           sessionId: rawSession.sessionId,
           provider: rawSession.provider,
+          environmentId: environment.environmentId,
           ...(sessionAccountKey === undefined ? {} : { accountKey: sessionAccountKey }),
           ...(rawSession.sourcePath === undefined ? {} : { sourcePath: rawSession.sourcePath }),
           ...(rawSession.instanceId === undefined ? {} : { instanceId: rawSession.instanceId }),
@@ -820,8 +830,12 @@ export function mergeUsage(
 
   let activeSession: MergedUsageSession | null = null;
   if (scopeSessionId !== null) {
-    // Never fall back outside the selected account when both accountKey and sessionId are set.
-    const matching = sessionList.filter((session) => session.sessionId === scopeSessionId);
+    // Prefer exact sessionKey match (unique across profiles/accounts), falling back to sessionId.
+    const exactMatch = sessionList.filter((session) => session.sessionKey === scopeSessionId);
+    const matching =
+      exactMatch.length > 0
+        ? exactMatch
+        : sessionList.filter((session) => session.sessionId === scopeSessionId);
     if (matching.length > 0) {
       const first = matching[0]!;
       const mergedTotals: { -readonly [K in keyof UsageTokenTotals]: number } = {

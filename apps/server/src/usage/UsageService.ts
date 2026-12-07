@@ -438,6 +438,7 @@ export const make = Effect.gen(function* () {
     const dirs: Array<TranscriptSource> = [];
     const pending: Array<ScannedDir> = [];
     const seen = new Set<string>();
+    const seenIndexByKey = new Map<string, number>();
     for (const { driver, reader } of transcriptReaders) {
       const { provider, format } = reader;
       const directories = yield* Effect.forEach(
@@ -491,8 +492,24 @@ export const make = Effect.gen(function* () {
           cacheDirty = true;
         }
         const key = `${provider}\0${dir}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
+        const existingIndex = seenIndexByKey.get(key);
+        if (existingIndex !== undefined) {
+          const existing = dirs[existingIndex];
+          if (existing && existing.instanceId !== instanceId) {
+            dirs[existingIndex] = {
+              provider: existing.provider,
+              format: existing.format,
+              dir: existing.dir,
+              volumeId: existing.volumeId,
+              ...(existing.physicalSourceId === undefined
+                ? {}
+                : { physicalSourceId: existing.physicalSourceId }),
+              ...(existing.fileName === undefined ? {} : { fileName: existing.fileName }),
+            };
+          }
+          continue;
+        }
+        seenIndexByKey.set(key, dirs.length);
         const sourceId = yield* physicalSourceId(dir);
         dirs.push({
           provider,

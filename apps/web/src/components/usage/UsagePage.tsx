@@ -273,18 +273,29 @@ export function UsagePage() {
     environmentPresentations.presentationsWithProvidersAtom,
   );
 
-  // Map configured provider instanceId -> human-friendly display name (e.g. account name).
+  // Map (environmentId, instanceId) -> human-friendly display name (e.g. account name),
+  // with bare instanceId fallback when an older summary omits environmentId.
   const instanceDisplayNames = new Map<string, string>();
-  for (const presentation of presentationsWithProviders.values()) {
+  const scopedInstanceDisplayNames = new Map<string, string>();
+  for (const [envId, presentation] of presentationsWithProviders.entries()) {
     for (const provider of presentation.serverConfig?.providers ?? []) {
       const displayName = provider.displayName?.trim() || provider.instanceId;
-      instanceDisplayNames.set(provider.instanceId, displayName);
+      scopedInstanceDisplayNames.set(`${envId}\0${provider.instanceId}`, displayName);
+      if (!instanceDisplayNames.has(provider.instanceId)) {
+        instanceDisplayNames.set(provider.instanceId, displayName);
+      }
     }
   }
-  const formatAccountLabel = (account: Pick<AccountSummary, "instanceId" | "label">) =>
+  const formatAccountLabel = (
+    account: Pick<AccountSummary, "environmentId" | "instanceId" | "label">,
+  ) =>
+    (account.environmentId && account.instanceId
+      ? scopedInstanceDisplayNames.get(`${account.environmentId}\0${account.instanceId}`)
+      : undefined) ??
     (account.instanceId ? instanceDisplayNames.get(account.instanceId) : undefined) ??
     account.label;
 
+  const selectedAccountEnvironmentId = selectedAccount?.environmentId ?? null;
   const selectedAccountInstanceId = selectedAccount?.instanceId ?? null;
 
   const selectAccount = (accountKey: string | null) => {
@@ -683,6 +694,7 @@ export function UsagePage() {
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
+                selectedEnvironmentId={selectedAccountEnvironmentId}
                 selectedInstanceId={selectedAccountInstanceId}
                 now={limitsNow}
               />
@@ -797,7 +809,9 @@ function UsageOverview({
   readonly selectedSessionId: string | null;
   readonly onSelectSession: (sessionId: string | null) => void;
   readonly onClearScope: () => void;
-  readonly formatAccountLabel: (account: Pick<AccountSummary, "instanceId" | "label">) => string;
+  readonly formatAccountLabel: (
+    account: Pick<AccountSummary, "environmentId" | "instanceId" | "label">,
+  ) => string;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -1660,7 +1674,9 @@ function ActiveChatBanner({
   readonly currentChatSessionId: string | null;
   readonly currentChatTitle: string | null;
   readonly onClearScope: () => void;
-  readonly formatAccountLabel: (account: Pick<AccountSummary, "instanceId" | "label">) => string;
+  readonly formatAccountLabel: (
+    account: Pick<AccountSummary, "environmentId" | "instanceId" | "label">,
+  ) => string;
   readonly locale: string;
 }) {
   const gt = useGT();
@@ -1778,7 +1794,9 @@ function UsageChatsTable({
   readonly currentChatSessionId: string | null;
   readonly currentChatTitle: string | null;
   readonly onSelectSession: (sessionId: string | null) => void;
-  readonly formatAccountLabel: (account: Pick<AccountSummary, "instanceId" | "label">) => string;
+  readonly formatAccountLabel: (
+    account: Pick<AccountSummary, "environmentId" | "instanceId" | "label">,
+  ) => string;
   readonly locale: string;
 }) {
   const gt = useGT();
@@ -1828,7 +1846,8 @@ function UsageChatsTable({
           ) : (
             sessions.map((session) => {
               const isCurrent = session.sessionId === currentChatSessionId;
-              const isSelected = session.sessionId === selectedSessionId;
+              const isSelected =
+                session.sessionKey === selectedSessionId || session.sessionId === selectedSessionId;
               const totalIn =
                 session.totals.uncachedInputTokens +
                 session.totals.cachedInputTokens +
@@ -1837,6 +1856,9 @@ function UsageChatsTable({
               const accountText =
                 session.accountLabel || session.instanceId
                   ? formatAccountLabel({
+                      ...(session.environmentId === undefined
+                        ? {}
+                        : { environmentId: session.environmentId }),
                       ...(session.instanceId === undefined
                         ? {}
                         : { instanceId: session.instanceId }),
@@ -1848,8 +1870,8 @@ function UsageChatsTable({
 
               return (
                 <tr
-                  key={`${session.provider}:${session.accountKey ?? session.sourcePath ?? ""}:${session.sessionId}`}
-                  onClick={() => onSelectSession(isSelected ? null : session.sessionId)}
+                  key={session.sessionKey}
+                  onClick={() => onSelectSession(isSelected ? null : session.sessionKey)}
                   className={cn(
                     "cursor-pointer border-b border-border/50 transition-colors hover:bg-muted/50",
                     isSelected && "bg-muted/70",

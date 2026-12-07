@@ -143,6 +143,7 @@ export const AntigravityDriver: ProviderDriver<
     accentColor,
     environment,
     enabled,
+    usageAccess = Effect.succeed(false),
     config,
   }) {
     const digest = yield* Digest.Digest;
@@ -658,14 +659,19 @@ export const AntigravityDriver: ProviderDriver<
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
       ...(rememberedMetadata ? { rememberedMetadata } : {}),
-      checkUsageLimits: probeAntigravityUsageLimits({
-        instanceId,
-        authMethod: auth.authMethod,
-        profileDirectory,
-        binaryPath: settings.binaryPath,
-        baseEnv: processEnvironment,
-        platform,
-      }).pipe(
+      checkUsageLimits: usageAccess.pipe(
+        Effect.flatMap((allowed) =>
+          allowed
+            ? probeAntigravityUsageLimits({
+                instanceId,
+                authMethod: auth.authMethod,
+                profileDirectory,
+                binaryPath: settings.binaryPath,
+                baseEnv: processEnvironment,
+                platform,
+              })
+            : Effect.succeed(null),
+        ),
         Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
