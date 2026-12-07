@@ -392,12 +392,18 @@ const make = Effect.gen(function* () {
   );
 
   const measureWorktree = Effect.fn("storageCleanup.measureWorktree")(
-    function* (worktreePath: string, inspectRepositories: boolean | "plain-folder" = false) {
+    function* (
+      worktreePath: string,
+      inspectRepositories: boolean | "plain-folder" = false,
+      /** Relative paths of checkouts inspected on their own, which are not nested repositories. */
+      nestedCheckouts: ReadonlySet<string> = new Set(),
+    ) {
       const root = yield* fs.realPath(worktreePath);
       const skipped = yield* sharedPnpmVirtualStore(root);
       const incomplete = { bytes: null, reason: "worktree could not be fully inspected" };
       // A plain folder is not a checkout, so a repository at its root counts like one below it.
       const repositories = new Set(inspectRepositories === "plain-folder" ? [] : [pathKey(root)]);
+      for (const checkout of nestedCheckouts) repositories.add(pathKey(path.join(root, checkout)));
       const moduleStores: string[] = [];
       if (inspectRepositories === true && (yield* fs.exists(path.join(root, ".gitmodules")))) {
         const submodules = yield* git.execute({
@@ -1388,7 +1394,11 @@ const make = Effect.gen(function* () {
           (yield* localChangesReason(checkoutPath, rules, nestedCheckouts)) ??
           (yield* unshippedReason);
         if (reason !== null) return { keep: reason, force: false, bytes: null };
-        const { bytes, reason: measureReason } = yield* measureWorktreeBounded(checkoutPath, true);
+        const { bytes, reason: measureReason } = yield* measureWorktreeBounded(
+          checkoutPath,
+          true,
+          nestedCheckouts,
+        );
         if (measureReason !== null) return { keep: measureReason, force: false, bytes };
         // Measuring takes time, and what follows deletes ignored files under these rules.
         if (yield* settingsChanged)
