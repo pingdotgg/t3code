@@ -1327,7 +1327,8 @@ private constructor(
             cell.append("\\`")
             index++
           }
-          char == '`' -> {
+          // A backtick with none after it opens no code either.
+          char == '`' && (inCode || trimmed.indexOf('`', index + 1) >= 0) -> {
             inCode = !inCode
             cell.append(char)
           }
