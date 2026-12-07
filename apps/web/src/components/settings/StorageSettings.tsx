@@ -530,7 +530,7 @@ function CleanupSection() {
             toastManager.add({
               type: "error",
               title: gt`Could not run cleanup on ${{ label: environment.label }}`,
-              description: atomCommandFailureMessage(result, messages),
+              description: atomCommandFailureMessage(result, m),
             });
           }
         }),

@@ -830,7 +830,7 @@ function ScheduledTaskRow({
         stackedThreadToast({
           type: "error",
           title: gt`Could not update scheduled task`,
-          description: atomCommandFailureMessage(result, messages),
+          description: atomCommandFailureMessage(result, m),
         }),
       );
     }
@@ -1200,7 +1200,7 @@ function WebhookEndpointField({
         stackedThreadToast({
           type: "error",
           title: gt`Could not rotate webhook URL`,
-          description: atomCommandFailureMessage(result, messages),
+          description: atomCommandFailureMessage(result, m),
         }),
       );
     }
