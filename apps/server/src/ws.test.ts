@@ -19,6 +19,10 @@ import {
   AuthSessionId,
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  NodeId,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_V2_WS_METHODS,
@@ -35,6 +39,7 @@ import {
   TurnItemId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   RunId,
   WS_METHODS,
@@ -52,9 +57,14 @@ import {
   expandProviderModelCapabilities,
   type AuthAccessStreamEvent,
   type OrchestrationV2AppThread,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2CheckpointScope,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2SearchThreadInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2StoredEvent,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationProjectShell,
@@ -6040,4 +6050,840 @@ it.effect(
       ),
       Effect.scoped,
     ),
+);
+
+const txCleanupTags = [
+  ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+  ORCHESTRATION_V2_WS_METHODS.searchThread,
+  ORCHESTRATION_V2_WS_METHODS.searchThreadStream,
+  WS_METHODS.serverGetConfig,
+] as const;
+const txCleanupRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      (typeof txCleanupTags)[number]
+    > => !(txCleanupTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+
+it.effect(
+  "getThreadProjection serves targeted slices without materializing full snapshots and keeps full legacy reads working",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-11-05T00:00:00.000Z");
+      const threadId = ThreadId.make("thread-targeted-projection");
+      const projectId = ProjectId.make("project-targeted-projection");
+      const providerInstanceId = ProviderInstanceId.make("claudeAgent");
+      const thread: OrchestrationV2AppThread = {
+        createdBy: "user",
+        creationSource: "web",
+        id: threadId,
+        projectId,
+        title: "Targeted",
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "claude-sonnet-4-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        deletedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+      };
+      const session: OrchestrationV2ProviderSession = {
+        id: ProviderSessionId.make("session-targeted"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId,
+        status: "ready",
+        cwd: "/workspace/targeted",
+        model: "claude-sonnet-4-5",
+        capabilities: {
+          sessions: {
+            supportsMultipleProviderThreadsPerSession: false,
+            supportsModelSwitchInSession: false,
+            supportsProviderSwitchingViaHandoff: false,
+            supportsRuntimeModeSwitchInSession: false,
+            pendingRequestsSurviveRestart: false,
+          },
+          threads: {
+            canCreateEmptyThread: false,
+            canReadThreadSnapshot: false,
+            canRollbackThread: false,
+            canForkThread: false,
+            canForkFromTurn: false,
+            canForkFromSubagentThread: false,
+            exposesNativeThreadId: false,
+          },
+          turns: {
+            exposesNativeTurnId: false,
+            emitsTurnStarted: false,
+            emitsTurnCompleted: false,
+            supportsInterrupt: false,
+            supportsActiveSteering: false,
+            supportsSteeringByInterruptRestart: false,
+            supportsQueuedMessages: false,
+            terminalStatusQuality: "none",
+          },
+          streaming: {
+            streamsAssistantText: false,
+            streamsReasoning: false,
+            streamsToolOutput: false,
+            streamsPlanText: false,
+            emitsMessageCompleted: false,
+          },
+          tools: {
+            exposesToolItemIds: false,
+            emitsToolStarted: false,
+            emitsToolCompleted: false,
+            emitsToolOutput: false,
+            supportsMcpTools: false,
+            supportsDynamicToolCallbacks: false,
+          },
+          approvals: {
+            supportsCommandApproval: false,
+            supportsFileReadApproval: false,
+            supportsFileChangeApproval: false,
+            supportsApplyPatchApproval: false,
+            approvalsHaveNativeRequestIds: false,
+            approvalCallbacksAreLiveOnly: false,
+            approvalsCanOriginateFromSubagents: false,
+          },
+          planning: {
+            emitsPlanUpdated: false,
+            emitsTodoList: false,
+            emitsProposedPlan: false,
+            supportsStructuredQuestions: false,
+            planDeltasHaveItemIds: false,
+          },
+          subagents: {
+            supportsSubagents: false,
+            exposesSubagentThreadIds: false,
+            emitsSubagentLifecycle: false,
+            canWaitForSubagents: false,
+            canCloseSubagents: false,
+            canForkSubagentThread: false,
+          },
+          context: {
+            acceptsSystemContext: false,
+            acceptsDeveloperContext: false,
+            acceptsSyntheticUserContext: false,
+            canGenerateSummaries: false,
+            canConsumeHandoffSummaries: false,
+            supportsDeltaHandoff: false,
+            supportsFullThreadHandoff: false,
+            maxRecommendedHandoffChars: null,
+          },
+          checkpointing: {
+            appCanCheckpointFilesystem: false,
+            supportsNestedCheckpointScopes: false,
+            providerCanRollbackConversation: false,
+            providerRollbackReturnsSnapshot: false,
+            providerCanReadConversationSnapshot: false,
+          },
+          identity: {
+            nativeThreadIds: "none",
+            nativeTurnIds: "none",
+            nativeItemIds: "none",
+            nativeRequestIds: "none",
+          },
+          runtimePolicy: { enforcement: "client-boundary" },
+        },
+        extensionStatuses: [],
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      };
+      const subagentA: OrchestrationV2Subagent = {
+        id: NodeId.make("subagent-a"),
+        threadId,
+        runId: RunId.make("run-1"),
+        parentNodeId: NodeId.make("node-root"),
+        origin: "provider_native",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "First",
+        title: null,
+        model: null,
+        result: null,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      };
+      const subagentB: OrchestrationV2Subagent = {
+        ...subagentA,
+        id: NodeId.make("subagent-b"),
+        prompt: "Second",
+      };
+      const scope: OrchestrationV2CheckpointScope = {
+        id: CheckpointScopeId.make("scope-root"),
+        threadId,
+        runId: null,
+        nodeId: NodeId.make("node-root"),
+        parentScopeId: null,
+        providerThreadId: null,
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: "/workspace/targeted",
+        createdAt: now,
+      };
+      const checkpoint: OrchestrationV2Checkpoint = {
+        id: CheckpointId.make("checkpoint-1"),
+        threadId,
+        scopeId: scope.id,
+        runId: RunId.make("run-1"),
+        nodeId: NodeId.make("node-root"),
+        parentCheckpointId: null,
+        ordinalWithinScope: 1,
+        appRunOrdinal: 1,
+        ref: CheckpointRef.make("refs/t3/1"),
+        status: "ready",
+        files: [{ path: "src/index.ts", kind: "modified", additions: 10, deletions: 2 }],
+        capturedAt: now,
+      };
+      const messageId = MessageId.make("msg-1");
+      const userTurnItem = {
+        createdBy: "user",
+        creationSource: "web",
+        id: TurnItemId.make("item-msg-1"),
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "user_message",
+        messageId,
+        inputIntent: "turn_start",
+        text: "Heavy history message",
+        attachments: [],
+      } as const;
+      const checkpointTurnItem = {
+        createdBy: "system",
+        creationSource: "server",
+        id: TurnItemId.make("item-checkpoint-1"),
+        threadId,
+        runId: null,
+        nodeId: NodeId.make("node-root"),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "checkpoint",
+        checkpointId: checkpoint.id,
+        scopeId: scope.id,
+        files: checkpoint.files,
+      } as const;
+      const fullProjection: OrchestrationV2ThreadProjection = {
+        thread,
+        runs: [],
+        attempts: [],
+        nodes: [],
+        subagents: [subagentA, subagentB],
+        providerSessions: [session],
+        providerThreads: [],
+        providerTurns: [],
+        runtimeRequests: [],
+        messages: [
+          {
+            createdBy: "user",
+            creationSource: "web",
+            id: messageId,
+            threadId,
+            runId: null,
+            nodeId: null,
+            role: "user",
+            text: "Heavy history message",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+        plans: [],
+        turnItems: [userTurnItem, checkpointTurnItem],
+        checkpointScopes: [scope],
+        checkpoints: [checkpoint],
+        contextHandoffs: [],
+        contextTransfers: [],
+        visibleTurnItems: [
+          {
+            position: 0,
+            visibility: "local",
+            sourceThreadId: threadId,
+            sourceItemId: userTurnItem.id,
+            item: userTurnItem,
+          },
+          {
+            position: 1,
+            visibility: "local",
+            sourceThreadId: threadId,
+            sourceItemId: checkpointTurnItem.id,
+            item: checkpointTurnItem,
+          },
+        ],
+        updatedAt: now,
+      };
+      const recordCalls: Array<{
+        readonly fields: ReadonlyArray<string>;
+        readonly filter: unknown;
+      }> = [];
+      let snapshotWindowCalls = 0;
+      const deletedThreadId = ThreadId.make("thread-targeted-deleted");
+
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadRecords: (requestedThreadId, fields, filter) =>
+            Effect.sync(() => {
+              recordCalls.push({ fields, filter });
+              return (
+                requestedThreadId === deletedThreadId
+                  ? {
+                      ...fullProjection,
+                      thread: { ...thread, id: deletedThreadId, deletedAt: now },
+                    }
+                  : fullProjection
+              ) as never;
+            }),
+          getThreadSnapshotWindow: () =>
+            Effect.sync(() => {
+              snapshotWindowCalls += 1;
+              return {
+                schemaVersion: 1,
+                snapshotSequence: 1,
+                projection: fullProjection,
+                historyCursor: null,
+                hasMoreHistory: false,
+                latestLocalTurnOrdinal: null,
+              };
+            }),
+        }),
+      );
+      const client = yield* RpcTest.makeClient(txCleanupRpcs).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("targeted-projection-test"),
+              subject: "targeted-projection-test",
+              method: "browser-session-cookie",
+              scopes: [AuthOrchestrationReadScope],
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer([AuthOrchestrationReadScope])),
+          ),
+        ),
+      );
+
+      const sessionsOnly = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+        threadId,
+        fields: ["providerSessions"],
+      });
+      assert.deepEqual(
+        sessionsOnly.providerSessions.map((entry) => entry.id),
+        [session.id],
+      );
+      assert.deepEqual(sessionsOnly.messages, []);
+      assert.deepEqual(sessionsOnly.checkpoints, []);
+
+      const singleSubagent = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+        threadId,
+        fields: ["subagents"],
+        subagentId: subagentB.id,
+      });
+      assert.deepEqual(
+        singleSubagent.subagents.map((entry) => entry.id),
+        [subagentB.id],
+      );
+      assert.deepEqual(singleSubagent.providerSessions, []);
+
+      const expectedFilesTotal = { count: 1, additions: 10, deletions: 2 };
+      const checkpointsLight = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+        threadId,
+        fields: ["checkpoints", "checkpointScopes"],
+        omitCheckpointFiles: true,
+      });
+      assert.deepEqual(
+        checkpointsLight.checkpoints.map((entry) => [entry.id, entry.files, entry.filesTotal]),
+        [[checkpoint.id, [], expectedFilesTotal]],
+      );
+      assert.deepEqual(
+        checkpointsLight.checkpointScopes.map((entry) => entry.id),
+        [scope.id],
+      );
+      assert.equal(snapshotWindowCalls, 0);
+      assert.deepEqual(recordCalls, [
+        { fields: ["providerSessions"], filter: undefined },
+        { fields: ["subagents"], filter: { subagentIds: [subagentB.id] } },
+        { fields: ["checkpoints", "checkpointScopes"], filter: undefined },
+      ]);
+
+      const deletedError = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+        threadId: deletedThreadId,
+        fields: [],
+      }).pipe(Effect.flip);
+      assert.strictEqual(deletedError._tag, "OrchestrationV2GetThreadProjectionError");
+
+      const transcriptSlice = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+        threadId,
+        fields: ["runs", "providerThreads", "turnItems"],
+        omitCheckpointFiles: true,
+      });
+      assert.equal(snapshotWindowCalls, 1);
+      assert.deepEqual(transcriptSlice.messages, []);
+      assert.deepEqual(transcriptSlice.checkpoints, []);
+      assert.deepEqual(transcriptSlice.providerSessions, []);
+      const slicedCheckpointItem = transcriptSlice.turnItems.find(
+        (item) => item.type === "checkpoint",
+      );
+      assert.deepEqual(slicedCheckpointItem?.files, []);
+      assert.deepEqual(slicedCheckpointItem?.filesTotal, expectedFilesTotal);
+      assert.strictEqual(slicedCheckpointItem?.filesOmitted, true);
+
+      const legacyFull = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+        threadId,
+      });
+      assert.equal(snapshotWindowCalls, 2);
+      assert.equal(legacyFull.messages.length, 1);
+      const legacyFullCheckpointItem = legacyFull.turnItems.find(
+        (item) => item.type === "checkpoint",
+      );
+      const legacyFullVisibleCheckpointItem = legacyFull.visibleTurnItems.find(
+        (row) => row.item.type === "checkpoint",
+      )?.item;
+      assert.deepEqual(
+        [
+          legacyFull.checkpoints[0]?.files.length,
+          legacyFullCheckpointItem?.files.length,
+          legacyFullVisibleCheckpointItem?.type === "checkpoint"
+            ? legacyFullVisibleCheckpointItem.files.length
+            : -1,
+        ],
+        [1, 1, 1],
+      );
+
+      const legacyWithoutCheckpointFiles = yield* client[
+        ORCHESTRATION_V2_WS_METHODS.getThreadProjection
+      ]({
+        threadId,
+        omitCheckpointFiles: true,
+      });
+      assert.equal(snapshotWindowCalls, 3);
+      assert.equal(legacyWithoutCheckpointFiles.messages.length, 1);
+      const omittedTurnCheckpointItem = legacyWithoutCheckpointFiles.turnItems.find(
+        (item) => item.type === "checkpoint",
+      );
+      const omittedVisibleCheckpointItem = legacyWithoutCheckpointFiles.visibleTurnItems.find(
+        (row) => row.item.type === "checkpoint",
+      )?.item;
+      assert.deepEqual(
+        [
+          legacyWithoutCheckpointFiles.checkpoints[0]?.files.length,
+          omittedTurnCheckpointItem?.files.length,
+          omittedVisibleCheckpointItem?.type === "checkpoint"
+            ? omittedVisibleCheckpointItem.files.length
+            : -1,
+        ],
+        [0, 0, 0],
+      );
+      assert.deepEqual(legacyWithoutCheckpointFiles.checkpoints[0]?.filesTotal, expectedFilesTotal);
+      assert.deepEqual(omittedTurnCheckpointItem?.filesTotal, expectedFilesTotal);
+      assert.strictEqual(omittedTurnCheckpointItem?.filesOmitted, true);
+      assert.strictEqual(omittedVisibleCheckpointItem?.type, "checkpoint");
+      if (omittedVisibleCheckpointItem?.type === "checkpoint") {
+        assert.deepEqual(omittedVisibleCheckpointItem.filesTotal, expectedFilesTotal);
+        assert.strictEqual(omittedVisibleCheckpointItem.filesOmitted, true);
+      }
+    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect(
+  "searchThread and searchThreadStream resolve skills from ProviderRegistry when omitted and preserve explicit client skills",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-11-05T00:00:00.000Z");
+      const threadId = ThreadId.make("thread-search-skills");
+      const projectId = ProjectId.make("project-search-skills");
+      const defaultProviderId = ProviderInstanceId.make("claudeAgent");
+      const overrideProviderId = ProviderInstanceId.make("codex");
+      let worktreePath: string | null = "/workspace/worktree-a";
+      const providers: ReadonlyArray<ServerProvider> = [
+        {
+          instanceId: defaultProviderId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-05T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [
+            {
+              name: "machine-skill",
+              displayName: "Machine Skill",
+              path: "/skills/machine/SKILL.md",
+              enabled: true,
+            },
+          ],
+          workspaceSnapshots: [
+            {
+              cwd: "/workspace/worktree-a",
+              checkedAt: "2026-11-05T00:00:00.000Z",
+              slashCommands: [],
+              skills: [
+                {
+                  name: "worktree-skill",
+                  displayName: "Worktree Skill",
+                  path: "/workspace/worktree-a/.agents/skills/worktree-skill/SKILL.md",
+                  enabled: true,
+                },
+              ],
+            },
+            {
+              cwd: "/workspace/project-root",
+              checkedAt: "2026-11-05T00:00:00.000Z",
+              slashCommands: [],
+              skills: [
+                {
+                  name: "project-skill",
+                  displayName: "Project Skill",
+                  path: "/workspace/project-root/.agents/skills/project-skill/SKILL.md",
+                  enabled: true,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          instanceId: overrideProviderId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-05T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [
+            {
+              name: "codex-skill",
+              displayName: "Codex Skill",
+              path: "/skills/codex/SKILL.md",
+              enabled: true,
+            },
+          ],
+        },
+      ];
+      const receivedSearchInputs: Array<OrchestrationV2SearchThreadInput> = [];
+      const receivedStreamInputs: Array<OrchestrationV2SearchThreadInput> = [];
+      const emptyResult = {
+        complete: true,
+        snapshotSequence: 1,
+        totalMatches: 0,
+        activeIndex: 0,
+        match: null,
+      };
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          resolveAvailableEditors: () => Effect.succeed([]),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed(providers),
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({
+          current: Effect.succeed([]),
+        }),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+          resolveTargets: () => Effect.succeed([]),
+          resolveSettledTargets: () => Effect.succeed([]),
+        }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          resolve: () => Effect.succeed([]),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: "/unused",
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("search-skills-test"),
+            label: "Search skills test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "search-skills-session",
+            }),
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: (id) =>
+            Effect.succeedSome({
+              id,
+              title: "Search",
+              workspaceRoot: "/workspace/project-root",
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: "2026-11-05T00:00:00.000Z",
+              updatedAt: "2026-11-05T00:00:00.000Z",
+              deletedAt: null,
+            }),
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: {
+                createdBy: "user",
+                creationSource: "web",
+                id: threadId,
+                projectId,
+                title: "Search",
+                providerInstanceId: defaultProviderId,
+                modelSelection: { instanceId: defaultProviderId, model: "claude-sonnet-4-5" },
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                branch: null,
+                worktreePath,
+                activeProviderThreadId: null,
+                lineage: {
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                  rootThreadId: threadId,
+                },
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+                archivedAt: null,
+                deletedAt: null,
+                settledOverride: null,
+                settledAt: null,
+                lastVisitedAt: null,
+              },
+            } as never),
+          searchThread: (input) =>
+            Effect.sync(() => {
+              receivedSearchInputs.push(input);
+              return emptyResult;
+            }),
+          searchThreadStream: (input) =>
+            Stream.fromEffect(
+              Effect.sync(() => {
+                receivedStreamInputs.push(input);
+                return emptyResult;
+              }),
+            ),
+        }),
+      );
+      const client = yield* RpcTest.makeClient(txCleanupRpcs).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("search-skills-test"),
+              subject: "search-skills-test",
+              method: "browser-session-cookie",
+              scopes: [AuthOrchestrationReadScope],
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer([AuthOrchestrationReadScope])),
+          ),
+        ),
+      );
+
+      const serverConfig = yield* client[WS_METHODS.serverGetConfig]({});
+      assert.strictEqual(serverConfig.threadFindServerSkills, true);
+
+      yield* client[ORCHESTRATION_V2_WS_METHODS.searchThread]({
+        threadId,
+        query: "Worktree Skill",
+      });
+      worktreePath = null;
+      yield* client[ORCHESTRATION_V2_WS_METHODS.searchThread]({
+        threadId,
+        query: "Project Skill",
+      });
+      yield* client[ORCHESTRATION_V2_WS_METHODS.searchThread]({
+        threadId,
+        providerInstanceId: overrideProviderId,
+        query: "Codex Skill",
+      });
+      yield* client[ORCHESTRATION_V2_WS_METHODS.searchThread]({
+        threadId,
+        query: "Legacy",
+        skills: [{ name: "legacy-skill", displayName: "Legacy Skill" }],
+      });
+      yield* client[ORCHESTRATION_V2_WS_METHODS.searchThreadStream]({
+        threadId,
+        query: "Stream Skill",
+      }).pipe(Stream.runCollect);
+
+      assert.deepEqual(
+        receivedSearchInputs.map((entry) => entry.skills),
+        [
+          [{ name: "worktree-skill", displayName: "Worktree Skill" }],
+          [{ name: "project-skill", displayName: "Project Skill" }],
+          [{ name: "codex-skill", displayName: "Codex Skill" }],
+          [{ name: "legacy-skill", displayName: "Legacy Skill" }],
+        ],
+      );
+      assert.deepEqual(
+        receivedStreamInputs.map((entry) => entry.skills),
+        [[{ name: "project-skill", displayName: "Project Skill" }]],
+      );
+    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+const vcsRefreshStatusRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      typeof WS_METHODS.vcsRefreshStatus
+    > => tag !== WS_METHODS.vcsRefreshStatus,
+  ),
+);
+
+it.effect("vcs.refreshStatus omits the full status payload when omitResult is true", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope, AuthSourceControlWriteScope];
+    const calls: Array<{ readonly cwd: string; readonly localOnly?: boolean }> = [];
+    const fullStatus = {
+      isRepo: true,
+      hasPrimaryRemote: true,
+      isDefaultRef: false,
+      refName: "feature/opt",
+      hasWorkingTreeChanges: true,
+      workingTree: {
+        files: [{ path: "a.ts", insertions: 10, deletions: 2 }],
+        insertions: 10,
+        deletions: 2,
+      },
+      hasUpstream: true,
+      aheadCount: 1,
+      behindCount: 0,
+      pr: null,
+      refsDigest: "digest-1",
+    };
+    let includeRefsDigest = true;
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
+        refreshStatus: (cwd, options) =>
+          Effect.sync(() => {
+            calls.push({
+              cwd,
+              ...(options?.localOnly === undefined ? {} : { localOnly: options.localOnly }),
+            });
+            if (includeRefsDigest) return fullStatus;
+            const { refsDigest: _refsDigest, ...withoutDigest } = fullStatus;
+            return withoutDigest;
+          }),
+      }),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    );
+    const client = yield* RpcTest.makeClient(vcsRefreshStatusRpcs).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("vcs-refresh-test"),
+            subject: "vcs-refresh-test",
+            method: "browser-session-cookie",
+            scopes,
+          },
+          {},
+          yield* ServerBrowser.ServerBrowser,
+          () => Effect.void,
+          { secretReferences: true },
+        ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+      ),
+    );
+
+    assert.deepEqual(yield* client[WS_METHODS.vcsRefreshStatus]({ cwd: "/repo" }), fullStatus);
+    assert.deepEqual(
+      yield* client[WS_METHODS.vcsRefreshStatus]({ cwd: "/repo", omitResult: true }),
+      { omitted: true, refsDigest: "digest-1" },
+    );
+
+    includeRefsDigest = false;
+    assert.deepEqual(
+      yield* client[WS_METHODS.vcsRefreshStatus]({
+        cwd: "/repo",
+        localOnly: true,
+        omitResult: true,
+      }),
+      { omitted: true },
+    );
+    assert.deepEqual(calls, [
+      { cwd: "/repo", localOnly: false },
+      { cwd: "/repo", localOnly: false },
+      { cwd: "/repo", localOnly: true },
+    ]);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
