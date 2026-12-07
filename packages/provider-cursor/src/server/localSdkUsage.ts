@@ -122,7 +122,8 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
     if (previous !== undefined && (input.fromMemory || nowMs - previous.atMs <= input.maxStaleMs)) {
       return previous.files;
     }
-    if (input.fromMemory) return [];
+    // A reader that has not scanned yet has nothing to answer from. Skipping the scan would
+    // report no local runs with nothing refreshing, which clients take as the final answer.
     const stores = yield* Effect.forEach(
       yield* directories(input.projectsDir),
       (project) => {

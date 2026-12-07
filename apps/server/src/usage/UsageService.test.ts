@@ -1349,26 +1349,35 @@ describe("UsageService", () => {
       ].entries()) {
         const cursor = makeFakeCursor();
         cursor.state.events = testCase.events;
+        const layer = () =>
+          layerService({
+            prefix: `usage-service-cursor-sdk-store-${index}`,
+            home,
+            // With Cursor alone no summary snapshot is saved to answer the restarted read.
+            settings: withDefaultInstances({ ...settings, providerInstances: {} }, "cursor"),
+            platform: "darwin",
+            environment: { CURSOR_API_KEY: "environment-key" },
+          });
         const summary = yield* Effect.gen(function* () {
           const service = yield* makeWithCursor(cursor.read);
-          return yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
-        }).pipe(
-          Effect.provide(
-            layerService({
-              prefix: `usage-service-cursor-sdk-store-${index}`,
-              home,
-              settings: withDefaultInstances(settings, "cursor"),
-              platform: "darwin",
-              environment: { CURSOR_API_KEY: "environment-key" },
-            }),
-          ),
-        );
-        const buckets = summary.buckets.filter((bucket) => bucket.provider === "cursor");
-        assert.strictEqual(totalOutputTokens({ buckets }), testCase.output);
-        assert.strictEqual(
-          buckets.reduce((sum, bucket) => sum + bucket.totals.uncachedInputTokens, 0),
-          testCase.uncachedInput,
-        );
+          const summary = yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+          yield* service.awaitPersisted;
+          return summary;
+        }).pipe(Effect.provide(layer()));
+        // After a restart the account cache is fresh and nothing is refreshing, so clients
+        // never ask again: the first provisional read has to carry the local runs already.
+        const provisional = yield* Effect.gen(function* () {
+          const restarted = yield* makeWithCursor(cursor.read);
+          return yield* restarted.readSummary({ ...WINDOW, provisional: true });
+        }).pipe(Effect.provide(layer()));
+        for (const read of [summary, provisional]) {
+          const buckets = read.buckets.filter((bucket) => bucket.provider === "cursor");
+          assert.strictEqual(totalOutputTokens({ buckets }), testCase.output);
+          assert.strictEqual(
+            buckets.reduce((sum, bucket) => sum + bucket.totals.uncachedInputTokens, 0),
+            testCase.uncachedInput,
+          );
+        }
       }
     }),
   );
