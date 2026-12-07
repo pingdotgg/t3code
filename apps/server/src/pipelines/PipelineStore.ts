@@ -124,6 +124,10 @@ export class PipelineStore extends Context.Service<
     readonly getRunByParentThreadId: (
       threadId: ThreadId,
     ) => Effect.Effect<PipelineRun | null, PipelineError>;
+    /** Undeleted step threads of the run, every attempt included. */
+    readonly listStepThreadIds: (
+      runId: PipelineRunId,
+    ) => Effect.Effect<ReadonlyArray<ThreadId>, PipelineError>;
     /** Ids of runs in any of the given statuses, oldest first. */
     readonly listRunIdsByStatus: (
       statuses: ReadonlyArray<PipelineRunStatus>,
@@ -592,6 +596,23 @@ export const layer: Layer.Layer<PipelineStore, never, SqlClient.SqlClient> = Lay
       return yield* readRun("parent_thread_id", threadId);
     });
 
+    const listStepThreadIds: PipelineStore["Service"]["listStepThreadIds"] = Effect.fn(
+      "PipelineStore.listStepThreadIds",
+    )(function* (runId) {
+      // Step threads live in the orchestration projection; a retry leaves its earlier threads there.
+      const rows = yield* sql<{ readonly thread_id: ThreadId }>`
+        SELECT thread_id FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND json_extract(payload_json, '$.pipeline.runId') = ${runId}
+          AND json_extract(payload_json, '$.pipeline.stepId') IS NOT NULL
+        ORDER BY created_at ASC, thread_id ASC
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        storageError("Could not list pipeline step threads.", { runId }),
+      );
+      return rows.map((row) => row.thread_id);
+    });
+
     const listRunIdsByStatus: PipelineStore["Service"]["listRunIdsByStatus"] = Effect.fn(
       "PipelineStore.listRunIdsByStatus",
     )(function* (statuses) {
@@ -730,6 +751,7 @@ export const layer: Layer.Layer<PipelineStore, never, SqlClient.SqlClient> = Lay
       getRunContext,
       getRun,
       getRunByParentThreadId,
+      listStepThreadIds,
       listRunIdsByStatus,
       listRunIds,
       updateRun,
