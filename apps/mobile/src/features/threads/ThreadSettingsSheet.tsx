@@ -599,6 +599,10 @@ function ThreadSettingsSessionProvider(
       if (pendingPrompt !== null && pendingPrompt !== props.prompt) {
         props.onPromptChange(pendingPrompt);
       }
+      // The sheet previews the staged model's runtime; Save keeps what it showed.
+      if (compatibleRuntimeMode !== props.runtimeMode) {
+        props.onUpdateRuntimeMode(compatibleRuntimeMode);
+      }
     }
     return true;
   };
