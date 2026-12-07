@@ -486,21 +486,22 @@ export function ReviewThreadCard({
                 {editingId === comment.id ? null : canEditComment(comment) ? (
                   <PullRequestEditButton
                     aria-label={gt`Edit comment`}
-                    onClick={() => setEditingId(comment.id)}
+                    onClick={() => setEdit({ id: comment.id, text: comment.body })}
                   />
                 ) : null}
               </div>
               {editingId === comment.id ? (
                 <PullRequestMarkdownEditor
                   className="mt-1"
-                  value={comment.body}
+                  value={edit?.text ?? comment.body}
+                  onDraftChange={(text) => setEdit({ id: comment.id, text })}
                   cwd={workspaceRoot}
                   environmentId={environmentId}
                   completionScope={completionScope}
                   label={gt`Edit comment`}
                   saving={savingEdit}
                   onSave={(body) => void saveEdit(comment.id, body)}
-                  onCancel={() => setEditingId(null)}
+                  onCancel={() => setEdit(null)}
                 />
               ) : (
                 <PullRequestCommentBody
