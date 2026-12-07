@@ -342,3 +342,33 @@ it.each(["thread facts", "compaction"])("lands on the Thread facts row from %s",
   const row = screen.container.querySelector("#thread-facts-beta")!;
   await expect.element(page.elementLocator(row)).toHaveFocus();
 });
+
+it("keeps Whose turn from reviewdesk off until switched on, and saves each change", async () => {
+  using _remote = setupRemote();
+  const first = Promise.withResolvers<AtomCommandResult<ServerSettings, Error>>();
+  saveSettings
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce(AsyncResult.success(remoteConfig.settings));
+  await using screen = await render(labsForRemote(), { router: "/settings/labs" });
+
+  const toggle = screen.getByRole("switch", { name: "Whose turn from reviewdesk" });
+  await expect.element(toggle).not.toBeChecked();
+  expect(toggle.element().closest("section")?.id).toBe("beta");
+  await userEvent.click(toggle);
+  await expect.element(toggle).toBeChecked();
+  expect(saveSettings).toHaveBeenCalledExactlyOnceWith({
+    environmentId: remoteId,
+    input: { patch: { reviewdeskQueueCardEnabled: true } },
+  });
+  await userEvent.click(toggle);
+  await expect.element(toggle).not.toBeChecked();
+  await act(() =>
+    first.resolve(
+      AsyncResult.success({ ...remoteConfig.settings, reviewdeskQueueCardEnabled: true }),
+    ),
+  );
+  expect(saveSettings).toHaveBeenNthCalledWith(2, {
+    environmentId: remoteId,
+    input: { patch: { reviewdeskQueueCardEnabled: false } },
+  });
+});
