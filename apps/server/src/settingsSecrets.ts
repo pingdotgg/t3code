@@ -60,6 +60,7 @@ export interface SettingsSecret {
   readonly redacted: boolean;
   readonly sensitive: boolean;
   readonly providerInstanceId?: string;
+  readonly managedMcpServerId?: string;
   readonly environmentVariable?: string;
 }
 
@@ -99,7 +100,7 @@ export function mapSettingsSecrets(
 
   const mapEnvironment = (
     secretPrefix: string,
-    owner: { readonly providerInstanceId?: string },
+    owner: { readonly providerInstanceId?: string; readonly managedMcpServerId?: string },
     environment: ProviderEnvironment,
   ): ProviderEnvironment =>
     environment.map((variable) => {
@@ -134,7 +135,11 @@ export function mapSettingsSecrets(
     ...mapped,
     managedMcpServers: mapped.managedMcpServers.map((server) => ({
       ...server,
-      environment: mapEnvironment(`managed-mcp-env-${encode(server.id)}`, {}, server.environment),
+      environment: mapEnvironment(
+        `managed-mcp-env-${encode(server.id)}`,
+        { managedMcpServerId: server.id },
+        server.environment,
+      ),
     })),
   };
 }

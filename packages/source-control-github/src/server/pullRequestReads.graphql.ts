@@ -206,6 +206,14 @@ export declare namespace ActorAvatars {
   export type Result = typeof ActorAvatars.result.Type
 }
 
+/** Represents an owner of a Repository. */
+export const RepositoryOwner = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.RepositoryOwner>()([]),
+  /** The username used to login. */
+  login: Schema.String
+})
+export interface RepositoryOwner extends Schema.Struct.Type<typeof RepositoryOwner.fields> {}
+
 /** Represents a Git commit. */
 export const MergeCommitCommit = Schema.Struct({
   /** The Git object ID */
@@ -234,14 +242,6 @@ export const ActorOther = Schema.Struct({
   avatarUrl: Shared.URI
 })
 export interface ActorOther extends Schema.Struct.Type<typeof ActorOther.fields> {}
-
-/** Represents an owner of a Repository. */
-export const RepositoryOwner = Schema.Struct({
-  __typename: GraphQL.otherTypename<Shared.Typename.RepositoryOwner>()([]),
-  /** The username used to login. */
-  login: Schema.String
-})
-export interface RepositoryOwner extends Schema.Struct.Type<typeof RepositoryOwner.fields> {}
 
 /** A repository contains the content for a project. */
 export const PullRequestCoreRepositoryPullRequestHeadRepositoryRepository = Schema.Struct({
@@ -534,6 +534,8 @@ export interface PullRequestCoreRepositoryPullRequestPullRequest extends Schema.
 
 /** A repository contains the content for a project. */
 export const PullRequestCoreRepositoryRepository = Schema.Struct({
+  /** The User owner of the repository. */
+  owner: RepositoryOwner,
   /** Whether or not PRs are merged with a merge commit on this repository. */
   mergeCommitAllowed: Schema.Boolean,
   /** Whether or not squash-merging is enabled on this repository. */
@@ -562,7 +564,7 @@ export const PullRequestCore = GraphQL.query("PullRequestCore", {
       { name: "mergeQueue", body: "Boolean!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){number title url body state isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$", "mergeQueue", "){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch baseRef{compare(headRef:$", "headRef", "){behindBy}}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Bot{login}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}}}}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){owner{__typename login}mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){number title url body state isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$", "mergeQueue", "){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch baseRef{compare(headRef:$", "headRef", "){behindBy}}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Bot{login}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}}}}}}}"] }
     ],
     fragments: [
       { name: "CheckContext", body: ["on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}...on CheckRun{name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")checkSuite{workflowRun{workflow{name}}}}}"] }

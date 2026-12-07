@@ -87,6 +87,23 @@ const layerFailingSecretStore = (cause: ServerSecretStore.SecretStoreError) =>
     }),
   );
 
+const managedMcpSettingsFile = (token: string) => ({
+  managedMcpServers: [
+    {
+      id: "github",
+      transport: {
+        type: "http",
+        url: "https://mcp.example",
+        headers: { Authorization: "Bearer ${TOKEN}" },
+      },
+      environment: [
+        { name: "TOKEN", value: token, sensitive: true },
+        { name: "TOKEN", value: "plain-duplicate", sensitive: false },
+      ],
+    },
+  ],
+});
+
 const recordProviderUsage = (provider: string, instanceId: string | null = provider) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -139,6 +156,50 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("keeps both own-post settings and their activation times across restart", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const initial = yield* service.getSettings;
+      assert.isFalse(initial.pullRequestWatchOwnPostsInOwnedRepos);
+      assert.isFalse(initial.pullRequestWatchOwnPostsEverywhere);
+
+      const owned = yield* service.updateSettings({ pullRequestWatchOwnPostsInOwnedRepos: true });
+      yield* TestClock.adjust("1 second");
+      const both = yield* service.updateSettings({ pullRequestWatchOwnPostsEverywhere: true });
+      assert.equal(
+        both.pullRequestWatchOwnPostsSince?.ownedRepos,
+        owned.pullRequestWatchOwnPostsSince?.ownedRepos,
+      );
+      assert.equal(both.pullRequestWatchOwnPostsSince?.everywhere, 1_000);
+
+      yield* TestClock.adjust("1 second");
+      yield* Effect.gen(function* () {
+        const reopened = yield* ServerSettingsModule.ServerSettingsService;
+        const loaded = yield* reopened.getSettings;
+        assert.isTrue(loaded.pullRequestWatchOwnPostsInOwnedRepos);
+        assert.isTrue(loaded.pullRequestWatchOwnPostsEverywhere);
+        assert.deepEqual(loaded.pullRequestWatchOwnPostsSince, both.pullRequestWatchOwnPostsSince);
+        const restored = yield* reopened.updateSettings({
+          pullRequestWatchOwnPostsEverywhere: false,
+        });
+        assert.isTrue(restored.pullRequestWatchOwnPostsInOwnedRepos);
+        assert.isFalse(restored.pullRequestWatchOwnPostsEverywhere);
+        assert.deepEqual(
+          restored.pullRequestWatchOwnPostsSince,
+          owned.pullRequestWatchOwnPostsSince,
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(
+            ServerSettingsModule.layer.pipe(
+              Layer.provide(ServerSecretStore.layer),
+              Layer.provide(ManagedPolicy.layerTest()),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("serializes concurrent model preference edits without cancelling duplicate adds", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
@@ -2109,30 +2170,78 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.include(persisted, '"valueRedacted": true');
     }).pipe(Effect.provide(layerServerSettings())),
   );
-  it.effect("keeps a managed MCP server's sensitive variable in the secret store", () =>
+  it.effect("moves a hand-edited managed MCP server's sensitive variable to the secret store", () =>
     Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      const serverConfig = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-
-      yield* serverSettings.updateSettings({
-        managedMcpServers: [
-          {
-            id: "github",
-            enabled: true,
-            transport: { type: "http", url: "https://mcp.example", headers: {} },
-            environment: [{ name: "TOKEN", value: "ghp-managed-secret", sensitive: true }],
-          },
-        ],
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const handEdit = (token: string) =>
+        fs.writeFileString(config.settingsPath, JSON.stringify(managedMcpSettingsFile(token)));
+      const token = (settings: ServerSettings) =>
+        settings.managedMcpServers[0]?.environment[0]?.value;
+      const assertRedacted = Effect.fn(function* (settings: ServerSettings, value: string) {
+        const persisted = yield* fs.readFileString(config.settingsPath);
+        assert.notInclude(persisted, value);
+        assert.include(persisted, "plain-duplicate");
+        assert.include(persisted, '"valueRedacted": true');
+        const client = ServerSettingsModule.redactServerSettingsForClient(settings, {
+          secretReferences: true,
+        });
+        assert.notInclude(JSON.stringify(client), value);
       });
 
-      const settings = yield* serverSettings.getSettings;
-      const persisted = yield* fileSystem.readFileString(serverConfig.settingsPath);
-      assert.equal(settings.managedMcpServers[0]?.environment[0]?.value, "ghp-managed-secret");
-      assert.notInclude(persisted, "ghp-managed-secret");
-      assert.include(persisted, '"valueRedacted": true');
+      yield* handEdit("ghp-first");
+      const loaded = yield* service.getSettings;
+      assert.equal(token(loaded), "ghp-first");
+      yield* assertRedacted(loaded, "ghp-first");
+
+      // Every save reloads the file first, as the file watch does.
+      yield* handEdit("ghp-rotated");
+      const saved = yield* service.updateSettings({ defaultAutoPull: true });
+      assert.equal(token(saved), "ghp-rotated");
+      assert.equal(token(yield* service.getSettings), "ghp-rotated");
+      yield* assertRedacted(saved, "ghp-rotated");
     }).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("keeps a managed MCP server's variable inline when the secret store fails", () => {
+    const layerSecret = Layer.effect(
+      ServerSecretStore.ServerSecretStore,
+      Effect.map(ServerSecretStore.ServerSecretStore, (store) => ({
+        ...store,
+        set: () =>
+          Effect.fail(
+            new ServerSecretStore.SecretStorePersistError({
+              resource: "managed MCP secret",
+              cause: new Error("Secret storage unavailable"),
+            }),
+          ),
+      })),
+    ).pipe(Layer.provide(ServerSecretStore.layer));
+    return Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const original = JSON.stringify(managedMcpSettingsFile("ghp-kept"));
+      yield* fs.writeFileString(config.settingsPath, original);
+
+      const settings = yield* service.getSettings;
+      assert.equal(settings.managedMcpServers[0]?.environment[0]?.value, "ghp-kept");
+      assert.equal(yield* fs.readFileString(config.settingsPath), original);
+    }).pipe(
+      Effect.provide(
+        ServerSettingsModule.layer.pipe(
+          Layer.provide(layerSecret),
+          Layer.provide(ManagedPolicy.layerTest()),
+          Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+          Layer.provideMerge(
+            Layer.fresh(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3code-managed-mcp-secret-test-" }),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
   it.effect("rolls back provider secret changes when the settings file commit fails", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

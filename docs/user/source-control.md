@@ -377,7 +377,7 @@ check fails or waits for a maintainer's approval, the required checks pass, the 
 conflict. On github.com it also wakes the agent, with GitHub's reason, when the merge queue drops
 the pull request without merging it. Threads in a project that watch the same pull request share one check. On GitHub, a check
 first asks whether anything changed and reads the pull request only when it did, which keeps
-watching inside GitHub's rate limit. Comments from your own account do not wake it. When the pull
+watching inside GitHub's rate limit. By default, posts from the account watching the PR do not wake it. When the pull
 request merges or closes, watching ends, and the agent is woken once unless it merged or closed the
 pull request itself with the host's CLI. A reopened pull request needs a new watch. Watching also ends after 10 wakes in a row that bring only comments, after 8
 failed reads in a row, or when you press Stop on the thread. A rate limit only pauses watching.
@@ -386,6 +386,12 @@ watch. Watching a pull request again does not repeat check or conflict news its 
 watch already reported; unlinking the pull request clears that. Subagents cannot watch pull requests; the thread that delegated to them does. To start or stop
 it yourself, use the row menu in the **Linked items** panel. In the thread details card, a
 watched pull request shows an eye; click it to stop watching.
+
+Under **Settings → Labs**, enable **Detect my posts in repositories I own** to receive new
+comments and reviews from the monitoring GitHub account on PRs that merge into repositories the
+account owns directly. **Detect my posts in all repositories** also covers PRs targeting other or
+organization-owned repositories. When both are on, all watched GitHub PRs are eligible. Turning
+off the all-repositories setting restores the saved ownership-only setting.
 
 A watched thread counts as working while the pull request still has checks running, so it stays in
 the **Working** section, including after the agent pushes a fix. Once every check has finished,

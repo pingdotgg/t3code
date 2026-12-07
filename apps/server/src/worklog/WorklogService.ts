@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   type AgentWorklogEntry,
+  DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID,
   EnvironmentId,
   type IcalFeedId,
   type MergedWorklogBlock,
@@ -29,6 +30,7 @@ import {
   groupWorklogEntries,
   summarizeWorklogByDay,
   type DailyWorklogDurationSummary,
+  getWorklogBlockCalendarId,
   type MergedWorklogCoreBlock,
   type WorklogCoreEntry,
   type WorklogDaySlice,
@@ -353,7 +355,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
   const defaultEnvId = EnvironmentId.make(
     config?.defaultEnvironmentId !== undefined && config.defaultEnvironmentId.trim().length > 0
       ? config.defaultEnvironmentId.trim()
-      : "env-local",
+      : DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID,
   );
 
   const queryFailed = (detail: string) => (cause: unknown) =>
@@ -732,24 +734,29 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       }
 
       const extraPeerEntries = includePeers ? (params.peerEntries ?? []) : [];
-      const allRaw = [...localEntries, ...fetchedPeerEntries, ...extraPeerEntries].filter((entry) =>
-        matchesWorklogFilter(entry, params.filter),
-      );
-
-      const byCompositeId = new Map<string, AgentWorklogEntry>();
-      for (const entry of allRaw) {
-        const key = `${entry.environmentId}:${entry.source}:${entry.runId ?? entry.id}`;
-        const existing = byCompositeId.get(key);
-        if (!existing || entry.endedAt >= existing.endedAt) {
-          byCompositeId.set(key, entry);
+      // Store provenance is independent of the environment label accepted by backfill.
+      const groups = [
+        { origin: "local" as const, entries: localEntries },
+        { origin: "peer" as const, entries: [...fetchedPeerEntries, ...extraPeerEntries] },
+      ].map(({ origin, entries }) => {
+        const byCompositeId = new Map<string, AgentWorklogEntry>();
+        for (const entry of entries) {
+          if (!matchesWorklogFilter(entry, params.filter)) continue;
+          const key = `${entry.environmentId}:${entry.source}:${entry.runId ?? entry.id}`;
+          const existing = byCompositeId.get(key);
+          if (!existing || entry.endedAt >= existing.endedAt) byCompositeId.set(key, entry);
         }
-      }
-
-      const dedupedCore = deduplicateWorklogEntries([...byCompositeId.values()].map(toCoreEntry), {
-        overlapToleranceMs: params.overlapToleranceMs,
+        return {
+          origin,
+          entries: deduplicateWorklogEntries([...byCompositeId.values()].map(toCoreEntry), {
+            overlapToleranceMs: params.overlapToleranceMs,
+          }).entries,
+        };
       });
-
-      return dedupedCore.entries.map(coreEntryToContract);
+      return {
+        entries: groups.flatMap((group) => group.entries.map(coreEntryToContract)),
+        groups,
+      };
     },
   );
 
@@ -760,7 +767,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       input?.timeZone !== undefined && input.timeZone.trim().length > 0
         ? input.timeZone.trim()
         : "UTC";
-    const entries = yield* collectCombinedEntries({
+    const { entries, groups } = yield* collectCombinedEntries({
       filter: input?.filter,
       includePeers: input?.includePeers,
       peerFetcher: input?.peerFetcher,
@@ -768,12 +775,13 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       overlapToleranceMs: input?.overlapToleranceMs,
     });
 
-    const coreEntries = entries.map(toCoreEntry);
-    const coreBlocks = groupWorklogEntries(coreEntries, {
-      mode: input?.mode,
-      gapToleranceMinutes: input?.gapToleranceMinutes,
-      deduplicateImported: false,
-    });
+    const coreBlocks = groups.flatMap(({ origin, entries }) =>
+      groupWorklogEntries(entries, {
+        mode: input?.mode,
+        gapToleranceMinutes: input?.gapToleranceMinutes,
+        deduplicateImported: false,
+      }).map((block) => ({ ...block, id: JSON.stringify([origin, block.id]) })),
+    );
 
     const blocks = coreBlocks.map(coreBlockToContract);
     const dailySummaries = summarizeWorklogByDay(coreBlocks, timeZone);
@@ -797,7 +805,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
         input?.timeZone !== undefined && input.timeZone.trim().length > 0
           ? input.timeZone.trim()
           : "UTC";
-      const entries = yield* collectCombinedEntries({
+      const { entries } = yield* collectCombinedEntries({
         filter: input?.filter,
         includePeers: input?.includePeers,
         peerFetcher: input?.peerFetcher,
@@ -889,15 +897,17 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       });
     }
 
-    const entries = yield* collectCombinedEntries({
+    const { groups } = yield* collectCombinedEntries({
       filter: feed.filter,
     });
 
-    const coreBlocks = groupWorklogEntries(entries.map(toCoreEntry), {
-      mode: feed.gapToleranceMinutes === 0 ? "raw" : "merged",
-      gapToleranceMinutes: feed.gapToleranceMinutes,
-      deduplicateImported: false,
-    });
+    const coreBlocks = groups.flatMap(({ origin, entries }) =>
+      groupWorklogEntries(entries, {
+        mode: feed.gapToleranceMinutes === 0 ? "raw" : "merged",
+        gapToleranceMinutes: feed.gapToleranceMinutes,
+        deduplicateImported: false,
+      }).map((block) => ({ ...block, origin })),
+    );
 
     let latestTimestampIso = feed.updatedAt;
     for (const block of coreBlocks) {
@@ -908,7 +918,16 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
 
     const icsText = generateWorklogIcalFeed(
       coreBlocks.map((block) => ({
-        id: block.id,
+        id: getWorklogBlockCalendarId(block),
+        environmentId: block.environmentId,
+        // Backfill accepts arbitrary labels; local storage alone does not own a legacy UID.
+        uidOwnership:
+          block.origin !== "local"
+            ? "scoped"
+            : block.environmentId === defaultEnvId ||
+                block.environmentId === DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID
+              ? "legacy"
+              : "local",
         provider: block.provider,
         title: block.title,
         startedAt: block.startedAt,

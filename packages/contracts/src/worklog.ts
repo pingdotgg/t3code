@@ -13,6 +13,8 @@ import {
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
+export const DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID = EnvironmentId.make("env-local");
+
 export const WorklogEntryId = TrimmedNonEmptyString.pipe(Schema.brand("WorklogEntryId"));
 export type WorklogEntryId = typeof WorklogEntryId.Type;
 

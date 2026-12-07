@@ -12,6 +12,7 @@ import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
+  getPullRequestWatchOwnPostsSearchAvailability,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
   searchSettings,
@@ -91,6 +92,24 @@ describe("searchSettings", () => {
       ).map((item) => item.to);
       expect(navPaths.includes("/settings/secrets")).toBe(enabled);
       expect(searchPaths.includes("/settings/secrets")).toBe(enabled);
+    }
+  });
+
+  it("hides own-post settings without a capable environment", () => {
+    for (const supported of [undefined, false, true]) {
+      const items = filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        ...(supported === undefined ? {} : { hasPullRequestWatchOwnPostsEnvironment: supported }),
+      });
+      expect(items.some((item) => item.id === "pr-watch-own-posts-owned")).toBe(supported === true);
+      expect(items.some((item) => item.id === "pr-watch-own-posts-everywhere")).toBe(
+        supported === true,
+      );
     }
   });
 
@@ -286,6 +305,57 @@ describe("settings search targets", () => {
     for (const id of ["tool-call-visibility", "sidebar-layout"]) {
       expect(getSettingsSearchTargetScope(id)!.scope).toBeNull();
     }
+  });
+});
+
+describe("own-post search target availability", () => {
+  it("offers supporting targets instead of opening hidden rows on an older server", () => {
+    const capable = {
+      environmentId: EnvironmentId.make("capable"),
+      connection: { phase: "connected" as const },
+      serverConfig: {
+        settings: {},
+        environment: { capabilities: { pullRequestWatchOwnPosts: true } },
+      },
+    };
+    const older = {
+      ...capable,
+      environmentId: EnvironmentId.make("older"),
+      serverConfig: { settings: {}, environment: { capabilities: {} } },
+    };
+    const offline = {
+      ...capable,
+      environmentId: EnvironmentId.make("offline"),
+      connection: { phase: "offline" as const },
+    };
+    for (const id of ["pr-watch-own-posts-owned", "pr-watch-own-posts-everywhere"]) {
+      expect(getSettingsSearchTargetScope(id)).toMatchObject({
+        pullRequestWatchOwnPostsOnly: true,
+      });
+    }
+    expect(
+      getPullRequestWatchOwnPostsSearchAvailability([capable], {
+        kind: "environment",
+        connectedEnvironments: [],
+      }),
+    ).toEqual({ eligibleEnvironmentIds: [capable.environmentId], isTargetAvailable: false });
+    for (const selected of [older, offline, capable]) {
+      expect(
+        getPullRequestWatchOwnPostsSearchAvailability([capable, older, offline], {
+          kind: "environment",
+          connectedEnvironments: selected === offline ? [] : [selected],
+        }),
+      ).toEqual({
+        eligibleEnvironmentIds: [capable.environmentId],
+        isTargetAvailable: selected === capable,
+      });
+    }
+    expect(
+      getPullRequestWatchOwnPostsSearchAvailability([capable, older], {
+        connectedEnvironments: [capable, older],
+        kind: "all",
+      }).isTargetAvailable,
+    ).toBe(false);
   });
 });
 
