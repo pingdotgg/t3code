@@ -38,3 +38,8 @@ jobs:
         run: |
           source "$HUB_ROOT/bin/env.zsh"
           scripts/fork/release.sh "$GITHUB_SHA"
+      - name: Mobile
+        shell: zsh -e {0}
+        run: |
+          source "$HUB_ROOT/bin/env.zsh"
+          scripts/fork/mobile-release.sh
