@@ -286,6 +286,8 @@ export interface AcpAdapterV2RuntimeInput {
   readonly resumeSessionId?: string;
   readonly interruptPromptOnCancel?: boolean;
   readonly sessionMeta?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["sessionMeta"]>;
+  /** The skills the user turned off for the thread, for a flavor whose agent takes them. */
+  readonly disabledSkills?: ReadonlyArray<string>;
   readonly clientCapabilities: EffectAcpSchema.InitializeRequest["clientCapabilities"];
   readonly clientInfo: AcpSessionRuntime.AcpSessionRuntimeOptions["clientInfo"];
   readonly requestLogger?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["requestLogger"]>;
@@ -757,8 +759,8 @@ export interface AcpAdapterV2Flavor {
   readonly promptSteerBoundary?: () => AcpPromptSteerBoundary;
   /**
    * Native fork from an earlier turn. `nativeTurnId` reads the agent's id for a running
-   * turn's prompt, which the turn keeps as its native ref; forking from that turn sends
-   * `forkMeta(id)` as the `session/fork` `_meta`.
+   * turn's prompt, which the turn keeps as its native ref; forking from that turn adds
+   * `forkMeta(id)` to the session's own `session/fork` `_meta`.
    */
   readonly forkFromTurn?: {
     readonly supported: (
@@ -1242,6 +1244,7 @@ interface AcpMcpContext {
   readonly authorization?: string;
   /** Only proxy mode reaches the stdio and MCP-over-ACP bridges; Copilot lists every tool there. */
   readonly bridgeToolExposure?: McpProviderSession.McpToolExposureMode;
+  readonly disabledSkills?: ReadonlyArray<string>;
 }
 
 function mcpToolExposureMode(
@@ -1394,6 +1397,8 @@ export function acpMcpContext(
     endpoint: session.endpoint,
     authorization: session.authorizationHeader,
     ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
+    // Absent tools mean no switches, so nothing stays off.
+    disabledSkills: session.tools?.disabledSkills ?? [],
     processEnvironment: {
       // The thread id every process the agent starts inherits, so a tool run
       // from its shell can find its T3 thread. Claude and Codex sessions set
@@ -3861,6 +3866,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(mcpContext.processEnvironment === undefined
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),
+            ...(mcpContext.disabledSkills === undefined
+              ? {}
+              : { disabledSkills: mcpContext.disabledSkills }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             interruptPromptOnCancel: flavor.interruptPromptOnCancel ?? false,
             clientCapabilities: {

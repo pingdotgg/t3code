@@ -1116,6 +1116,25 @@ export interface AcpSessionRuntimeStartResult {
   readonly modelConfigId: string | undefined;
 }
 
+type SessionMeta = NonNullable<EffectAcpSchema.ForkSessionRequest["_meta"]>;
+
+const isJsonObject = (value: Schema.Json | undefined): value is SessionMeta =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A fork keeps the session's own `_meta` and adds its own, field by field in each namespace. */
+export const withForkMeta = (
+  own: EffectAcpSchema.ForkSessionRequest["_meta"] | undefined,
+  fork: SessionMeta,
+): SessionMeta => ({
+  ...own,
+  ...Object.fromEntries(
+    Object.entries(fork).map(([key, value]) => {
+      const kept = own?.[key];
+      return [key, isJsonObject(kept) && isJsonObject(value) ? { ...kept, ...value } : value];
+    }),
+  ),
+});
+
 export interface AcpSessionActivationOptions {
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
@@ -2770,7 +2789,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             cwd: options.cwd,
             ...sessionSetupFields(started.initializeResult),
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
-            ...(meta === undefined ? {} : { _meta: meta }),
+            ...(meta === undefined
+              ? {}
+              : { _meta: withForkMeta(sessionSetupFields(started.initializeResult)._meta, meta) }),
           } satisfies EffectAcpSchema.ForkSessionRequest;
           return runLoggedRequest(
             "session/fork",

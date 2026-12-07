@@ -163,14 +163,22 @@ export function makeContextAgentAcpAdapterFlavor(
     capabilities: ContextAgentProviderCapabilitiesV2,
     // The engine creates the conversation with its model and mode in one step, so a model it
     // cannot run fails `session/new` and leaves no empty conversation behind.
-    makeRuntime: ({ runtimePolicy, modelSelection, processEnvironment, ...input }) =>
+    makeRuntime: ({
+      runtimePolicy,
+      modelSelection,
+      processEnvironment,
+      disabledSkills,
+      ...input
+    }) =>
       Effect.flatMap(engineSelectionFor(options, modelSelection), (model) =>
         makeContextAgentAcpRuntime({
           ...input,
+          // The engine leaves the skills turned off in T3 out of the conversation's runs.
           sessionMeta: () => ({
             "context-agent": {
               permissionMode: contextAgentModeForPolicy(runtimePolicy),
               ...(model === null ? {} : { model }),
+              ...(disabledSkills === undefined ? {} : { disabledSkills }),
             },
           }),
           contextAgentSettings: options.settings,

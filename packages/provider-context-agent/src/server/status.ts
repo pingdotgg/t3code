@@ -121,7 +121,7 @@ export const REQUEST_TIMEOUT = "30 seconds";
 
 export const normalizeAppUrl = (appUrl: string): string => appUrl.trim().replace(/\/+$/, "");
 
-const fetchText = Effect.fn("contextAgent.fetchText")(function* (
+export const fetchText = Effect.fn("contextAgent.fetchText")(function* (
   httpClient: HttpClient.HttpClient,
   url: string,
 ) {
