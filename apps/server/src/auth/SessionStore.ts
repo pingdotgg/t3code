@@ -593,6 +593,13 @@ function clientAgentAccess(row: {
   };
 }
 
+/** The level an agent session runs at on /mcp when none is kept: its token's ceiling, else supervised. */
+const tokenAgentAccess = (
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  ceiling: RuntimeMode | undefined,
+): AuthMcpClientAccess =>
+  scopes.includes(AuthOrchestrationOperateScope) ? (ceiling ?? "approval-required") : "read-only";
+
 /** A kept level overrides the token's, which was fixed when it was issued. */
 const ceilingOf = (
   kept: AuthMcpClientAccess | null,
@@ -805,6 +812,11 @@ const make = Effect.gen(function* () {
         exp: expiresAt.epochMilliseconds,
       };
 
+      const agentAccess =
+        input?.agentAccess ??
+        (claims.sub === AuthMcpClientSubject
+          ? tokenAgentAccess(claims.scopes, input?.runtimeModeCeiling)
+          : undefined);
       const token = yield* signClaims(claims);
       const client = input?.client ?? createDefaultClientMetadata();
       const sessionRecord = {
@@ -823,7 +835,7 @@ const make = Effect.gen(function* () {
         issuedAt,
         expiresAt: sessionExpiresAt,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
-        ...(input?.agentAccess ? { agentAccess: input.agentAccess } : {}),
+        ...(agentAccess ? { agentAccess } : {}),
       } satisfies AuthSessions.CreateAuthSessionInput;
       const replacedSessionIds = yield* (
         input?.replaceSessionId !== undefined || input?.replaceActiveForSubjectAndMethod
@@ -864,7 +876,7 @@ const make = Effect.gen(function* () {
           ...clientAgentAccess({
             subject: claims.sub,
             scopes: claims.scopes,
-            agentAccess: input?.agentAccess ?? null,
+            agentAccess: agentAccess ?? null,
           }),
         }),
       );
@@ -976,6 +988,16 @@ const make = Effect.gen(function* () {
           expiresAt: row.value.expiresAt,
           observedAt,
         });
+      }
+
+      // A row from before levels were kept learns its level the first time it is used, whatever
+      // for: a session that only forwards browsers would otherwise never show one.
+      if (row.value.agentAccess === null && claims.sub === AuthMcpClientSubject) {
+        yield* setAgentAccess(claims.sid, {
+          access: tokenAgentAccess(row.value.scopes, claims.rtc),
+          scopes: row.value.scopes,
+          onlyIfUnset: true,
+        }).pipe(Effect.ignoreCause({ log: true }));
       }
 
       return {

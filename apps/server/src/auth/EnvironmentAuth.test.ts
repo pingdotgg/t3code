@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -452,7 +453,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         ).toBe(false);
         expect((yield* listed(person.sessionId))?.agentAccess).toBeUndefined();
 
-        // A link issued before rows kept the level shows it as unknown until it signs in.
+        // A session paired without a level, like a hub's browser forward, runs supervised on
+        // /mcp and shows that level from the start.
+        const forward = yield* sessions.issue({
+          subject: "mcp-client",
+          method: "bearer-access-token",
+          scopes: ["orchestration:read", "orchestration:operate"],
+        });
+        expect((yield* listed(forward.sessionId))?.agentAccess).toBe("approval-required");
+
+        // A row from before levels were kept learns its level on its first use of any kind,
+        // not only on /mcp.
         const older = yield* sessions.issue({
           subject: "mcp-client",
           method: "bearer-access-token",
@@ -460,9 +471,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           runtimeModeCeiling: "auto-accept-edits",
           peerLink: true,
         });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE auth_sessions SET agent_access = NULL WHERE session_id = ${older.sessionId}`;
         expect((yield* listed(older.sessionId))?.agentAccess).toBeNull();
-        expect(yield* accessOf(older.token)).toBe("auto-accept-edits");
+        yield* sessions.verify(older.token);
         expect((yield* listed(older.sessionId))?.agentAccess).toBe("auto-accept-edits");
+        expect(yield* accessOf(older.token)).toBe("auto-accept-edits");
         expect(
           yield* serverAuth.setClientAccess(
             AuthAdministrativeClientScopes,
