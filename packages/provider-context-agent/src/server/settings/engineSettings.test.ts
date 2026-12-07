@@ -6,6 +6,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
+  contextAgentAppSettingsReaders as readers,
   readContextAgentGoalSettings,
   runContextAgentAppSettingsCommand,
 } from "./engineSettings.ts";
@@ -200,6 +201,169 @@ describe("context-agent app settings", () => {
                 reasoningEffort: "high",
               },
             },
+          },
+        ],
+      );
+    }),
+  );
+
+  it.effect("reads the memory settings in T3's names, keeping unknown codes out", () =>
+    Effect.gen(function* () {
+      const { client } = app();
+      const memory = yield* Effect.all({
+        conversation: readers.conversation(client, APP_URL),
+        recall: readers.recall(client, APP_URL),
+        embedding: readers.embedding(client, APP_URL),
+        modelDownloads: readers.modelDownloads(client, APP_URL),
+        interpretation: readers.interpretation(client, APP_URL),
+        imports: readers.imports(client, APP_URL),
+      });
+      assert.deepEqual(memory, {
+        conversation: { summaryStartPercent: 25 },
+        recall: { crossProjectRecall: true },
+        embedding: {
+          mode: "auto",
+          runner: { _tag: "Local", mode: "gpu", device: "cpu" },
+          nextMode: "gpu",
+          webGpu: {
+            _tag: "Unavailable",
+            checkedAt: "2026-11-12T10:53:25.370Z",
+            failure: "noDevice",
+          },
+          unindexed: 12,
+          repair: {
+            status: "completed",
+            repairedEdges: 4,
+            suppressedEdges: 2,
+            retiredTopics: 1,
+            error: null,
+          },
+        },
+        modelDownloads: [
+          {
+            _tag: "Downloading",
+            purpose: "rerank",
+            model: "onnx-community/rerank-model",
+            loadedBytes: 120000000,
+            totalBytes: 300000000,
+            secondsLeft: 95,
+          },
+          { _tag: "Failed", purpose: "gpuCheck", model: "onnx-community/embedding-model" },
+        ],
+        interpretation: { failed: 3 },
+        imports: {
+          watching: true,
+          interpret: true,
+          sources: [
+            {
+              source: "claudeCode",
+              root: "/Users/me/.claude/projects",
+              transcripts: 742,
+              migrated: 698,
+              nodes: 245933,
+              failed: 2,
+            },
+            {
+              source: "codex",
+              root: "/Users/me/.codex/sessions",
+              transcripts: 40,
+              migrated: 40,
+              nodes: 9120,
+              failed: 0,
+            },
+          ],
+          unplaced: [
+            {
+              folder: "/Users/me/Library/Application Support/context-agent",
+              reason: "overlapsAppStorage",
+              transcripts: 7,
+            },
+            { folder: "/Users/me/work/gone", reason: "other", transcripts: 1 },
+          ],
+          failures: [
+            {
+              source: "claudeCode",
+              path: "/Users/me/.claude/projects/web/a.jsonl",
+              reasons: ["permissionDenied", "badFormat"],
+            },
+            // Text an older app stored can hold paths, so none of it is passed on.
+            { source: "codex", path: "/Users/me/.codex/sessions/b.jsonl.zst", reasons: ["other"] },
+          ],
+          unindexed: 0,
+          activity: {
+            _tag: "Finished",
+            checked: 742,
+            total: 742,
+            written: 27,
+            failed: 2,
+            startedAt: "2026-12-07T06:08:46.729Z",
+            finishedAt: "2026-12-07T06:08:58.876Z",
+          },
+          watch: { _tag: "Retrying", attempt: 2, of: 5 },
+        },
+      });
+    }),
+  );
+
+  it.effect("sends each memory change to the app and names the part it changed", () =>
+    Effect.gen(function* () {
+      const commands: ReadonlyArray<ContextAgentAppSettingsCommand> = [
+        { _tag: "SetSummaryStart", percent: 30 },
+        { _tag: "SetCrossProjectRecall", enabled: false },
+        { _tag: "SetEmbeddingMode", mode: "cpu" },
+        { _tag: "CheckWebGpu" },
+        { _tag: "RetryModelDownload", purpose: "gpuCheck" },
+        { _tag: "RetryInterpretation" },
+        { _tag: "RunImport" },
+        { _tag: "SetImportWatch", enabled: false },
+        { _tag: "RestartImportWatch" },
+        { _tag: "SetImportInterpret", interpret: false },
+      ];
+      const results = yield* Effect.forEach(commands, (command) => run(command));
+      assert.deepEqual(
+        results.map(({ exit }): string => (Exit.isSuccess(exit) ? exit.value : "refused")),
+        [
+          "conversation",
+          "recall",
+          "embedding",
+          "embedding",
+          "modelDownloads",
+          "interpretation",
+          "imports",
+          "imports",
+          "imports",
+          "imports",
+        ],
+      );
+      assert.deepEqual(
+        results.flatMap(({ sent }) => sent),
+        [
+          {
+            method: "POST",
+            path: "/api/settings/conversation",
+            body: { summaryStartPercent: 30 },
+          },
+          { method: "POST", path: "/api/settings/recall", body: { crossProjectRecall: false } },
+          {
+            method: "POST",
+            path: "/api/settings/embedding",
+            body: { _tag: "choose", choice: "cpu" },
+          },
+          { method: "POST", path: "/api/settings/embedding", body: { _tag: "check" } },
+          {
+            method: "POST",
+            path: "/api/settings/model-downloads/retry",
+            body: { purpose: "gpu-check" },
+          },
+          // The app's retry takes no body.
+          { method: "POST", path: "/api/settings/interpretation/retry" },
+          { method: "POST", path: "/api/settings/imports", body: { _tag: "run" } },
+          { method: "POST", path: "/api/settings/imports", body: { _tag: "disable" } },
+          { method: "POST", path: "/api/settings/imports", body: { _tag: "restart_watch" } },
+          {
+            method: "POST",
+            path: "/api/settings/imports",
+            body: { _tag: "interpret", interpret: false },
           },
         ],
       );

@@ -7,8 +7,9 @@
  */
 import {
   ContextAgentAccountProvider,
+  type ContextAgentAppSettings,
   type ContextAgentAppSettingsCommand,
-  ContextAgentAppSettingsError,
+  type ContextAgentAppSettingsError,
   type ContextAgentGoalSettings,
   type ContextAgentModelSelection,
 } from "@t3tools/contracts";
@@ -16,18 +17,20 @@ import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 import type * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-import { normalizeAppUrl } from "../status.ts";
+import { getAppSetting, postAppSetting, settingsError } from "./appSettingsHttp.ts";
 import {
-  acceptEngineAnswer,
-  type EngineFailures,
-  readEngineAnswer,
-  sendToEngine,
-} from "./engineHttp.ts";
+  enginePurposes,
+  readConversationSettings,
+  readEmbeddingSettings,
+  readImportSettings,
+  readInterpretationSettings,
+  readModelDownloads,
+  readRecallSettings,
+} from "./engineMemorySettings.ts";
 
 /** The parts of the app's settings, each read on its own when the app announces its change. */
-export type ContextAgentAppSettingsPart = "goals";
+export type ContextAgentAppSettingsPart = keyof ContextAgentAppSettings;
 
 /** The app's `kanbanConcurrencyLimit`: the most cards it runs at once. */
 const CONCURRENCY_LIMIT = 32;
@@ -59,14 +62,6 @@ const ProjectsView = Schema.Array(
   Schema.Struct({ id: Schema.String, name: Schema.String, root: Schema.String }),
 );
 
-const settingsError = (reason: ContextAgentAppSettingsError["reason"], message: string) =>
-  new ContextAgentAppSettingsError({ reason, message });
-
-const failures: EngineFailures<ContextAgentAppSettingsError> = {
-  unreachable: () => settingsError("unreachable", "The context-agent app did not answer."),
-  refused: (message) => settingsError("refused", message),
-};
-
 const selectionFromEngine = (
   selection: EngineModelSelection | null,
 ): ContextAgentModelSelection | null =>
@@ -91,18 +86,6 @@ const selectionToEngine = (
     : Effect.succeed(rest);
 };
 
-const get = <S extends Schema.Top & { readonly DecodingServices: never }>(
-  httpClient: HttpClient.HttpClient,
-  appUrl: string,
-  schema: S,
-  path: string,
-) =>
-  sendToEngine(
-    httpClient,
-    HttpClientRequest.get(`${normalizeAppUrl(appUrl)}${path}`),
-    failures,
-  ).pipe(Effect.flatMap(readEngineAnswer(schema, failures)));
-
 /** How the app runs Goals: card concurrency, project order, and its role and helper models. */
 export const readContextAgentGoalSettings = Effect.fn("contextAgent.readGoalSettings")(function* (
   httpClient: HttpClient.HttpClient,
@@ -110,10 +93,10 @@ export const readContextAgentGoalSettings = Effect.fn("contextAgent.readGoalSett
 ) {
   const [kanban, skillRouter, improvement, projects] = yield* Effect.all(
     [
-      get(httpClient, appUrl, KanbanSettingsView, "/api/settings/kanban"),
-      get(httpClient, appUrl, ModelSettingView, "/api/settings/skill-router"),
-      get(httpClient, appUrl, ModelSettingView, "/api/settings/improvement-model"),
-      get(httpClient, appUrl, ProjectsView, "/api/projects"),
+      getAppSetting(httpClient, appUrl, KanbanSettingsView, "/api/settings/kanban"),
+      getAppSetting(httpClient, appUrl, ModelSettingView, "/api/settings/skill-router"),
+      getAppSetting(httpClient, appUrl, ModelSettingView, "/api/settings/improvement-model"),
+      getAppSetting(httpClient, appUrl, ProjectsView, "/api/projects"),
     ],
     { concurrency: "unbounded" },
   );
@@ -137,6 +120,22 @@ export const readContextAgentGoalSettings = Effect.fn("contextAgent.readGoalSett
   } satisfies ContextAgentGoalSettings;
 });
 
+/** How each part of the settings is read from the app. */
+export const contextAgentAppSettingsReaders: {
+  readonly [Part in ContextAgentAppSettingsPart]: (
+    httpClient: HttpClient.HttpClient,
+    appUrl: string,
+  ) => Effect.Effect<ContextAgentAppSettings[Part], ContextAgentAppSettingsError>;
+} = {
+  goals: readContextAgentGoalSettings,
+  conversation: readConversationSettings,
+  recall: readRecallSettings,
+  embedding: readEmbeddingSettings,
+  modelDownloads: readModelDownloads,
+  interpretation: readInterpretationSettings,
+  imports: readImportSettings,
+};
+
 /**
  * Carries out one settings command in the app, answering the part of the settings it changed;
  * the change reaches clients as an update.
@@ -146,18 +145,15 @@ export const runContextAgentAppSettingsCommand = (
   appUrl: string,
   command: ContextAgentAppSettingsCommand,
 ): Effect.Effect<ContextAgentAppSettingsPart, ContextAgentAppSettingsError> => {
-  const post = (path: string, body: object) =>
-    sendToEngine(
-      httpClient,
-      HttpClientRequest.post(`${normalizeAppUrl(appUrl)}${path}`).pipe(
-        HttpClientRequest.bodyJsonUnsafe(body),
-      ),
-      failures,
-    ).pipe(Effect.flatMap(acceptEngineAnswer(failures)));
-  const kanban = (body: object) => post("/api/settings/kanban", body);
+  const post = (part: ContextAgentAppSettingsPart, path: string, body?: object) =>
+    Effect.as(postAppSetting(httpClient, appUrl, path, body), part);
+  const kanban = (body: object) => post("goals", "/api/settings/kanban", body);
   const model = (path: string, selection: ContextAgentModelSelection | null) =>
-    Effect.flatMap(selectionToEngine(selection), (engine) => post(path, { model: engine }));
-  const changed: Effect.Effect<void, ContextAgentAppSettingsError> = Match.valueTags(command, {
+    Effect.flatMap(selectionToEngine(selection), (engine) =>
+      post("goals", path, { model: engine }),
+    );
+  const imports = (body: object) => post("imports", "/api/settings/imports", body);
+  return Match.valueTags(command, {
     SetConcurrency: ({ concurrency }) => kanban({ _tag: "SetConcurrency", concurrency }),
     MoveProject: ({ projectId, before }) => kanban({ _tag: "MoveProject", projectId, before }),
     SetRoleModel: ({ role, selection }) =>
@@ -166,6 +162,21 @@ export const runContextAgentAppSettingsCommand = (
       ),
     SetSkillRouterModel: ({ selection }) => model("/api/settings/skill-router", selection),
     SetImprovementModel: ({ selection }) => model("/api/settings/improvement-model", selection),
+    SetSummaryStart: ({ percent }) =>
+      post("conversation", "/api/settings/conversation", { summaryStartPercent: percent }),
+    SetCrossProjectRecall: ({ enabled }) =>
+      post("recall", "/api/settings/recall", { crossProjectRecall: enabled }),
+    SetEmbeddingMode: ({ mode }) =>
+      post("embedding", "/api/settings/embedding", { _tag: "choose", choice: mode }),
+    CheckWebGpu: () => post("embedding", "/api/settings/embedding", { _tag: "check" }),
+    RetryModelDownload: ({ purpose }) =>
+      post("modelDownloads", "/api/settings/model-downloads/retry", {
+        purpose: enginePurposes[purpose],
+      }),
+    RetryInterpretation: () => post("interpretation", "/api/settings/interpretation/retry"),
+    RunImport: () => imports({ _tag: "run" }),
+    SetImportWatch: ({ enabled }) => imports({ _tag: enabled ? "enable" : "disable" }),
+    RestartImportWatch: () => imports({ _tag: "restart_watch" }),
+    SetImportInterpret: ({ interpret }) => imports({ _tag: "interpret", interpret }),
   });
-  return Effect.as(changed, "goals");
 };
