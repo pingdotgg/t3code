@@ -2,15 +2,16 @@
 
 Read this before working in this checkout. It explains what this branch is, how it differs from
 upstream and from the fork it borrows from, and the jobs that come back regularly. It exists only on
-`feat/github-copilot-provider-nightly`. Never include it, the pointers to it in `AGENTS.md` and
+the two working branches below. Never include it, the pointers to it in `AGENTS.md` and
 `CLAUDE.md`, or `scripts/fork-check.ts`, `scripts/fork-copilot-gaps.txt` and the `fork-check.ts`
 entry in `knip.jsonc` in a pull request to another repository.
 
 ## What this is
 
 `Swiftpaws/t3code` is a personal fork of `pingdotgg/t3code`. Its purpose is one thing: run T3 Code
-with a first-class **GitHub Copilot provider**, built as a Windows desktop app, on top of the latest
-T3 Code **nightly release** instead of `main`.
+with a first-class **GitHub Copilot provider**, built as a Windows desktop app, on top of an upstream
+**release** instead of `main`: the latest nightly or the latest stable release, one working branch
+each.
 
 The provider itself was written by `sensslen` (`sensslen/t3code`, branch
 `feat/github-copilot-provider`, based on upstream `main`). It is not in upstream. This fork carries
@@ -18,7 +19,7 @@ it plus our own fixes.
 
 | Repository         | Role                                                | Git remote                 |
 | ------------------ | --------------------------------------------------- | -------------------------- |
-| `pingdotgg/t3code` | Upstream. Source of nightly release tags.           | none; fetch by URL         |
+| `pingdotgg/t3code` | Upstream. Source of release tags.                   | none; fetch by URL         |
 | `sensslen/t3code`  | Author of the Copilot provider. We send fixes here. | `sensslen` (add if absent) |
 | `Swiftpaws/t3code` | This fork.                                          | `origin`                   |
 
@@ -26,7 +27,8 @@ it plus our own fixes.
 
 | Branch                                 | What it is                                                                                |
 | -------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `feat/github-copilot-provider-nightly` | **The working branch.** Build and run from here.                                          |
+| `feat/github-copilot-provider-nightly` | **Working branch** on the latest nightly (`v*-nightly.*` tag).                            |
+| `feat/github-copilot-provider-stable`  | **Working branch** on the latest stable release (`vX.Y.Z` tag). Same commits on top.      |
 | `copilot/cli-compat-update`            | Our commits alone on top of sensslen's branch. Source of the pull request to sensslen.    |
 | `feat/github-copilot-provider`         | Untouched copy of sensslen's branch, for reference. Re-copy it on request; never edit it. |
 | `main`                                 | Copy of upstream `main` from the last sync. Not used for work.                            |
@@ -35,7 +37,8 @@ it plus our own fixes.
 
 Bottom to top:
 
-1. An upstream nightly release commit (a `v*-nightly.*` tag in `pingdotgg/t3code`).
+1. An upstream release commit: a `v*-nightly.*` tag for the nightly branch, a `vX.Y.Z` tag for the
+   stable one.
 2. sensslen's provider, squashed into one commit:
    `feat(provider-copilot): add GitHub Copilot provider on @microsoft/copilot-sdk v2`.
 3. Our commits, everything above that one.
@@ -71,12 +74,12 @@ stops with "newer than this version of T3 Code supports". The fix is a pin bump.
    the release is young; keep that line and drop the previous version's.
 3. Compare the old and new SDK typings for changes to what the provider uses, and confirm the
    protocol range.
-4. Commit on the working branch, then cherry-pick onto `copilot/cli-compat-update` if the pull
+4. Commit on both working branches, then cherry-pick onto `copilot/cli-compat-update` if the pull
    request to sensslen is still open.
 
-### Moving to a newer nightly, or picking up new sensslen commits
+### Moving to a newer release, or picking up new sensslen commits
 
-Rebuild the working branch: new nightly tag, then sensslen's provider squashed on top, then our
+Rebuild the working branch: new release tag of its channel, then sensslen's provider squashed on top, then our
 commits cherry-picked in order (including the one that adds this file). Drop any of our commits
 sensslen has merged. Put each commit's own lockfile change in that commit (run
 `pnpm install --lockfile-only` per commit) so every commit installs. This rewrites the branch, so ask
@@ -87,22 +90,23 @@ before force-pushing.
 Run this after every rebuild, sensslen pickup or SDK bump, before pushing. It is meant to be cheap:
 do not run repo-wide checks, review whole commits, or re-test upstream's own changes.
 
-1. `node scripts/fork-check.ts status` says which of nightly, sensslen and the SDK is newer. If
+1. `node scripts/fork-check.ts status` says which of the branch's release channel, sensslen and the
+   SDK is newer. If
    none is, stop.
 2. Make the update (sections above).
-3. `node scripts/fork-check.ts verify --old origin/feat/github-copilot-provider-nightly`. Each step
+3. `node scripts/fork-check.ts verify --old origin/<working branch>`. Each step
    prints one line. It checks:
    - conflict markers in our commits;
    - that the SDK pin matches the licence override and the release-age exclusion;
    - a frozen install;
    - files that list other providers but not Copilot;
-   - `vp run check:changed` against the nightly tag. This runs format, lint, knip, i18n, typecheck
+   - `vp run check:changed` against the release tag. This runs format, lint, knip, i18n, typecheck
      of every affected package and its dependents, and the tests beside our changed files, which
      include all of `packages/provider-copilot`.
 4. Act only on what it reports:
    - **Provider list** (new file listing other providers but not Copilot): add Copilot to it, or
      list it in `scripts/fork-copilot-gaps.txt` with a reason. Delete stale lines it reports.
-   - **Test failure in a file our commits do not touch**: run that one test on the bare nightly
+   - **Test failure in a file our commits do not touch**: run that one test on the bare release
      tag. If it fails there too, it is not ours. Node 22, running as root, and a missing Playwright
      Chromium all cause such failures in cloud containers.
    - **DIFF lines**: these commits changed against the previous branch. Read

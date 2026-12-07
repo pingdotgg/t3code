@@ -41,17 +41,23 @@ function providerCommit(ref = "HEAD") {
   return sha;
 }
 
-function nightlyTags() {
+const CHANNELS = { nightly: /^v[\d.]+-nightly\.[\d.]+$/, stable: /^v\d+\.\d+\.\d+$/ };
+
+function upstreamTags() {
   const tags = new Map<string, string>();
-  for (const line of run(`git ls-remote --tags ${UPSTREAM} "v*-nightly.*"`).out.split("\n")) {
+  for (const line of run(`git ls-remote --tags ${UPSTREAM} "v*"`).out.split("\n")) {
     const [sha, ref] = line.split("\t");
     if (!sha || !ref) continue;
     tags.set(ref.replace("refs/tags/", "").replace("^{}", ""), sha);
   }
-  const names = [...tags.keys()].sort((a, b) =>
-    a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
-  );
-  return { tags, latest: names.at(-1) };
+  return tags;
+}
+
+function latestTag(tags: Map<string, string>, channel: RegExp) {
+  return [...tags.keys()]
+    .filter((name) => channel.test(name))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }))
+    .at(-1);
 }
 
 function sdkPin() {
@@ -64,10 +70,12 @@ function sdkPin() {
 function status() {
   const provider = providerCommit();
   const base = run(`git rev-parse ${provider}^`).out.trim();
-  const { tags, latest } = nightlyTags();
+  const tags = upstreamTags();
   const baseTag = [...tags].find(([, sha]) => sha === base)?.[0] ?? `unknown tag (${base})`;
+  const channel = CHANNELS.stable.test(baseTag) ? "stable" : "nightly";
+  const latest = latestTag(tags, CHANNELS[channel]);
   console.log(
-    `nightly   base ${baseTag}, latest ${latest}${latest === baseTag ? "" : "  <- newer"}`,
+    `${channel.padEnd(9)} base ${baseTag}, latest ${latest}${latest === baseTag ? "" : "  <- newer"}`,
   );
 
   const message = run(`git log -1 --format=%B ${provider}`).out;
@@ -167,7 +175,7 @@ function verify(old: string | undefined) {
     {
       name: "check:changed (format, lint, knip, i18n, typecheck, affected tests)",
       check: () => {
-        const result = run(`"${vp}" run check:changed ${base} --compact`);
+        const result = run(`"${vp}" run check:changed ${base}`);
         const lines = result.out.split("\n");
         const summary = lines.slice(
           lines.findIndex((line) => line.startsWith("check:changed summary")),
@@ -180,7 +188,7 @@ function verify(old: string | undefined) {
           detail: [
             ...summary.filter((line) => /^\s+(FAIL|TIMEOUT)\s/.test(line)),
             ...[...new Set(failures)].slice(0, 30),
-            `full output: vp run check:changed ${base} --compact`,
+            `full output: vp run check:changed ${base}`,
           ].join("\n"),
         };
       },
