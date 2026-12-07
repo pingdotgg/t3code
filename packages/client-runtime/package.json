@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./read-aloud": "./src/readAloud.ts",
     "./navigation-entries": {
       "types": "./src/navigationEntries.ts",
       "default": "./src/navigationEntries.ts"
@@ -487,6 +488,10 @@
       "types": "./src/state/threadList.ts",
       "default": "./src/state/threadList.ts"
     },
+    "./state/thread-selection": {
+      "types": "./src/state/threadSelection.ts",
+      "default": "./src/state/threadSelection.ts"
+    },
     "./state/thread-status": {
       "types": "./src/state/threadStatus.ts",
       "default": "./src/state/threadStatus.ts"
@@ -802,6 +807,7 @@
     "@t3tools/source-control-definitions": "workspace:*",
     "@zip.js/zip.js": "2.25.0",
     "effect": "catalog:",
+    "emojibase-data": "18.0.0",
     "gt-i18n": "2.0.0-samsara.15",
     "jszip": "3.10.1",
     "three": "0.180.0",

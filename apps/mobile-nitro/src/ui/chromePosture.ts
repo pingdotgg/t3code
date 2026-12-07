@@ -54,6 +54,11 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+/** The posture right now, for code that decides once (a sheet's layout as it opens). */
+export function readIOSChromePosture(): IOSChromePosture {
+  return readInitialPosture();
+}
+
 export function useIOSChromePosture(): IOSChromePosture {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

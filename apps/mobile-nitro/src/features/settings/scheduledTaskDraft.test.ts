@@ -1,5 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  ANTIGRAVITY_DEFAULT_MODEL,
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  ProviderInstanceId,
+  type ServerConfig,
+  ThreadId,
+} from "@t3tools/contracts";
 
 import { m } from "../../i18n/messages.ts";
 import {
@@ -8,6 +15,7 @@ import {
   hasScheduledTaskDraftChanges,
   moveDraftToThread,
   resolveWorktreeBranchLabel,
+  scheduledTaskDefaultModel,
   unbindDraftFromThread,
 } from "./scheduledTaskDraft.ts";
 
@@ -56,6 +64,43 @@ describe("scheduledTaskDraft", () => {
     expect(changed.threadId).toBeNull();
     expect(changed.baseRef).toBe("");
     expect(changed.checkoutPath).toBe("");
+  });
+
+  it("keeps a default model saved as the alias of the provider's default", () => {
+    const antigravity = ProviderInstanceId.make("antigravity");
+    const saved = {
+      instanceId: antigravity,
+      model: ANTIGRAVITY_DEFAULT_MODEL,
+      options: [{ id: "thought_level", value: "high" }],
+    };
+    const config = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: saved,
+        providerInstances: { [antigravity]: { driver: "antigravity", enabled: true } },
+      },
+      providers: [
+        {
+          instanceId: antigravity,
+          driver: "antigravity",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            { slug: "gemini-3.8-flash", name: "Flash", isCustom: false, capabilities: null },
+            {
+              slug: "gemini-4-carbon",
+              name: "Carbon",
+              isCustom: false,
+              isDefault: true,
+              aliases: [ANTIGRAVITY_DEFAULT_MODEL],
+              capabilities: null,
+            },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(config, null)).toEqual(saved);
   });
 
   it("detects draft changes accurately", () => {

@@ -126,7 +126,10 @@ export function ThreadAttachmentScreen() {
           ) : kind === "pdf" || /\.pdf$/i.test(attachment.name) ? (
             <PdfFilePreview url={url} />
           ) : kind === "video" ? (
-            <VideoFilePreview url={url} />
+            <VideoFilePreview
+              url={url}
+              media={{ name: attachment.name, mimeType: attachment.mimeType }}
+            />
           ) : kind === "audio" ? (
             <AudioFilePreview url={url} />
           ) : kind === "epub" ? (
