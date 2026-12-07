@@ -1,6 +1,5 @@
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
-import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -13,29 +12,15 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import {
+  ToolCallPolicy,
+  type ToolCallCheck,
+  type ToolCallVerdict,
+} from "@t3tools/provider-core/server/ToolCallPolicy";
 
 const GUARDS_ENV = "T3CODE_PRE_TOOL_GUARDS";
 // A guard answers from memory; a slower one is stuck, and a stuck guard must not stall every agent.
 const CHECK_TIMEOUT = Duration.seconds(2);
-
-/**
- * One tool call about to run, in Claude Code's PreToolUse hook input, for every provider:
- * `tool_name` uses Claude Code's names (Bash, Read, Edit, Write, WebFetch, mcp__<server>__<tool>).
- */
-export interface ToolCallCheck {
-  readonly thread_id: string;
-  readonly provider: string;
-  readonly session_id: string;
-  readonly cwd: string | undefined;
-  readonly tool_name: string;
-  readonly tool_input: unknown;
-  readonly transcript_path?: string | undefined;
-  readonly [field: string]: unknown;
-}
-
-export type ToolCallVerdict =
-  | { readonly allow: true }
-  | { readonly allow: false; readonly reason: string };
 
 const ALLOW: ToolCallVerdict = { allow: true };
 
@@ -188,19 +173,6 @@ const makeGuard = Effect.fnUntraced(function* (
   );
   return check;
 });
-
-export class ToolCallPolicy extends Context.Service<
-  ToolCallPolicy,
-  {
-    /**
-     * Runs every configured guard on a tool call before the provider runs it. A guard that
-     * cannot answer lets the call through and is reported, so a broken guard never stops
-     * every agent's work.
-     */
-    readonly check: (input: ToolCallCheck) => Effect.Effect<ToolCallVerdict>;
-    readonly enabled: boolean;
-  }
->()("t3/orchestration-v2/ToolCallPolicy") {}
 
 const make = Effect.gen(function* () {
   const value = yield* Config.String(GUARDS_ENV).pipe(Config.option);

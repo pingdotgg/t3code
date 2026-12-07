@@ -11,6 +11,10 @@
       "types": "./src/modelShortName.ts",
       "import": "./src/modelShortName.ts"
     },
+    "./server/ToolCallPolicy": {
+      "types": "./src/server/ToolCallPolicy.ts",
+      "import": "./src/server/ToolCallPolicy.ts"
+    },
     "./server/adapterDriver": {
       "types": "./src/server/adapterDriver.ts",
       "import": "./src/server/adapterDriver.ts"

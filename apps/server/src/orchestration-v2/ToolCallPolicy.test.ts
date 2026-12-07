@@ -9,6 +9,9 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import type { ToolCallCheck } from "@t3tools/provider-core/server/ToolCallPolicy";
+import { ToolCallPolicy as ToolCallPolicyTag } from "@t3tools/provider-core/server/ToolCallPolicy";
+
 import * as ToolCallPolicy from "./ToolCallPolicy.ts";
 
 // A guard in the line protocol: refuses `rm -rf /`, never answers `sleep`, exits on `exit`.
@@ -33,7 +36,7 @@ const guardPath = () => {
   return file;
 };
 
-const call = (command: string): ToolCallPolicy.ToolCallCheck => ({
+const call = (command: string): ToolCallCheck => ({
   thread_id: "thread-1",
   provider: "claudeAgent",
   session_id: "s",
@@ -52,7 +55,7 @@ const withGuards = (value: string) =>
 
 it.effect("a guard's deny reaches the caller with its reason; other calls run", () =>
   Effect.gen(function* () {
-    const policy = yield* ToolCallPolicy.ToolCallPolicy;
+    const policy = yield* ToolCallPolicyTag;
     assert.deepStrictEqual(yield* policy.check(call("ls")), { allow: true });
     assert.deepStrictEqual(yield* policy.check(call("rm -rf /")), {
       allow: false,
@@ -64,7 +67,7 @@ it.effect("a guard's deny reaches the caller with its reason; other calls run", 
 // Live clock: the hung call is let through by the real 2 s timeout.
 it.live("a guard that dies or hangs lets the call through and is started again", () =>
   Effect.gen(function* () {
-    const policy = yield* ToolCallPolicy.ToolCallPolicy;
+    const policy = yield* ToolCallPolicyTag;
     assert.deepStrictEqual(yield* policy.check(call("exit")), { allow: true });
     assert.deepStrictEqual(yield* policy.check(call("sleep")), { allow: true });
     assert.isFalse((yield* policy.check(call("rm -rf /"))).allow);
@@ -73,7 +76,7 @@ it.live("a guard that dies or hangs lets the call through and is started again",
 
 it.effect("no guards configured: every call runs", () =>
   Effect.gen(function* () {
-    const policy = yield* ToolCallPolicy.ToolCallPolicy;
+    const policy = yield* ToolCallPolicyTag;
     assert.isFalse(policy.enabled);
     assert.deepStrictEqual(yield* policy.check(call("rm -rf /")), { allow: true });
   }).pipe(Effect.provide(withGuards(""))),

@@ -92,6 +92,8 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { ToolCallPolicy } from "@t3tools/provider-core/server/ToolCallPolicy";
+import { acpToolCallCheck } from "./toolCallCheck.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import {
   applyAcpAgentTerminalUpdate,
@@ -2673,6 +2675,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   yield* mcpSessions.recoversToolResultImages(options.instanceId);
+  const toolCallPolicy = Option.getOrUndefined(yield* Effect.serviceOption(ToolCallPolicy));
   const { flavor, selfInvocation: self } = options;
   const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
   const resolveExecutable = yield* SpawnExecutableResolution;
@@ -9222,6 +9225,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ) {
                 if (!(yield* awaitRequestTurn(handlerGeneration)))
                   return { outcome: { outcome: "cancelled" } } as const;
+              }
+              // T3 Code's tool call guards decide before policy or the person: a refused call is
+              // declined however the thread's approvals are set.
+              if (toolCallPolicy?.enabled === true) {
+                const guardContext = yield* activeContext;
+                const verdict = yield* toolCallPolicy.check(
+                  acpToolCallCheck(params, {
+                    threadId: guardContext?.input.threadId,
+                    provider: options.instanceId,
+                    cwd: guardContext?.input.runtimePolicy.cwd ?? undefined,
+                  }),
+                );
+                if (!verdict.allow) {
+                  yield* Effect.logInfo("acp.tool-call-guard-refused", {
+                    toolCallId: params.toolCall.toolCallId,
+                    reason: verdict.reason,
+                  });
+                  const optionId = selectPermissionOptionId(answerableParams, "decline");
+                  return optionId === undefined
+                    ? ({ outcome: { outcome: "cancelled" } } as const)
+                    : ({ outcome: { outcome: "selected", optionId } } as const);
+                }
               }
               const admitted = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
