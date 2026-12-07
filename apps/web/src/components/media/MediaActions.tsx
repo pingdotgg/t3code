@@ -1,4 +1,6 @@
+import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { contextMenuSourceOf } from "../../contextMenuSource";
 import {
   formatFilePathForClipboard,
   type MediaActionId,
@@ -16,6 +18,7 @@ import {
   type EnvironmentId,
   sessionGrantsScope,
   type SessionGrantInput,
+  type ContextMenuSource,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
@@ -31,12 +34,13 @@ import { m } from "../../i18n/messages";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { downloadMedia, readMediaPng } from "./mediaContent";
+import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
 
 export interface MediaActionSource {
   readonly kind: "image" | "video";
   readonly name: string;
   readonly src: string | null;
+  readonly copyImageSrc?: string;
   readonly reference?: MediaReference;
   readonly asset?: { readonly environmentId: EnvironmentId; readonly resource: AssetResource };
   readonly onOpenFile?: () => void;
@@ -102,17 +106,33 @@ export function useMediaActions(source: MediaActionSource) {
   };
   const copyImage = async () => {
     assertCanReadMedia();
+    const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
+    if (desktop) {
+      const png = await readMediaPng(source.copyImageSrc ?? (await actionUrl()));
+      await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
+      return;
+    }
     if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
       throw new Error(
         m(msg("Image copying is unavailable. Use a secure browser connection or save the image.")),
       );
     }
     // Start the clipboard write in the user gesture; fetching/decoding may finish later.
-    await navigator.clipboard.write([
-      new ClipboardItem({ "image/png": actionUrl().then(readMediaPng) }),
-    ]);
+    const png = source.copyImageSrc
+      ? readMediaPng(source.copyImageSrc)
+      : actionUrl().then(readMediaPng);
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
   };
-  return { save, copyImage, canReadMedia, assertCanReadMedia };
+  const readAttachmentFile = async () => {
+    const blob = await readMediaBlob(await actionUrl());
+    const reportedType = blob.type.split(";", 1)[0]?.trim() ?? "";
+    const sniffedType =
+      source.kind === "image" && (!reportedType || GENERIC_MIME_TYPES.has(reportedType))
+        ? imageMimeTypeFromBytes(new Uint8Array(await blob.slice(0, 12).arrayBuffer()))
+        : null;
+    return new File([blob], mediaFileName(source), { type: sniffedType ?? reportedType });
+  };
+  return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
 }
 
 export function MediaActions({
@@ -130,7 +150,7 @@ export function MediaActions({
   const reference = source.reference;
   const tooltip = reference?.kind === "file" ? reference.path : (reference?.url ?? source.name);
 
-  const showMenu = async (position: { x: number; y: number }) => {
+  const showMenu = async (position: { x: number; y: number }, menuSource: ContextMenuSource) => {
     const api = readLocalApi();
     if (!api || menuOpen.current) return;
     menuOpen.current = true;
@@ -171,7 +191,7 @@ export function MediaActions({
         });
       }
 
-      const action = await api.contextMenu.show(items, position);
+      const action = await api.contextMenu.show(items, position, menuSource);
       if (!action) return;
       failureTitle =
         action === "copy-full-path"
@@ -258,6 +278,7 @@ export function MediaActions({
             event.clientX === 0 && event.clientY === 0
               ? { x: bounds.left, y: bounds.bottom }
               : { x: event.clientX, y: event.clientY },
+            contextMenuSourceOf(event),
           );
         }}
         onKeyDown={(event) => {
@@ -269,10 +290,10 @@ export function MediaActions({
           event.preventDefault();
           event.stopPropagation();
           const bounds = event.currentTarget.getBoundingClientRect();
-          void showMenu({ x: bounds.left, y: bounds.bottom });
+          void showMenu({ x: bounds.left, y: bounds.bottom }, "keyboard");
         }}
       />
-      <TooltipPopup variant="code">{tooltip}</TooltipPopup>
+      <TooltipPopup variant={reference?.kind === "file" ? "path" : "code"}>{tooltip}</TooltipPopup>
     </Tooltip>
   );
 }

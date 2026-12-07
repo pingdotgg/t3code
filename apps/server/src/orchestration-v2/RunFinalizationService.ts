@@ -15,6 +15,8 @@ import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
+const REPOSITORY_REFRESH_CONCURRENCY = 4;
+
 export class RunFinalizationError extends Schema.TaggedError<RunFinalizationError>()(
   "RunFinalizationError",
   {
@@ -38,8 +40,17 @@ export class RunFinalizationObserver extends Context.Reference<{
     readonly threadId: ThreadId;
     readonly runId: RunId;
   }) => Effect.Effect<void, RunFinalizationRefreshError>;
+  /** Local status of the tracked repositories a run checkpointed. Returns before it finishes. */
+  readonly refreshRepositories: (input: {
+    readonly threadId: ThreadId;
+    readonly cwds: ReadonlyArray<string>;
+  }) => Effect.Effect<void>;
 }>("t3/orchestration-v2/RunFinalizationObserver", {
-  defaultValue: () => ({ refresh: () => Effect.void, refreshAfterTurn: () => Effect.void }),
+  defaultValue: () => ({
+    refresh: () => Effect.void,
+    refreshAfterTurn: () => Effect.void,
+    refreshRepositories: () => Effect.void,
+  }),
 }) {}
 
 export class RunFinalizationService extends Context.Service<
@@ -69,14 +80,14 @@ const make = Effect.gen(function* () {
           (cause) => new RunFinalizationError({ ...input, operation: "capture-checkpoint", cause }),
         ),
       );
-    const projection = yield* projections
-      .getCheckpointContext(input.threadId)
+    const refresh = yield* projections
+      .getCheckpointRefresh(input.threadId, input.runId)
       .pipe(
         Effect.mapError(
           (cause) => new RunFinalizationError({ ...input, operation: "refresh-workspace", cause }),
         ),
       );
-    const cwd = projection.checkpointScopes.find((scope) => scope.id === input.scopeId)?.cwd;
+    const cwd = refresh.scopes.find((scope) => scope.id === input.scopeId)?.cwd;
     if (cwd !== undefined) {
       // The refresh only updates the display, so the thread's next turn must not wait for it.
       // Never replaced by a newer one: back-to-back turns would interrupt each before it publishes.
@@ -91,6 +102,8 @@ const make = Effect.gen(function* () {
         FiberSet.run(refreshes),
       );
     }
+    const cwds = refresh.scopes.flatMap((scope) => (scope.hasCheckpointForRun ? [scope.cwd] : []));
+    if (cwds.length > 0) yield* observer.refreshRepositories({ threadId: input.threadId, cwds });
   });
   return RunFinalizationService.of({ finalize });
 });
@@ -107,6 +120,7 @@ export const layerObserver = Layer.effect(
     const projects = yield* ProjectService.ProjectService;
     const enrichment = yield* ProjectEnrichment.ProjectEnrichmentService;
     const pullRequestLookups = yield* FiberMap.make<string>();
+    const repositoryRefreshes = yield* FiberMap.make<ThreadId>();
     const identityRefreshes = yield* FiberMap.make<ProjectId>();
     // A turn can add the first remote (`git remote add`, `gh repo create --push`), which the
     // enrichment and resolver caches would otherwise keep reporting as missing for a minute.
@@ -132,10 +146,31 @@ export const layerObserver = Layer.effect(
     );
     return {
       refreshAfterTurn: pullRequests.refreshAfterTurn,
+      // A project can track dozens of repositories, so the next turn must not wait for them all.
+      // A newer turn's refresh replaces a running one.
+      refreshRepositories: Effect.fn("RunFinalizationService.refreshRepositories")(function* ({
+        threadId,
+        cwds,
+      }) {
+        yield* Effect.forEach(
+          cwds,
+          (cwd) =>
+            vcsStatus.refreshLocalStatus(cwd).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("failed to refresh repository status after run completion", {
+                  threadId,
+                  cwd,
+                  detail: error.message,
+                }),
+              ),
+            ),
+          { concurrency: REPOSITORY_REFRESH_CONCURRENCY, discard: true },
+        ).pipe(FiberMap.run(repositoryRefreshes, threadId));
+      }),
       refresh: Effect.fn("RunFinalizationService.refresh")(
         function* ({ cwd, threadId, runId }) {
           const [, local] = yield* Effect.all(
-            [workspaceEntries.refresh(cwd), vcsStatus.refreshLocalStatus(cwd)],
+            [workspaceEntries.refresh(cwd, "passive"), vcsStatus.refreshLocalStatus(cwd)],
             { concurrency: "unbounded" },
           );
           const thread = yield* projections.getThreadShell(threadId);

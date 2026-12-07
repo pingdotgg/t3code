@@ -29,9 +29,13 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NodeCrypto from "node:crypto";
 import * as ServerConfig from "../config.ts";
+import {
+  isLauncherExecutable,
+  localBinaryFingerprint,
+  makeLocalBinaryProbeCache,
+} from "./localBinaryProbe.ts";
 import { selectManagedRelease } from "./managedRelease.ts";
 import * as ModelManifest from "./ModelManifest.ts";
-import { resolveProviderCompatibility } from "./providerCompatibility.ts";
 
 const DRIVER = ProviderDriverKind.make("codex");
 const STAGING_STALE_AFTER_MS = 24 * 60 * 60_000;
@@ -54,6 +58,11 @@ const PackageManifest = Schema.Struct({
   target: Schema.String,
   entrypoint: Schema.String,
 });
+const decodeNpmCodexPackage = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ name: Schema.Literal("@openai/codex"), version: Schema.String }),
+  ),
+);
 const decodeVersion = Schema.decodeUnknownEffect(Version);
 const decodeNpmLatest = Schema.decodeUnknownEffect(Schema.Struct({ version: Version }));
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(InstalledRelease));
@@ -198,6 +207,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       : options.releaseAsset;
   const managedDirectory = path.join(options.baseDir, "tools", "codex");
   const activePath = path.join(managedDirectory, "active.json");
+  const localProbePath = path.join(options.baseDir, "caches", "codex-local-probe.json");
   const executableName = platform === "win32" ? "codex.exe" : "codex";
   const gate = yield* Semaphore.make(1);
   const updateCheckGate = yield* Semaphore.make(1);
@@ -299,15 +309,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     return yield* fromDirectory(directory, version, record.target);
   });
   const compatibility = Effect.fn("CodexInstallation.compatibility")(function* (version: string) {
-    const manifest = yield* manifestService.current;
-    return (
-      resolveProviderCompatibility(manifest.compatibility, DRIVER, version) ??
-      resolveProviderCompatibility(
-        ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-        DRIVER,
-        version,
-      )
-    );
+    return ModelManifest.providerCompatibility(yield* manifestService.current, DRIVER, version);
   });
   const isSupported = (version: string) =>
     compatibility(version).pipe(Effect.map((advisory) => advisory?.status === "supported"));
@@ -436,30 +438,10 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     return output;
   }, Effect.scoped);
   // Native Codex needs its adjacent host; launchers resolve their own payloads.
-  const hasCodeModeHost = Effect.fn("CodexInstallation.hasCodeModeHost")(
+  const localKind = Effect.fn("CodexInstallation.localKind")(
     function* (realExecutablePath: string) {
-      if (/^(?:volta-shim|mise|aqua-proxy)(?:\.exe)?$/iu.test(path.basename(realExecutablePath)))
-        return true;
-      if (platform === "win32") {
-        if (path.extname(realExecutablePath).toLowerCase() !== ".exe") return true;
-        for (const extension of [".bunx", ".shim"]) {
-          const marker = yield* fs
-            .stat(realExecutablePath.slice(0, -4) + extension)
-            .pipe(Effect.option);
-          if (
-            Option.isSome(marker) &&
-            marker.value.type === "File" &&
-            Number(marker.value.size) > 0
-          )
-            return true;
-        }
-      } else {
-        const header = yield* fs.open(realExecutablePath, { flag: "r" }).pipe(
-          Effect.flatMap((file) => file.readAlloc(2)),
-          Effect.orElseSucceed(() => Option.none()),
-        );
-        if (Option.isSome(header) && header.value[0] === 0x23 && header.value[1] === 0x21)
-          return true;
+      if (yield* isLauncherExecutable({ realExecutablePath, platform, fs, path })) {
+        return "launcher";
       }
       const info = yield* fs.stat(
         path.join(
@@ -467,16 +449,37 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           `codex-code-mode-host${platform === "win32" ? ".exe" : ""}`,
         ),
       );
-      return (
-        info.type === "File" &&
+      return info.type === "File" &&
         Number(info.size) > 0 &&
         (platform === "win32" || (info.mode & 0o111) !== 0)
-      );
+        ? "native"
+        : null;
     },
-    Effect.scoped,
-    Effect.orElseSucceed(() => false),
+    Effect.orElseSucceed(() => null),
   );
-  const localCache = new Map<string, { fingerprint: string; executable: CodexExecutable | null }>();
+  // npm's shim (Windows) or bin symlink (POSIX) stays the same across upgrades; its package does not.
+  const npmCodexVersion = Effect.fn("CodexInstallation.npmCodexVersion")(function* (
+    executablePath: string,
+    realExecutablePath: string,
+  ) {
+    for (const manifest of [
+      path.join(path.dirname(executablePath), "node_modules", "@openai", "codex", "package.json"),
+      path.join(path.dirname(realExecutablePath), "..", "package.json"),
+    ]) {
+      const pkg = yield* fs
+        .readFileString(manifest)
+        .pipe(Effect.flatMap(decodeNpmCodexPackage), Effect.option);
+      if (Option.isSome(pkg)) return pkg.value.version;
+    }
+    return null;
+  });
+  // A failed or timed-out check can be temporary, so it is retried instead of cached until restart.
+  const localProbeCache = makeLocalBinaryProbeCache({
+    probePath: localProbePath,
+    fs,
+    path,
+    shouldRetry: (version) => version === null,
+  });
   const resolveLocal = Effect.fn("CodexInstallation.resolveLocal")(
     function* () {
       const executablePath = yield* resolveCommandPath("codex", { env: environment }).pipe(
@@ -494,32 +497,39 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         )
       )
         return null;
-      if (!(yield* hasCodeModeHost(realExecutablePath))) return null;
+      const kind = yield* localKind(realExecutablePath);
+      if (kind === null) return null;
+      // A launcher's own file cannot show a Codex switch, so only a native binary or npm's package persists.
+      const npmVersion =
+        kind === "launcher" ? yield* npmCodexVersion(executablePath, realExecutablePath) : null;
+      const persists = kind === "native" || npmVersion !== null;
       const info = yield* fs.stat(executablePath);
-      const fingerprint = `${realExecutablePath}:${info.size}:${Option.getOrUndefined(info.mtime)?.getTime()}:${Option.getOrUndefined(info.ino)}`;
-      const cached = localCache.get(executablePath);
-      const executable =
-        cached?.fingerprint === fingerprint
-          ? cached.executable
-          : yield* Effect.gen(function* () {
-              const output = yield* runCommand(executablePath, ["--version"]);
-              const version = /^codex-cli (\d+\.\d+\.\d+)$/u.exec(output.trim())?.[1];
-              if (!version) return null;
-              yield* runCommand(executablePath, ["app-server", "--help"]);
-              return {
-                executablePath,
-                source: "local",
-                version,
-                managedVersionDirectory: null,
-              } satisfies CodexExecutable;
-            }).pipe(
-              Effect.timeout("5 seconds"),
-              Effect.orElseSucceed(() => null),
-            );
-      localCache.set(executablePath, { fingerprint, executable });
-      if (!executable) return null;
-      const advisory = yield* compatibility(executable.version);
-      return advisory?.status === "supported" ? executable : null;
+      const fingerprint = localBinaryFingerprint({ realExecutablePath, info, extra: npmVersion });
+      const version = yield* localProbeCache.probe({
+        executablePath,
+        fingerprint,
+        persists,
+        run: Effect.gen(function* () {
+          const output = yield* runCommand(executablePath, ["--version"]);
+          const parsed = /^codex-cli (\d+\.\d+\.\d+)$/u.exec(output.trim())?.[1];
+          if (!parsed) return null;
+          yield* runCommand(executablePath, ["app-server", "--help"]);
+          return parsed;
+        }).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.orElseSucceed(() => null),
+        ),
+      });
+      if (!version) return null;
+      const advisory = yield* compatibility(version);
+      return advisory?.status === "supported"
+        ? ({
+            executablePath,
+            source: "local",
+            version,
+            managedVersionDirectory: null,
+          } satisfies CodexExecutable)
+        : null;
     },
     Effect.orElseSucceed(() => null),
   );

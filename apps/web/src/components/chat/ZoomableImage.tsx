@@ -1,5 +1,13 @@
 import { useGT } from "gt-react";
-import { useImperativeHandle, useRef, useState, useSyncExternalStore, type Ref } from "react";
+import {
+  createContext,
+  type ReactNode,
+  type Ref,
+  useImperativeHandle,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { flushSync } from "react-dom";
 
 import {
@@ -7,6 +15,7 @@ import {
   windowControlsOverlayHeight,
 } from "../../lib/windowControlsOverlay";
 
+import { cn } from "~/lib/utils";
 import { AttachmentImage } from "../media/AttachmentImage";
 
 const MAX_ZOOM = 8;
@@ -35,6 +44,9 @@ function subscribeViewerSize(onChange: () => void) {
   };
 }
 
+/** The shown image's natural size, for an overlay drawn in its pixel space. */
+export const ZoomableImageNaturalSize = createContext({ width: 0, height: 0 });
+
 export interface ZoomableImageHandle {
   pan: (key: string) => boolean;
 }
@@ -44,19 +56,23 @@ export function ZoomableImage({
   name,
   mimeType,
   onError,
+  overlay,
   ref,
 }: {
   src: string;
   name: string;
   mimeType?: string | undefined;
   onError: () => void;
+  /** Covers the image at its fitted size; zoom and pan are off while it is shown. */
+  overlay?: ReactNode;
   ref?: Ref<ZoomableImageHandle>;
 }) {
   const gt = useGT();
   const viewportRef = useRef<HTMLDivElement>(null);
   const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
   const viewerSize = useSyncExternalStore(subscribeViewerSize, getViewerSize);
-  const [zoom, setZoom] = useState(1);
+  const [zoomState, setZoom] = useState(1);
+  const zoom = overlay ? 1 : zoomState;
   // A resized viewer refits the image.
   const [zoomViewerSize, setZoomViewerSize] = useState(viewerSize);
   if (zoomViewerSize !== viewerSize) {
@@ -72,7 +88,12 @@ export function ZoomableImage({
   } | null>(null);
   const suppressClickRef = useRef(false);
   const [dragging, setDragging] = useState(false);
-  const maxHeight = Math.max(1, Math.min(viewerSize.height * 0.86, viewerSize.height - 160));
+  // In short windows, move the image down to make room for the toolbar without shrinking it as much.
+  const toolbarSpace = overlay && viewerSize.width < 768 ? 128 : 0;
+  const availableHeight = viewerSize.height - 160 - toolbarSpace;
+  const toolbarOffset = Math.min(toolbarSpace, Math.max(0, 100 - availableHeight));
+  const fittedHeight = Math.min(viewerSize.height * 0.86, availableHeight + toolbarOffset);
+  const maxHeight = Math.max(1, fittedHeight);
   // A vector scales without loss, and an SVG without width and height reports a tiny default size.
   const fit = Math.min(
     mimeType === "image/svg+xml" ? Infinity : 1,
@@ -119,7 +140,7 @@ export function ZoomableImage({
   const changeZoom = (next: number, point?: { x: number; y: number }) => {
     const viewport = viewportRef.current;
     const clamped = Math.min(MAX_ZOOM, Math.max(1, next));
-    if (!viewport || zoom === clamped) return;
+    if (!viewport || overlay || zoom === clamped) return;
     const bounds = viewport.getBoundingClientRect();
     const x = point ? point.x - bounds.left : viewport.clientWidth / 2;
     const y = point ? point.y - bounds.top : viewport.clientHeight / 2;
@@ -157,14 +178,12 @@ export function ZoomableImage({
   };
 
   return (
-    <div className="min-w-0">
+    <div className={cn("min-w-0", overlay && "relative")} style={{ marginTop: toolbarOffset }}>
       <div
         ref={attachViewport}
         role="region"
-        aria-label={gt("{name}, zoomable image", { name })}
-        aria-description={gt(
-          "Click to zoom in or return to fit. Pinch or Ctrl+scroll to zoom, scroll or drag to pan. Use Enter to toggle zoom, plus or minus to zoom, and 0 to fit.",
-        )}
+        aria-label={gt`${{ name }}, zoomable image`}
+        aria-description={gt`Click to zoom in or return to fit. Pinch or Ctrl+scroll to zoom, scroll or drag to pan. Use Enter to toggle zoom, plus or minus to zoom, and 0 to fit.`}
         tabIndex={0}
         className="max-w-[var(--media-width)] overflow-auto overscroll-contain rounded-lg bg-background shadow-2xl ring-1 ring-border/70 outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring"
         style={{
@@ -258,8 +277,11 @@ export function ZoomableImage({
         />
       </div>
       <span className="sr-only" aria-live="polite">
-        {gt("{percent}% zoom", { percent: Math.round(zoom * 100) })}
+        {gt`${{ percent: Math.round(zoom * 100) }}% zoom`}
       </span>
+      {overlay && naturalSize.width ? (
+        <ZoomableImageNaturalSize value={naturalSize}>{overlay}</ZoomableImageNaturalSize>
+      ) : null}
     </div>
   );
 }

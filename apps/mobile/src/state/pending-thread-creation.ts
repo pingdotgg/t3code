@@ -1,15 +1,12 @@
-import {
-  presentThreadShell,
-  type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
-import type { LocalThreadMessage } from "../lib/threadActivity";
-import { DEFAULT_PROVIDER_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { LocalThreadMessage } from "@t3tools/client-runtime/work-log/thread-feed";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
+import { pendingThreadCreationShell as sharedPendingThreadCreationShell } from "@t3tools/client-runtime/state/thread-outbox";
 import { Atom } from "effect/reactivity";
-import * as DateTime from "effect/DateTime";
 
-import { deriveThreadTitleFromPrompt } from "../lib/projectThreadStartTurn";
+import { m, type MessageResolver } from "../i18n/messages";
+import { deriveUnsentThreadTitle } from "../lib/projectThreadStartTurn";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
@@ -136,11 +133,14 @@ export function pendingThreadCreationMessage(message: QueuedThreadMessage): Loca
 }
 
 /** Launches show as preparing from Send, before the server's shell exists, until their first run. */
-export function withLaunchingThreads(input: {
-  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly launches: ReadonlyArray<QueuedThreadMessage>;
-  readonly hiddenThreadKeys: ReadonlySet<string>;
-}): ReadonlyArray<EnvironmentThreadShell> {
+export function withLaunchingThreads(
+  input: {
+    readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+    readonly launches: ReadonlyArray<QueuedThreadMessage>;
+    readonly hiddenThreadKeys: ReadonlySet<string>;
+  },
+  resolve: MessageResolver = m,
+): ReadonlyArray<EnvironmentThreadShell> {
   if (input.launches.length === 0) return input.threads;
   const launchByKey = new Map<string, QueuedThreadMessage>();
   for (const message of input.launches) {
@@ -156,7 +156,7 @@ export function withLaunchingThreads(input: {
     return asLaunchingThread(thread);
   });
   for (const launch of launchByKey.values()) {
-    const shell = pendingThreadCreationShell(launch);
+    const shell = pendingThreadCreationShell(launch, resolve);
     if (shell) threads.push(asLaunchingThread(shell));
   }
   return threads;
@@ -164,50 +164,14 @@ export function withLaunchingThreads(input: {
 
 export function pendingThreadCreationShell(
   message: QueuedThreadMessage,
+  resolve: MessageResolver = m,
 ): EnvironmentThreadShell | null {
-  const creation = message.creation;
-  if (!creation || !message.modelSelection) {
+  const { creation, modelSelection } = message;
+  if (!creation || !modelSelection) {
     return null;
   }
-  const timestamp = DateTime.makeUnsafe(message.createdAt);
-  return presentThreadShell(message.environmentId, {
-    id: message.threadId,
-    projectId: creation.projectId,
-    title: deriveThreadTitleFromPrompt(message.text),
-    providerInstanceId: message.modelSelection.instanceId,
-    modelSelection: message.modelSelection,
-    runtimeMode: message.runtimeMode ?? DEFAULT_RUNTIME_MODE,
-    interactionMode: message.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
-    branch: creation.branch,
-    pullRequests: [],
-    worktreePath: creation.workspaceMode === "worktree" ? null : creation.worktreePath,
-    linkedPullRequest: null,
-    branchPullRequest: null,
-    lineage: { rootThreadId: message.threadId, parentThreadId: null, relationshipToParent: null },
-    forkedFrom: null,
-    createdBy: "user",
-    creationSource: "mobile",
-    activeProviderThreadId: null,
-    latestRunId: null,
-    activeRunId: null,
-    status: "preparing",
-    pendingRuntimeRequest: null,
-    latestVisibleMessage: null,
-    latestUserMessageAt: timestamp,
-    hasActionableProposedPlan: false,
-    itemCount: 0,
-    visibleItemCount: 0,
-    createdAt: timestamp,
-    updatedAt: timestamp,
-    archivedAt: null,
-    settledOverride: null,
-    settledAt: null,
-    unsettledAt: null,
-    snoozedUntil: null,
-    snoozedAt: null,
-    pinnedAt: null,
-    pinOrderKey: null,
-    activeOrderKey: null,
-    deletedAt: null,
-  });
+  return sharedPendingThreadCreationShell(
+    { ...message, modelSelection, creation },
+    deriveUnsentThreadTitle(message, resolve),
+  );
 }

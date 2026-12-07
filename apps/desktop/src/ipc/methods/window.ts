@@ -2,6 +2,7 @@ import {
   ContextMenuItemSchema,
   ContextMenuSource,
   DesktopAppBrandingSchema,
+  DatabaseMigrationProgress,
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
   DesktopThemeSchema,
@@ -17,7 +18,6 @@ import {
 } from "@t3tools/contracts";
 import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
-import { withPathDirectoryListings } from "@t3tools/shared/shell";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 import * as FileSystem from "effect/FileSystem";
@@ -25,6 +25,8 @@ import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Ref from "effect/Ref";
+import * as DesktopState from "../../app/DesktopState.ts";
 
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
@@ -73,6 +75,16 @@ function toWebSocketBaseUrl(httpBaseUrl: URL): string {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url.href;
 }
+
+export const getDatabaseMigrationProgress = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.NullOr(DatabaseMigrationProgress),
+  handler: Effect.fn("desktop.ipc.window.getDatabaseMigrationProgress")(function* () {
+    const state = yield* DesktopState.DesktopState;
+    return yield* Ref.get(state.databaseMigrationProgress);
+  }),
+});
 
 export const getAppBranding = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_APP_BRANDING_CHANNEL,
@@ -188,12 +200,15 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
         runningDistro,
         httpBaseUrl: httpBaseUrl.href,
         wsBaseUrl: toWebSocketBaseUrl(httpBaseUrl),
+        // The renderer uses this token with httpBaseUrl once the backend has reported ready.
         // Use the current window's derived token; the launch config's token may be stale.
-        ...(bootstrap.desktopBootstrapSecret
-          ? { bootstrapToken: yield* configuration.currentBootstrapToken }
-          : bootstrap.desktopBootstrapToken
-            ? { bootstrapToken: bootstrap.desktopBootstrapToken }
-            : {}),
+        ...(!snapshot.ready
+          ? {}
+          : bootstrap.desktopBootstrapSecret
+            ? { bootstrapToken: yield* configuration.currentBootstrapToken }
+            : bootstrap.desktopBootstrapToken
+              ? { bootstrapToken: bootstrap.desktopBootstrapToken }
+              : {}),
       });
     }
     return bootstraps;
@@ -230,6 +245,24 @@ const windowsPathToWsl = Effect.fn("desktop.ipc.window.windowsPathToWsl")(functi
     extractDistroFromUncPath(windowsPath) ?? distro,
     windowsPath,
   );
+});
+
+// WSL-only mode runs the WSL backend as the primary instance, so a wsl:* target may not be pooled.
+const targetRunningDistro = Effect.fn("desktop.ipc.window.targetRunningDistro")(function* (
+  targetId: string,
+  settings: DesktopAppSettings.DesktopSettings,
+) {
+  const pool = yield* DesktopBackendPool.DesktopBackendPool;
+  const pooled = yield* pool.get(DesktopBackendManager.BackendInstanceId(targetId));
+  const instance = Option.isSome(pooled)
+    ? pooled
+    : settings.wslOnly && settings.wslBackendEnabled
+      ? Option.some(yield* pool.primary)
+      : Option.none();
+  if (Option.isNone(instance)) return undefined;
+  const config = yield* instance.value.currentConfig;
+  if (Option.isNone(config) || Option.isSome(config.value.preflightFailure)) return undefined;
+  return config.value.runningDistro;
 });
 
 export const pickFolder = DesktopIpc.makeIpcMethod({
@@ -277,6 +310,13 @@ export const pickFolder = DesktopIpc.makeIpcMethod({
     }
     if (!useWsl) {
       return selectedPath.value;
+    }
+    // Only the target backend's running distro can take a Linux path; any other UNC folder keeps its
+    // distro so the renderer routes it, or asks for that distro's backend.
+    const uncDistro = extractDistroFromUncPath(selectedPath.value);
+    if (uncDistro !== null) {
+      const runningDistro = yield* targetRunningDistro(targetId, settings);
+      if (runningDistro?.toLowerCase() !== uncDistro.toLowerCase()) return selectedPath.value;
     }
     const converted = yield* windowsPathToWsl(wslDistro, selectedPath.value);
     return Option.getOrElse(converted, () => selectedPath.value);
@@ -419,6 +459,21 @@ export const readMedia = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const writeClipboardPng = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL,
+  payload: Schema.Uint8Array,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.writeClipboardPng")(function* (png) {
+    yield* Effect.promise(() =>
+      Electron.clipboard.write([
+        new Electron.ClipboardItem({
+          "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
+        }),
+      ]),
+    );
+  }),
+});
+
 export const openSystemSettings = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.OPEN_SYSTEM_SETTINGS_CHANNEL,
   payload: SystemSettingsPaneSchema,
@@ -446,7 +501,6 @@ export const probeRemoteEditors = DesktopIpc.makeIpcMethod({
   result: Schema.Array(EditorId),
   handler: Effect.fn("desktop.ipc.window.probeRemoteEditors")(function* () {
     const env = yield* HostProcess.Environment;
-    // Shared listings stop each editor re-stating every PATH entry x PATHEXT candidate on Windows.
     const resolved = yield* Effect.forEach(
       REMOTE_CAPABLE_EDITOR_IDS,
       (editorId) => {
@@ -456,7 +510,7 @@ export const probeRemoteEditors = DesktopIpc.makeIpcMethod({
           : Effect.succeed(false);
       },
       { concurrency: REMOTE_EDITOR_PROBE_CONCURRENCY },
-    ).pipe(withPathDirectoryListings);
+    );
     return REMOTE_CAPABLE_EDITOR_IDS.filter((_, index) => resolved[index]);
   }),
 });

@@ -9,7 +9,23 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { subscribeDocumentReturn } from "../lib/documentActivity";
 
-export const vcsEnvironment = createVcsEnvironmentAtoms(connectionAtomRuntime);
+const vcs = createVcsEnvironmentAtoms(connectionAtomRuntime);
+const statusWithEquality = Atom.family((status: ReturnType<typeof vcs.status>) =>
+  Atom.withEquality(
+    status,
+    (previous, next) =>
+      Object.is(previous, next) ||
+      (AsyncResult.isSuccess(previous) &&
+        AsyncResult.isSuccess(next) &&
+        previous.waiting === next.waiting &&
+        Equal.equals(previous.value, next.value)),
+  ),
+);
+
+export const vcsEnvironment = {
+  ...vcs,
+  status: (target: Parameters<typeof vcs.status>[0]) => statusWithEquality(vcs.status(target)),
+};
 export const vcsActionManager = createVcsActionManager(connectionAtomRuntime);
 
 /** Only what a chat view reads, so changing file counts don't re-render it on every edit. */
@@ -29,6 +45,7 @@ export const NO_CHAT_GIT_STATUS_ATOM: ReturnType<typeof chatGitStatusAtom> = Ato
  */
 export const vcsStatusRevalidation = createVcsStatusRevalidationAtomFamily({
   refreshStatus: vcsEnvironment.refreshStatus,
+  makeInput: (cwd) => ({ cwd, omitResult: true }),
   subscribeWake: subscribeDocumentReturn,
   wakeDebounceMs: 250,
 });

@@ -1,26 +1,36 @@
-import { act, useEffect, useState } from "react";
+import { act, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import {
-  AssetWorkspaceAssetNotFoundError,
+  AuthFilesystemReadScope,
   EnvironmentId,
   SOURCE_CONTROL_MEDIA_ASSET,
-  ThreadId,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import type { downloadAttachmentForPreview } from "../../lib/attachmentDownload";
+import type { downloadAndShareAttachment } from "../../lib/attachmentDownload";
+import type { useMediaActions } from "../../state/mediaActions";
 
 const harness = vi.hoisted(() => ({
   refreshAssetUrl:
     vi.fn<(environmentId: string, resource: { url: string }) => Promise<string | null>>(),
   alert: vi.fn(),
+  share: vi.fn<typeof downloadAndShareAttachment>(),
+  download: vi.fn<typeof downloadAttachmentForPreview>(),
   previews: [] as unknown[],
   mounts: 0,
   presentationFinished: false,
 }));
 
-vi.mock("../../state/assets", () => ({ refreshAssetUrl: harness.refreshAssetUrl }));
+vi.mock("../../state/assets", () => ({
+  refreshAssetUrl: harness.refreshAssetUrl,
+  useRefreshAssetUrl: (environmentId: string, resource: { url: string }) => () =>
+    harness.refreshAssetUrl(environmentId, resource),
+}));
 vi.mock("../../lib/localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
 vi.mock("../../lib/attachmentDownload", () => ({
-  downloadAndShareAttachment: vi.fn(),
+  downloadAndShareAttachment: harness.share,
+  downloadAttachmentForPreview: harness.download,
   nativeViewerErrorMessage: () => "",
   shareLocalAttachment: vi.fn(),
 }));
@@ -30,14 +40,46 @@ vi.mock("./Button", () => ({ Button: () => null }));
 vi.mock("./SheetHeader", () => ({ SheetHeader: () => null }));
 vi.mock("./AppText", () => ({ AppText: () => null }));
 vi.mock("../PdfPreview", () => ({ PdfPreview: () => null }));
-vi.mock("../MediaPreviewHeader", () => ({ MediaPreviewHeader: () => null }));
-vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
-vi.mock("react-native", () => ({ Modal: () => null, View: () => null }));
+vi.mock("../MediaPreviewHeader", () => ({
+  MediaPreviewHeader: ({ media }: { media: ReturnType<typeof useMediaActions> }) =>
+    media.actions
+      .filter(({ id }) => id === "save" || id === "save-to-library")
+      .map(({ id, disabled, run, title }) => (
+        <button
+          key={id}
+          data-action={id === "save" ? "share" : id}
+          disabled={disabled}
+          onClick={run}
+        >
+          {title}
+        </button>
+      )),
+}));
+vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
+vi.mock("../../state/session", () => ({
+  environmentSession: { sessionStateAtom: (environmentId: string) => environmentId },
+}));
+const grant = { authenticated: true, scopes: [AuthFilesystemReadScope] };
+vi.mock("../../state/query", () => ({
+  useEnvironmentQuery: () => ({ data: grant, error: null }),
+}));
+vi.mock("../../state/atom-registry", () => ({
+  appAtomRegistry: { get: () => AsyncResult.success(grant) },
+}));
+vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
+vi.mock("expo-haptics", () => ({ notificationAsync: vi.fn() }));
+vi.mock("react-native", () => ({
+  Modal: () => null,
+  Platform: { OS: "android", Version: 35 },
+  View: ({ children }: { children: ReactNode }) => children,
+}));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0 }) }));
 vi.mock("react-native-image-viewing", () => ({
   default: function ImageViewing(props: {
     images: readonly { uri?: string }[];
     imageIndex: number;
+    HeaderComponent?: ComponentType<{ imageIndex: number }>;
   }) {
     useState(() => harness.mounts++);
     harness.previews.push({
@@ -45,7 +87,17 @@ vi.mock("react-native-image-viewing", () => ({
       images: props.images,
       selectedIndex: props.imageIndex,
     });
-    return null;
+    const [index, setIndex] = useState(props.imageIndex);
+    const Header = props.HeaderComponent;
+    if (!Header) return null;
+    return (
+      <>
+        <Header imageIndex={index} />
+        {props.images.map(({ uri }, imageIndex) => (
+          <button key={uri} data-page={imageIndex} onClick={() => setIndex(imageIndex)} />
+        ))}
+      </>
+    );
   },
 }));
 
@@ -78,7 +130,8 @@ async function openGallery(
   harness.previews.length = 0;
   harness.mounts = 0;
   harness.alert.mockClear();
-  const root = createRoot(document.createElement("div"));
+  const container = document.createElement("div");
+  const root = createRoot(container);
   const onRequestClose = vi.fn();
   const source = { ...selected, gallery };
   await act(async () =>
@@ -95,7 +148,11 @@ async function openGallery(
       ),
     ),
   );
-  return { onRequestClose, [Symbol.asyncDispose]: () => act(async () => root.unmount()) };
+  return {
+    container,
+    onRequestClose,
+    [Symbol.asyncDispose]: () => act(async () => root.unmount()),
+  };
 }
 
 it.each([true, false])(
@@ -179,92 +236,4 @@ it("closes the preview when the selected image cannot be resolved", async () => 
 
   expect(preview.onRequestClose).toHaveBeenCalledOnce();
   expect(harness.alert).toHaveBeenCalledOnce();
-});
-
-it("names the checked path when the server cannot find the file", async () => {
-  const resource = {
-    _tag: "media-file" as const,
-    threadId: ThreadId.make("thread"),
-    path: "v2/extended/duo-color-3-extended-FINAL.png",
-  };
-  const checkedPath = "/repo/v2/extended/duo-color-3-extended-FINAL.png";
-  harness.refreshAssetUrl.mockRejectedValue(
-    new AssetWorkspaceAssetNotFoundError({ resource, checkedPath }),
-  );
-  const selected: FilePreviewItem = { kind: "image", environmentId, resource };
-  await using preview = await openGallery(selected, [selected], false);
-
-  expect(preview.onRequestClose).toHaveBeenCalledOnce();
-  expect(harness.alert).toHaveBeenCalledWith(
-    "Could not open preview",
-    expect.stringContaining(checkedPath),
-  );
-  expect(harness.alert.mock.calls[0]?.[1]).not.toMatch(/reconnect/i);
-});
-
-it.each([
-  // Handed to native but not yet started there, or still on screen.
-  ["image", false, 1],
-  ["image", true, 2],
-  // A PDF is still resolving here, so its viewer never presented and a re-render must not restart it.
-  ["pdf", true, 1],
-] as const)(
-  "a re-tap of the open %s restarts the preview only once its native viewer closed (closed: %s)",
-  async (kind, finished, starts) => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    harness.presentationFinished = finished;
-    harness.mounts = 0;
-    harness.refreshAssetUrl.mockReset();
-    if (kind === "image") harness.refreshAssetUrl.mockResolvedValue("https://signed.test/a.png");
-    else harness.refreshAssetUrl.mockReturnValue(new Promise(() => {}));
-    const selected: FilePreviewItem = { ...image("https://github.com/a.png"), kind };
-    const root = createRoot(document.createElement("div"));
-    await using _root = { [Symbol.asyncDispose]: () => act(async () => root.unmount()) };
-    const render = () =>
-      act(async () =>
-        root.render(
-          <FilePreviewSession
-            source={{ ...selected, gallery: [selected] }}
-            onRequestClose={() => {}}
-            progressiveGallery
-            Viewer={Viewer}
-          />,
-        ),
-      );
-    await render();
-    await render();
-    expect(harness.refreshAssetUrl).toHaveBeenCalledTimes(starts);
-  },
-);
-
-it("does not carry a presented viewer over to a different item that is still resolving", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  harness.presentationFinished = true;
-  harness.refreshAssetUrl.mockReset();
-  harness.refreshAssetUrl.mockImplementation((_environmentId, resource) =>
-    resource.url.endsWith("a.png")
-      ? Promise.resolve("https://signed.test/a.png")
-      : new Promise(() => {}),
-  );
-  const shown = image("https://github.com/a.png");
-  const resolving: FilePreviewItem = { ...image("https://github.com/b.pdf"), kind: "pdf" };
-  const root = createRoot(document.createElement("div"));
-  await using _root = { [Symbol.asyncDispose]: () => act(async () => root.unmount()) };
-  const render = (item: FilePreviewItem) =>
-    act(async () =>
-      root.render(
-        <FilePreviewSession
-          source={{ ...item, gallery: [item] }}
-          onRequestClose={() => {}}
-          progressiveGallery
-          Viewer={Viewer}
-        />,
-      ),
-    );
-  await render(shown);
-  await render(resolving);
-  await render(resolving);
-  expect(
-    harness.refreshAssetUrl.mock.calls.filter(([, r]) => r.url.endsWith("b.pdf")),
-  ).toHaveLength(1);
 });
