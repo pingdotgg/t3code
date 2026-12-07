@@ -1,6 +1,6 @@
 import { Command, Component, Router, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { EnvironmentId, managedCapabilityDenial } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Check, ChevronDown, Smartphone } from "lucide";
 import * as Schema from "effect/Schema";
@@ -17,6 +17,7 @@ import {
   primaryEnvironmentSubscription,
 } from "../auth/connectGate.ts";
 import { OpenCloudSignIn, cloudAuthSubscription } from "../cloud/t3ConnectCommands.ts";
+import { welcomeOffersPhone } from "./welcomeLogic.ts";
 
 // apps/web's welcome PhoneSection: the phone joins by signing in to T3 Connect, which shares the
 // primary computer. A build without T3 Connect, no relay access, or a policy that turns T3
@@ -42,6 +43,8 @@ type WelcomePhoneMessage = typeof WelcomePhoneMessage.Type;
 
 export const WelcomePhone = Html.component({
   name: "WelcomePhone",
+  /** Whether the page sets up the primary, the computer the phone would join. */
+  props: Schema.Struct({ isPrimary: Schema.Boolean }),
   model: WelcomePhoneModel,
   message: WelcomePhoneMessage,
   reads: { i18n: I18n },
@@ -96,12 +99,11 @@ export const WelcomePhone = Html.component({
       if (auth === null || auth.status === "disabled" || !AsyncResult.isSuccess(access)) {
         return none;
       }
-      const policy = access.value.managedPolicy ?? undefined;
-      const offered =
-        access.value.canReadRelay &&
-        access.value.canWriteRelay &&
-        managedCapabilityDenial(policy, "remoteClients") === undefined &&
-        managedCapabilityDenial(policy, "connect") === undefined;
+      const offered = welcomeOffersPhone({
+        isPrimary: h.props.isPrimary,
+        canShare: access.value.canReadRelay && access.value.canWriteRelay,
+        policy: access.value.managedPolicy ?? undefined,
+      });
       if (!offered) return none;
       const settingsLink = (label: string) =>
         Button(h, {

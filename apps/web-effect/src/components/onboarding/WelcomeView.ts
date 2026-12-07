@@ -1137,7 +1137,13 @@ export const WelcomeView = Html.component({
                             ],
                             projectsAnchor,
                           ),
-                    projectsOpen ? WelcomePhone(h, {}) : null,
+                    projectsOpen
+                      ? WelcomePhone(h, {
+                          props: {
+                            isPrimary: shownEnvironmentId === h.props.primaryEnvironmentId,
+                          },
+                        })
+                      : null,
                   ),
                   h.div.class("mt-6 flex flex-wrap items-center justify-between gap-3").children(
                     projectsOpen

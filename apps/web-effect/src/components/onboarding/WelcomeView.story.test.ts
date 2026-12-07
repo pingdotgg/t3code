@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { Toast } from "../../ui/index.ts";
 import { WelcomeEvents, WelcomeMessage, WelcomeView } from "./WelcomeView.ts";
+import { welcomeOffersPhone } from "./welcomeLogic.ts";
 
 it("holds the page from Start until the landing, with apps/web's toast", () => {
   const s = Story.start(WelcomeView, {
@@ -242,4 +243,11 @@ it("keeps the project choices until setup finishes, as apps/web", () => {
     key: `t3code:welcome-import-selection:${memoryEnvironmentId}`,
     value: null,
   });
+});
+
+it("offers the phone only on the primary's page, as apps/web's welcomeOffersPhone", () => {
+  assert.isTrue(welcomeOffersPhone({ isPrimary: true, canShare: true, policy: undefined }));
+  // Another computer's Welcome sets up that computer; the phone joins the primary.
+  assert.isFalse(welcomeOffersPhone({ isPrimary: false, canShare: true, policy: undefined }));
+  assert.isFalse(welcomeOffersPhone({ isPrimary: true, canShare: false, policy: undefined }));
 });

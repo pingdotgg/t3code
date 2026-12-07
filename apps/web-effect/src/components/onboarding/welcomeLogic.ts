@@ -1,6 +1,8 @@
 import {
   CommandId,
   isProviderAvailable,
+  managedCapabilityDenial,
+  type ManagedPolicySummary,
   ProjectId,
   ProviderInstanceId,
   type ServerProvider,
@@ -292,3 +294,17 @@ export const selectionOf = (
     .map((candidate) => onboardingProjectKey(environmentId, candidate.path)),
   optedOut,
 });
+
+/**
+ * apps/web's welcomeOffersPhone: the phone joins this computer through T3 Connect, so only the
+ * primary's page offers it, with relay access and a policy that allows it.
+ */
+export const welcomeOffersPhone = (input: {
+  readonly isPrimary: boolean;
+  readonly canShare: boolean;
+  readonly policy: ManagedPolicySummary | undefined;
+}) =>
+  input.isPrimary &&
+  input.canShare &&
+  managedCapabilityDenial(input.policy, "remoteClients") === undefined &&
+  managedCapabilityDenial(input.policy, "connect") === undefined;
