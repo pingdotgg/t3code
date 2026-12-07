@@ -17,6 +17,7 @@ function NotesList({
   environmentId,
   match,
   canAddNotes,
+  composeMode,
   composerOpen,
   canUpdate,
   canDelete,
@@ -27,6 +28,7 @@ function NotesList({
   environmentId: EnvironmentId;
   match: Iter8PageMatch;
   canAddNotes: boolean;
+  composeMode: boolean;
   composerOpen: boolean;
   canUpdate: boolean;
   canDelete: boolean;
@@ -42,7 +44,9 @@ function NotesList({
         {composerOpen
           ? gt("No notes yet.")
           : canAddNotes
-            ? gt("No notes yet. Use Add note to pin one on the page.")
+            ? composeMode
+              ? gt("No notes yet. Use Add note to write one about this page.")
+              : gt("No notes yet. Use Add note to pin one on the page.")
             : gt("No notes yet. Open the page in a new tab to add notes with iter8.")}
       </p>
     );
@@ -92,6 +96,7 @@ export function Iter8ReviewPane({
   failed,
   view,
   canAddNotes,
+  composeMode = false,
   canUpdate,
   canDelete,
   focusedNoteId,
@@ -109,6 +114,8 @@ export function Iter8ReviewPane({
   failed: boolean;
   view: Iter8PaneView;
   canAddNotes: boolean;
+  /** Notes are written in a form, not pinned on the page. */
+  composeMode?: boolean;
   canUpdate: boolean;
   canDelete: boolean;
   focusedNoteId: string | null;
@@ -164,7 +171,7 @@ export function Iter8ReviewPane({
           {composer}
           {failed ? (
             <div className="flex flex-col items-start gap-2 px-2 py-3">
-              <p className="text-sm text-muted-foreground">
+              <p role="alert" className="text-sm text-muted-foreground">
                 {gt("Couldn't read iter8's review state.")}
               </p>
               <Button size="xs" variant="outline" onClick={onRetry}>
@@ -176,6 +183,7 @@ export function Iter8ReviewPane({
               environmentId={environmentId}
               match={match}
               canAddNotes={canAddNotes}
+              composeMode={composeMode}
               composerOpen={composer !== null}
               canUpdate={canUpdate}
               canDelete={canDelete}

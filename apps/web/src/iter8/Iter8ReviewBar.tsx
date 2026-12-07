@@ -128,7 +128,7 @@ function OpenInNewTab({
           render={
             <span
               tabIndex={0}
-              className="inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="inline-flex shrink-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             />
           }
         >
@@ -318,7 +318,7 @@ export function Iter8ReviewBar({
             render={
               <span
                 tabIndex={sendReason === null ? undefined : 0}
-                className="ms-1 inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                className="ms-1 inline-flex shrink-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               />
             }
           >

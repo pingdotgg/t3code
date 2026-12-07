@@ -70,7 +70,7 @@ export function Iter8NoteComposer({
 
   return (
     <div
-      className="flex flex-col gap-2 px-2 py-1.5"
+      className="mb-1 flex flex-col gap-2 border-b border-border px-2 pt-1.5 pb-2.5"
       role="group"
       aria-label={gt("New note")}
       onKeyDown={onKeyDown}

@@ -208,6 +208,7 @@ export function Iter8ReviewFrame({
     match,
     view,
     canAddNotes: pickNote !== null || composeAvailable,
+    composeMode: composeAvailable,
     canUpdate,
     canDelete,
     focusedNoteId,
@@ -299,9 +300,10 @@ export function Iter8ReviewFrame({
   const bindingLine = bindingView(binding, selectedOwner, (ownerId) =>
     setChosenOwner({ pageId: page.id, ownerId }),
   );
-  // The binding line already says no session is connected, so the bar does not repeat it.
+  // The binding line already says why the round has no session yet, so the bar does not repeat it.
   const bindingExplainsNotice =
-    bindingLine.kind === "none" && (blockedBy === "no-session" || blockedBy === "no-pairing");
+    (bindingLine.kind === "none" && (blockedBy === "no-session" || blockedBy === "no-pairing")) ||
+    (bindingLine.kind === "choose" && blockedBy === "choose-session");
 
   const send = async (input: Iter8SendRoundInput, refusalContext: Omit<Refusal, "reason">) => {
     setSendingPageId(input.pageId);

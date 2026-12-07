@@ -398,6 +398,9 @@ it("opens the note form from Add note where the browser cannot pick, and keeps O
   const addNote = screen.getByRole("button", { name: "Add note" });
   await expect.element(addNote).toBeEnabled();
   await expect.element(screen.getByRole("group", { name: "New note" })).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByText("No notes yet. Use Add note to write one about this page."))
+    .toBeVisible();
 
   await addNote.click();
   await expect.element(screen.getByRole("group", { name: "New note" })).toBeVisible();
@@ -762,6 +765,9 @@ it("shows a failed review read in the pane with a Retry that subscribes again", 
   using env = setup(failing);
   await using screen = await render(env.frame({ url: `${origin}/plans` }));
   await expect.element(screen.getByText("Couldn't read iter8's review state.")).toBeVisible();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Couldn't read iter8's review state.");
   await expect.element(screen.getByTestId("page")).toBeVisible();
   const before = reads;
   await screen.getByRole("button", { name: "Retry" }).click();
@@ -989,6 +995,8 @@ it("lets the reviewer choose among several sessions in the thread's folder befor
   await using screen = await render(env.frame({ url: `${origin}/plans`, threadCwd }));
   const sendButton = screen.getByRole("button", { name: "Send round" });
   await expect.element(sendButton).toBeDisabled();
+  await expect.element(sendButton).toHaveAccessibleDescription("Choose a session to pair with");
+  await expect.element(screen.getByRole("toolbar").getByRole("status")).not.toBeInTheDocument();
 
   await screen.getByRole("button", { name: "Choose a session to pair with" }).click();
   await screen.getByRole("menuitemradio", { name: "Second" }).click();
