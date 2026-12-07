@@ -23,6 +23,8 @@ const args: ListArgs = {
   serverProjects: [],
 };
 
+const machines = (...ids: ReadonlyArray<string>) => ids.map((id) => EnvironmentId.make(id));
+
 const withStorage = (entries: ReadonlyArray<readonly [string, string]>) => {
   const values = new Map(entries);
   vi.stubGlobal("window", {
@@ -65,7 +67,7 @@ describe("apps/web's pull request list snapshots", () => {
         [scopeOf("reviewing"), JSON.stringify({ laptop: answer([]) })],
       ]);
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
-      const restored = restoredList(args);
+      const restored = restoredList(args, machines("laptop", "box"));
       assert.strictEqual(restored?.page?.entries.length, entries.length);
       assert.deepStrictEqual(
         restored?.page?.entries.map((entry) => entry.environmentId),
@@ -74,7 +76,50 @@ describe("apps/web's pull request list snapshots", () => {
       assert.lengthOf(restored?.partitions?.authored ?? [], 1);
       assert.lengthOf(restored?.partitions?.reviewing ?? [], 0);
       // A search is never kept.
-      assert.isNull(restoredList({ ...args, query: "fix" }));
+      assert.isNull(restoredList({ ...args, query: "fix" }, machines("laptop", "box")));
+    }).pipe(Effect.scoped, Effect.provide(SourceControlApiFixtures.layerMemory)),
+  );
+
+  it.effect("a cold load shows only the machines the list reads now, in their order", () =>
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      const listed = yield* api.listPullRequests({ state: "open", involvement: "all" });
+      const entries = listed.entries.map(({ environmentId: _environmentId, ...entry }) => entry);
+      const answer = (rows: typeof entries) => ({
+        entries: rows,
+        viewers: {},
+        providers: [],
+        errors: [],
+        nextCursors: {},
+        truncated: false,
+      });
+      const scopeOf = (involvement: string) =>
+        `t3.pullRequests.listScope:${JSON.stringify({ state: "open", involvement, limit: 99 })}`;
+      // "gone" is saved in the scope but no longer read (disconnected, or another one picked).
+      withStorage([
+        [
+          scopeOf("all"),
+          JSON.stringify({
+            gone: answer(entries),
+            box: answer(entries.slice(0, 1)),
+            laptop: answer(entries.slice(1, 2)),
+          }),
+        ],
+        [scopeOf("authored"), JSON.stringify({ gone: answer(entries.slice(0, 1)) })],
+        [scopeOf("reviewing"), JSON.stringify({ gone: answer([]) })],
+      ]);
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+      const restored = restoredList(args, machines("laptop", "box"));
+      assert.deepStrictEqual(
+        restored?.page?.entries.map((entry) => [entry.environmentId, entry.number]),
+        [
+          ["laptop", entries[1]?.number],
+          ["box", entries[0]?.number],
+        ],
+      );
+      // Only the machine no longer read kept partitions, so none show.
+      assert.isNull(restored?.partitions);
+      assert.isNull(restoredList(args, machines("other")));
     }).pipe(Effect.scoped, Effect.provide(SourceControlApiFixtures.layerMemory)),
   );
 
@@ -106,12 +151,15 @@ describe("apps/web's pull request list snapshots", () => {
       assert.isFalse(values.has("t3.pullRequests.list:old"));
       // This app asks with the same fields in the same order, so it reads that scope back.
       assert.isNotNull(
-        restoredList({
-          ...args,
-          projectId: ProjectId.make("p"),
-          host: "github.com",
-          draft: "hide",
-        }),
+        restoredList(
+          {
+            ...args,
+            projectId: ProjectId.make("p"),
+            host: "github.com",
+            draft: "hide",
+          },
+          machines("laptop"),
+        ),
       );
     } finally {
       vi.unstubAllGlobals();

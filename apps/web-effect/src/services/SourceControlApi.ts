@@ -255,6 +255,11 @@ export class SourceControlApi extends Context.Service<
   SourceControlApi,
   {
     readonly listPullRequests: Op<ListInput<PullRequestListInput>, PullRequestListAnswer>;
+    /** The machines a list with this input reads now, in the order their answers merge. */
+    readonly listEnvironmentIds: (input: {
+      readonly environmentId?: EnvironmentId | undefined;
+      readonly cursors?: EnvironmentCursors | undefined;
+    }) => Effect.Effect<ReadonlyArray<EnvironmentId>>;
     readonly pullRequestListStats: Op<
       { readonly refs: ReadonlyArray<InEnvironment<PullRequestRef>> },
       PullRequestStatsAnswer
@@ -400,6 +405,7 @@ const make = Effect.gen(function* () {
   });
 
   return {
+    listEnvironmentIds: () => Effect.map(rpc.environmentId, (environmentId) => [environmentId]),
     listPullRequests: Effect.fnUntraced(function* ({
       environmentId: _environmentId,
       cursors,

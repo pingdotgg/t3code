@@ -79,7 +79,13 @@ export class RestoredPullRequestList extends Query.Service<RestoredPullRequestLi
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ filters }) => Effect.sync(() => restoredList(filters))),
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return ({ filters }) =>
+        Effect.map(api.listEnvironmentIds(listInput(filters, null)), (environmentIds) =>
+          restoredList(filters, environmentIds),
+        );
+    }),
   );
 }
 
@@ -129,13 +135,17 @@ function listInput(
 }
 
 /**
- * apps/web's restoredPullRequestList for an unsearched list: each environment's kept first page,
- * merged as live answers are, with its authored and review-requested partitions.
+ * apps/web's restoredPullRequestList for an unsearched list: the kept first page of each machine
+ * the list reads now, merged as live answers are, with its authored and review-requested
+ * partitions. A machine saved in the scope that the list no longer reads is left out.
  */
-export const restoredList = (args: ListArgs): RestoredList | null => {
+export const restoredList = (
+  args: ListArgs,
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): RestoredList | null => {
   if (args.query.length > 0) return null;
   const { environmentId: _environmentId, cursors: _cursors, ...input } = listInput(args, null);
-  const answers = restorePullRequestListAnswers(input);
+  const answers = restorePullRequestListAnswers(input, environmentIds);
   if (answers.length === 0) return null;
   const seen = new Set<string>();
   const hosts = new Set<string>();
@@ -148,7 +158,7 @@ export const restoredList = (args: ListArgs): RestoredList | null => {
     }),
   );
   const partition = (involvement: PullRequestInvolvement) => {
-    const kept = restorePullRequestListAnswers({ ...input, involvement });
+    const kept = restorePullRequestListAnswers({ ...input, involvement }, environmentIds);
     return kept.length === 0
       ? null
       : kept.flatMap(([environmentId, answer]) =>

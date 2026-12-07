@@ -1,5 +1,5 @@
 import {
-  EnvironmentId,
+  type EnvironmentId,
   type PullRequestListInput,
   PullRequestListResult,
 } from "@t3tools/contracts";
@@ -90,10 +90,17 @@ export function rememberPullRequestListAnswer(
   writeStoredText(LIST_SCOPE_INDEX_KEY, JSON.stringify(kept.slice(0, LIST_SCOPE_MAX_KEPT)));
 }
 
-/** Every environment's kept answer for `input`'s scope, or none when it has none. */
+/**
+ * apps/web's restorePullRequestList: the kept answers of `environmentIds`, the machines the list
+ * reads now, in that order. One without a kept answer is left out.
+ */
 export const restorePullRequestListAnswers = (
   input: PullRequestListInput,
-): ReadonlyArray<readonly [EnvironmentId, PullRequestListResult]> =>
-  Object.entries(readListScope(listScopeKey(input))).map(
-    ([environmentId, answer]) => [EnvironmentId.make(environmentId), answer] as const,
-  );
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<readonly [EnvironmentId, PullRequestListResult]> => {
+  const scope = readListScope(listScopeKey(input));
+  return environmentIds.flatMap((environmentId) => {
+    const answer = scope[environmentId];
+    return answer === undefined ? [] : [[environmentId, answer] as const];
+  });
+};

@@ -200,6 +200,7 @@ const make = Effect.gen(function* () {
   );
 
   return SourceControlApi.SourceControlApi.of({
+    listEnvironmentIds: listTargets,
     listPullRequests,
     pullRequestListStats,
     listIssues,
