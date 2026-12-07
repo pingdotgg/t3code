@@ -462,6 +462,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         Effect.andThen(snapshot.refresh),
         Effect.ignore,
       ),
+      canLogout: snapshot.getSnapshot.pipe(
+        Effect.map((current) => current.auth.canLogout !== false),
+      ),
     });
 
     // Same rules as Codex: serialised on the config directory that holds the

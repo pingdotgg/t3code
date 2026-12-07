@@ -3328,6 +3328,7 @@ it.layer(
           assert.strictEqual(status.status, "ready");
           assert.strictEqual(status.auth.type, type);
           assert.strictEqual(status.auth.label, label);
+          assert.strictEqual(status.auth.canLogout, false);
         }).pipe(
           Effect.provide(
             layerMockSpawner((args) => {

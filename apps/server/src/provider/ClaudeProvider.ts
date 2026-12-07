@@ -201,6 +201,27 @@ function claudeAuthMetadata(input: {
   return undefined;
 }
 
+const CLAUDE_ENVIRONMENT_TOKEN_SOURCES = new Set([
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "apiKeyHelper",
+]);
+
+/** `claude auth logout` clears only Claude's saved login, not credentials from env or settings. */
+function claudeLogoutEndsSignIn(
+  capabilities: Pick<ClaudeCapabilitiesProbe, "tokenSource" | "apiKeySource" | "apiProvider">,
+  customApiEndpoint: boolean,
+): boolean {
+  if (customApiEndpoint) return false;
+  if (capabilities.apiProvider !== undefined && capabilities.apiProvider !== "firstParty") {
+    return false;
+  }
+  if (hasApiKey(capabilities.apiKeySource)) {
+    return capabilities.apiKeySource === "/login managed key";
+  }
+  return !CLAUDE_ENVIRONMENT_TOKEN_SOURCES.has(capabilities.tokenSource ?? "");
+}
+
 function apiProviderAuthMetadata(
   apiProvider: string | undefined,
 ): { readonly type: string; readonly label: string } | undefined {
@@ -907,10 +928,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         ...(capabilities.email ? { email: capabilities.email } : {}),
         ...(capabilities.workspaceId ? { workspaceId: capabilities.workspaceId } : {}),
         ...(authMetadata ? authMetadata : {}),
-        // `claude auth logout` removes only a key saved by `/login`, not one from env or settings.
-        ...(authMetadata?.type === "apiKey" && capabilities.apiKeySource !== "/login managed key"
-          ? { canLogout: false }
-          : {}),
+        ...(claudeLogoutEndsSignIn(capabilities, customApiEndpoint) ? {} : { canLogout: false }),
       },
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
       usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,

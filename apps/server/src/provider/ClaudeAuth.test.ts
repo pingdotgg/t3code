@@ -71,6 +71,7 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
     onChanged: Effect.sync(() => {
       changes++;
     }),
+    canLogout: Effect.succeed(true),
   }).pipe(Effect.provideService(HostProcess.HomeDirectory, dir));
   const waitFor = (predicate: (state: ProviderAuthState) => boolean) =>
     controller

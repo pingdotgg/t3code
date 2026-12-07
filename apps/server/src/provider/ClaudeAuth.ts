@@ -81,6 +81,8 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
   readonly environment: NodeJS.ProcessEnv;
   /** Re-probes the provider after its sign-in changed. */
   readonly onChanged: Effect.Effect<void>;
+  /** False while the instance signs in with credentials `claude auth logout` cannot remove. */
+  readonly canLogout: Effect.Effect<boolean>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -322,5 +324,20 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
     authenticate,
     logout,
   });
-  return controller;
+  return {
+    ...controller,
+    logout: (stopSessions) =>
+      options.canLogout.pipe(
+        Effect.flatMap((canLogout) =>
+          canLogout
+            ? controller.logout(stopSessions)
+            : Effect.fail(
+                failure(
+                  "logout",
+                  "Claude is using credentials from this provider's environment or settings. Remove them there to disconnect it.",
+                ),
+              ),
+        ),
+      ),
+  } satisfies ProviderAuthController;
 });
