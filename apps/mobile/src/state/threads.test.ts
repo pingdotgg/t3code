@@ -42,7 +42,13 @@ vi.mock("./shell", async () => {
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
   const noHiddenTags = Atom.make(null);
-  return { serverEnvironment: { hiddenThreadTagsAtom: () => noHiddenTags } };
+  const noServerConfig = Atom.make(null);
+  return {
+    serverEnvironment: {
+      configValueAtom: () => noServerConfig,
+      hiddenThreadTagsAtom: () => noHiddenTags,
+    },
+  };
 });
 vi.mock("./presentation", async () => {
   const { Atom } = await import("effect/reactivity");

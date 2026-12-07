@@ -403,6 +403,50 @@ it.live.each([
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("finds indexed whole-word hits past the line preview", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-long-line-" });
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "long.ts"),
+      `${" ".repeat(600)}needle\n${" ".repeat(600)}needleSuffix\n`,
+    );
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (options: { wholeWord: boolean; useRegex: boolean }) =>
+      searchIndex
+        .searchContents({ query: "needle", limit: 10, caseSensitive: true, ...options })
+        .pipe(Effect.map((result) => result.matches.map((match) => match.lineNumber)));
+
+    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual([1, 2]);
+    expect(yield* search({ wholeWord: true, useRegex: false })).toEqual([1]);
+    expect(yield* search({ wholeWord: true, useRegex: true })).toEqual([1]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("finds plain whole-word phrase hits past the line preview", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-long-phrase-" });
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "long.ts"),
+      `${" ".repeat(600)}user.id\n${" ".repeat(600)}user.idle\n${" ".repeat(600)}User.Id here\n`,
+    );
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (options: { wholeWord: boolean; caseSensitive: boolean }) =>
+      searchIndex
+        .searchContents({ query: "user.id", limit: 10, useRegex: false, ...options })
+        .pipe(Effect.map((result) => result.matches.map((match) => match.lineNumber)));
+
+    expect(yield* search({ wholeWord: false, caseSensitive: true })).toEqual([1, 2]);
+    expect(yield* search({ wholeWord: true, caseSensitive: true })).toEqual([1]);
+    expect(yield* search({ wholeWord: true, caseSensitive: false })).toEqual([1, 3]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("maps fff content match ranges on non-UTF-8 lines", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
