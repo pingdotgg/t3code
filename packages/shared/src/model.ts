@@ -92,13 +92,8 @@ function canonicalModelSelectionOptions(
         selection.value,
       ],
     ),
-    (
-      [leftId, leftValue]: readonly [id: string, value: string | boolean],
-      [rightId, rightValue]: readonly [id: string, value: string | boolean],
-    ) => {
-      const idOrder = leftId.localeCompare(rightId);
-      return idOrder !== 0 ? idOrder : String(leftValue).localeCompare(String(rightValue));
-    },
+    // Stable sort: readers use the first entry for an id, so same-id order must survive.
+    ([leftId], [rightId]) => (leftId < rightId ? -1 : leftId > rightId ? 1 : 0),
   );
 }
 
@@ -121,12 +116,13 @@ export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection
  * `fastMode: false` for models with a fast toggle while mobile omits it, so off counts as unset.
  */
 export function draftModelPickMatchesThread(pick: ModelSelection, thread: ModelSelection): boolean {
-  const withoutFastModeOff = (selection: ModelSelection) =>
-    createModelSelection(
-      selection.instanceId,
-      selection.model,
-      selection.options?.filter((option) => option.id !== "fastMode" || option.value !== false),
-    );
+  const withoutFastModeOff = (selection: ModelSelection) => {
+    const fastMode = selection.options?.find((option) => option.id === "fastMode");
+    return createModelSelection(selection.instanceId, selection.model, [
+      ...(selection.options?.filter((option) => option.id !== "fastMode") ?? []),
+      ...(fastMode !== undefined && fastMode.value !== false ? [fastMode] : []),
+    ]);
+  };
   return modelSelectionsEqual(withoutFastModeOff(pick), withoutFastModeOff(thread));
 }
 
@@ -388,15 +384,15 @@ export function codexModelFamily(slug: string): string {
   return slug.startsWith("openai.gpt-") ? slug.slice("openai.".length) : slug;
 }
 
-export function formatCodexModelName(name: string): string {
-  return name.replace(/^gpt/i, "GPT").replace(/-([a-z])/g, (_, c) => "-" + c.toUpperCase());
-}
-
 export function formatModelSlugName(slug: string): string {
   const separator = slug.lastIndexOf("/") + 1;
   const prefix = slug.slice(0, separator);
   const name = slug.slice(separator);
-  if (/^gpt-\d/i.test(name)) return prefix + formatCodexModelName(name);
+  if (/^gpt-\d/i.test(name)) {
+    return (
+      prefix + name.replace(/^gpt/i, "GPT").replace(/-([a-z])/g, (_, c) => "-" + c.toUpperCase())
+    );
+  }
   if (!/^(claude-(opus|sonnet|haiku|fable)|gemini|grok|composer)-\d/i.test(name)) return slug;
   return (
     prefix +
@@ -577,19 +573,29 @@ export function resolvePromptInjectedEffort(
   return null;
 }
 
+// Command names allow any token without a second slash.
+const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
+
+/**
+ * Before further lines, the first line's indentation belongs to the code or outline they form, so
+ * only leading blank lines go. A slash command only runs at the very start, so it is never indented.
+ */
+export function trimMessageText(text: string): string {
+  const trimmed = text.replace(/^\s*\n/u, "").trimEnd();
+  const body = trimmed.trimStart();
+  return trimmed.includes("\n") && !SLASH_COMMAND_PATTERN.test(body) ? trimmed : body;
+}
+
 export function applyClaudePromptEffortPrefix(
   text: string,
   effort: string | null | undefined,
 ): string {
-  const trimmed = text.trim();
-  if (!trimmed) {
+  const trimmed = trimMessageText(text);
+  // Prefixing slash commands prevents Claude invocation.
+  if (!trimmed || effort !== "ultrathink" || SLASH_COMMAND_PATTERN.test(trimmed)) {
     return trimmed;
   }
-  // Prefixing slash commands prevents Claude invocation; command names allow any token without a second slash.
-  if (effort !== "ultrathink" || /^\/[^\s/]+(?:\s|$)/u.test(trimmed)) {
-    return trimmed;
-  }
-  if (trimmed.startsWith("Ultrathink:")) {
+  if (trimmed.trimStart().startsWith("Ultrathink:")) {
     return trimmed;
   }
   return `Ultrathink:\n${trimmed}`;

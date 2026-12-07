@@ -10,6 +10,10 @@ export function parseTimeOfDay(value: string): { hour: number; minute: number } 
   return { hour: Number(match[1]), minute: Number(match[2]) };
 }
 
+function effectiveIntervalMs(everyMs: number): number {
+  return Math.max(everyMs, MIN_SCHEDULED_TASK_INTERVAL_MS);
+}
+
 export function nextScheduledRunAt(
   schedule: ScheduledTaskSchedule,
   from: DateTime.DateTime,
@@ -24,7 +28,7 @@ export function nextScheduledRunAt(
   }
   if (schedule.type === "interval") {
     // Intervals advance elapsed time, including across daylight-saving changes.
-    return DateTime.addDuration(from, Math.max(schedule.everyMs, MIN_SCHEDULED_TASK_INTERVAL_MS));
+    return DateTime.addDuration(from, effectiveIntervalMs(schedule.everyMs));
   }
 
   const time = parseTimeOfDay(schedule.timeOfDay);
@@ -52,7 +56,9 @@ function weekdayKey(weekdays: ReadonlyArray<number> | undefined): string {
 
 export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedule): boolean {
   if (a.type === "interval") {
-    return b.type === "interval" && a.everyMs === b.everyMs;
+    return (
+      b.type === "interval" && effectiveIntervalMs(a.everyMs) === effectiveIntervalMs(b.everyMs)
+    );
   }
   if (a.type === "webhook") return b.type === "webhook";
   if (a.type === "once") return b.type === "once" && Date.parse(a.runAt) === Date.parse(b.runAt);
@@ -78,4 +84,21 @@ export function isMissedFixedTimeRun(
 ): boolean {
   if (schedule.type !== "fixed_time") return false;
   return DateTime.toEpochMillis(now) - DateTime.toEpochMillis(dueAt) > MISSED_FIXED_TIME_GRACE_MS;
+}
+
+/**
+ * The fixed-time slot that `now` is no more than the grace period past, if any. A server
+ * back after missing one slot can still be on time for a later one.
+ */
+export function currentFixedTimeSlot(
+  schedule: ScheduledTaskSchedule,
+  now: DateTime.DateTime,
+): DateTime.DateTime | null {
+  if (schedule.type !== "fixed_time") return null;
+  // The search starts after `from`, so start just before the earliest slot still on time.
+  const slot = nextScheduledRunAt(
+    schedule,
+    DateTime.subtract(now, { milliseconds: MISSED_FIXED_TIME_GRACE_MS + 1 }),
+  );
+  return slot !== null && DateTime.toEpochMillis(slot) <= DateTime.toEpochMillis(now) ? slot : null;
 }

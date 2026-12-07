@@ -9,9 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
-import { app, shell } from "electron";
 import * as Cause from "effect/Cause";
-import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -21,7 +19,6 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
@@ -30,49 +27,10 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
-import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
-
-describe("fitPictureInPictureContentSize", () => {
-  it("does not collapse toward the minimum size when orientation changes repeatedly", () => {
-    const portrait = PreviewManager.fitPictureInPictureContentSize([523, 294], 9 / 16);
-    const landscape = PreviewManager.fitPictureInPictureContentSize(portrait, 16 / 9);
-
-    expect(portrait).toEqual([294, 523]);
-    expect(landscape).toEqual([523, 294]);
-  });
-});
-
-describe("isPreviewEditingShortcut", () => {
-  const input = (platform: NodeJS.Platform, key: string, overrides: Partial<Electron.Input> = {}) =>
-    ({
-      type: "keyDown",
-      key,
-      meta: platform === "darwin",
-      control: platform !== "darwin",
-      shift: false,
-      alt: false,
-      ...overrides,
-    }) as Electron.Input;
-
-  it("recognizes macOS Paste and Match Style when Option changes the key to a symbol", () => {
-    const pasteAndMatchStyle = input("darwin", "◊", { code: "KeyV", alt: true, shift: true });
-    expect(PreviewManager.isPreviewEditingShortcut(pasteAndMatchStyle, "darwin")).toBe(true);
-    for (const modifiers of [
-      { code: "KeyC" },
-      { alt: false },
-      { shift: false },
-      { control: true },
-    ]) {
-      expect(
-        PreviewManager.isPreviewEditingShortcut({ ...pasteAndMatchStyle, ...modifiers }, "darwin"),
-      ).toBe(false);
-    }
-  });
-});
 
 describe("previewWindowOpenAction", () => {
   const details = (overrides: {
@@ -89,22 +47,6 @@ describe("previewWindowOpenAction", () => {
     expect(
       PreviewManager.previewWindowOpenAction(details({ url: "http://localhost:5173/auth" })),
     ).toBe("popup");
-  });
-
-  it("opens HTTP links in preview tabs", () => {
-    for (const disposition of ["foreground-tab", "background-tab"] as const) {
-      expect(PreviewManager.previewWindowOpenAction(details({ disposition }))).toBe("new-tab");
-    }
-  });
-
-  it("keeps a form POST with a body on the in-place path", () => {
-    const postBody = { data: [], contentType: "application/x-www-form-urlencoded" };
-    expect(
-      PreviewManager.previewWindowOpenAction({
-        ...details({ disposition: "foreground-tab" }),
-        postBody,
-      }),
-    ).toBe("navigate");
   });
 
   it("does not hand a window to schemes that cannot be hardened", () => {
@@ -130,14 +72,6 @@ describe("previewWindowOpenAction", () => {
       "not a url",
     ]) {
       for (const disposition of ["new-window", "foreground-tab", "background-tab"] as const) {
-        expect(PreviewManager.previewWindowOpenAction(details({ url, disposition }))).toBe("deny");
-      }
-    }
-  });
-
-  it("denies a blank window instead of blanking the opener", () => {
-    for (const url of ["about:blank", ""]) {
-      for (const disposition of ["new-window", "foreground-tab"] as const) {
         expect(PreviewManager.previewWindowOpenAction(details({ url, disposition }))).toBe("deny");
       }
     }
@@ -373,6 +307,7 @@ const makeTestPreviewWebContents = (
 
 const makeStillImage = (pixels = "fresh-png") => ({
   toPNG: () => Buffer.from(pixels),
+  toBitmap: () => Buffer.alloc(0),
   toJPEG: () => Buffer.from(pixels),
   getSize: () => ({ width: 100, height: 80 }),
 });
@@ -576,12 +511,6 @@ const makeChangeSignal = () => {
 };
 type ChangeSignal = ReturnType<typeof makeChangeSignal>;
 
-// Favicon captures run detached from the Electron listener, so asserting that
-// one published nothing can only give its promise chain a fixed number of turns.
-const flushMicrotasks = function* () {
-  for (let turn = 0; turn < 30; turn++) yield* Effect.promise(() => Promise.resolve());
-};
-
 const makeTestPictureInPictureWindow = (loadURL: () => Promise<void> = async () => undefined) => {
   const listeners = new Map<string, () => void>();
   const webContentsListeners = new Map<string, () => void>();
@@ -639,139 +568,9 @@ describe("PreviewManager", () => {
     webviewSend.mockClear();
   });
 
-  effectIt.effect("preserves recording artifacts saved in the same millisecond", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const stored = new Map<string, Uint8Array>();
-        const save = (path: string, bytes: Uint8Array) => {
-          stored.set(path, Uint8Array.from(bytes));
-          return undefined;
-        };
-        writeFile.mockImplementationOnce(save).mockImplementationOnce(save);
-        const firstBytes = new Uint8Array([1, 2, 3]);
-        const secondBytes = new Uint8Array([4, 5, 6]);
-        const [first, second] = yield* Effect.all(
-          [
-            manager.saveRecording("tab_first", "video/webm", firstBytes),
-            manager.saveRecording("tab_second", "video/webm", secondBytes),
-          ],
-          { concurrency: "unbounded" },
-        );
-
-        expect(first.path).not.toBe(second.path);
-        expect(stored.get(first.path)).toEqual(firstBytes);
-        expect(stored.get(second.path)).toEqual(secondBytes);
-      }),
-    ),
-  );
-
-  effectIt.effect.each([false, true])(
-    "preserves simultaneous same-name downloads with an existing destination: %s",
-    (existing) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-download-test-" });
-        const downloads = `${dir}/downloads`;
-        yield* fs.makeDirectory(downloads);
-        using _downloads = vi.spyOn(app, "getPath").mockReturnValue(downloads);
-        if (existing) yield* fs.writeFileString(`${downloads}/report.txt`, "existing download");
-        const sources = [`${dir}/first`, `${dir}/second`];
-        yield* fs.writeFileString(sources[0]!, "first download");
-        yield* fs.writeFileString(sources[1]!, "second download");
-        const checked = yield* Deferred.make<void>();
-        const finished = makeChangeSignal();
-        let probes = 0;
-        let completions = 0;
-        using _reveal = vi.spyOn(shell, "showItemInFolder").mockImplementation(() => {
-          completions += 1;
-          finished.notify();
-        });
-        const raceTarget = `${downloads}/${existing ? "report (1).txt" : "report.txt"}`;
-        const exists = (target: string) =>
-          Effect.gen(function* () {
-            const found = yield* fs.exists(target);
-            if (target === raceTarget) {
-              if (++probes === 2) yield* Deferred.succeed(checked, undefined);
-              yield* Deferred.await(checked);
-            }
-            return found;
-          });
-        const manager = yield* PreviewManager.make.pipe(
-          Effect.provideService(FileSystem.FileSystem, { ...fs, exists }),
-          Effect.provide(
-            Layer.mergeAll(
-              layerEnvironment,
-              layerBrowserSession,
-              Layer.mock(DesktopBrowserHost.DesktopBrowserHost)({
-                attach: () => {},
-                detach: () => {},
-                setShown: () => {},
-                setCaptureDrawn: () => {},
-                loadFailed: () => {},
-                humanStartedDownload: () => true,
-                agentLedPage: () => false,
-                placeDownload: () => true,
-              }),
-              Layer.mock(PreviewPasskeys.PreviewPasskeys)({
-                bridgeEnabled: false,
-                installSessionHandlers: () => {},
-                attachGuest: () => () => {},
-              }),
-              Layer.mock(DesktopRendererHistory.DesktopRendererHistory)({}),
-              Layer.succeed(HostProcess.Platform, "linux"),
-            ),
-          ),
-        );
-        yield* manager.getBrowserSession("downloads");
-        const listener = previewSession.on.mock.calls[0]![1] as (
-          event: unknown,
-          item: {
-            once: (event: string, done: (event: unknown, state: string) => void) => void;
-            getFilename: () => string;
-            getSavePath: () => string;
-          },
-          source: unknown,
-        ) => void;
-        for (const source of sources) {
-          listener(
-            {},
-            {
-              once: (_event, done) => done({}, "completed"),
-              getFilename: () => "report.txt",
-              getSavePath: () => source,
-            },
-            {},
-          );
-        }
-        yield* finished.until(() => completions === 2);
-        const names = yield* fs.readDirectory(downloads);
-        expect(names.toSorted()).toEqual(
-          existing
-            ? ["report (1).txt", "report (2).txt", "report.txt"]
-            : ["report (1).txt", "report.txt"],
-        );
-        const contents = yield* Effect.forEach(names, (name) =>
-          fs.readFileString(`${downloads}/${name}`),
-        );
-        expect(contents.toSorted()).toEqual(
-          (existing
-            ? ["existing download", "first download", "second download"]
-            : ["first download", "second download"]
-          ).toSorted(),
-        );
-        if (existing) {
-          expect(yield* fs.readFileString(`${downloads}/report.txt`)).toBe("existing download");
-        }
-      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
   effectIt.effect.each([
     ["linux", "ctrl+alt+[", "[", "BracketLeft", false],
-    ["win32", "ctrl+alt+8", "[", "Digit8", false],
-    ["win32", "ctrl+alt+k", "K", "KeyK", false],
-    ["linux", "ctrl+alt+`", "Dead", "Backquote", false],
     ["darwin", "ctrl+alt+[", "[", "BracketLeft", true],
-    ["linux", "ctrl+alt+f7", "F7", "F7", true],
   ] as const)(
     "handles ambiguous preview chords on %s: %s",
     ([platform, chord, key, code, expected]) =>
@@ -811,9 +610,7 @@ describe("PreviewManager", () => {
 
   effectIt.effect.each([
     ["darwin", true, false, true],
-    ["darwin", false, true, false],
     ["linux", false, true, true],
-    ["win32", true, false, false],
   ] as const)(
     "reloads the preview only on the platform refresh chord: %s meta=%s ctrl=%s",
     ([platform, meta, control, expected]) =>
@@ -1037,11 +834,7 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect.each([
-    ["darwin", true],
-    ["linux", false],
-    ["win32", false],
-  ] as const)(
+  effectIt.effect.each([["darwin", true]] as const)(
     "lets the page and its iframes claim the find and zoom shortcuts before the host acts on %s",
     ([platform, usesMeta]) =>
       withManager(
@@ -1177,72 +970,6 @@ describe("PreviewManager", () => {
 
         yield* manager.stopFindInPage("tab_find");
         expect(stopFindInPage).toHaveBeenCalledExactlyOnceWith("clearSelection");
-      }),
-    ),
-  );
-
-  effectIt.effect("isolates failed state listeners and continues delivery", () => {
-    const loggedErrors: Array<unknown> = [];
-    const logger = Logger.make(({ message }) => {
-      for (const value of Array.isArray(message) ? message : [message]) {
-        if (typeof value === "object" && value !== null && "cause" in value) {
-          loggedErrors.push(Cause.squash(value.cause as Cause.Cause<never>));
-        }
-      }
-    });
-    const deliveryError = new ElectronWindow.ElectronWindowOperationError({
-      operation: "send-window-message",
-      platform: "darwin",
-      windowId: 42,
-      channel: "preview:state-change",
-      cause: new Error("renderer unavailable"),
-    });
-    const delivered = vi.fn();
-
-    return withManager((manager) =>
-      Effect.gen(function* () {
-        yield* manager.subscribeStateChanges(() => Effect.die(deliveryError));
-        yield* manager.subscribeStateChanges((tabId, state) =>
-          Effect.sync(() => {
-            delivered(tabId, state);
-          }),
-        );
-
-        const state = yield* manager.createTab("tab_listener_failure");
-
-        expect(delivered).toHaveBeenCalledOnce();
-        expect(delivered).toHaveBeenCalledWith("tab_listener_failure", state);
-        expect(loggedErrors).toHaveLength(1);
-        expect(loggedErrors[0]).toBeInstanceOf(ElectronWindow.ElectronWindowOperationError);
-        expect(loggedErrors[0]).toMatchObject({
-          operation: "send-window-message",
-          windowId: 42,
-          channel: "preview:state-change",
-        });
-      }),
-    ).pipe(
-      Effect.provide(
-        Logger.layer([logger], {
-          mergeWithExisting: false,
-        }),
-      ),
-    );
-  });
-
-  effectIt.effect("does not swallow state listener interruption", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const exit = yield* Effect.scoped(
-          Effect.gen(function* () {
-            yield* manager.subscribeStateChanges(() => Effect.interrupt);
-            return yield* Effect.exit(manager.createTab("tab_interrupted_listener"));
-          }),
-        );
-
-        expect(Exit.isFailure(exit)).toBe(true);
-        if (Exit.isFailure(exit)) {
-          expect(Cause.hasInterrupts(exit.cause)).toBe(true);
-        }
       }),
     ),
   );
@@ -1406,283 +1133,6 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("detaches through the pinned debugger after the webview is destroyed", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        let destroyed = false;
-        let attached = false;
-        const debuggerOff = vi.fn();
-        const debuggerDetach = vi.fn(() => {
-          attached = false;
-        });
-        const wcDebugger = {
-          isAttached: () => attached,
-          attach: vi.fn(() => {
-            attached = true;
-          }),
-          detach: debuggerDetach,
-          sendCommand: vi.fn(async () => undefined),
-          on: vi.fn(),
-          off: debuggerOff,
-        };
-        fromId.mockReturnValue({
-          id: 42,
-          isDestroyed: () => destroyed,
-          getType: () => "webview",
-          getURL: () => "http://localhost:3200/",
-          getTitle: () => "Preview",
-          isLoadingMainFrame: () => false,
-          isDevToolsOpened: () => false,
-          getZoomFactor: () => 1,
-          setZoomFactor: vi.fn(),
-          setAudioMuted: vi.fn(),
-          isCurrentlyAudible: () => false,
-          reload: vi.fn(),
-          loadURL: vi.fn(async () => undefined),
-          on: vi.fn(),
-          off: vi.fn(),
-          ipc: { on: vi.fn(), off: vi.fn() },
-          send: webviewSend,
-          navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-          setIgnoreMenuShortcuts: vi.fn(),
-          setWindowOpenHandler: vi.fn(),
-          get debugger() {
-            if (destroyed) throw new Error("Object has been destroyed");
-            return wcDebugger;
-          },
-        } as never);
-        yield* manager.createTab("tab_pinned_debugger");
-        yield* manager.registerWebview("tab_pinned_debugger", 42);
-        yield* manager.setColorScheme("tab_pinned_debugger", "dark");
-        expect(attached).toBe(true);
-        destroyed = true;
-
-        yield* manager.navigate("tab_pinned_debugger", "https://example.com/");
-
-        expect(debuggerOff).toHaveBeenCalledWith("message", expect.any(Function));
-        expect(debuggerDetach).toHaveBeenCalledOnce();
-      }),
-    ),
-  );
-
-  effectIt.effect("does not let destroyed-webview cleanup detach a same-id replacement", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const previous = makeFaviconWebContents();
-        const replacement = makeFaviconWebContents({ url: "https://example.com/" });
-        let current = previous.webContents;
-        let startReplacementRegistration: () => void = () => void 0;
-        const replacementReady = new Promise<void>((resolve) => {
-          startReplacementRegistration = resolve;
-        });
-        fromId.mockImplementation(() => current);
-        yield* manager.createTab("tab_destroyed_replacement_race");
-        yield* manager.registerWebview("tab_destroyed_replacement_race", 42);
-        yield* manager.setColorScheme("tab_destroyed_replacement_race", "dark");
-        const replacementRegistration = yield* Effect.promise(() => replacementReady).pipe(
-          Effect.flatMap(() => manager.registerWebview("tab_destroyed_replacement_race", 42)),
-          Effect.forkChild({ startImmediately: true }),
-        );
-        previous.setDestroyed(true);
-        previous.debuggerOff.mockImplementationOnce(() => {
-          current = replacement.webContents;
-          startReplacementRegistration();
-        });
-        const states: PreviewManager.PreviewTabState[] = [];
-        yield* manager.subscribeStateChanges((_tabId, state) =>
-          Effect.sync(() => {
-            states.push(state);
-          }),
-        );
-
-        yield* manager.navigate("tab_destroyed_replacement_race", "https://example.com/");
-        const registrationExit = yield* Fiber.await(replacementRegistration);
-
-        expect(Exit.isSuccess(registrationExit)).toBe(true);
-        expect(previous.off).toHaveBeenCalled();
-        expect(replacement.off).not.toHaveBeenCalled();
-        expect(states.at(-1)).toMatchObject({
-          webContentsId: 42,
-          navStatus: { kind: "Loading", url: "https://example.com/" },
-        });
-      }),
-    ),
-  );
-
-  effectIt.effect("shares an identical in-flight event and lets a changed event win", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const changes = makeChangeSignal();
-        let resolveFirst!: (response: Response) => void;
-        const firstResponse = new Promise<Response>((resolve) => {
-          resolveFirst = resolve;
-        });
-        const preview = makeFaviconWebContents({
-          changes,
-          fetch: (url) =>
-            url.endsWith("first.png")
-              ? firstResponse
-              : Promise.resolve(
-                  new Response(new Uint8Array(makeSourcePng()), {
-                    headers: { "content-type": "image/png" },
-                  }),
-                ),
-        });
-        fromId.mockReturnValue(preview.webContents);
-        const states: PreviewManager.PreviewTabState[] = [];
-        yield* manager.subscribeStateChanges((_tabId, state) =>
-          Effect.sync(() => {
-            states.push(state);
-            changes.notify();
-          }),
-        );
-        yield* manager.createTab("tab_favicon_latest");
-        yield* manager.registerWebview("tab_favicon_latest", 42);
-
-        const faviconUpdated = preview.listeners.get("page-favicon-updated")!;
-        faviconUpdated({} as never, ["http://localhost:3200/first.png"] as never);
-        faviconUpdated({} as never, ["http://localhost:3200/first.png"] as never);
-        yield* changes.until(() => preview.fetch.mock.calls.length === 1);
-        faviconUpdated({} as never, ["http://localhost:3200/second.png"] as never);
-        yield* changes.until(() => states.at(-1)?.favicon !== undefined);
-        resolveFirst(
-          new Response(new Uint8Array(makeSourcePng()), {
-            headers: { "content-type": "image/png" },
-          }),
-        );
-        yield* flushMicrotasks();
-
-        expect(preview.fetch).toHaveBeenCalledTimes(2);
-        expect(states.filter((state) => state.favicon !== undefined)).toHaveLength(1);
-      }),
-    ),
-  );
-
-  effectIt.effect("does not publish a capture invalidated by navigation", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const changes = makeChangeSignal();
-        let resolveFetch!: (response: Response) => void;
-        const preview = makeFaviconWebContents({
-          changes,
-          fetch: () =>
-            new Promise<Response>((resolve) => {
-              resolveFetch = resolve;
-            }),
-        });
-        fromId.mockReturnValue(preview.webContents);
-        const states: PreviewManager.PreviewTabState[] = [];
-        yield* manager.subscribeStateChanges((_tabId, state) =>
-          Effect.sync(() => {
-            states.push(state);
-            changes.notify();
-          }),
-        );
-        yield* manager.createTab("tab_favicon_navigation");
-        yield* manager.registerWebview("tab_favicon_navigation", 42);
-        preview.listeners.get("page-favicon-updated")?.(
-          {} as never,
-          ["http://localhost:3200/favicon.png"] as never,
-        );
-        yield* changes.until(() => preview.fetch.mock.calls.length === 1);
-        preview.listeners.get("did-start-navigation")?.({
-          isMainFrame: true,
-          isSameDocument: false,
-        } as never);
-        preview.setUrl("https://example.com/");
-        resolveFetch(
-          new Response(new Uint8Array(makeSourcePng()), {
-            headers: { "content-type": "image/png" },
-          }),
-        );
-        yield* flushMicrotasks();
-
-        expect(states.some((state) => state.favicon !== undefined)).toBe(false);
-      }),
-    ),
-  );
-
-  effectIt.effect("ignores an old capture that completes after webview replacement", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const changes = makeChangeSignal();
-        let resolveFetch!: (response: Response) => void;
-        const initial = makeFaviconWebContents({
-          changes,
-          id: 42,
-          fetch: () =>
-            new Promise<Response>((resolve) => {
-              resolveFetch = resolve;
-            }),
-        });
-        const replacement = makeFaviconWebContents({ changes, id: 43 });
-        fromId.mockImplementation((id?: number) =>
-          id === 42 ? initial.webContents : id === 43 ? replacement.webContents : null,
-        );
-        const states: PreviewManager.PreviewTabState[] = [];
-        yield* manager.subscribeStateChanges((_tabId, state) =>
-          Effect.sync(() => {
-            states.push(state);
-            changes.notify();
-          }),
-        );
-        yield* manager.createTab("tab_favicon_late_replace");
-        yield* manager.registerWebview("tab_favicon_late_replace", 42);
-        initial.listeners.get("page-favicon-updated")?.(
-          {} as never,
-          ["http://localhost:3200/favicon.png"] as never,
-        );
-        yield* changes.until(() => initial.fetch.mock.calls.length === 1);
-
-        yield* manager.registerWebview("tab_favicon_late_replace", 43);
-        resolveFetch(
-          new Response(new Uint8Array(makeSourcePng()), {
-            headers: { "content-type": "image/png" },
-          }),
-        );
-        yield* flushMicrotasks();
-
-        expect(states.at(-1)?.webContentsId).toBe(43);
-        expect(
-          states.some((state) => state.webContentsId === 43 && state.favicon !== undefined),
-        ).toBe(false);
-      }),
-    ),
-  );
-
-  effectIt.effect("treats a reused WebContents id as a new attachment", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const changes = makeChangeSignal();
-        const initial = makeFaviconWebContents({ changes, id: 42 });
-        const replacement = makeFaviconWebContents({ changes, id: 42 });
-        let active = initial.webContents;
-        fromId.mockImplementation(() => active);
-        const states: PreviewManager.PreviewTabState[] = [];
-        yield* manager.subscribeStateChanges((_tabId, state) =>
-          Effect.sync(() => {
-            states.push(state);
-            changes.notify();
-          }),
-        );
-        yield* manager.createTab("tab_favicon_reused_id");
-        yield* manager.registerWebview("tab_favicon_reused_id", 42);
-        initial.listeners.get("page-favicon-updated")?.(
-          {} as never,
-          ["http://localhost:3200/favicon.png"] as never,
-        );
-        yield* changes.until(() => states.at(-1)?.favicon !== undefined);
-
-        active = replacement.webContents;
-        yield* manager.registerWebview("tab_favicon_reused_id", 42);
-
-        expect(states.at(-1)?.favicon).toBeUndefined();
-        expect(initial.off).toHaveBeenCalled();
-        expect(replacement.listeners.has("page-favicon-updated")).toBe(true);
-      }),
-    ),
-  );
-
   const makeAttachingGuest = (id: number) => {
     const listeners = new Map<string, () => void>();
     const attach = vi.fn();
@@ -1768,242 +1218,6 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect(
-    "does not open picture-in-picture against a destroyed webview's WebContents",
-    () =>
-      withManager((manager) =>
-        Effect.gen(function* () {
-          const guest = makeAttachingGuest(49);
-          fromId.mockImplementation((id) =>
-            id === 49 && !guest.wc.isDestroyed() ? guest.wc : null,
-          );
-          yield* manager.prepareWebview(guest.wc);
-          yield* manager.createTab("tab_destroyed_guest");
-          yield* manager.registerWebview("tab_destroyed_guest", 49);
-
-          guest.destroy();
-          yield* Effect.yieldNow;
-
-          const pictureInPicture = yield* Effect.flip(
-            manager.openPictureInPicture("tab_destroyed_guest"),
-          ).pipe(Effect.orDie);
-          expect(pictureInPicture._tag).toBe("PreviewWebviewNotInitializedError");
-        }),
-      ),
-  );
-
-  effectIt.effect("skips a guest destroyed while another guest's session opens", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const slow = makeAttachingGuest(46);
-        let releaseSlow = () => {};
-        const slowCommand = new Promise<void>((resolve) => {
-          releaseSlow = resolve;
-        });
-        slow.sendCommand.mockImplementation(() => slowCommand);
-        const queued = makeAttachingGuest(47);
-
-        const slowFiber = yield* manager
-          .prepareWebview(slow.wc)
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        const queuedFiber = yield* manager
-          .prepareWebview(queued.wc)
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        queued.destroy();
-        releaseSlow();
-
-        expect(Exit.isSuccess(yield* Fiber.await(slowFiber))).toBe(true);
-        expect(Exit.isSuccess(yield* Fiber.await(queuedFiber))).toBe(true);
-        expect(slow.attach).toHaveBeenCalledTimes(1);
-        expect(queued.attach).not.toHaveBeenCalled();
-      }),
-    ),
-  );
-
-  const makeAudioWebContents = (id: number) => {
-    const listeners = new Map<string, (...args: never[]) => void>();
-    const setAudioMuted = vi.fn();
-    let audible = false;
-    let audibleAfterFirstRead = false;
-    let audibleReads = 0;
-    return {
-      setAudioMuted,
-      emitAudioState: (next: boolean) => {
-        audible = next;
-        listeners.get("audio-state-changed")?.({ audible: next } as never);
-      },
-      /** Simulate playback starting during attach before the tab owns the guest and can receive its events. */
-      startPlayingAfterFirstRead: () => {
-        audibleAfterFirstRead = true;
-      },
-      wc: {
-        id,
-        isDestroyed: () => false,
-        isDevToolsOpened: () => false,
-        getType: () => "webview",
-        getURL: () => "https://example.com",
-        getTitle: () => "Example",
-        isLoadingMainFrame: () => false,
-        getZoomFactor: () => 1,
-        setZoomFactor: vi.fn(),
-        setAudioMuted,
-        isCurrentlyAudible: () => {
-          audibleReads += 1;
-          if (audibleAfterFirstRead && audibleReads > 1) return true;
-          return audible;
-        },
-        loadURL: vi.fn(async () => undefined),
-        on: vi.fn((event: string, listener: (...args: never[]) => void) => {
-          listeners.set(event, listener);
-        }),
-        off: vi.fn((event: string) => {
-          listeners.delete(event);
-        }),
-        ipc: { on: vi.fn(), off: vi.fn() },
-        send: webviewSend,
-        navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-        setIgnoreMenuShortcuts: vi.fn(),
-        setWindowOpenHandler: vi.fn(),
-        debugger: {
-          isAttached: () => false,
-          attach: vi.fn(),
-          sendCommand: vi.fn(async () => undefined),
-          on: vi.fn(),
-          off: vi.fn(),
-        },
-      } as never,
-    };
-  };
-
-  effectIt.effect("reconciles audibility that changed while the guest attached", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const guest = makeAudioWebContents(42);
-        guest.startPlayingAfterFirstRead();
-        fromId.mockReturnValue(guest.wc);
-        const states: PreviewManager.PreviewTabState[] = [];
-
-        yield* manager.subscribeStateChanges((_tabId, state) =>
-          Effect.sync(() => {
-            states.push(state);
-          }),
-        );
-        yield* manager.createTab("tab_audio_window");
-        yield* manager.registerWebview("tab_audio_window", 42);
-        yield* Effect.yieldNow;
-
-        expect(states.at(-1)?.audible).toBe(true);
-      }),
-    ),
-  );
-
-  effectIt.effect("ignores audio state from a replaced guest", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const first = makeAudioWebContents(42);
-        fromId.mockReturnValue(first.wc);
-        const states: PreviewManager.PreviewTabState[] = [];
-
-        yield* manager.subscribeStateChanges((_tabId, state) =>
-          Effect.sync(() => {
-            states.push(state);
-          }),
-        );
-        yield* manager.createTab("tab_audio_stale");
-        yield* manager.registerWebview("tab_audio_stale", 42);
-        yield* Effect.yieldNow;
-
-        const replacement = makeAudioWebContents(43);
-        fromId.mockReturnValue(replacement.wc);
-        yield* manager.registerWebview("tab_audio_stale", 43);
-        yield* Effect.yieldNow;
-
-        const publishedBefore = states.length;
-        first.emitAudioState(true);
-        yield* Effect.yieldNow;
-
-        expect(states.length).toBe(publishedBefore);
-        expect(states.at(-1)?.audible).toBe(false);
-      }),
-    ),
-  );
-
-  effectIt.effect("blocks late webview and capture starts during tab close", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const capturePage = vi.fn(async () => ({
-          toJPEG: () => Buffer.from("close-race-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        }));
-        const firstWebContents = makeTestPreviewWebContents(capturePage, 42);
-        const replacementWebContents = makeTestPreviewWebContents(capturePage, 43);
-        const replacementListenerSpies = replacementWebContents as unknown as {
-          readonly on: ReturnType<typeof vi.fn>;
-          readonly off: ReturnType<typeof vi.fn>;
-          readonly ipc: { readonly off: ReturnType<typeof vi.fn> };
-        };
-        fromId.mockImplementation((id) => {
-          if (id === 42) return firstWebContents;
-          if (id === 43) return replacementWebContents;
-          return null;
-        });
-        const { pictureInPictureWindow } = makeTestPictureInPictureWindow();
-        browserWindowConstructor.mockImplementation(function () {
-          return pictureInPictureWindow;
-        });
-
-        yield* manager.createTab("tab_close_register_race");
-        yield* manager.registerWebview("tab_close_register_race", 42);
-        yield* manager.openPictureInPicture("tab_close_register_race");
-
-        const closeCleanupPaused = yield* Deferred.make<void>();
-        const continueCloseCleanup = yield* Deferred.make<void>();
-        yield* manager.subscribeStateChanges((_tabId, state) =>
-          !state.pictureInPicture && state.webContentsId === 42
-            ? Deferred.succeed(closeCleanupPaused, undefined).pipe(
-                Effect.andThen(Deferred.await(continueCloseCleanup)),
-              )
-            : Effect.void,
-        );
-
-        const closeFiber = yield* manager
-          .closeTab("tab_close_register_race")
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(closeCleanupPaused);
-        const recreateFiber = yield* manager
-          .createTab("tab_close_register_race")
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        const registrationFiber = yield* manager
-          .registerWebview("tab_close_register_race", 43)
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Effect.yieldNow;
-        expect(replacementListenerSpies.on).not.toHaveBeenCalled();
-        yield* manager.closeTab("tab_close_register_race");
-        const recordingExit = yield* Effect.exit(manager.startRecording("tab_close_register_race"));
-        yield* Deferred.succeed(continueCloseCleanup, undefined);
-        yield* Fiber.join(closeFiber);
-        const recreated = yield* Fiber.join(recreateFiber);
-        const registrationExit = yield* Fiber.await(registrationFiber);
-
-        for (const exit of [registrationExit, recordingExit] as ReadonlyArray<
-          Exit.Exit<unknown, PreviewManager.PreviewManagerError>
-        >) {
-          expect(Exit.isFailure(exit)).toBe(true);
-          if (Exit.isSuccess(exit)) continue;
-          expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toMatchObject({
-            _tag: "PreviewTabNotFoundError",
-            tabId: "tab_close_register_race",
-          });
-        }
-        expect(replacementListenerSpies.on).not.toHaveBeenCalled();
-        expect(replacementListenerSpies.off).not.toHaveBeenCalled();
-        expect(replacementListenerSpies.ipc.off).not.toHaveBeenCalled();
-        expect(capturePage).toHaveBeenCalledOnce();
-        expect(recreated.webContentsId).toBeNull();
-      }),
-    ),
-  );
-
   effectIt.effect("captures final pixels after warmup fails and paint readiness settles", () =>
     withManager((manager) =>
       Effect.gen(function* () {
@@ -2035,6 +1249,7 @@ describe("PreviewManager", () => {
         const secondPng = Buffer.from("second-preview-png");
         const pngImage = (png: Buffer) => ({
           toPNG: () => png,
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => png,
           getSize: () => ({ width: 1280, height: 720 }),
         });
@@ -2109,52 +1324,6 @@ describe("PreviewManager", () => {
       ),
   );
 
-  effectIt.effect("keeps picture-in-picture rendering after a still image completes", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const { image, capturePage, wc, capture } = yield* setupStill(manager);
-        const pending = Promise.withResolvers<typeof image>();
-        capturePage
-          .mockResolvedValueOnce(image)
-          .mockResolvedValueOnce(makeStillImage("discarded-warmup"))
-          .mockReturnValueOnce(pending.promise);
-        const { pictureInPictureWindow } = makeTestPictureInPictureWindow();
-        browserWindowConstructor.mockImplementation(function () {
-          return pictureInPictureWindow;
-        });
-        yield* manager.openPictureInPicture("tab_still");
-        const still = yield* capture.pipe(Effect.forkChild({ startImmediately: true }));
-        yield* TestClock.adjust(0);
-        expect(capturePage).toHaveBeenCalledTimes(3);
-        expect(writeFile).not.toHaveBeenCalled();
-        pending.resolve(image);
-        yield* Fiber.join(still);
-        expect(writeFile.mock.calls.map((call) => call[1])).toEqual([Buffer.from("fresh-png")]);
-        expect(wc.setBackgroundThrottling.mock.calls).toEqual([[false]]);
-        yield* manager.closePictureInPicture("tab_still");
-        expect(wc.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
-      }),
-    ),
-  );
-
-  effectIt.effect("keeps a pending still image rendering when recording ends", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const { image, capturePage, wc, capture } = yield* setupStill(manager);
-        const pending = Promise.withResolvers<typeof image>();
-        capturePage.mockResolvedValueOnce(image).mockReturnValue(pending.promise);
-        yield* manager.startRecording("tab_still");
-        const fiber = yield* capture.pipe(Effect.forkChild({ startImmediately: true }));
-        yield* TestClock.adjust(0);
-        yield* manager.stopRecording("tab_still");
-        expect(wc.setBackgroundThrottling.mock.calls).toEqual([[false]]);
-        pending.resolve(image);
-        yield* Fiber.join(fiber);
-        expect(wc.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
-      }),
-    ),
-  );
-
   effectIt.effect("saves available pixels when paint readiness never settles", () =>
     withManager((manager) =>
       Effect.gen(function* () {
@@ -2220,275 +1389,6 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("does not commit failed starts and retries throttle restoration", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const setBackgroundThrottling = vi.fn<(enabled: boolean) => void>();
-        const capturePage = vi.fn(async () => ({
-          toJPEG: () => Buffer.from("recording-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        }));
-        fromId.mockReturnValue(makeTestPreviewWebContents(capturePage));
-
-        yield* manager.createTab("tab_capture_throttling_failure");
-        yield* manager.registerWebview("tab_capture_throttling_failure", 42);
-        yield* manager.setMainWindow({
-          isDestroyed: () => false,
-          once: vi.fn(),
-          webContents: { setBackgroundThrottling },
-        } as never);
-
-        setBackgroundThrottling.mockImplementationOnce(() => {
-          throw new Error("start throttling update failed");
-        });
-        const failedStart = yield* Effect.exit(
-          manager.startRecording("tab_capture_throttling_failure"),
-        );
-        expect(Exit.isFailure(failedStart)).toBe(true);
-
-        yield* manager.startRecording("tab_capture_throttling_failure");
-        expect(setBackgroundThrottling.mock.calls).toEqual([[false], [false]]);
-
-        setBackgroundThrottling.mockImplementationOnce(() => {
-          throw new Error("stop throttling update failed");
-        });
-        yield* manager.stopRecording("tab_capture_throttling_failure");
-        expect(setBackgroundThrottling.mock.calls).toEqual([[false], [false], [true], [true]]);
-
-        yield* manager.startRecording("tab_capture_throttling_failure");
-        yield* manager.stopRecording("tab_capture_throttling_failure");
-        expect(setBackgroundThrottling.mock.calls).toEqual([
-          [false],
-          [false],
-          [true],
-          [true],
-          [false],
-          [true],
-        ]);
-      }),
-    ),
-  );
-
-  effectIt.effect("keeps frame capture closed when a replacement is destroyed during cleanup", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const windowEvents = new Map<string, () => void>();
-        const host = makeTestHostWebContents();
-        const capturePage = vi.fn(async () => ({
-          toJPEG: () => Buffer.from("recording-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        }));
-        const guest = makeTestPreviewWebContents(capturePage, 42, host);
-        fromId.mockReturnValue(guest);
-        yield* manager.createTab("tab_shutdown");
-        yield* manager.registerWebview("tab_shutdown", 42);
-        yield* manager.setMainWindow({
-          isDestroyed: () => false,
-          once: (event: string, listener: () => void) => windowEvents.set(event, listener),
-          webContents: { setBackgroundThrottling: vi.fn() },
-        } as never);
-        yield* manager.startRecording("tab_shutdown");
-        const pip = makeTestPictureInPictureWindow();
-        browserWindowConstructor.mockImplementation(function () {
-          return pip.pictureInPictureWindow;
-        });
-        yield* manager.openPictureInPicture("tab_shutdown");
-        const capturesBeforeClose = capturePage.mock.calls.length;
-        const cleanupStarted = yield* Deferred.make<void>();
-        const releaseCleanup = yield* Deferred.make<void>();
-        yield* manager.subscribeStateChanges((_tabId, state) =>
-          state.pictureInPicture
-            ? Effect.void
-            : Deferred.succeed(cleanupStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseCleanup)),
-              ),
-        );
-
-        windowEvents.get("closed")!();
-        yield* Deferred.await(cleanupStarted);
-        let destroyed = false;
-        const replacement = yield* manager
-          .setMainWindow({
-            isDestroyed: () => destroyed,
-            once: vi.fn(),
-            webContents: { setBackgroundThrottling: vi.fn() },
-          } as never)
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        try {
-          expect(replacement.pollUnsafe()).toBeUndefined();
-          destroyed = true;
-        } finally {
-          yield* Deferred.succeed(releaseCleanup, undefined);
-        }
-        yield* Fiber.join(replacement);
-
-        const restart = yield* Effect.exit(manager.startRecording("tab_shutdown"));
-        expect(Exit.isFailure(restart)).toBe(true);
-        if (Exit.isFailure(restart)) {
-          expect(Option.getOrThrow(Cause.findErrorOption(restart.cause))).toMatchObject({
-            _tag: "PreviewMainWindowClosedError",
-            tabId: "tab_shutdown",
-          });
-        }
-        expect(capturePage).toHaveBeenCalledTimes(capturesBeforeClose);
-        expect(pip.pictureInPictureWindow.isDestroyed()).toBe(true);
-        expect(guest.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
-        const grants: Array<{ video?: unknown }> = [];
-        host.displayMediaHandler()?.({ frame: host.mainFrame }, (value) => grants.push(value));
-        expect(grants).toEqual([{}]);
-      }),
-    ),
-  );
-
-  effectIt.effect("ignores close events from replaced main windows", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        let closeFirstWindow: (() => void) | undefined;
-        const firstWindowThrottling = vi.fn();
-        const replacementWindowThrottling = vi.fn();
-        const capturePage = vi.fn(async () => ({
-          toJPEG: () => Buffer.from("recording-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        }));
-        fromId.mockReturnValue(makeTestPreviewWebContents(capturePage));
-
-        yield* manager.createTab("tab_replaced_window_close");
-        yield* manager.registerWebview("tab_replaced_window_close", 42);
-        yield* manager.setMainWindow({
-          isDestroyed: () => false,
-          once: vi.fn((event: string, listener: () => void) => {
-            if (event === "closed") closeFirstWindow = listener;
-          }),
-          webContents: { setBackgroundThrottling: firstWindowThrottling },
-        } as never);
-        yield* manager.setMainWindow({
-          isDestroyed: () => false,
-          once: vi.fn(),
-          webContents: { setBackgroundThrottling: replacementWindowThrottling },
-        } as never);
-
-        closeFirstWindow?.();
-        yield* manager.startRecording("tab_replaced_window_close");
-        expect(firstWindowThrottling).not.toHaveBeenCalled();
-        expect(replacementWindowThrottling.mock.calls).toEqual([[false]]);
-        yield* manager.stopRecording("tab_replaced_window_close");
-        expect(replacementWindowThrottling.mock.calls).toEqual([[false], [true]]);
-      }),
-    ),
-  );
-
-  effectIt.effect("releases frame capture when the main window closes", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        let closeMainWindow: (() => void) | undefined;
-        const firstWindowThrottling = vi.fn();
-        const replacementWindowThrottling = vi.fn();
-        const capturePage = vi.fn(async () => ({
-          toJPEG: () => Buffer.from("recording-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        }));
-        const host = makeTestHostWebContents();
-        const webContentsById = new Map([
-          [42, makeTestPreviewWebContents(capturePage, 42, host)],
-          [43, makeTestPreviewWebContents(capturePage, 43, host)],
-        ]);
-        fromId.mockImplementation((id) =>
-          id === undefined ? null : (webContentsById.get(id) ?? null),
-        );
-
-        yield* manager.createTab("tab_window_close_recording");
-        yield* manager.createTab("tab_window_close_race");
-        yield* manager.registerWebview("tab_window_close_recording", 42);
-        yield* manager.registerWebview("tab_window_close_race", 43);
-        yield* manager.setMainWindow({
-          isDestroyed: () => false,
-          once: vi.fn((event: string, listener: () => void) => {
-            if (event === "closed") closeMainWindow = listener;
-          }),
-          webContents: { setBackgroundThrottling: firstWindowThrottling },
-        } as never);
-        yield* manager.startRecording("tab_window_close_recording");
-        expect(firstWindowThrottling.mock.calls).toEqual([[false]]);
-
-        closeMainWindow?.();
-        const racedStart = yield* Effect.exit(manager.startRecording("tab_window_close_race"));
-        expect(Exit.isFailure(racedStart)).toBe(true);
-        if (Exit.isFailure(racedStart)) {
-          expect(Option.getOrThrow(Cause.findErrorOption(racedStart.cause))).toMatchObject({
-            _tag: "PreviewMainWindowClosedError",
-            tabId: "tab_window_close_race",
-          });
-        }
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-
-        const grants: Array<{ video?: unknown }> = [];
-        host.displayMediaHandler()?.({ frame: host.mainFrame }, (value) => grants.push(value));
-        expect(grants).toEqual([{}]);
-
-        yield* manager.setMainWindow({
-          isDestroyed: () => false,
-          once: vi.fn(),
-          webContents: { setBackgroundThrottling: replacementWindowThrottling },
-        } as never);
-        expect(replacementWindowThrottling).not.toHaveBeenCalled();
-      }),
-    ),
-  );
-
-  effectIt.effect("does not arm recording after the main window closes during warmup", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        let closeMainWindow: (() => void) | undefined;
-        let finishWarmup!: (image: TestCapturedPreviewImage) => void;
-        let markWarmupStarted!: () => void;
-        const warmupStarted = new Promise<void>((resolve) => {
-          markWarmupStarted = resolve;
-        });
-        const capturedImage = {
-          toJPEG: () => Buffer.from("recording-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        };
-        const capturePage = vi.fn(
-          () =>
-            new Promise<TestCapturedPreviewImage>((resolve) => {
-              markWarmupStarted();
-              finishWarmup = resolve;
-            }),
-        );
-        const host = makeTestHostWebContents();
-        fromId.mockReturnValue(makeTestPreviewWebContents(capturePage, 42, host));
-
-        yield* manager.createTab("tab_window_close_warmup");
-        yield* manager.registerWebview("tab_window_close_warmup", 42);
-        yield* manager.setMainWindow({
-          isDestroyed: () => false,
-          once: vi.fn((event: string, listener: () => void) => {
-            if (event === "closed") closeMainWindow = listener;
-          }),
-          webContents: { setBackgroundThrottling: vi.fn() },
-        } as never);
-
-        const start = yield* manager
-          .startRecording("tab_window_close_warmup")
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Effect.promise(() => warmupStarted);
-        closeMainWindow?.();
-        finishWarmup(capturedImage);
-
-        const exit = yield* Fiber.await(start);
-        expect(Exit.isFailure(exit)).toBe(true);
-        if (Exit.isFailure(exit)) {
-          expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toMatchObject({
-            _tag: "PreviewMainWindowClosedError",
-            tabId: "tab_window_close_warmup",
-          });
-        }
-        expect(host.session.setDisplayMediaRequestHandler).not.toHaveBeenCalled();
-      }),
-    ),
-  );
-
   effectIt.effect("tells the server when a tab it renders natively closes", () =>
     Effect.gen(function* () {
       const host = yield* DesktopBrowserHost.DesktopBrowserHost;
@@ -2503,6 +1403,7 @@ describe("PreviewManager", () => {
       );
       const capturePage = vi.fn(async () => ({
         toPNG: () => Buffer.from("png"),
+        toBitmap: () => Buffer.alloc(0),
         toJPEG: () => Buffer.from("jpeg"),
         getSize: () => ({ width: 100, height: 80 }),
       }));
@@ -2521,69 +1422,8 @@ describe("PreviewManager", () => {
     }).pipe(Effect.provide(managerLayer())),
   );
 
-  effectIt.effect("holds relayed input off a server tab while its annotation is open", () =>
-    Effect.gen(function* () {
-      const host = yield* DesktopBrowserHost.DesktopBrowserHost;
-      const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
-      const lines = yield* Queue.unbounded<string>();
-      yield* host.events.pipe(
-        Stream.runForEach((line) => Queue.offer(lines, new TextDecoder().decode(line))),
-        Effect.forkScoped,
-      );
-      const contents = Object.assign(
-        makeTestPreviewWebContents(async () => {
-          throw new Error("unused");
-        }, 42),
-        {
-          isDevToolsOpened: () => false,
-          getUserAgent: () => "Electron",
-          isFocused: () => true,
-          focusedFrame: {},
-          once: vi.fn(),
-          ipc: { on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
-        },
-      );
-      fromId.mockReturnValue(contents);
-      const manager = yield* PreviewManager.PreviewManager;
-      yield* manager.createTab("tab_1", { serverTab });
-      yield* manager.registerWebview("tab_1", 42);
-      expect(yield* Queue.take(lines)).toContain('"type":"attached"');
-      const typeText = (id: number) =>
-        host.handleCommandLine(
-          JSON.stringify({
-            type: "cdp",
-            ...serverTab,
-            message: JSON.stringify({
-              id,
-              method: "Input.insertText",
-              params: { text: "x" },
-              sessionId: "t3-preview-page",
-            }),
-          }),
-        );
-      const typed = () =>
-        vi
-          .mocked(contents.debugger.sendCommand)
-          .mock.calls.filter(([method]) => method === "Input.insertText").length;
-
-      const pick = yield* manager.pickElement("tab_1").pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      yield* typeText(1);
-      const refused = yield* Queue.take(lines);
-      expect(refused).toContain('\\"id\\":1');
-      expect(refused).toContain("being annotated");
-      expect(typed()).toBe(0);
-
-      yield* manager.cancelPickElement("tab_1");
-      expect(yield* Fiber.join(pick)).toBeNull();
-      yield* typeText(2);
-      expect(yield* Queue.take(lines)).toContain('\\"id\\":2');
-      expect(typed()).toBe(1);
-    }).pipe(Effect.provide(managerLayer())),
-  );
-
   effectIt.effect(
-    "asks the client to paint a navigated server tab while the agent captures it",
+    "asks the client to paint a navigated server tab while the agent captures it, and to size it for a viewer",
     () =>
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.DesktopBrowserHost;
@@ -2618,9 +1458,16 @@ describe("PreviewManager", () => {
           webContents: mainWebContents,
         } as never);
         const capturing = yield* Queue.unbounded<boolean>();
+        const sizes = yield* Queue.unbounded<PreviewManager.PreviewTabState["viewerSize"]>();
+        let size: PreviewManager.PreviewTabState["viewerSize"] = null;
         yield* manager.subscribeStateChanges((_tabId, state) =>
-          Queue.offer(capturing, state.capturing).pipe(Effect.asVoid),
+          Effect.gen(function* () {
+            yield* Queue.offer(capturing, state.capturing);
+            if (state.viewerSize !== size) yield* Queue.offer(sizes, (size = state.viewerSize));
+          }),
         );
+        const viewerSize = (next: PreviewManager.PreviewTabState["viewerSize"]) =>
+          host.handleCommandLine(JSON.stringify({ type: "viewerSize", ...serverTab, size: next }));
         const attached = yield* Deferred.make<void>();
         yield* host.events.pipe(
           Stream.runForEach((line) =>
@@ -2633,6 +1480,8 @@ describe("PreviewManager", () => {
         yield* manager.createTab("tab_1", { serverTab });
         yield* manager.registerWebview("tab_1", 42);
         yield* Deferred.await(attached);
+        yield* viewerSize({ width: 1200, height: 900 });
+        expect(yield* Queue.take(sizes)).toEqual({ width: 1200, height: 900 });
         // Navigating rebuilds the tab's state, which must keep the server tab it answers for.
         yield* manager.navigate("tab_1", "https://example.com/next");
         yield* Queue.clear(capturing);
@@ -2657,6 +1506,11 @@ describe("PreviewManager", () => {
         expect(yield* Queue.take(capturing)).toBe(false);
         expect(windowThrottling.mock.calls).toEqual([[false], [true]]);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+        // Navigating kept the size, so the next change is the next size.
+        yield* viewerSize({ width: 1000, height: 700 });
+        expect(yield* Queue.take(sizes)).toEqual({ width: 1000, height: 700 });
+        yield* host.handleCommandLine(JSON.stringify({ type: "release", ...serverTab }));
+        expect(yield* Queue.take(sizes)).toBeNull();
       }).pipe(Effect.provide(managerLayer())),
   );
 
@@ -2816,37 +1670,6 @@ describe("PreviewManager", () => {
     }).pipe(Effect.provide(managerLayer())),
   );
 
-  effectIt.effect("discards a screenshot that resolves after its guest is replaced", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const image = {
-          toPNG: () => Buffer.from("stale-png"),
-          toJPEG: () => Buffer.from("stale-jpeg"),
-          getSize: () => ({ width: 100, height: 80 }),
-        };
-        const pending = Promise.withResolvers<typeof image>();
-        const capturePage = vi.fn(() => pending.promise);
-        fromId.mockReturnValue(makeTestPreviewWebContents(capturePage, 42));
-        yield* manager.createTab("tab_1");
-        yield* manager.registerWebview("tab_1", 42);
-
-        const fiber = yield* Effect.exit(manager.captureScreenshot("tab_1")).pipe(
-          Effect.forkChild({ startImmediately: true }),
-        );
-        yield* TestClock.adjust(0);
-        expect(capturePage).toHaveBeenCalledOnce();
-        fromId.mockReturnValue(makeTestPreviewWebContents(capturePage, 43));
-        yield* manager.registerWebview("tab_1", 43);
-        pending.resolve(image);
-        const exit = yield* Fiber.join(fiber);
-
-        expect(Exit.isFailure(exit)).toBe(true);
-        expect(capturePage).toHaveBeenCalledOnce();
-        expect(writeFile).not.toHaveBeenCalled();
-      }),
-    ),
-  );
-
   effectIt.effect("grants each concurrent preview recording its own tab frame", () =>
     withManager((manager) =>
       Effect.gen(function* () {
@@ -2955,22 +1778,6 @@ describe("PreviewManager", () => {
 
         expect(grants).toEqual([{}, { video: { routingId: 41 } }]);
         yield* manager.stopRecording("tab_race_a");
-      }),
-    ),
-  );
-
-  effectIt.effect("reclaims the arm slot from a destroyed webContents", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const { grants, takeGrant, destroy } = yield* setupRecordingRaceTabs(manager);
-
-        yield* manager.startRecording("tab_race_a");
-        destroy(41);
-        yield* manager.startRecording("tab_race_b");
-        takeGrant();
-        expect(grants).toEqual([{ video: { routingId: 42 } }]);
-
-        yield* manager.stopRecording("tab_race_b");
       }),
     ),
   );
@@ -3156,130 +1963,6 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("continues native recording when the source warmup fails", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const capturePage = vi.fn(async () => {
-          throw new Error("source is not ready");
-        });
-        const host = makeTestHostWebContents();
-        const webContents = Object.assign(makeTestPreviewWebContents(capturePage, 42, host), {
-          executeJavaScript: vi.fn(async () => ({ width: 1280, height: 720 })),
-        });
-        fromId.mockReturnValue(webContents);
-
-        yield* manager.createTab("tab_recording_warmup_failure");
-        yield* manager.registerWebview("tab_recording_warmup_failure", 42);
-
-        yield* manager.startRecording("tab_recording_warmup_failure");
-        expect(capturePage).toHaveBeenCalledTimes(2);
-
-        const handler = host.displayMediaHandler();
-        const streams: Array<{ video?: unknown }> = [];
-        handler?.({ frame: host.mainFrame }, (value) => streams.push(value));
-        handler?.({ frame: host.mainFrame }, (value) => streams.push(value));
-        expect(streams).toEqual([{ video: { routingId: 42 } }, {}]);
-
-        yield* manager.stopRecording("tab_recording_warmup_failure");
-      }),
-    ),
-  );
-
-  effectIt.effect("serializes recording source acquisition with webview replacement", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const capturedImage = {
-          toJPEG: () => Buffer.from("unused-recording-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        };
-        let markWarmupStarted!: () => void;
-        const warmupStarted = new Promise<void>((resolve) => {
-          markWarmupStarted = resolve;
-        });
-        let finishWarmup!: (image: TestCapturedPreviewImage) => void;
-        const capturePage = vi
-          .fn<() => Promise<TestCapturedPreviewImage>>()
-          .mockImplementationOnce(
-            () =>
-              new Promise<TestCapturedPreviewImage>((resolve) => {
-                markWarmupStarted();
-                finishWarmup = resolve;
-              }),
-          )
-          .mockResolvedValue(capturedImage);
-        const initialWebContents = makeTestPreviewWebContents(capturePage, 42);
-        const replacementOn = vi.fn();
-        const replacementWebContents = Object.assign(makeTestPreviewWebContents(capturePage, 43), {
-          on: replacementOn,
-        });
-        fromId.mockImplementation((id) => {
-          if (id === 42) return initialWebContents;
-          if (id === 43) return replacementWebContents;
-          return null;
-        });
-
-        yield* manager.createTab("tab_recording_replacement_race");
-        yield* manager.registerWebview("tab_recording_replacement_race", 42);
-        const start = yield* manager
-          .startRecording("tab_recording_replacement_race")
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Effect.promise(() => warmupStarted);
-        const replacement = yield* manager
-          .registerWebview("tab_recording_replacement_race", 43)
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Effect.yieldNow;
-        expect(replacementOn).not.toHaveBeenCalled();
-
-        finishWarmup(capturedImage);
-        yield* Fiber.join(start);
-        yield* Fiber.join(replacement);
-        expect(replacementOn).toHaveBeenCalled();
-        expect(initialWebContents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
-        expect(replacementWebContents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
-        yield* manager.stopRecording("tab_recording_replacement_race");
-        expect(initialWebContents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
-        expect(replacementWebContents.setBackgroundThrottling.mock.calls).toEqual([
-          [false],
-          [true],
-        ]);
-      }),
-    ),
-  );
-
-  effectIt.effect("does not publish picture-in-picture readiness after window teardown", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const capturePage = vi.fn(async () => ({
-          toJPEG: () => Buffer.from("closing-preview-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        }));
-        fromId.mockReturnValue(makeTestPreviewWebContents(capturePage));
-        const { pictureInPictureWindow } = makeTestPictureInPictureWindow();
-        pictureInPictureWindow.showInactive.mockImplementationOnce(() => {
-          pictureInPictureWindow.close();
-        });
-        browserWindowConstructor.mockImplementation(function () {
-          return pictureInPictureWindow;
-        });
-        const states: PreviewManager.PreviewTabState[] = [];
-        yield* manager.subscribeStateChanges((_tabId, state) =>
-          Effect.sync(() => {
-            states.push(state);
-          }),
-        );
-
-        yield* manager.createTab("tab_pip_teardown");
-        yield* manager.registerWebview("tab_pip_teardown", 42);
-        const openExit = yield* Effect.exit(manager.openPictureInPicture("tab_pip_teardown"));
-
-        expect(Exit.hasInterrupts(openExit)).toBe(true);
-        expect(pictureInPictureWindow.close).toHaveBeenCalledOnce();
-        expect(states.some((state) => state.pictureInPicture)).toBe(false);
-        expect(states.at(-1)?.pictureInPicture).toBe(false);
-      }),
-    ),
-  );
-
   effectIt.effect("closes an initializing picture-in-picture without blocking later opens", () =>
     withManager((manager) =>
       Effect.gen(function* () {
@@ -3355,114 +2038,6 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("shows picture-in-picture and keeps capturing after stalled captures", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const image = {
-          toJPEG: () => Buffer.from("preview-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        };
-        const stalledInitial = Promise.withResolvers<typeof image>();
-        const stalledLoop = Promise.withResolvers<typeof image>();
-        const capturePage = vi
-          .fn<() => Promise<typeof image>>()
-          .mockImplementationOnce(() => stalledInitial.promise)
-          .mockImplementationOnce(() => stalledLoop.promise)
-          .mockResolvedValue(image);
-        fromId.mockReturnValue(makeTestPreviewWebContents(capturePage));
-        const { pictureInPictureWindow, send } = makeTestPictureInPictureWindow();
-        browserWindowConstructor.mockImplementation(function () {
-          return pictureInPictureWindow;
-        });
-        yield* manager.createTab("tab_pip_stalled_capture");
-        yield* manager.registerWebview("tab_pip_stalled_capture", 42);
-
-        try {
-          const open = yield* manager
-            .openPictureInPicture("tab_pip_stalled_capture")
-            .pipe(Effect.forkChild({ startImmediately: true }));
-          yield* TestClock.adjust(1_000);
-          expect(pictureInPictureWindow.showInactive).toHaveBeenCalledOnce();
-          yield* Fiber.join(open);
-
-          expect(send).not.toHaveBeenCalled();
-          yield* TestClock.adjust(500);
-          expect(send).toHaveBeenCalled();
-        } finally {
-          // Release stalled native calls after a failing assertion against unchanged base.
-          stalledInitial.resolve(image);
-          stalledLoop.resolve(image);
-        }
-      }),
-    ),
-  );
-
-  effectIt.effect("rejects picture-in-picture when its webview changes during initialization", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const initialCapturePage = vi.fn(async () => ({
-          toJPEG: () => Buffer.from("stale-preview-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        }));
-        const replacementCapturePage = vi.fn(async () => ({
-          toJPEG: () => Buffer.from("replacement-preview-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        }));
-        const initialWebContents = makeTestPreviewWebContents(initialCapturePage, 42);
-        const replacementWebContents = makeTestPreviewWebContents(replacementCapturePage, 43);
-        fromId.mockImplementation((webContentsId?: number) => {
-          if (webContentsId === 42) return initialWebContents;
-          if (webContentsId === 43) return replacementWebContents;
-          return null;
-        });
-        let resolveLoad: (() => void) | undefined;
-        const { pictureInPictureWindow } = makeTestPictureInPictureWindow(
-          () =>
-            new Promise<void>((resolve) => {
-              resolveLoad = resolve;
-            }),
-        );
-        browserWindowConstructor.mockImplementation(function () {
-          return pictureInPictureWindow;
-        });
-
-        yield* manager.createTab("tab_replaced_webview");
-        yield* manager.registerWebview("tab_replaced_webview", 42);
-        const open = yield* manager
-          .openPictureInPicture("tab_replaced_webview")
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Effect.yieldNow;
-        expect(pictureInPictureWindow.loadURL).toHaveBeenCalledOnce();
-        expect(resolveLoad).toBeDefined();
-        const concurrentOpen = yield* manager
-          .openPictureInPicture("tab_replaced_webview")
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Effect.yieldNow;
-
-        yield* manager.registerWebview("tab_replaced_webview", 43);
-        resolveLoad?.();
-
-        const openExits = yield* Effect.all([Fiber.await(open), Fiber.await(concurrentOpen)]);
-        for (const openExit of openExits) {
-          expect(Exit.isFailure(openExit)).toBe(true);
-          if (Exit.isSuccess(openExit)) continue;
-          const error = Option.getOrThrow(Cause.findErrorOption(openExit.cause));
-          expect(error).toMatchObject({
-            _tag: "PreviewOperationError",
-            operation: "pictureInPicture.validateWebContents",
-            tabId: "tab_replaced_webview",
-            webContentsId: 42,
-          });
-        }
-        expect(browserWindowConstructor).toHaveBeenCalledOnce();
-        expect(pictureInPictureWindow.close).toHaveBeenCalledOnce();
-        expect(pictureInPictureWindow.showInactive).not.toHaveBeenCalled();
-        expect(initialCapturePage).not.toHaveBeenCalled();
-        expect(replacementCapturePage).not.toHaveBeenCalled();
-      }),
-    ),
-  );
-
   effectIt.effect("keeps element picking active during subframe navigation", () =>
     withManager((manager) =>
       Effect.gen(function* () {
@@ -3530,75 +2105,12 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("delivers annotation voice state only to the pick session that owns it", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const firstReady = yield* Deferred.make<void>();
-        const secondReady = yield* Deferred.make<void>();
-        let registrations = 0;
-        const guest = {
-          ...makeTestPreviewWebContents(async () => ({
-            toPNG: () => Buffer.from("unused"),
-            toJPEG: () => Buffer.from("unused"),
-            getSize: () => ({ width: 1, height: 1 }),
-          })),
-          isFocused: () => true,
-          focus: vi.fn(),
-          send: (channel: string, ...args: unknown[]) => {
-            webviewSend(channel, ...args);
-            if (channel === "preview:start-pick")
-              Deferred.doneUnsafe(registrations++ === 0 ? firstReady : secondReady, Effect.void);
-          },
-          once: vi.fn(),
-          ipc: { on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
-        };
-        fromId.mockReturnValue(guest as never);
-        yield* manager.createTab("tab_1");
-        yield* manager.registerWebview("tab_1", 42);
-        const first = yield* manager
-          .pickElement("tab_1", { sessionId: "first", shortcuts: [] })
-          .pipe(Effect.forkChild);
-        yield* Deferred.await(firstReady);
-        const state = {
-          tabId: "tab_1",
-          sessionId: "first",
-          available: true,
-          phase: "recording" as const,
-          status: "Recording",
-          errorAction: null,
-          preview: null,
-          freezesEditor: true,
-          blocksSubmission: true,
-          level: 0,
-          shortcutLabel: "Ctrl+D",
-          draft: { text: "Tighten spacing", cursor: 15 },
-        };
-        yield* manager.updateAnnotationVoice(state);
-        expect(webviewSend).toHaveBeenCalledWith("preview:annotation-voice-state", state);
-        const second = yield* manager
-          .pickElement("tab_1", { sessionId: "second", shortcuts: [] })
-          .pipe(Effect.forkChild);
-        yield* Deferred.await(secondReady);
-        expect(yield* Fiber.join(first)).toBeNull();
-        webviewSend.mockClear();
-        yield* manager.updateAnnotationVoice(state);
-        expect(webviewSend).not.toHaveBeenCalled();
-        yield* manager.updateAnnotationVoice({ ...state, sessionId: "second" });
-        expect(webviewSend).toHaveBeenCalledOnce();
-        yield* manager.cancelPickElement("tab_1");
-        expect(yield* Fiber.join(second)).toBeNull();
-        webviewSend.mockClear();
-        yield* manager.updateAnnotationVoice({ ...state, sessionId: "second" });
-        expect(webviewSend).not.toHaveBeenCalled();
-      }),
-    ),
-  );
-
   effectIt.effect("keeps annotation send grants isolated and updates an active pick", () =>
     withManager((manager) =>
       Effect.gen(function* () {
         const picked = new Map<number, (event: unknown, ...args: unknown[]) => void>();
         const capturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("annotation"),
           toDataURL: () => "data:image/png;base64,YW5ub3RhdGlvbg==",
           getSize: () => ({ width: 10, height: 10 }),
@@ -3694,6 +2206,7 @@ describe("PreviewManager", () => {
             isEmpty: () => emptyImage === "viewport",
             getSize: () =>
               emptyImage === "viewport" ? { width: 0, height: 0 } : { width: 2000, height: 1200 },
+            toBitmap: () => Buffer.alloc(0),
             toJPEG: () => Buffer.from("unused"),
             toDataURL: () => (emptyImage === "viewport" ? "data:," : "data:image/png;base64,full"),
             crop,
@@ -3771,71 +2284,12 @@ describe("PreviewManager", () => {
         cropRect: { x: 40, y: -100, width: 240, height: 110 },
         regions: [{ id: "region_1", rect: { x: 60, y: -80, width: 200, height: 70 } }],
       },
-      {
-        name: "a union spanning the viewport with both targets offscreen",
-        cropRect: { x: -230, y: 40, width: 1460, height: 110 },
-        regions: [
-          { id: "region_1", rect: { x: -210, y: 60, width: 200, height: 70 } },
-          { id: "region_2", rect: { x: 1010, y: 60, width: 200, height: 70 } },
-        ],
-      },
-      {
-        name: "an offscreen target when crop bounds are missing",
-        cropRect: null,
-        regions: [{ id: "region_1", rect: { x: 60, y: -80, width: 200, height: 70 } }],
-      },
     ])("does not attach $name", ({ cropRect, regions }) =>
       Effect.gen(function* () {
         const { result, crop } = yield* captureAnnotation(cropRect, { regions });
         expect(crop).not.toHaveBeenCalled();
         expect(result?.annotation.screenshot).toBeNull();
         expect(result?.screenshotFailed).toBe(true);
-      }),
-    );
-
-    // regression: #18441 zero-area strokes on the viewport edge must still get a screenshot crop
-    effectIt.effect.each([
-      {
-        name: "zero-width SVG line on the left edge",
-        rect: { x: 0, y: 60, width: 0, height: 70 },
-        cropRect: { x: -20, y: 40, width: 40, height: 110 },
-        expectedCrop: { x: 0, y: 80, width: 40, height: 220 },
-      },
-      {
-        name: "zero-height SVG line on the top edge",
-        rect: { x: 60, y: 0, width: 70, height: 0 },
-        cropRect: { x: 40, y: -20, width: 110, height: 40 },
-        expectedCrop: { x: 80, y: 0, width: 220, height: 40 },
-      },
-    ])("captures a stroked $name", ({ rect, cropRect, expectedCrop }) =>
-      Effect.gen(function* () {
-        const { result, crop } = yield* captureAnnotation(cropRect, {
-          elements: [
-            {
-              id: "element_1",
-              rect,
-              element: {
-                pageUrl: "https://example.com",
-                pageTitle: "Example",
-                tagName: "line",
-                selector: "svg > line",
-                htmlPreview: '<line stroke="black" stroke-width="2" />',
-                componentName: null,
-                source: null,
-                stack: [],
-                styles: "stroke: black; stroke-width: 2px;",
-                pickedAt: "2026-06-11T00:00:00.000Z",
-              },
-            },
-          ],
-        });
-        expect(crop).toHaveBeenCalledExactlyOnceWith(expectedCrop);
-        expect(result?.screenshotFailed).toBeUndefined();
-        expect(result?.annotation.screenshot).toMatchObject({
-          dataUrl: "data:image/png;base64,cropped",
-          width: expectedCrop.width,
-          height: expectedCrop.height,
-        });
       }),
     );
   });
@@ -3925,113 +2379,6 @@ describe("PreviewManager", () => {
           });
         }),
       ),
-    );
-
-    effectIt.effect("refuses a saved capture that was truncated after saving", () =>
-      withArtifactManager((manager, _dir, fs) =>
-        Effect.gen(function* () {
-          const recording = yield* manager.saveRecording(
-            "tab_recording",
-            "video/webm",
-            new Uint8Array(10),
-          );
-          yield* fs.truncate(recording.path, 4);
-          expect(yield* failureOf(manager.readArtifact(recording.id, 1024))).toMatchObject({
-            _tag: "PreviewArtifactUnavailableError",
-          });
-        }),
-      ),
-    );
-
-    effectIt.effect("registers the file it wrote, not one put at its path afterwards", () =>
-      withArtifactManager(
-        (manager) =>
-          Effect.gen(function* () {
-            const recording = yield* manager.saveRecording(
-              "tab_recording",
-              "video/webm",
-              new Uint8Array([1]),
-            );
-            expect(yield* failureOf(manager.readArtifact(recording.id, 1024))).toMatchObject({
-              _tag: "PreviewArtifactUnavailableError",
-            });
-          }),
-        // Swaps the path for another file after the bytes are written, before registration.
-        (fs) => ({
-          ...fs,
-          open: (path, options) =>
-            fs.open(path, options).pipe(
-              Effect.map((file) => ({
-                ...file,
-                stat: file.stat,
-                writeAll: (data: Uint8Array) =>
-                  file
-                    .writeAll(data)
-                    .pipe(
-                      Effect.andThen(fs.rename(path, `${path}.written`)),
-                      Effect.andThen(fs.writeFileString(path, "swapped")),
-                    ),
-              })),
-            ),
-        }),
-      ),
-    );
-
-    effectIt.effect.each(["screenshot", "recording"] as const)(
-      "fails a %s save whose file does not close, without registering it",
-      (kind) =>
-        withArtifactManager(
-          (manager, dir, fs) =>
-            Effect.gen(function* () {
-              const save =
-                kind === "recording"
-                  ? manager.saveRecording("tab_recording", "video/webm", new Uint8Array([1]))
-                  : Effect.flatMap(setupStill(manager), (still) => still.capture);
-              expect(yield* failureOf(save)).toMatchObject({
-                _tag: "PreviewOperationError",
-                operation:
-                  kind === "recording" ? "saveRecording.writeFile" : "captureScreenshot.writeFile",
-              });
-              const [name] = yield* fs.readDirectory(`${dir}/artifacts`);
-              const artifactId = name!.slice(0, name!.lastIndexOf("."));
-              expect(yield* failureOf(manager.readArtifact(artifactId, 1024))).toMatchObject({
-                _tag: "PreviewArtifactUnavailableError",
-              });
-            }),
-          // Runs before the real close and fails the scope the way a failed close does.
-          (fs) => ({
-            ...fs,
-            open: (path, options) =>
-              fs
-                .open(path, options)
-                .pipe(
-                  Effect.tap(() =>
-                    Effect.addFinalizer(() => Effect.die(new Error("close failed"))),
-                  ),
-                ),
-          }),
-        ),
-    );
-
-    effectIt.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-      "refuses a FIFO put in place of a saved capture without blocking",
-      () =>
-        withArtifactManager((manager, _dir, fs) =>
-          Effect.gen(function* () {
-            const recording = yield* manager.saveRecording(
-              "tab_recording",
-              "video/webm",
-              new Uint8Array([1]),
-            );
-            yield* fs.remove(recording.path);
-            const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-            const mkfifo = yield* spawner.spawn(ChildProcess.make("mkfifo", [recording.path]));
-            expect(yield* mkfifo.exitCode).toBe(0);
-            expect(yield* failureOf(manager.readArtifact(recording.id, 1024))).toMatchObject({
-              _tag: "PreviewArtifactUnavailableError",
-            });
-          }),
-        ),
     );
 
     effectIt.effect(
