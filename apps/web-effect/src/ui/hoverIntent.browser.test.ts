@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { commands, page } from "vite-plus/test/browser";
 
 import * as PreviewCard from "./PreviewCard.ts";
+import * as Tooltip from "./Tooltip.ts";
 
 /** Mounts what `mountInto` builds into a fresh container, for the test's scope. */
 const mount = (mountInto: (container: Element) => Layer.Layer<never>) =>
@@ -40,6 +41,11 @@ const paintedWhile = async (seen: () => boolean, run: () => Promise<void>) => {
   return painted;
 };
 
+const openPopupWith = (text: string) =>
+  [...document.querySelectorAll('[data-slot="tooltip-popup"][data-open]')].some((popup) =>
+    popup.textContent?.includes(text),
+  );
+
 /**
  * Moves the pointer from `from` along a straight path to `to` in a few quick moves: apps/web's
  * polygon closes for a pointer moving slowly, so a loaded machine mustn't stretch the trip.
@@ -51,6 +57,81 @@ const travel = async (
   await commands.movePointer(from.x, from.y, 1);
   await commands.movePointer(to.x, to.y, 6);
 };
+
+const RowsMessage = UiSchema.TaggedEnum({ PressedLink: {} });
+
+// apps/web's sidebar: a column of rows in one tooltip group, each with a tall glass card beside it.
+const Rows = Html.component({
+  name: "Rows",
+  model: Schema.Struct({ pressed: Schema.Boolean }),
+  message: RowsMessage,
+}).make({
+  init: () => ({ pressed: false }),
+  update: { PressedLink: ($) => $.evolve({ pressed: true }) },
+  view: (h, model) =>
+    h.div.class("p-2").children(
+      Tooltip.Provider(h, {
+        key: "rows",
+        props: {},
+        view: () =>
+          h.div.class("flex w-36 flex-col gap-1").children(
+            Tooltip.Trigger(h, {
+              key: "top",
+              side: "right",
+              align: "start",
+              variant: "glass",
+              label: h.div.class("flex w-44 flex-col gap-2 py-2").children(
+                h.div.children("Top row details"),
+                h.div.class("h-32"),
+                h.button
+                  .attr("type", "button")
+                  .on("click", RowsMessage.PressedLink())
+                  .children(model.pressed ? "Pressed" : "PR #7580"),
+              ),
+              render: (trigger) =>
+                trigger(h.button.class("h-12 w-full text-start")).children("Top row"),
+            }),
+            Tooltip.Trigger(h, {
+              key: "second",
+              side: "right",
+              align: "start",
+              variant: "glass",
+              label: "Second row details",
+              render: (trigger) =>
+                trigger(h.button.class("h-12 w-full text-start")).children("Second row"),
+            }),
+          ),
+      }),
+    ),
+});
+
+it.live("keeps a group's tooltip open while the pointer crosses a lower row toward it", () =>
+  Effect.gen(function* () {
+    yield* mount((container) => BrowserHost.mount(Rows, {}, container));
+    yield* step(async () => {
+      const top = rectOf("Top row");
+      await commands.movePointer(top.left + 20, top.top + top.height / 2, 1);
+      const link = page.getByRole("button", { name: "PR #7580" });
+      await expect.element(link).toBeVisible();
+
+      const second = rectOf("Second row");
+      const target = link.element().getBoundingClientRect();
+      // From the row's lower edge, diagonally over the second row to the card's last button.
+      const secondShowed = await paintedWhile(
+        () => openPopupWith("Second row details"),
+        () =>
+          travel(
+            { x: top.left + top.width * 0.6, y: top.bottom - 2 },
+            { x: target.left + 8, y: target.top + target.height / 2 },
+          ),
+      );
+      expect(second.bottom).toBeGreaterThan(top.bottom);
+      expect(secondShowed).toBe(false);
+      await link.click();
+      await expect.element(page.getByRole("button", { name: "Pressed" })).toBeVisible();
+    });
+  }),
+);
 
 const CardMessage = UiSchema.TaggedEnum({
   RequestedOpenCard: { triggerId: Schema.NullOr(Schema.String) },

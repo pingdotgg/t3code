@@ -1,6 +1,12 @@
 import { Mount, UiSchema, View, type Component } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { Tooltip as KitTooltip, TooltipProvider as KitTooltipProvider } from "effect/ui/kit";
+import {
+  Tooltip as KitTooltip,
+  TooltipEvents,
+  TooltipProps,
+  TooltipProvider as KitTooltipProvider,
+  TooltipProviderProps,
+} from "effect/ui/kit";
 import * as Schema from "effect/Schema";
 
 import { HoverIntent, TrackHoverIntent, attrSelector } from "./hoverIntent.ts";
@@ -11,8 +17,27 @@ import { POPUP_TYPE_RESET, POSITIONER_SLOT, mergeClasses } from "./internal.ts";
 // Wrap a toolbar or row group in `Tooltip.Provider` so a neighbour opens at once within 400ms of
 // the last one closing, as apps/web's app-wide shared tooltip does.
 
-export const Root = KitTooltip;
-export const Provider = KitTooltipProvider;
+/**
+ * ui-kit's `TooltipProvider`, sharing whether the pointer is on its way to one of the group's
+ * tooltips: as apps/web's one shared tooltip, the others hold their opening until it gets there
+ * or leaves the safe polygon, so two never show at once.
+ */
+export const Provider = Html.component({
+  name: "TooltipGroup",
+  props: TooltipProviderProps,
+  model: Schema.Struct({}),
+  message: UiSchema.TaggedEnum({}),
+  shares: {
+    value: ({ collected }) => ({ traveling: collected.some((traveling) => traveling) }),
+    collects: { schema: Schema.Boolean },
+  },
+  restore: false,
+}).make({
+  init: () => ({}),
+  update: {},
+  parts: (p) =>
+    p.child(KitTooltipProvider, { props: p.props, parts: (tooltipProvider) => tooltipProvider }),
+});
 
 export type TooltipParts = Component.Headless.Parts<typeof KitTooltip>;
 
@@ -107,54 +132,98 @@ const SelfProps = Schema.Struct({
   describesTrigger: Schema.optional(Schema.Boolean),
 });
 
-const SelfMessage = UiSchema.TaggedEnum({
+const RootMessage = UiSchema.TaggedEnum({
   RequestedOpenTooltip: {},
   RequestedCloseTooltip: {},
   DepartedTrigger: {},
   ReachedPopup: {},
   LeftSafePolygon: {},
+  HoveredTrigger: { hovered: Schema.Boolean },
+  ChangedGroupTravel: { traveling: Schema.Boolean },
 });
 
 const fromHoverIntent = (intent: HoverIntent) =>
   intent._tag === "Departed"
-    ? SelfMessage.DepartedTrigger()
+    ? RootMessage.DepartedTrigger()
     : intent._tag === "Reached"
-      ? SelfMessage.ReachedPopup()
-      : SelfMessage.LeftSafePolygon();
+      ? RootMessage.ReachedPopup()
+      : RootMessage.LeftSafePolygon();
 
 /**
- * A tooltip owning its open state, timed by the kit's `delay`/`closeDelay`. The popup is drawn
- * from the first open on, for its fade-out. The trigger is a `<button>` or `<a>`: put it on a
- * disabled button with `focusableWhenDisabled`. While the pointer crosses the safe polygon toward
- * the popup (`traveling`), the kit's closes wait until it leaves the polygon.
+ * ui-kit's `Tooltip` with apps/web's hover intent, for a consumer that owns `open`. Once the
+ * pointer leaves the trigger of the open tooltip it is on its way (`traveling`) until
+ * TrackHoverIntent's verdict: the kit's closes wait, leaving the safe polygon closes it, and the
+ * group's other tooltips hold (`held`) their opening until the trip ends.
  */
-export const Self = Html.component({
-  name: "Tooltip",
-  props: SelfProps,
+export const Root = Html.component({
+  name: "HoverIntentTooltip",
+  props: TooltipProps,
   model: Schema.Struct({
-    open: Schema.Boolean,
-    opened: Schema.Boolean,
     traveling: Schema.Boolean,
+    hovered: Schema.Boolean,
+    held: Schema.Boolean,
   }),
-  message: SelfMessage,
+  message: RootMessage,
+  events: TooltipEvents,
+  reads: {
+    group: {
+      owner: Provider,
+      optional: true,
+      report: (model, props) => props.open && model.traveling,
+      onChange: ({ traveling }) => RootMessage.ChangedGroupTravel({ traveling }),
+    },
+  },
   restore: false,
 }).make({
-  init: () => ({ open: false, opened: false, traveling: false }),
+  init: () => ({ traveling: false, hovered: false, held: false }),
   update: {
     RequestedOpenTooltip: ($) =>
-      $.props.disabled === true
-        ? $.model
-        : $.evolve({ open: true, opened: true, traveling: false }),
+      !$.model.traveling && $.reads.group?.traveling === true
+        ? $.evolve({ held: true })
+        : $.evolve({ traveling: false, held: false }).emit(TooltipEvents.RequestedOpen()),
     RequestedCloseTooltip: ($) =>
-      $.model.open && $.model.traveling ? $.model : $.evolve({ open: false, traveling: false }),
-    DepartedTrigger: ($) => ($.model.open ? $.evolve({ traveling: true }) : $.model),
+      $.props.open && $.model.traveling
+        ? $.model
+        : $.evolve({ traveling: false }).emit(TooltipEvents.RequestedClose()),
+    // Leaving the trigger of an open tooltip starts the trip at once, so a close the group sends
+    // in the same pointer event waits for the verdict.
+    HoveredTrigger: ($, { hovered }) =>
+      $.evolve(
+        hovered
+          ? { hovered }
+          : { hovered, held: false, ...($.props.open ? { traveling: true } : {}) },
+      ),
+    // The pointer set off toward another tooltip of the group, whose news can come after this one
+    // opened in the same pointer event: it closes and waits again. Once that trip ends, it opens.
+    ChangedGroupTravel: ($, { traveling }) =>
+      traveling
+        ? $.props.open && !$.model.traveling
+          ? $.evolve({ held: $.model.hovered }).emit(TooltipEvents.RequestedClose())
+          : $.model
+        : !$.model.held
+          ? $.model
+          : $.model.hovered && $.props.disabled !== true
+            ? $.evolve({ held: false }).emit(TooltipEvents.RequestedOpen())
+            : $.evolve({ held: false }),
+    DepartedTrigger: ($) => ($.props.open ? $.evolve({ traveling: true }) : $.model),
     ReachedPopup: ($) => $.evolve({ traveling: false }),
     LeftSafePolygon: ($) =>
-      $.model.traveling ? $.evolve({ open: false, traveling: false }) : $.model,
+      $.model.traveling
+        ? $.evolve({ traveling: false }).emit(TooltipEvents.RequestedClose())
+        : $.model,
   },
-  parts: (p, model) => {
+  parts: (p) => {
     const tripId = p.id("hover-intent");
-    const markTrigger = p.part(["button", "a"], (b) => b.attr("data-hover-intent-trigger", tripId));
+    const markTrigger = p.part(["button", "a"], (b) =>
+      b
+        .attr("data-hover-intent-trigger", tripId)
+        .on("pointerenter", ({ pointerType }) =>
+          pointerType === "touch" ? undefined : RootMessage.HoveredTrigger({ hovered: true }),
+        )
+        .on("pointerleave", ({ pointerType }) =>
+          pointerType === "touch" ? undefined : RootMessage.HoveredTrigger({ hovered: false }),
+        ),
+    );
     const trackTrip = p.part("div", (b) =>
       b.onMount(
         TrackHoverIntent({
@@ -164,6 +233,51 @@ export const Self = Html.component({
       ),
     );
     return p.child(KitTooltip, {
+      props: p.props,
+      onEmit: {
+        RequestedOpen: () => RootMessage.RequestedOpenTooltip(),
+        RequestedClose: () => RootMessage.RequestedCloseTooltip(),
+      },
+      parts: (tooltip) => ({
+        ...tooltip,
+        trigger: View.wrapPart(
+          tooltip.trigger,
+          <B extends View.PartTarget<"button" | "a">>(builder: B) =>
+            tooltip.trigger(markTrigger(builder)),
+        ),
+        popup: View.wrapPart(tooltip.popup, <B extends View.PartTarget<"div">>(builder: B) =>
+          tooltip.open ? trackTrip(tooltip.popup(builder)) : tooltip.popup(builder),
+        ),
+      }),
+    });
+  },
+});
+
+const SelfMessage = UiSchema.TaggedEnum({
+  RequestedOpenTooltip: {},
+  RequestedCloseTooltip: {},
+});
+
+/**
+ * A tooltip owning its open state, timed by the kit's `delay`/`closeDelay`. The popup is drawn
+ * from the first open on, for its fade-out. The trigger is a `<button>` or `<a>`: put it on a
+ * disabled button with `focusableWhenDisabled`, which keeps its pointer events.
+ */
+export const Self = Html.component({
+  name: "Tooltip",
+  props: SelfProps,
+  model: Schema.Struct({ open: Schema.Boolean, opened: Schema.Boolean }),
+  message: SelfMessage,
+  restore: false,
+}).make({
+  init: () => ({ open: false, opened: false }),
+  update: {
+    RequestedOpenTooltip: ($) =>
+      $.props.disabled === true ? $.model : $.evolve({ open: true, opened: true }),
+    RequestedCloseTooltip: ($) => $.evolve({ open: false }),
+  },
+  parts: (p, model) =>
+    p.child(Root, {
       props: {
         open: model.open && p.props.disabled !== true,
         disabled: p.props.disabled,
@@ -180,18 +294,9 @@ export const Self = Html.component({
       },
       parts: (tooltip) => ({
         ...tooltip,
-        trigger: View.wrapPart(
-          tooltip.trigger,
-          <B extends View.PartTarget<"button" | "a">>(builder: B) =>
-            tooltip.trigger(markTrigger(builder)),
-        ),
-        popup: View.wrapPart(tooltip.popup, <B extends View.PartTarget<"div">>(builder: B) =>
-          tooltip.open ? trackTrip(tooltip.popup(builder)) : tooltip.popup(builder),
-        ),
         kept: model.opened || p.props.describesTrigger === true,
       }),
-    });
-  },
+    }),
 });
 
 /** A control builder a trigger can go on, for helpers that take the control ready-made. */
