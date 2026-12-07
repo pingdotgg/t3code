@@ -16432,7 +16432,7 @@
   "e1fcc4b74faaae02": "Remover atalho…",
   "efa55bbb1d3aa45e": "Revisar alterações",
   "3e02b74615e20d82": "Configuração manual",
-  "4fb197edb2fbe57e": [
+  "eab85d90c7727d9c": [
     "Desative a captura no Context Agent para pará-la. Remova o atalho de ",
     {
       "i": 1,
@@ -18332,8 +18332,8 @@
     " também termina se ele responder."
   ],
   "0c2beb684fd0c722": [["label"], " não respondeu"],
-  "17acf807aa38a29a": [
-    "Revogue \"T3 Code · …\" em Compartilhamento e acesso de ",
+  "e6caa80dfe2bb2fc": [
+    "Revogue \"Context Agent · …\" em Compartilhamento e acesso de ",
     ["label"],
     " para encerrar a sessão lá também."
   ],

@@ -537,7 +537,7 @@ export const buildInitialContextAgentSnapshot = (
       auth: { status: "unknown" },
       message: settings.enabled
         ? "Checking the context-agent app..."
-        : "context-agent is disabled in T3 Code settings.",
+        : "context-agent is disabled in Context Agent settings.",
     }),
   );
 
@@ -559,7 +559,7 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "context-agent is disabled in T3 Code settings.",
+        message: "context-agent is disabled in Context Agent settings.",
       });
     }
 
