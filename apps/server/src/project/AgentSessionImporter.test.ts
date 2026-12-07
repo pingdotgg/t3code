@@ -755,7 +755,14 @@ it.effect("re-import leaves an import thread that has runs at its stored message
       { role: "assistant", text: "Native continuation", createdAt: timestamp },
     );
 
-    expect(yield* (yield* makeImporter([continued])).run).toMatchObject({ skippedCount: 1 });
+    // T3 holds the continued session as this thread, so neither --top nor a plain import takes it.
+    expect(
+      yield* (yield* makeImporter([continued])).runWith({ top: 1, dryRun: true }),
+    ).toEqual({ importedCount: 0, skippedCount: 0, ranked: [] });
+    expect(yield* (yield* makeImporter([continued])).run).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+    });
     expect(
       (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
         (message) => message.text,

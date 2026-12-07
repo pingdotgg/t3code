@@ -254,6 +254,33 @@ const make = Effect.gen(function* () {
         ),
       ),
   );
+  // A session T3 already continued changes its transcript, so the transcript no longer matches
+  // the imported one; its thread has runs and holds that session already.
+  const heldByThread = (
+    outcome: AgentSessionScanner.AgentSessionRecentThread,
+  ): Effect.Effect<AgentSessionScanner.AgentSessionRecentThread, AgentSessionScanError> =>
+    outcome._tag !== "Importable"
+      ? Effect.succeed(outcome)
+      : orchestrator
+          .getThreadRecords(
+            ThreadId.make(
+              `import:${outcome.source.providerInstanceId}:${outcome.source.providerSessionId}`,
+            ),
+            ["runs"],
+          )
+          .pipe(
+            Effect.map(
+              (existing): AgentSessionScanner.AgentSessionRecentThread =>
+                existing.thread.deletedAt === null && existing.runs.length > 0
+                  ? { _tag: "AlreadyImported", source: outcome.source }
+                  : outcome,
+            ),
+            Effect.catch((cause) =>
+              isProjectionStoreThreadNotFoundError(cause.cause)
+                ? Effect.succeed(outcome)
+                : Effect.fail(new AgentSessionScanError({ operation: "read-projects", cause })),
+            ),
+          );
   const scanFolders = (
     folders: ReadonlyArray<string>,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
@@ -261,9 +288,11 @@ const make = Effect.gen(function* () {
   ): Stream.Stream<ScannedOutcome, AgentSessionScanError> =>
     Stream.fromIterable(folders).pipe(
       Stream.flatMap((folder) =>
-        scanner
-          .recentThreads(folder, completedSources, options)
-          .pipe(Stream.map((outcome) => ({ outcome, folder }))),
+        scanner.recentThreads(folder, completedSources, options).pipe(
+          Stream.mapEffect((outcome) =>
+            heldByThread(outcome).pipe(Effect.map((held) => ({ outcome: held, folder }))),
+          ),
+        ),
       ),
     );
 
