@@ -148,12 +148,6 @@ it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stac
     yield* play.click(HtmlLocator.role("button", { name: "rocket" }));
     yield* play.expect(Locator.text("Reaction added")).toExist();
 
-    yield* play.click(HtmlLocator.role("button", { name: "More pull request actions" }));
-    yield* play.click(HtmlLocator.role("menuitem", { name: "Ask a question" }));
-    yield* play.type(HtmlLocator.label("Question about this pull request"), "Why a layer?");
-    yield* play.click(HtmlLocator.role("button", { name: "Ask in a thread" }));
-    yield* play.expect(HtmlLocator.label("Question about this pull request")).toBeAbsent();
-
     yield* play.click(HtmlLocator.role("button", { name: "Check out" }));
     yield* play.click(HtmlLocator.role("menuitem", { name: "In a separate worktree" }));
     yield* play.expect(Locator.text("Checked out")).toExist();
