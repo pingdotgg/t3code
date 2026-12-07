@@ -173,6 +173,7 @@ import {
 } from "./composer/ComposerBanner.ts";
 import { composerOwnsPress } from "./composer/shortcutOwner.ts";
 import { StickyModel } from "./composer/stickyModel.ts";
+import { fallbackNoticeDismissal } from "./composer/noticeDismissals.ts";
 import { runtimeModePickOf, SaveRuntimeModePick } from "./composer/runtimeModePicks.ts";
 import {
   COMPOSER_CONTROL,
@@ -6568,7 +6569,7 @@ export const ComposerNoDeps = ComposerDef.make({
       questionDraft: null,
       replyTo: null,
       voiceTarget: "prompt",
-      dismissedFallback: null,
+      dismissedFallback: Option.getOrNull(fallbackNoticeDismissal($.props.environmentId).read()),
       scannedWorkspaces: [],
       permissionsOverflow: false,
       permissionsCompact: false,
@@ -7822,7 +7823,10 @@ export const ComposerNoDeps = ComposerDef.make({
         ? $.model
         : pickModel($, fallback.defaultProvider, fallback.defaultModel);
     },
-    DismissedModelFallback: ($, { key }) => $.evolve({ dismissedFallback: key }),
+    DismissedModelFallback: ($, { key }) =>
+      $.evolve({ dismissedFallback: key }).run(
+        fallbackNoticeDismissal($.props.environmentId).save(key),
+      ),
     OpenedUsageLimits: ($, { nowMs, canRedeem }) =>
       $.evolve({
         usageLimits: {

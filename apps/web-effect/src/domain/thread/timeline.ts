@@ -1,6 +1,7 @@
 import { UiSchema } from "effect/ui";
 import {
   deriveLatestContextWindowSnapshot,
+  hasDismissedResumeCompaction,
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
 import {
@@ -752,6 +753,8 @@ export const ThreadMeta = Schema.Struct({
   guestShare: Schema.NullOr(ThreadGuestShare),
   queueHeld: Schema.Boolean,
   contextUsage: Schema.NullOr(ContextUsage),
+  /** Claude's resume compaction question was answered "never" in this thread. */
+  resumeCompactionDismissed: Schema.optional(Schema.Boolean),
   rollbackFailure: Schema.NullOr(Schema.String),
   parentThreadId: Schema.NullOr(ThreadId),
   /** The thread's own checkout; its git state is what the details card shows. */
@@ -3291,6 +3294,14 @@ export function projectThreadSnapshot(
             driver,
           }
         : null,
+      resumeCompactionDismissed: hasDismissedResumeCompaction(
+        projection.runtimeRequests
+          .filter((request) => request.kind === "user_input" && request.status === "resolved")
+          .map((request) => ({
+            kind: "user-input.resolved",
+            payload: { answers: request.answers },
+          })),
+      ),
       rollbackFailure: projection.thread.rollbackFailure?.message ?? null,
       parentThreadId: projection.thread.lineage.parentThreadId ?? null,
       worktreePath: projection.thread.worktreePath,

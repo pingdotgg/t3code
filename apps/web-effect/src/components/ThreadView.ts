@@ -104,6 +104,10 @@ import * as ThreadApi from "../services/ThreadApi.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
 import { Composer } from "./Composer.ts";
 import { ComposerAsk, ComposerRequest } from "./composer/composerState.ts";
+import {
+  isResumeCompactionDismissed,
+  resumeCompactionDismissal,
+} from "./composer/noticeDismissals.ts";
 import { CustomSnoozeDialog } from "./CustomSnoozeDialog.ts";
 import { FileDropOverlay } from "./composer/FileDropOverlay.ts";
 import { PreviewMiniPlayer } from "./preview/PreviewMiniPlayer.ts";
@@ -2789,6 +2793,16 @@ const ThreadViewBase = Html.component({
       const snapshot = snapshotOf(queries.thread);
       const keybindings = keybindingsOf(queries.config);
       return [
+        // apps/web keeps a thread's "never" answer for every thread on the provider.
+        snapshot?.meta.resumeCompactionDismissed === true &&
+          Subscription.make(
+            "resume-compaction-dismissed",
+            `${props.environmentId}:${snapshot.detail.provider}`,
+            () =>
+              Stream.fromEffect(
+                resumeCompactionDismissal(props.environmentId, snapshot.detail.provider).set(true),
+              ).pipe(Stream.drain),
+          ),
         Subscription.make("workspace-access", props.environmentId, (environmentId) =>
           workspaceMoveAccess(environmentId).pipe(
             Stream.map((access) => ThreadViewMessage.ReceivedWorkspaceAccess(access)),
@@ -2946,6 +2960,7 @@ const ThreadViewBase = Html.component({
         !isRunning &&
         !hasPendingApproval &&
         !(meta?.queueHeld ?? false) &&
+        meta?.resumeCompactionDismissed !== true &&
         shouldOfferResumeCompaction({
           provider: context.driver,
           usedTokens: context.usedTokens,
@@ -2954,7 +2969,9 @@ const ThreadViewBase = Html.component({
             ? {}
             : { promptCacheTtlMs: context.promptCacheTtlMs }),
           now: new Date(model.nowMs).toISOString(),
-        })
+        }) &&
+        // apps/web's resumeCompactionPermanentlyDismissed: answered "never" on this provider.
+        !isResumeCompactionDismissed(h.props.environmentId, detail?.provider ?? "claudeAgent")
           ? context.usedTokens
           : null;
       const find = findBarState(model, snapshot, m);
