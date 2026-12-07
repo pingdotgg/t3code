@@ -44,6 +44,7 @@ import {
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import { makeContextAgentTextGeneration } from "./textGeneration.ts";
+import { fetchEngineSkills } from "./skills.ts";
 
 const decodeContextAgentSettings = Schema.decodeSync(ContextAgentSettings);
 
@@ -196,6 +197,24 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
       accentColor,
       enabled,
       snapshot,
+      // The composer's `$` menu lists the skills the engine's runs read in the thread's folder.
+      snapshotForCwd: (cwd) =>
+        !enabled
+          ? snapshot.getSnapshot
+          : Effect.all([
+              snapshot.getSnapshot,
+              fetchEngineSkills(httpClient, effectiveConfig.appUrl, cwd).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.as(
+                    Effect.logWarning("The context-agent app did not list its skills.", {
+                      cwd,
+                      cause,
+                    }),
+                    [],
+                  ),
+                ),
+              ),
+            ]).pipe(Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills }))),
       auth,
       orchestrationAdapter,
       textGeneration: makeContextAgentTextGeneration({
