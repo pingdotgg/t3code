@@ -1913,6 +1913,8 @@ it.effect("mirrors the thread's approvals and questions to the group and answers
           allowCustom: false,
         },
       ]);
+      // 李四 owns the AI: the host cannot answer for him, even naming him; he answers here.
+      const relayed = world.dispatched.length;
       yield* ai.jobs.receive(GROUP, {
         type: "job.answered",
         answer: {
@@ -1925,8 +1927,29 @@ it.effect("mirrors the thread's approvals and questions to the group and answers
         },
       });
       yield* ai.drain;
+      assert.strictEqual(world.dispatched.length, relayed);
+      const unanswered = yield* ai.personal
+        .answer({
+          jobId: job.id,
+          requestId: "r-ask",
+          decision: "answer",
+          reason: null,
+          answers: {},
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(unanswered.message, "Answer every question.");
+      yield* ai.personal.answer({
+        jobId: job.id,
+        requestId: "r-ask",
+        decision: "answer",
+        reason: null,
+        answers: { format: ["xlsx"] },
+      });
       assert.deepStrictEqual(world.dispatched.at(-1)?.answers, { format: "excel" });
-      assert.strictEqual(upserted(world).at(-1)?.status, "answered");
+      assert.deepStrictEqual(
+        [upserted(world).at(-1)?.status, upserted(world).at(-1)?.resolvedBy],
+        ["answered", LISI],
+      );
 
       // Settled in the thread itself: the group's copy closes.
       world.runtimeRequests.get("thread-1")!.push(pendingRequest("r-edit", "file-change"));
@@ -2173,21 +2196,26 @@ it.effect(
           ["approved"],
         );
 
-        // The group AI's requests go to the owner's own machine.
+        // The AI's owner settles on their own machine; the host never speaks for them.
         const fromOwner = { groupId: GROUP, memberId: OWNER };
         yield* ai.requests.handleCommand(fromOwner, {
           type: "job-request.upsert",
           request: hostRequest("task-code", { deciders: [OWNER] }),
         });
-        yield* ai.requests.handleCommand(fromOwner, {
-          type: "job-request.answer",
-          jobId: hostRequest("task-code").jobId,
-          requestId: "r-cmd",
-          decision: "approve",
-          reason: null,
-          answers: {},
-        });
-        assert.strictEqual(world.published.at(-1)?.to, OWNER);
+        const published = world.published.length;
+        const own = yield* ai.requests
+          .handleCommand(fromOwner, {
+            type: "job-request.answer",
+            jobId: hostRequest("task-code").jobId,
+            requestId: "r-cmd",
+            decision: "approve",
+            reason: null,
+            answers: {},
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(own.code, "invalid");
+        assert.include(own.message, "on your own computer");
+        assert.strictEqual(world.published.length, published);
       }),
     ),
 );

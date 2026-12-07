@@ -4,6 +4,7 @@ import type {
   LanGroupId,
   LanGroupJobRequest,
   LanGroupMemberId,
+  LanGroupPersonalAiAnswerInput,
   LanGroupPersonalAiState,
   LanGroupSnapshot,
   LanGroupStreamItem,
@@ -119,6 +120,8 @@ export function testLanGroupClient(
   personalAi: LanGroupPersonalAiState | null = null,
 ) {
   const commands: Array<LanGroupCommand> = [];
+  /** What I answered for my own AI, on my machine. */
+  const answered: Array<LanGroupPersonalAiAnswerInput> = [];
   const listeners = new Set<(item: LanGroupStreamItem) => void>();
   let seq = snapshot.lastSeq;
   const client: LanGroupClient = {
@@ -143,6 +146,9 @@ export function testLanGroupClient(
     },
     updatePersonalAi: async () => personalAi!,
     decidePersonalAi: async () => undefined,
+    answerPersonalAi: async (input) => {
+      answered.push(input);
+    },
   };
   /** The host publishes a change. */
   const emit = (event: LanGroupEvent) => {
@@ -151,5 +157,5 @@ export function testLanGroupClient(
   };
   /** The host publishes a request as it now stands. */
   const upsert = (request: LanGroupJobRequest) => emit({ type: "job-request.upserted", request });
-  return { client, commands, upsert, emit };
+  return { client, commands, answered, upsert, emit };
 }

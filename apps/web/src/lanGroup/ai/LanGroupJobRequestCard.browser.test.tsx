@@ -8,6 +8,7 @@ import {
   GROUP,
   groupSnapshot,
   jobRequest,
+  LISI,
   testLanGroupClient,
   XIAOWANG,
   ZHANGSAN,
@@ -126,4 +127,15 @@ it("takes answers to the AI's questions", async () => {
     }),
   );
   await expect.element(screen.getByText(/^Settled in the AI's own thread/)).toBeVisible();
+});
+
+it("lets the AI's owner settle on their own machine, not through the group", async () => {
+  using test = withClient(groupSnapshot({ me: LISI }));
+  await using screen = await render(<Card />);
+
+  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(test.answered).toEqual([
+    { jobId: CARD.jobId, requestId: "r-cmd", decision: "approve", reason: null, answers: {} },
+  ]);
+  expect(test.commands).toEqual([]);
 });

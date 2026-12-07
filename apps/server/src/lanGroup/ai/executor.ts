@@ -22,6 +22,7 @@ import {
   type LanGroupEmptyResult,
   type LanGroupJobMessage,
   type LanGroupJobRequestAnswer,
+  type LanGroupPersonalAiAnswerInput,
   type LanGroupPersonalAiDecideInput,
   type LanGroupPersonalAiSettings,
   type LanGroupPersonalAiState,
@@ -760,10 +761,17 @@ export const makeExecutor = Effect.gen(function* () {
     yield* deliverRequests(jobId);
   });
 
-  /** A person settled one of the job's requests in the group: answer it in the thread. */
+  /**
+   * Someone settled one of the job's requests: answer it in the thread. `owner`: the AI's owner,
+   * on this machine. `group`: relayed by the host, which this machine takes only from the task's
+   * requester, and only while its settings let the requester settle requests. Null when done,
+   * else why not.
+   */
   const answerRequest = Effect.fn("LanGroupJobs.answerRequest")(function* (
     groupId: LanGroupId,
-    answer: LanGroupJobRequestAnswer,
+    answer: Omit<LanGroupJobRequestAnswer, "by">,
+    by: LanGroupMemberId,
+    via: "owner" | "group",
   ) {
     const stored = yield* getRequest(answer.jobId, answer.requestId);
     if (stored === null || stored.group_id !== groupId) {
@@ -771,7 +779,7 @@ export const makeExecutor = Effect.gen(function* () {
         jobId: answer.jobId,
         requestId: answer.requestId,
       });
-      return;
+      return "This request is no longer here.";
     }
     const request = yield* decodeRequest(stored);
     if (request.status !== "pending") {
@@ -781,25 +789,32 @@ export const makeExecutor = Effect.gen(function* () {
         WHERE job_id = ${stored.job_id} AND request_id = ${stored.request_id}
       `;
       yield* deliverRequests(stored.job_id);
-      return;
+      return "This request was already settled.";
     }
     const row = yield* getRow(answer.jobId);
-    if (row === null || row.thread_id === null) return;
-    // The host checked the same, but who may settle a request is this machine's rule, as its
-    // settings are now: the owner may have stopped the requester settling since it was sent.
-    const deciders = yield* decidersOf(yield* decodeJob(row));
-    if (
-      !request.deciders.includes(answer.by.memberId) ||
-      !deciders.includes(answer.by.memberId) ||
-      (answer.decision === "answer") !== (request.kind === "question")
-    ) {
+    if (row === null || row.thread_id === null) return "This request is no longer here.";
+    const job = yield* decodeJob(row);
+    // Who may settle a request is this machine's rule, as its settings are now. The host cannot
+    // speak for the AI's owner, who answers here; from the group, only the requester, and only
+    // while the owner lets them.
+    const owner = yield* aiOwner(job);
+    const deciders = yield* decidersOf(job);
+    const allowed =
+      via === "owner"
+        ? by === owner
+        : by !== owner &&
+          by === job.requestedBy.memberId &&
+          deciders.includes(by) &&
+          request.deciders.includes(by);
+    if (!allowed || (answer.decision === "answer") !== (request.kind === "question")) {
       yield* Effect.logWarning("LAN group answer refused", {
         jobId: answer.jobId,
         requestId: answer.requestId,
-        by: answer.by.memberId,
+        by,
+        via,
       });
       yield* syncRequests(row.job_id);
-      return;
+      return "You cannot settle this request.";
     }
     const threadId = ThreadId.make(row.thread_id);
     // Checked again here: only a request the job's own runs still wait on takes the answer.
@@ -807,7 +822,7 @@ export const makeExecutor = Effect.gen(function* () {
     const runtime = pending.find((entry) => entry.id === answer.requestId);
     if (runtime === undefined) {
       yield* syncRequests(row.job_id);
-      return;
+      return "The AI no longer waits on this.";
     }
     const base = {
       type: "runtime-request.respond" as const,
@@ -838,7 +853,7 @@ export const makeExecutor = Effect.gen(function* () {
           jobId: answer.jobId,
           requestId: answer.requestId,
         });
-        return;
+        return "Answer every question.";
       }
       command = { ...base, answers };
     }
@@ -850,17 +865,18 @@ export const makeExecutor = Effect.gen(function* () {
         cause: dispatched.failure,
       });
       yield* syncRequests(row.job_id);
-      return;
+      return "The AI's thread did not take the answer. Try again.";
     }
     yield* saveRequest(stored.group_id, {
       ...request,
       status: SETTLED_BY_ANSWER[answer.decision],
-      resolvedBy: answer.by.memberId,
+      resolvedBy: by,
       reason: answer.decision === "decline" ? answer.reason : null,
       answers: answer.decision === "answer" ? answer.answers : {},
       updatedAt: yield* now,
     });
     yield* deliverRequests(stored.job_id);
+    return null;
   });
 
   /** Someone replied to the task's progress card: the reply goes into the job's thread. */
@@ -932,7 +948,12 @@ export const makeExecutor = Effect.gen(function* () {
           yield* withdraw(event.jobId);
           return;
         case "job.answered":
-          yield* background.run("answer", lock.withPermit(answerRequest(groupId, event.answer)));
+          yield* background.run(
+            "answer",
+            lock.withPermit(
+              answerRequest(groupId, event.answer, event.answer.by.memberId, "group"),
+            ),
+          );
           return;
         case "job.message":
           yield* background.run("message", forwardMessage(groupId, event.message));
@@ -1078,6 +1099,23 @@ export const makeExecutor = Effect.gen(function* () {
     return {} satisfies LanGroupEmptyResult;
   }, Effect.mapError(unavailable));
 
+  const answer = Effect.fn("LanGroupPersonalAi.answer")(function* (
+    input: LanGroupPersonalAiAnswerInput,
+  ) {
+    const problem = yield* lock.withPermit(
+      Effect.gen(function* () {
+        const row = yield* getRow(input.jobId);
+        if (row === null) return "This request is no longer here.";
+        const owner = yield* aiOwner(yield* decodeJob(row));
+        return yield* answerRequest(LanGroupId.make(row.group_id), input, owner, "owner");
+      }),
+    );
+    if (problem !== null) {
+      return yield* new LanGroupError({ message: problem, code: "conflict" });
+    }
+    return {} satisfies LanGroupEmptyResult;
+  }, Effect.mapError(unavailable));
+
   const update = Effect.fn("LanGroupPersonalAi.update")(function* (
     settings: LanGroupPersonalAiSettings,
   ) {
@@ -1108,6 +1146,16 @@ export const makeExecutor = Effect.gen(function* () {
     if (newProject || (settings.enabled && !before.enabled)) {
       yield* background.run("resume", resumeWaiting(null));
     }
+    // Who may settle what my AI waits on may have changed: the group's cards follow at once.
+    const asking = yield* sql<{ readonly job_id: string }>`
+      SELECT DISTINCT job_id FROM lan_group_ai_job_requests WHERE status = 'pending'
+    `;
+    yield* background.run(
+      "requests",
+      Effect.forEach(asking, ({ job_id }) => lock.withPermit(syncRequests(job_id)), {
+        discard: true,
+      }),
+    );
     if (settings.enabled !== before.enabled) {
       const groupRows = yield* sql<{ readonly group_id: string }>`
           SELECT DISTINCT group_id FROM lan_group_ai_jobs
@@ -1229,6 +1277,6 @@ export const makeExecutor = Effect.gen(function* () {
     onDomainEvent,
     runningJob,
     resumeWaiting: (groupId: LanGroupId) => resumeWaiting(groupId).pipe(Effect.ignoreCause),
-    personalAi: { subscribe, update, decide, offered },
+    personalAi: { subscribe, update, decide, answer, offered },
   };
 });

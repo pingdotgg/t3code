@@ -9,6 +9,7 @@ import type {
   LanGroupMemberId,
   LanGroupMessage,
   LanGroupPersonalAiDecideInput,
+  LanGroupPersonalAiAnswerInput,
   LanGroupPersonalAiSettings,
   LanGroupPersonalAiState,
   LanGroupTaskChangeProposal,
@@ -148,6 +149,10 @@ export class LanGroupPersonalAi extends Context.Service<
     ) => Effect.Effect<LanGroupPersonalAiState, LanGroupError>;
     readonly decide: (
       input: LanGroupPersonalAiDecideInput,
+    ) => Effect.Effect<LanGroupEmptyResult, LanGroupError>;
+    /** The AI's owner settles one of its jobs' requests here, not through the group. */
+    readonly answer: (
+      input: LanGroupPersonalAiAnswerInput,
     ) => Effect.Effect<LanGroupEmptyResult, LanGroupError>;
     /** Whether this machine offers its AI to groups, for the join request and ai.presence. */
     readonly offered: () => Effect.Effect<boolean>;

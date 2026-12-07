@@ -17,7 +17,8 @@ import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
 import { cn } from "../../lib/utils";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
-import { sendLanGroupCommand } from "../client/hooks";
+import { isMyAi } from "../board/lanGroupBoard.logic";
+import { getLanGroupClient, sendLanGroupCommand } from "../client/hooks";
 import { memberName } from "./cards.logic";
 import { answersOf, canSettle, type QuestionDraft, requestOfCard } from "./jobRequests.logic";
 
@@ -177,6 +178,9 @@ function PendingActions({
   const [failure, setFailure] = useState<string | null>(null);
   const mine = canSettle(request, snapshot.me);
   const answers = answersOf(request.questions, drafts);
+  // My own AI's request: my machine answers its thread itself; the group only relays others.
+  const task = snapshot.tasks.find((entry) => entry.id === request.taskId);
+  const myAi = task !== undefined && isMyAi(task, snapshot.me, snapshot.group.ownerMemberId);
 
   const send = async (
     decision: "approve" | "decline" | "answer",
@@ -185,13 +189,10 @@ function PendingActions({
     setSending(true);
     setFailure(null);
     try {
-      await sendLanGroupCommand(groupId, {
-        type: "job-request.answer",
-        jobId: request.jobId,
-        requestId: request.requestId,
-        decision,
-        ...fields,
-      });
+      const answer = { jobId: request.jobId, requestId: request.requestId, decision, ...fields };
+      await (myAi
+        ? getLanGroupClient().answerPersonalAi(answer)
+        : sendLanGroupCommand(groupId, { type: "job-request.answer", ...answer }));
       setSent(true);
     } catch (error) {
       setFailure(error instanceof Error ? error.message : String(error));

@@ -124,6 +124,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.lanGroupPersonalAiSubscribe]: "lanGroup",
   [WS_METHODS.lanGroupPersonalAiUpdate]: "lanGroup",
   [WS_METHODS.lanGroupPersonalAiDecide]: "lanGroup",
+  [WS_METHODS.lanGroupPersonalAiAnswer]: "lanGroup",
   [WS_METHODS.workflowsSubscribe]: "workflows",
   [WS_METHODS.workflowsCounts]: "workflows",
   [WS_METHODS.workflowsGet]: "workflows",

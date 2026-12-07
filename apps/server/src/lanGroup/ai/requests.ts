@@ -162,6 +162,13 @@ export const makeJobRequests = Effect.gen(function* () {
         code: "not-found",
       });
     }
+    // Its machine takes its owner's answer only from them directly, never relayed by the host.
+    if (memberId === runner) {
+      return yield* new LanGroupError({
+        message: "Settle your own AI's requests on your own computer.",
+        code: "invalid",
+      });
+    }
     yield* bus.publish(
       groupId,
       {

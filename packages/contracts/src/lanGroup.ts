@@ -934,6 +934,21 @@ export const LanGroupPersonalAiDecideInput = Schema.Struct({
 });
 export type LanGroupPersonalAiDecideInput = typeof LanGroupPersonalAiDecideInput.Type;
 
+/**
+ * The AI's owner settling a request of their own AI's job on their own machine, which answers the
+ * thread without asking the host: only the requester's answers come through the group.
+ */
+export const LanGroupPersonalAiAnswerInput = Schema.Struct({
+  jobId: LanGroupJobId,
+  requestId: TrimmedNonEmptyString,
+  decision: Schema.Literals(["approve", "decline", "answer"]),
+  reason: Schema.NullOr(
+    TrimmedString.check(Schema.isMaxLength(LAN_GROUP_RETURN_REASON_MAX_LENGTH)),
+  ),
+  answers: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+});
+export type LanGroupPersonalAiAnswerInput = typeof LanGroupPersonalAiAnswerInput.Type;
+
 export class LanGroupError extends Schema.TaggedError<LanGroupError>()("LanGroupError", {
   message: Schema.String,
   /** not-found, forbidden, unreachable, invalid, conflict */

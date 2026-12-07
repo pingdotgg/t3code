@@ -299,5 +299,6 @@ export function createBrowserLanGroupClient(
     subscribePersonalAi: () => () => undefined,
     updatePersonalAi: unavailable,
     decidePersonalAi: unavailable,
+    answerPersonalAi: unavailable,
   };
 }

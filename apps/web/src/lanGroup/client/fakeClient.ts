@@ -755,6 +755,10 @@ export function createFakeLanGroupClient(
       for (const listener of personalListeners) listener(personalAi);
       return personalAi;
     },
+    // The demo has no AI threads: settling one's own AI's request is settling it in the group.
+    answerPersonalAi: async ({ jobId, requestId, decision, reason, answers }) => {
+      await command({ type: "job-request.answer", jobId, requestId, decision, reason, answers });
+    },
     decidePersonalAi: async (input) => {
       personalAi = {
         ...personalAi,
