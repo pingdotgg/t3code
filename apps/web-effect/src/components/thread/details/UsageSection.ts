@@ -95,8 +95,80 @@ export interface Row {
   readonly value: string;
   readonly ariaValue: string;
   readonly tooltip: ReadonlyArray<string>;
+  /** apps/web's disk tooltip, in place of `tooltip`'s lines. */
+  readonly storage?: StorageTooltip | undefined;
   readonly muted: boolean;
   readonly opensUsage: boolean;
+}
+
+export interface StorageTooltip {
+  readonly warning: {
+    readonly tone: "error" | "warning";
+    readonly lines: ReadonlyArray<string>;
+  } | null;
+  readonly headline: string;
+  readonly detail: string;
+  readonly disks: ReadonlyArray<{
+    readonly key: string;
+    readonly name: string;
+    readonly t3: boolean;
+    readonly usage: string;
+    readonly percent: string;
+  }>;
+}
+
+function storageTooltip<Msg>(h: Html.H<Msg>, storage: StorageTooltip) {
+  const { warning } = storage;
+  return [
+    ...(warning === null ? [] : warning.lines).map((line, index) =>
+      h.span
+        .key(`warning:${index}`)
+        .class(
+          index > 0
+            ? "text-muted-foreground"
+            : warning?.tone === "error"
+              ? "text-error-foreground"
+              : "text-warning-foreground",
+        )
+        .children(line),
+    ),
+    h.div
+      .key("summary")
+      .class(
+        "flex flex-col gap-0.5",
+        storage.warning !== null && "mt-1.5 border-t border-border/60 pt-1.5",
+      )
+      .children(
+        h.span.class("text-foreground").children(storage.headline),
+        h.span.class("text-muted-foreground").children(storage.detail),
+      ),
+    storage.disks.length > 0 &&
+      h.div
+        .key("disks")
+        .class(
+          "mt-1.5 grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 gap-y-0.5 border-t border-border/60 pt-1.5 tabular-nums",
+        )
+        .children(
+          storage.disks.map((disk) =>
+            h.div
+              .key(disk.key)
+              .class("col-span-3 grid grid-cols-subgrid items-baseline")
+              .children(
+                h.span
+                  .class("flex min-w-0 items-baseline gap-1.5")
+                  .children(
+                    h.span.class("truncate text-foreground").children(disk.name),
+                    disk.t3 &&
+                      h.span.class("shrink-0 text-3xs text-muted-foreground").children("T3"),
+                  ),
+                h.span.class("whitespace-nowrap text-end text-foreground/80").children(disk.usage),
+                h.span
+                  .class("whitespace-nowrap text-end text-muted-foreground")
+                  .children(disk.percent),
+              ),
+          ),
+        ),
+  ];
 }
 
 /** One label, hairline bar and value row; `onPress` is the message a row that opens Usage sends. */
@@ -155,14 +227,17 @@ export function usageRow<Msg>(h: Html.H<Msg>, m: M, row: Row, onPress?: Msg) {
     key: row.key,
     side: "left",
     sideOffset: 16,
-    label: h.div.class("flex flex-col gap-0.5").children(
-      lines.map((line, index) =>
-        h.span
-          .key(String(index))
-          .class(index === 0 ? "text-foreground" : "text-muted-foreground")
-          .children(line),
-      ),
-    ),
+    label:
+      row.storage === undefined
+        ? h.div.class("flex flex-col gap-0.5").children(
+            lines.map((line, index) =>
+              h.span
+                .key(String(index))
+                .class(index === 0 ? "text-foreground" : "text-muted-foreground")
+                .children(line),
+            ),
+          )
+        : h.div.class("flex flex-col gap-0.5").children(storageTooltip(h, row.storage)),
     render: (trigger) =>
       row.opensUsage
         ? trigger(h.button)

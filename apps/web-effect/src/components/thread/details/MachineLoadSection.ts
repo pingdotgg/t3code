@@ -23,7 +23,8 @@ import * as EnvironmentServices from "../../../services/EnvironmentServices.ts";
 import * as T3Rpc from "../../../services/T3Rpc.ts";
 import { formatBytes } from "../../settings/DataFormat.ts";
 import { SECTION, SECTION_RULE } from "../detailsStyles.ts";
-import { type Row, type Tone, usageRow } from "./UsageSection.ts";
+import { type HostStorageSummary, percentOf, summarizeHostStorage } from "./hostStorage.ts";
+import { type Row, type StorageTooltip, type Tone, usageRow } from "./UsageSection.ts";
 
 // apps/web ThreadDetailsMachineLoad: CPU, memory and disk on the machine the thread runs on,
 // colored by whether work there stalls.
@@ -39,7 +40,96 @@ type MachineLoadMessage = typeof MachineLoadMessage.Type;
 const toneOf = (level: HostPressureLevel | undefined): Tone =>
   level === "severe" ? "error" : level === "elevated" ? "warning" : null;
 
-const percent = (fraction: number) => Math.round(Math.max(0, Math.min(1, fraction)) * 100);
+type M = ReturnType<typeof messagesFor>;
+
+/** apps/web's DiskTooltip: any pressure warning, the storage summary, and each disk past one. */
+function storageTooltip(
+  m: M,
+  storage: HostStorageSummary,
+  diskPressure: HostPressureLevel | undefined,
+  pressureFreeBytes: number | null | undefined,
+): StorageTooltip {
+  const diskCount = storage.disks.length;
+  const onlyDisk = diskCount === 1 ? storage.disks[0] : undefined;
+  const warningFreeBytes =
+    storage.primarySource === "t3"
+      ? pressureFreeBytes != null
+        ? Math.min(storage.primary.freeBytes, pressureFreeBytes)
+        : storage.primary.freeBytes
+      : (pressureFreeBytes ?? null);
+  const warningFree = warningFreeBytes === null ? null : formatBytes(warningFreeBytes);
+  const singleDiskMatchesGauge =
+    onlyDisk !== undefined &&
+    (storage.primarySource === "disks" ||
+      (onlyDisk.totalBytes === storage.primary.totalBytes &&
+        onlyDisk.freeBytes === storage.primary.freeBytes));
+  const showDiskBreakdown = diskCount > 1 || (diskCount === 1 && !singleDiskMatchesGauge);
+  const totalFree = formatBytes(storage.freeAllBytes);
+  const totalCapacity = formatBytes(storage.totalAllBytes);
+  const summary =
+    diskCount > 1
+      ? {
+          headline: m(
+            msg`${{ free: totalFree }} free across ${plural(
+              { count: diskCount },
+              {
+                one: part`${{ count: diskCount }} disk`,
+                other: part`${{ count: diskCount }} disks`,
+              },
+            )}`,
+          ),
+          detail: m(
+            msg`${{ used: formatBytes(storage.usedAllBytes) }} / ${{ total: totalCapacity }} used (${{ percent: storage.allUsedPercent }}%)`,
+          ),
+        }
+      : singleDiskMatchesGauge && onlyDisk !== undefined
+        ? {
+            headline: m(msg`${{ free: totalFree }} free of ${{ total: totalCapacity }}`),
+            detail: m(
+              msg`${{ percent: storage.allUsedPercent }}% used · 1 disk · ${{ name: onlyDisk.displayName }}`,
+            ),
+          }
+        : {
+            headline: m(
+              msg`${{ free: formatBytes(storage.primary.freeBytes) }} free of ${{ total: formatBytes(storage.primary.totalBytes) }}`,
+            ),
+            detail: m(msg`${{ percent: storage.primary.usedPercent }}% used`),
+          };
+  const warning =
+    diskPressure === "severe"
+      ? {
+          tone: "error" as const,
+          lines: [
+            warningFree !== null
+              ? m(msg`Almost out of disk space · ${{ free: warningFree }} free`)
+              : m(msg`Almost out of disk space`),
+            m(msg`Agents fail once the disk is full. Free space or remove unused worktrees.`),
+          ],
+        }
+      : diskPressure === "elevated"
+        ? {
+            tone: "warning" as const,
+            lines: [
+              warningFree !== null
+                ? m(msg`Running low on disk space · ${{ free: warningFree }} free`)
+                : m(msg`Running low on disk space`),
+            ],
+          }
+        : null;
+  return {
+    warning,
+    ...summary,
+    disks: showDiskBreakdown
+      ? storage.disks.map((disk) => ({
+          key: disk.mount,
+          name: disk.displayName,
+          t3: disk.isT3Storage,
+          usage: `${formatBytes(disk.usedBytes)} / ${formatBytes(disk.totalBytes)}`,
+          percent: `${disk.usedPercent}%`,
+        }))
+      : [],
+  };
+}
 
 /**
  * The machine's resources every few seconds while it is connected. A disconnect sends null, so
@@ -77,13 +167,12 @@ const samples = (environmentId: EnvironmentId) =>
   ).pipe(Stream.catchCause(() => Stream.empty));
 
 export function machineLoadRows(
-  m: ReturnType<typeof messagesFor>,
+  m: M,
   snapshot: HostResourcesSnapshot,
   pressure: HostPressure | undefined,
 ): ReadonlyArray<Row> {
   const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
-  const diskFree = snapshot.diskFreeBytes ?? null;
-  const diskTotal = snapshot.diskTotalBytes ?? null;
+  const storage = summarizeHostStorage(snapshot);
   // CPU and storage stalls both slow work down, so the CPU row carries the worse of the two.
   const cpuTone =
     pressure === undefined
@@ -92,7 +181,7 @@ export function machineLoadRows(
   const cpuValue =
     snapshot.cpuUtilization === null
       ? m(msg("Unavailable"))
-      : `${percent(snapshot.cpuUtilization)}%`;
+      : `${percentOf(snapshot.cpuUtilization)}%`;
   const memoryValue = `${formatBytes(usedMemory)} / ${formatBytes(snapshot.totalMemoryBytes)}`;
   const base = { tick: null, muted: true, opensUsage: false } as const;
   const rows: Array<Row> = [
@@ -100,7 +189,7 @@ export function machineLoadRows(
       ...base,
       key: "cpu",
       label: m(msg({ context: "machine load row label" })`CPU`),
-      fill: snapshot.cpuUtilization === null ? null : percent(snapshot.cpuUtilization),
+      fill: snapshot.cpuUtilization === null ? null : percentOf(snapshot.cpuUtilization),
       tone: cpuTone,
       value: cpuValue,
       ariaValue: cpuValue,
@@ -122,7 +211,8 @@ export function machineLoadRows(
       ...base,
       key: "memory",
       label: m(msg({ context: "machine load row label" })`Memory`),
-      fill: snapshot.totalMemoryBytes > 0 ? percent(usedMemory / snapshot.totalMemoryBytes) : null,
+      fill:
+        snapshot.totalMemoryBytes > 0 ? percentOf(usedMemory / snapshot.totalMemoryBytes) : null,
       tone: toneOf(pressure?.memory),
       value: memoryValue,
       ariaValue: memoryValue,
@@ -133,17 +223,20 @@ export function machineLoadRows(
       ],
     },
   ];
-  if (diskFree !== null && diskTotal !== null && diskTotal > 0) {
-    const diskValue = m(msg`${{ free: formatBytes(diskFree) }} free`);
+  if (storage !== null) {
+    const { primary } = storage;
     rows.push({
       ...base,
       key: "disk",
       label: m(msg({ context: "machine load row label" })`Disk`),
-      fill: percent((diskTotal - diskFree) / diskTotal),
+      fill: primary.usedPercent,
       tone: toneOf(pressure?.disk),
-      value: diskValue,
-      ariaValue: diskValue,
-      tooltip: [m(msg`Where T3 Code keeps its data and worktrees`)],
+      value: `${formatBytes(primary.usedBytes)} / ${formatBytes(primary.totalBytes)}`,
+      ariaValue: m(
+        msg`${{ used: formatBytes(primary.usedBytes) }} of ${{ total: formatBytes(primary.totalBytes) }} used, ${{ free: formatBytes(primary.freeBytes) }} free`,
+      ),
+      tooltip: [],
+      storage: storageTooltip(m, storage, pressure?.disk, pressure?.diskFreeBytes),
     });
   }
   return rows;
