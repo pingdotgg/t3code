@@ -11,6 +11,7 @@ import {
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useAtomValue } from "@effect/atom-react";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type {
   BoardCard as BoardCardData,
@@ -38,7 +39,7 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { isElectron } from "~/env";
 import { m } from "~/i18n/messages";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
-import { useProjects, useThreadShells } from "~/state/entities";
+import { useProjects, useThreadShellsForProjectRefs } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
@@ -148,7 +149,7 @@ function ProjectBoard(props: {
   const query = useEnvironmentQuery(
     serverEnvironment.boardLive({ environmentId, input: { projectId } }),
   );
-  const shells = useThreadShells().filter((shell) => shell.environmentId === environmentId);
+  const shells = useThreadShellsForProjectRefs([scopeProjectRef(environmentId, projectId)]);
   const canOperate = useAtomValue(serverEnvironment.boardMoveCard.permissionAtom(environmentId));
   const moveCard = useAtomCommand(serverEnvironment.boardMoveCard, { label: "board move card" });
   const undoMove = useAtomCommand(serverEnvironment.boardUndoMove, { label: "board undo move" });

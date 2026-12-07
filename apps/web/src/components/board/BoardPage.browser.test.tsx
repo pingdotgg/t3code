@@ -128,7 +128,7 @@ vi.mock(import("~/state/environments"), async (original) => ({
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => [{ id: "project-1", environmentId: "env-1", title: "t3code" }]) as never,
-  useThreadShells: () => [],
+  useThreadShellsForProjectRefs: () => [],
 }));
 
 import { toastManager } from "~/components/ui/toast";
