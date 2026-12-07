@@ -3,7 +3,6 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  displayLimitWindows,
   type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
@@ -12,11 +11,18 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
+  shownLimitWindows,
 } from "@t3tools/shared/usageLimits";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  EllipsisIcon,
+  ExternalLinkIcon,
+  InfoIcon,
+  TicketIcon,
+} from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -38,6 +44,14 @@ import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuPopup,
+  MenuTrigger,
+} from "../ui/menu";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
@@ -268,24 +282,22 @@ function ActiveSegmentPopover({
   handle,
   actions,
   payload,
-  pools,
+  windows,
   now,
 }: {
   readonly handle: ReturnType<typeof PopoverCreateHandle<SegmentPayload>>;
   readonly actions: RefObject<PopoverPrimitive.Root.Actions | null>;
   readonly payload: SegmentPayload;
-  readonly pools: readonly LimitPool[];
+  readonly windows: readonly LimitPoolWindow[];
   readonly now: number;
 }) {
-  const available = pools.some((pool) =>
-    displayLimitWindows(pool).some((window) =>
-      window.members.some(
-        (member) =>
-          member.account.key === payload.account.key &&
-          member.window.id === payload.window.id &&
-          member.window.kind === payload.window.kind &&
-          Boolean(member.account.redeem) === Boolean(payload.redeem),
-      ),
+  const available = windows.some((window) =>
+    window.members.some(
+      (member) =>
+        member.account.key === payload.account.key &&
+        member.window.id === payload.window.id &&
+        member.window.kind === payload.window.kind &&
+        Boolean(member.account.redeem) === Boolean(payload.redeem),
     ),
   );
   // The trigger is gone, so the popup has nothing to anchor to: an exit transition would
@@ -754,17 +766,21 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
 
 function PoolSection({
   pool,
+  windows,
+  optionalGroups,
+  onShowLimitGroup,
   now,
   links,
-}: {
+}: ReturnType<typeof shownLimitWindows> & {
   readonly pool: LimitPool;
+  readonly onShowLimitGroup: (id: string, shown: boolean) => void;
   readonly now: number;
   readonly links: readonly ExternalUsageLink[];
 }) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
-  const windows = displayLimitWindows(pool);
   const m = useMessages();
+  const gt = useGT();
   return (
     <section className="flex flex-col gap-3">
       <div className="flex items-center gap-1">
@@ -781,6 +797,38 @@ function PoolSection({
         {links.map((link) => (
           <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
         ))}
+        {optionalGroups.length > 0 ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  className="-my-1 ms-auto sm:-my-0.5"
+                  aria-label={gt`More ${{ provider: label }} limits`}
+                />
+              }
+            >
+              <EllipsisIcon aria-hidden />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T context="heading above checkboxes for extra usage limits">Also show</T>
+                </MenuGroupLabel>
+                {optionalGroups.map((group) => (
+                  <MenuCheckboxItem
+                    key={group.id}
+                    checked={group.shown}
+                    onCheckedChange={(shown) => onShowLimitGroup(group.id, shown)}
+                  >
+                    {group.label}
+                  </MenuCheckboxItem>
+                ))}
+              </MenuGroup>
+            </MenuPopup>
+          </Menu>
+        ) : null}
       </div>
       {windows.map((window) => {
         const details =
@@ -802,9 +850,13 @@ function PoolSection({
 
 export function UsageLimitsPooled({
   presentations,
+  shownLimitGroups,
+  onShowLimitGroup,
   now,
 }: {
   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
+  readonly shownLimitGroups: ReadonlySet<string>;
+  readonly onShowLimitGroup: (id: string, shown: boolean) => void;
   readonly now: number;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
@@ -813,6 +865,7 @@ export function UsageLimitsPooled({
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const sections = pools.map((pool) => ({ pool, ...shownLimitWindows(pool, shownLimitGroups) }));
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
@@ -830,12 +883,13 @@ export function UsageLimitsPooled({
         </p>
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
-        {pools.map((pool) => (
-          <Fragment key={pool.driver}>
+        {sections.map((section) => (
+          <Fragment key={section.pool.driver}>
             <PoolSection
-              pool={pool}
+              {...section}
+              onShowLimitGroup={onShowLimitGroup}
               now={now}
-              links={externalLinks.filter((link) => link.driver === pool.driver)}
+              links={externalLinks.filter((link) => link.driver === section.pool.driver)}
             />
           </Fragment>
         ))}
@@ -847,7 +901,7 @@ export function UsageLimitsPooled({
               handle={segmentPopover}
               actions={segmentPopoverActions}
               payload={payload}
-              pools={pools}
+              windows={sections.flatMap((section) => section.windows)}
               now={now}
             />
           ) : null
