@@ -191,7 +191,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   useEffect(
     () =>
       onScrollToTopRequest?.("threads", () => {
-        void listRef.current?.scrollToOffset({ offset: -nativeTopInset, animated: true });
+        // LegendList clamps at the unadjusted inset, which the column's automatic inset leaves at 0.
+        if (Platform.OS === "ios")
+          listRef.current?.getNativeScrollRef().scrollTo({ y: -nativeTopInset, animated: true });
+        else void listRef.current?.scrollToOffset({ offset: 0, animated: true });
       }),
     [onScrollToTopRequest, nativeTopInset],
   );
@@ -834,6 +837,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 automaticallyAdjustsScrollIndicatorInsets
                 // The column lays the list under its bar, glass or solid; UIKit insets it past both.
                 contentInsetAdjustmentBehavior="automatic"
+                // Scroll-to-top targets above the automatic inset, which scrollTo would clamp away.
+                scrollToOverflowEnabled
                 contentContainerStyle={[
                   styles.threadListContent,
                   {
