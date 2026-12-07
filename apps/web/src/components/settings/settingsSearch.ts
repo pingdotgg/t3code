@@ -1709,6 +1709,13 @@ const SETTINGS_SEARCH_ITEMS = [
     contextAgentOnly: true,
   },
   {
+    id: "context-agent-projects-found-by-others",
+    title: msg("Projects other projects can search"),
+    to: "/settings/context-agent/memory",
+    searchTerms: [msg("context-agent memory recall search projects exclude hide private")],
+    contextAgentOnly: true,
+  },
+  {
     id: "context-agent-embedding",
     title: msg("Embedding runs on"),
     to: "/settings/context-agent/memory",

@@ -17,7 +17,7 @@ import {
   ContextAgentInterpretationSettings,
   ContextAgentModelDownload,
   type ContextAgentModelPurpose,
-  ContextAgentRecallSettings,
+  type ContextAgentRecallSettings,
   type ContextAgentUnplacedReason,
   ContextAgentWebGpuCheck,
   type ContextAgentWebGpuFailure,
@@ -220,8 +220,37 @@ const activities = ContextAgentImportActivity.cases;
 export const readConversationSettings = (httpClient: HttpClient.HttpClient, appUrl: string) =>
   getAppSetting(httpClient, appUrl, ContextAgentConversationSettings, "/api/settings/conversation");
 
+const RecallView = Schema.Struct({ crossProjectRecall: Schema.Boolean });
+
+/** The projects the app shows, each with whether other projects' search leaves it out. */
+const RecallProjectsView = Schema.Array(
+  Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    root: Schema.String,
+    crossRecallExcluded: Schema.Boolean,
+  }),
+);
+
 export const readRecallSettings = (httpClient: HttpClient.HttpClient, appUrl: string) =>
-  getAppSetting(httpClient, appUrl, ContextAgentRecallSettings, "/api/settings/recall");
+  Effect.map(
+    Effect.all(
+      [
+        getAppSetting(httpClient, appUrl, RecallView, "/api/settings/recall"),
+        getAppSetting(httpClient, appUrl, RecallProjectsView, "/api/projects"),
+      ],
+      { concurrency: "unbounded" },
+    ),
+    ([recall, projects]): ContextAgentRecallSettings => ({
+      crossProjectRecall: recall.crossProjectRecall,
+      projects: projects.map(({ id, name, root, crossRecallExcluded }) => ({
+        id,
+        name,
+        root,
+        foundByOtherProjects: !crossRecallExcluded,
+      })),
+    }),
+  );
 
 export const readInterpretationSettings = (httpClient: HttpClient.HttpClient, appUrl: string) =>
   getAppSetting(

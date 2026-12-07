@@ -173,6 +173,10 @@ export const runContextAgentAppSettingsCommand = (
       post("conversation", "/api/settings/conversation", { summaryStartPercent: percent }),
     SetCrossProjectRecall: ({ enabled }) =>
       post("recall", "/api/settings/recall", { crossProjectRecall: enabled }),
+    SetProjectFoundByOthers: ({ projectId, found }) =>
+      post("recall", `/api/projects/${encodeURIComponent(projectId)}`, {
+        crossRecallExcluded: !found,
+      }),
     SetEmbeddingMode: ({ mode }) =>
       post("embedding", "/api/settings/embedding", { _tag: "choose", choice: mode }),
     CheckWebGpu: () => post("embedding", "/api/settings/embedding", { _tag: "check" }),
