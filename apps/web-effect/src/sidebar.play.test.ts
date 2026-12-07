@@ -205,12 +205,13 @@ it.effect("runs current-thread actions, submenus and fuzzy thread search from th
     yield* play.click(option("Settle thread"));
     yield* play.expect(row("Try Effect UI")).toBeAbsent();
 
-    // A submenu replaces the list; Escape goes back to the root before closing.
+    // A submenu replaces the list; Backspace on its empty query goes back to the root, as apps/web
+    // (where Escape closes the palette: pickerEscape.browser.test.ts).
     yield* play.press("k", mod);
     yield* play.type(search, ">appearance");
     yield* play.click(option("Change appearance"));
     yield* play.expect(option("Light")).toExist();
-    yield* play.keydown(search, "Escape");
+    yield* play.keydown(search, "Backspace");
     yield* play.expect(option("Change appearance")).toExist();
 
     // Typo-tolerant thread search across the shell.
