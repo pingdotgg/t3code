@@ -82,6 +82,59 @@ describe("user instruction files", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("counts unconditional Claude rules and resolves imports from a symlink's folder", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.makeDirectory(`${home}/.claude/rules/nested`, { recursive: true });
+      yield* fileSystem.makeDirectory(`${home}/store`);
+      yield* fileSystem.writeFileString(`${home}/always.md`, "Always.");
+      yield* fileSystem.writeFileString(`${home}/scoped.md`, "Scoped.");
+      yield* fileSystem.writeFileString(`${home}/.claude/imported.md`, "Imported.");
+      yield* fileSystem.writeFileString(`${home}/store/imported.md`, "Wrong folder.");
+      yield* fileSystem.writeFileString(
+        `${home}/.claude/rules/nested/always.md`,
+        "@../../../always.md",
+      );
+      yield* fileSystem.writeFileString(
+        `${home}/.claude/rules/scoped.md`,
+        "---\npaths:\n  - src/**\n---\n@../../scoped.md",
+      );
+      // The memory file is a symlink into another folder, as with home-manager.
+      yield* fileSystem.writeFileString(`${home}/store/CLAUDE.md`, "@imported.md");
+      yield* fileSystem.symlink(`${home}/store/CLAUDE.md`, `${home}/.claude/CLAUDE.md`);
+      const loaded = yield* loadUserInstructionFiles(
+        [
+          `${home}/always.md`,
+          `${home}/scoped.md`,
+          `${home}/.claude/imported.md`,
+          `${home}/store/imported.md`,
+        ],
+        { cwd: null, ...claudeCodeInstructionSources(`${home}/.claude`) },
+        home,
+      );
+      assert.deepStrictEqual(
+        loaded.files.map((file) => file.text),
+        ["Scoped.", "Wrong folder."],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reports every file when the session cannot take them", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.writeFileString(`${home}/rule.md`, "Rule.");
+      const loaded = yield* loadUserInstructionFiles(
+        [`${home}/rule.md`],
+        { cwd: null, globalFiles: [], projectFileNames: [], deliveryBlocked: "blocked" },
+        home,
+      );
+      assert.deepStrictEqual(loaded.files, []);
+      assert.deepStrictEqual(loaded.problems, [{ path: `${home}/rule.md`, reason: "blocked" }]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it("reads imports outside code", () => {
     assert.deepStrictEqual(
       claudeMemoryImports("See @a.md and `@b.md`.\n```\n@c.md\n```\nmail me@d.md\n@~/e.md"),

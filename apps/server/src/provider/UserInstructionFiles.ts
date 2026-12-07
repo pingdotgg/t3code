@@ -62,12 +62,14 @@ const projectDirectories = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   cwd: string,
-  stopAtGitRoot: boolean,
+  search: NonNullable<NativeInstructionSources["projectSearch"]>,
 ) {
   const directories: Array<string> = [];
   let directory = path.resolve(cwd);
+  const stopAtGitRoot = search === "git-root";
   while (true) {
     directories.push(directory);
+    if (search === "cwd") return directories;
     if (stopAtGitRoot) {
       const isGitRoot = yield* fileSystem
         .exists(path.join(directory, ".git"))
@@ -80,6 +82,8 @@ const projectDirectories = Effect.fnUntraced(function* (
     directory = parent;
   }
 });
+
+const frontMatter = (text: string) => /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
 
 /** Real paths of every instruction file the provider reads by itself in this session. */
 const nativeInstructionFiles = Effect.fn("UserInstructionFiles.nativeInstructionFiles")(function* (
@@ -96,7 +100,7 @@ const nativeInstructionFiles = Effect.fn("UserInstructionFiles.nativeInstruction
       fileSystem,
       path,
       native.cwd,
-      native.projectSearchStopsAtGitRoot === true,
+      native.projectSearch ?? "filesystem-root",
     )) {
       for (const choice of native.projectFileNames) {
         choices.push(
@@ -116,6 +120,29 @@ const nativeInstructionFiles = Effect.fn("UserInstructionFiles.nativeInstruction
       }
     }
   }
+  if (native.ruleDirectories !== undefined) {
+    const rules = native.ruleDirectories;
+    const directories = [
+      ...rules.global.map((directory) => expandHomePath(directory, home)),
+      ...(native.cwd === null
+        ? []
+        : rules.project.map((directory) => path.resolve(native.cwd!, directory))),
+    ];
+    for (const directory of directories) {
+      const entries = yield* fileSystem
+        .readDirectory(directory, { recursive: true })
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+      for (const entry of entries) {
+        if (!entry.endsWith(".md")) continue;
+        const file = path.join(directory, entry);
+        const text = yield* fileSystem
+          .readFileString(file)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (text === undefined || rules.conditional.test(frontMatter(text))) continue;
+        candidates.push(file);
+      }
+    }
+  }
   const loaded = new Set<string>();
   const visit = Effect.fnUntraced(function* (
     file: string,
@@ -128,7 +155,8 @@ const nativeInstructionFiles = Effect.fn("UserInstructionFiles.nativeInstruction
     const text = yield* fileSystem.readFileString(real).pipe(Effect.orElseSucceed(() => undefined));
     if (text === undefined) return;
     for (const imported of claudeMemoryImports(text)) {
-      yield* visit(path.resolve(path.dirname(real), expandHomePath(imported, home)), depth + 1);
+      // Relative imports resolve from the file's own folder, a symlink's included.
+      yield* visit(path.resolve(path.dirname(file), expandHomePath(imported, home)), depth + 1);
     }
   });
   for (const candidate of candidates) yield* visit(candidate, 0);
@@ -150,6 +178,7 @@ export const loadUserInstructionFiles = Effect.fn("UserInstructionFiles.load")(f
   const fileSystem = yield* FileSystem.FileSystem;
   const pathApi = yield* Path.Path;
   const nativeFiles = yield* nativeInstructionFiles(native, home);
+  const blocked = native.deliveryBlocked;
   const files: Array<UserInstructionFile> = [];
   const loadedNatively: Array<string> = [];
   const problems: Array<UserInstructionProblem> = [];
@@ -182,7 +211,9 @@ export const loadUserInstructionFiles = Effect.fn("UserInstructionFiles.load")(f
       problems.push({ path, reason: text.error });
       continue;
     }
-    if (text.value.trim() !== "") files.push({ path, text: text.value });
+    if (text.value.trim() === "") continue;
+    if (blocked !== undefined) problems.push({ path, reason: blocked });
+    else files.push({ path, text: text.value });
   }
   return { files, loadedNatively, problems } satisfies LoadedUserInstructions;
 });
@@ -199,8 +230,14 @@ export const announceUserInstructionProblems = Effect.fn("UserInstructionFiles.a
     problems: ReadonlyArray<UserInstructionProblem>,
   ) {
     const records = yield* services.projections.getThreadRecords(threadId, ["runs"]);
+    // Most providers read the files while their session opens, before the run reports running.
     const run = records.runs.findLast(
-      (candidate) => candidate.status === "running" || candidate.status === "waiting",
+      (candidate) =>
+        candidate.status === "preparing" ||
+        candidate.status === "queued" ||
+        candidate.status === "starting" ||
+        candidate.status === "running" ||
+        candidate.status === "waiting",
     );
     if (run === undefined) {
       return yield* Effect.logWarning("user-instruction-files.unread-without-run", {

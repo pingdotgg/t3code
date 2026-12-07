@@ -243,6 +243,8 @@ import {
 import {
   claudeCodeInstructionSources,
   formatUserInstructions,
+  type UserInstructionFile,
+  userInstructionSections,
 } from "@t3tools/provider-core/server/userInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
@@ -2699,14 +2701,15 @@ function guardedSession(
   return options.resume ?? options.sessionId;
 }
 
+const CLAUDE_HOOK_CONTEXT_MAX_BYTES = 9_000;
+
 // Native subagents start from their task, not this session's system prompt.
-const subagentDeviceInstructions: HookCallback = () =>
-  Promise.resolve({
-    hookSpecificOutput: {
-      hookEventName: "SubagentStart",
-      additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-    },
-  });
+const subagentInstructions =
+  (additionalContext: string): HookCallback =>
+  () =>
+    Promise.resolve({
+      hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext },
+    });
 
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
@@ -2725,8 +2728,8 @@ export function makeClaudeQueryOptions(input: {
   readonly environment?: NodeJS.ProcessEnv;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly agentFeedback?: AgentFeedbackMode;
-  /** The user's instruction files, formatted; empty when none apply to this session. */
-  readonly userInstructions?: string;
+  /** The user's instruction files that Claude Code does not load by itself. */
+  readonly userInstructionFiles?: ReadonlyArray<UserInstructionFile>;
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
@@ -2835,6 +2838,13 @@ export function makeClaudeQueryOptions(input: {
         } as ClaudeSdkSettings);
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
+  const userInstructions = formatUserInstructions(input.userInstructionFiles ?? []);
+  // Claude Code swaps hook context over 10,000 characters for a 2 KB preview, so each section
+  // is its own hook.
+  const subagentContext = [
+    ...(deviceInstructions ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH] : []),
+    ...userInstructionSections(input.userInstructionFiles ?? [], CLAUDE_HOOK_CONTEXT_MAX_BYTES),
+  ];
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -2901,15 +2911,15 @@ export function makeClaudeQueryOptions(input: {
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
-        ...(input.userInstructions ? [input.userInstructions] : []),
+        ...(userInstructions === "" ? [] : [userInstructions]),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || input.onStop !== undefined || input.onPreToolUse !== undefined
+    ...(subagentContext.length > 0 || input.onStop !== undefined || input.onPreToolUse !== undefined
       ? {
           hooks: {
-            ...(deviceInstructions
-              ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
+            ...(subagentContext.length > 0
+              ? { SubagentStart: [{ hooks: subagentContext.map(subagentInstructions) }] }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
             ...(input.onPreToolUse === undefined
@@ -14970,21 +14980,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             mcpOverrides.sdkSettings,
           );
           // Claude Code reads its own memory files and their @-imports; those are not sent again.
-          const userInstructions =
+          const userInstructionFiles =
             loadUserInstructions === undefined
-              ? ""
-              : formatUserInstructions(
-                  yield* loadUserInstructions(
-                    {
-                      cwd: turnInput.runtimePolicy.cwd,
-                      ...claudeCodeInstructionSources(homePath),
-                    },
-                    turnInput.threadId,
-                  ),
+              ? []
+              : yield* loadUserInstructions(
+                  { cwd: turnInput.runtimePolicy.cwd, ...claudeCodeInstructionSources(homePath) },
+                  turnInput.threadId,
                 );
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
-            userInstructions,
+            userInstructionFiles,
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
             nativeThreadId,

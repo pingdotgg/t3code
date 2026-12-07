@@ -65,7 +65,10 @@ import {
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { formatUserInstructions } from "@t3tools/provider-core/server/userInstructions";
+import {
+  CURSOR_INSTRUCTION_SOURCES,
+  formatUserInstructions,
+} from "@t3tools/provider-core/server/userInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
@@ -1137,8 +1140,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             : formatUserInstructions(
                 yield* input.userInstructions({
                   cwd: input.runtimePolicy.cwd,
-                  globalFiles: [],
-                  projectFileNames: [],
+                  ...CURSOR_INSTRUCTION_SOURCES,
                 }),
               );
         const session = providerSession({

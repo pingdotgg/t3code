@@ -112,7 +112,9 @@ Traps that have broken multiple adapters:
 - **Instructions T3 adds.** Put session-invariant text (orchestration guidance, the user's
   `agentInstructionFiles`) in the harness's system prompt or developer channel where it has one;
   otherwise send it with the first prompt and again after compaction. Respect per-entry caps: Codex
-  truncates `additionalContext` values over 4,000 bytes, so long text is split into sections. The
+  truncates `additionalContext` values over 4,000 bytes, and Claude Code replaces a hook's
+  context over 10,000 characters (as on `SubagentStart`, which carries them to native subagents)
+  with a 2 KB preview, so long text is split into sections. The
   user's files are read at native session start and skipped when the provider already loads the
   same real path itself; each harness's own files are declared in
   [userInstructions.ts](../../packages/provider-core/src/server/userInstructions.ts), listing only

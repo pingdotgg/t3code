@@ -24,10 +24,25 @@ export interface NativeInstructionSources {
   readonly globalFiles: ReadonlyArray<InstructionFileChoice>;
   /** Names, relative to a directory, the provider reads in the working directory and above it. */
   readonly projectFileNames: ReadonlyArray<InstructionFileChoice>;
-  /** Codex stops at the Git root; Claude Code reads up to the filesystem root. */
-  readonly projectSearchStopsAtGitRoot?: boolean;
+  /**
+   * How far up from the working directory project files are read: only the working directory,
+   * up to the Git root (Codex, OpenCode), or up to the filesystem root (Claude Code, the default).
+   */
+  readonly projectSearch?: "cwd" | "git-root" | "filesystem-root";
+  /**
+   * Folders whose `.md` files, searched recursively, the provider loads in every session, except a
+   * file whose front matter matches `conditional` (it loads only for some files or on request).
+   * Project folders are relative to the working directory.
+   */
+  readonly ruleDirectories?: {
+    readonly global: ReadonlyArray<string>;
+    readonly project: ReadonlyArray<string>;
+    readonly conditional: RegExp;
+  };
   /** Claude Code also loads the files its memory files import with `@path`. */
   readonly followsImports?: boolean;
+  /** Why this session cannot take the user's files at all; each listed file is then reported. */
+  readonly deliveryBlocked?: string;
 }
 
 /**
@@ -111,8 +126,10 @@ export function userInstructionSections(
     const pieces = splitByBytes(file.text.trimEnd(), Math.max(256, maxBytes - wrapperBytes));
     for (const [pieceIndex, piece] of pieces.entries()) {
       const part = pieces.length === 1 ? undefined : `${pieceIndex + 1}/${pieces.length}`;
+      // Only the line end goes, since the closing tag starts a new line; a cut inside a line keeps every character.
+      const body = piece.endsWith("\n") ? piece.slice(0, -1) : piece;
       sections.push(
-        `${pieceIndex === 0 ? header : ""}${fileOpen(file.path, part)}\n${piece.trimEnd()}\n${FILE_CLOSE}`,
+        `${pieceIndex === 0 ? header : ""}${fileOpen(file.path, part)}\n${body}\n${FILE_CLOSE}`,
       );
     }
   }
@@ -131,6 +148,12 @@ export const claudeCodeInstructionSources = (configDir: string): NativeSources =
     "C:\\Program Files\\ClaudeCode\\CLAUDE.md",
   ],
   projectFileNames: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
+  // A rule with `paths:` front matter loads only while Claude works on matching files.
+  ruleDirectories: {
+    global: [`${configDir}/rules`],
+    project: [".claude/rules"],
+    conditional: /^paths\s*:/m,
+  },
   followsImports: true,
 });
 
@@ -138,14 +161,40 @@ export const claudeCodeInstructionSources = (configDir: string): NativeSources =
 export const codexInstructionSources = (codexHome: string): NativeSources => ({
   globalFiles: [[`${codexHome}/AGENTS.override.md`, `${codexHome}/AGENTS.md`]],
   projectFileNames: [["AGENTS.override.md", "AGENTS.md"]],
-  projectSearchStopsAtGitRoot: true,
+  projectSearch: "git-root",
 });
 
-/** OpenCode reads a `CLAUDE.md` only where the matching `AGENTS.md` does not exist. */
+/**
+ * OpenCode reads the global CLAUDE.md only without a global AGENTS.md. In the project it reads
+ * every AGENTS.md up to the worktree root, and CLAUDE.md files only where no AGENTS.md exists in
+ * that whole range, so project CLAUDE.md files are not counted.
+ */
 export const OPENCODE_INSTRUCTION_SOURCES: NativeSources = {
   globalFiles: [["~/.config/opencode/AGENTS.md", "~/.claude/CLAUDE.md"]],
-  projectFileNames: [["AGENTS.md", "CLAUDE.md"]],
-  projectSearchStopsAtGitRoot: true,
+  projectFileNames: ["AGENTS.md"],
+  projectSearch: "git-root",
+};
+
+/** Cursor's agent applies the project's AGENTS.md and CLAUDE.md, in the project root only. */
+export const CURSOR_INSTRUCTION_SOURCES: NativeSources = {
+  globalFiles: [],
+  projectFileNames: ["AGENTS.md", "CLAUDE.md"],
+  projectSearch: "cwd",
+};
+
+/**
+ * Kiro always includes its steering files, except those whose `inclusion:` front matter makes them
+ * load for matching files or on request, and the workspace's AGENTS.md.
+ */
+export const KIRO_INSTRUCTION_SOURCES: NativeSources = {
+  globalFiles: [],
+  projectFileNames: ["AGENTS.md"],
+  projectSearch: "cwd",
+  ruleDirectories: {
+    global: ["~/.kiro/steering"],
+    project: [".kiro/steering"],
+    conditional: /^inclusion\s*:\s*(?!always\b)/m,
+  },
 };
 
 /** Whether agy reads both names where both exist is unverified, so only the first counts. */

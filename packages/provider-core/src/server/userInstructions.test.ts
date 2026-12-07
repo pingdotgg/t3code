@@ -39,6 +39,16 @@ describe("user instruction files", () => {
     );
   });
 
+  it("keeps the spaces where a long line is cut", () => {
+    const text = "word ".repeat(2_000);
+    const sections = userInstructionSections([{ path: "/a.md", text }], 4_000);
+    assert.isAbove(sections.length, 2);
+    assert.strictEqual(
+      sections.map((section) => section.split("\n").slice(-2, -1)[0]).join(""),
+      text.trimEnd(),
+    );
+  });
+
   it("formats nothing when no file applies", () => {
     assert.strictEqual(formatUserInstructions([]), "");
     assert.include(
