@@ -77,6 +77,7 @@ const state = vi.hoisted(() => ({
   move: vi.fn(),
   undo: vi.fn(),
   retry: vi.fn(),
+  reorder: vi.fn(),
 }));
 const boardAtom = Atom.make(AsyncResult.success(board));
 const allowedAtom = Atom.make(true);
@@ -110,7 +111,9 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
           ? (state.undo as never)
           : Object.is(command, serverEnvironment.boardRetryCard)
             ? (state.retry as never)
-            : useAtomCommand(command, options),
+            : Object.is(command, serverEnvironment.boardReorderColumns)
+              ? (state.reorder as never)
+              : useAtomCommand(command, options),
   };
 });
 vi.mock(import("~/state/environments"), async (original) => ({
@@ -138,6 +141,7 @@ function setup() {
   state.move.mockReset().mockResolvedValue(AsyncResult.success({ moveId }));
   state.undo.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.retry.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.reorder.mockReset().mockResolvedValue(AsyncResult.success(board));
   const registry = AtomRegistry.make();
   return {
     ui: (
@@ -198,6 +202,20 @@ describe("BoardPage", () => {
       expect(state.undo).toHaveBeenCalledWith({
         environmentId,
         input: { projectId, id: "card:1", moveId },
+      }),
+    );
+  });
+
+  it("Move right swaps a stage with the next one", async () => {
+    using context = setup();
+    await using screen = await render(context.ui);
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Backlog" }));
+    await expect.element(page.getByRole("menuitem", { name: "Move left" })).toBeDisabled();
+    await userEvent.click(page.getByRole("menuitem", { name: "Move right" }));
+    await vi.waitFor(() =>
+      expect(state.reorder).toHaveBeenCalledWith({
+        environmentId,
+        input: { projectId, ids: [progressId, backlogId] },
       }),
     );
   });

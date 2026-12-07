@@ -38250,5 +38250,8 @@
   "4bc9aedbb0aee43e": "Add stage",
   "e19bd7be82f99290": "Added to the board",
   "898123df35e92d3e": "Add to board",
-  "8bd7c4a230951341": "Board"
+  "8bd7c4a230951341": "Board",
+  "fe3747ebcf8d9179": "Could not move the stage",
+  "0e0555d13f4d94e5": "Move left",
+  "f36c89ca1ef2a79a": "Move right"
 }

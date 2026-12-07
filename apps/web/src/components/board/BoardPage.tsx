@@ -160,6 +160,9 @@ function ProjectBoard(props: {
   const deleteColumn = useAtomCommand(serverEnvironment.boardDeleteColumn, {
     label: "board delete column",
   });
+  const reorderColumns = useAtomCommand(serverEnvironment.boardReorderColumns, {
+    label: "board reorder columns",
+  });
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -239,6 +242,13 @@ function ProjectBoard(props: {
     reportBoardFailure(result, gt`Could not delete the stage`);
   };
 
+  const swapStages = async (index: number, other: number) => {
+    const ids = board.columns.map((column) => column.id);
+    [ids[index], ids[other]] = [ids[other]!, ids[index]!];
+    const result = await reorderColumns({ environmentId, input: { projectId, ids } });
+    reportBoardFailure(result, gt`Could not move the stage`);
+  };
+
   const renderCard = (card: BoardCardData, lifted: boolean) => (
     <BoardCard
       card={card}
@@ -304,7 +314,7 @@ function ProjectBoard(props: {
         }}
       >
         <div className="flex min-h-0 flex-1 items-start gap-2.5 overflow-auto pb-3.5">
-          {board.columns.map((column) => (
+          {board.columns.map((column, index) => (
             <BoardColumn
               key={column.id}
               column={column}
@@ -316,6 +326,10 @@ function ProjectBoard(props: {
               }
               canOperate={canOperate}
               onEdit={() => setEditing(column)}
+              onMoveLeft={index === 0 ? null : () => void swapStages(index, index - 1)}
+              onMoveRight={
+                index === board.columns.length - 1 ? null : () => void swapStages(index, index + 1)
+              }
               onDelete={() => void deleteStage(column)}
             >
               {grouped.get(column.id)!.map((card) => (

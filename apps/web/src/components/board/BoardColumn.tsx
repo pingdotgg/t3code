@@ -4,6 +4,8 @@ import { CSS } from "@dnd-kit/utilities";
 import type { BoardCardId, BoardColumn as BoardColumnData } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
   ArrowRightLeftIcon,
   BotIcon,
   EllipsisIcon,
@@ -24,6 +26,8 @@ export function BoardColumn(props: {
   readonly isDropTarget: boolean;
   readonly canOperate: boolean;
   readonly onEdit: () => void;
+  readonly onMoveLeft: (() => void) | null;
+  readonly onMoveRight: (() => void) | null;
   readonly onDelete: () => void;
   readonly children: ReactNode;
 }) {
@@ -65,6 +69,20 @@ export function BoardColumn(props: {
                 <MenuItem onClick={props.onEdit}>
                   <SettingsIcon />
                   <T context="menu item, opens a board column's settings">Settings</T>
+                </MenuItem>
+                <MenuItem
+                  disabled={props.onMoveLeft === null}
+                  onClick={props.onMoveLeft ?? undefined}
+                >
+                  <ArrowLeftIcon />
+                  <T context="menu item, moves a board column one place to the left">Move left</T>
+                </MenuItem>
+                <MenuItem
+                  disabled={props.onMoveRight === null}
+                  onClick={props.onMoveRight ?? undefined}
+                >
+                  <ArrowRightIcon />
+                  <T context="menu item, moves a board column one place to the right">Move right</T>
                 </MenuItem>
                 <MenuItem
                   variant="destructive"
