@@ -936,7 +936,7 @@ const make = Effect.gen(function* () {
     if (indexGitlinks.unmergedFiles.length > 0) {
       return yield* new HandoffGitStepError({
         step: "status",
-        detail: `${indexGitlinks.unmergedFiles.join(", ")} has unresolved merge conflicts. Resolve them, then move again.`,
+        detail: `Resolve the merge conflicts in ${indexGitlinks.unmergedFiles.join(", ")}, then move again.`,
       });
     }
     const branchName = yield* git(topLevel, ["symbolic-ref", "--quiet", "HEAD"], {
