@@ -61,6 +61,7 @@ import {
 
 const DEFAULT_REMOTE_PORT = 3773;
 const REMOTE_PORT_SCAN_WINDOW = 200;
+const REMOTE_PORT_RACE_ATTEMPTS = 5;
 const SSH_READY_TIMEOUT_MS = 20_000;
 const SSH_READY_PROBE_TIMEOUT_MS = 1_000;
 // Probes through the forward pay several link round trips, about 4s at a 1s RTT.
@@ -340,10 +341,15 @@ function answersOnLoopback(port) {
 })().catch(() => process.exit(1));
 `;
 
-const REMOTE_WAIT_READY_SCRIPT = `const http = require("node:http");
+// Same contract as the archive's \`__ssh-helper wait-ready\`: 0 ready, 1 timeout, 2 only refused,
+// 3 another environment answers, 4 the given pid exited.
+const REMOTE_WAIT_READY_SCRIPT = `const fs = require("node:fs");
+const http = require("node:http");
 const port = Number.parseInt(process.argv[2] ?? "", 10);
 const timeoutMs = Number.parseInt(process.argv[3] ?? "", 10);
 const probeTimeoutMs = Number.parseInt(process.argv[4] ?? "", 10);
+const environmentIdFile = process.argv[5] || "";
+const pid = process.argv[6] ? Number.parseInt(process.argv[6], 10) : undefined;
 if (!Number.isInteger(port) || !Number.isInteger(timeoutMs) || !Number.isInteger(probeTimeoutMs)) {
   process.exit(1);
 }
@@ -353,27 +359,57 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function readEnvironmentId() {
+  try {
+    return fs.readFileSync(environmentIdFile, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+function answeringEnvironmentId(body) {
+  try {
+    const id = JSON.parse(body)?.environmentId;
+    return typeof id === "string" ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function alive() {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function probe() {
   return new Promise((resolve) => {
     const request = http.get(
       {
         hostname: "127.0.0.1",
         port,
-        path: "/",
+        path: environmentIdFile ? "/.well-known/t3/environment" : "/",
         timeout: probeTimeoutMs,
       },
       (response) => {
-        response.resume();
+        let body = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => {
+          body += chunk;
+        });
         response.once("end", () => {
-          resolve(response.statusCode >= 200 && response.statusCode < 300 ? "ready" : "not-ready");
+          resolve(response.statusCode >= 200 && response.statusCode < 300 ? { kind: "ok", body } : { kind: "not-ready" });
         });
       },
     );
     request.once("timeout", () => {
       request.destroy();
-      resolve("not-ready");
+      resolve({ kind: "not-ready" });
     });
-    request.once("error", (error) => resolve(error?.code === "ECONNREFUSED" ? "refused" : "not-ready"));
+    request.once("error", (error) => resolve({ kind: error?.code === "ECONNREFUSED" ? "refused" : "not-ready" }));
   });
 }
 
@@ -381,10 +417,16 @@ function probe() {
   let refusedOnly = true;
   while (Date.now() < deadline) {
     const result = await probe();
-    if (result === "ready") {
-      process.exit(0);
+    if (result.kind === "ok") {
+      if (!environmentIdFile) process.exit(0);
+      // A missing or empty file cannot confirm the answer is ours, so keep polling.
+      const expected = readEnvironmentId();
+      if (expected) process.exit(answeringEnvironmentId(result.body) === expected ? 0 : 3);
     }
-    refusedOnly &&= result === "refused";
+    refusedOnly &&= result.kind === "refused";
+    if (pid !== undefined && !alive()) {
+      process.exit(4);
+    }
     await sleep(100);
   }
   process.exit(refusedOnly ? 2 : 1);
@@ -748,6 +790,7 @@ LAUNCHER_ID="\${2:-}"
 STATE_DIR="$HOME/.t3/ssh-launch/$STATE_KEY"
 DEFAULT_SERVER_HOME="$HOME/.t3"
 DEFAULT_RUNTIME_FILE="$DEFAULT_SERVER_HOME/userdata/server-runtime.json"
+ENVIRONMENT_ID_FILE="$DEFAULT_SERVER_HOME/userdata/environment-id"
 PORT_FILE="$STATE_DIR/port"
 PID_FILE="$STATE_DIR/pid"
 MANAGED_FILE="$STATE_DIR/managed"
@@ -854,12 +897,14 @@ pick_port() {
 @@T3_PICK_PORT_SCRIPT@@
 NODE
 }
+# Another user's server can answer on a port this home recorded, so readiness
+# also requires the answer to carry this home's environment id.
 wait_ready() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@T3_READY_PROBE_TIMEOUT_MS@@"
+    "$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@T3_READY_PROBE_TIMEOUT_MS@@" "$ENVIRONMENT_ID_FILE" \${2:+"$2"}
     return
   fi
-  node - "$REMOTE_PORT" "$1" "@@T3_READY_PROBE_TIMEOUT_MS@@" <<'NODE'
+  node - "$REMOTE_PORT" "$1" "@@T3_READY_PROBE_TIMEOUT_MS@@" "$ENVIRONMENT_ID_FILE" \${2:+"$2"} <<'NODE'
 @@T3_WAIT_READY_SCRIPT@@
 NODE
 }
@@ -1148,42 +1193,62 @@ while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/de
   OWNER_WAITED=$((OWNER_WAITED + 1))
 done
 if [ -z "$REMOTE_PORT" ]; then
-  REMOTE_PORT="$(pick_port)" || true
-  if [ -z "$REMOTE_PORT" ]; then
-    if [ "$T3_ARCHIVE_MODE" = "1" ]; then
-      printf 'Failed to find an available port on the remote host.\\n' >&2
-    else
-      printf 'Failed to find an available port on the remote host. Ensure node is available on PATH.\\n' >&2
+  # Users on one host do not share a launch lock, so another home's server can
+  # take the picked port before ours binds it. That lost race shows as another
+  # environment answering, or as our server exiting with EADDRINUSE.
+  START_ATTEMPT=1
+  FIRST_PORT=""
+  while :; do
+    REMOTE_PORT="$(pick_port)" || true
+    if [ -z "$REMOTE_PORT" ]; then
+      if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+        printf 'Failed to find an available port on the remote host.\\n' >&2
+      else
+        printf 'Failed to find an available port on the remote host. Ensure node is available on PATH.\\n' >&2
+      fi
+      exit 1
     fi
-    exit 1
-  fi
-  # Start this launch's log empty. Unlink rather than truncate: a process from an
-  # earlier launch can still hold the old log open and keep writing to it.
-  rm -f "$LOG_FILE"
-  (umask 077 && : >"$LOG_FILE")
-  nohup env T3CODE_NO_BROWSER=1 "$RUNNER_FILE" serve --host 127.0.0.1 --port "$REMOTE_PORT" --base-dir "$DEFAULT_SERVER_HOME" >>"$LOG_FILE" 2>&1 < /dev/null &
-  REMOTE_PID="$!"
-  printf '%s\\n' "$REMOTE_PID" >"$PID_FILE"
-  printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
-  printf 'managed\\n' >"$MANAGED_FILE"
-  # A stop keeps the launcher file; it must name this server's owner.
-  if [ -n "$LAUNCHER_ID" ]; then
-    printf '%s\\n' "$LAUNCHER_ID" >"$STATE_DIR/launcher"
-  else
-    rm -f "$STATE_DIR/launcher"
-  fi
-  if ! wait_ready "@@T3_READY_TIMEOUT_MS@@"; then
-    printf 'Remote RuCode server did not become ready on 127.0.0.1:%s.\\n' "$REMOTE_PORT" >&2
-    if [ -s "$LOG_FILE" ]; then
-      tail -n 80 "$LOG_FILE" >&2 2>/dev/null || true
+    FIRST_PORT="\${FIRST_PORT:-$REMOTE_PORT}"
+    # Start this launch's log empty. Unlink rather than truncate: a process from an
+    # earlier launch can still hold the old log open and keep writing to it.
+    rm -f "$LOG_FILE"
+    (umask 077 && : >"$LOG_FILE")
+    nohup env T3CODE_NO_BROWSER=1 "$RUNNER_FILE" serve --host 127.0.0.1 --port "$REMOTE_PORT" --base-dir "$DEFAULT_SERVER_HOME" >>"$LOG_FILE" 2>&1 < /dev/null &
+    REMOTE_PID="$!"
+    printf '%s\\n' "$REMOTE_PID" >"$PID_FILE"
+    printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
+    printf 'managed\\n' >"$MANAGED_FILE"
+    # A stop keeps the launcher file; it must name this server's owner.
+    if [ -n "$LAUNCHER_ID" ]; then
+      printf '%s\\n' "$LAUNCHER_ID" >"$STATE_DIR/launcher"
     else
-      printf 'It wrote nothing to %s, so it exited before producing any output.\\n' "$LOG_FILE" >&2
+      rm -f "$STATE_DIR/launcher"
     fi
-    kill "$REMOTE_PID" 2>/dev/null || true
-    wait_for_pid_exit "$REMOTE_PID"
+    READY_STATUS=0
+    wait_ready "@@T3_READY_TIMEOUT_MS@@" "$REMOTE_PID" || READY_STATUS=$?
+    [ "$READY_STATUS" -ne 0 ] || break
+    if [ "$READY_STATUS" -eq 3 ] || { [ "$READY_STATUS" -eq 4 ] && grep -q EADDRINUSE "$LOG_FILE" 2>/dev/null; }; then
+      kill "$REMOTE_PID" 2>/dev/null || true
+      wait_for_pid_exit "$REMOTE_PID"
+      if [ "$START_ATTEMPT" -lt @@T3_PORT_RACE_ATTEMPTS@@ ]; then
+        START_ATTEMPT=$((START_ATTEMPT + 1))
+        printf '%s\\n' "$((REMOTE_PORT + 1))" >"$PORT_FILE"
+        continue
+      fi
+      printf 'Another RuCode server took each port this launch tried (%s to %s) before its own server could. Retry the connection.\\n' "$FIRST_PORT" "$REMOTE_PORT" >&2
+    else
+      printf 'Remote RuCode server did not become ready on 127.0.0.1:%s.\\n' "$REMOTE_PORT" >&2
+      if [ -s "$LOG_FILE" ]; then
+        tail -n 80 "$LOG_FILE" >&2 2>/dev/null || true
+      else
+        printf 'It wrote nothing to %s, so it exited before producing any output.\\n' "$LOG_FILE" >&2
+      fi
+      kill "$REMOTE_PID" 2>/dev/null || true
+      wait_for_pid_exit "$REMOTE_PID"
+    fi
     rm -f "$PID_FILE" "$PORT_FILE" "$MANAGED_FILE"
     exit 1
-  fi
+  done
   # Keep the lock until another alias's launch can find this server, or it
   # would start a second one that loses the home's owner lock.
   RECORD_DEADLINE=$(($(date +%s) + @@T3_RUNTIME_RECORD_WAIT_SECONDS@@))
@@ -1383,6 +1448,7 @@ export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
     T3_ENSURE_T3_HOME_SCRIPT: REMOTE_ENSURE_T3_HOME_SCRIPT,
     T3_DEFAULT_REMOTE_PORT: String(DEFAULT_REMOTE_PORT),
     T3_REMOTE_PORT_SCAN_WINDOW: String(REMOTE_PORT_SCAN_WINDOW),
+    T3_PORT_RACE_ATTEMPTS: String(REMOTE_PORT_RACE_ATTEMPTS),
     T3_READY_TIMEOUT_MS: String(REMOTE_READY_TIMEOUT_MS),
     T3_READY_TIMEOUT_SECONDS: String(REMOTE_READY_TIMEOUT_MS / 1000),
     T3_REUSE_READY_TIMEOUT_MS: String(REMOTE_REUSE_READY_TIMEOUT_MS),

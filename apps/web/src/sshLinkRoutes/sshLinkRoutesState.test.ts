@@ -57,11 +57,9 @@ describe("scheduleSshLinkActions", () => {
   });
 
   it("starts a pair once when it is offered twice in one call", () => {
-    const { start } = scheduleSshLinkActions(
-      [linkLocal, { _tag: "Replace", pair: localPair }],
-      empty,
-    );
-    expect(start).toEqual([linkLocal]);
+    const replaceLocal: SshLinkAction = { _tag: "Replace", pair: localPair, access: "full-access" };
+    const { start } = scheduleSshLinkActions([replaceLocal, linkLocal], empty);
+    expect(start).toEqual([{ _tag: "Replace", pair: localPair, access: "full-access" }]);
   });
 
   it("starts one action per holder and leaves the other for a later pass", () => {

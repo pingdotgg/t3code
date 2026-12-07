@@ -84,8 +84,8 @@ function SshLinkRouteLinker() {
     if (start.length === 0) return;
 
     const ops: SshLinkOps = {
-      mintCode: async (peer) => {
-        const minted = await mintPairingCodeOn(peer, "approval-required");
+      mintCode: async (peer, access) => {
+        const minted = await mintPairingCodeOn(peer, access);
         if (Result.isFailure(minted)) throw minted.failure;
         return minted.success;
       },

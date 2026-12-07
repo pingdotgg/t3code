@@ -122,13 +122,16 @@ try {
   console.error("ServerAlreadyRunningError: another server owns " + userdata);
   process.exit(1);
 }
+const idFile = path.join(userdata, "environment-id");
+if (!fs.existsSync(idFile)) fs.writeFileSync(idFile, require("node:crypto").randomUUID() + "\\n");
+const environmentId = fs.readFileSync(idFile, "utf8").trim();
 setTimeout(() => process.exit(0), 60_000);
 const serve = (tries) => {
   if (tries > 0 && fs.readFileSync(servers, "utf8").trim().split("\\n").length < 2) {
     setTimeout(() => serve(tries - 1), 50);
     return;
   }
-  http.createServer((_, response) => response.end()).listen(port, "127.0.0.1", () => {
+  http.createServer((_, response) => response.end(JSON.stringify({ environmentId }))).listen(port, "127.0.0.1", () => {
     const origin = "http://127.0.0.1:" + port;
     ${publishDelayMs === null ? "return;" : ""}
     setTimeout(() => {
@@ -1806,6 +1809,15 @@ const http = require("node:http");
 const path = require("node:path");
 const args = process.argv.slice(2);
 const flag = (name) => args[args.indexOf(name) + 1];
+const base = flag("--base-dir");
+// Without a home, as the unrelated holder, it answers as some other environment.
+let environmentId = require("node:crypto").randomUUID();
+if (base) {
+  const idFile = path.join(base, "userdata", "environment-id");
+  fs.mkdirSync(path.dirname(idFile), { recursive: true });
+  if (!fs.existsSync(idFile)) fs.writeFileSync(idFile, environmentId + "\\n");
+  environmentId = fs.readFileSync(idFile, "utf8").trim();
+}
 const server = http.createServer((request, response) => {
   // Closes the listener but stays up, like a server stuck in its teardown.
   if (request.url === "/stop") {
@@ -1813,11 +1825,10 @@ const server = http.createServer((request, response) => {
     setInterval(() => {}, 1 << 30);
     response.setHeader("connection", "close");
   }
-  response.end("ok");
+  response.end(JSON.stringify({ environmentId }));
 });
 server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
   const port = server.address().port;
-  const base = flag("--base-dir");
   if (base) {
     fs.mkdirSync(path.join(base, "userdata"), { recursive: true });
     fs.writeFileSync(
@@ -2456,11 +2467,16 @@ const canBind = (port) =>
 (async () => {
   if (args[0] === "--version") return console.log(version);
   if (args[0] === "serve") {
-    const server = http.createServer((_request, response) => response.end("ok"));
+    const userdata = path.join(flag("--base-dir"), "userdata");
+    fs.mkdirSync(userdata, { recursive: true });
+    const idFile = path.join(userdata, "environment-id");
+    if (!fs.existsSync(idFile)) fs.writeFileSync(idFile, require("node:crypto").randomUUID() + "\\n");
+    const environmentId = fs.readFileSync(idFile, "utf8").trim();
+    const server = http.createServer((_request, response) =>
+      response.end(JSON.stringify({ environmentId })),
+    );
     server.listen(Number(flag("--port")), "127.0.0.1", () => {
       const port = server.address().port;
-      const userdata = path.join(flag("--base-dir"), "userdata");
-      fs.mkdirSync(userdata, { recursive: true });
       fs.writeFileSync(
         path.join(userdata, "server-runtime.json"),
         JSON.stringify({

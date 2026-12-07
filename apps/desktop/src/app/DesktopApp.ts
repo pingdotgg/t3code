@@ -33,6 +33,7 @@ import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
+import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopStartupRecovery from "./DesktopStartupRecovery.ts";
@@ -48,6 +49,7 @@ import { m } from "../i18n/messages.ts";
 
 const DEFAULT_DESKTOP_BACKEND_PORT = 3773;
 const MAX_TCP_PORT = 65_535;
+const SSH_TUNNEL_CLOSE_TIMEOUT = "5 seconds";
 const DESKTOP_BACKEND_PORT_PROBE_HOSTS = ["127.0.0.1", "0.0.0.0", "::"] as const;
 
 const LinuxDesktopSessionConfig = Config.all({
@@ -454,9 +456,22 @@ const scopedProgram = Effect.scoped(
     const shutdown = yield* DesktopShutdown.DesktopShutdown;
     const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
 
+    const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
+
     yield* Effect.addFinalizer(() =>
-      // Quit can outrun layer finalizers; stop pooled backends here so they receive SIGTERM before OS teardown.
-      stopAllPoolInstances().pipe(
+      // Quit can outrun layer finalizers; stop pooled backends and SSH tunnels here so their
+      // processes are signalled before OS teardown. A slow remote stop must not hold the quit.
+      Effect.all(
+        [
+          stopAllPoolInstances(),
+          sshEnvironment.closeAllTunnels.pipe(
+            Effect.timeout(SSH_TUNNEL_CLOSE_TIMEOUT),
+            Effect.ignoreCause,
+          ),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.asVoid,
         Effect.ensuring(rendererHistory.shutdown),
         Effect.ensuring(shutdown.markComplete),
         Effect.withSpan("desktop.app.shutdown"),
