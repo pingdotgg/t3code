@@ -1150,6 +1150,11 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
   const running = state !== undefined && INSTALL_RUNNING.has(state.phase);
   // Only Codex and Antigravity have managed installs, worded per provider as apps/web does.
   const codex = row.driver === "codex";
+  // apps/web: a custom binary path is kept, so there is nothing to install over it.
+  const binaryPath = configValue(row.instance.config, "binaryPath");
+  const usesCustomBinary = typeof binaryPath === "string" && binaryPath.trim() !== "";
+  const installed = row.live?.installed === true;
+  const canInstall = row.live?.canInstall === true && !usesCustomBinary;
   const description = running
     ? state.phase === "downloading"
       ? state.totalBytes === null
@@ -1162,15 +1167,23 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
         : m(codex ? msg("Checking Codex.") : msg("Checking the downloaded runtime."))
     : state?.phase === "failed"
       ? (state.message ?? m(msg("Install failed.")))
-      : row.live?.installed
-        ? state?.installedVersion
-          ? m(msg`Managed by T3 Code · v${{ version: state.installedVersion }}.`)
-          : m(codex ? msg("Managed by T3 Code.") : msg("Installed."))
-        : m(
-            codex
-              ? msg("T3 Code downloads and manages Codex for you.")
-              : msg("Install and manage Antigravity."),
-          );
+      : usesCustomBinary
+        ? m(msg("Uses the custom binary path below. Installation keeps that path."))
+        : !installed && !canInstall
+          ? m(
+              msg(
+                "Automatic installation unavailable. Set a binary path or use another environment.",
+              ),
+            )
+          : row.live?.installed
+            ? state?.installedVersion
+              ? m(msg`Managed by T3 Code · v${{ version: state.installedVersion }}.`)
+              : m(codex ? msg("Managed by T3 Code.") : msg("Installed."))
+            : m(
+                codex
+                  ? msg("T3 Code downloads and manages Codex for you.")
+                  : msg("Install and manage Antigravity."),
+              );
   return Settings.Row(h, {
     title: m(msg("Install")),
     description,
@@ -1180,13 +1193,17 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
           size: "compact",
           onPress: Msg.PressedCancelInstall({ instanceId: row.instanceId }),
         }).children(m(msg("Cancel")))
-      : Button(h, {
-          variant: row.live?.installed ? "outline" : "default",
-          size: "compact",
-          onPress: Msg.PressedInstall({ instanceId: row.instanceId }),
-        }).children(
-          row.live?.installed ? m(msg("Reinstall")) : m(msg`Install ${{ name: row.driverLabel }}`),
-        ),
+      : !canInstall
+        ? null
+        : Button(h, {
+            variant: row.live?.installed ? "outline" : "default",
+            size: "compact",
+            onPress: Msg.PressedInstall({ instanceId: row.instanceId }),
+          }).children(
+            row.live?.installed
+              ? m(msg("Reinstall"))
+              : m(msg`Install ${{ name: row.driverLabel }}`),
+          ),
   });
 };
 
