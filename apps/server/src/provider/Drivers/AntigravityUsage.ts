@@ -79,6 +79,16 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const labelForRoot = (root: string, home: string): string => {
+    const base = path.basename(root);
+    if (root === path.join(home, ".gemini", "antigravity")) return "Antigravity IDE";
+    if (root === path.join(home, ".gemini", "antigravity-cli")) return "Antigravity CLI";
+    if (root === path.join(home, ".gemini", "antigravity-ide")) return "Antigravity IDE (alt)";
+    if (root === path.join(home, ".gemini", "antigravity-backup")) return "Antigravity Backup";
+    if (root === path.join(home, ".config", "antigravity")) return "Antigravity Config";
+    return base || "Antigravity";
+  };
+
   const scan: AntigravityUsage["Service"]["scan"] = Effect.fn("AntigravityUsage.scan")(function* ({
     instances,
     unreadInstanceIds,
@@ -86,10 +96,23 @@ const make = Effect.gen(function* () {
   }) {
     // No allowed instance means nothing to count, not even T3's own Antigravity profiles.
     if (instances.length === 0) return [];
-    const roots: Array<string> = [];
-    for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
+    const home = yield* HostProcess.HomeDirectory;
+    const roots: Array<{
+      readonly root: string;
+      readonly instanceId?: ProviderInstanceId;
+      readonly accountLabel: string;
+    }> = [];
+    for (const instance of instances) {
+      for (const root of yield* dataRoots(instance.environment)) {
+        roots.push({ root, accountLabel: labelForRoot(root, home) });
+      }
+    }
     for (const { instanceId } of instances) {
-      roots.push(path.join(yield* profileDirectory(instanceId), "antigravity-acp"));
+      roots.push({
+        root: path.join(yield* profileDirectory(instanceId), "antigravity-acp"),
+        instanceId,
+        accountLabel: instanceId,
+      });
     }
     const unreadProfiles = new Set<string>();
     for (const instanceId of unreadInstanceIds)
@@ -101,18 +124,41 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
     for (const profile of profiles) {
       const profileDir = path.join(profilesDir, profile);
-      if (!unreadProfiles.has(profileDir)) roots.push(path.join(profileDir, "antigravity-acp"));
+      if (!unreadProfiles.has(profileDir)) {
+        roots.push({
+          root: path.join(profileDir, "antigravity-acp"),
+          accountLabel: `Antigravity (${profile.slice(0, 8)})`,
+        });
+      }
     }
     const conversationDirs = new Set<string>();
-    for (const root of roots) {
-      const resolvedRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+    const dirMeta = new Map<
+      string,
+      { readonly instanceId?: ProviderInstanceId; readonly accountLabel: string }
+    >();
+    for (const entry of roots) {
+      const resolvedRoot = yield* fileSystem
+        .realPath(entry.root)
+        .pipe(Effect.orElseSucceed(() => entry.root));
       const nested = path.join(resolvedRoot, "conversations");
       const dir = (yield* fileSystem
         .exists(nested)
         .pipe(Effect.catchCause(() => Effect.succeed(false))))
         ? nested
         : resolvedRoot;
-      conversationDirs.add(yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)));
+      const canonicalDir = yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir));
+      conversationDirs.add(canonicalDir);
+      const existing = dirMeta.get(canonicalDir);
+      // Prefer a real instanceId match over a generic fallback label.
+      if (
+        existing === undefined ||
+        (existing.instanceId === undefined && entry.instanceId !== undefined)
+      ) {
+        dirMeta.set(canonicalDir, {
+          ...(entry.instanceId === undefined ? {} : { instanceId: entry.instanceId }),
+          accountLabel: entry.accountLabel,
+        });
+      }
     }
     const result = yield* readAntigravityUsage([...conversationDirs], windowStartMs, cache).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -126,11 +172,14 @@ const make = Effect.gen(function* () {
       const failed = result.errors.some(
         (error) => error === dir || error.startsWith(`${dir}${path.sep}`),
       );
+      const meta = dirMeta.get(dir);
       scanned.push({
         dir,
         files: !exists && !failed ? null : result.files.filter((file) => file.root === dir),
         status: failed ? "partial" : "ok",
         ...(failed ? { message: "Some Antigravity history could not be read." } : {}),
+        ...(meta?.instanceId === undefined ? {} : { instanceId: meta.instanceId }),
+        ...(meta?.accountLabel === undefined ? {} : { accountLabel: meta.accountLabel }),
       });
     }
     return scanned;

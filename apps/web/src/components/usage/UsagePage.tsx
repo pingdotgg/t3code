@@ -26,13 +26,17 @@ import {
 import {
   isCompatibleUsageContractVersion,
   isModelCostUnknown,
+  type AccountSummary,
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
+  type MergedUsageSession,
 } from "@t3tools/shared/usageMerge";
 
 import { cn } from "../../lib/utils";
 import { usePrimarySettings } from "../../hooks/useSettings";
+import { useShownThreadRouteTarget } from "../../hooks/useShownThreadRouteTarget";
+import { useThreadProjection } from "../../state/entities";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
@@ -210,9 +214,39 @@ export function UsagePage() {
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
+  const { shownTarget } = useShownThreadRouteTarget();
+  const activeThreadProjection = useThreadProjection(
+    shownTarget?.kind === "server" ? shownTarget.threadRef : null,
+  );
+  const serverProjection = activeThreadProjection?.projection ?? null;
+  const activeProviderThread =
+    serverProjection?.providerThreads.find(
+      (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
+    ) ??
+    serverProjection?.providerThreads[0] ??
+    null;
+  const currentChatSessionId = activeProviderThread?.providerSessionId ?? null;
+  const currentChatTitle = serverProjection?.thread.title ?? null;
+
+  const [selectedAccountKey, setSelectedAccountKey] = useState<string | null>(null);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
+    () => currentChatSessionId,
+  );
+  const [userClearedInitialChat, setUserClearedInitialChat] = useState(false);
+
+  // If the thread projection finishes loading right after mount and user hasn't picked another scope,
+  // auto-focus the chat they opened Usage from.
+  const effectiveSessionId =
+    selectedSessionId ??
+    (!userClearedInitialChat && selectedAccountKey === null ? currentChatSessionId : null);
+
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
+  const activeUsageScope = {
+    accountKey: selectedAccountKey,
+    sessionId: effectiveSessionId,
+  };
   const {
     merged: answeredUsage,
     environments,
@@ -220,8 +254,16 @@ export function UsagePage() {
     shown,
     isPartial,
     refresh,
-  } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
+  } = useUsage(window, selectedEnvironmentIds, hiddenProviders, activeUsageScope);
   const merged = shown?.merged ?? answeredUsage;
+  // Reconcile stale account selection if environment or provider filters removed that account.
+  const selectedAccount =
+    selectedAccountKey === null
+      ? null
+      : (merged.accounts.find((account) => account.key === selectedAccountKey) ?? null);
+  if (selectedAccountKey !== null && shown !== null && selectedAccount === null) {
+    setSelectedAccountKey(null);
+  }
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
@@ -230,6 +272,31 @@ export function UsagePage() {
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
+
+  // Map configured provider instanceId -> human-friendly display name (e.g. account name).
+  const instanceDisplayNames = new Map<string, string>();
+  for (const presentation of presentationsWithProviders.values()) {
+    for (const provider of presentation.serverConfig?.providers ?? []) {
+      const displayName = provider.displayName?.trim() || provider.instanceId;
+      instanceDisplayNames.set(provider.instanceId, displayName);
+    }
+  }
+  const formatAccountLabel = (account: Pick<AccountSummary, "instanceId" | "label">) =>
+    (account.instanceId ? instanceDisplayNames.get(account.instanceId) : undefined) ??
+    account.label;
+
+  const selectedAccountInstanceId = selectedAccount?.instanceId ?? null;
+
+  const selectAccount = (accountKey: string | null) => {
+    setSelectedAccountKey(accountKey);
+    setSelectedSessionId(null);
+    setUserClearedInitialChat(true);
+  };
+
+  const selectSession = (sessionId: string | null) => {
+    setSelectedSessionId(sessionId);
+    if (sessionId === null) setUserClearedInitialChat(true);
+  };
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -401,7 +468,10 @@ export function UsagePage() {
             environments={environments}
             selectedEnvironments={selectedEnvironments}
             selectedEnvironmentIds={selectedEnvironmentIds}
-            onSelectionChange={setSelectedEnvironmentIds}
+            onSelectionChange={(next) => {
+              setSelectedEnvironmentIds(next);
+              setSelectedAccountKey(null);
+            }}
             showUsageStatus={!showingLimits}
             refreshing={refreshingUsage}
             isPartial={isPartial}
@@ -411,12 +481,70 @@ export function UsagePage() {
           />
         </WorkspaceBreadcrumbItem>
         <WorkspaceBreadcrumbSeparator />
-        <WorkspaceBreadcrumbItem current className="min-w-10">
+        <WorkspaceBreadcrumbItem
+          current={merged.accounts.length === 0 && (showingLimits || effectiveSessionId === null)}
+          className="min-w-10"
+        >
           <UsageProviderFilter
             hiddenProviders={hiddenProviders}
-            onChange={(next) => updatePreferences({ hiddenProviders: next })}
+            onChange={(next) => {
+              updatePreferences({ hiddenProviders: next });
+              setSelectedAccountKey(null);
+            }}
           />
         </WorkspaceBreadcrumbItem>
+        {merged.accounts.length > 0 ? (
+          <>
+            <WorkspaceBreadcrumbSeparator />
+            <WorkspaceBreadcrumbItem
+              current={showingLimits || effectiveSessionId === null}
+              className="min-w-10 shrink"
+            >
+              <UsageAccountFilter
+                accounts={merged.accounts}
+                selectedAccountKey={selectedAccountKey}
+                formatLabel={formatAccountLabel}
+                onChange={selectAccount}
+              />
+            </WorkspaceBreadcrumbItem>
+          </>
+        ) : null}
+        {!showingLimits && effectiveSessionId !== null ? (
+          <>
+            <WorkspaceBreadcrumbSeparator />
+            <WorkspaceBreadcrumbItem current className="min-w-10 shrink">
+              <button
+                type="button"
+                className="inline-flex max-w-48 items-center gap-1.5 truncate rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted/80"
+                aria-label={gt("Clear chat filter to view all chats")}
+                onClick={() => selectSession(null)}
+              >
+                <span className="truncate">
+                  {effectiveSessionId === currentChatSessionId && currentChatTitle
+                    ? currentChatTitle
+                    : effectiveSessionId.slice(0, 8)}
+                </span>
+                <span className="text-muted-foreground">×</span>
+              </button>
+            </WorkspaceBreadcrumbItem>
+          </>
+        ) : currentChatSessionId !== null && !showingLimits ? (
+          <>
+            <WorkspaceBreadcrumbSeparator />
+            <WorkspaceBreadcrumbItem className="min-w-10 shrink">
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                onClick={() => {
+                  setSelectedAccountKey(null);
+                  selectSession(currentChatSessionId);
+                }}
+              >
+                <T>This chat</T>
+              </button>
+            </WorkspaceBreadcrumbItem>
+          </>
+        ) : null}
       </WorkspaceBreadcrumb>
       {!showingLimits ? (
         <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
@@ -555,6 +683,7 @@ export function UsagePage() {
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
+                selectedInstanceId={selectedAccountInstanceId}
                 now={limitsNow}
               />
             ) : shown === null ? (
@@ -586,6 +715,15 @@ export function UsagePage() {
                 refreshingUsage={refreshingUsage}
                 showChatGptSharing={showChatGptSharing}
                 onSelectModel={selectUsageModel}
+                currentChatSessionId={currentChatSessionId}
+                currentChatTitle={currentChatTitle}
+                selectedSessionId={effectiveSessionId}
+                onSelectSession={selectSession}
+                onClearScope={() => {
+                  setSelectedAccountKey(null);
+                  selectSession(null);
+                }}
+                formatAccountLabel={formatAccountLabel}
               />
             )}
           </WorkspacePageContainer>
@@ -595,6 +733,7 @@ export function UsagePage() {
         <UsageModelDialogHost
           models={merged.models}
           environments={shown?.environments ?? selectedEnvironments}
+          scope={activeUsageScope}
           metric={metric === "tokens" ? "tokens" : "cost"}
           chartWindow={{
             days,
@@ -634,6 +773,12 @@ function UsageOverview({
   refreshingUsage,
   showChatGptSharing,
   onSelectModel,
+  currentChatSessionId,
+  currentChatTitle,
+  selectedSessionId,
+  onSelectSession,
+  onClearScope,
+  formatAccountLabel,
 }: {
   readonly merged: MergedUsage;
   readonly shownWindow: UsageSummaryInput;
@@ -647,11 +792,17 @@ function UsageOverview({
   readonly refreshingUsage: boolean;
   readonly showChatGptSharing: boolean;
   readonly onSelectModel: (key: string) => void;
+  readonly currentChatSessionId: string | null;
+  readonly currentChatTitle: string | null;
+  readonly selectedSessionId: string | null;
+  readonly onSelectSession: (sessionId: string | null) => void;
+  readonly onClearScope: () => void;
+  readonly formatAccountLabel: (account: Pick<AccountSummary, "instanceId" | "label">) => string;
 }) {
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
+  const [breakdown, setBreakdown] = useState<"model" | "time" | "chats">("chats");
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
@@ -693,6 +844,17 @@ function UsageOverview({
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
+      {selectedSessionId !== null ? (
+        <ActiveChatBanner
+          session={merged.activeSession}
+          selectedSessionId={selectedSessionId}
+          currentChatSessionId={currentChatSessionId}
+          currentChatTitle={currentChatTitle}
+          onClearScope={onClearScope}
+          formatAccountLabel={formatAccountLabel}
+          locale={locale}
+        />
+      ) : null}
       {sourceMessages.map((message) => (
         <p key={message} className="mb-4 text-sm text-muted-foreground">
           {message}
@@ -920,11 +1082,12 @@ function UsageOverview({
             value={[breakdown]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "model" || value === "time") setBreakdown(value);
+              if (value === "model" || value === "time" || value === "chats") setBreakdown(value);
             }}
           >
             {(
               [
+                { value: "chats", label: gt("Chats") },
                 { value: "model", label: gt("Model") },
                 { value: "time", label: shownHourly ? gt("Hour") : gt("Day") },
               ] as const
@@ -936,7 +1099,17 @@ function UsageOverview({
           </ToggleGroup>
         </div>
 
-        {breakdown === "model" ? (
+        {breakdown === "chats" ? (
+          <UsageChatsTable
+            sessions={merged.sessionList}
+            selectedSessionId={selectedSessionId}
+            currentChatSessionId={currentChatSessionId}
+            currentChatTitle={currentChatTitle}
+            onSelectSession={onSelectSession}
+            formatAccountLabel={formatAccountLabel}
+            locale={locale}
+          />
+        ) : breakdown === "model" ? (
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-right text-xs text-muted-foreground">
@@ -1405,6 +1578,332 @@ function UsageProviderFilter({
         ))}
       </MenuPopup>
     </Menu>
+  );
+}
+
+function UsageAccountFilter({
+  accounts,
+  selectedAccountKey,
+  formatLabel,
+  onChange,
+}: {
+  readonly accounts: readonly AccountSummary[];
+  readonly selectedAccountKey: string | null;
+  readonly formatLabel: (account: Pick<AccountSummary, "instanceId" | "label">) => string;
+  readonly onChange: (accountKey: string | null) => void;
+}) {
+  const gt = useGT();
+  const selected =
+    selectedAccountKey === null
+      ? null
+      : (accounts.find((account) => account.key === selectedAccountKey) ?? null);
+  const label = selected ? formatLabel(selected) : gt("All accounts");
+
+  return (
+    <Menu>
+      <MenuTrigger
+        aria-label={gt("Accounts")}
+        render={<Button size="xs" variant="ghost" className="max-w-full min-w-0" />}
+      >
+        {selected ? <ProviderMark provider={selected.provider} className="size-3.5" /> : null}
+        <span className="truncate">{label}</span>
+        <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+      </MenuTrigger>
+      <MenuPopup align="start" className="min-w-56">
+        <MenuCheckboxItem
+          checked={selectedAccountKey === null}
+          onCheckedChange={() => onChange(null)}
+        >
+          <span className="flex w-full items-center justify-between gap-3">
+            <span>
+              <T>All accounts</T>
+            </span>
+            <span className="text-xs text-muted-foreground tabular-nums">{accounts.length}</span>
+          </span>
+        </MenuCheckboxItem>
+        <MenuSeparator />
+        {accounts.map((account) => (
+          <MenuCheckboxItem
+            key={account.key}
+            checked={selectedAccountKey === account.key}
+            onCheckedChange={() =>
+              onChange(selectedAccountKey === account.key ? null : account.key)
+            }
+          >
+            <span className="flex w-full min-w-0 items-center justify-between gap-3">
+              <span className="flex min-w-0 items-center gap-2">
+                <ProviderMark provider={account.provider} className="size-3.5 shrink-0" />
+                <span className="truncate">{formatLabel(account)}</span>
+              </span>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                {formatTokens(account.totalTokens)}
+              </span>
+            </span>
+          </MenuCheckboxItem>
+        ))}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function ActiveChatBanner({
+  session,
+  selectedSessionId,
+  currentChatSessionId,
+  currentChatTitle,
+  onClearScope,
+  formatAccountLabel,
+  locale,
+}: {
+  readonly session: MergedUsageSession | null;
+  readonly selectedSessionId: string;
+  readonly currentChatSessionId: string | null;
+  readonly currentChatTitle: string | null;
+  readonly onClearScope: () => void;
+  readonly formatAccountLabel: (account: Pick<AccountSummary, "instanceId" | "label">) => string;
+  readonly locale: string;
+}) {
+  const gt = useGT();
+  const isCurrent = selectedSessionId === currentChatSessionId;
+  const title = isCurrent && currentChatTitle ? currentChatTitle : selectedSessionId.slice(0, 12);
+
+  if (session === null) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs">
+        <span className="text-muted-foreground">
+          {gt("No token usage recorded for “{title}” in this time window.", { title })}
+        </span>
+        <Button size="xs" variant="outline" onClick={onClearScope}>
+          <T>View all accounts & chats</T>
+        </Button>
+      </div>
+    );
+  }
+
+  const totalInput =
+    session.totals.uncachedInputTokens +
+    session.totals.cachedInputTokens +
+    session.totals.cacheCreationTokens;
+  const cacheHitShare = totalInput > 0 ? session.totals.cachedInputTokens / totalInput : 0;
+  const accountText =
+    session.accountLabel || session.instanceId
+      ? formatAccountLabel({
+          ...(session.instanceId === undefined ? {} : { instanceId: session.instanceId }),
+          label: session.accountLabel ?? session.instanceId ?? "",
+        })
+      : PROVIDER_PRESENTATION[session.provider].label;
+
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <ProviderMark provider={session.provider} className="size-4 shrink-0" />
+          <span className="truncate text-sm font-medium text-foreground">{title}</span>
+          {isCurrent ? (
+            <span className="rounded bg-primary/15 px-1.5 py-0.5 text-3xs font-medium text-primary">
+              <T>Current chat</T>
+            </span>
+          ) : null}
+          <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+            {accountText}
+          </span>
+          <span className="truncate text-xs text-muted-foreground">{session.model}</span>
+        </div>
+        <Button size="xs" variant="outline" onClick={onClearScope}>
+          <T>All accounts & chats</T>
+        </Button>
+      </div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-2xs text-muted-foreground">
+            <T>Active context</T>
+          </span>
+          <span className="text-sm font-semibold text-foreground tabular-nums">
+            {session.lastContextTokens !== undefined
+              ? formatTokens(session.lastContextTokens)
+              : "-"}
+          </span>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-2xs text-muted-foreground">
+            <T>Uncached input (sent)</T>
+          </span>
+          <span className="text-sm font-semibold text-foreground tabular-nums">
+            {formatTokens(session.totals.uncachedInputTokens)}
+          </span>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-2xs text-muted-foreground">
+            <T>Cache read</T>
+          </span>
+          <span className="text-sm font-semibold text-foreground tabular-nums">
+            {formatTokens(session.totals.cachedInputTokens)}{" "}
+            <span className="text-xs font-normal text-muted-foreground">
+              ({formatPercent(cacheHitShare)})
+            </span>
+          </span>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-2xs text-muted-foreground">
+            <T>Output</T>
+          </span>
+          <span className="text-sm font-semibold text-foreground tabular-nums">
+            {formatTokens(session.totals.outputTokens)}
+          </span>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-2xs text-muted-foreground">
+            <T>Turns / Cost</T>
+          </span>
+          <span className="text-sm font-semibold text-foreground tabular-nums">
+            {formatCount(session.records, locale)} · {formatUsd(session.costUsd, locale)}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function UsageChatsTable({
+  sessions,
+  selectedSessionId,
+  currentChatSessionId,
+  currentChatTitle,
+  onSelectSession,
+  formatAccountLabel,
+  locale,
+}: {
+  readonly sessions: readonly MergedUsageSession[];
+  readonly selectedSessionId: string | null;
+  readonly currentChatSessionId: string | null;
+  readonly currentChatTitle: string | null;
+  readonly onSelectSession: (sessionId: string | null) => void;
+  readonly formatAccountLabel: (account: Pick<AccountSummary, "instanceId" | "label">) => string;
+  readonly locale: string;
+}) {
+  const gt = useGT();
+  return (
+    <div
+      className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      role="region"
+      aria-label={gt("Usage breakdown by chat")}
+      tabIndex={0}
+    >
+      <table className="w-full text-sm whitespace-nowrap">
+        <thead>
+          <tr className="border-b border-border text-right text-xs text-muted-foreground">
+            <th className="py-2 pr-3 pl-2 text-left font-normal">
+              <T>Chat</T>
+            </th>
+            <th className="py-2 pl-4 text-left font-normal">
+              <T>Account</T>
+            </th>
+            <th className="py-2 pl-4 font-normal">
+              <T>Context</T>
+            </th>
+            <th className="py-2 pl-4 font-normal">
+              <T>Uncached</T>
+            </th>
+            <th className="py-2 pl-4 font-normal">
+              <T>Cache read</T>
+            </th>
+            <th className="py-2 pl-4 font-normal">
+              <T>Output</T>
+            </th>
+            <th className="py-2 pl-4 font-normal">
+              <T>Turns</T>
+            </th>
+            <th className="py-2 pr-2 pl-4 font-normal">
+              <T>Cost</T>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {sessions.length === 0 ? (
+            <tr>
+              <td colSpan={8} className="py-6 text-center text-muted-foreground">
+                <T>No chats in this window.</T>
+              </td>
+            </tr>
+          ) : (
+            sessions.map((session) => {
+              const isCurrent = session.sessionId === currentChatSessionId;
+              const isSelected = session.sessionId === selectedSessionId;
+              const totalIn =
+                session.totals.uncachedInputTokens +
+                session.totals.cachedInputTokens +
+                session.totals.cacheCreationTokens;
+              const hitRate = totalIn > 0 ? session.totals.cachedInputTokens / totalIn : 0;
+              const accountText =
+                session.accountLabel || session.instanceId
+                  ? formatAccountLabel({
+                      ...(session.instanceId === undefined
+                        ? {}
+                        : { instanceId: session.instanceId }),
+                      label: session.accountLabel ?? session.instanceId ?? "",
+                    })
+                  : PROVIDER_PRESENTATION[session.provider].label;
+              const chatLabel =
+                isCurrent && currentChatTitle ? currentChatTitle : session.sessionId.slice(0, 12);
+
+              return (
+                <tr
+                  key={`${session.provider}:${session.accountKey ?? session.sourcePath ?? ""}:${session.sessionId}`}
+                  onClick={() => onSelectSession(isSelected ? null : session.sessionId)}
+                  className={cn(
+                    "cursor-pointer border-b border-border/50 transition-colors hover:bg-muted/50",
+                    isSelected && "bg-muted/70",
+                  )}
+                >
+                  <td className="max-w-64 py-2 pr-3 pl-2 text-left">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <ProviderMark provider={session.provider} className="size-3.5 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-medium text-foreground">{chatLabel}</span>
+                          {isCurrent ? (
+                            <span className="shrink-0 rounded bg-primary/15 px-1 py-0.5 text-3xs font-medium text-primary">
+                              <T>Current</T>
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="truncate text-2xs text-muted-foreground">
+                          {session.model}
+                        </div>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="py-2 pl-4 text-left text-xs text-muted-foreground">
+                    {accountText}
+                  </td>
+                  <td className="py-2 pl-4 text-right text-foreground tabular-nums">
+                    {session.lastContextTokens !== undefined
+                      ? formatTokens(session.lastContextTokens)
+                      : "-"}
+                  </td>
+                  <td className="py-2 pl-4 text-right text-foreground tabular-nums">
+                    {formatTokens(session.totals.uncachedInputTokens)}
+                  </td>
+                  <td className="py-2 pl-4 text-right text-muted-foreground tabular-nums">
+                    {formatTokens(session.totals.cachedInputTokens)}{" "}
+                    <span className="text-2xs">({formatPercent(hitRate)})</span>
+                  </td>
+                  <td className="py-2 pl-4 text-right text-muted-foreground tabular-nums">
+                    {formatTokens(session.totals.outputTokens)}
+                  </td>
+                  <td className="py-2 pl-4 text-right text-muted-foreground tabular-nums">
+                    {formatCount(session.records, locale)}
+                  </td>
+                  <td className="py-2 pr-2 pl-4 text-right text-foreground tabular-nums">
+                    {formatUsd(session.costUsd, locale)}
+                  </td>
+                </tr>
+              );
+            })
+          )}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

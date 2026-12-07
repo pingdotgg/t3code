@@ -22,6 +22,10 @@ import { useState, type ReactNode } from "react";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import { ChevronDownIcon, RefreshCwIcon } from "lucide-react";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
@@ -44,62 +48,202 @@ const PACE_LABEL: Record<LimitPace, string> = {
   under: msg("Under pace"),
 };
 
+export interface ChatTokenTotals {
+  readonly inputTokens: number;
+  readonly cachedInputTokens: number;
+  readonly outputTokens: number;
+  readonly reasoningOutputTokens: number;
+}
+
 export interface ThreadDetailsUsageInput {
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly model: string | null;
   readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
+  readonly chatTokenTotals?: ChatTokenTotals | null | undefined;
 }
 
-export type UsageTone = "error" | "warning" | null;
+export type UsageTone = "ok" | "error" | "warning" | null;
 
 function limitTone(left: number): UsageTone {
-  if (left <= 10) return "error";
-  if (left <= 20) return "warning";
-  return null;
+  if (left <= 20) return "error";
+  if (left <= 50) return "warning";
+  return "ok";
 }
 
-/** The selected provider's limit windows. Each row reads as room left and opens the usage page. */
+const LIMITS_EXPANDED_STORAGE_KEY = "t3:thread-details-limits-expanded";
+
+function readLimitsExpandedPreference(): boolean {
+  try {
+    const raw = window.localStorage.getItem(LIMITS_EXPANDED_STORAGE_KEY);
+    return raw === null ? true : raw === "1";
+  } catch {
+    return true;
+  }
+}
+
+function writeLimitsExpandedPreference(expanded: boolean): void {
+  try {
+    window.localStorage.setItem(LIMITS_EXPANDED_STORAGE_KEY, expanded ? "1" : "0");
+  } catch {
+    // Ignore storage write errors in restricted contexts.
+  }
+}
+
+/** The selected provider's limit windows. Collapsible with manual refresh; each row reads as room left and opens the usage page. */
 export function ThreadDetailsUsage({
   environmentId,
   providerInstanceId,
   model,
   providers,
   sources,
-}: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
+}: Omit<ThreadDetailsUsageInput, "contextWindow" | "chatTokenTotals"> & {
+  readonly environmentId: EnvironmentId;
+}) {
   const gt = useGT();
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
+  const [expanded, setExpanded] = useState(readLimitsExpandedPreference);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
+  const activeProvider = providers.find((entry) => entry.instanceId === providerInstanceId);
   if (!resolved && quotas.length === 0) return null;
+
+  const accountTitle = activeProvider?.displayName?.trim()
+    ? `${gt("Limits")} · ${activeProvider.displayName.trim()}`
+    : gt("Limits");
+
+  const toggleExpanded = () => {
+    setExpanded((previous) => {
+      const next = !previous;
+      writeLimitsExpandedPreference(next);
+      return next;
+    });
+  };
+
+  const handleRefresh = () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    void refreshUsageLimits(
+      environmentId,
+      () => refreshProviders({ environmentId, input: { limitsOnly: true } }),
+      false,
+    ).finally(() => {
+      setRefreshing(false);
+    });
+  };
+
+  const allLeftPercents: Array<{ readonly label: string; readonly left: number }> = [];
+  if (resolved?.kind === "pool") {
+    for (const window of resolved.windows) {
+      allLeftPercents.push({ label: window.label, left: window.remainingPercent });
+    }
+  } else if (
+    resolved &&
+    !resolved.limits.needsUsageAccess &&
+    limitsNotice(resolved.limits) === null
+  ) {
+    for (const window of resolved.limits.windows) {
+      allLeftPercents.push({ label: window.label, left: remainingPercent(window) });
+    }
+  }
+  for (const quota of quotas) {
+    allLeftPercents.push({ label: quota.window.label, left: remainingPercent(quota.window) });
+  }
+  const tightest =
+    allLeftPercents.length > 0
+      ? allLeftPercents.reduce((min, item) => (item.left < min.left ? item : min))
+      : null;
 
   return (
     <ThreadDetailsSection
       headingId="thread-details-usage-heading"
-      title={gt("Usage limits")}
-      showHeading={false}
+      title={accountTitle}
+      actions={
+        <div className="flex items-center gap-0.5">
+          <Button
+            variant="ghost-muted"
+            size="micro"
+            disabled={refreshing}
+            aria-label={gt("Refresh usage limits")}
+            onClick={handleRefresh}
+          >
+            <RefreshCwIcon
+              aria-hidden
+              className={cn("size-3 shrink-0", refreshing && "animate-spin")}
+            />
+          </Button>
+          <Button
+            variant="ghost-muted"
+            size="micro"
+            aria-expanded={expanded}
+            aria-label={expanded ? gt("Collapse usage limits") : gt("Expand usage limits")}
+            onClick={toggleExpanded}
+          >
+            {!expanded && tightest ? (
+              <span
+                className={cn(
+                  "text-2xs font-medium tabular-nums",
+                  limitTone(tightest.left) === "error"
+                    ? "text-destructive"
+                    : limitTone(tightest.left) === "warning"
+                      ? "text-warning"
+                      : "text-success",
+                )}
+              >
+                {tightest.left}%
+              </span>
+            ) : null}
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
+            />
+          </Button>
+        </div>
+      }
     >
-      <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
-        {resolved?.kind === "pool" ? (
-          resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
-        ) : resolved?.limits.needsUsageAccess && providerInstanceId !== null ? (
-          <UsageAccessRow
-            environmentId={environmentId}
-            instanceId={providerInstanceId}
-            providers={providers}
+      {expanded ? (
+        <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
+          {resolved?.kind === "pool" ? (
+            resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
+          ) : resolved?.limits.needsUsageAccess && providerInstanceId !== null ? (
+            <UsageAccessRow
+              environmentId={environmentId}
+              instanceId={providerInstanceId}
+              providers={providers}
+            />
+          ) : (
+            resolved &&
+            (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
+              <InstanceRows limits={resolved.limits} now={now} />
+            )
+          )}
+          {quotas.map(({ key, accountLabel, window }) => (
+            <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
+          ))}
+        </div>
+      ) : tightest ? (
+        <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
+          <UsageRow
+            label={tightest.label}
+            fill={tightest.left}
+            tone={limitTone(tightest.left)}
+            value={`${tightest.left}%`}
+            ariaValue={gt("{left}% left", { left: tightest.left })}
+            opensUsage
+            tooltip={
+              <span className="text-foreground">
+                {gt("{label}: {left}% left", { label: tightest.label, left: tightest.left })}
+              </span>
+            }
           />
-        ) : (
-          resolved &&
-          (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
-            <InstanceRows limits={resolved.limits} now={now} />
-          )
-        )}
-        {quotas.map(({ key, accountLabel, window }) => (
-          <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
-        ))}
-      </div>
+        </div>
+      ) : null}
     </ThreadDetailsSection>
   );
 }
@@ -178,7 +322,13 @@ function UsageAccessRow({
 }
 
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
+export function ThreadDetailsContext({
+  usage,
+  chatTokenTotals,
+}: {
+  readonly usage: ContextWindowSnapshot;
+  readonly chatTokenTotals?: ChatTokenTotals | null | undefined;
+}) {
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
@@ -193,6 +343,40 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
   const m = useMessages();
   const locale = useLocale();
   const usedTokens = formatContextWindowTokens(usage.usedTokens);
+  const inputTokens =
+    chatTokenTotals && chatTokenTotals.inputTokens > 0
+      ? chatTokenTotals.inputTokens
+      : (usage.inputTokens ?? usage.lastInputTokens ?? null);
+  const cachedTokens =
+    chatTokenTotals && chatTokenTotals.cachedInputTokens > 0
+      ? chatTokenTotals.cachedInputTokens
+      : (usage.cachedInputTokens ?? usage.lastCachedInputTokens ?? null);
+  const outputTokens =
+    chatTokenTotals && chatTokenTotals.outputTokens > 0
+      ? chatTokenTotals.outputTokens
+      : (usage.outputTokens ?? usage.lastOutputTokens ?? null);
+  const reasoningTokens =
+    chatTokenTotals && chatTokenTotals.reasoningOutputTokens > 0
+      ? chatTokenTotals.reasoningOutputTokens
+      : (usage.reasoningOutputTokens ?? usage.lastReasoningOutputTokens ?? null);
+  const hasTokenBreakdown =
+    (inputTokens !== null && inputTokens > 0) ||
+    (cachedTokens !== null && cachedTokens > 0) ||
+    (outputTokens !== null && outputTokens > 0);
+  const tokenBreakdownParts: string[] = [];
+  if (inputTokens !== null) {
+    tokenBreakdownParts.push(`${formatContextWindowTokens(inputTokens)} in`);
+  }
+  if (cachedTokens !== null && cachedTokens > 0) {
+    tokenBreakdownParts.push(`${formatContextWindowTokens(cachedTokens)} cache`);
+  }
+  if (outputTokens !== null) {
+    tokenBreakdownParts.push(`${formatContextWindowTokens(outputTokens)} out`);
+  }
+  const cacheHitPct =
+    inputTokens !== null && cachedTokens !== null && inputTokens > 0 && cachedTokens <= inputTokens
+      ? Math.round((cachedTokens / inputTokens) * 100)
+      : null;
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -206,6 +390,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
           tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
           tick={tick}
           muted
+          opensUsage
           value={
             maxTokens !== null
               ? `${usedTokens} / ${formatContextWindowTokens(maxTokens)}`
@@ -239,6 +424,46 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
             </>
           }
         />
+        {hasTokenBreakdown ? (
+          <UsageRow
+            label={gt("Tokens", { $context: "token breakdown row label" })}
+            fill={null}
+            tone={null}
+            muted
+            opensUsage
+            value={tokenBreakdownParts.join(" · ")}
+            tooltip={
+              <>
+                <span className="text-foreground">{gt("Chat token breakdown")}</span>
+                {inputTokens !== null ? (
+                  <span className="text-muted-foreground">
+                    {gt("Input: {count}", { count: inputTokens.toLocaleString(locale) })}
+                  </span>
+                ) : null}
+                {cachedTokens !== null && cachedTokens > 0 ? (
+                  <span className="text-muted-foreground">
+                    {cacheHitPct !== null
+                      ? gt("Cache read: {count} ({pct}%)", {
+                          count: cachedTokens.toLocaleString(locale),
+                          pct: cacheHitPct,
+                        })
+                      : gt("Cache read: {count}", { count: cachedTokens.toLocaleString(locale) })}
+                  </span>
+                ) : null}
+                {outputTokens !== null ? (
+                  <span className="text-muted-foreground">
+                    {gt("Output: {count}", { count: outputTokens.toLocaleString(locale) })}
+                  </span>
+                ) : null}
+                {reasoningTokens !== null && reasoningTokens > 0 ? (
+                  <span className="text-muted-foreground">
+                    {gt("Reasoning: {count}", { count: reasoningTokens.toLocaleString(locale) })}
+                  </span>
+                ) : null}
+              </>
+            }
+          />
+        ) : null}
       </div>
     </ThreadDetailsSection>
   );
@@ -406,12 +631,14 @@ export function UsageRow({
                 className={cn(
                   "absolute inset-y-0 left-0 rounded-full",
                   tone === "error"
-                    ? "bg-error"
+                    ? "bg-destructive"
                     : tone === "warning"
                       ? "bg-warning"
-                      : muted
-                        ? "bg-muted-foreground"
-                        : "bg-foreground/80",
+                      : tone === "ok"
+                        ? "bg-success"
+                        : muted
+                          ? "bg-muted-foreground"
+                          : "bg-foreground/80",
                 )}
                 style={{ width: `max(${fill}%, 6px)` }}
               />
@@ -431,12 +658,14 @@ export function UsageRow({
             "text-end font-medium tabular-nums",
             fill === null && "col-span-2",
             tone === "error"
-              ? "text-error-foreground"
+              ? "text-destructive"
               : tone === "warning"
-                ? "text-warning-foreground"
-                : fill === null
-                  ? "text-muted-foreground"
-                  : "text-foreground/80",
+                ? "text-warning"
+                : tone === "ok"
+                  ? "text-success"
+                  : fill === null
+                    ? "text-muted-foreground"
+                    : "text-foreground/80",
           )}
         >
           {value}

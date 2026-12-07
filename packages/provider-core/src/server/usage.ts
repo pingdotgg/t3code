@@ -97,6 +97,8 @@ export interface ProviderUsageScan {
     | readonly { readonly path: string; readonly records: readonly UsageRecord[] }[]
     | null;
   readonly refreshing?: true;
+  readonly instanceId?: ProviderInstanceId;
+  readonly accountLabel?: string;
 }
 
 export interface ProviderUsageScanInput<Config> {

@@ -289,6 +289,96 @@ describe("UsageAggregator", () => {
     expect(result.buckets[0]?.costUsd).toBeCloseTo(0.00925, 9);
     expect(result.buckets[0]?.unpricedRecords).toBe(0);
   });
+
+  it("emits per-session summaries with latest context, source metadata, dedupe, and skips whitespace session IDs", () => {
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-06",
+      untilDay: "2026-08-07",
+      rates,
+    });
+    const ts1 = Date.parse("2026-08-06T10:00:00Z");
+    const ts2 = Date.parse("2026-08-06T10:05:00Z");
+    const meta = { accountLabel: "Account A" };
+
+    aggregator.add(
+      record({
+        sessionId: "chat-1",
+        timestampMs: ts1,
+        model: "claude-fable",
+        totals: {
+          uncachedInputTokens: 1_000,
+          cachedInputTokens: 2_000,
+          cacheCreationTokens: 500,
+          outputTokens: 200,
+          reasoningTokens: 0,
+        },
+        dedupeKey: "k1",
+      }),
+      "/profiles/acc-a",
+      meta,
+    );
+    // Duplicate keyed copy should merge, not double-count.
+    aggregator.add(
+      record({
+        sessionId: "chat-1",
+        timestampMs: ts1,
+        model: "claude-fable",
+        totals: {
+          uncachedInputTokens: 1_000,
+          cachedInputTokens: 2_000,
+          cacheCreationTokens: 500,
+          outputTokens: 250,
+          reasoningTokens: 0,
+        },
+        dedupeKey: "k1",
+      }),
+      "/profiles/acc-a",
+      meta,
+    );
+    // Later turn updates lastTimestampMs, model, and lastContextTokens.
+    aggregator.add(
+      record({
+        sessionId: "chat-1",
+        timestampMs: ts2,
+        model: "claude-fable-2",
+        totals: {
+          uncachedInputTokens: 400,
+          cachedInputTokens: 8_000,
+          cacheCreationTokens: 100,
+          outputTokens: 300,
+          reasoningTokens: 0,
+        },
+        dedupeKey: null,
+      }),
+      "/profiles/acc-a",
+      meta,
+    );
+    // Whitespace-only sessionId must not produce a UsageSession.
+    aggregator.add(
+      record({
+        sessionId: "   ",
+        timestampMs: ts2,
+      }),
+      "/profiles/acc-a",
+      meta,
+    );
+
+    const result = aggregator.finish();
+    expect(result.sessions).toHaveLength(1);
+    const session = result.sessions[0]!;
+    expect(session.sessionId).toBe("chat-1");
+    expect(session.sourcePath).toBe("/profiles/acc-a");
+    expect(session.accountLabel).toBe("Account A");
+    expect(session.model).toBe("claude-fable-2");
+    expect(session.records).toBe(2);
+    expect(session.firstTimestampMs).toBe(ts1);
+    expect(session.lastTimestampMs).toBe(ts2);
+    expect(session.lastContextTokens).toBe(8_500);
+    expect(session.totals.uncachedInputTokens).toBe(1_400);
+    expect(session.totals.cachedInputTokens).toBe(10_000);
+    expect(session.totals.outputTokens).toBe(550);
+  });
 });
 
 describe("resolveModelAliases", () => {

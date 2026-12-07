@@ -211,6 +211,7 @@ interface AntigravityProviderOptions {
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
   /** Last saved values, because the health check does not run a PATH agy and observes neither. */
   readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
+  readonly checkUsageLimits?: Effect.Effect<ServerProvider["usageLimits"]>;
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -279,6 +280,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const workspaceCommands = new Map<string, ServerProvider["slashCommands"]>();
   const thinkingLevels = new Map<string, ThinkingConfig | null>();
   let defaultModelSlug: string | undefined;
+  let lastUsageLimits: ServerProvider["usageLimits"] = undefined;
   const observeThinkingLevels = (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
     authoritative: boolean,
@@ -305,12 +307,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       yield* options.rememberRuntimeModes(next);
     }
   });
-  const getSnapshot = SubscriptionRef.get(metadata).pipe(
+  const readMetadataSnapshot = SubscriptionRef.get(metadata).pipe(
     Effect.flatMap((state) => options.stampIdentity(state.draft)),
   );
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
-    if (!settings.enabled) return yield* getSnapshot;
+    if (!settings.enabled) return yield* readMetadataSnapshot;
     const before = yield* SubscriptionRef.get(metadata);
     const timeoutMs = resolveProviderProbeTimeoutMs(
       "antigravity",
@@ -386,8 +388,31 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    return yield* options.stampIdentity(next.draft);
+    const stamped = yield* options.stampIdentity(next.draft);
+    if (stamped.auth.status === "unauthenticated" || lastUsageLimits === undefined) {
+      return stamped;
+    }
+    return { ...stamped, usageLimits: lastUsageLimits };
   });
+
+  const wrappedCheckUsageLimits =
+    options.checkUsageLimits !== undefined
+      ? options.checkUsageLimits.pipe(
+          Effect.tap((probed) =>
+            Effect.sync(() => {
+              if (probed === undefined) return;
+              if (
+                probed.unavailable?.reason === "probeFailed" &&
+                lastUsageLimits !== undefined &&
+                !lastUsageLimits.unavailable
+              ) {
+                return;
+              }
+              lastUsageLimits = probed;
+            }),
+          ),
+        )
+      : undefined;
 
   const maintenanceCapabilities =
     options.maintenanceCapabilities ??
@@ -400,8 +425,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     getSettings: Effect.succeed(settings),
     streamSettings: Stream.empty,
     haveSettingsChanged: () => false,
-    initialSnapshot: () => getSnapshot,
+    initialSnapshot: () => readMetadataSnapshot,
     checkProvider: checkProvider(),
+    ...(wrappedCheckUsageLimits !== undefined
+      ? {
+          checkUsageLimits: wrappedCheckUsageLimits,
+          recoverUsageOnInterval: true,
+        }
+      : {}),
     enrichSnapshot: ({ publishSnapshot }) =>
       SubscriptionRef.changes(metadata).pipe(
         Stream.runForEach((state) =>
@@ -409,6 +440,27 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ),
       ),
   });
+
+  const getSnapshot = Effect.gen(function* () {
+    const state = yield* SubscriptionRef.get(metadata);
+    const stamped = yield* options.stampIdentity(state.draft);
+    if (stamped.auth.status === "unauthenticated") {
+      const { usageLimits: _cleared, ...rest } = stamped;
+      return rest;
+    }
+    const managedSnapshot = yield* managed.getSnapshot;
+    return managedSnapshot.usageLimits
+      ? { ...stamped, usageLimits: managedSnapshot.usageLimits }
+      : stamped;
+  });
+
+  const providerScope = yield* Effect.scope;
+  const triggerUsageRefresh = () =>
+    settings.enabled && managed.refreshUsage
+      ? managed.refreshUsage.pipe(Effect.ignore, Effect.forkIn(providerScope), Effect.asVoid)
+      : Effect.void;
+
+  yield* triggerUsageRefresh();
 
   const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -476,6 +528,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return [draft.supportedRuntimeModes, next] as const;
     });
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    yield* triggerUsageRefresh();
   });
 
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
@@ -564,6 +617,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     workspaceCommands.clear();
     thinkingLevels.clear();
     defaultModelSlug = undefined;
+    lastUsageLimits = undefined;
   });
 
   const snapshotForCwd = Effect.fn("AntigravityProvider.snapshotForCwd")(function* (

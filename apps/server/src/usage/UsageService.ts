@@ -113,6 +113,7 @@ interface TranscriptSource {
   readonly volumeId: string;
   readonly physicalSourceId?: string;
   readonly fileName?: string;
+  readonly instanceId?: ProviderInstanceId;
 }
 
 const RatesCacheFile = Schema.Struct({
@@ -441,14 +442,28 @@ export const make = Effect.gen(function* () {
       const { provider, format } = reader;
       const directories = yield* Effect.forEach(
         yield* usageInstances(driver, settings),
-        (instance) => reader.directories(instance, { awaitRefresh }),
+        (instance) =>
+          reader
+            .directories(instance, { awaitRefresh })
+            .pipe(
+              Effect.map((entries) =>
+                entries.map((entry) => ({ ...entry, instanceId: instance.instanceId })),
+              ),
+            ),
       );
-      for (const { dir: directory, fileName, refreshing } of directories.flat()) {
+      for (const { dir: directory, fileName, refreshing, instanceId } of directories.flat()) {
         if (refreshing) {
           const key = `${provider}\0${directory}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          pending.push({ provider, dir: directory, volumeId: "", files: [], refreshing });
+          pending.push({
+            provider,
+            dir: directory,
+            volumeId: "",
+            files: [],
+            refreshing,
+            instanceId,
+          });
           continue;
         }
         const sourceKey = provider + "\0" + directory;
@@ -484,6 +499,7 @@ export const make = Effect.gen(function* () {
           format,
           dir,
           volumeId,
+          instanceId,
           ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
           ...(fileName === undefined ? {} : { fileName }),
         });
@@ -738,6 +754,8 @@ export const make = Effect.gen(function* () {
     /** Every transcript path the walk listed, in walk order, whatever its mtime. */
     readonly walked?: readonly string[];
     readonly refreshing?: true;
+    readonly instanceId?: ProviderInstanceId;
+    readonly accountLabel?: string;
   }
 
   const scanTranscriptDir = Effect.fn("UsageService.scanTranscriptDir")(function* (
@@ -745,12 +763,13 @@ export const make = Effect.gen(function* () {
     windowStartMs: number,
     fromMemory: boolean,
   ) {
-    const { provider, format, dir, volumeId, physicalSourceId, fileName } = source;
+    const { provider, format, dir, volumeId, physicalSourceId, fileName, instanceId } = source;
     const identity = {
       provider,
       dir,
       volumeId,
       ...(physicalSourceId === undefined ? {} : { physicalSourceId }),
+      ...(instanceId === undefined ? {} : { instanceId }),
     };
     const exists = yield* fileSystem
       .exists(dir)
@@ -1122,6 +1141,8 @@ export const make = Effect.gen(function* () {
         message,
         refreshing,
         hostId: sourceHostId,
+        instanceId,
+        accountLabel,
       },
     ] of scannedDirs.entries()) {
       let scannedFiles = 0;
@@ -1159,7 +1180,14 @@ export const make = Effect.gen(function* () {
             eventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
-          if (aggregator.add(usageRecord, dir)) {
+          const sourceMeta =
+            instanceId !== undefined || accountLabel !== undefined
+              ? {
+                  ...(instanceId === undefined ? {} : { instanceId }),
+                  ...(accountLabel === undefined ? {} : { accountLabel }),
+                }
+              : undefined;
+          if (aggregator.add(usageRecord, dir, sourceMeta)) {
             counted = true;
             if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
           }
@@ -1199,6 +1227,8 @@ export const make = Effect.gen(function* () {
         ...(refreshing || (fromMemory && counted && transcriptFormats.has(provider))
           ? { refreshing: true }
           : {}),
+        ...(instanceId === undefined ? {} : { instanceId }),
+        ...(accountLabel === undefined ? {} : { accountLabel }),
       });
     }
 
@@ -1234,6 +1264,7 @@ export const make = Effect.gen(function* () {
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
       buckets: aggregated.buckets,
+      sessions: aggregated.sessions,
       sources,
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),

@@ -19,7 +19,12 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useState } from "react";
 
-import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
+import {
+  mergeUsage,
+  type EnvironmentUsage,
+  type MergedUsage,
+  type UsageMergeScope,
+} from "@t3tools/shared/usageMerge";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
@@ -113,6 +118,7 @@ export interface UsageView {
 export function mergeAnsweredUsage(
   environments: readonly EnvironmentUsageStatus[],
   keepBucket?: (bucket: UsageBucket) => boolean,
+  scope?: UsageMergeScope,
 ): MergedUsage {
   const answered: EnvironmentUsage[] = environments.flatMap(({ environmentId, label, summary }) =>
     summary === null
@@ -128,7 +134,7 @@ export function mergeAnsweredUsage(
           },
         ],
   );
-  return mergeUsage(answered, USAGE_CONTRACT_VERSION);
+  return mergeUsage(answered, USAGE_CONTRACT_VERSION, scope);
 }
 
 const NO_HIDDEN_PROVIDERS: ReadonlySet<UsageProviderKind> = new Set();
@@ -148,6 +154,13 @@ function withoutProviders(
             buckets: environment.summary.buckets.filter(
               (bucket) => !hiddenProviders.has(bucket.provider),
             ),
+            ...(environment.summary.sessions === undefined
+              ? {}
+              : {
+                  sessions: environment.summary.sessions.filter(
+                    (session) => !hiddenProviders.has(session.provider),
+                  ),
+                }),
             sources: environment.summary.sources.filter(
               (source) => !hiddenProviders.has(source.fingerprint.provider),
             ),
@@ -160,6 +173,7 @@ function deriveSelection(
   environments: readonly EnvironmentUsageStatus[],
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   hiddenProviders: ReadonlySet<UsageProviderKind>,
+  scope?: UsageMergeScope,
 ) {
   const selectedEnvironments =
     selectedEnvironmentIds === null
@@ -169,8 +183,14 @@ function deriveSelection(
     environments,
     selectedEnvironmentIds,
     hiddenProviders,
+    scopeAccountKey: scope?.accountKey ?? null,
+    scopeSessionId: scope?.sessionId ?? null,
     selectedEnvironments,
-    merged: mergeAnsweredUsage(withoutProviders(selectedEnvironments, hiddenProviders)),
+    merged: mergeAnsweredUsage(
+      withoutProviders(selectedEnvironments, hiddenProviders),
+      undefined,
+      scope,
+    ),
   };
 }
 
@@ -178,6 +198,7 @@ export function useUsage(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
+  scope?: UsageMergeScope,
 ): UsageView {
   const windowKey = JSON.stringify({
     sinceDay: input.sinceDay,
@@ -189,17 +210,21 @@ export function useUsage(
   });
   const atom = usageByWindowAtom(windowKey);
   const environments = useAtomValue(atom);
+  const scopeAccountKey = scope?.accountKey ?? null;
+  const scopeSessionId = scope?.sessionId ?? null;
   // Identity-based render sync needs a derivation retained by inputs across renders.
   const [derived, setDerived] = useState(() =>
-    deriveSelection(environments, selectedEnvironmentIds, hiddenProviders),
+    deriveSelection(environments, selectedEnvironmentIds, hiddenProviders, scope),
   );
   let current = derived;
   if (
     derived.environments !== environments ||
     derived.selectedEnvironmentIds !== selectedEnvironmentIds ||
-    derived.hiddenProviders !== hiddenProviders
+    derived.hiddenProviders !== hiddenProviders ||
+    derived.scopeAccountKey !== scopeAccountKey ||
+    derived.scopeSessionId !== scopeSessionId
   ) {
-    current = deriveSelection(environments, selectedEnvironmentIds, hiddenProviders);
+    current = deriveSelection(environments, selectedEnvironmentIds, hiddenProviders, scope);
     setDerived(current);
   }
   const { selectedEnvironments, merged } = current;
@@ -231,6 +256,8 @@ export function useUsage(
     | (NonNullable<UsageView["shown"]> & {
         readonly selection: typeof selectedEnvironmentIds;
         readonly hidden: typeof hiddenProviders;
+        readonly scopeAccountKey: string | null;
+        readonly scopeSessionId: string | null;
       })
     | null
   >(null);
@@ -239,7 +266,9 @@ export function useUsage(
     (lastAnswered?.merged !== merged ||
       lastAnswered.window !== input ||
       lastAnswered.selection !== selectedEnvironmentIds ||
-      lastAnswered.hidden !== hiddenProviders)
+      lastAnswered.hidden !== hiddenProviders ||
+      lastAnswered.scopeAccountKey !== scopeAccountKey ||
+      lastAnswered.scopeSessionId !== scopeSessionId)
   ) {
     setLastAnswered({
       window: input,
@@ -247,10 +276,15 @@ export function useUsage(
       environments: selectedEnvironments,
       selection: selectedEnvironmentIds,
       hidden: hiddenProviders,
+      scopeAccountKey,
+      scopeSessionId,
     });
   }
   const kept =
-    lastAnswered?.selection === selectedEnvironmentIds && lastAnswered.hidden === hiddenProviders
+    lastAnswered?.selection === selectedEnvironmentIds &&
+    lastAnswered.hidden === hiddenProviders &&
+    lastAnswered.scopeAccountKey === scopeAccountKey &&
+    lastAnswered.scopeSessionId === scopeSessionId
       ? lastAnswered
       : null;
   const fresh = { window: input, merged, environments: selectedEnvironments };

@@ -39,6 +39,7 @@ import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { UsageLimitsAccountCards } from "./UsageLimitsAccountCards";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -690,12 +691,44 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const [viewMode, setViewMode] = useState<"accounts" | "pooled">("accounts");
+  const accounts = collectLimitAccounts(presentations);
+  const pools = collectLimitPools(accounts, now);
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-6">
+      {accounts.length > 0 ? (
+        <div className="flex items-center justify-end">
+          <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/30 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode("accounts")}
+              className={cn(
+                "rounded-md px-2.5 py-1 font-medium transition-colors",
+                viewMode === "accounts"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {gt("Accounts")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("pooled")}
+              className={cn(
+                "rounded-md px-2.5 py-1 font-medium transition-colors",
+                viewMode === "pooled"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {gt("Pooled")}
+            </button>
+          </div>
+        </div>
+      ) : null}
       {pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
@@ -704,26 +737,32 @@ export function UsageLimitsPooled({
           <T>No provider on the selected environments reports subscription limits.</T>
         </p>
       ) : null}
-      <SegmentPopoverContext value={segmentPopover}>
-        {pools.map((pool) => (
-          <Fragment key={pool.driver}>
-            <PoolSection pool={pool} now={now} />
-          </Fragment>
-        ))}
-      </SegmentPopoverContext>
-      <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
-        {({ payload }) =>
-          payload ? (
-            <ActiveSegmentPopover
-              handle={segmentPopover}
-              actions={segmentPopoverActions}
-              payload={payload}
-              pools={pools}
-              now={now}
-            />
-          ) : null
-        }
-      </Popover>
+      {accounts.length > 0 && viewMode === "accounts" ? (
+        <UsageLimitsAccountCards accounts={accounts} now={now} />
+      ) : (
+        <>
+          <SegmentPopoverContext value={segmentPopover}>
+            {pools.map((pool) => (
+              <Fragment key={pool.driver}>
+                <PoolSection pool={pool} now={now} />
+              </Fragment>
+            ))}
+          </SegmentPopoverContext>
+          <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
+            {({ payload }) =>
+              payload ? (
+                <ActiveSegmentPopover
+                  handle={segmentPopover}
+                  actions={segmentPopoverActions}
+                  payload={payload}
+                  pools={pools}
+                  now={now}
+                />
+              ) : null
+            }
+          </Popover>
+        </>
+      )}
       {quotaSources.map((source) => (
         <section key={source.key} className="space-y-3 rounded-xl border p-4">
           <h2 className="text-sm font-medium">{source.label}</h2>

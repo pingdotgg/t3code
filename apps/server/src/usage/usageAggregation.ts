@@ -1,11 +1,13 @@
 // @effect-diagnostics globalDate:off
 import type {
+  ProviderInstanceId,
   UsageBucket,
   UsageCategoryCost,
   UsageDay,
   UsageModelFilter,
   UsageModelSelector,
   UsageResolution,
+  UsageSession,
   UsageTokenTotals,
 } from "@t3tools/contracts";
 
@@ -152,8 +154,33 @@ export function canonicalModelFilter(
   };
 }
 
+interface MutableSession {
+  readonly sessionId: string;
+  readonly provider: UsageBucket["provider"];
+  readonly sourcePath: string;
+  readonly instanceId?: ProviderInstanceId;
+  readonly accountLabel?: string;
+  model: string;
+  totals: { -readonly [K in keyof UsageTokenTotals]: number };
+  costUsd: number;
+  cacheSavingsUsd: number;
+  records: number;
+  unpricedRecords: number;
+  unpricedTokens: number;
+  providerReportedRecords: number;
+  firstTimestampMs: number;
+  lastTimestampMs: number;
+  lastContextTokens: number;
+}
+
+export interface UsageSourceMeta {
+  readonly instanceId?: ProviderInstanceId;
+  readonly accountLabel?: string;
+}
+
 export interface AggregateResult {
   readonly buckets: readonly UsageBucket[];
+  readonly sessions: readonly UsageSession[];
   readonly duplicatesDropped: number;
   readonly outOfWindow: number;
 }
@@ -236,11 +263,14 @@ interface Contribution {
   record: UsageRecord;
   /** Null when the first copy fell outside the window. */
   readonly bucket: MutableBucket | null;
+  readonly sourcePath: string;
+  readonly sourceMeta?: UsageSourceMeta;
 }
 
 /** Deduplicates across the whole scan; Claude copies records into resumed/forked transcripts. */
 export class UsageAggregator {
   readonly #buckets = new Map<string, MutableBucket>();
+  readonly #sessions = new Map<string, MutableSession>();
   readonly #seen = new Map<string, Contribution>();
   readonly #toDay: (timestampMs: number) => string;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
@@ -272,9 +302,10 @@ export class UsageAggregator {
     }
   }
 
-  add(input: UsageRecord, sourcePath?: string): boolean {
+  add(input: UsageRecord, sourcePath?: string, sourceMeta?: UsageSourceMeta): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const record = this.#mapModel(input);
+    const resolvedSource = sourcePath ?? "";
     if (record.dedupeKey !== null) {
       const held = this.#seen.get(record.dedupeKey);
       if (held !== undefined) {
@@ -289,14 +320,21 @@ export class UsageAggregator {
       }
     }
 
-    const bucket = this.#placeInWindow(record, sourcePath ?? "");
-    if (record.dedupeKey !== null) this.#seen.set(record.dedupeKey, { record, bucket });
+    const bucket = this.#placeInWindow(record, resolvedSource);
+    if (record.dedupeKey !== null) {
+      this.#seen.set(record.dedupeKey, {
+        record,
+        bucket,
+        sourcePath: resolvedSource,
+        ...(sourceMeta === undefined ? {} : { sourceMeta }),
+      });
+    }
     if (bucket === null) {
       this.#outOfWindow += 1;
       return false;
     }
     // Keyed usage is counted in finish(), once all its copies are merged.
-    if (record.dedupeKey === null) this.#accumulate(bucket, record);
+    if (record.dedupeKey === null) this.#accumulate(bucket, record, resolvedSource, sourceMeta);
     if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
     return true;
   }
@@ -325,8 +363,14 @@ export class UsageAggregator {
     return this.#bucketFor(day, hourIndex, record.provider, record.model, source);
   }
 
-  #accumulate(bucket: MutableBucket, record: UsageRecord): void {
+  #accumulate(
+    bucket: MutableBucket,
+    record: UsageRecord,
+    sourcePath: string,
+    sourceMeta?: UsageSourceMeta,
+  ): void {
     const priced = priceUsage(this.#options.rates, record, this.#options.priceOverrides);
+    const savedUsd = cacheSavingsUsd(this.#options.rates, record, this.#options.priceOverrides);
 
     const totals = bucket.totals;
     totals.uncachedInputTokens += record.totals.uncachedInputTokens;
@@ -351,11 +395,7 @@ export class UsageAggregator {
     if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
     if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
     bucket.speedPremiumUsd += priced.speedPremiumUsd;
-    bucket.cacheSavingsUsd += cacheSavingsUsd(
-      this.#options.rates,
-      record,
-      this.#options.priceOverrides,
-    );
+    bucket.cacheSavingsUsd += savedUsd;
     bucket.records += 1;
     if (priced.costSource === "unpriced") {
       bucket.unpricedRecords += 1;
@@ -366,6 +406,64 @@ export class UsageAggregator {
         record.totals.outputTokens;
     }
     if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
+
+    const trimmedSessionId = record.sessionId.trim();
+    if (trimmedSessionId.length > 0) {
+      const sessionKey = `${record.provider}\u0000${sourcePath}\u0000${trimmedSessionId}`;
+      const turnContext =
+        record.totals.uncachedInputTokens +
+        record.totals.cachedInputTokens +
+        record.totals.cacheCreationTokens;
+      let session = this.#sessions.get(sessionKey);
+      if (session === undefined) {
+        session = {
+          sessionId: trimmedSessionId,
+          provider: record.provider,
+          sourcePath,
+          ...(sourceMeta?.instanceId === undefined ? {} : { instanceId: sourceMeta.instanceId }),
+          ...(sourceMeta?.accountLabel === undefined
+            ? {}
+            : { accountLabel: sourceMeta.accountLabel }),
+          model: record.model,
+          totals: { ...EMPTY_TOTALS },
+          costUsd: 0,
+          cacheSavingsUsd: 0,
+          records: 0,
+          unpricedRecords: 0,
+          unpricedTokens: 0,
+          providerReportedRecords: 0,
+          firstTimestampMs: record.timestampMs,
+          lastTimestampMs: record.timestampMs,
+          lastContextTokens: turnContext,
+        };
+        this.#sessions.set(sessionKey, session);
+      }
+      session.totals.uncachedInputTokens += record.totals.uncachedInputTokens;
+      session.totals.cachedInputTokens += record.totals.cachedInputTokens;
+      session.totals.cacheCreationTokens += record.totals.cacheCreationTokens;
+      session.totals.outputTokens += record.totals.outputTokens;
+      session.totals.reasoningTokens += record.totals.reasoningTokens;
+      session.costUsd += priced.costUsd;
+      session.cacheSavingsUsd += savedUsd;
+      session.records += 1;
+      if (priced.costSource === "unpriced") {
+        session.unpricedRecords += 1;
+        session.unpricedTokens +=
+          record.totals.uncachedInputTokens +
+          record.totals.cachedInputTokens +
+          record.totals.cacheCreationTokens +
+          record.totals.outputTokens;
+      }
+      if (priced.costSource === "providerReported") session.providerReportedRecords += 1;
+      if (record.timestampMs < session.firstTimestampMs) {
+        session.firstTimestampMs = record.timestampMs;
+      }
+      if (record.timestampMs >= session.lastTimestampMs) {
+        session.lastTimestampMs = record.timestampMs;
+        session.model = record.model;
+        if (turnContext > 0) session.lastContextTokens = turnContext;
+      }
+    }
   }
 
   // Aliases use the target's rate. Only an unpriced target goes through the provider's own rate naming.
@@ -426,8 +524,8 @@ export class UsageAggregator {
   }
 
   finish(): AggregateResult {
-    for (const { record, bucket } of this.#seen.values()) {
-      if (bucket !== null) this.#accumulate(bucket, record);
+    for (const { record, bucket, sourcePath, sourceMeta } of this.#seen.values()) {
+      if (bucket !== null) this.#accumulate(bucket, record, sourcePath, sourceMeta);
     }
     this.#seen.clear();
     const buckets: UsageBucket[] = [];
@@ -475,8 +573,32 @@ export class UsageAggregator {
         a.model.localeCompare(b.model),
     );
 
+    const sessions: UsageSession[] = [...this.#sessions.values()]
+      .map((session) => ({
+        sessionId: session.sessionId,
+        provider: session.provider,
+        ...(session.sourcePath === "" ? {} : { sourcePath: session.sourcePath }),
+        ...(session.instanceId === undefined ? {} : { instanceId: session.instanceId }),
+        ...(session.accountLabel === undefined ? {} : { accountLabel: session.accountLabel }),
+        model: session.model,
+        totals: { ...session.totals },
+        costUsd: roundUsd(session.costUsd),
+        cacheSavingsUsd: roundUsd(session.cacheSavingsUsd),
+        records: session.records,
+        ...(session.unpricedRecords > 0 ? { unpricedRecords: session.unpricedRecords } : {}),
+        ...(session.unpricedTokens > 0 ? { unpricedTokens: session.unpricedTokens } : {}),
+        ...(session.providerReportedRecords > 0
+          ? { providerReportedRecords: session.providerReportedRecords }
+          : {}),
+        firstTimestampMs: session.firstTimestampMs,
+        lastTimestampMs: session.lastTimestampMs,
+        ...(session.lastContextTokens > 0 ? { lastContextTokens: session.lastContextTokens } : {}),
+      }))
+      .sort((a, b) => b.lastTimestampMs - a.lastTimestampMs || b.costUsd - a.costUsd);
+
     return {
       buckets,
+      sessions,
       duplicatesDropped: this.#duplicatesDropped,
       outOfWindow: this.#outOfWindow,
     };

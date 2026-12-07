@@ -387,10 +387,12 @@ export function ResetCredits({
 export function UsageLimitsSection({
   selectedEnvironmentIds,
   hiddenProviders,
+  selectedInstanceId = null,
   now,
 }: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
+  readonly selectedInstanceId?: string | null;
   readonly now: number;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
@@ -402,7 +404,9 @@ export function UsageLimitsSection({
     [...presentations].flatMap(([id, presentation]) => {
       if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
       const config = presentation.serverConfig;
-      if (hiddenDrivers.size === 0 || config === null) return [[id, presentation] as const];
+      if ((hiddenDrivers.size === 0 && selectedInstanceId === null) || config === null) {
+        return [[id, presentation] as const];
+      }
       return [
         [
           id,
@@ -410,13 +414,22 @@ export function UsageLimitsSection({
             ...presentation,
             serverConfig: {
               ...config,
-              providers: config.providers.filter((provider) => isVisible(provider.driver)),
-              usageLimitSources: config.usageLimitSources?.flatMap((source) => {
-                const accounts = source.accounts.filter((account) => isVisible(account.driver));
-                return accounts.length === 0 && source.accounts.length > 0
+              providers: config.providers.filter(
+                (provider) =>
+                  isVisible(provider.driver) &&
+                  (selectedInstanceId === null || provider.instanceId === selectedInstanceId),
+              ),
+              usageLimitSources:
+                selectedInstanceId !== null
                   ? []
-                  : [{ ...source, accounts }];
-              }),
+                  : config.usageLimitSources?.flatMap((source) => {
+                      const accounts = source.accounts.filter((account) =>
+                        isVisible(account.driver),
+                      );
+                      return accounts.length === 0 && source.accounts.length > 0
+                        ? []
+                        : [{ ...source, accounts }];
+                    }),
             },
           },
         ] as const,

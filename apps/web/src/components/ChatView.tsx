@@ -4251,6 +4251,24 @@ export default function ChatView(props: ChatViewProps) {
                     providers: providerStatuses,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
+                    chatTokenTotals: (() => {
+                      const turns = serverProjection?.providerTurns ?? [];
+                      let inputTokens = 0;
+                      let cachedInputTokens = 0;
+                      let outputTokens = 0;
+                      let reasoningOutputTokens = 0;
+                      for (const turn of turns) {
+                        const tu = turn.tokenUsage;
+                        if (!tu) continue;
+                        inputTokens += tu.inputTokens ?? 0;
+                        cachedInputTokens += tu.cachedInputTokens ?? 0;
+                        outputTokens += tu.outputTokens ?? 0;
+                        reasoningOutputTokens += tu.reasoningOutputTokens ?? 0;
+                      }
+                      return inputTokens > 0 || cachedInputTokens > 0 || outputTokens > 0
+                        ? { inputTokens, cachedInputTokens, outputTokens, reasoningOutputTokens }
+                        : null;
+                    })(),
                   }}
                   taskList={findLatestTaskList(serverProjection)}
                 />

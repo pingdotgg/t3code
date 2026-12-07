@@ -706,4 +706,195 @@ describe("mergeUsage", () => {
     expect(merged.sessions).toBe(1);
     expect(merged.providers[0]?.sessions).toBe(1);
   });
+
+  it("separates accounts and sessions and scopes totals without leaking across accounts", () => {
+    const baseSummary = summary(
+      [
+        bucket({
+          provider: "antigravity",
+          model: "gemini-4-neon",
+          sourcePath: "/profiles/acc-1",
+          costUsd: 4,
+          totals: {
+            uncachedInputTokens: 100,
+            cachedInputTokens: 900,
+            cacheCreationTokens: 0,
+            outputTokens: 50,
+            reasoningTokens: 0,
+          },
+          records: 2,
+          sessions: 1,
+        }),
+        bucket({
+          provider: "antigravity",
+          model: "gemini-4-neon",
+          sourcePath: "/profiles/acc-2",
+          costUsd: 6,
+          totals: {
+            uncachedInputTokens: 300,
+            cachedInputTokens: 700,
+            cacheCreationTokens: 0,
+            outputTokens: 100,
+            reasoningTokens: 0,
+          },
+          records: 3,
+          sessions: 1,
+        }),
+      ],
+      [
+        {
+          provider: "antigravity",
+          hostId: "host-a",
+          homePath: "/profiles/acc-1",
+          distinctSessions: 1,
+        },
+        {
+          provider: "antigravity",
+          hostId: "host-a",
+          homePath: "/profiles/acc-2",
+          distinctSessions: 1,
+        },
+      ],
+    );
+    const enriched = {
+      ...baseSummary,
+      sources: baseSummary.sources.map((src, i) => ({
+        ...src,
+        accountLabel: i === 0 ? "Account 1" : "Account 2",
+      })),
+      sessions: [
+        {
+          sessionId: "chat-a",
+          provider: "antigravity" as const,
+          sourcePath: "/profiles/acc-1",
+          accountLabel: "Account 1",
+          model: "gemini-4-neon",
+          totals: {
+            uncachedInputTokens: 100,
+            cachedInputTokens: 900,
+            cacheCreationTokens: 0,
+            outputTokens: 50,
+            reasoningTokens: 0,
+          },
+          costUsd: 4,
+          cacheSavingsUsd: 1,
+          records: 2,
+          firstTimestampMs: 1_000,
+          lastTimestampMs: 2_000,
+          lastContextTokens: 1_000,
+        },
+        {
+          sessionId: "chat-b",
+          provider: "antigravity" as const,
+          sourcePath: "/profiles/acc-2",
+          accountLabel: "Account 2",
+          model: "gemini-4-neon",
+          totals: {
+            uncachedInputTokens: 300,
+            cachedInputTokens: 700,
+            cacheCreationTokens: 0,
+            outputTokens: 100,
+            reasoningTokens: 0,
+          },
+          costUsd: 6,
+          cacheSavingsUsd: 1.5,
+          records: 3,
+          firstTimestampMs: 1_500,
+          lastTimestampMs: 3_000,
+          lastContextTokens: 1_000,
+        },
+      ],
+    };
+
+    const all = mergeUsage([environment("env-a", enriched)], USAGE_CONTRACT_VERSION);
+    expect(all.accounts).toHaveLength(2);
+    expect(all.sessionList.map((s) => s.sessionId)).toEqual(["chat-b", "chat-a"]);
+    expect(all.costUsd).toBe(10);
+
+    const acc1 = all.accounts.find((a) => a.label === "Account 1")!;
+    const byAccount = mergeUsage([environment("env-a", enriched)], USAGE_CONTRACT_VERSION, {
+      accountKey: acc1.key,
+    });
+    expect(byAccount.costUsd).toBe(4);
+    expect(byAccount.uncachedInputTokens).toBe(100);
+    expect(byAccount.sessionList.map((s) => s.sessionId)).toEqual(["chat-a"]);
+    expect(byAccount.accounts).toHaveLength(2);
+
+    const bySession = mergeUsage([environment("env-a", enriched)], USAGE_CONTRACT_VERSION, {
+      sessionId: "chat-a",
+    });
+    expect(bySession.costUsd).toBe(4);
+    expect(bySession.activeSession?.sessionId).toBe("chat-a");
+    expect(bySession.activeSession?.lastContextTokens).toBe(1_000);
+
+    // Selecting Account 1 + a session belonging to Account 2 must NOT leak Account 2's session.
+    const mismatch = mergeUsage([environment("env-a", enriched)], USAGE_CONTRACT_VERSION, {
+      accountKey: acc1.key,
+      sessionId: "chat-b",
+    });
+    expect(mismatch.activeSession).toBeNull();
+    expect(mismatch.costUsd).toBe(0);
+  });
+
+  it("includes supplemental buckets in AccountSummary regardless of environment order", () => {
+    const physicalSourceId = "physical-shared-source";
+    const windowsEnv = environment(
+      "env-win",
+      summary(
+        [
+          bucket({
+            day: "2026-08-06" as UsageDay,
+            sourcePath: "C:\\Users\\dev\\.claude",
+            costUsd: 4,
+            records: 2,
+          }),
+        ],
+        [
+          {
+            provider: "claude",
+            hostId: "win-host",
+            homePath: "C:\\Users\\dev\\.claude",
+            volumeId: "win-vol",
+            physicalSourceId,
+            distinctSessions: 2,
+          },
+        ],
+      ),
+    );
+    const wslSummary = summary(
+      [
+        bucket({
+          day: "2026-08-08" as UsageDay,
+          sourcePath: "/mnt/c/Users/dev/.claude",
+          costUsd: 6,
+          records: 3,
+        }),
+      ],
+      [
+        {
+          provider: "claude",
+          hostId: "wsl-host",
+          homePath: "/mnt/c/Users/dev/.claude",
+          volumeId: "wsl-vol",
+          physicalSourceId,
+          distinctSessions: 3,
+        },
+      ],
+    );
+    const wslEnv = environment("env-wsl", {
+      ...wslSummary,
+      readAt: "2026-08-08T01:00:00.000Z",
+      sources: wslSummary.sources.map((entry) => ({ ...entry, status: "partial" as const })),
+    });
+    const winThenWsl = mergeUsage([windowsEnv, wslEnv], USAGE_CONTRACT_VERSION);
+    const wslThenWin = mergeUsage([wslEnv, windowsEnv], USAGE_CONTRACT_VERSION);
+
+    expect(winThenWsl.accounts).toHaveLength(1);
+    expect(wslThenWin.accounts).toHaveLength(1);
+    expect(winThenWsl.accounts[0]?.costUsd).toBe(10);
+    expect(wslThenWin.accounts[0]?.costUsd).toBe(10);
+    expect(winThenWsl.accounts[0]?.records).toBe(5);
+    expect(wslThenWin.accounts[0]?.records).toBe(5);
+    expect(wslThenWin.accounts[0]?.totalTokens).toBe(winThenWsl.accounts[0]?.totalTokens);
+  });
 });

@@ -103,8 +103,33 @@ export const UsageSource = Schema.Struct({
   message: Schema.NullOr(TrimmedNonEmptyString),
   /** Cached response during refresh; repeat with awaitRefresh for fresh data. */
   refreshing: Schema.optionalKey(Schema.Literal(true)),
+  /** Provider instance that owns this source when multiple accounts are configured. */
+  instanceId: Schema.optionalKey(ProviderInstanceId),
+  /** Human-readable account or profile label for this source. */
+  accountLabel: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type UsageSource = typeof UsageSource.Type;
+
+export const UsageSession = Schema.Struct({
+  sessionId: TrimmedNonEmptyString,
+  provider: UsageProviderKind,
+  sourcePath: Schema.optional(TrimmedNonEmptyString),
+  instanceId: Schema.optional(ProviderInstanceId),
+  accountLabel: Schema.optional(TrimmedNonEmptyString),
+  model: TrimmedNonEmptyString,
+  totals: UsageTokenTotals,
+  costUsd: Schema.Number,
+  cacheSavingsUsd: Schema.Number,
+  records: NonNegativeInt,
+  unpricedRecords: Schema.optional(NonNegativeInt),
+  unpricedTokens: Schema.optional(NonNegativeInt),
+  providerReportedRecords: Schema.optional(NonNegativeInt),
+  firstTimestampMs: Schema.Number,
+  lastTimestampMs: Schema.Number,
+  /** Context size (uncached + cached + cacheCreation) of the latest turn in this session. */
+  lastContextTokens: Schema.optional(NonNegativeInt),
+});
+export type UsageSession = typeof UsageSession.Type;
 
 export const UsagePricingStatus = Schema.Literals(["fresh", "cached", "unavailable"]);
 export type UsagePricingStatus = typeof UsagePricingStatus.Type;
@@ -166,6 +191,8 @@ export const UsageSummary = Schema.Struct({
   sinceDay: UsageDay,
   untilDay: UsageDay,
   buckets: ForwardCompatibleArray(UsageBucket),
+  /** Per-session (chat) breakdown; absent from older servers. */
+  sessions: Schema.optional(ForwardCompatibleArray(UsageSession)),
   sources: ForwardCompatibleArray(UsageSource),
   pricing: UsagePricing,
   scanDurationMs: NonNegativeInt,
