@@ -1,0 +1,23 @@
+# Files that list several other providers but never mention Copilot, as of v0.1.15-nightly.20261207.5851.
+# fork-check flags any file not listed here. Each entry is a known gap or not applicable;
+# when you fix one, delete its line. Reasons are optional, after a #.
+apps/marketing/src/pages/95.astro
+apps/marketing/src/pages/[...locale]/index.astro
+apps/mobile-nitro/src/features/thread/mentionLinks.logic.ts
+apps/mobile-nitro/src/ui/icons/chipIcons.ts
+apps/mobile/src/lib/contextChipIcons.generated.ts
+apps/server/src/mcp/AgentMcpServers.ts
+apps/server/src/mcp/OrchestratorMcpService.ts
+apps/server/src/orchestration-v2/Orchestrator.ts
+apps/server/src/provider/ProviderRegistry.ts
+apps/server/src/provider/model-manifest.json
+apps/server/src/resourceTelemetry/Model.ts
+apps/server/src/server.ts
+apps/server/src/telemetry/ProviderDimensions.ts
+apps/web/src/components/settings/ProviderInstanceCard.tsx
+apps/web/src/components/settings/ProviderModelsSection.tsx
+apps/web/src/composerDraftStore.ts
+apps/web/src/providerModels.ts
+packages/client-runtime/src/state/usageAccess.ts
+packages/shared/src/serverSettings.ts
+packages/shared/src/usageLimits.ts

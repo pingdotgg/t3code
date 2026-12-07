@@ -2,8 +2,9 @@
 
 Read this before working in this checkout. It explains what this branch is, how it differs from
 upstream and from the fork it borrows from, and the jobs that come back regularly. It exists only on
-`feat/github-copilot-provider-nightly`. Never include it, or the pointers to it in `AGENTS.md` and
-`CLAUDE.md`, in a pull request to another repository.
+`feat/github-copilot-provider-nightly`. Never include it, the pointers to it in `AGENTS.md` and
+`CLAUDE.md`, or `scripts/fork-check.ts`, `scripts/fork-copilot-gaps.txt` and the `fork-check.ts`
+entry in `knip.jsonc` in a pull request to another repository.
 
 ## What this is
 
@@ -70,15 +71,50 @@ stops with "newer than this version of T3 Code supports". The fix is a pin bump.
    the release is young; keep that line and drop the previous version's.
 3. Compare the old and new SDK typings for changes to what the provider uses, and confirm the
    protocol range.
-4. In `packages/provider-copilot`: `vp test run` and `vp run typecheck`.
-5. Commit on the working branch, then cherry-pick onto `copilot/cli-compat-update` if the pull
+4. Commit on the working branch, then cherry-pick onto `copilot/cli-compat-update` if the pull
    request to sensslen is still open.
 
 ### Moving to a newer nightly, or picking up new sensslen commits
 
 Rebuild the working branch: new nightly tag, then sensslen's provider squashed on top, then our
 commits cherry-picked in order (including the one that adds this file). Drop any of our commits
-sensslen has merged. This rewrites the branch, so ask before force-pushing.
+sensslen has merged. Put each commit's own lockfile change in that commit (run
+`pnpm install --lockfile-only` per commit) so every commit installs. This rewrites the branch, so ask
+before force-pushing.
+
+## Verifying an update
+
+Run this after every rebuild, sensslen pickup or SDK bump, before pushing. It is meant to be cheap:
+do not run repo-wide checks, review whole commits, or re-test upstream's own changes.
+
+1. `node scripts/fork-check.ts status` says which of nightly, sensslen and the SDK is newer. If
+   none is, stop.
+2. Make the update (sections above).
+3. `node scripts/fork-check.ts verify --old origin/feat/github-copilot-provider-nightly`. Each step
+   prints one line. It checks:
+   - conflict markers in our commits;
+   - that the SDK pin matches the licence override and the release-age exclusion;
+   - a frozen install;
+   - files that list other providers but not Copilot;
+   - `vp run check:changed` against the nightly tag. This runs format, lint, knip, i18n, typecheck
+     of every affected package and its dependents, and the tests beside our changed files, which
+     include all of `packages/provider-copilot`.
+4. Act only on what it reports:
+   - **Provider list** (new file listing other providers but not Copilot): add Copilot to it, or
+     list it in `scripts/fork-copilot-gaps.txt` with a reason. Delete stale lines it reports.
+   - **Test failure in a file our commits do not touch**: run that one test on the bare nightly
+     tag. If it fails there too, it is not ours. Node 22, running as root, and a missing Playwright
+     Chromium all cause such failures in cloud containers.
+   - **DIFF lines**: these commits changed against the previous branch. Read
+     `git range-diff <old base>..<old head> <new base>..HEAD` for those commits only. A few changed
+     context lines are normal. A fresh reviewer is worth it only when a commit's own hunks had to
+     change; give it just that range-diff.
+5. On the Windows machine, after a rebuild or SDK bump only: build with
+   `vp run dist:desktop:win:x64`, install it, and in one Copilot thread check that
+   - a reply streams,
+   - `git status` runs without an approval prompt and a file write asks for one,
+   - the thread gets a title,
+   - Settings > Providers shows the CLI version with no incompatibility error.
 
 ## Pull request to sensslen
 

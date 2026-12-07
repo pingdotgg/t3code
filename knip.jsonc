@@ -33,6 +33,8 @@
       "entry": [
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
+        // Fork-only checks, run by hand (FORK.md).
+        "fork-check.ts",
         "knip-schemas.ts",
         "linux-after-pack.ts",
         "mobile-behavior/fake-fx.ts",
