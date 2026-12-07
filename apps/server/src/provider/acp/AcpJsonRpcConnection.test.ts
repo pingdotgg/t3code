@@ -22,6 +22,7 @@ import { ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
 
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { makeContextAgentAcpRuntime } from "@t3tools/provider-context-agent/testing";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -780,6 +781,45 @@ describe("AcpSessionRuntime", () => {
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
   });
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "context-agent says sign-in is needed instead of signing in through the bridge",
+    () => {
+      const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+      const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acp-runtime-"));
+      // The bridge runs as `<command> acp`; the mock agent ignores the argument.
+      const command = NodePath.join(tempDir, "context-agent");
+      NodeFS.writeFileSync(
+        command,
+        `#!/bin/sh\nexec "${process.execPath}" "${mockAgentPath}" "$@"\n`,
+        { mode: 0o755 },
+      );
+      return Effect.gen(function* () {
+        const runtime = yield* makeContextAgentAcpRuntime({
+          contextAgentSettings: { command },
+          environment: { T3_ACP_AUTH_METHOD_ID: "openai", T3_ACP_REQUIRE_AUTH: "1" },
+          cwd: process.cwd(),
+          clientInfo: { name: "t3-test", version: "0.0.0" },
+          requestLogger: (event) =>
+            Effect.sync(() => {
+              requestEvents.push(event);
+            }),
+        });
+        const error = yield* Effect.flip(runtime.start());
+
+        expect(error).toMatchObject({ _tag: "AcpRequestError", code: -32000 });
+        expect(
+          requestEvents.filter((event) => event.status === "started").map((event) => event.method),
+        ).toEqual(["initialize", "session/new"]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Effect.ensuring(
+          Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true })),
+        ),
+      );
+    },
+  );
 
   it.effect("starts a session, prompts, and emits normalized events against the mock agent", () =>
     Effect.gen(function* () {
