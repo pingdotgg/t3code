@@ -1,5 +1,4 @@
-import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import { searchableMessageSegments, searchablePlanSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import { ProviderInstanceId, RunId, type ServerConfig, ThreadId } from "@t3tools/contracts";
@@ -16,7 +15,6 @@ import type * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, InputGroup, LucideIcon } from "../../ui/index.ts";
 import { ServerFindMatch } from "./messages.ts";
 import type { ScrollRequest } from "./ThreadTimeline.ts";
-import type { MarkdownMentions } from "../../lib/markdown/mentions.ts";
 
 export interface ThreadFindMatch {
   readonly rowId: string;
@@ -33,27 +31,33 @@ export interface ThreadFindResult {
 const EMPTY: ThreadFindResult = { total: 0, hits: [], rowIds: new Set() };
 
 // The projection keeps unchanged rows by identity, so a row's text is built once.
-const searchTextCache = new WeakMap<ThreadRow, string>();
+const searchTextCache = new WeakMap<ThreadRow, ReadonlyArray<string>>();
 
-/** What find searches in a row: the messages and plans, as apps/web's ThreadFind indexes. */
-function searchText(row: ThreadRow): string {
+/** What find searches in a row: the text it shows, as the server's find indexes it for apps/web. */
+function searchText(row: ThreadRow): ReadonlyArray<string> {
   const cached = searchTextCache.get(row);
   if (cached !== undefined) return cached;
-  let text = "";
+  let segments: ReadonlyArray<string> = [];
   switch (row._tag) {
     case "UserMessage":
-      text = isAttachmentOnlyBootstrapPrompt(row.text) ? "" : row.text;
+    case "SentMessage":
+      segments =
+        searchableMessageSegments({ role: "user", text: row.text, streaming: false }) ?? [];
       break;
     case "AssistantMessage":
-    case "SentMessage":
-      text = row.text;
+      segments =
+        searchableMessageSegments({
+          role: "assistant",
+          text: row.text,
+          streaming: row.streaming,
+        }) ?? [];
       break;
     case "ProposedPlan":
-      text = `${proposedPlanTitle(row.markdown) ?? ""}\n${stripDisplayedPlanMarkdown(row.markdown)}`;
+      segments = searchablePlanSegments(row.markdown);
       break;
   }
-  searchTextCache.set(row, text);
-  return text;
+  searchTextCache.set(row, segments);
+  return segments;
 }
 
 let last: {
@@ -70,7 +74,10 @@ export function findInRows(rows: ReadonlyArray<ThreadRow>, query: string): Threa
   const hits: Array<{ rowId: string; count: number }> = [];
   let total = 0;
   for (const row of rows) {
-    const count = countThreadSearchOccurrences(searchText(row), needle);
+    const count = searchText(row).reduce(
+      (sum, segment) => sum + countThreadSearchOccurrences(segment, needle),
+      0,
+    );
     if (count === 0) continue;
     hits.push({ rowId: row.id, count });
     total += count;

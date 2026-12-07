@@ -164,6 +164,26 @@ it("finds matches in rows the virtual list has not rendered", () => {
   assert.deepStrictEqual(findMatchAt(result, 0), { rowId: "u1", occurrence: 0 });
 });
 
+it("find matches a file link's label across its line break, and not its hidden path", () => {
+  const rows = [
+    ThreadRow.AssistantMessage({
+      id: "a1",
+      messageId: "a1",
+      foldId: null,
+      runId: null,
+      text: "See [important\ndescription](/tmp/actual.ts)",
+      streaming: false,
+      createdAt: "",
+      updatedAt: "",
+      status: "completed",
+      embedsResult: false,
+      canFork: false,
+    }),
+  ];
+  assert.strictEqual(findInRows(rows, "important description").total, 1);
+  assert.strictEqual(findInRows(rows, "/tmp").total, 0);
+});
+
 it("keeps unchanged rows by identity while a response streams", () => {
   const streaming = (text: string) =>
     item(3, {
