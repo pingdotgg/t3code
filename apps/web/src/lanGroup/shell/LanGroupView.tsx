@@ -17,7 +17,12 @@ import type { LanGroupViewState } from "../client/reduce";
 import { LanGroupChat } from "./LanGroupChat";
 import { LanGroupMembersPanel } from "./LanGroupMembersPanel";
 import { LanGroupSettingsTab } from "./LanGroupSettingsTab";
-import { clearMessageFocus, readMessageFocus, subscribeMessageFocus } from "./mentionAlerts";
+import {
+  clearMessageFocus,
+  holdViewedGroup,
+  readMessageFocus,
+  subscribeMessageFocus,
+} from "./mentionAlerts";
 import { memberName } from "./names";
 
 type LanGroupTab = "chat" | "board" | "settings";
@@ -112,6 +117,8 @@ export function LanGroupView({
   useEffect(() => {
     if (groupName !== null) document.title = groupName;
   }, [groupName]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the message alerts this group is on screen, whichever tab
+  useEffect(() => holdViewedGroup(groupId), [groupId]);
 
   if (view.removed) {
     return (

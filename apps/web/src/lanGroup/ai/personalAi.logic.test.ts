@@ -2,6 +2,7 @@ import type {
   LanGroupId,
   LanGroupMemberId,
   LanGroupPersonalAiState,
+  ModelSelection,
   ProjectId,
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
@@ -9,10 +10,14 @@ import { expect, it } from "vite-plus/test";
 import { createFakeLanGroupClient } from "../client/fakeClient";
 import {
   createSettingsSaver,
+  effectiveAiModel,
+  effectiveAiProject,
+  groupAiSettings,
   isAutoAccepted,
   knownGroups,
   splitRequests,
   withAutoAccept,
+  withGroupAiSettings,
 } from "./personalAi.logic";
 
 /** 李四's personal AI state, as the fake client serves it. */
@@ -94,4 +99,49 @@ it("saves quick edits one after another, each on top of the last", async () => {
   );
   await Promise.resolve();
   expect(writes[2]!.settings).toEqual(settings);
+});
+
+it("changes one group's AI settings and keeps every other group and field", () => {
+  const { settings } = fakeState();
+  const here = "group-here" as LanGroupId;
+  const there = "group-there" as LanGroupId;
+  const lisi = "member-lisi" as LanGroupMemberId;
+  expect(groupAiSettings(settings, here)).toEqual({
+    groupId: here,
+    projectId: null,
+    modelSelection: null,
+    requesterMayApprove: true,
+    trustedDispatchers: [],
+  });
+  const withThere = withGroupAiSettings(settings, there, { requesterMayApprove: false });
+  const next = withGroupAiSettings(
+    withGroupAiSettings(withThere, here, { trustedDispatchers: [lisi] }),
+    here,
+    { requesterMayApprove: false },
+  );
+  expect(next.enabled).toBe(settings.enabled);
+  expect(next.autoAcceptFrom).toEqual(settings.autoAcceptFrom);
+  expect(next.groups).toEqual([
+    { ...groupAiSettings(settings, there), requesterMayApprove: false },
+    { ...groupAiSettings(settings, here), trustedDispatchers: [lisi], requesterMayApprove: false },
+  ]);
+});
+
+it("takes a group's project and model from the group, then my defaults, then the project", () => {
+  const group = "group-here" as LanGroupId;
+  const mine = "project-mine" as ProjectId;
+  const theirs = "project-group" as ProjectId;
+  const sonnet = { instanceId: "claude", model: "sonnet" } as ModelSelection;
+  const opus = { instanceId: "claude", model: "opus" } as ModelSelection;
+  const bare = { ...fakeState().settings, projectId: null, modelSelection: null, groups: [] };
+  expect(effectiveAiProject(bare, group)).toEqual({ projectId: null, source: null });
+  expect(effectiveAiModel(bare, group)).toEqual({ selection: null, source: "project" });
+
+  const defaults = { ...bare, projectId: mine, modelSelection: sonnet };
+  expect(effectiveAiProject(defaults, group)).toEqual({ projectId: mine, source: "personal" });
+  expect(effectiveAiModel(defaults, group)).toEqual({ selection: sonnet, source: "personal" });
+
+  const own = withGroupAiSettings(defaults, group, { projectId: theirs, modelSelection: opus });
+  expect(effectiveAiProject(own, group)).toEqual({ projectId: theirs, source: "group" });
+  expect(effectiveAiModel(own, group)).toEqual({ selection: opus, source: "group" });
 });
