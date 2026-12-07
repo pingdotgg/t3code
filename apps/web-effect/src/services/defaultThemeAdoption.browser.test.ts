@@ -1,0 +1,67 @@
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+
+import * as ServerConfigFixtures from "./ServerConfig.test-fixtures.ts";
+import { followDefaultTheme, makeDeviceStores } from "./SettingsCoreApi.ts";
+
+const THEME_KEY = "t3code:default-theme-applied:v2:local";
+const KEYS = [
+  THEME_KEY,
+  "t3code:default-appearance-applied:v1:local",
+  "t3code:theme",
+  "t3code:theme-appearance-mode",
+  "t3code:theme-halves:v1",
+];
+const SET_AT = "2026-11-13T10:00:00.000Z";
+
+const fresh = (entries: Readonly<Record<string, string>>) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      for (const key of KEYS) window.localStorage.removeItem(key);
+      for (const [key, value] of Object.entries(entries)) window.localStorage.setItem(key, value);
+    }),
+    () => Effect.sync(() => KEYS.forEach((key) => window.localStorage.removeItem(key))),
+  );
+
+const serverDefault = ServerConfigFixtures.makeMemory(
+  ServerConfigFixtures.serverConfig({
+    settings: {
+      defaultTheme: "grove",
+      defaultThemeSetAt: SET_AT,
+      defaultAppearance: "dark",
+      defaultAppearanceSetAt: SET_AT,
+    },
+  }),
+);
+
+/** The device's theme once adoption applied the server's default mode. */
+const adopted = Effect.gen(function* () {
+  const { themeRef, updateThemeState } = yield* makeDeviceStores;
+  yield* followDefaultTheme(themeRef, updateThemeState).pipe(Effect.provide(serverDefault));
+  return yield* SubscriptionRef.changes(themeRef).pipe(
+    Stream.filter((state) => state.appearanceMode === "dark"),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+  );
+});
+
+it.live("the environment's default theme applies once and is recorded under apps/web's key", () =>
+  Effect.gen(function* () {
+    yield* fresh({ "t3code:theme": "system" });
+    assert.strictEqual((yield* adopted).preference, "grove");
+    assert.strictEqual(window.localStorage.getItem(THEME_KEY), `grove@${SET_AT}`);
+    assert.strictEqual(window.localStorage.getItem("t3code:theme"), "grove");
+  }).pipe(Effect.scoped),
+);
+
+it.live("a default apps/web already applied stays overridden by the user's own theme", () =>
+  Effect.gen(function* () {
+    yield* fresh({ "t3code:theme": "ocean", [THEME_KEY]: `grove@${SET_AT}` });
+    // The mode, set at the same time but never applied here, still applies.
+    assert.strictEqual((yield* adopted).preference, "ocean");
+    assert.strictEqual(window.localStorage.getItem("t3code:theme"), "ocean");
+  }).pipe(Effect.scoped),
+);

@@ -64,6 +64,7 @@ import {
   type NotificationPermission,
 } from "../domain/settings/CoreSettingsDomain.ts";
 import { isFontFamilyAvailable, isMonospaceFamily } from "../domain/settings/CoreAppearance.ts";
+import { adoptDefaults } from "../domain/settings/defaultTheme.ts";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
   canonicalThemeId,
@@ -966,11 +967,66 @@ const followEnvironmentThemes = Effect.fn("SettingsCoreApi.followEnvironmentThem
   );
 });
 
+const readAppliedGeneration = (key: string): string | null => {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+const writeAppliedGeneration = (key: string, generation: string) => {
+  try {
+    window.localStorage.setItem(key, generation);
+  } catch {
+    // Storage refused; the generation stays unrecorded.
+  }
+};
+
+/**
+ * apps/web's startDefaultThemeAdoption: the primary environment's default theme and mode apply
+ * once per time they are set, re-checked as published and installed themes change so a theme that
+ * resolves late still applies.
+ */
+export const followDefaultTheme = Effect.fn("SettingsCoreApi.followDefaultTheme")(function* (
+  theme: SubscriptionRef.SubscriptionRef<CoreThemeState>,
+  update: (patch: CoreThemeStatePatch) => Effect.Effect<void>,
+) {
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const defaults = serverConfig.config.pipe(
+    ServerConfig.selectConfig(["settings", "environment"], (config) => ({
+      environmentId: config.environment.environmentId,
+      settings: config.settings,
+    })),
+  );
+  yield* Stream.zipLatest(defaults, SubscriptionRef.changes(theme)).pipe(
+    Stream.runForEach(([{ environmentId, settings }, state]) =>
+      Effect.gen(function* () {
+        const adoption = adoptDefaults(state, settings, environmentId, readAppliedGeneration);
+        if (adoption.applied.length === 0) return;
+        // apps/web's setTheme saves the current mode first, so a new theme can't infer another.
+        if (adoption.patch.preference !== undefined) {
+          yield* storedAppearanceMode.set(state.appearanceMode);
+        }
+        // Recorded before the change lands, so the theme change it causes finds it applied. Storage
+        // that refuses the record only means the default applies again, as in apps/web.
+        yield* Effect.sync(() => {
+          for (const { key, generation } of adoption.applied)
+            writeAppliedGeneration(key, generation);
+        });
+        yield* update(adoption.patch);
+      }),
+    ),
+    Effect.forkScoped,
+  );
+});
+
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
   const server = yield* ServerSettingsApi.ServerSettingsApi;
   const { themeRef, ...stores } = yield* makeDeviceStores;
   yield* followEnvironmentThemes(themeRef);
+  yield* followDefaultTheme(themeRef, stores.updateThemeState);
 
   const serverState = server.serverState.pipe(
     Stream.mapError((cause) => new SettingsServerStateError({ cause })),
