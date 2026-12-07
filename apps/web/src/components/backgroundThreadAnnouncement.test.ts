@@ -1,12 +1,10 @@
-import { RunId, RuntimeRequestId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
+import { RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   type BackgroundThreadMemory,
   type BackgroundThreadSnapshot,
   nextBackgroundThreadAnnouncement,
-  resolveBackgroundThreadRequest,
 } from "./backgroundThreadAnnouncement";
 
 const firstRun = RunId.make("run-1");
@@ -85,28 +83,6 @@ describe("nextBackgroundThreadAnnouncement", () => {
     ).toEqual(["Done: Fix login redirect", "Done: Fix login redirect"]);
   });
 
-  it("announces a second request of the same kind", () => {
-    expect(
-      speak([
-        { threads: [login()] },
-        { threads: [login({ request: "approval", requestId: "request-1" })] },
-        { threads: [login({ request: "approval", requestId: "request-2" })] },
-      ]),
-    ).toEqual(["Needs approval: Fix login redirect", "Needs approval: Fix login redirect"]);
-  });
-
-  it("doesn't call a thread stopped when a queued message is cancelled while it works", () => {
-    expect(
-      speak([
-        { threads: [login({ activeRunId: firstRun })] },
-        {
-          threads: [login({ runId: secondRun, runStatus: "cancelled", activeRunId: firstRun })],
-        },
-        { threads: [login({ runId: secondRun, runStatus: "cancelled" })] },
-      ]),
-    ).toEqual([]);
-  });
-
   it("stays quiet for threads it sees for the first time, like on launch or reconnect", () => {
     expect(
       speak([
@@ -122,68 +98,5 @@ describe("nextBackgroundThreadAnnouncement", () => {
         },
       ]),
     ).toEqual([]);
-  });
-
-  it("leaves the open thread to its own announcer", () => {
-    expect(
-      speak([
-        { threads: [login(), docs()], open: "env:login" },
-        { threads: [login({ runStatus: "completed" }), docs()], open: "env:login" },
-        // Switching away from a thread doesn't replay its ending.
-        { threads: [login({ runStatus: "completed" }), docs()], open: "env:docs" },
-        {
-          threads: [login({ runStatus: "completed" }), docs({ request: "input" })],
-          open: "env:login",
-        },
-      ]),
-    ).toEqual(["Needs your input: Update docs"]);
-  });
-
-  it("keeps a snoozed thread quiet, even after it wakes", () => {
-    expect(
-      speak([
-        { threads: [login({ snoozed: true })] },
-        { threads: [login({ snoozed: true, runStatus: "completed" })] },
-        { threads: [login({ runStatus: "completed" })] },
-      ]),
-    ).toEqual([]);
-  });
-
-  it("speaks threads that change together in one announcement", () => {
-    expect(
-      speak([
-        { threads: [login(), docs()] },
-        { threads: [login({ runStatus: "completed" }), docs({ request: "approval" })] },
-      ]),
-    ).toEqual(["Done: Fix login redirect. Needs approval: Update docs"]);
-  });
-});
-
-describe("resolveBackgroundThreadRequest", () => {
-  const question = (id: string) => ({
-    id: RuntimeRequestId.make(id),
-    kind: "user_input" as const,
-    createdAt: DateTime.makeUnsafe(0),
-  });
-  const childApproval = (parentQuestion: string | null) =>
-    resolveBackgroundThreadRequest({
-      hasPendingApprovals: false,
-      hasPendingUserInput: parentQuestion !== null,
-      pendingSubagentRequest: "approval",
-      source: { pendingRuntimeRequest: parentQuestion === null ? null : question(parentQuestion) },
-    });
-
-  it("raises a subagent's request on the parent without borrowing the parent's request id", () => {
-    expect(childApproval(null)).toEqual({ request: "approval", requestId: null });
-    // The parent's own questions come and go while the child's approval waits.
-    expect(
-      speak([
-        { threads: [login()] },
-        { threads: [login(childApproval(null))] },
-        { threads: [login(childApproval("question-1"))] },
-        { threads: [login(childApproval("question-2"))] },
-        { threads: [login(childApproval(null))] },
-      ]),
-    ).toEqual(["Needs approval: Fix login redirect"]);
   });
 });

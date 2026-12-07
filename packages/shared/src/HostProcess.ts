@@ -16,6 +16,13 @@ export const Architecture = Context.Reference<NodeJS.Architecture>(
   },
 );
 
+export const KernelRelease = Context.Reference<string>(
+  "@t3tools/shared/HostProcess/KernelRelease",
+  {
+    defaultValue: () => NodeOS.release(),
+  },
+);
+
 export const LinuxLibc = Context.Reference<"gnu" | "musl">(
   "@t3tools/shared/HostProcess/LinuxLibc",
   {
@@ -27,6 +34,24 @@ export const LinuxLibc = Context.Reference<"gnu" | "musl">(
         return typeof report?.header?.glibcVersionRuntime === "string" ? "gnu" : "musl";
       } catch {
         return "musl";
+      }
+    },
+  },
+);
+
+/** The running glibc, such as `2.39`; undefined off glibc. */
+export const GlibcVersion = Context.Reference<string | undefined>(
+  "@t3tools/shared/HostProcess/GlibcVersion",
+  {
+    defaultValue: () => {
+      try {
+        const report = process.report?.getReport() as
+          | { header?: { glibcVersionRuntime?: unknown } }
+          | undefined;
+        const version = report?.header?.glibcVersionRuntime;
+        return typeof version === "string" ? version : undefined;
+      } catch {
+        return undefined;
       }
     },
   },

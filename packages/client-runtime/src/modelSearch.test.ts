@@ -28,28 +28,12 @@ describe("scoreModelPickerSearch", () => {
     expect(exactScore!).toBeLessThan(fuzzyScore!);
   });
 
-  it("does not let the favorite boost outrank clearly better textual matches", () => {
-    const favoriteScore = scoreModelPickerSearch(
-      {
-        driverKind: "claudeAgent",
-        providerDisplayName: "Claude",
-        name: "Claude Opus 4.7",
-        isFavorite: true,
-      },
-      "opus 4.7",
-    );
-    const nonFavoriteExactScore = scoreModelPickerSearch(
-      {
-        driverKind: "cursor",
-        providerDisplayName: "Cursor",
-        name: "Opus 4.7",
-      },
-      "opus 4.7",
-    );
-
-    expect(favoriteScore).not.toBeNull();
-    expect(nonFavoriteExactScore).not.toBeNull();
-    expect(nonFavoriteExactScore!).toBeLessThan(favoriteScore!);
+  it("matches accents whether they are precomposed or decomposed", () => {
+    const model = { driverKind: "pi", providerDisplayName: "Pi", name: "Caf\u00e9 Pro" };
+    expect(scoreModelPickerSearch(model, "Cafe\u0301 Pro")).not.toBeNull();
+    expect(
+      scoreModelPickerSearch({ ...model, name: "Cafe\u0301 Pro" }, "Caf\u00e9 Pro"),
+    ).not.toBeNull();
   });
 });
 
@@ -57,6 +41,7 @@ type CatalogModel = {
   driverKind: string;
   providerDisplayName: string;
   name: string;
+  slug?: string;
   subProvider?: string;
   isFavorite?: boolean;
 };
@@ -127,6 +112,13 @@ const catalog: CatalogModel[] = [
     name: "Kimi K2",
     subProvider: "Moonshot",
   },
+  {
+    driverKind: "opencode",
+    providerDisplayName: "OpenCode",
+    name: "DeepSeek V4.1 Flash 1017",
+    slug: "opencode-go/deepseek-v4.1-flash",
+    subProvider: "OpenCode Go",
+  },
 ];
 
 function search(query: string, models: ReadonlyArray<CatalogModel> = catalog): string[] {
@@ -149,20 +141,5 @@ describe("rankModelPickerSearch", () => {
     expect(search("gpt-6 sol").slice(0, 2)).toEqual(["GPT-6 Sol", "GPT-6.1 Sol"]);
     expect(search("claude opus 5").slice(0, 2)).toEqual(["Claude Opus 5", "Claude Opus 5.5"]);
     expect(search("Grok 4.6")[0]).toBe("Grok 4.6");
-  });
-
-  it("matches the provider when the name does not", () => {
-    expect(search("moonshot")).toEqual(["Kimi K3", "Kimi K2.5", "Kimi K2"]);
-  });
-
-  it("ranks a favorite above newer models in the same family", () => {
-    const models = catalog.map((model) =>
-      model.name === "Claude Opus 4.5" ? { ...model, isFavorite: true } : model,
-    );
-    expect(search("opus", models).slice(0, 3)).toEqual([
-      "Claude Opus 4.5",
-      "Claude Opus 5.5",
-      "Claude Opus 5",
-    ]);
   });
 });

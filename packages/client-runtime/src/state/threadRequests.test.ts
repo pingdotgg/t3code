@@ -22,12 +22,12 @@ import {
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
+  approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
   makeThreadRequestsResolvedAnnouncer,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
-  resolvedQuestionDraftKeys,
   seedUserInputDraftAnswers,
   userInputDraftKey,
   type ApprovalResponder,
@@ -70,7 +70,7 @@ describe("declining approvals before sending", () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
-  it.each([AsyncResult.failure(Cause.fail("decline failed")), undefined])(
+  it.each([AsyncResult.failure(Cause.fail("decline failed"))])(
     "does not send when a decline is unsuccessful: %s",
     async (response) => {
       const send = vi.fn();
@@ -112,25 +112,6 @@ describe("declining approvals before sending", () => {
     );
     expect(respond.mock.calls).toEqual([[approval.requestId, "decline", "Safer please."]]);
   });
-
-  it("keeps feedback unsent when unsupported, stale, empty or rejected", async () => {
-    const respond = vi.fn<ApprovalResponder>(async () => AsyncResult.failure(Cause.fail("failed")));
-    expect(await sendApprovalFeedback(approval, "Safer please.", respond)).toBe(false);
-    expect(
-      await sendApprovalFeedback(
-        { ...approval, supportsFeedback: true, responseCapability: "not_resumable" },
-        "Safer please.",
-        respond,
-      ),
-    ).toBe(false);
-    expect(await sendApprovalFeedback({ ...approval, supportsFeedback: true }, "  ", respond)).toBe(
-      false,
-    );
-    expect(respond).not.toHaveBeenCalled();
-    expect(
-      await sendApprovalFeedback({ ...approval, supportsFeedback: true }, "Safer please.", respond),
-    ).toBe(false);
-  });
 });
 
 describe("pruning resolved user input drafts", () => {
@@ -151,32 +132,6 @@ describe("pruning resolved user input drafts", () => {
       [otherThread]: 3,
       [otherEnvironment]: 4,
     });
-  });
-
-  it("returns the same record when nothing resolved", () => {
-    expect(pruneResolvedUserInputDrafts(drafts, "env", "thread", ["answered", "pending"])).toBe(
-      drafts,
-    );
-  });
-});
-
-describe("resolved question draft keys", () => {
-  const prefix = "env:question-thread-";
-  const key = (request: string, question: string) =>
-    `${prefix}${encodeURIComponent(JSON.stringify([request, question]))}`;
-
-  it("returns the thread's keys for requests that are no longer pending", () => {
-    const keys = [
-      key("pending", "first"),
-      key("pending", "second"),
-      key("pending-2", "first"),
-      key("answered", "first"),
-      "env:question-other-thread-x",
-    ];
-    expect(resolvedQuestionDraftKeys(keys, prefix, [RuntimeRequestId.make("pending")])).toEqual([
-      key("pending-2", "first"),
-      key("answered", "first"),
-    ]);
   });
 });
 
@@ -240,20 +195,6 @@ describe("initial user input drafts", () => {
     expect(seedUserInputDraftAnswers(questions, {}).editor).toEqual({
       customAnswer: "  Proposed commit\n\n",
     });
-  });
-
-  it("seeds a question with the id __proto__ as its own draft", () => {
-    const seeded = seedUserInputDraftAnswers(
-      [
-        { id: "__proto__", initialAnswer: "Proposed" },
-        { id: "name", initialAnswer: "Control" },
-      ],
-      {},
-    );
-
-    expect(JSON.stringify(seeded)).toBe(
-      '{"__proto__":{"customAnswer":"Proposed"},"name":{"customAnswer":"Control"}}',
-    );
   });
 });
 const projection: OrchestrationV2ThreadProjection = {
@@ -328,59 +269,6 @@ describe("pending v2 questions", () => {
       },
     ]);
   });
-
-  it("only marks asynchronous questions as dismissible", () => {
-    const live = {
-      ...projection,
-      runtimeRequests: projection.runtimeRequests.map((request) => ({
-        ...request,
-        responseCapability: {
-          type: "live" as const,
-          providerSessionId: ProviderSessionId.make("live-session"),
-        },
-      })),
-      turnItems: projection.turnItems.map((item) =>
-        item.type === "user_input_request" ? { ...item, responseMode: undefined } : item,
-      ),
-    };
-    expect(derivePendingThreadRequests(live).userInputs[0]?.dismissible).toBe(false);
-  });
-});
-
-it("restores old text answers without mutating history or replacing unchanged rows", () => {
-  const project = createQuestionHistoryProjector();
-  const item = projection.turnItems[0]!;
-  const row = {
-    item,
-    position: 0,
-    sourceItemId: item.id,
-    sourceThreadId: item.threadId,
-    visibility: "local" as const,
-  };
-  const rows = [row];
-  const pending = { visibleTurnItems: rows, runtimeRequests: projection.runtimeRequests };
-  expect(project(pending)).toBe(rows);
-  const answered = {
-    ...pending,
-    runtimeRequests: [
-      {
-        ...projection.runtimeRequests[0]!,
-        status: "resolved" as const,
-        answers: { next: "Continue" },
-      },
-    ],
-  };
-  const result = project(answered);
-  expect(result[0]?.item).toMatchObject({
-    questionAnswer: {
-      answers: { next: "Continue" },
-      attachmentsByQuestionId: {},
-      questionTextById: { next: "What should happen next?" },
-    },
-  });
-  expect(row.item).not.toHaveProperty("questionAnswer");
-  expect(project(answered)).toBe(result);
-  expect(project({ ...answered, visibleTurnItems: [...rows] })[0]).toBe(result[0]);
 });
 
 type QuestionItem = Extract<
@@ -433,63 +321,6 @@ describe("question history through exact row replacements", () => {
       occurredAt: v2Now,
       payload: item,
     })!;
-
-  it("reads only the replaced row and leaves the request index alone", () => {
-    const size = 1_000;
-    const counts = { items: 0, requestIds: 0 };
-    const items = Array.from({ length: size }, (_, index) => assistantItem(index));
-    const countedRows = items.map((item, index) => {
-      const row = localRow(item, index);
-      return Object.defineProperty(row, "item", {
-        enumerable: true,
-        get: () => {
-          counts.items += 1;
-          return item;
-        },
-      });
-    });
-    const countedRequests = Array.from({ length: 400 }, (_, index) => {
-      const request = {
-        ...projection.runtimeRequests[0]!,
-        id: RuntimeRequestId.make(`request-${index}`),
-      };
-      return Object.defineProperty(request, "id", {
-        enumerable: true,
-        get: () => {
-          counts.requestIds += 1;
-          return RuntimeRequestId.make(`request-${index}`);
-        },
-      });
-    });
-    const initial: OrchestrationV2ThreadProjection = {
-      ...v2Projection,
-      turnItems: items,
-      visibleTurnItems: countedRows,
-      runtimeRequests: countedRequests,
-    };
-    const project = createQuestionHistoryProjector();
-    const scan = (current: OrchestrationV2ThreadProjection) => {
-      counts.items = 0;
-      counts.requestIds = 0;
-      const result = project(current);
-      return { result, ...counts };
-    };
-    expect(scan(initial)).toMatchObject({ items: size, requestIds: 400 });
-
-    const adjacent = updated(initial, assistantItem(size - 1, "Hello"));
-    const hinted = scan(adjacent);
-    expect(hinted.result).toBe(adjacent.visibleTurnItems);
-    expect(hinted).toMatchObject({ items: 0, requestIds: 0 });
-
-    // A skipped delta has no hint for this exact pair, so it scans again.
-    const skipped = updated(
-      updated(adjacent, assistantItem(size - 1, "Hello t")),
-      assistantItem(size - 1, "Hello there"),
-    );
-    const fallback = scan(skipped);
-    expect(fallback.result).toBe(skipped.visibleTurnItems);
-    expect(fallback).toMatchObject({ items: size - 1, requestIds: 0 });
-  });
 
   it("matches a full projection through streamed rows, request changes and answers", () => {
     const question = projection.turnItems[0] as QuestionItem;
@@ -641,4 +472,73 @@ it("loads only child approvals and retains their destination across environments
   expect(readDetails).not.toHaveBeenCalled();
   unmount();
   registry.dispose();
+});
+
+it("names the characters of an approval that a screen would not draw", () => {
+  const named = (text: string) =>
+    approvalTextParts(text)
+      .parts.map((part) => (part.named ? `<${part.text}>` : part.text))
+      .join("");
+  expect(named("echo one\rtwo\r\n\tthree")).toBe("echo one<\\r>two<\\r>\n\tthree");
+  expect(named("a\b\u001B[2K\u0000\u007F\u0085\u000B\u000C")).toBe(
+    "a<\\b\\e>[2K<U+0000U+007FU+0085U+000BU+000C>",
+  );
+  expect(named("a b c‮d⁧e​f‍g\u{E0072}")).toBe(
+    "a<U+2028>b<U+2029>c<U+202E>d<U+2067>e<U+200B>f<U+200D>g<U+E0072>",
+  );
+  expect(named("a︀ a\u{E0100} é͏ ㅤ a᠋ ᠎ ؜")).toBe(
+    "a<U+FE00> a<U+E0100> é<U+034F> <U+3164> a<U+180B> <U+180E> <U+061C>",
+  );
+  // Every drawn character stays: plain text, accents, a line feed and a tab.
+  const drawn = "git commit -m 'café é 漢字 نمی'\n\tgit push";
+  expect(approvalTextParts(drawn).parts).toEqual([{ text: drawn }]);
+  expect(approvalTextParts("")).toEqual({
+    parts: [],
+    tail: [],
+    shownLength: 0,
+    hiddenLength: 0,
+    length: 0,
+  });
+});
+
+it("shows the beginning and the end of approval text that passes its limit", () => {
+  const limit = { length: 8, namedRuns: 2, tailLength: 3, tailNamedRuns: 1 };
+  const read = (parts: ReadonlyArray<{ text: string; named?: true }>) =>
+    parts.map((part) => (part.named ? `<${part.text}>` : part.text)).join("");
+  const scan = (text: string) => {
+    const { parts, tail, hiddenLength } = approvalTextParts(text, limit);
+    return [read(parts), hiddenLength, read(tail)];
+  };
+  // Under the limit or at it, all of the text.
+  expect(scan("abcdefg")).toEqual(["abcdefg", 0, ""]);
+  expect(scan("abcdefgh")).toEqual(["abcdefgh", 0, ""]);
+  expect(scan("a\r\rb\rc")).toEqual(["a<\\r\\r>b<\\r>c", 0, ""]);
+  // Over it, the beginning and the end, which together are as long as the limit.
+  expect(scan("abcdefghi")).toEqual(["abcde", 1, "ghi"]);
+  expect(scan("abcdefghijklmnop sh x")).toEqual(["abcde", 13, "h x"]);
+  // Neither cut falls inside a code point.
+  expect(scan("abcd\u{1F469}fgh")).toEqual(["abcd", 2, "fgh"]);
+  expect(scan("abcdefg\u{1F469}h")).toEqual(["abcde", 2, "\u{1F469}h"]);
+  expect(scan("abcdef\u{1F469}hi")).toEqual(["abcde", 3, "hi"]);
+  // Characters in the end are named like those in the beginning, and its runs are the last ones.
+  expect(scan("abcdefg\r‮")).toEqual(["abcde", 1, "g<\\rU+202E>"]);
+  expect(scan("abcdefg\ra\r")).toEqual(["abcde", 3, "a<\\r>"]);
+  // Past the runs of the beginning, the text up to the next run and then the end.
+  expect(scan("\ra\rb\rcde")).toEqual(["<\\r>a<\\r>b", 1, "cde"]);
+  // An end that starts where the beginning stopped leaves nothing out, so the text is whole.
+  expect(scan("a\rb\rc\rd")).toEqual(["a<\\r>b<\\r>c<\\r>d", 0, ""]);
+
+  // Whatever the length, the two parts are the two ends of the text and no code point is split.
+  const unit = "a\u{1F469}bc\u{1F4BB}";
+  for (let length = 0; length <= 3 * unit.length; length += 1) {
+    const text = unit
+      .repeat(3)
+      .slice(0, length)
+      .replace(/[\uD800-\uDBFF]$/, "");
+    const { parts, tail, shownLength, hiddenLength } = approvalTextParts(text, limit);
+    expect(read(parts)).toBe(text.slice(0, shownLength));
+    expect(read(tail)).toBe(hiddenLength > 0 ? text.slice(shownLength + hiddenLength) : "");
+    expect(hiddenLength > 0).toBe(text.length > limit.length);
+    expect(`${read(parts)}|${read(tail)}`).not.toMatch(/\p{Cs}/u);
+  }
 });

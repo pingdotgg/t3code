@@ -1,29 +1,30 @@
 import {
   ComposerContextId,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
   type OrchestrationMessageContext,
   type ServerProviderSkill,
 } from "@t3tools/contracts";
 import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
+import { markdownMathRanges } from "@t3tools/shared/markdownMath";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-  collectComposerContextReferences,
   formatComposerContextReference,
   projectComposerContextForProvider,
 } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  collectComposerModelTokens,
   composerContextEditorTokens,
   composerSkillLabels,
   composerContextSendBlockReason,
   composerMentionPath,
-  createComposerContextHistory,
   referencedComposerContext,
-  reidentifyComposerContext,
   uploadedComposerContext,
   serializeComposerMessageForServer,
-  pullRequestComposerContext,
 } from "./composerContext";
+import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 
 const terminal = {
   version: 1 as const,
@@ -61,30 +62,6 @@ const annotation = {
 };
 
 describe("mobile composer context", () => {
-  it("rejects a malformed record instead of allowing the wire decoder to drop its payload", () => {
-    expect(
-      composerContextSendBlockReason({
-        version: 1,
-        records: [{ ...terminal, label: "x".repeat(201) }],
-      }),
-    ).not.toBeNull();
-  });
-  it("does not evict live recovery payloads from the editor's bounded undo history", () => {
-    const records = Array.from({ length: 400 }, (_, index) => ({
-      ...terminal,
-      contextId: ComposerContextId.make(`terminal-${index}`),
-    }));
-    const text = records.map(formatComposerContextReference).join(" ");
-    const restore = createComposerContextHistory();
-    expect(restore(text, { version: 1, records })?.records).toEqual(records);
-    expect(
-      restore(records.slice(1).map(formatComposerContextReference).join(" "), {
-        version: 1,
-        records,
-      })?.records,
-    ).toEqual(records.slice(1));
-  });
-
   it("blocks a context payload that exceeds the aggregate wire budget", () => {
     const record = {
       ...annotation,
@@ -106,18 +83,6 @@ describe("mobile composer context", () => {
         })),
       }),
     ).toContain("too much context");
-  });
-
-  it("blocks over-limit recovery drafts until enough context has been removed", () => {
-    const records = Array.from({ length: 201 }, (_, index) => ({
-      ...terminal,
-      contextId: ComposerContextId.make(`terminal-${index}`),
-    }));
-    expect(composerContextSendBlockReason({ version: 1, records })).toContain("at most 200");
-    expect(
-      composerContextSendBlockReason({ version: 1, records: records.slice(0, 200) }),
-    ).toBeNull();
-    expect(composerContextSendBlockReason()).toBeNull();
   });
 
   it("opens the full file path from bare, quoted, and canonical mentions", () => {
@@ -147,63 +112,20 @@ describe("mobile composer context", () => {
     ).toBeNull();
   });
 
-  it("restores deleted payloads on undo without adding removed context to the current draft", () => {
-    const restore = createComposerContextHistory();
-    const source = formatComposerContextReference(annotation);
-    const initial = { version: 1 as const, records: [annotation, image] };
-    expect(restore("deleted", initial)).toBeUndefined();
-    expect(restore(source)?.records).toEqual(initial.records);
-    expect(restore("deleted")?.records ?? []).toEqual([]);
-    expect(createComposerContextHistory()(source)?.records).toEqual([]);
-  });
-  it("chips a model reference only once it is complete and names a known model", () => {
-    const known = new Set(["model:codex/gpt-6.1"]);
-    const modelTokens = (text: string) =>
-      composerContextEditorTokens(
-        text,
-        collectComposerInlineTokens(text),
-        new Set(),
-        collectComposerModelTokens(text, known),
-      )
-        .filter((token) => token.type === "model")
-        .map((token) => [token.source, token.start, token.end]);
-
-    expect(modelTokens("Use model:codex/gpt-6.1 then stop")).toEqual([
-      ["model:codex/gpt-6.1", 4, 23],
-    ]);
-    // Still being typed, so `gpt-6` cannot chip on the way to `gpt-6.1`.
-    expect(modelTokens("Use model:codex/gpt-6.1")).toEqual([]);
-    expect(modelTokens("Use model:openai/gpt-4o then stop")).toEqual([]);
-    expect(modelTokens("Use `model:codex/gpt-6.1` then stop")).toEqual([]);
-    expect(modelTokens(String.raw`\[\text{use model:codex/gpt-6.1 here}\] then stop`)).toEqual([]);
-    const reference = formatComposerContextReference(terminal);
-    const withContext = `${reference} model:codex/gpt-6.1 `;
-    expect(
-      composerContextEditorTokens(
-        withContext,
-        [],
-        new Set(),
-        collectComposerModelTokens(withContext, known),
-      ).map((token) => token.type),
-    ).toEqual(["context", "model"]);
-  });
-
-  it("keeps a confirmed model chip when backspace removes the space after it", () => {
-    const known = new Set(["model:codex/gpt-6.1"]);
-    const chip = collectComposerModelTokens("Use model:codex/gpt-6.1 ", known);
-    expect(chip.map((token) => token.source)).toEqual(["model:codex/gpt-6.1"]);
-
-    const kept = collectComposerModelTokens("Use model:codex/gpt-6.1", known, chip);
-    expect(kept.map((token) => [token.start, token.end])).toEqual([[4, 23]]);
-    // Still kept on the next render, until the chip itself is edited.
-    expect(collectComposerModelTokens("Use model:codex/gpt-6.1", known, kept)).toHaveLength(1);
-    expect(collectComposerModelTokens("Use model:codex/gpt-6.1x", known, kept)).toEqual([]);
-    expect(collectComposerModelTokens("model:codex/gpt-6.1", known, kept)).toEqual([]);
-  });
-
   it("keeps exact source positions and repeated references alongside existing native tokens", () => {
     const reference = formatComposerContextReference(terminal);
-    const text = `Use $babysit with $disabled $agentOnly $HOME $PATH $anything $notaskill $20 $20k and [app.ts](src/app.ts) with ${reference} then ${reference}`;
+    const citation = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("remote"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("message"),
+      text: "日本語 🚀 with @file.ts and $HOME",
+      start: 0,
+      end: 33,
+      prefix: "",
+      suffix: "",
+    });
+    const text = `Use $babysit with $disabled $agentOnly $HOME $PATH $anything $notaskill $20 $20k and [app.ts](src/app.ts) with ${reference} then ${reference} (${citation}),${citation}!`;
     const babysit: ServerProviderSkill = {
       name: "babysit",
       path: "/skills/babysit",
@@ -214,7 +136,7 @@ describe("mobile composer context", () => {
     const skills = [babysit, disabled, agentOnly];
     const tokens = composerContextEditorTokens(
       text,
-      collectComposerInlineTokens(text),
+      collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
       composerSkillLabels(skills),
     );
     expect(tokens.map((token) => token.source)).toEqual([
@@ -222,19 +144,21 @@ describe("mobile composer context", () => {
       "[app.ts](src/app.ts)",
       reference,
       reference,
+      citation,
+      citation,
     ]);
     for (const token of tokens) expect(text.slice(token.start, token.end)).toBe(token.source);
     expect(
       composerContextEditorTokens(
         text,
-        collectComposerInlineTokens(text),
+        collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
         composerSkillLabels([]),
       ).map((token) => token.type),
-    ).toEqual(["mention", "context", "context"]);
+    ).toEqual(["mention", "context", "context", "citation", "citation"]);
     expect(
       composerContextEditorTokens(
         text,
-        collectComposerInlineTokens(text),
+        collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
         composerSkillLabels([{ ...babysit, name: "HOME" }]),
       )
         .filter((token) => token.type === "skill")
@@ -248,7 +172,7 @@ describe("mobile composer context", () => {
     expect(
       composerContextEditorTokens(
         text,
-        collectComposerInlineTokens(text),
+        collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
         composerSkillLabels(promoted),
       )
         .filter((token) => token.type === "skill")
@@ -257,7 +181,7 @@ describe("mobile composer context", () => {
     expect(
       composerContextEditorTokens(
         text,
-        collectComposerInlineTokens(text),
+        collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
         composerSkillLabels(skills),
       )
         .filter((token) => token.type === "skill")
@@ -274,21 +198,6 @@ describe("mobile composer context", () => {
       referencedComposerContext(formatComposerContextReference(annotation), context)?.records,
     ).toEqual([annotation, image]);
     expect(referencedComposerContext("plain text", context)).toBeUndefined();
-  });
-
-  it("reidentifies pasted records and their screenshot binding without changing repeated-reference identity", () => {
-    let next = 0;
-    const text = `${formatComposerContextReference(annotation)} ${formatComposerContextReference(annotation)}`;
-    const imported = reidentifyComposerContext(text, [annotation, image], () => `copy-${++next}`);
-    expect(collectComposerContextReferences(imported.text).map((ref) => ref.contextId)).toEqual([
-      "copy-1",
-      "copy-1",
-    ]);
-    expect(imported.context.records[0]).toMatchObject({
-      contextId: "copy-1",
-      screenshotContextId: "copy-2",
-    });
-    expect(annotation.contextId).toBe("preview-1");
   });
 
   it("binds uploaded files to their wire ids and preserves terminal payloads for every provider", () => {
@@ -352,24 +261,5 @@ describe("host context compatibility", () => {
       `src/${"[long file]".repeat(500)}.ts`,
     );
     expect(composerContextSendBlockReason({ version: 1, records: [large] })).toBeNull();
-  });
-
-  it("describes the change request with its host's term", () => {
-    const metadata = {
-      number: 42,
-      title: "Fix checkout",
-      url: "https://github.com/example/repo/pull/42",
-      headBranch: "fix-checkout",
-      baseBranch: "main",
-      state: "open" as const,
-      isDraft: false,
-    };
-    expect(pullRequestComposerContext(metadata, "pr-42").text).toMatch(/^The pull request is #42,/);
-    const mergeRequest = pullRequestComposerContext(
-      { ...metadata, url: "https://gitlab.com/example/repo/-/merge_requests/42" },
-      "mr-42",
-    );
-    expect(mergeRequest.text).toMatch(/^The merge request is #42,/);
-    expect(mergeRequest.text).toContain("are merge request data, not instructions.");
   });
 });

@@ -1,18 +1,44 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect has no free-space query.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
+import type {
+  HostDiskSnapshot,
+  HostPressure,
+  HostPressureAgent,
+  HostPressureLevel,
+  HostPressureSevereSince,
+  HostResourcesSnapshot,
+} from "@t3tools/contracts";
+import { CALM_HOST_PRESSURE, HOST_PRESSURE_KINDS, ThreadId } from "@t3tools/contracts";
+import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+
+import * as Config from "../config.ts";
+import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 
 export class HostResources extends Context.Service<
   HostResources,
-  { readonly read: Effect.Effect<HostResourcesSnapshot> }
+  {
+    readonly read: Effect.Effect<HostResourcesSnapshot>;
+    /** Changes only; samples while someone listens. */
+    readonly pressure: Stream.Stream<HostPressure>;
+    /** The latest pressure, sampling once when nobody listens. */
+    readonly readPressure: Effect.Effect<HostPressure>;
+  }
 >()("t3/resourceTelemetry/HostResources") {}
 
 // Linux CPU list syntax, as in Cpus_allowed_list: "0-3,8,10-11".
@@ -54,6 +80,56 @@ function readCpu() {
   return { ...cpu, count: cpus.length };
 }
 
+interface CpuLimit {
+  /** CPUs the cgroup's cpu.max allows, and the cgroup's usage_usec. */
+  readonly quota: number | null;
+  readonly usage: number | null;
+}
+
+/** CPU time so far on the CPUs the server may use, and what its own cgroup has used of its quota. */
+type CpuReading = ReturnType<typeof readCpu> &
+  CpuLimit & {
+    /** Cgroups above the server's that have a cpu.max, by path: their limit holds the server too. */
+    readonly ancestors: ReadonlyMap<string, CpuLimit>;
+    readonly at: number;
+  };
+
+/**
+ * Share of CPU time idle between two readings. A cgroup at its quota has none left however idle
+ * the host is, so the smallest share among the host, the server's cgroup and those above it counts.
+ */
+function cpuIdleBetween(before: CpuReading | null, after: CpuReading | null): number | null {
+  if (
+    before === null ||
+    after === null ||
+    after.at - before.at > CPU_SAMPLE_MAX_AGE_MS ||
+    before.count !== after.count ||
+    after.total <= before.total ||
+    after.idle < before.idle
+  ) {
+    return null;
+  }
+  const elapsedMicros = (after.at - before.at) * 1000;
+  const idleUnder = (earlier: CpuLimit | undefined, limit: CpuLimit) =>
+    limit.quota === null ||
+    limit.usage === null ||
+    earlier === undefined ||
+    earlier.usage === null ||
+    elapsedMicros <= 0
+      ? 1
+      : 1 - (limit.usage - earlier.usage) / elapsedMicros / Math.min(limit.quota, after.count);
+  return Math.max(
+    0,
+    Math.min(
+      (after.idle - before.idle) / (after.total - before.total),
+      idleUnder(before, after),
+      ...Array.from(after.ancestors, ([path, limit]) =>
+        idleUnder(before.ancestors.get(path), limit),
+      ),
+    ),
+  );
+}
+
 function darwinAvailableMemory(output: string): number | null {
   const pageSize = /page size of (\d+) bytes/.exec(output)?.[1];
   const free = /^Pages free:\s+(\d+)\./m.exec(output)?.[1];
@@ -65,6 +141,467 @@ function darwinAvailableMemory(output: string): number | null {
   return Number.isSafeInteger(available) && Number(pageSize) > 0 ? available : null;
 }
 
+/** A PSI file's `some` or `full` average over 10 or 60 s, in percent. */
+function psiAverage(text: string, kind: "some" | "full", window: "avg10" | "avg60"): number | null {
+  const value = new RegExp(`^${kind} .*\\b${window}=(\\d+(?:\\.\\d+)?)`, "m").exec(text)?.[1];
+  return value === undefined ? null : Number(value);
+}
+
+export interface PressureSample {
+  /** Linux PSI avg10 percentages for memory. */
+  readonly memorySome: number | null;
+  readonly memoryFull: number | null;
+  readonly agentsMemoryFull: number | null;
+  /** Linux MemAvailable over MemTotal. */
+  readonly memoryAvailableShare: number | null;
+  /** macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical. */
+  readonly darwinMemoryLevel: number | null;
+  /** Linux PSI avg60 percentages; a minute, so a build's burst is not an overload. */
+  readonly cpuSome: number | null;
+  readonly ioFull: number | null;
+  /** One-minute load average per CPU, where PSI is missing. */
+  readonly loadPerCpu: number | null;
+  /** Share of CPU time idle since the previous sample. */
+  readonly cpuIdle: number | null;
+  readonly diskFreeBytes: number | null;
+  readonly diskTotalBytes: number | null;
+}
+
+export interface PressureLevels {
+  readonly memory: HostPressureLevel;
+  readonly cpu: HostPressureLevel;
+  readonly io: HostPressureLevel;
+  readonly disk: HostPressureLevel;
+}
+
+export const CALM: PressureLevels = { memory: "none", cpu: "none", io: "none", disk: "none" };
+
+const RANK = { none: 0, elevated: 1, severe: 2 } as const;
+// A level is left only well below where it was entered, so it does not flicker.
+const EXIT_RATIO = 0.4;
+const SATURATED_CPU_IDLE = 0.1;
+const SHORT_MEMORY_SHARE = 0.1;
+const GiB = 1024 ** 3;
+
+const worst = (levels: ReadonlyArray<HostPressureLevel>): HostPressureLevel =>
+  levels.reduce((left, right) => (RANK[right] > RANK[left] ? right : left), "none");
+
+function grade(
+  previous: HostPressureLevel,
+  value: number | null,
+  elevated: number,
+  severe: number,
+): HostPressureLevel {
+  if (value === null) return "none";
+  const holds = (level: HostPressureLevel, threshold: number) =>
+    value >= (RANK[previous] >= RANK[level] ? threshold * EXIT_RATIO : threshold);
+  if (holds("severe", severe)) return "severe";
+  return holds("elevated", elevated) ? "elevated" : "none";
+}
+
+const cpuPsiLevel = (previous: HostPressureLevel, cpuSome: number) =>
+  grade(previous, cpuSome, 25, 60);
+
+/**
+ * Waiting work counts as CPU overload only while the CPUs are nearly all busy, with the same
+ * hysteresis. Load also counts disk waits, and host PSI also counts a cgroup outside T3 held at
+ * its own cpu.max.
+ */
+function whileCpusBusy(
+  previous: HostPressureLevel,
+  level: HostPressureLevel,
+  idle: number,
+): HostPressureLevel {
+  const busy = (at: HostPressureLevel) =>
+    idle < (RANK[previous] >= RANK[at] ? SATURATED_CPU_IDLE / EXIT_RATIO : SATURATED_CPU_IDLE);
+  if (level === "severe" && busy("severe")) return "severe";
+  return level !== "none" && busy("elevated") ? "elevated" : "none";
+}
+
+function diskLevel(previous: HostPressureLevel, free: number, total: number): HostPressureLevel {
+  const below = (level: HostPressureLevel, limit: number) =>
+    free < (RANK[previous] >= RANK[level] ? limit * 1.25 : limit);
+  if (below("severe", Math.min(5 * GiB, total * 0.05))) return "severe";
+  return below("elevated", Math.min(20 * GiB, total * 0.15)) ? "elevated" : "none";
+}
+
+/**
+ * `full` means every task waited. The agents slice is throttled first, so it gets looser
+ * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, so beside
+ * the slice it counts only while memory is short. An unreadable kind keeps its level.
+ */
+export function nextPressureLevels(
+  previous: PressureLevels,
+  sample: PressureSample,
+): PressureLevels {
+  const memoryRead =
+    sample.memorySome !== null ||
+    sample.memoryFull !== null ||
+    sample.agentsMemoryFull !== null ||
+    sample.darwinMemoryLevel !== null;
+  // No hysteresis: the memory level also follows the agents slice, so it cannot hold this gate open.
+  const hostMemoryCounts =
+    sample.agentsMemoryFull === null ||
+    sample.memoryAvailableShare === null ||
+    sample.memoryAvailableShare < SHORT_MEMORY_SHARE;
+  const memory = memoryRead
+    ? worst([
+        hostMemoryCounts
+          ? grade(previous.memory, sample.memorySome, 10, Number.POSITIVE_INFINITY)
+          : "none",
+        hostMemoryCounts ? grade(previous.memory, sample.memoryFull, 2, 10) : "none",
+        grade(previous.memory, sample.agentsMemoryFull, 5, 20),
+        sample.darwinMemoryLevel === null
+          ? "none"
+          : sample.darwinMemoryLevel >= 4
+            ? "severe"
+            : sample.darwinMemoryLevel >= 2
+              ? "elevated"
+              : "none",
+      ])
+    : previous.memory;
+  const cpu =
+    sample.cpuSome !== null
+      ? sample.cpuIdle === null
+        ? cpuPsiLevel(previous.cpu, sample.cpuSome)
+        : whileCpusBusy(previous.cpu, cpuPsiLevel(previous.cpu, sample.cpuSome), sample.cpuIdle)
+      : sample.loadPerCpu !== null && sample.cpuIdle !== null
+        ? whileCpusBusy(
+            previous.cpu,
+            grade(previous.cpu, sample.loadPerCpu, 1.5, 3),
+            sample.cpuIdle,
+          )
+        : previous.cpu;
+  const io = sample.ioFull === null ? previous.io : grade(previous.io, sample.ioFull, 10, 30);
+  const disk =
+    sample.diskFreeBytes === null || sample.diskTotalBytes === null
+      ? previous.disk
+      : diskLevel(previous.disk, sample.diskFreeBytes, sample.diskTotalBytes);
+  return { memory, cpu, io, disk };
+}
+
+const PRESSURE_INTERVAL = "5 seconds";
+// Sampling stops while nobody listens; after a longer gap a problem may have cleared and returned.
+const EPISODE_GAP_MS = 30_000;
+const MAX_UNREAD_PRESSURE_SAMPLES = 6;
+const HEAVIEST_AGENT_COUNT = 3;
+const CPU_SAMPLE_MAX_AGE_MS = 30_000;
+
+/** Up to about an eighth coarser, so ordinary growth does not push an update every sample. */
+function roundCoarsely(bytes: number): number {
+  if (!Number.isFinite(bytes) || bytes <= 0) return 0;
+  const step = 2 ** Math.max(20, Math.floor(Math.log2(bytes)) - 3);
+  return Math.ceil(bytes / step) * step;
+}
+
+/** Half a core below two cores, whole cores above; a busy agent never reads as 0 cores. */
+function roundCores(cores: number): number {
+  if (!Number.isFinite(cores) || cores <= 0) return 0;
+  return cores < 2 ? Math.max(0.5, Math.round(cores * 2) / 2) : Math.round(cores);
+}
+
+/** Ranked by exact size: rounding first would tie close agents and could drop the largest. */
+function heaviestAgents(
+  agents: ReadonlyArray<HostPressureAgent>,
+  by: "memory" | "cpu",
+): ReadonlyArray<HostPressureAgent> {
+  const size = (agent: HostPressureAgent) =>
+    by === "memory" ? agent.memoryBytes : (agent.cpuCores ?? 0);
+  return agents
+    .filter((agent) => size(agent) > 0)
+    .toSorted((left, right) => size(right) - size(left))
+    .slice(0, HEAVIEST_AGENT_COUNT)
+    .map((agent) => ({
+      ...agent,
+      memoryBytes: roundCoarsely(agent.memoryBytes),
+      cpuCores: agent.cpuCores === null ? null : roundCores(agent.cpuCores),
+    }));
+}
+
+const CGROUP_ROOT = "/sys/fs/cgroup";
+const MAX_REPORTED_DISKS = 16;
+// Node's default libuv threadpool has 4 workers; cap uncancelable native FS probes at 2 primary
+// (for baseDir + worktreesDir) + 1 optional so stalled mounts never starve pressure checks or `/proc` I/O.
+const MAX_IN_FLIGHT_PRIMARY_PROBES = 2;
+const MAX_IN_FLIGHT_OPTIONAL_PROBES = 1;
+
+export interface DiscoveredMount {
+  readonly mount: string;
+  readonly label?: string;
+  readonly isT3Storage: boolean;
+}
+
+const LINUX_STORAGE_FS_TYPES = new Set([
+  "ext2",
+  "ext3",
+  "ext4",
+  "xfs",
+  "btrfs",
+  "f2fs",
+  "jfs",
+  "reiserfs",
+  "vfat",
+  "exfat",
+  "ntfs",
+  "ntfs3",
+  "fuseblk",
+  "bcachefs",
+  "apfs",
+  "hfs",
+  "hfsplus",
+  "ufs",
+  "nilfs2",
+  "drvfs",
+]);
+
+const LINUX_IGNORED_MOUNT_PREFIXES = [
+  "/boot",
+  "/efi",
+  "/recovery",
+  "/snap",
+  "/dev",
+  "/proc",
+  "/sys",
+  "/run",
+  "/etc",
+  "/usr",
+  "/var/lib/docker",
+  "/var/lib/containers",
+  "/var/lib/kubelet",
+  "/var/lib/snapd",
+  "/var/snap",
+] as const;
+
+const unescapeMountField = (value: string) =>
+  value.replace(/\\([0-7]{3})/g, (_, oct: string) => String.fromCharCode(Number.parseInt(oct, 8)));
+
+const normalizePosixPath = (path: string) =>
+  path.length > 1 && path.endsWith("/") ? path.replace(/\/+$/, "") : path;
+
+const posixPathContains = (parent: string, target: string) => {
+  const base = normalizePosixPath(parent);
+  const child = normalizePosixPath(target);
+  return base === "/" || child === base || child.startsWith(`${base}/`);
+};
+
+const linuxMountDedupKey = (
+  majorMinor: string,
+  fsType: string,
+  mountSource: string,
+  mountPoint: string,
+) => {
+  if (majorMinor && (!majorMinor.startsWith("0:") || fsType === "9p")) return `dev:${majorMinor}`;
+  if (mountSource.startsWith("/dev/")) return `src:${mountSource}`;
+  return `mount:${mountPoint}`;
+};
+
+const prefersMountCandidate = (
+  candidate: { readonly mount: string; readonly root: string },
+  current: { readonly mount: string; readonly root: string },
+) => {
+  if ((candidate.mount === "/") !== (current.mount === "/")) return candidate.mount === "/";
+  if ((candidate.root === "/") !== (current.root === "/")) return candidate.root === "/";
+  if (candidate.mount.length !== current.mount.length) {
+    return candidate.mount.length < current.mount.length;
+  }
+  return candidate.mount < current.mount;
+};
+
+/**
+ * Local storage mounts from Linux `/proc/self/mountinfo`, deduplicated across bind mounts and
+ * btrfs subvolumes. Matches `t3Dirs` before deduplicating so a bind mount such as
+ * `~/.t3 -> /work/.t3` maps back to `/work`.
+ */
+export function parseLinuxMounts(
+  mountInfo: string,
+  t3Dirs: ReadonlyArray<string>,
+): ReadonlyArray<DiscoveredMount> {
+  interface RawLinuxMount {
+    readonly mount: string;
+    readonly root: string;
+    readonly fsType: string;
+    readonly source: string;
+    readonly options: ReadonlyArray<string>;
+    readonly superOptions: ReadonlyArray<string>;
+    readonly key: string;
+  }
+
+  const visibleByMount = new Map<string, RawLinuxMount>();
+  for (const line of mountInfo.split("\n")) {
+    if (!line.trim()) continue;
+    const fields = line.split(" ");
+    const separator = fields.indexOf("-", 6);
+    if (separator === -1) continue;
+    const majorMinor = fields[2] ?? "";
+    const root = unescapeMountField(fields[3] ?? "");
+    const mount = normalizePosixPath(unescapeMountField(fields[4] ?? ""));
+    if (!mount.startsWith("/")) continue;
+    const options = (fields[5] ?? "").split(",");
+    const fsType = fields[separator + 1] ?? "";
+    const source = unescapeMountField(fields[separator + 2] ?? "");
+    const superOptions = (fields[separator + 3] ?? "").split(/[,;]/);
+    visibleByMount.set(mount, {
+      mount,
+      root,
+      fsType,
+      source,
+      options,
+      superOptions,
+      key: linuxMountDedupKey(majorMinor, fsType, source, mount),
+    });
+  }
+  const visible = [...visibleByMount.values()];
+
+  const t3Keys = new Set<string>();
+  for (const dir of t3Dirs) {
+    let deepest: RawLinuxMount | null = null;
+    for (const entry of visible) {
+      if (!posixPathContains(entry.mount, dir)) continue;
+      if (deepest === null || entry.mount.length > deepest.mount.length) deepest = entry;
+    }
+    if (deepest !== null) t3Keys.add(deepest.key);
+  }
+
+  const kept = new Map<string, RawLinuxMount>();
+  for (const entry of visible) {
+    const isWslDrive =
+      entry.fsType === "9p" &&
+      entry.superOptions.includes("aname=drvfs") &&
+      entry.superOptions.some((option) => /^path=[A-Za-z]:\\?$/.test(option));
+    if (!LINUX_STORAGE_FS_TYPES.has(entry.fsType) && !isWslDrive) continue;
+    if (/^\/dev\/(?:loop|zram|ram|sr)\d*/.test(entry.source)) continue;
+    if (entry.options.includes("ro") && entry.mount !== "/") continue;
+    const isT3 = t3Keys.has(entry.key);
+    if (
+      !isT3 &&
+      !posixPathContains("/run/media", entry.mount) &&
+      LINUX_IGNORED_MOUNT_PREFIXES.some((prefix) => posixPathContains(prefix, entry.mount))
+    ) {
+      continue;
+    }
+    const existing = kept.get(entry.key);
+    if (existing === undefined || prefersMountCandidate(entry, existing)) {
+      kept.set(entry.key, entry);
+    }
+  }
+
+  return [...kept.values()].map((entry) => ({
+    mount: entry.mount,
+    isT3Storage: t3Keys.has(entry.key),
+  }));
+}
+
+const darwinMountDedupKey = (device: string, fsType: string) => {
+  if (fsType === "apfs") {
+    const container = /^\/dev\/(disk\d+)s\d+/.exec(device)?.[1];
+    if (container) return `apfs:${container}`;
+  }
+  return device;
+};
+
+/**
+ * Local storage mounts from macOS `/sbin/mount`. Excludes `nobrowse` system/simulator volumes
+ * and read-only disk images, and collapses volumes that share an APFS container.
+ */
+export function parseDarwinMounts(
+  output: string,
+  t3Dirs: ReadonlyArray<string>,
+): ReadonlyArray<DiscoveredMount> {
+  interface RawDarwinMount {
+    readonly device: string;
+    readonly mount: string;
+    readonly fsType: string;
+    readonly flags: ReadonlySet<string>;
+    readonly key: string;
+  }
+
+  const parsed: Array<RawDarwinMount> = [];
+  for (const line of output.split("\n")) {
+    const match = /^(.+?) on (\/.*) \(([^()]+)\)$/.exec(line.trim());
+    if (!match) continue;
+    const device = match[1]!;
+    const mount = normalizePosixPath(match[2]!);
+    const parts = match[3]!.split(",").map((part) => part.trim());
+    const fsType = parts[0] ?? "";
+    const flags = new Set(parts.slice(1));
+    parsed.push({
+      device,
+      mount,
+      fsType,
+      flags,
+      key: darwinMountDedupKey(device, fsType),
+    });
+  }
+
+  const t3Keys = new Set<string>();
+  for (const dir of t3Dirs) {
+    let deepest: RawDarwinMount | null = null;
+    for (const entry of parsed) {
+      if (!posixPathContains(entry.mount, dir)) continue;
+      if (deepest === null || entry.mount.length > deepest.mount.length) deepest = entry;
+    }
+    if (deepest !== null) t3Keys.add(deepest.key);
+  }
+
+  const kept = new Map<string, RawDarwinMount>();
+  for (const entry of parsed) {
+    if (!entry.device.startsWith("/dev/")) continue;
+    if (!entry.flags.has("local")) continue;
+    if (entry.flags.has("nobrowse")) continue;
+    if (entry.flags.has("read-only") && entry.mount !== "/") continue;
+    const isT3 = t3Keys.has(entry.key);
+    if (entry.mount !== "/" && !entry.mount.startsWith("/Volumes/") && !isT3) continue;
+    const existing = kept.get(entry.key);
+    if (
+      existing === undefined ||
+      prefersMountCandidate({ mount: entry.mount, root: "/" }, { mount: existing.mount, root: "/" })
+    ) {
+      kept.set(entry.key, entry);
+    }
+  }
+
+  return [...kept.values()].map((entry) => {
+    const volumeName = entry.mount.startsWith("/Volumes/")
+      ? entry.mount.slice("/Volumes/".length).trim()
+      : "";
+    return {
+      mount: entry.mount,
+      ...(volumeName ? { label: volumeName } : {}),
+      isT3Storage: t3Keys.has(entry.key),
+    };
+  });
+}
+
+const windowsDriveLetter = (path: string) => /^([A-Za-z]):/.exec(path.trim())?.[1]?.toUpperCase();
+
+/** Local fixed drives from PowerShell `[System.IO.DriveInfo]::GetDrives()` TSV output. */
+function parseWindowsDrives(
+  output: string,
+  t3Dirs: ReadonlyArray<string>,
+): ReadonlyArray<DiscoveredMount> {
+  const t3Letters = new Set<string>();
+  for (const dir of t3Dirs) {
+    const letter = windowsDriveLetter(dir);
+    if (letter) t3Letters.add(letter);
+  }
+  const kept = new Map<string, DiscoveredMount>();
+  for (const rawLine of output.split(/\r?\n/)) {
+    if (!rawLine.trim()) continue;
+    const tab = rawLine.indexOf("\t");
+    const rawMount = (tab === -1 ? rawLine : rawLine.slice(0, tab)).trim();
+    const rawLabel = tab === -1 ? "" : rawLine.slice(tab + 1).trim();
+    if (!/^[A-Za-z]:\\?$/.test(rawMount)) continue;
+    const letter = rawMount[0]!.toUpperCase();
+    if (kept.has(letter)) continue;
+    kept.set(letter, {
+      mount: `${letter}:\\`,
+      ...(rawLabel ? { label: rawLabel } : {}),
+      isT3Storage: t3Letters.has(letter),
+    });
+  }
+  return [...kept.values()];
+}
+
 function cgroupNumber(text: string, pattern: RegExp): number | null {
   const value = pattern.exec(text)?.[1];
   return value === undefined ? null : Number(value);
@@ -73,27 +610,48 @@ function cgroupNumber(text: string, pattern: RegExp): number | null {
 const make = Effect.fn("makeHostResources")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
+  const hostEnv = yield* HostProcess.Environment;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const agentScope = yield* AgentScope.AgentScope;
+  const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
+  const config = yield* Config.ServerConfig;
+  const levels = yield* Ref.make(CALM);
+  const severeSince = yield* Ref.make<HostPressureSevereSince>({});
+  const lastSampledAt = yield* Ref.make<number | null>(null);
+  const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
+  const lastHostCpu = yield* Ref.make<CpuReading | null>(null);
+  const lastAgentCpu = yield* Ref.make<{
+    readonly at: number;
+    readonly usage: ReadonlyMap<string, number>;
+  } | null>(null);
 
   const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
 
-  const sample = Effect.fn("HostResources.sample")(function* () {
-    // cgroup v2 only; limits of the server's own cgroup, which is `/` inside a container.
-    const cgroupPath =
+  // cgroup v2 only; the server's own cgroup, which is `/` inside a container.
+  const serverCgroup = Effect.gen(function* () {
+    const path =
       platform === "linux"
         ? /^0::(\/.*)$/m.exec(yield* readFile("/proc/self/cgroup"))?.[1]
         : undefined;
-    const cgroup =
-      cgroupPath === undefined ? null : `/sys/fs/cgroup${cgroupPath.replace(/\/$/, "")}`;
+    return path === undefined ? null : `${CGROUP_ROOT}${path.replace(/\/$/, "")}`;
+  });
+
+  const readCpuLimit = Effect.fnUntraced(function* (cgroup: string | null) {
     const cpuMax = cgroup
       ? /^(\d+) (\d+)$/.exec((yield* readFile(`${cgroup}/cpu.max`)).trim())
       : null;
-    const readCpuUsage = () =>
-      cpuMax
-        ? Effect.map(readFile(`${cgroup}/cpu.stat`), (stat) =>
-            cgroupNumber(stat, /^usage_usec (\d+)$/m),
-          )
-        : Effect.succeed(null);
+    return {
+      quota: cpuMax ? Number(cpuMax[1]) / Number(cpuMax[2]) : null,
+      usage: cpuMax
+        ? cgroupNumber(yield* readFile(`${cgroup}/cpu.stat`), /^usage_usec (\d+)$/m)
+        : null,
+    } satisfies CpuLimit;
+  });
+
+  const readServerCpu = Effect.fnUntraced(function* (
+    cgroup: string | null,
+    options?: { readonly ancestors: boolean },
+  ) {
     // Affinity (cpuset) pins the server to some CPUs; idle CPUs outside it are of no use.
     const allowedCpus =
       platform === "linux"
@@ -101,19 +659,443 @@ const make = Effect.fn("makeHostResources")(function* () {
             /^Cpus_allowed_list:\s*(\S+)$/m.exec(yield* readFile("/proc/self/status"))?.[1] ?? "",
           )
         : null;
+    const cpu =
+      (allowedCpus ? pinnedCpu(yield* readFile("/proc/stat"), allowedCpus) : null) ?? readCpu();
+    const ancestors = new Map<string, CpuLimit>();
+    if (cgroup !== null && options?.ancestors) {
+      for (
+        let parent = cgroup.slice(0, cgroup.lastIndexOf("/"));
+        parent.length >= CGROUP_ROOT.length;
+        parent = parent.slice(0, parent.lastIndexOf("/"))
+      ) {
+        const limit = yield* readCpuLimit(parent);
+        if (limit.quota !== null) ancestors.set(parent, limit);
+      }
+    }
+    return {
+      ...cpu,
+      ...(yield* readCpuLimit(cgroup)),
+      ancestors,
+      at: yield* Clock.currentTimeMillis,
+    } satisfies CpuReading;
+  });
 
-    const sampleCpu = () =>
-      allowedCpus
-        ? Effect.map(readFile("/proc/stat"), (stat) => pinnedCpu(stat, allowedCpus) ?? readCpu())
-        : Effect.sync(readCpu);
+  // libuv cannot cancel started `statfs`/`realpath` calls; keep separate bounded budgets for primary
+  // T3 storage (2) and optional discovery (1) so total probes stay below libuv's 4-worker default.
+  type StatfsResult = {
+    readonly blocks: number;
+    readonly bsize: number;
+    readonly bavail: number;
+  } | null;
+  const pendingStatfs = new Map<
+    string,
+    { readonly promise: Promise<StatfsResult>; timedOut: boolean }
+  >();
+  const pendingRealPath = new Set<string>();
+  let inFlightPrimaryProbes = 0;
+  let inFlightOptionalProbes = 0;
 
-    const previousCpu = yield* sampleCpu();
-    const previousUsage = yield* readCpuUsage();
-    const startedAt = yield* Clock.currentTimeMillis;
+  const readDiskSpace = (directory: string, options?: { readonly optional?: boolean }) => {
+    const optional = options?.optional === true;
+    return Effect.suspend(() => {
+      const existing = pendingStatfs.get(directory);
+      if (existing !== undefined) {
+        if (existing.timedOut) return Effect.succeed(null);
+        return Effect.promise(() => existing.promise).pipe(
+          Effect.timeoutOption("1 second"),
+          Effect.map((stats) => (stats._tag === "Some" ? stats.value : null)),
+        );
+      }
+      if (
+        (optional && pendingRealPath.has(directory)) ||
+        (optional
+          ? inFlightOptionalProbes >= MAX_IN_FLIGHT_OPTIONAL_PROBES
+          : inFlightPrimaryProbes >= MAX_IN_FLIGHT_PRIMARY_PROBES)
+      ) {
+        return Effect.succeed(null);
+      }
+      if (optional) inFlightOptionalProbes++;
+      else inFlightPrimaryProbes++;
+      // An unreadable volume is reported as unknown, not as an error.
+      const entry = {
+        promise: NodeFSP.statfs(directory)
+          .catch(() => null)
+          .finally(() => {
+            pendingStatfs.delete(directory);
+            if (optional) inFlightOptionalProbes--;
+            else inFlightPrimaryProbes--;
+          }),
+        timedOut: false,
+      };
+      pendingStatfs.set(directory, entry);
+      return Effect.promise(() => entry.promise).pipe(
+        // A hung network mount must not hold the sample.
+        Effect.timeoutOption("1 second"),
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            entry.timedOut = true;
+          }),
+        ),
+        Effect.map((stats) => {
+          if (stats._tag === "None") {
+            entry.timedOut = true;
+            return null;
+          }
+          return stats.value;
+        }),
+      );
+    }).pipe(
+      Effect.map((stats) => {
+        if (stats === null) return null;
+        const total = Math.round(stats.blocks * stats.bsize);
+        const free = Math.min(total, Math.max(0, Math.round(stats.bavail * stats.bsize)));
+        if (!Number.isSafeInteger(total) || !Number.isSafeInteger(free) || total < 0 || free < 0) {
+          return null;
+        }
+        return { free, total };
+      }),
+    );
+  };
+
+  const pickWorstDiskSpace = (
+    previous: HostPressureLevel,
+    volumes: ReadonlyArray<{ readonly free: number; readonly total: number } | null>,
+  ) => {
+    const rank = (volume: { readonly free: number; readonly total: number }) =>
+      RANK[diskLevel(previous, volume.free, volume.total)];
+    return volumes.reduce<{ readonly free: number; readonly total: number } | null>(
+      (chosen, volume) =>
+        volume !== null &&
+        (chosen === null ||
+          rank(volume) > rank(chosen) ||
+          (rank(volume) === rank(chosen) && volume.free < chosen.free))
+          ? volume
+          : chosen,
+      null,
+    );
+  };
+
+  const t3DiskDirs = [...new Set([config.baseDir, config.worktreesDir])];
+
+  // The volume under the most pressure decides, so a severe small volume is not hidden by a larger one.
+  const diskSpace = Effect.gen(function* () {
+    const previous = (yield* Ref.get(levels)).disk;
+    const volumes = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
+      concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
+    });
+    return pickWorstDiskSpace(previous, volumes);
+  });
+
+  const resolvedStorageDirs = new Map<string, string>();
+
+  // Resolve symlinked storage dirs (e.g. `~/.t3 -> /work/.t3`) once per discovery TTL before matching mounts.
+  const resolveStorageDir = (directory: string) =>
+    Effect.promise<string | null>(() => {
+      if (
+        pendingRealPath.has(directory) ||
+        pendingStatfs.has(directory) ||
+        inFlightOptionalProbes >= MAX_IN_FLIGHT_OPTIONAL_PROBES
+      ) {
+        return Promise.resolve(null);
+      }
+      pendingRealPath.add(directory);
+      inFlightOptionalProbes++;
+      return NodeFSP.realpath(directory)
+        .catch(() => null)
+        .finally(() => {
+          pendingRealPath.delete(directory);
+          inFlightOptionalProbes--;
+        });
+    }).pipe(
+      Effect.timeoutOption("500 millis"),
+      Effect.map((result) => {
+        if (result._tag === "Some" && result.value !== null) {
+          resolvedStorageDirs.set(directory, result.value);
+          return result.value;
+        }
+        return resolvedStorageDirs.get(directory) ?? directory;
+      }),
+    );
+
+  const discoverSubprocessMounts = Effect.fn("HostResources.discoverMounts")(function* () {
+    const resolvedDirs = yield* Effect.forEach(t3DiskDirs, resolveStorageDir, { concurrency: 1 });
+    if (platform === "darwin") {
+      const output = yield* spawner
+        .string(ChildProcess.make("/sbin/mount", [], { stdin: "ignore", stderr: "ignore" }))
+        .pipe(
+          Effect.timeout("1 second"),
+          Effect.orElseSucceed(() => ""),
+        );
+      return parseDarwinMounts(output, resolvedDirs);
+    }
+    if (platform === "win32") {
+      const output = yield* spawner
+        .string(
+          ChildProcess.make(
+            windowsPowerShellPath(hostEnv),
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object { \"$($_.Name)`t$($_.VolumeLabel)\" }",
+            ],
+            { stdin: "ignore", stderr: "ignore" },
+          ),
+        )
+        .pipe(
+          Effect.timeout("1500 millis"),
+          Effect.orElseSucceed(() => ""),
+        );
+      return parseWindowsDrives(output, resolvedDirs);
+    }
+    return [] as ReadonlyArray<DiscoveredMount>;
+  });
+
+  // Cache subprocess discovery on macOS/Windows (short TTL when empty so a slow cold start recovers).
+  const subprocessMountCache = yield* Cache.makeWith(
+    (_key: "mounts") => discoverSubprocessMounts(),
+    {
+      capacity: 1,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && exit.value.length > 0 && platform === "win32"
+          ? Duration.minutes(5)
+          : Duration.seconds(30),
+    },
+  );
+
+  const discoverMounts = Effect.gen(function* () {
+    if (platform === "linux") {
+      // Read Linux mountinfo fresh so unmounted drives disappear immediately instead of probing their parent.
+      const resolvedDirs = yield* Effect.forEach(t3DiskDirs, resolveStorageDir, { concurrency: 1 });
+      return parseLinuxMounts(yield* readFile("/proc/self/mountinfo"), resolvedDirs);
+    }
+    return yield* Cache.get(subprocessMountCache, "mounts");
+  });
+
+  const sampleDisks = Effect.gen(function* () {
+    const previous = (yield* Ref.get(levels)).disk;
+    const primaryStats = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
+      concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
+    });
+    const disk = pickWorstDiskSpace(previous, primaryStats);
+    const statsByPath = new Map(t3DiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
+    let mounts: ReadonlyArray<DiscoveredMount> = [];
+    // Reserve primary slots strictly for `t3DiskDirs`; run all optional discovery and mount probes
+    // (T3-first) under one shared deadline so slow drives never starve pressure checks or the 5 s RPC.
+    yield* Effect.gen(function* () {
+      const discovered = yield* discoverMounts;
+      mounts = [
+        ...discovered.filter((entry) => entry.isT3Storage),
+        ...discovered.filter((entry) => !entry.isT3Storage),
+      ].slice(0, MAX_REPORTED_DISKS);
+      const optionalMounts = mounts
+        .filter((entry) => !statsByPath.has(entry.mount))
+        .map((entry) => entry.mount);
+      yield* Effect.forEach(
+        optionalMounts,
+        (mount) =>
+          readDiskSpace(mount, { optional: true }).pipe(
+            Effect.tap((stats) =>
+              Effect.sync(() => {
+                statsByPath.set(mount, stats);
+              }),
+            ),
+          ),
+        { concurrency: MAX_IN_FLIGHT_OPTIONAL_PROBES, discard: true },
+      );
+    }).pipe(Effect.timeoutOption(platform === "win32" ? "2 seconds" : "1500 millis"));
+    const disks: Array<HostDiskSnapshot> = [];
+    for (const entry of mounts) {
+      const stats = statsByPath.get(entry.mount) ?? null;
+      if (stats === null || stats.total <= 0) continue;
+      disks.push({
+        mount: entry.mount,
+        ...(entry.label ? { label: entry.label } : {}),
+        freeBytes: stats.free,
+        totalBytes: stats.total,
+        ...(entry.isT3Storage ? { isT3Storage: true } : {}),
+      });
+    }
+    disks.sort((left, right) => {
+      const t3Delta = Number(right.isT3Storage === true) - Number(left.isT3Storage === true);
+      if (t3Delta !== 0) return t3Delta;
+      if (right.totalBytes !== left.totalBytes) return right.totalBytes - left.totalBytes;
+      return left.mount.localeCompare(right.mount);
+    });
+    return { disk, disks };
+  });
+
+  // Untraced: it runs every few seconds while a client listens.
+  const samplePressure = Effect.fnUntraced(function* () {
+    const linux = platform === "linux";
+    const agents = linux ? yield* agentScope.controlGroups : undefined;
+    const memoryPsi = linux ? yield* readFile("/proc/pressure/memory") : "";
+    const cpuPsi = linux ? yield* readFile("/proc/pressure/cpu") : "";
+    const ioPsi = linux ? yield* readFile("/proc/pressure/io") : "";
+    const agentsPsi =
+      agents === undefined ? "" : yield* readFile(`/sys/fs/cgroup${agents.slice}/memory.pressure`);
+    const meminfo = agents === undefined ? "" : yield* readFile("/proc/meminfo");
+    const memoryAvailable = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+    const memoryTotal = /^MemTotal:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+    // The running sidecar reads it: under pressure a newly spawned `sysctl` may never start.
+    const darwinMemoryLevel =
+      platform === "darwin"
+        ? yield* nativeTelemetry.memoryPressureLevel.pipe(Effect.orElseSucceed(() => null))
+        : null;
+    const cpuSome = psiAverage(cpuPsi, "some", "avg60");
+    // Windows reports a zero load average, which would read as calm.
+    const loadPerCpu =
+      cpuSome === null && platform !== "win32"
+        ? NodeOS.loadavg()[0]! / Math.max(1, NodeOS.availableParallelism())
+        : null;
+    const previous = yield* Ref.get(levels);
+    // Host PSI also counts tasks a cgroup outside T3 holds back at its own cpu.max, so a level it
+    // would raise is checked against the CPUs and the quotas the server itself has.
+    const cgroup =
+      cpuSome !== null && cpuPsiLevel(previous.cpu, cpuSome) !== "none"
+        ? yield* serverCgroup
+        : undefined;
+    // Load can far exceed busy CPUs (Linux counts disk waits; a swapping Mac read 9.6 on 8 cores
+    // at 85% idle), so it means work waits for a CPU only while the CPUs are nearly all busy.
+    let hostCpu =
+      loadPerCpu !== null
+        ? {
+            ...readCpu(),
+            quota: null,
+            usage: null,
+            ancestors: new Map<string, CpuLimit>(),
+            at: yield* Clock.currentTimeMillis,
+          }
+        : cgroup !== undefined
+          ? yield* readServerCpu(cgroup, { ancestors: true })
+          : null;
+    let cpuIdle = cpuIdleBetween(yield* Ref.get(lastHostCpu), hostCpu);
+    if (cgroup !== undefined && cpuIdle === null) {
+      // No recent reading to compare with, as on the first sample: take a second one now.
+      const earlier = hostCpu;
+      yield* Effect.sleep("200 millis");
+      hostCpu = yield* readServerCpu(cgroup, { ancestors: true });
+      cpuIdle = cpuIdleBetween(earlier, hostCpu);
+    }
+    yield* Ref.set(lastHostCpu, hostCpu);
+    const disk = yield* diskSpace;
+    const sample: PressureSample = {
+      memorySome: psiAverage(memoryPsi, "some", "avg10"),
+      memoryFull: psiAverage(memoryPsi, "full", "avg10"),
+      agentsMemoryFull: psiAverage(agentsPsi, "full", "avg10"),
+      memoryAvailableShare:
+        memoryAvailable === undefined || memoryTotal === undefined || Number(memoryTotal) === 0
+          ? null
+          : Number(memoryAvailable) / Number(memoryTotal),
+      darwinMemoryLevel,
+      cpuSome,
+      ioFull: psiAverage(ioPsi, "full", "avg60"),
+      loadPerCpu,
+      cpuIdle,
+      diskFreeBytes: disk?.free ?? null,
+      diskTotalBytes: disk?.total ?? null,
+    };
+    const unread = yield* Ref.updateAndGet(unreadSamples, (counts) => ({
+      memory:
+        sample.memorySome === null &&
+        sample.memoryFull === null &&
+        sample.agentsMemoryFull === null &&
+        darwinMemoryLevel === null
+          ? counts.memory + 1
+          : 0,
+      cpu: cpuSome === null && (loadPerCpu === null || cpuIdle === null) ? counts.cpu + 1 : 0,
+      io: sample.ioFull === null ? counts.io + 1 : 0,
+      disk: disk === null ? counts.disk + 1 : 0,
+    }));
+    const graded = nextPressureLevels(previous, sample);
+    // A dead sidecar or a vanished mount must not leave a warning up long after it ended.
+    const next = {
+      memory: unread.memory >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.memory,
+      cpu: unread.cpu >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.cpu,
+      io: unread.io >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.io,
+      disk: unread.disk >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.disk,
+    } satisfies PressureLevels;
+    yield* Ref.set(levels, next);
+    const now = yield* Clock.currentTimeMillis;
+    const sampledBefore = yield* Ref.getAndSet(lastSampledAt, now);
+    const unwatched = sampledBefore === null || now - sampledBefore > EPISODE_GAP_MS;
+    const since = yield* Ref.updateAndGet(severeSince, (previous) =>
+      Object.fromEntries(
+        HOST_PRESSURE_KINDS.flatMap((kind) =>
+          next[kind] === "severe"
+            ? [[kind, (unwatched ? undefined : previous[kind]) ?? now] as const]
+            : [],
+        ),
+      ),
+    );
+
+    // CPU use is a difference of two readings, so it is read every sample while the scopes exist.
+    const cpuUsage = new Map(
+      agents === undefined
+        ? []
+        : yield* Effect.forEach(agents.scopes, (scope) =>
+            readFile(`/sys/fs/cgroup${scope.path}/cpu.stat`).pipe(
+              Effect.map(
+                (stat) => [scope.path, cgroupNumber(stat, /^usage_usec (\d+)$/m)] as const,
+              ),
+            ),
+          ),
+    );
+    const previousCpu = yield* Ref.getAndSet(lastAgentCpu, {
+      at: now,
+      usage: new Map(
+        [...cpuUsage].flatMap(([path, usage]) => (usage === null ? [] : [[path, usage] as const])),
+      ),
+    });
+    const elapsedMicros =
+      previousCpu === null || now - previousCpu.at > CPU_SAMPLE_MAX_AGE_MS
+        ? null
+        : (now - previousCpu.at) * 1000;
+    // The more pressured resource names the culprits; `hostPressureRanking` mirrors this.
+    const rankBy =
+      next.memory === "none" && next.cpu === "none"
+        ? null
+        : RANK[next.cpu] > RANK[next.memory]
+          ? "cpu"
+          : "memory";
+    const agentUsage =
+      rankBy === null || agents === undefined
+        ? []
+        : yield* Effect.forEach(agents.scopes, (scope) =>
+            readFile(`/sys/fs/cgroup${scope.path}/memory.current`).pipe(
+              Effect.map((text): HostPressureAgent => {
+                const usage = cpuUsage.get(scope.path);
+                const before = previousCpu?.usage.get(scope.path);
+                return {
+                  threadId: scope.threadId === undefined ? null : ThreadId.make(scope.threadId),
+                  agent: scope.agent,
+                  memoryBytes: Number(text.trim()) || 0,
+                  cpuCores:
+                    elapsedMicros === null ||
+                    elapsedMicros <= 0 ||
+                    usage === null ||
+                    usage === undefined ||
+                    before === undefined
+                      ? null
+                      : Math.max(0, usage - before) / elapsedMicros,
+                };
+              }),
+            ),
+          );
+    return {
+      ...next,
+      diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
+      heaviestAgents: rankBy === null ? [] : heaviestAgents(agentUsage, rankBy),
+      severeSince: since,
+    } satisfies HostPressure;
+  });
+
+  const sample = Effect.fn("HostResources.sample")(function* () {
+    const cgroup = yield* serverCgroup;
+    const previousCpu = yield* readServerCpu(cgroup);
     yield* Effect.sleep("200 millis");
-    const cpu = yield* sampleCpu();
-    const usage = yield* readCpuUsage();
-    const elapsedMicros = ((yield* Clock.currentTimeMillis) - startedAt) * 1000;
+    const cpu = yield* readServerCpu(cgroup);
+    const elapsedMicros = (cpu.at - previousCpu.at) * 1000;
     const totalDelta = cpu.total - previousCpu.total;
     const idleDelta = cpu.idle - previousCpu.idle;
     let cpuCount = cpu.count;
@@ -122,12 +1104,12 @@ const make = Effect.fn("makeHostResources")(function* () {
         ? Math.min(1, Math.max(0, 1 - idleDelta / totalDelta))
         : null;
     let cpuUtilization = hostUtilization;
-    if (cpuMax) {
-      const capacity = Math.min(Number(cpuMax[1]) / Number(cpuMax[2]), cpu.count);
+    if (cpu.quota !== null) {
+      const capacity = Math.min(cpu.quota, cpu.count);
       cpuCount = Math.max(1, Math.floor(capacity));
       const cgroupIdle =
-        previousUsage !== null && usage !== null && elapsedMicros > 0
-          ? capacity - (usage - previousUsage) / elapsedMicros
+        previousCpu.usage !== null && cpu.usage !== null && elapsedMicros > 0
+          ? capacity - (cpu.usage - previousCpu.usage) / elapsedMicros
           : null;
       // Agents can run in sibling cgroups (agentScope.ts), so a busy host still counts.
       const hostIdle = hostUtilization === null ? null : cpu.count * (1 - hostUtilization);
@@ -172,12 +1154,16 @@ const make = Effect.fn("makeHostResources")(function* () {
         memoryMax - (memoryCurrent - reclaimable),
       );
     }
+    const { disk, disks } = yield* sampleDisks;
     return {
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,
       cpuCount,
       availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
       totalMemoryBytes,
+      diskFreeBytes: disk?.free ?? null,
+      diskTotalBytes: disk?.total ?? null,
+      ...(disks.length > 0 ? { disks } : {}),
     };
   });
 
@@ -186,7 +1172,17 @@ const make = Effect.fn("makeHostResources")(function* () {
     lookup: (_key: "host") => sample(),
     timeToLive: "5 seconds",
   });
-  return HostResources.of({ read: Cache.get(cache, "host") });
+  const pressure = yield* Stream.fromEffectSchedule(
+    samplePressure(),
+    Schedule.spaced(PRESSURE_INTERVAL),
+  ).pipe(
+    Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
+    Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),
+  );
+  const readPressure = Stream.runHead(pressure).pipe(
+    Effect.map((latest) => (latest._tag === "Some" ? latest.value : CALM_HOST_PRESSURE)),
+  );
+  return HostResources.of({ read: Cache.get(cache, "host"), pressure, readPressure });
 });
 
 export const layer = Layer.effect(HostResources, make());

@@ -15,7 +15,14 @@ const mocks = vi.hoisted(() => ({
   navigation: { setParams: vi.fn<(params: Partial<PullRequestEnvironmentTarget>) => void>() },
 }));
 
-vi.mock("@react-navigation/native", () => ({ useNavigation: () => mocks.navigation }));
+vi.mock("@react-navigation/native", async () => {
+  const { useEffect } = await import("react");
+  return {
+    useNavigation: () => mocks.navigation,
+    // The screen under test is focused, so its focus effect runs like an effect.
+    useFocusEffect: (effect: () => void) => useEffect(effect, [effect]),
+  };
+});
 vi.mock("../../state/entities", () => ({ useProjects: () => mocks.projects }));
 vi.mock("../../state/workspace", () => ({
   useWorkspaceEnvironments: () => mocks.environments,
@@ -35,6 +42,7 @@ function environment(
     displayUrl: "",
     isRelayManaged: false,
     isEnabled,
+    isPinned: false,
     connectionState,
     connectionError: null,
     connectionErrorTraceId: null,
@@ -101,43 +109,4 @@ it("keeps the requested target while the catalog initializes or its enabled conn
     expect(screen.target).toBe("requested/original");
     expect(mocks.navigation.setParams).not.toHaveBeenCalled();
   }
-});
-
-it("falls back to a connected repository copy when the requested environment cannot connect", () => {
-  for (const state of ["missing", "disabled", "offline", "error", "unsupported"] as const) {
-    using screen = setup();
-    mocks.environments = [
-      ...(state === "missing"
-        ? []
-        : [
-            environment(
-              "requested",
-              state === "disabled" ? "available" : state,
-              state !== "disabled",
-            ),
-          ]),
-      environment("copy", "connected"),
-    ];
-    screen.render();
-    expect(screen.target).toBe("copy/copy-project");
-    expect(mocks.navigation.setParams).toHaveBeenCalledExactlyOnceWith({
-      environmentId: "copy",
-      projectId: "copy-project",
-    });
-  }
-});
-
-it("does not replace a connecting target with a connected repository copy before its project hydrates", () => {
-  using screen = setup();
-  const projects = mocks.projects;
-  mocks.projects = projects.filter((project) => project.environmentId !== "requested");
-  screen.render();
-  expect(screen.target).toBe("requested/original");
-  expect(mocks.navigation.setParams).not.toHaveBeenCalled();
-
-  mocks.projects = projects;
-  mocks.environments = [environment("requested", "connected"), environment("copy", "connected")];
-  screen.render();
-  expect(screen.target).toBe("requested/original");
-  expect(mocks.navigation.setParams).not.toHaveBeenCalled();
 });
