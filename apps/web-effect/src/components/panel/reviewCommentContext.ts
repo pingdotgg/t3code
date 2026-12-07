@@ -448,3 +448,52 @@ export const reviewCommentContextRecord = (
   ...(comment.fenceLanguage !== undefined ? { fenceLanguage: comment.fenceLanguage } : {}),
   ...(comment.pullRequest !== undefined ? { pullRequest: comment.pullRequest } : {}),
 });
+
+/** apps/web's reviewCommentSectionText: a stored `sectionTitle` for display. */
+export function reviewCommentSectionText(sectionTitle: string, m: M): string {
+  if (sectionTitle === "File comment") return m(msg("File comment"));
+  if (sectionTitle === "Review guide") return m(msg("Review guide"));
+  const number = /^PR #(\d+) review$/u.exec(sectionTitle)?.[1];
+  return number === undefined ? sectionTitle : m(msg`PR #${{ number }} review`);
+}
+
+/** apps/web's formatReviewCommentFence: the quoted lines as a fenced code block. */
+export function formatReviewCommentFence(language: string, contents: string): string {
+  const longestBacktickRun = Math.max(
+    0,
+    ...Array.from(contents.matchAll(/`+/g), (match) => match[0].length),
+  );
+  const fence = "`".repeat(Math.max(3, longestBacktickRun + 1));
+  return [`${fence}${language}`, contents.trimEnd(), fence].join("\n");
+}
+
+/** apps/web's buildReviewCommentRenderablePatch: a diff comment's lines as a patch, else "". */
+export function buildReviewCommentRenderablePatch(
+  comment: Pick<ReviewCommentContext, "fenceLanguage" | "sectionId" | "diff" | "filePath">,
+): string {
+  // A Files panel comment quotes file lines, not hunks, even when the file is a `.diff`.
+  if ((comment.fenceLanguage ?? "diff") !== "diff" || comment.sectionId.startsWith("file:")) {
+    return "";
+  }
+  if (comment.diff.trim().length === 0) return "";
+  const diff = comment.diff.trimStart().replace(/\n+$/, "");
+  if (diff.startsWith("diff --git ")) return diff;
+  const normalizedPath = comment.filePath.replaceAll("\\", "/");
+  return [
+    `diff --git a/${normalizedPath} b/${normalizedPath}`,
+    `--- a/${normalizedPath}`,
+    `+++ b/${normalizedPath}`,
+    diff,
+  ].join("\n");
+}
+
+/** apps/web's isPullRequestSummaryContext: a pull request named as a whole, not lines of it. */
+export const isPullRequestSummaryContext = (
+  comment: Pick<ReviewCommentContext, "sectionId" | "diff" | "filePath"> & {
+    readonly pullRequest?: unknown;
+  },
+) =>
+  comment.pullRequest !== undefined ||
+  (comment.sectionId.startsWith("pull-request:") &&
+    comment.diff.trim().length === 0 &&
+    /^PR #\d+$/u.test(comment.filePath));

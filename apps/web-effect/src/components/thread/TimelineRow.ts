@@ -112,7 +112,15 @@ import {
   formatRelativeTimeLabel,
   formatUpcomingTimestamp,
 } from "../../lib/time.ts";
-import { MountPierreDiff } from "../../lib/pierreDiff.ts";
+import { MountPierreDiff, RenderReviewDiff } from "../../lib/pierreDiff.ts";
+import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
+import {
+  buildReviewCommentRenderablePatch,
+  formatReviewCommentFence,
+  isPullRequestSummaryContext,
+  reviewCommentRangeText,
+  reviewCommentSectionText,
+} from "../panel/reviewCommentContext.ts";
 import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { isThreadActiveStatus } from "../../model.ts";
@@ -160,6 +168,7 @@ import { HandoffRequestCard } from "./ThreadHandoff.ts";
 import { ThreadIcons } from "./threadIcons.ts";
 import {
   dividerModelText,
+  formatWorkspaceRelativePath,
   ThreadRow,
   type ContextChip,
   type FileRef,
@@ -674,6 +683,122 @@ function annotationPopover(
   });
 }
 
+const reviewLabel = (m: M, chip: ContextChip) => m(msg`Review comment, ${{ label: chip.label }}`);
+
+/** A sent review comment the card shows, not a pull request named as a whole. */
+const reviewOf = (chip: ContextChip) =>
+  chip.kind === "review-comment" &&
+  chip.review !== null &&
+  !isPullRequestSummaryContext(chip.review)
+    ? chip.review
+    : null;
+
+/** apps/web's UserMessageReviewCommentCard, in the review comment chip's details. */
+function reviewPopover(
+  h: H,
+  m: M,
+  chip: ContextChip,
+  review: NonNullable<ContextChip["review"]>,
+  anchorId: string,
+  props: TimelineRowProps,
+) {
+  const patch = buildReviewCommentRenderablePatch(review);
+  const commentMarkdown = (key: string, source: string, userMessage: boolean, className = "") =>
+    ChatMarkdown(h, {
+      key,
+      props: {
+        markdown: source,
+        theme: props.theme,
+        ...(props.cwd ? { cwd: props.cwd } : {}),
+        className: `t3-words-markdown t3-chat-markdown ${className}`.trim(),
+        findText: false,
+        actions: false,
+        ...(userMessage ? { userMessage: true } : {}),
+      },
+      onEmit: (event) => TimelineRowMessage.EmittedMarkdown({ event }),
+    });
+  return Popover.Root(h, {
+    key: `review:${anchorId}`,
+    props: { open: true, anchor: anchorId, side: "top", align: "center" },
+    onEmit: Popover.events(h, {
+      onOpen: () => undefined,
+      onClose: () => TimelineRowMessage.ClosedChipPopover(),
+    }),
+    view: (popover) =>
+      h.span.class("contents").children(
+        popover.mounted &&
+          Popover.Content(h, popover, {
+            padding: "none",
+            popupClass: "w-[min(32rem,calc(100vw-2rem))]",
+            children: [
+              h.div.class("p-2").children(
+                popover.title(h.h2.class("sr-only")).children(reviewLabel(m, chip)),
+                h.div
+                  .class("space-y-2 rounded-lg border border-border/70 bg-background/70 p-3")
+                  .children(
+                    h.div
+                      .class("space-y-1")
+                      .children(
+                        h.div
+                          .class("text-xs font-medium text-foreground")
+                          .children(
+                            formatWorkspaceRelativePath(review.filePath, props.cwd || undefined),
+                          ),
+                        h.div
+                          .class("text-2xs text-muted-foreground")
+                          .children(
+                            `${reviewCommentSectionText(review.sectionTitle, m)} · ${reviewCommentRangeText(review.rangeLabel, m)}`,
+                          ),
+                      ),
+                    review.text.length > 0 &&
+                      h.div
+                        .class("wrap-break-word text-sm")
+                        .children(
+                          commentMarkdown(
+                            "review-text",
+                            review.text,
+                            isUserAuthoredReviewComment(review),
+                          ),
+                        ),
+                    patch.length === 0 &&
+                      review.diff.trim().length > 0 &&
+                      h.div
+                        .attr("data-review-lines", "fence")
+                        .children(
+                          commentMarkdown(
+                            "review-lines",
+                            formatReviewCommentFence(review.fenceLanguage ?? "diff", review.diff),
+                            false,
+                            "text-foreground",
+                          ),
+                        ),
+                    patch.length > 0 &&
+                      h.div
+                        .attr("data-review-lines", "patch")
+                        .class(
+                          "t3-pierre-diff min-w-0 overflow-hidden rounded-md border border-border/60",
+                        )
+                        .children(
+                          h.div.key(`review-diff:${props.theme}`).onMount(
+                            RenderReviewDiff({
+                              fileName: review.filePath,
+                              diffStr: patch,
+                              theme: props.theme,
+                              diffStyle: "unified",
+                              wrap: false,
+                              commentable: false,
+                              emptyLabel: m(msg("No patch available for this file.")),
+                            }).pipe(Mount.map(() => Component.noop)),
+                          ),
+                        ),
+                  ),
+              ),
+            ],
+          }),
+      ),
+  });
+}
+
 /**
  * apps/web findRevealRef: thread find sends `beforematch` to a fold that hides its match, which
  * does not bubble, so each fold listens on itself.
@@ -1059,6 +1184,13 @@ function renderUserMessage(
         pressable: true,
       };
     }
+    if (reviewOf(chip) !== null) {
+      return {
+        ...plain,
+        ariaLabel: m(msg`${{ label: reviewLabel(m, chip) }}. Show details`),
+        pressable: true,
+      };
+    }
     return {
       ...plain,
       fileIcon: chip.kind === "file" || chip.kind === "mention" ? label : null,
@@ -1075,6 +1207,7 @@ function renderUserMessage(
   ];
   const popoverChip =
     model.chipPopover === null ? undefined : contextById.get(model.chipPopover.contextId);
+  const popoverReview = popoverChip === undefined ? null : reviewOf(popoverChip);
 
   const fileRow = (file: FileRef) => {
     const name = fileLabel(file, m);
@@ -1362,6 +1495,10 @@ function renderUserMessage(
       popoverChip?.kind === "preview-annotation" &&
         model.chipPopover !== null &&
         annotationPopover(h, m, popoverChip, model.chipPopover.anchorId, props.guestShareId),
+      popoverChip !== undefined &&
+        popoverReview !== null &&
+        model.chipPopover !== null &&
+        reviewPopover(h, m, popoverChip, popoverReview, model.chipPopover.anchorId, props),
       // apps/web UserMessageProjectedStatus.
       row.projectedStatus !== undefined &&
         h.div
@@ -3972,7 +4109,7 @@ export const TimelineRow = Html.component({
                 ? row.context.find((candidate) => candidate.id === event.contextId)
                 : undefined;
             if (row._tag !== "UserMessage" || chip === undefined) return $;
-            if (chip.kind === "preview-annotation") {
+            if (chip.kind === "preview-annotation" || reviewOf(chip) !== null) {
               return $.evolve({
                 chipPopover: { contextId: event.contextId, anchorId: event.anchorId },
               });

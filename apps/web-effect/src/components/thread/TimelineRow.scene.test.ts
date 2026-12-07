@@ -11,6 +11,7 @@ import { MountFileReadHighlight } from "../../lib/fileReadHighlight.ts";
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import type { WorkflowMember } from "../../domain/thread/workflowOpening.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
+import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
 import {
   MeasureTallEnoughToFold,
   RevealOnFindMatch,
@@ -613,6 +614,74 @@ describe("TimelineRow", () => {
       s.click(HtmlLocator.role("button", { name: /^Read / }))
         .emitted(TimelineRowEvents.ToggledDisclosure())
         .expect(Locator.text("File not found: /repo/src/missing.txt", { exact: true }))
+        .toExist();
+    }),
+  );
+});
+
+describe("TimelineRow sent review comment", () => {
+  const sentComment = (fields: { readonly sectionId: string; readonly diff: string }) =>
+    ThreadRow.UserMessage({
+      id: "u1",
+      messageId: "u1",
+      runId: null,
+      text: "Please check\n\n[fix.diff L5 to L6](t3-context://v1/review-comment/review-comment_patch)",
+      createdAt: "",
+      attachments: [],
+      images: [],
+      context: [
+        {
+          id: "review-comment_patch",
+          kind: "review-comment",
+          label: "fix.diff L5 to L6",
+          detail: "",
+          threadId: null,
+          attachmentId: null,
+          screenshot: null,
+          heading: "",
+          review: {
+            sectionId: fields.sectionId,
+            sectionTitle: "File comment",
+            filePath: "/repo/patches/fix.diff",
+            rangeLabel: "L5 to L6",
+            text: "Is this still needed?",
+            diff: fields.diff,
+            fenceLanguage: "diff",
+          },
+        },
+      ],
+      guest: null,
+      attribution: null,
+      sender: null,
+      intent: "turn_start",
+      unread: false,
+      rewind: null,
+    });
+
+  it.effect("a comment chip's details show its card with the quoted lines (#50459)", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: sentComment({
+          sectionId: "file:/repo/patches/fix.diff",
+          diff: "-const retries = 1;\n+const retries = 3;",
+        }),
+      });
+      s.expectMount(MeasureTallEnoughToFold({}))
+        .childEmit(
+          ChatMarkdown,
+          "markdown",
+          ChatMarkdownEvents.PressedContextChip({
+            contextId: "review-comment_patch",
+            anchorId: "t3-context-chip-1",
+          }),
+        )
+        .expect(Locator.text("patches/fix.diff"))
+        .toExist()
+        .expect(Locator.text("File comment · L5 to L6"))
+        .toExist()
+        // A Files panel comment on a `.diff` file quotes its lines as code, not as a patch.
+        .expect(Locator.attr("data-review-lines", "fence"))
         .toExist();
     }),
   );

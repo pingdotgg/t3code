@@ -275,6 +275,19 @@ export const ContextChip = Schema.Struct({
   screenshot: Schema.NullOr(ImageRef),
   /** A preview annotation's page, above its comment. */
   heading: Schema.String,
+  /** A review comment's lines and text, which its details card shows. */
+  review: Schema.NullOr(
+    Schema.Struct({
+      sectionId: Schema.String,
+      sectionTitle: Schema.String,
+      filePath: Schema.String,
+      rangeLabel: Schema.String,
+      text: Schema.String,
+      diff: Schema.String,
+      fenceLanguage: Schema.optional(Schema.String),
+      pullRequest: Schema.optional(Schema.Boolean),
+    }),
+  ),
 });
 export type ContextChip = typeof ContextChip.Type;
 
@@ -2039,6 +2052,7 @@ function contextChips(
       attachmentId: null,
       screenshot: null,
       heading: "",
+      review: null,
     });
     if ("payload" in record) return chip("");
     switch (record.kind) {
@@ -2048,7 +2062,19 @@ function contextChips(
       case "terminal":
         return chip(record.text);
       case "review-comment":
-        return chip(`${record.filePath} ${record.rangeLabel}\n${record.text}`);
+        return {
+          ...chip(`${record.filePath} ${record.rangeLabel}\n${record.text}`),
+          review: {
+            sectionId: record.sectionId,
+            sectionTitle: record.sectionTitle,
+            filePath: record.filePath,
+            rangeLabel: record.rangeLabel,
+            text: record.text,
+            diff: record.diff,
+            ...(record.fenceLanguage !== undefined ? { fenceLanguage: record.fenceLanguage } : {}),
+            ...(record.pullRequest !== undefined ? { pullRequest: true } : {}),
+          },
+        };
       case "element":
         return chip(`${record.tagName} on ${record.pageUrl}`);
       case "preview-annotation":
