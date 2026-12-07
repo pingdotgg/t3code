@@ -2210,7 +2210,7 @@
       }
     ]
   ],
-  "ee013911cb499b1e": "Collegate le pull request",
+  "ee013911cb499b1e": "Pull request collegate",
   "55b3d573e44ed675": "Tentativo di collegare le pull request",
   "a4929d2246c030dc": [
     [
@@ -7985,7 +7985,7 @@
       "count",
       "plural",
       {
-        "one": ["Mostra altri ", ["count"]],
+        "one": ["Mostra ancora ", ["count"]],
         "other": ["Mostra altri ", ["count"]]
       }
     ]

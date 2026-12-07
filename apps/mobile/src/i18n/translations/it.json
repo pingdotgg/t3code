@@ -61,7 +61,7 @@
   "32fc3d65c651252d": "Conferma azione",
   "ee4d104c54e60bd3": "Agenti",
   "a3a757da09429992": "Attività in background",
-  "ee013911cb499b1e": "Collegate le pull request",
+  "ee013911cb499b1e": "Pull request collegate",
   "ee6c5844f9bfa854": "Condividi con ospite",
   "338147cdb95ab166": "Continua su un'altra macchina",
   "73ec94623d406aa9": "Continua senza progetto",
@@ -221,7 +221,7 @@
       "count",
       "plural",
       {
-        "one": ["Altri ", ["count"], " in ", ["app"]],
+        "one": ["Ancora ", ["count"], " in ", ["app"]],
         "other": ["Altri ", ["count"], " in ", ["app"]]
       }
     ]
@@ -678,7 +678,7 @@
       "count",
       "plural",
       {
-        "one": ["Mostra altri ", ["count"]],
+        "one": ["Mostra ancora ", ["count"]],
         "other": ["Mostra altri ", ["count"]]
       }
     ]
@@ -11414,7 +11414,7 @@
   ],
   "115e0df4e8da2704": "Assegnatari",
   "7dd58ad67a6de5ba": "nessuno",
-  "325276a3fe4e9d12": "Collegate le pull request",
+  "325276a3fe4e9d12": "Pull request collegate",
   "f7068768fdf3e96b": "Thread collegati",
   "0cfebee8b40cdf6e": "Thread archiviato",
   "ab8222ce9132da09": "Descrizione",
