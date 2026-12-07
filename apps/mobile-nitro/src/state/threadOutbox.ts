@@ -358,7 +358,8 @@ function retryOrFail(chat: QueuedNewChat, cause: Cause.Cause<unknown>, fallback:
  * head, as apps/mobile's outbox prepares it; null when that failed and the chat was settled.
  */
 async function pullRequestWorkspace(chat: QueuedNewChat) {
-  if (chat.pullRequestReference === undefined)
+  // Older builds kept the reference after the composer switched to Current checkout.
+  if (chat.workspaceMode !== "worktree" || chat.pullRequestReference === undefined)
     return { workspaceMode: chat.workspaceMode, branch: chat.branch, worktreePath: null };
   const checkout = await runAtomCommand(
     appAtomRegistry,
