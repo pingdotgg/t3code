@@ -13482,7 +13482,6 @@
   ],
   "172bd168010e1783": "No speech model matches.",
   "15cf1e5f6faf65ee": "No voice matches.",
-  "172840d0f1bef435": "Close thread settings",
   "5963543c7c6a2c47": "Feedback",
   "b5db608b982cf547": "Streaming haptics",
   "83b0225b2d79b155": "Vibrate while replies stream in.",
@@ -13684,5 +13683,10 @@
   "56ef974c72b05473": "Take Photo",
   "b3e9819921187846": "Could not open the camera.",
   "ee904ce2d9eb12e8": "This image could not be loaded.",
-  "3b4425712658dc07": "Allow T3 Code to add photos in Settings."
+  "3b4425712658dc07": "Allow T3 Code to add photos in Settings.",
+  "de533f3b7a625f7b": "Model unavailable",
+  "a7a253c5faa4cd0d": "Set up this provider on web or desktop, or select another model.",
+  "92482884b20a2264": "Cancel thread settings",
+  "6981a79a41fb2188": "Save",
+  "58ca2fa0558f5710": "Done"
 }

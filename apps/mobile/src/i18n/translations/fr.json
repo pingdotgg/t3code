@@ -13742,7 +13742,6 @@
   ],
   "172bd168010e1783": "Aucun modèle vocal ne correspond.",
   "15cf1e5f6faf65ee": "Aucune voix ne correspond.",
-  "172840d0f1bef435": "Fermer les paramètres du fil",
   "5963543c7c6a2c47": "Retour haptique",
   "b5db608b982cf547": "Haptique pendant la diffusion",
   "83b0225b2d79b155": "Vibrer pendant la réception des réponses.",
@@ -13944,5 +13943,10 @@
   "56ef974c72b05473": "Prendre une photo",
   "b3e9819921187846": "Impossible d’ouvrir l’appareil photo.",
   "ee904ce2d9eb12e8": "Impossible de charger cette image.",
-  "3b4425712658dc07": "Autorisez T3 Code à ajouter des photos dans Réglages."
+  "3b4425712658dc07": "Autorisez T3 Code à ajouter des photos dans Réglages.",
+  "de533f3b7a625f7b": "Modèle indisponible",
+  "a7a253c5faa4cd0d": "Configurez ce fournisseur sur le web ou le bureau, ou sélectionnez un autre modèle.",
+  "92482884b20a2264": "Annuler les paramètres du fil",
+  "6981a79a41fb2188": "Enregistrer",
+  "58ca2fa0558f5710": "Terminé"
 }

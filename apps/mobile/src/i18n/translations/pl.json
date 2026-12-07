@@ -14752,7 +14752,6 @@
   ],
   "172bd168010e1783": "Żaden model mowy nie pasuje.",
   "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
-  "172840d0f1bef435": "Zamknij ustawienia wątku",
   "5963543c7c6a2c47": "Haptyka",
   "b5db608b982cf547": "Haptyka podczas strumieniowania",
   "83b0225b2d79b155": "Wibruj podczas strumieniowania odpowiedzi.",
@@ -14986,5 +14985,10 @@
   "56ef974c72b05473": "Zrób zdjęcie",
   "b3e9819921187846": "Nie udało się otworzyć aparatu.",
   "ee904ce2d9eb12e8": "Nie udało się wczytać tego obrazu.",
-  "3b4425712658dc07": "Zezwól aplikacji T3 Code na dodawanie zdjęć w Ustawieniach."
+  "3b4425712658dc07": "Zezwól aplikacji T3 Code na dodawanie zdjęć w Ustawieniach.",
+  "de533f3b7a625f7b": "Model niedostępny",
+  "a7a253c5faa4cd0d": "Skonfiguruj tego dostawcę na webie lub desktopie albo wybierz inny model.",
+  "92482884b20a2264": "Anuluj ustawienia wątku",
+  "6981a79a41fb2188": "Zapisz",
+  "58ca2fa0558f5710": "Gotowe"
 }
