@@ -140,6 +140,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   getReviewPositionAnchor,
   InlineReviewThreads,
+  notifyUncommentableLine,
   PendingReviewCommentCard,
   ReviewThreadCard,
   toViewerSide,
@@ -1145,7 +1146,10 @@ function PullRequestCodeTab({
     const anchor =
       (sourceFile && resolveDiffReviewAnchor(sourceFile, range, rangeComments)) ??
       resolveDiffReviewAnchor(file, range, rangeComments);
-    if (anchor === null) return;
+    if (anchor === null) {
+      notifyUncommentableLine();
+      return;
+    }
     setDraft({
       identityKey: buildFileDiffIdentityKey(file),
       fileVersion: buildFileDiffContentVersion(file),

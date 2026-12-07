@@ -16,15 +16,17 @@ import {
   CircleCheckIcon,
   CircleIcon,
 } from "lucide-react";
-import { T, useGT, plural, part } from "gt-react";
+import { T, msg, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { RelativeTime } from "~/components/RelativeTime";
+import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { SpeechTextField, TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
 
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import {
@@ -113,6 +115,15 @@ export function getReviewPositionAnchor(position: PullRequestReviewPosition): {
         side: position.side,
       };
   }
+}
+
+/** The diff viewer offers every line, but hosts only accept comments inside their hunks. */
+export function notifyUncommentableLine() {
+  toastManager.add({
+    type: "info",
+    title: m(msg("This line can't take a review comment")),
+    description: m(msg("Comments can only go on changed lines and the lines shown around them.")),
+  });
 }
 
 export function PendingReviewCommentCard({

@@ -92,6 +92,28 @@ const diffAtoms = await vi.hoisted(async () => {
       }),
     ),
     pagedDiffAtom,
+    twoHunkDiffAtom: Atom.make(
+      AsyncResult.success({
+        ...firstPage,
+        patch: [
+          "diff --git a/gap.ts b/gap.ts",
+          "index 1111111..2222222 100644",
+          "--- a/gap.ts",
+          "+++ b/gap.ts",
+          "@@ -1,3 +1,3 @@",
+          "-l1",
+          "+L1",
+          " l2",
+          " l3",
+          "@@ -10,3 +10,3 @@",
+          " l10",
+          "-l11",
+          "+L11",
+          " l12",
+          "",
+        ].join("\n"),
+      }),
+    ),
   };
 });
 const {
@@ -101,6 +123,7 @@ const {
   leadingSpaceDiffAtom,
   testFileDiffAtom,
   pagedDiffAtom,
+  twoHunkDiffAtom,
 } = diffAtoms;
 
 const mocks = vi.hoisted(() => ({
@@ -110,6 +133,8 @@ const mocks = vi.hoisted(() => ({
   onlyTestFiles: false,
   whitespaceOnly: false,
   withLeadingSpaceFile: false,
+  twoHunks: false,
+  diffFileContentsCommand: Symbol("diffFileContents"),
   refreshed: false,
   diffCommits: [] as Array<string | undefined>,
   viewedPaths: null as ReadonlySet<string> | null,
@@ -123,7 +148,17 @@ function deliverViewedPaths(paths: ReadonlySet<string> | null) {
 
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: (() => vi.fn()) as never,
+  useAtomCommand: ((command: unknown) => {
+    if (command !== mocks.diffFileContentsCommand) return vi.fn();
+    const lines = Array.from({ length: 12 }, (_, index) => `l${index + 1}`);
+    const newLines = lines.map((line) =>
+      line === "l1" || line === "l11" ? line.toUpperCase() : line,
+    );
+    return async () => ({
+      _tag: "Success",
+      value: { oldContents: `${lines.join("\n")}\n`, newContents: `${newLines.join("\n")}\n` },
+    });
+  }) as never,
 }));
 vi.mock(import("./usePullRequestFilesViewed"), async () => {
   const { useSyncExternalStore } = await import("react");
@@ -158,18 +193,21 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
+      diffFileContents: mocks.diffFileContentsCommand as never,
       diff: (({ input }: { input: { cursor?: string; commit?: string } }) => {
         mocks.diffCommits.push(input.commit);
         if (mocks.paged) return pagedDiffAtom(mocks.shortPages)(input.cursor ?? "first");
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
         if (mocks.whitespaceOnly) return whitespaceOnlyDiffAtom;
         if (mocks.withLeadingSpaceFile) return leadingSpaceDiffAtom;
+        if (mocks.twoHunks) return twoHunkDiffAtom;
         return mocks.withTestFile ? testFileDiffAtom : diffAtom;
       }) as never,
     },
   };
 });
 import { render } from "../../../test/render";
+import { toastManager } from "../ui/toast";
 import PullRequestCodeTab from "./PullRequestCodeTab";
 
 const detail: PullRequestDetailView = {
@@ -233,6 +271,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.onlyTestFiles = false;
   mocks.whitespaceOnly = false;
   mocks.withLeadingSpaceFile = false;
+  mocks.twoHunks = false;
   mocks.refreshed = false;
   mocks.diffCommits = [];
   mocks.viewedPaths = null;
@@ -399,6 +438,53 @@ it("keeps an unfinished inline comment when a background refresh changes another
 
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
   await expect.element(input()).toHaveValue("Unsent review note");
+});
+
+it("explains why an expanded line between hunks cannot take a review comment", async () => {
+  setup({ paged: false });
+  mocks.twoHunks = true;
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _preferences = {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    },
+  };
+  const addToast = vi.spyOn(toastManager, "add");
+  using _toast = { [Symbol.dispose]: () => addToast.mockRestore() };
+  const reviewable = {
+    ...detail,
+    capabilities: {
+      ...detail.capabilities,
+      review: { ...detail.capabilities.review, inlineComment: true },
+    },
+    viewerPermissions: { ...detail.viewerPermissions, comment: true },
+  };
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(
+    <PullRequestCodeTab
+      scrollerRef={() => {}}
+      environmentId={EnvironmentId.make("environment")}
+      reference={reviewable}
+      detail={reviewable}
+      selectedCommitOid={null}
+      onSelectedCommitChange={() => {}}
+      onRefresh={() => {}}
+    />,
+    { container },
+  );
+  const header = screen.getByText("gap.ts", { exact: true }).first();
+  await expect.element(header).toBeVisible();
+  const root = header.element().getRootNode() as ShadowRoot;
+  await userEvent.click(root.querySelector<HTMLElement>("[data-unmodified-lines]")!);
+  await expect.poll(() => root.querySelector('[data-column-number="6"]')).not.toBeNull();
+
+  await userEvent.click(root.querySelector<HTMLElement>('[data-column-number="6"]')!);
+
+  await expect
+    .poll(() => addToast.mock.calls.at(-1)?.[0].title)
+    .toBe("This line can't take a review comment");
+  expect(screen.getByRole("textbox", { name: /^Comment on/ }).query()).toBeNull();
 });
 
 // An agent's push re-keys every file, which remounts the conversations drawn on their lines.

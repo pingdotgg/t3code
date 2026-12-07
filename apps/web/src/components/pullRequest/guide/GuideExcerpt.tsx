@@ -29,6 +29,7 @@ import { DIFF_VIEW_UNSAFE_CSS } from "../../diffs/StyledDiffCodeView";
 import { Button } from "../../ui/button";
 import {
   getReviewPositionAnchor,
+  notifyUncommentableLine,
   PendingReviewCommentCard,
   toViewerSide,
 } from "../PullRequestReviewAnnotation";
@@ -342,7 +343,11 @@ export function commentDraftFor(
 ): CommentDraft | null {
   if (range === null || commenting === null) return null;
   const anchor = resolveDiffReviewAnchor(file, range, commenting.rangeComments);
-  return anchor === null ? null : { range, ...anchor };
+  if (anchor === null) {
+    notifyUncommentableLine();
+    return null;
+  }
+  return { range, ...anchor };
 }
 
 export function GuideCommentDraft({
