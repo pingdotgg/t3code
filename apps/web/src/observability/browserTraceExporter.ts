@@ -58,12 +58,14 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
 
   // Effect reruns request preprocessing on retry. A dropped connection can race an in-flight batch.
   const client = (yield* HttpClient.HttpClient).pipe(
-    HttpClient.mapRequestEffect((request) =>
-      Effect.flatMap(whenReady, (current) =>
-        current.gzip && typeof CompressionStream !== "undefined"
-          ? HttpClientRequest.compressBody(request, "gzip")
-          : Effect.succeed(request),
-      ),
+    HttpClient.mapRequestEffect(
+      Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
+        const current = yield* whenReady;
+        if (!current.gzip || typeof CompressionStream === "undefined") return request;
+        const compressed = yield* HttpClientRequest.compressBody(request, "gzip");
+        // Recovery may have started during compression, even against a server without gzip.
+        return (yield* whenReady).gzip ? compressed : request;
+      }),
     ),
   );
   const otlp = yield* OtlpTracer.make({
@@ -73,11 +75,14 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
     concurrency: 1,
     maxBatchSize: BATCH_SIZE,
     maxQueueSize: BATCH_SIZE,
+    // The wrapper owns the shutdown deadline for both queued and in-flight spans.
+    shutdownTimeout: Duration.zero,
   }).pipe(Effect.provideService(HttpClient.HttpClient, client));
   const flusher = yield* OtlpExporter.Flusher;
   const pending = yield* Latch.make();
   const important: Array<PendingSpan> = [];
   const routine: Array<PendingSpan> = [];
+  let closed = false;
 
   const drainBatch = Effect.gen(function* () {
     const current = yield* whenReady;
@@ -90,6 +95,15 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
     if (important.length + routine.length === 0) pending.closeUnsafe();
     yield* flusher.flush;
   });
+  // Finalizers run in reverse order. Stop the worker first and keep the policy subscription
+  // and OTLP exporter alive until the bounded drain finishes.
+  yield* Effect.addFinalizer(() =>
+    Effect.gen(function* () {
+      closed = true;
+      yield* flusher.flush;
+      while (important.length + routine.length > 0) yield* drainBatch;
+    }).pipe(Effect.interruptible, Effect.timeoutOption("3 seconds")),
+  );
   yield* Effect.forkScoped(
     Effect.forever(
       Effect.gen(function* () {
@@ -139,7 +153,7 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
           if (status._tag === "Ended") return;
           const traceExit = Exit.isSuccess(exit) ? Exit.void : exit;
           status = { _tag: "Ended", startTime: input.startTime, endTime, exit: traceExit };
-          if (!span.sampled) return;
+          if (closed || !span.sampled) return;
           const expendable =
             Exit.isSuccess(exit) &&
             !hasEvents &&

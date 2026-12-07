@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import * as NodeZlib from "node:zlib";
 import { ROUTINE_ATTRIBUTE } from "@t3tools/shared/routineSpan";
 import * as Context from "effect/Context";
@@ -6,6 +6,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/http";
 import { OtlpExporter, OtlpSerialization, type OtlpTracer } from "effect/observability";
@@ -127,4 +128,48 @@ it.effect(
       expect(spans()[64]?.name).toBe("important");
       expect(new Set(spans().map((span) => span.spanId)).size).toBe(512);
     }).pipe(Effect.provide(OtlpExporter.layerFlusher)),
+);
+
+it.effect("honors the reconnected server's policy if the connection drops during gzip", () =>
+  Effect.gen(function* () {
+    const { requests, routine, sent, spans, update } = yield* setup(() => Effect.succeed(204));
+    update(local);
+    vi.stubGlobal(
+      "CompressionStream",
+      class extends CompressionStream {
+        constructor(format: CompressionFormat) {
+          super(format);
+          update(null);
+          update(legacy);
+        }
+      },
+    );
+    try {
+      const span = routine("slow");
+      span.attribute("detail", "x".repeat(1024));
+      span.end(10_000_000n, Exit.void);
+      yield* TestClock.adjust(1750);
+      yield* Deferred.await(sent);
+      expect(requests[0]?.headers["content-encoding"]).toBeUndefined();
+      expect(spans().map((span) => span.name)).toEqual(["slow"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }).pipe(Effect.provide(OtlpExporter.layerFlusher)),
+);
+
+it.effect("flushes multiple batches on close before the first scheduled upload", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const { requests, routine, spans, update } = yield* Scope.provide(scope)(
+      setup(() => Effect.succeed(204)),
+    );
+    update(legacy);
+    yield* TestClock.adjust(750);
+    for (let i = 0; i < 130; i++) routine("queued").end(1n, Exit.void);
+    expect(requests).toHaveLength(0);
+    yield* Scope.close(scope, Exit.void);
+    expect(requests).toHaveLength(3);
+    expect(new Set(spans().map((span) => span.spanId)).size).toBe(130);
+  }).pipe(Effect.provide(OtlpExporter.layerFlusher)),
 );
