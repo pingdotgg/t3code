@@ -153,7 +153,9 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
 
   private val slotWidthPx get() = 64f * density
   private val actionsWidthPx get() = slotWidthPx * resolvedActions.size
-  private val fullSwipeThresholdPx get() = max(actionsWidthPx + 44f * density, width * 0.58f)
+  // A one-handed thumb swipe on a large phone stops short of the screen's centre.
+  private val fullSwipeThresholdPx get() =
+    max(actionsWidthPx + 44f * density, min(width * 0.58f, 180f * density))
   private val swipeEnabled get() = hasActions || resolvedActions.isNotEmpty() || actionProvider != null
 
   fun setStaticActions(next: Array<SwipeAction>) {
@@ -348,9 +350,10 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
           } else {
             maxTray + (raw - maxTray) * 0.65f
           }
+          // Finger travel, not the resisted reveal, so the threshold matches iOS.
           val nowArmed = resolvedActions.isNotEmpty() &&
             resolvedActions[0].menu.isEmpty() &&
-            nextReveal >= fullSwipeThresholdPx
+            raw >= fullSwipeThresholdPx
           if (nowArmed != armed) {
             armed = nowArmed
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
