@@ -17076,6 +17076,7 @@
   ],
   "440885a7fd44b6c8": ["Añade ", ["label"], " a esta app para conectarte."],
   "6ee680ce140df035": "Conocida solo por un vínculo",
+  "cc79ea6ee106ccaf": ["Vincular ", ["label"], " con un código de ese equipo"],
   "f9e672cf5df2d078": "No conectada, así que sus vínculos no se muestran.",
   "a5a81207a4c4b080": [
     [
@@ -17088,6 +17089,25 @@
       }
     ]
   ],
+  "298f64a7237c0d61": [["label"], " permite a esta app leer y ejecutar hilos, y nada más"],
+  "38e882df0d716b79": [
+    ["label"],
+    " permite a esta app menos que a un cliente vinculado directamente"
+  ],
+  "141eadd710efddaa": "Solo hilos",
+  "d8ab6e63068e3c94": "Acceso limitado",
+  "3e9397b81893b8ba": [["label"], " no aceptó ese código"],
+  "5b10cce68e78cb71": ["Código de vinculación de ", ["label"]],
+  "b4a9b82cdc97183b": ["Conectar con ", ["label"], " a través de ", ["via"], " con este código"],
+  "9e244e71f578aef8": "Conectar",
+  "953c22748b8090cd": [["via"], " no puede alcanzarlo ahora"],
+  "c464f5eaaafdbd2c": [
+    "Mostrar los hilos de ",
+    ["label"],
+    " en esta app, conectada a través de ",
+    ["via"]
+  ],
+  "22232b3e8f35b423": ["Añadir a través de ", ["via"]],
   "68e242fbb4e1a37a": "vincula con",
   "dcc6b032569c1cb0": "Vincular de vuelta…",
   "27f71c8c19d5b9e2": "Olvidando…",

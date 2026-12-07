@@ -18499,6 +18499,7 @@
   ],
   "440885a7fd44b6c8": ["Dodaj ", ["label"], " do tej aplikacji, aby się z nią połączyć."],
   "6ee680ce140df035": "Znany tylko z powiązania",
+  "cc79ea6ee106ccaf": ["Sparuj ", ["label"], " za pomocą kodu z tego urządzenia"],
   "f9e672cf5df2d078": "Nie jest połączony, więc jego powiązania nie są pokazane.",
   "a5a81207a4c4b080": [
     [
@@ -18513,6 +18514,20 @@
       }
     ]
   ],
+  "298f64a7237c0d61": [["label"], " pozwala tej aplikacji tylko czytać i uruchamiać wątki"],
+  "38e882df0d716b79": [
+    ["label"],
+    " pozwala tej aplikacji na mniej niż bezpośrednio sparowanemu klientowi"
+  ],
+  "141eadd710efddaa": "Tylko wątki",
+  "d8ab6e63068e3c94": "Ograniczony dostęp",
+  "3e9397b81893b8ba": [["label"], " nie przyjął tego kodu"],
+  "5b10cce68e78cb71": ["Kod parowania z ", ["label"]],
+  "b4a9b82cdc97183b": ["Połącz z ", ["label"], " przez ", ["via"], " tym kodem"],
+  "9e244e71f578aef8": "Połącz",
+  "953c22748b8090cd": [["via"], " nie może się teraz z nim połączyć"],
+  "c464f5eaaafdbd2c": ["Pokaż wątki z ", ["label"], " w tej aplikacji, połączone przez ", ["via"]],
+  "22232b3e8f35b423": ["Dodaj przez ", ["via"]],
   "68e242fbb4e1a37a": "powiązane z",
   "dcc6b032569c1cb0": "Powiąż z powrotem…",
   "27f71c8c19d5b9e2": "Zapominanie…",

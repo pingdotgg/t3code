@@ -1,4 +1,5 @@
 import type { ServerConfig } from "@t3tools/contracts";
+import { environmentPathUrl } from "@t3tools/shared/advertisedEndpoint";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 import { mFallback, msg } from "gt-i18n";
@@ -196,10 +197,7 @@ function mcpUrlFromBase(httpBaseUrl: string): string | null {
   } catch {
     return null;
   }
-  url.pathname = "/mcp";
-  url.search = "";
-  url.hash = "";
-  return url.toString();
+  return environmentPathUrl(url.toString(), "mcp").toString();
 }
 
 export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): string | null {

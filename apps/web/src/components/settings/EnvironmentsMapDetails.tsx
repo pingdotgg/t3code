@@ -8,20 +8,33 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
-import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  ClockAlertIcon,
+  PlusIcon,
+  ShieldIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react";
 import { LegendList } from "@legendapp/list/react";
 import { type ReactNode, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
-import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
+import {
+  type AddEnvironmentPrefill,
+  useLinkedEnvironmentConnector,
+} from "~/state/linkedThreadView";
 import { peerLinkEnvironment } from "~/state/peerLinks";
+import { useForwardedAccess } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Spinner } from "../ui/spinner";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
 import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
 import {
@@ -713,6 +726,11 @@ function NodeDetails({
   }
   const out = links.filter((edge) => edge.from === node.id);
   const incoming = links.filter((edge) => edge.to === node.id);
+  const connectedSources = new Set(
+    environments
+      .filter((environment) => environment.connection.phase === "connected")
+      .map((environment) => environment.environmentId),
+  );
   const linkedFrom = (
     <LinkList
       title={gt`${plural(
@@ -742,24 +760,40 @@ function NodeDetails({
     );
   }
   if (node.kind === "target") {
+    // A machine linking here that this client is connected to can connect this client too.
+    const through = incoming
+      .filter((edge) => connectedSources.has(edge.sourceEnvironmentId))
+      .toSorted((left, right) => linkTroubleRank(left.health) - linkTroubleRank(right.health))[0];
     return (
       <div className={SECTION}>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <Heading detail={gt`Known only through a link`}>{node.label}</Heading>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() =>
-              onAddEnvironment({
-                environmentId: node.environmentId,
-                label: node.label,
-                host: node.address,
-              })
-            }
-          >
-            <PlusIcon className="size-3" />
-            {gt`Add environment`}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {through === undefined ? null : (
+              <AddThroughLink
+                viaEnvironmentId={through.sourceEnvironmentId}
+                viaLabel={labelOf(through.from)}
+                environmentId={node.environmentId}
+                label={node.label}
+                onManual={onAddEnvironment}
+              />
+            )}
+            <Button
+              size="xs"
+              variant="outline"
+              title={gt`Pair ${{ label: node.label }} with a code from it`}
+              onClick={() =>
+                onAddEnvironment({
+                  environmentId: node.environmentId,
+                  label: node.label,
+                  host: node.address,
+                })
+              }
+            >
+              <PlusIcon className="size-3" />
+              {gt`Add environment`}
+            </Button>
+          </div>
         </div>
         {/* A machine known only through its links is its links, so each one is shown in full. */}
         <div className="space-y-4">
@@ -803,6 +837,9 @@ function NodeDetails({
           />
         ) : null)}
       <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
+        {environment ? (
+          <ForwardedAccess environmentId={environment.environmentId} label={environment.label} />
+        ) : null}
         {environment && saved !== null ? <Reconnect environment={environment} /> : null}
         {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
         <LinkList
@@ -825,6 +862,146 @@ function NodeDetails({
         />
         {linkedFrom}
       </div>
+    </>
+  );
+}
+
+/**
+ * Connects this client to a machine another one links to, through that one: at the machine's own
+ * address when this device reaches it, else at the path where the linking machine forwards it.
+ */
+/** What an environment reached through another one's forward lets this app do, when not all. */
+function ForwardedAccess({
+  environmentId,
+  label,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}) {
+  const gt = useGT();
+  const access = useForwardedAccess(environmentId);
+  if (access === null) return null;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span className="inline-flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-muted-foreground">
+          <ShieldIcon className="size-3" />
+          {access === "threads" ? gt`Threads only` : gt`Limited access`}
+        </span>
+      }
+      label={
+        access === "threads"
+          ? gt`${{ label }} lets this app read and run threads, and nothing else`
+          : gt`${{ label }} lets this app do less than a client paired with it directly`
+      }
+    />
+  );
+}
+
+/**
+ * Connects this client to a machine another one links to, through that one: at the machine's own
+ * address when this device reaches it, else at the path where the linking machine forwards it,
+ * which takes a pairing code from the machine the first time.
+ */
+function AddThroughLink({
+  viaEnvironmentId,
+  viaLabel,
+  environmentId,
+  label,
+  onManual,
+}: {
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly viaLabel: string;
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly onManual: (target: AddEnvironmentPrefill) => void;
+}) {
+  const gt = useGT();
+  const connect = useLinkedEnvironmentConnector(viaEnvironmentId);
+  const [phase, setPhase] = useState<
+    "idle" | "connecting" | "unreachable" | "code" | "code_refused"
+  >("idle");
+  const [code, setCode] = useState("");
+  const run = async (forwardPairingCode?: string) => {
+    setPhase("connecting");
+    const outcome = await connect({
+      environmentId,
+      label,
+      ...(forwardPairingCode === undefined ? {} : { forwardPairingCode }),
+    });
+    switch (outcome.type) {
+      case "unreachable":
+        setPhase("unreachable");
+        return;
+      case "forward_code":
+        setPhase(outcome.refused ? "code_refused" : "code");
+        return;
+      case "manual":
+        setPhase("idle");
+        onManual({ environmentId, label: outcome.label, host: outcome.host });
+        return;
+      case "connected":
+        // The machine turns into a saved environment of this client and this panel goes.
+        setPhase("idle");
+        return;
+    }
+  };
+  const connecting = phase === "connecting";
+  if (phase === "code" || phase === "code_refused" || (connecting && code.trim() !== "")) {
+    const trimmed = code.trim();
+    return (
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (trimmed !== "") void run(trimmed);
+        }}
+      >
+        {phase === "code_refused" ? (
+          <span className="inline-flex items-center gap-1 text-warning">
+            <TriangleAlertIcon className="size-3" />
+            {gt`${{ label }} did not take that code`}
+          </span>
+        ) : null}
+        <Input
+          size="sm"
+          className="w-48"
+          autoFocus
+          aria-label={gt`Pairing code from ${{ label }}`}
+          placeholder={gt`Pairing code from ${{ label }}`}
+          value={code}
+          disabled={connecting}
+          onChange={(event) => setCode(event.target.value)}
+        />
+        <Button
+          size="xs"
+          type="submit"
+          disabled={connecting || trimmed === ""}
+          title={gt`Connect to ${{ label }} through ${{ via: viaLabel }} with this code`}
+        >
+          {connecting ? <Spinner size="xs" /> : <ArrowRightIcon className="size-3" />}
+          {gt({ context: "verb, connect to a machine" })`Connect`}
+        </Button>
+      </form>
+    );
+  }
+  return (
+    <>
+      {phase === "unreachable" ? (
+        <span className="inline-flex items-center gap-1 text-warning">
+          <TriangleAlertIcon className="size-3" />
+          {gt`${{ via: viaLabel }} cannot reach it now`}
+        </span>
+      ) : null}
+      <Button
+        size="xs"
+        disabled={connecting}
+        title={gt`Show ${{ label }}'s threads in this app, connected through ${{ via: viaLabel }}`}
+        onClick={() => void run()}
+      >
+        {connecting ? <Spinner size="xs" /> : <ArrowRightIcon className="size-3" />}
+        {gt`Add through ${{ via: viaLabel }}`}
+      </Button>
     </>
   );
 }

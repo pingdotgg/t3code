@@ -17168,6 +17168,7 @@
   ],
   "440885a7fd44b6c8": ["Ajoutez ", ["label"], " à cette app pour vous y connecter."],
   "6ee680ce140df035": "Connue uniquement par une association",
+  "cc79ea6ee106ccaf": ["Associer ", ["label"], " avec un code provenant de celui-ci"],
   "f9e672cf5df2d078": "Non connectée, ses associations ne sont donc pas affichées.",
   "a5a81207a4c4b080": [
     [
@@ -17180,6 +17181,25 @@
       }
     ]
   ],
+  "298f64a7237c0d61": [
+    ["label"],
+    " permet à cette app de lire et lancer des fils, et rien d'autre"
+  ],
+  "38e882df0d716b79": [["label"], " permet moins à cette app qu'à un client associé directement"],
+  "141eadd710efddaa": "Fils uniquement",
+  "d8ab6e63068e3c94": "Accès limité",
+  "3e9397b81893b8ba": [["label"], " n'a pas accepté ce code"],
+  "5b10cce68e78cb71": ["Code d'association de ", ["label"]],
+  "b4a9b82cdc97183b": ["Se connecter à ", ["label"], " via ", ["via"], " avec ce code"],
+  "9e244e71f578aef8": "Se connecter",
+  "953c22748b8090cd": [["via"], " ne peut pas le joindre pour le moment"],
+  "c464f5eaaafdbd2c": [
+    "Afficher les fils de ",
+    ["label"],
+    " dans cette app, connectée via ",
+    ["via"]
+  ],
+  "22232b3e8f35b423": ["Ajouter via ", ["via"]],
   "68e242fbb4e1a37a": "est associé à",
   "dcc6b032569c1cb0": "Associer en retour…",
   "27f71c8c19d5b9e2": "Oubli en cours…",

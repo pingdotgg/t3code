@@ -15,6 +15,7 @@ import {
 import { createPeerPairingCodeCommand } from "@t3tools/client-runtime/state/peerPairingCode";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { AuthMcpClientAccess, EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Result from "effect/Result";
 import { useState } from "react";
@@ -22,6 +23,7 @@ import { useState } from "react";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { buildPairingUrl } from "../features/settings/pairing.ts";
 import { relayEnvironmentDiscovery } from "./cloud.ts";
+import { environmentSession } from "./server.ts";
 import {
   connectExpectedPairingUrl,
   environmentPresentations,
@@ -87,6 +89,7 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
   const mayPair = useAtomValue(
     peerLinkEnvironment.pairClient.permissionAtom(target.viaEnvironmentId),
   );
+  const via = useAtomValue(environmentSession.preparedConnectionValueAtom(target.viaEnvironmentId));
   const [state, setState] = useState<LinkedEnvironmentConnectState>({ phase: "idle" });
   const quiet = { reportFailure: false, reportDefect: false } as const;
   const connect = async () => {
@@ -106,6 +109,20 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
         );
         return result._tag === "Success" ? result.value : null;
       },
+      requestForwardPairing: async () => {
+        if (!mayPair) return null;
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          peerLinkEnvironment.pairForward,
+          {
+            environmentId: target.viaEnvironmentId,
+            input: { environmentId: target.environmentId },
+          },
+          quiet,
+        );
+        return result._tag === "Success" ? result.value : null;
+      },
+      viaHttpBaseUrl: Option.getOrNull(via)?.httpBaseUrl ?? null,
       reaches: async (host) => {
         const result = await runAtomCommand(
           appAtomRegistry,

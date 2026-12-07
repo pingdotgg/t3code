@@ -5,8 +5,10 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
   PeerLinkClientPairingResult,
+  PeerLinkForwardPairingResult,
   ThreadId,
 } from "@t3tools/contracts";
+import { environmentBasePath } from "@t3tools/shared/advertisedEndpoint";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
@@ -68,20 +70,47 @@ export function resolveLinkedThreadOpen(input: {
 export type LinkedEnvironmentConnection =
   /** This client paired with the linked environment and saved it. */
   | { readonly type: "connected" }
-  /** No address the linking environment knows answers from this device. */
+  /** No address the linking environment knows answers from this device, and it forwards none. */
   | { readonly type: "unreachable"; readonly label: string }
   /** The user pairs with a code of their own, in the add-environment flow, with this filled in. */
-  | { readonly type: "manual"; readonly label: string; readonly host: string | null };
+  | { readonly type: "manual"; readonly label: string; readonly host: string | null }
+  /**
+   * The linking environment forwards it once given a pairing code minted on the linked machine;
+   * `refused` when the code given was not taken.
+   */
+  | { readonly type: "forward_code"; readonly label: string; readonly refused: boolean };
 
 /**
- * Connects this client to a linked environment. The linking environment asks it for a one-time
- * pairing over a full-access link, and the client redeems that at an address it can reach itself.
- * Anything short of that leaves the user to pair by hand.
+ * Where the linking environment forwards `path` for this client: on the origin the client reaches
+ * it at. Null when the client reaches the linking environment through a forward itself, since
+ * that one forwards only its own links.
+ */
+function linkedEnvironmentForwardUrl(viaHttpBaseUrl: string, path: string): string | null {
+  const via = new URL(viaHttpBaseUrl);
+  if (environmentBasePath(via.pathname) !== "/") return null;
+  return new URL(path, via.origin).toString();
+}
+
+/**
+ * Connects this client to a linked environment: at an address of its own when this device reaches
+ * one, else, or when the user gave a code for the forward, at the path where the linking
+ * environment forwards it. Anything short of that leaves the user to pair by hand.
  */
 export async function connectLinkedEnvironment(options: {
   readonly label: string;
   /** Asks the linking environment for a pairing; null when it could not answer. */
   readonly requestPairing: () => Promise<PeerLinkClientPairingResult | null>;
+  /**
+   * Asks the linking environment for a pairing at its forward, giving it `pairingCode` from the
+   * linked machine when set; null when it could not answer.
+   */
+  readonly requestForwardPairing?: (
+    pairingCode?: string,
+  ) => Promise<PeerLinkForwardPairingResult | null>;
+  /** A pairing code from the linked machine for the forward, which the user typed. */
+  readonly forwardPairingCode?: string;
+  /** Where this client reaches the linking environment. */
+  readonly viaHttpBaseUrl?: string | null;
   /** Whether an address answers this device as the linked environment. */
   readonly reaches: (host: string) => Promise<boolean>;
   /** Pairs at `host` with the one-time credential and saves the environment. */
@@ -90,6 +119,10 @@ export async function connectLinkedEnvironment(options: {
     readonly pairingCode: string;
   }) => Promise<boolean>;
 }): Promise<LinkedEnvironmentConnection> {
+  if (options.forwardPairingCode !== undefined) {
+    const forwarded = await connectThroughForward(options);
+    if (forwarded !== null) return forwarded;
+  }
   const pairing = await options.requestPairing();
   if (pairing === null) return { type: "manual", label: options.label, host: null };
   const { label, urls } = pairing;
@@ -105,6 +138,10 @@ export async function connectLinkedEnvironment(options: {
     host = await probe;
     if (host !== null) break;
   }
+  if (host === null) {
+    const forwarded = await connectThroughForward(options);
+    if (forwarded !== null) return forwarded;
+  }
   if (pairing.type === "unsupported") {
     return { type: "manual", label, host: host ?? urls[0] ?? null };
   }
@@ -112,6 +149,33 @@ export async function connectLinkedEnvironment(options: {
   return (await options.pair({ host, pairingCode: pairing.credential }))
     ? { type: "connected" }
     : { type: "manual", label, host };
+}
+
+/** Pairs at the linking environment's forward, or null when it offers none for this client. */
+async function connectThroughForward(options: {
+  readonly requestForwardPairing?: (
+    pairingCode?: string,
+  ) => Promise<PeerLinkForwardPairingResult | null>;
+  readonly forwardPairingCode?: string;
+  readonly viaHttpBaseUrl?: string | null;
+  readonly pair: (input: {
+    readonly host: string;
+    readonly pairingCode: string;
+  }) => Promise<boolean>;
+}): Promise<LinkedEnvironmentConnection | null> {
+  if (options.requestForwardPairing === undefined || !options.viaHttpBaseUrl) return null;
+  const forward = await options.requestForwardPairing(options.forwardPairingCode);
+  if (forward === null) return null;
+  if (forward.type === "unsupported") {
+    return forward.reason === "needs_code" || forward.reason === "code_refused"
+      ? { type: "forward_code", label: forward.label, refused: forward.reason === "code_refused" }
+      : null;
+  }
+  const host = linkedEnvironmentForwardUrl(options.viaHttpBaseUrl, forward.path);
+  if (host === null) return null;
+  return (await options.pair({ host, pairingCode: forward.credential }))
+    ? { type: "connected" }
+    : { type: "manual", label: forward.label, host: null };
 }
 
 const hasStringField = <K extends string>(value: unknown, key: K): value is Record<K, string> =>

@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { environmentBasePath } from "./advertisedEndpoint.ts";
 import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
@@ -101,7 +102,7 @@ const normalizeRemoteBaseUrl = (
       protocol: url.protocol,
     });
   }
-  url.pathname = "/";
+  url.pathname = environmentBasePath(url.pathname);
   url.search = "";
   url.hash = "";
   return url;
@@ -114,7 +115,7 @@ const toHttpBaseUrl = (url: URL): string => {
   } else if (next.protocol === "wss:") {
     next.protocol = "https:";
   }
-  next.pathname = "/";
+  next.pathname = environmentBasePath(next.pathname);
   next.search = "";
   next.hash = "";
   return next.toString();
@@ -127,7 +128,7 @@ const toWsBaseUrl = (url: URL): string => {
   } else if (next.protocol === "https:") {
     next.protocol = "wss:";
   }
-  next.pathname = "/";
+  next.pathname = environmentBasePath(next.pathname);
   next.search = "";
   next.hash = "";
   return next.toString();

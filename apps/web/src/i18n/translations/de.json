@@ -17162,6 +17162,7 @@
   ],
   "440885a7fd44b6c8": ["Füge ", ["label"], " dieser App hinzu, um dich damit zu verbinden."],
   "6ee680ce140df035": "Nur über eine Verknüpfung bekannt",
+  "cc79ea6ee106ccaf": [["label"], " mit einem Code von dort koppeln"],
   "f9e672cf5df2d078": "Nicht verbunden, daher werden die Verknüpfungen nicht angezeigt.",
   "a5a81207a4c4b080": [
     [
@@ -17174,6 +17175,25 @@
       }
     ]
   ],
+  "298f64a7237c0d61": [["label"], " erlaubt dieser App nur, Threads zu lesen und auszuführen"],
+  "38e882df0d716b79": [
+    ["label"],
+    " erlaubt dieser App weniger als einem direkt gekoppelten Client"
+  ],
+  "141eadd710efddaa": "Nur Threads",
+  "d8ab6e63068e3c94": "Eingeschränkter Zugriff",
+  "3e9397b81893b8ba": [["label"], " hat den Code nicht angenommen"],
+  "5b10cce68e78cb71": ["Pairing-Code von ", ["label"]],
+  "b4a9b82cdc97183b": ["Mit diesem Code über ", ["via"], " mit ", ["label"], " verbinden"],
+  "9e244e71f578aef8": "Verbinden",
+  "953c22748b8090cd": [["via"], " erreicht es gerade nicht"],
+  "c464f5eaaafdbd2c": [
+    "Threads von ",
+    ["label"],
+    " in dieser App anzeigen, verbunden über ",
+    ["via"]
+  ],
+  "22232b3e8f35b423": ["Über ", ["via"], " hinzufügen"],
   "68e242fbb4e1a37a": "ist verknüpft mit",
   "dcc6b032569c1cb0": "Zurückverknüpfen…",
   "27f71c8c19d5b9e2": "Wird vergessen…",

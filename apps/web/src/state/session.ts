@@ -6,10 +6,14 @@ import {
 import {
   type AuthEnvironmentScope,
   type AuthSessionState,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthRelayConfigureScope,
+  AuthStandardClientScopes,
   type EnvironmentId,
   sessionGrantsScope,
 } from "@t3tools/contracts";
+import { environmentBasePath } from "@t3tools/shared/advertisedEndpoint";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -160,4 +164,27 @@ export function useEnvironmentSessionState(environmentId: EnvironmentId | null) 
     hasError: result._tag === "Failure",
     isPending: result.waiting,
   };
+}
+
+const THREAD_SCOPES: ReadonlySet<AuthEnvironmentScope> = new Set([
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+]);
+
+/**
+ * How much of a client's access an environment this client reaches through another one's forward
+ * grants: "threads" when only threads, "limited" when anything else is missing, null when it is
+ * not forwarded, grants a full client's access, or has not said yet.
+ */
+export function useForwardedAccess(environmentId: EnvironmentId): "threads" | "limited" | null {
+  const prepared = usePreparedConnection(environmentId);
+  const result = useAtomValue(environmentSession.sessionStateAtom(environmentId));
+  const httpBaseUrl = Option.getOrNull(prepared)?.httpBaseUrl;
+  if (httpBaseUrl === undefined || environmentBasePath(new URL(httpBaseUrl).pathname) === "/") {
+    return null;
+  }
+  const denied = AuthStandardClientScopes.filter((scope) => sessionDeniesScope(result, scope));
+  if (denied.length === 0) return null;
+  const granted = AuthStandardClientScopes.filter((scope) => sessionHasScope(result, scope));
+  return granted.every((scope) => THREAD_SCOPES.has(scope)) ? "threads" : "limited";
 }

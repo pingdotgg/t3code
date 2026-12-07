@@ -4,6 +4,7 @@ import type {
   AuthClientPresentationMetadata,
   ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
+import { environmentBasePath } from "@t3tools/shared/advertisedEndpoint";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -83,8 +84,8 @@ function primarySocketUrl(
   owners: ClientOwnerParams,
 ): string {
   const url = new URL(target.wsBaseUrl);
-  if (url.pathname === "" || url.pathname === "/") {
-    url.pathname = "/ws";
+  if (url.pathname === "" || url.pathname.endsWith("/")) {
+    url.pathname = `${environmentBasePath(url.pathname)}ws`;
   }
   appendClientConnectionParams(url, clientMetadata, "direct", owners);
   return url.toString();

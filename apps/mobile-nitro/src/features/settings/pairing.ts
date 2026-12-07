@@ -1,3 +1,4 @@
+import { environmentBasePath } from "@t3tools/shared/advertisedEndpoint";
 import { readHostedPairingRequest } from "@t3tools/shared/remote";
 import { msg } from "gt-i18n";
 
@@ -49,7 +50,7 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
     const code = hashToken || queryToken || "";
     parsed.hash = "";
     parsed.search = "";
-    parsed.pathname = "/";
+    parsed.pathname = environmentBasePath(parsed.pathname);
     return { host: parsed.toString().replace(/\/$/, ""), code };
   } catch {
     return { host: trimmed, code: "" };

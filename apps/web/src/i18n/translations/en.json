@@ -16880,6 +16880,7 @@
   ],
   "440885a7fd44b6c8": ["Add ", ["label"], " to this app to connect to it."],
   "6ee680ce140df035": "Known only through a link",
+  "cc79ea6ee106ccaf": ["Pair ", ["label"], " with a code from it"],
   "f9e672cf5df2d078": "Not connected, so its links are not shown.",
   "a5a81207a4c4b080": [
     [
@@ -16892,6 +16893,17 @@
       }
     ]
   ],
+  "298f64a7237c0d61": [["label"], " lets this app read and run threads, and nothing else"],
+  "38e882df0d716b79": [["label"], " lets this app do less than a client paired with it directly"],
+  "141eadd710efddaa": "Threads only",
+  "d8ab6e63068e3c94": "Limited access",
+  "3e9397b81893b8ba": [["label"], " did not take that code"],
+  "5b10cce68e78cb71": ["Pairing code from ", ["label"]],
+  "b4a9b82cdc97183b": ["Connect to ", ["label"], " through ", ["via"], " with this code"],
+  "9e244e71f578aef8": "Connect",
+  "953c22748b8090cd": [["via"], " cannot reach it now"],
+  "c464f5eaaafdbd2c": ["Show ", ["label"], "'s threads in this app, connected through ", ["via"]],
+  "22232b3e8f35b423": ["Add through ", ["via"]],
   "68e242fbb4e1a37a": "links to",
   "dcc6b032569c1cb0": "Link back…",
   "27f71c8c19d5b9e2": "Forgetting…",

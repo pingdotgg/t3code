@@ -1,3 +1,4 @@
+import { environmentBasePath } from "@t3tools/shared/advertisedEndpoint";
 import {
   isLocalLoopbackHost,
   isPrivateNetworkHost,
@@ -287,6 +288,10 @@ export function mergeLearnedRoutes(input: {
   if (active._tag !== "RelayConnectionTarget" && active._tag !== "BearerConnectionTarget") {
     return null;
   }
+  // A forwarded route's credential is the forwarding environment's, which no address of this
+  // environment's own may receive.
+  const activeUrl = routeHttpBaseUrl(input.activeRoute);
+  if (activeUrl !== null && environmentBasePath(new URL(activeUrl).pathname) !== "/") return null;
   const activeProfile = Option.getOrNull(input.activeRoute.profile);
   const authorization =
     active._tag === "RelayConnectionTarget" ||

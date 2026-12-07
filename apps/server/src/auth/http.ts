@@ -20,8 +20,14 @@ import {
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   mcpClientScopes,
+  PEER_FORWARD_ROUTE_PREFIX,
 } from "@t3tools/contracts";
-import type { AuthEnvironmentScope, DpopFailureReason } from "@t3tools/contracts";
+import type {
+  AuthEnvironmentScope,
+  AuthTokenExchangeRequest,
+  AuthWebSocketTicketUse,
+  DpopFailureReason,
+} from "@t3tools/contracts";
 import { parseOAuthScope } from "@t3tools/shared/oauthScope";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
@@ -32,8 +38,10 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import * as Cookies from "effect/http/Cookies";
 import * as HttpEffect from "effect/http/HttpEffect";
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
@@ -283,47 +291,174 @@ export const layerAuthenticatedAuth = Layer.effect(
   }),
 );
 
+/**
+ * The session, token and WebSocket ticket endpoints, which also answer under the path where this
+ * environment forwards a linked one: a client paired there renews and opens sockets with them.
+ */
+interface EndpointArgs {
+  readonly endpoint: { readonly name: string };
+}
+
+const makeSessionEndpointHandlers = Effect.gen(function* () {
+  const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+  const sessions = yield* SessionStore.SessionStore;
+  const session = Effect.fn("environment.auth.session")(
+    function* (args: EndpointArgs) {
+      yield* annotateEnvironmentRequest(args.endpoint.name);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const result = yield* serverAuth.getSessionState(request);
+      const credential = EnvironmentAuth.selectRequestCredential(
+        request,
+        sessions.cookieName,
+        sessions.legacyCookieName,
+      );
+      if (
+        credential?.source === "legacy-cookie" &&
+        result.authenticated &&
+        result.sessionMethod === "browser-session-cookie" &&
+        result.expiresAt
+      ) {
+        yield* appendSessionCookie(
+          request,
+          sessions.cookieName,
+          credential.token,
+          result.expiresAt,
+        );
+        yield* appendCredentialResponseHeaders;
+      }
+      return result;
+    },
+    Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+      failEnvironmentInternal("internal_error", error),
+    ),
+  );
+  const token = Effect.fn("environment.auth.token")(
+    function* (
+      args: EndpointArgs & {
+        readonly payload: AuthTokenExchangeRequest;
+        readonly headers: { readonly dpop?: string | undefined };
+      },
+    ) {
+      yield* annotateEnvironmentRequest(args.endpoint.name);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const requestedScopes =
+        args.payload.scope === undefined
+          ? undefined
+          : (parseOAuthScope(args.payload.scope)?.filter(Schema.is(AuthGrantScope)) ?? null);
+      if (requestedScopes === null || requestedScopes?.length === 0) {
+        return yield* failEnvironmentInvalidRequest("invalid_scope");
+      }
+      // Bootstrap exchanges leave the proof unrecorded because its key is not always trusted.
+      const proof = args.headers.dpop
+        ? yield* checkRequestDpopProof({ request }).pipe(
+            Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+              appendDpopChallengeHeader.pipe(
+                Effect.andThen(
+                  failEnvironmentAuthInvalid(
+                    "invalid_credential",
+                    EnvironmentAuth.serverAuthDpopFailureReason(error),
+                  ),
+                ),
+              ),
+            ),
+            Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+              failEnvironmentInternal("access_token_issuance_failed", error),
+            ),
+          )
+        : undefined;
+      yield* appendCredentialResponseHeaders;
+      if (args.payload.subject_token_type === AuthAccessTokenType) {
+        if (requestedScopes !== undefined) {
+          return yield* failEnvironmentInvalidRequest("invalid_scope");
+        }
+        if (!proof) {
+          yield* appendDpopChallengeHeader;
+          return yield* failEnvironmentAuthInvalid("invalid_credential");
+        }
+        return yield* serverAuth.renewAccessToken(
+          args.payload.subject_token,
+          proof.thumbprint,
+          proof.consume,
+        );
+      }
+      return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+        args.payload.subject_token,
+        requestedScopes,
+        deriveAuthClientMetadata({
+          request,
+          presented: {
+            ...(args.payload.client_label ? { label: args.payload.client_label } : {}),
+            ...(args.payload.client_device_type
+              ? { deviceType: args.payload.client_device_type }
+              : {}),
+            ...(args.payload.client_os ? { os: args.payload.client_os } : {}),
+          },
+        }),
+        proof ? { proofKeyThumbprint: proof.thumbprint } : undefined,
+      );
+    },
+    traceRelayRequest,
+    Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+      failEnvironmentAuthInvalid(
+        EnvironmentAuth.serverAuthCredentialReason(error),
+        EnvironmentAuth.serverAuthDpopFailureReason(error),
+      ),
+    ),
+    Effect.catchTags({
+      ServerAuthConnectApprovalPendingError: () =>
+        currentEnvironmentTraceId.pipe(
+          Effect.flatMap((traceId) =>
+            Effect.fail(
+              new EnvironmentConnectApprovalPendingError({
+                code: "connect_approval_pending",
+                traceId,
+              }),
+            ),
+          ),
+        ),
+    }),
+    Effect.catchIf(EnvironmentAuth.isServerAuthInvalidRequestError, (error) =>
+      failEnvironmentInvalidRequest(EnvironmentAuth.serverAuthInvalidRequestReason(error)),
+    ),
+    Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+      failEnvironmentInternal("access_token_issuance_failed", error),
+    ),
+  );
+  const webSocketTicket = Effect.fn("environment.auth.webSocketTicket")(
+    function* (args: EndpointArgs) {
+      yield* annotateEnvironmentRequest(args.endpoint.name);
+      const session = yield* EnvironmentAuthenticatedPrincipal;
+      yield* appendCredentialResponseHeaders;
+      return yield* serverAuth.issueWebSocketTicket(session);
+    },
+    Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+      failEnvironmentInternal("websocket_ticket_issuance_failed", error),
+    ),
+  );
+  const webSocketTicketFor = Effect.fn("environment.auth.webSocketTicketFor")(
+    function* (args: EndpointArgs & { readonly params: { readonly use: AuthWebSocketTicketUse } }) {
+      yield* annotateEnvironmentRequest(args.endpoint.name);
+      const session = yield* EnvironmentAuthenticatedPrincipal;
+      yield* appendCredentialResponseHeaders;
+      return yield* serverAuth.issueWebSocketTicket(session, { use: args.params.use });
+    },
+    Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+      failEnvironmentInternal("websocket_ticket_issuance_failed", error),
+    ),
+  );
+  return { session, token, webSocketTicket, webSocketTicketFor };
+});
+
 export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "auth",
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
+    const shared = yield* makeSessionEndpointHandlers;
 
     return handlers
-      .handle(
-        "session",
-        Effect.fn("environment.auth.session")(
-          function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.name);
-            const request = yield* HttpServerRequest.HttpServerRequest;
-            const result = yield* serverAuth.getSessionState(request);
-            const credential = EnvironmentAuth.selectRequestCredential(
-              request,
-              sessions.cookieName,
-              sessions.legacyCookieName,
-            );
-            if (
-              credential?.source === "legacy-cookie" &&
-              result.authenticated &&
-              result.sessionMethod === "browser-session-cookie" &&
-              result.expiresAt
-            ) {
-              yield* appendSessionCookie(
-                request,
-                sessions.cookieName,
-                credential.token,
-                result.expiresAt,
-              );
-              yield* appendCredentialResponseHeaders;
-            }
-            return result;
-          },
-          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-            failEnvironmentInternal("internal_error", error),
-          ),
-        ),
-      )
+      .handle("session", shared.session)
       .handle(
         "browserSession",
         Effect.fn("environment.auth.browserSession")(
@@ -377,124 +512,9 @@ export const layer = HttpApiBuilder.group(
           ),
         ),
       )
-      .handle(
-        "token",
-        Effect.fn("environment.auth.token")(
-          function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.name);
-            const request = yield* HttpServerRequest.HttpServerRequest;
-            const requestedScopes =
-              args.payload.scope === undefined
-                ? undefined
-                : (parseOAuthScope(args.payload.scope)?.filter(Schema.is(AuthGrantScope)) ?? null);
-            if (requestedScopes === null || requestedScopes?.length === 0) {
-              return yield* failEnvironmentInvalidRequest("invalid_scope");
-            }
-            // Bootstrap exchanges leave the proof unrecorded because its key is not always trusted.
-            const proof = args.headers.dpop
-              ? yield* checkRequestDpopProof({ request }).pipe(
-                  Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-                    appendDpopChallengeHeader.pipe(
-                      Effect.andThen(
-                        failEnvironmentAuthInvalid(
-                          "invalid_credential",
-                          EnvironmentAuth.serverAuthDpopFailureReason(error),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-                    failEnvironmentInternal("access_token_issuance_failed", error),
-                  ),
-                )
-              : undefined;
-            yield* appendCredentialResponseHeaders;
-            if (args.payload.subject_token_type === AuthAccessTokenType) {
-              if (requestedScopes !== undefined) {
-                return yield* failEnvironmentInvalidRequest("invalid_scope");
-              }
-              if (!proof) {
-                yield* appendDpopChallengeHeader;
-                return yield* failEnvironmentAuthInvalid("invalid_credential");
-              }
-              return yield* serverAuth.renewAccessToken(
-                args.payload.subject_token,
-                proof.thumbprint,
-                proof.consume,
-              );
-            }
-            return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
-              args.payload.subject_token,
-              requestedScopes,
-              deriveAuthClientMetadata({
-                request,
-                presented: {
-                  ...(args.payload.client_label ? { label: args.payload.client_label } : {}),
-                  ...(args.payload.client_device_type
-                    ? { deviceType: args.payload.client_device_type }
-                    : {}),
-                  ...(args.payload.client_os ? { os: args.payload.client_os } : {}),
-                },
-              }),
-              proof ? { proofKeyThumbprint: proof.thumbprint } : undefined,
-            );
-          },
-          traceRelayRequest,
-          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-            failEnvironmentAuthInvalid(
-              EnvironmentAuth.serverAuthCredentialReason(error),
-              EnvironmentAuth.serverAuthDpopFailureReason(error),
-            ),
-          ),
-          Effect.catchTags({
-            ServerAuthConnectApprovalPendingError: () =>
-              currentEnvironmentTraceId.pipe(
-                Effect.flatMap((traceId) =>
-                  Effect.fail(
-                    new EnvironmentConnectApprovalPendingError({
-                      code: "connect_approval_pending",
-                      traceId,
-                    }),
-                  ),
-                ),
-              ),
-          }),
-          Effect.catchIf(EnvironmentAuth.isServerAuthInvalidRequestError, (error) =>
-            failEnvironmentInvalidRequest(EnvironmentAuth.serverAuthInvalidRequestReason(error)),
-          ),
-          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-            failEnvironmentInternal("access_token_issuance_failed", error),
-          ),
-        ),
-      )
-      .handle(
-        "webSocketTicket",
-        Effect.fn("environment.auth.webSocketTicket")(
-          function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.name);
-            const session = yield* EnvironmentAuthenticatedPrincipal;
-            yield* appendCredentialResponseHeaders;
-            return yield* serverAuth.issueWebSocketTicket(session);
-          },
-          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-            failEnvironmentInternal("websocket_ticket_issuance_failed", error),
-          ),
-        ),
-      )
-      .handle(
-        "webSocketTicketFor",
-        Effect.fn("environment.auth.webSocketTicketFor")(
-          function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.name);
-            const session = yield* EnvironmentAuthenticatedPrincipal;
-            yield* appendCredentialResponseHeaders;
-            return yield* serverAuth.issueWebSocketTicket(session, { use: args.params.use });
-          },
-          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-            failEnvironmentInternal("websocket_ticket_issuance_failed", error),
-          ),
-        ),
-      )
+      .handle("token", shared.token)
+      .handle("webSocketTicket", shared.webSocketTicket)
+      .handle("webSocketTicketFor", shared.webSocketTicketFor)
       .handle(
         "pairingCredential",
         Effect.fn("environment.auth.pairingCredential")(
@@ -604,4 +624,43 @@ export const layer = HttpApiBuilder.group(
         ),
       );
   }),
+);
+
+const forwardedSessionGroup = EnvironmentHttpApi.groups.auth.endpoints;
+const ForwardedSessionApi = HttpApi.make("t3-peer-forward").add(
+  HttpApiGroup.make("forwardedSession")
+    .add(forwardedSessionGroup.session)
+    .add(forwardedSessionGroup.token)
+    .add(forwardedSessionGroup.webSocketTicket)
+    .add(forwardedSessionGroup.webSocketTicketFor),
+);
+
+/**
+ * This environment's own session endpoints, again under each path where it forwards a linked
+ * environment (`/peers/<environmentId>/`). A client paired there holds a session here, and renews
+ * it and opens its sockets at the base path it was paired at, as with any environment.
+ */
+export const layerForwardedSessionRoutes = HttpApiBuilder.layer(ForwardedSessionApi).pipe(
+  Layer.provide(
+    HttpApiBuilder.group(
+      ForwardedSessionApi,
+      "forwardedSession",
+      Effect.fnUntraced(function* (handlers) {
+        const shared = yield* makeSessionEndpointHandlers;
+        return handlers
+          .handle("session", shared.session)
+          .handle("token", shared.token)
+          .handle("webSocketTicket", shared.webSocketTicket)
+          .handle("webSocketTicketFor", shared.webSocketTicketFor);
+      }),
+    ),
+  ),
+  Layer.provide(
+    Layer.effect(
+      HttpRouter.HttpRouter,
+      HttpRouter.HttpRouter.pipe(
+        Effect.map((router) => router.prefixed(`${PEER_FORWARD_ROUTE_PREFIX}/:peerEnvironmentId`)),
+      ),
+    ),
+  ),
 );

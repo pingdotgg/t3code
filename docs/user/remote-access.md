@@ -102,7 +102,7 @@ Link two T3 Code machines (beta) so agents on one can launch, message, delegate 
 
 ### Read a linked machine's threads
 
-Open a delegated task or thread link on a linked machine to follow it live (read-only) in the right panel without pairing your client directly. Click **Connect to interact** to pair and take action (one-click if the link has Full access and you can manage access). Files, images, and HTML renders stay on the remote machine until you connect directly.
+Open a delegated task or thread link on a linked machine to follow it live (read-only) in the right panel without pairing your client directly. Click **Connect to interact** to pair and take action (one-click if the link has Full access and you can manage access). When this device cannot reach the linked machine itself, it connects through the machine that links to it, so a phone that reaches only one machine still shows every linked machine's threads. On the **Environments** map, a machine known only through a link offers **Add through** the machine that links to it. The first time, enter a pairing code from that machine (`t3 pair`, with `--scope` to limit what it allows, such as `--scope orchestration:read --scope orchestration:operate` for threads only); every client of the linking machine then adds it with one click, and the map shows **Threads only** when the code allows no more. Remove it like any other environment. Files, images, and HTML renders stay on the remote machine until you connect directly.
 
 ### Continue a thread on another machine
 

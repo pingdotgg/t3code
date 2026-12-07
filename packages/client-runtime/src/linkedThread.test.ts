@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadStreamItem,
   type PeerLinkClientPairingResult,
+  type PeerLinkForwardPairingResult,
   RunId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -246,5 +247,93 @@ describe("connectLinkedEnvironment", () => {
       label: "VM",
       host: lan,
     });
+  });
+
+  it("pairs at the linking environment's forward when no address of the linked one answers", async () => {
+    const forward: PeerLinkForwardPairingResult = {
+      type: "credential",
+      environmentId: target.environmentId,
+      label: "VM",
+      path: "/peers/environment-vm/",
+      credential: "FORWARD",
+      expiresAt: DateTime.makeUnsafe(0),
+      scopes: ["orchestration:read", "orchestration:operate"],
+    };
+    const through = async (
+      viaHttpBaseUrl: string,
+      answer: PeerLinkForwardPairingResult,
+      reachable: ReadonlyArray<string> = [],
+    ) => {
+      const pairs: Array<{ host: string; pairingCode: string }> = [];
+      const outcome = await connectLinkedEnvironment({
+        label: "vm (saved name)",
+        requestPairing: async () => credential,
+        requestForwardPairing: async () => answer,
+        viaHttpBaseUrl,
+        reaches: async (host) => reachable.includes(host),
+        pair: async (input) => {
+          pairs.push(input);
+          return true;
+        },
+      });
+      return { outcome, pairs };
+    };
+    expect(await through("https://t3.example.com/", forward)).toEqual({
+      outcome: { type: "connected" },
+      pairs: [{ host: "https://t3.example.com/peers/environment-vm/", pairingCode: "FORWARD" }],
+    });
+    // An address of its own still wins: the forward is asked only when none answers.
+    expect((await through("https://t3.example.com/", forward, [lan])).pairs).toEqual([
+      { host: lan, pairingCode: "ONE-TIME" },
+    ]);
+    // The linking environment offers no forward, or this client reaches it through one itself.
+    const unreachable = { outcome: { type: "unreachable", label: "VM" }, pairs: [] };
+    expect(
+      await through("https://t3.example.com/", {
+        ...forward,
+        type: "unsupported",
+        reason: "refused",
+      }),
+    ).toEqual(unreachable);
+    expect(await through("https://t3.example.com/peers/other/", forward)).toEqual(unreachable);
+  });
+
+  it("asks for a code from the linked machine when the forward has none, and passes it on", async () => {
+    const { urls: _urls, ...named } = target;
+    const asked: Array<string | undefined> = [];
+    const pairs: Array<{ host: string; pairingCode: string }> = [];
+    const connect = (forwardPairingCode?: string) =>
+      connectLinkedEnvironment({
+        label: "vm (saved name)",
+        requestPairing: async () => credential,
+        requestForwardPairing: async (code): Promise<PeerLinkForwardPairingResult> => {
+          asked.push(code);
+          if (code === undefined) return { ...named, type: "unsupported", reason: "needs_code" };
+          return code === "GOOD"
+            ? {
+                ...named,
+                type: "credential",
+                path: "/peers/environment-vm/",
+                credential: "FORWARD",
+                expiresAt: DateTime.makeUnsafe(0),
+                scopes: ["orchestration:read"],
+              }
+            : { ...named, type: "unsupported", reason: "code_refused" };
+        },
+        ...(forwardPairingCode === undefined ? {} : { forwardPairingCode }),
+        viaHttpBaseUrl: "https://t3.example.com/",
+        reaches: async () => false,
+        pair: async (input) => {
+          pairs.push(input);
+          return true;
+        },
+      });
+    expect(await connect()).toEqual({ type: "forward_code", label: "VM", refused: false });
+    expect(await connect("WRONG")).toEqual({ type: "forward_code", label: "VM", refused: true });
+    expect(await connect("GOOD")).toEqual({ type: "connected" });
+    expect(asked).toEqual([undefined, "WRONG", "GOOD"]);
+    expect(pairs).toEqual([
+      { host: "https://t3.example.com/peers/environment-vm/", pairingCode: "FORWARD" },
+    ]);
   });
 });

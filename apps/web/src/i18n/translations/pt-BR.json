@@ -17119,6 +17119,7 @@
   ],
   "440885a7fd44b6c8": ["Adicione ", ["label"], " a este app para conectar."],
   "6ee680ce140df035": "Conhecida apenas por um vínculo",
+  "cc79ea6ee106ccaf": ["Parear ", ["label"], " com um código dele"],
   "f9e672cf5df2d078": "Não conectada, então seus vínculos não são mostrados.",
   "a5a81207a4c4b080": [
     [
@@ -17131,6 +17132,20 @@
       }
     ]
   ],
+  "298f64a7237c0d61": [["label"], " permite que este app leia e execute threads, e nada mais"],
+  "38e882df0d716b79": [
+    ["label"],
+    " permite a este app menos do que a um cliente pareado diretamente"
+  ],
+  "141eadd710efddaa": "Somente threads",
+  "d8ab6e63068e3c94": "Acesso limitado",
+  "3e9397b81893b8ba": [["label"], " não aceitou esse código"],
+  "5b10cce68e78cb71": ["Código de pareamento de ", ["label"]],
+  "b4a9b82cdc97183b": ["Conectar a ", ["label"], " via ", ["via"], " com este código"],
+  "9e244e71f578aef8": "Conectar",
+  "953c22748b8090cd": [["via"], " não consegue alcançá-lo agora"],
+  "c464f5eaaafdbd2c": ["Mostrar as threads de ", ["label"], " neste app, conectado por ", ["via"]],
+  "22232b3e8f35b423": ["Adicionar via ", ["via"]],
   "68e242fbb4e1a37a": "vincula a",
   "dcc6b032569c1cb0": "Vincular de volta…",
   "27f71c8c19d5b9e2": "Esquecendo…",

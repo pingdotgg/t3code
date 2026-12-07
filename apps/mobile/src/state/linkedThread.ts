@@ -6,12 +6,14 @@ import {
 import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
 import { useState } from "react";
 
+import * as Option from "effect/Option";
 import { connectPairingUrl, reachesEnvironment } from "../connection/onboarding";
 import { linkedEnvironmentPrefillAtom } from "../features/connection/linkedEnvironmentPrefill";
 import { buildPairingUrl } from "../features/connection/pairing";
 import { useEnvironments } from "./environments";
 import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
+import { usePreparedConnection } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
 /**
@@ -54,6 +56,8 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
   );
   const quiet = { reportFailure: false, reportDefect: false } as const;
   const requestPairing = useAtomCommand(peerLinkEnvironment.pairClient, quiet);
+  const requestForwardPairing = useAtomCommand(peerLinkEnvironment.pairForward, quiet);
+  const via = usePreparedConnection(target.viaEnvironmentId);
   const reaches = useAtomCommand(reachesEnvironment, quiet);
   const pair = useAtomCommand(connectPairingUrl, quiet);
   const [state, setState] = useState<LinkedEnvironmentConnectState>({ phase: "idle" });
@@ -70,6 +74,15 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
         });
         return result._tag === "Success" ? result.value : null;
       },
+      requestForwardPairing: async () => {
+        if (!mayPair) return null;
+        const result = await requestForwardPairing({
+          environmentId: target.viaEnvironmentId,
+          input: { environmentId: target.environmentId },
+        });
+        return result._tag === "Success" ? result.value : null;
+      },
+      viaHttpBaseUrl: Option.getOrNull(via)?.httpBaseUrl ?? null,
       reaches: async (host) => {
         const result = await reaches({ host, environmentId: target.environmentId });
         return result._tag === "Success" && result.value;
@@ -87,8 +100,12 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
         ? { phase: "unreachable", label: outcome.label }
         : { phase: "idle" },
     );
-    if (outcome.type === "manual") {
-      setPrefill({ environmentId: target.environmentId, label: outcome.label, host: outcome.host });
+    if (outcome.type === "manual" || outcome.type === "forward_code") {
+      setPrefill({
+        environmentId: target.environmentId,
+        label: outcome.label,
+        host: outcome.type === "manual" ? outcome.host : null,
+      });
     }
     return outcome;
   };

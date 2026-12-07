@@ -16992,6 +16992,7 @@
   ],
   "440885a7fd44b6c8": ["Lägg till ", ["label"], " i den här appen för att ansluta."],
   "6ee680ce140df035": "Känd endast via en länk",
+  "cc79ea6ee106ccaf": ["Parkoppla ", ["label"], " med en kod från den"],
   "f9e672cf5df2d078": "Inte ansluten, så dess länkar visas inte.",
   "a5a81207a4c4b080": [
     [
@@ -17004,6 +17005,20 @@
       }
     ]
   ],
+  "298f64a7237c0d61": [["label"], " låter den här appen bara läsa och köra trådar"],
+  "38e882df0d716b79": [
+    ["label"],
+    " låter den här appen göra mindre än en direkt parkopplad klient"
+  ],
+  "141eadd710efddaa": "Endast trådar",
+  "d8ab6e63068e3c94": "Begränsad åtkomst",
+  "3e9397b81893b8ba": [["label"], " tog inte emot koden"],
+  "5b10cce68e78cb71": ["Parkopplingskod från ", ["label"]],
+  "b4a9b82cdc97183b": ["Anslut till ", ["label"], " via ", ["via"], " med den här koden"],
+  "9e244e71f578aef8": "Anslut",
+  "953c22748b8090cd": [["via"], " når den inte just nu"],
+  "c464f5eaaafdbd2c": ["Visa trådar från ", ["label"], " i den här appen, anslutna via ", ["via"]],
+  "22232b3e8f35b423": ["Lägg till via ", ["via"]],
   "68e242fbb4e1a37a": "länkar till",
   "dcc6b032569c1cb0": "Länka tillbaka…",
   "27f71c8c19d5b9e2": "Glömmer…",

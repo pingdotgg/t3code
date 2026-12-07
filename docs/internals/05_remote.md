@@ -45,6 +45,35 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
 
+## Forwarded linked environments
+
+An environment forwards each machine it links to under
+[`/peers/<environmentId>/`](../../apps/server/src/peer/PeerEnvironmentForward.ts) on its own origin, so
+a client that reaches only it (a phone on the public address, a laptop through a tunnel) still
+connects to those machines as environments of its own. Clients try the linked machine's own
+addresses first and pair at the forward only when none answers.
+
+- **Two sessions, never one credential reused.** The client pairs with the forwarding environment
+  at that path and holds a session of the forwarding environment, which authenticates every
+  forwarded request. The forwarding environment calls the linked one with a client session of its
+  own there, redeemed from a pairing code the linked environment's owner minted with the scopes
+  they allow (`t3 pair --scope ...`), and kept in the secret store. The link only names and finds
+  the linked environment, at any access level; its agent credential never travels, and the
+  forwarding environment never mints the session itself. Clients get exactly that session's
+  scopes, and a client session holding fewer is refused, so the forward never grants more than
+  either side allows. When the linked environment refuses the session, the forward asks for a new
+  code.
+- **Only the descriptor and signed asset URLs pass without a session**, since each environment
+  serves them publicly. The client's cookies, tickets and DPoP proofs end at the forwarding
+  environment; nothing of them goes on.
+- **Session endpoints answer at the path too.** Token exchange, renewal, session state and socket
+  tickets are the forwarding environment's own, served again under the prefix, so a client treats
+  the forward as any environment at a base URL. DPoP proofs are checked against the path the client
+  sent, before a prefixed route takes its prefix off.
+- **A base URL keeps only this path.** Clients reduce any other URL path to the origin's root, so a
+  pasted pairing page URL still names its environment. A forwarded route never learns the linked
+  machine's own addresses: those would receive the forwarding environment's credential.
+
 ## Hosted web is a client
 
 The hosted web app stores its connection catalog in the browser and connects directly to each
