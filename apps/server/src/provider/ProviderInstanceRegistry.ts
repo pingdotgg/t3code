@@ -544,10 +544,9 @@ const makeReconcile = <R>(input: {
             if (existing.entry.usageAccess !== entry.usageAccess) {
               const { snapshot } = existing.instance;
               // The user changed access, so read now instead of waiting out a provider's interval.
-              yield* (snapshot.refreshUsage?.({ fresh: true }) ?? snapshot.refresh).pipe(
-                Effect.ignore,
-                Effect.forkIn(existing.scope),
-              );
+              yield* (
+                snapshot.refreshUsage?.({ fresh: true, accessChanged: true }) ?? snapshot.refresh
+              ).pipe(Effect.ignore, Effect.forkIn(existing.scope));
             }
           }
           continue;

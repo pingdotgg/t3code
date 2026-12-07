@@ -1,4 +1,4 @@
-import type { ServerProviderUsageLimits } from "@t3tools/contracts";
+import type { ServerProviderAuth, ServerProviderUsageLimits } from "@t3tools/contracts";
 import {
   clampPercent,
   makeUnavailableUsageLimits,
@@ -12,19 +12,30 @@ const USAGE_HEADER = /^Estimated Usage \| resets on (\S+) \| .+$/m;
 const CREDITS_LINE = /^Credits \(([\d.,]+) of ([\d.,]+) covered in plan\), (\d+(?:\.\d+)?)%\s*$/m;
 const RESET_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Kiro's usage panel, or Kiro's own words when they hold no credit reading. */
+const kiroWords = (output: string) => output.trim().split("\n").slice(0, 3).join(" ").trim();
+
+/** Kiro's usage panel; a plan without credits keeps Kiro's words, anything else is a failed read. */
 export function kiroUsageLimitsFromPanel(
   output: string,
   checkedAt: string,
 ): ServerProviderUsageLimits {
   const header = USAGE_HEADER.exec(output);
+  if (header === null) {
+    const words = kiroWords(output);
+    return makeUnavailableUsageLimits({
+      checkedAt,
+      reason: "probeFailed",
+      message: words
+        ? `Kiro's /usage printed no usage panel: ${words.slice(0, 300)}`
+        : "Kiro's /usage printed nothing.",
+    });
+  }
   const credits = CREDITS_LINE.exec(output);
-  if (header === null || credits === null) {
-    const words = output.trim().split("\n").slice(0, 3).join(" ").trim();
+  if (credits === null) {
     return makeUnavailableUsageLimits({
       checkedAt,
       reason: "unsupported",
-      message: words.length > 0 ? `Kiro: ${words.slice(0, 300)}` : "Kiro printed no usage.",
+      message: `Kiro: ${kiroWords(output).slice(0, 300)}`,
     });
   }
   const resetDate = header[1] ?? "";
@@ -41,6 +52,10 @@ export function kiroUsageLimitsFromPanel(
     ],
   });
 }
+
+/** Which sign-in a usage reading belongs to; undefined when no one is signed in. */
+export const kiroAccountKey = (auth: ServerProviderAuth) =>
+  auth.status === "authenticated" ? `${auth.type ?? "account"}:${auth.email ?? ""}` : undefined;
 
 /** Kiro reads usage only when the user refreshes limits, so until then it reports why. */
 export const kiroUsageNotReadYet = (checkedAt: string): ServerProviderUsageLimits =>

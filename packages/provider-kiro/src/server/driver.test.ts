@@ -82,4 +82,21 @@ describe("KiroDriver", () => {
       },
     );
   });
+
+  it("reports output without Kiro's usage panel as a failed read", () => {
+    const checkedAt = "2026-12-07T20:00:00.000Z";
+    assert.deepEqual(kiroUsageLimitsFromPanel("error: not logged in\n", checkedAt), {
+      checkedAt,
+      windows: [],
+      unavailable: {
+        reason: "probeFailed",
+        message: "Kiro's /usage printed no usage panel: error: not logged in",
+      },
+    });
+    assert.deepEqual(kiroUsageLimitsFromPanel("  \n", checkedAt), {
+      checkedAt,
+      windows: [],
+      unavailable: { reason: "probeFailed", message: "Kiro's /usage printed nothing." },
+    });
+  });
 });

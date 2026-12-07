@@ -14,6 +14,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -159,11 +160,21 @@ export const readKiroUsageLimits = Effect.fn("KiroProvider.readKiroUsageLimits")
     Effect.timeout(KIRO_USAGE_TIMEOUT_MS),
     Effect.result,
   );
-  if (Result.isFailure(result) || result.success.code !== 0) {
+  if (Result.isFailure(result)) {
     return makeUnavailableUsageLimits({
       checkedAt,
       reason: "probeFailed",
-      message: "Kiro's /usage command did not finish.",
+      message: Cause.isTimeoutError(result.failure)
+        ? `Kiro's /usage command did not finish within ${KIRO_USAGE_TIMEOUT_MS / 1000} s.`
+        : "Kiro's /usage command could not start.",
+    });
+  }
+  if (result.success.code !== 0) {
+    const stderr = result.success.stderr.trim().slice(0, 300);
+    return makeUnavailableUsageLimits({
+      checkedAt,
+      reason: "probeFailed",
+      message: `Kiro's /usage command exited with ${result.success.code}${stderr ? `: ${stderr}` : "."}`,
     });
   }
   return kiroUsageLimitsFromPanel(result.success.stdout, checkedAt);

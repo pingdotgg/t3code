@@ -13,7 +13,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
-import { kiroUsageNotReadYet } from "./usageLimits.ts";
+import { kiroAccountKey, kiroUsageNotReadYet } from "./usageLimits.ts";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
@@ -111,16 +111,22 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     } satisfies KiroSettings;
     const host = yield* ProviderHost.ProviderHost;
-    // The last usage a user's refresh read; status checks republish it, since they never read it.
-    const usageRef = yield* Ref.make<ServerProviderUsageLimits | undefined>(undefined);
-    const withUsage = (draft: ServerProviderDraft) =>
-      Ref.get(usageRef).pipe(
-        Effect.map((usageLimits) =>
-          draft.auth.status === "authenticated"
-            ? { ...draft, usageLimits: usageLimits ?? kiroUsageNotReadYet(draft.checkedAt) }
-            : draft,
-        ),
-      );
+    // The last usage a user's refresh read and the sign-in it belongs to. Status checks never read
+    // usage, so they republish it while that sign-in lasts and drop it on sign-out or a new account.
+    const usageRef = yield* Ref.make<
+      { readonly account: string; readonly limits: ServerProviderUsageLimits } | undefined
+    >(undefined);
+    const withUsage = Effect.fnUntraced(function* (draft: ServerProviderDraft) {
+      const account = kiroAccountKey(draft.auth);
+      const stored = yield* Ref.get(usageRef);
+      if (stored !== undefined && stored.account !== account) yield* Ref.set(usageRef, undefined);
+      if (account === undefined) return draft;
+      return {
+        ...draft,
+        usageLimits:
+          stored?.account === account ? stored.limits : kiroUsageNotReadYet(draft.checkedAt),
+      };
+    });
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const managedSnapshot = yield* makeManagedServerProvider<
       ProviderSnapshotSettings<KiroSettings>
@@ -150,21 +156,32 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       ),
     );
 
+    // `/usage` starts the user's MCP servers, so only a refresh the user asked for runs it.
+    const readUsageForUser = Effect.fnUntraced(function* () {
+      const account = kiroAccountKey((yield* managedSnapshot.getSnapshot).auth);
+      if (account === undefined) return;
+      const limits = yield* readKiroUsageLimits(
+        effectiveConfig,
+        processEnv,
+        host.paths.providerStatusCacheDir,
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      const previous = yield* Ref.get(usageRef);
+      const keepsBars =
+        limits.unavailable?.reason === "probeFailed" &&
+        previous?.account === account &&
+        previous.limits.windows.length > 0;
+      yield* Ref.set(usageRef, {
+        account,
+        limits: keepsBars ? { ...previous.limits, unavailable: limits.unavailable } : limits,
+      });
+      yield* managedSnapshot.refresh;
+    });
     const snapshot: typeof managedSnapshot = {
       ...managedSnapshot,
       refreshUsage: (options) =>
-        options?.fresh !== true
-          ? Effect.void
-          : readKiroUsageLimits(
-              effectiveConfig,
-              processEnv,
-              host.paths.providerStatusCacheDir,
-            ).pipe(
-              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-              Effect.flatMap((usageLimits) => Ref.set(usageRef, usageLimits)),
-              Effect.andThen(managedSnapshot.refresh),
-              Effect.asVoid,
-            ),
+        options?.fresh === true && options.accessChanged !== true
+          ? readUsageForUser()
+          : Effect.void,
     };
 
     // "Kiro default" selects the default the snapshot read from Kiro's model list.
