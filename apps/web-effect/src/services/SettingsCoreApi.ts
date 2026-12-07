@@ -856,17 +856,36 @@ export const savedLanguage: Effect.Effect<string> = loadClientSettings.pipe(
   Effect.map((settings) => settings.language),
 );
 
+/**
+ * Saved settings this build can't read, as a newer apps/web may write. apps/web never replaces
+ * them with defaults, so neither does this app: changes then last for the session only.
+ */
+const unreadableStoredClientSettings = (): boolean => {
+  try {
+    return (
+      window.localStorage.getItem(CLIENT_SETTINGS_STORAGE_KEY) !== null &&
+      Option.isNone(storedClientSettings.read())
+    );
+  } catch {
+    return false;
+  }
+};
+
 const saveClientSettings = (settings: ClientSettings): Effect.Effect<void> => {
   const bridge = desktopBridge;
   return bridge === undefined
-    ? storedClientSettings.set(settings)
+    ? Effect.suspend(() =>
+        unreadableStoredClientSettings()
+          ? Effect.logWarning("Kept saved client settings this version can't read.")
+          : storedClientSettings.set(settings),
+      )
     : Effect.tryPromise({
         try: () => bridge.setClientSettings(settings),
         catch: (cause) => new DesktopBridgeError({ operation: "setClientSettings", cause }),
       }).pipe(Effect.ignore({ log: "Warn" }));
 };
 
-const makeDeviceStores = Effect.gen(function* () {
+export const makeDeviceStores = Effect.gen(function* () {
   const client = yield* SubscriptionRef.make(yield* loadClientSettings);
   const device = yield* SubscriptionRef.make(readDevicePreferences());
   const theme = yield* SubscriptionRef.make(readThemeState());
