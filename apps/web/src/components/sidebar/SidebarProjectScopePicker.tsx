@@ -4,6 +4,7 @@ import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { T, useGT } from "gt-react";
 import { FolderIcon, FolderPlusIcon } from "lucide-react";
 import {
+  useEffect,
   useReducer,
   useRef,
   useState,
@@ -18,6 +19,7 @@ import { useProjectPin } from "../../hooks/useProjectGroupUpdate";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useTouchLayout } from "../../hooks/useTouchLayout";
 import { shortcutLabelForCommand } from "../../keybindings";
+import { registerCommands } from "../../shortcuts/dispatcher";
 import { useDelegatedUnderParent, useQuietThreadShells } from "../../state/entities";
 import { useEnvironmentMachines, usePrimaryEnvironmentId } from "../../state/environments";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -111,6 +113,7 @@ export function SidebarProjectScopePicker(props: {
     toggleProjectScopeKey,
   } = props;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const projectPickerShortcutLabel = shortcutLabelForCommand(keybindings, "projectPicker.toggle");
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const environmentMachineById = useEnvironmentMachines();
   const touchLayout = useTouchLayout();
@@ -135,6 +138,22 @@ export function SidebarProjectScopePicker(props: {
   // Safari may click after Ctrl+click opens settings; suppress that selection until the picker reopens.
   const suppressNextScopeChangeRef = useRef(false);
   const highlightedProjectScopeKeyRef = useRef<string | null>(null);
+
+  const toggleFromShortcut = useStableCallback((event: KeyboardEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    dispatchMenu({ type: "open-changed", open: !menuState.open });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a global key listener
+  useEffect(
+    () =>
+      registerCommands(
+        { "projectPicker.toggle": toggleFromShortcut },
+        { capture: true, when: () => !props.isMobile },
+      ),
+    [props.isMobile, toggleFromShortcut],
+  );
 
   const handleProjectSettings = useStableCallback(
     (
@@ -290,6 +309,11 @@ export function SidebarProjectScopePicker(props: {
                 ? gt`Projects: ${{
                     projects: scopedProjectGroups.map((project) => project.displayName).join(", "),
                   }}`
+                : gt`Projects`
+            }
+            tooltip={
+              projectPickerShortcutLabel
+                ? gt`Projects (${{ shortcut: projectPickerShortcutLabel }})`
                 : gt`Projects`
             }
             // The most-used header control, so it gets a larger

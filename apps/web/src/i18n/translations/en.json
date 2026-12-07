@@ -22785,5 +22785,7 @@
   "0ba085dc78df88ca": "pin",
   "b63c2c45669b5a9d": "archive",
   "8e4f7fdad62f921d": "settings",
-  "0965b14610d4625e": "close"
+  "0965b14610d4625e": "close",
+  "546e9996b79c7f93": "Project Picker: Toggle",
+  "6422d5978929071e": ["Projects (", ["shortcut"], ")"]
 }
