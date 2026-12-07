@@ -3562,6 +3562,7 @@ interface AcpNativeChildSession {
   prompt: string;
   subagent: ActiveAcpSubagent | undefined;
   owner: ActiveAcpTurn | undefined;
+  startedTurn: ActiveAcpTurn | null;
   readonly pending: Array<EffectAcpSchema.SessionNotification>;
 }
 
@@ -4171,6 +4172,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return false;
         };
         const nativeChildren = new Map<string, AcpNativeChildSession>();
+        const terminatedChildSessionIds = new Set<string>();
+        const childRequestWaiters = new Map<string, Set<Deferred.Deferred<void>>>();
+        const cancelAllChildRequestWaiters = Effect.gen(function* () {
+          if (childRequestWaiters.size === 0) return;
+          const allWaiters = [...childRequestWaiters.values()].flatMap((set) => [...set]);
+          childRequestWaiters.clear();
+          for (const waiter of allWaiters) {
+            yield* Deferred.succeed(waiter, undefined).pipe(Effect.ignore);
+          }
+        });
+        const unregisterChildRequestWaiter = (
+          sessionId: string,
+          signal: Deferred.Deferred<void>,
+        ) => {
+          const waiters = childRequestWaiters.get(sessionId);
+          if (waiters === undefined) return;
+          waiters.delete(signal);
+          if (waiters.size === 0) {
+            childRequestWaiters.delete(sessionId);
+          }
+        };
         const extractSubagentUpdate = (tool: AcpToolCallState) =>
           flavor.extractSubagentSessionEvent !== undefined && !followsAgentWorkState
             ? undefined
@@ -4263,6 +4285,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           rootForegroundWork = undefined;
           agentRequests.clear();
           nativeChildren.clear();
+          terminatedChildSessionIds.clear();
+          yield* cancelAllChildRequestWaiters;
           yield* Ref.set(activeSessionSetup, setup);
           yield* resetPublishedCatalogKey;
         });
@@ -5857,6 +5881,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           Effect.void;
         let cancelChildSessionPendingRequests: (
           childSessionId: string | null,
+          options?: { readonly permanent?: boolean },
         ) => Effect.Effect<void> = () => Effect.void;
         let finalizeSettledTurn: (
           context: ActiveAcpTurn,
@@ -7970,13 +7995,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
 
           if (acpSubagentStatusIsTerminal(taskStatus)) {
-            yield* cancelChildSessionPendingRequests(subagent.childSessionId);
+            yield* cancelChildSessionPendingRequests(subagent.childSessionId, {
+              permanent: !(
+                followsAgentWorkState &&
+                taskStatus === "completed" &&
+                subagent.childSessionId !== null &&
+                nativeChildren.has(subagent.childSessionId)
+              ),
+            });
             yield* stopSubagentTranscriptFollowerWithBudget(subagent, emitOptions?.remainingBudget);
             yield* drainSubagentTranscript(subagent, true, undefined, emitOptions?.remainingBudget);
             if (taskStatus === "failed" || taskStatus === "interrupted") {
               yield* settleOpenSubagentTranscriptEntries(subagent);
             }
             yield* startSubagentTrailingTranscriptDrain(subagent, taskStatus);
+          } else if (subagent.childSessionId !== null) {
+            terminatedChildSessionIds.delete(subagent.childSessionId);
           }
 
           yield* flushSubagentAssistant(subagent);
@@ -8137,6 +8171,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               prompt: "",
               subagent: undefined,
               owner: undefined,
+              startedTurn: Ref.getUnsafe(activeTurn),
               pending: [],
             };
             nativeChildren.set(sessionId, child);
@@ -8149,18 +8184,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           status: AcpNativeChildSession["status"],
           result: string | null,
         ) {
-          if (child.status !== "running" && status === "running" && child.subagent !== undefined) {
-            yield* flushSubagentAssistant(child.subagent);
-            // A new execution replaces its result; live ownership transfers keep their progress.
-            child.subagent.task = { ...child.subagent.task, result: null };
-            child.subagent.assistantText = "";
-            child.subagent.assistantMessages.clear();
-            child.subagent.pendingAssistantMessages.clear();
+          if (child.status !== "running" && status === "running") {
+            child.startedTurn = yield* Ref.get(activeTurn);
+            if (child.subagent !== undefined) {
+              yield* flushSubagentAssistant(child.subagent);
+              // A new execution replaces its result; live ownership transfers keep their progress.
+              child.subagent.task = { ...child.subagent.task, result: null };
+              child.subagent.assistantText = "";
+              child.subagent.assistantMessages.clear();
+              child.subagent.pendingAssistantMessages.clear();
+            }
           }
           child.status = status;
           child.result = result;
-          if (status !== "running") {
-            yield* cancelChildSessionPendingRequests(child.sessionId);
+          if (status === "running") {
+            terminatedChildSessionIds.delete(child.sessionId);
+          } else {
+            yield* cancelChildSessionPendingRequests(child.sessionId, {
+              permanent: status !== "completed",
+            });
           }
         });
 
@@ -10394,8 +10436,104 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             return;
           }
+          agentWork = { sessionUpdate: "state_update", state: "idle" };
           if (failure !== undefined) yield* terminalizeOpenForegroundTools(context, "failed");
           yield* finalizeTurn(context, terminalStatus, failure);
+        });
+
+        const isRequestQuarantined = Effect.gen(function* () {
+          return (yield* Ref.get(stoppedRunQuarantine)) || (yield* Ref.get(runtimeRestartRequired));
+        });
+
+        const isTerminatedChildSession = Effect.fnUntraced(function* (
+          sessionId: string | undefined,
+          context?: ActiveAcpTurn | null,
+          options?: { readonly allowIdleNativeWake?: boolean },
+        ): Effect.fn.Return<boolean> {
+          if (sessionId === undefined) return false;
+          const rootSessionId = yield* Ref.get(activeSessionId);
+          const active = context !== undefined ? context : yield* Ref.get(activeTurn);
+          if (
+            (active !== null && sessionId === active.nativeThreadId) ||
+            (rootSessionId !== null && sessionId === rootSessionId)
+          ) {
+            return false;
+          }
+          if (terminatedChildSessionIds.has(sessionId)) return true;
+          if (active !== null) {
+            const directSubagent = active.subagentsBySessionId.get(sessionId);
+            if (
+              directSubagent !== undefined &&
+              acpSubagentStatusIsTerminal(directSubagent.task.status)
+            ) {
+              return true;
+            }
+          }
+          const carryover = yield* Ref.get(carryoverSubagents);
+          if (
+            carryover !== null &&
+            carryover.subagents.some(
+              (subagent) =>
+                subagent.childSessionId === sessionId &&
+                acpSubagentStatusIsTerminal(subagent.task.status),
+            )
+          ) {
+            return true;
+          }
+          const nativeChild = nativeChildren.get(sessionId);
+          if (nativeChild !== undefined && nativeChild.status !== "running") {
+            if (
+              options?.allowIdleNativeWake === true &&
+              followsAgentWorkState &&
+              active === null &&
+              nativeChild.status === "completed"
+            ) {
+              return false;
+            }
+            return true;
+          }
+          return false;
+        });
+
+        const registerChildRequestWaiter = Effect.fnUntraced(function* (
+          sessionId: string,
+          entryTurn: ActiveAcpTurn | null,
+          allowIdleNativeWake: boolean,
+        ): Effect.fn.Return<Deferred.Deferred<void> | undefined> {
+          const rootSessionId = yield* Ref.get(activeSessionId);
+          if (
+            (entryTurn !== null && sessionId === entryTurn.nativeThreadId) ||
+            (rootSessionId !== null && sessionId === rootSessionId)
+          ) {
+            return undefined;
+          }
+          const signal = yield* Deferred.make<void>();
+          let waiters = childRequestWaiters.get(sessionId);
+          if (waiters === undefined) {
+            waiters = new Set();
+            childRequestWaiters.set(sessionId, waiters);
+          }
+          waiters.add(signal);
+          if (
+            yield* isTerminatedChildSession(sessionId, entryTurn, {
+              allowIdleNativeWake,
+            })
+          ) {
+            yield* Deferred.succeed(signal, undefined).pipe(Effect.ignore);
+          }
+          return signal;
+        });
+
+        const isChildRequestCancelled = Effect.fnUntraced(function* (
+          sessionId: string | undefined,
+          context?: ActiveAcpTurn | null,
+          childCancelSignal?: Deferred.Deferred<void>,
+          options?: { readonly allowIdleNativeWake?: boolean },
+        ): Effect.fn.Return<boolean> {
+          if (childCancelSignal !== undefined && (yield* Deferred.isDone(childCancelSignal))) {
+            return true;
+          }
+          return yield* isTerminatedChildSession(sessionId, context, options);
         });
 
         const isLiveChildSession = Effect.fnUntraced(function* (
@@ -10485,11 +10623,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           generation: number,
           entryUnfinalizedTurn: ActiveAcpTurn | null = null,
           requestSessionId?: string,
+          childCancelSignal?: Deferred.Deferred<void>,
         ): Effect.fn.Return<
           | { readonly _tag: "cancelled" }
           | { readonly _tag: "ready"; readonly turn: ActiveAcpTurn | null }
         > {
-          if (yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, requestSessionId)) {
+          if (
+            (yield* isChildRequestCancelled(
+              requestSessionId,
+              entryUnfinalizedTurn,
+              childCancelSignal,
+              { allowIdleNativeWake: true },
+            )) ||
+            (yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, requestSessionId))
+          ) {
             return { _tag: "cancelled" };
           }
           if (
@@ -10498,18 +10645,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             return { _tag: "ready", turn: null };
           }
+          const awaitUnlessChildCancelled = <A>(
+            deferred: Deferred.Deferred<A>,
+          ): Effect.Effect<Option.Option<A>> =>
+            childCancelSignal === undefined
+              ? Deferred.await(deferred).pipe(Effect.asSome)
+              : Effect.raceFirst(
+                  Deferred.await(deferred).pipe(Effect.asSome),
+                  Deferred.await(childCancelSignal).pipe(Effect.as(Option.none())),
+                );
           while (true) {
             const waiting = yield* runRuntimeCallbackAtGeneration(
               generation,
               Effect.gen(function* () {
+                const current = yield* Ref.get(activeTurn);
                 if (
-                  (yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, requestSessionId)) ||
-                  (yield* Ref.get(stoppedRunQuarantine)) ||
-                  (yield* Ref.get(runtimeRestartRequired))
+                  (yield* isRequestQuarantined) ||
+                  (yield* isChildRequestCancelled(requestSessionId, current, childCancelSignal, {
+                    allowIdleNativeWake: true,
+                  })) ||
+                  (yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, requestSessionId))
                 ) {
                   return { _tag: "cancel" as const };
                 }
-                const current = yield* Ref.get(activeTurn);
                 if (
                   current !== null &&
                   !current.finalized &&
@@ -10541,26 +10699,36 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             if (waiting.value._tag === "awaitWakeReplay") {
               yield* options.testHooks?.onAwaitWakeReplay?.() ?? Effect.void;
-              yield* Deferred.await(waiting.value.completed);
+              if (Option.isNone(yield* awaitUnlessChildCancelled(waiting.value.completed))) {
+                return { _tag: "cancelled" };
+              }
               continue;
             }
             if (waiting.value._tag === "awaitFinalize") {
-              yield* Deferred.await(waiting.value.completed);
+              if (Option.isNone(yield* awaitUnlessChildCancelled(waiting.value.completed))) {
+                return { _tag: "cancelled" };
+              }
               continue;
             }
-            if (!(yield* Deferred.await(waiting.value.attached))) {
+            const attached = yield* awaitUnlessChildCancelled(waiting.value.attached);
+            if (Option.isNone(attached) || !attached.value) {
               return { _tag: "cancelled" };
             }
           }
         });
 
         const holdingAgentRequest =
-          (generation: number, requestSessionId?: string) =>
+          (
+            generation: number,
+            requestSessionId?: string,
+            holdOptions?: { readonly allowIdleNativeWake?: boolean },
+          ) =>
           <A, E, R>(
             effect: (controls: {
               readonly noteOwnerTurn: (turn: ActiveAcpTurn) => void;
               readonly noteDetachedChild: () => void;
               readonly entryUnfinalizedTurn: ActiveAcpTurn | null;
+              readonly childCancelSignal: Deferred.Deferred<void> | undefined;
               readonly releaseRequestHold: (cancelled?: boolean) => Effect.Effect<void>;
             }) => Effect.Effect<A, E, R>,
           ) =>
@@ -10569,18 +10737,33 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if ((yield* Ref.get(runtimeCallbackGeneration)) !== generation) {
                   return yield* Effect.never;
                 }
+                const allowIdleNativeWake = holdOptions?.allowIdleNativeWake !== false;
                 const entryTurn = yield* Ref.get(activeTurn);
                 const entryUnfinalizedTurn =
                   entryTurn !== null && !entryTurn.finalized && !entryTurn.awaitingWakeReplay
                     ? entryTurn
                     : null;
+                const childCancelSignal =
+                  requestSessionId === undefined
+                    ? undefined
+                    : yield* registerChildRequestWaiter(
+                        requestSessionId,
+                        entryTurn,
+                        allowIdleNativeWake,
+                      );
+                const unregisterChildWaiter =
+                  requestSessionId !== undefined && childCancelSignal !== undefined
+                    ? Effect.sync(() => {
+                        unregisterChildRequestWaiter(requestSessionId, childCancelSignal);
+                      })
+                    : Effect.void;
                 let ownerTurn: ActiveAcpTurn | null = null;
                 const holdEntry: { ownerTurn: ActiveAcpTurn | null; detachedChild: boolean } = {
                   ownerTurn: null,
                   detachedChild: false,
                 };
                 let heldToken: object | null = null;
-                let holdReleased = false;
+                let holdCancelled = false;
                 const noteOwnerTurn = (turn: ActiveAcpTurn) => {
                   ownerTurn = turn;
                   holdEntry.ownerTurn = turn;
@@ -10590,77 +10773,114 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 };
                 const releaseRequestHold = (cancelled = false): Effect.Effect<void> =>
                   Effect.suspend(() => {
-                    if (holdReleased) return Effect.void;
-                    holdReleased = true;
+                    if (cancelled) holdCancelled = true;
                     const token = heldToken;
-                    heldToken = null;
                     if (token === null) return Effect.void;
                     return runRuntimeCallbackAtGeneration(
                       generation,
-                      Effect.gen(function* () {
-                        agentRequests.delete(token);
-                        const context = yield* Ref.get(activeTurn);
-                        if (context !== null) yield* settleIdleWork(context);
-                        if (context !== null && flavor.wakeOnDetachedRequest) {
-                          if (
-                            !cancelled &&
-                            ownerTurn === context &&
-                            !context.interrupted &&
-                            !context.finalized
-                          ) {
-                            if (context.awaitingWakeReplay) {
-                              context.queuedContinuationEvents.push({ _tag: "requestResumed" });
+                      Effect.uninterruptible(
+                        Effect.gen(function* () {
+                          if (heldToken !== token) return;
+                          heldToken = null;
+                          agentRequests.delete(token);
+                          const context = yield* Ref.get(activeTurn);
+                          if (context !== null) yield* settleIdleWork(context);
+                          if (context !== null && flavor.wakeOnDetachedRequest) {
+                            if (
+                              !holdCancelled &&
+                              ownerTurn === context &&
+                              !context.interrupted &&
+                              !context.finalized
+                            ) {
+                              if (context.awaitingWakeReplay) {
+                                context.queuedContinuationEvents.push({ _tag: "requestResumed" });
+                              } else {
+                                // The agent goes on with its reply once the request is answered.
+                                if (flavor.replyEndsWithUsageUpdate === true)
+                                  context.replyOpen = true;
+                                context.steerBoundary?.onReplyResumed?.();
+                                yield* rearmDeferredFinalize(context);
+                              }
                             } else {
-                              // The agent goes on with its reply once the request is answered.
-                              if (flavor.replyEndsWithUsageUpdate === true)
-                                context.replyOpen = true;
-                              context.steerBoundary?.onReplyResumed?.();
                               yield* rearmDeferredFinalize(context);
                             }
-                          } else {
-                            yield* rearmDeferredFinalize(context);
                           }
-                        }
-                      }),
-                    ).pipe(Effect.asVoid);
-                  });
-                if (
-                  (yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, requestSessionId)) ||
-                  (!followsAgentWorkState &&
-                    !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest))
-                ) {
-                  return yield* effect({
-                    noteOwnerTurn,
-                    noteDetachedChild,
-                    entryUnfinalizedTurn,
-                    releaseRequestHold,
-                  });
-                }
-                return yield* Effect.acquireUseRelease(
-                  (options.testHooks?.beforePermissionAdmissionPermit?.() ?? Effect.void).pipe(
-                    Effect.andThen(
-                      runRuntimeCallbackAtGeneration(
-                        generation,
-                        Effect.sync(() => {
-                          const token = {};
-                          heldToken = token;
-                          agentRequests.set(token, holdEntry);
-                          return token;
                         }),
                       ),
+                    ).pipe(
+                      Effect.tap((result) =>
+                        Option.isNone(result)
+                          ? Effect.sync(() => {
+                              if (heldToken === token) {
+                                heldToken = null;
+                                agentRequests.delete(token);
+                              }
+                            })
+                          : Effect.void,
+                      ),
+                      Effect.asVoid,
+                    );
+                  });
+                return yield* Effect.gen(function* () {
+                  if (
+                    (yield* isRequestQuarantined) ||
+                    (yield* isChildRequestCancelled(
+                      requestSessionId,
+                      entryTurn,
+                      childCancelSignal,
+                      { allowIdleNativeWake },
+                    )) ||
+                    (yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, requestSessionId)) ||
+                    (!followsAgentWorkState &&
+                      !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest))
+                  ) {
+                    return yield* effect({
+                      noteOwnerTurn,
+                      noteDetachedChild,
+                      entryUnfinalizedTurn,
+                      childCancelSignal,
+                      releaseRequestHold,
+                    });
+                  }
+                  return yield* Effect.acquireUseRelease(
+                    (options.testHooks?.beforePermissionAdmissionPermit?.() ?? Effect.void).pipe(
+                      Effect.andThen(
+                        runRuntimeCallbackAtGeneration(
+                          generation,
+                          Effect.gen(function* () {
+                            const current = yield* Ref.get(activeTurn);
+                            if (
+                              (yield* isRequestQuarantined) ||
+                              (yield* isChildRequestCancelled(
+                                requestSessionId,
+                                current,
+                                childCancelSignal,
+                                { allowIdleNativeWake },
+                              ))
+                            ) {
+                              return null;
+                            }
+                            const token = {};
+                            heldToken = token;
+                            agentRequests.set(token, holdEntry);
+                            return token;
+                          }),
+                        ),
+                      ),
                     ),
-                  ),
-                  (token) =>
-                    Option.isNone(token)
-                      ? Effect.never
-                      : effect({
-                          noteOwnerTurn,
-                          noteDetachedChild,
-                          entryUnfinalizedTurn,
-                          releaseRequestHold,
-                        }),
-                  () => releaseRequestHold(false),
-                );
+                    (token) =>
+                      Option.isNone(token)
+                        ? Effect.never
+                        : effect({
+                            noteOwnerTurn,
+                            noteDetachedChild,
+                            entryUnfinalizedTurn,
+                            childCancelSignal,
+                            releaseRequestHold,
+                          }),
+                    () => releaseRequestHold(false),
+                  );
+                }).pipe(Effect.ensuring(unregisterChildWaiter));
               }),
             );
 
@@ -12769,22 +12989,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* rearmDeferredFinalize(context);
         });
 
-        const activeContext = Effect.gen(function* () {
-          const context = yield* Ref.get(activeTurn);
-          if (context === null || context.finalized || context.interrupted) {
-            return yield* new EffectAcpErrors.AcpTransportError({
-              detail: "ACP agent requested input without an active turn",
-              cause: "No active ACP turn",
-            });
-          }
-          return context;
-        });
-
         const beginApprovalRequest = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           params: EffectAcpSchema.RequestPermissionRequest,
           generation: number,
           transportRequestId: string,
+          childCancelSignal?: Deferred.Deferred<void>,
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
@@ -12879,6 +13089,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (
                 context.interrupted ||
                 context.finalized ||
+                (yield* isRequestQuarantined) ||
+                (yield* isChildRequestCancelled(params.sessionId, context, childCancelSignal)) ||
                 (yield* Ref.get(runtimeCallbackGeneration)) !== generation
               ) {
                 return false;
@@ -12923,12 +13135,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           generation: number,
           transportRequestId: string,
           requestSessionId?: string,
+          childCancelSignal?: Deferred.Deferred<void>,
         ) {
           const currentTurn = yield* Ref.get(activeTurn);
-          if (currentTurn?.interrupted === true) {
+          if (currentTurn === null || currentTurn.finalized || currentTurn.interrupted) {
             return undefined;
           }
-          const context = yield* activeContext;
+          const context = currentTurn;
           const matchesRootSession =
             requestSessionId === undefined ||
             (requestSessionId === (yield* Ref.get(activeSessionId)) &&
@@ -13038,6 +13251,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (
                 context.interrupted ||
                 context.finalized ||
+                (yield* isRequestQuarantined) ||
+                (yield* isChildRequestCancelled(
+                  requestSessionId ?? request.nativeSessionId,
+                  context,
+                  childCancelSignal,
+                )) ||
                 (yield* Ref.get(runtimeCallbackGeneration)) !== generation
               ) {
                 return false;
@@ -13087,6 +13306,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             requestSessionId?: string,
             noteOwnerTurn?: (turn: ActiveAcpTurn) => void,
             entryUnfinalizedTurn?: ActiveAcpTurn | null,
+            childCancelSignal?: Deferred.Deferred<void>,
           ) {
             const capturedEntryTurn =
               entryUnfinalizedTurn !== undefined
@@ -13098,7 +13318,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         : null,
                     ),
                   );
-            if (yield* shouldCancelForCapturedTurn(capturedEntryTurn, requestSessionId)) {
+            if (
+              (yield* isChildRequestCancelled(
+                requestSessionId,
+                capturedEntryTurn,
+                childCancelSignal,
+                { allowIdleNativeWake: true },
+              )) ||
+              (yield* shouldCancelForCapturedTurn(capturedEntryTurn, requestSessionId))
+            ) {
               return { answers: null, acknowledgeNativeResponse: Effect.void };
             }
             while (true) {
@@ -13106,6 +13334,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 generation,
                 capturedEntryTurn,
                 requestSessionId,
+                childCancelSignal,
               );
               if (turnWait._tag === "cancelled") {
                 return { answers: null, acknowledgeNativeResponse: Effect.void };
@@ -13116,6 +13345,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 Effect.gen(function* () {
                   const current = yield* Ref.get(activeTurn);
                   if (
+                    (yield* isRequestQuarantined) ||
+                    (yield* isChildRequestCancelled(requestSessionId, current, childCancelSignal, {
+                      allowIdleNativeWake: true,
+                    })) ||
                     (yield* shouldCancelForCapturedTurn(capturedEntryTurn, requestSessionId)) ||
                     (yield* shouldCancelForCapturedTurn(turnWait.turn, requestSessionId)) ||
                     (yield* shouldCancelForCapturedTurn(current, requestSessionId))
@@ -13130,6 +13363,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     generation,
                     transportRequestId,
                     requestSessionId,
+                    childCancelSignal,
                   );
                   if (pending === undefined) {
                     return { _tag: "Cancelled" as const };
@@ -13306,10 +13540,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         cancelChildSessionPendingRequests = Effect.fnUntraced(function* (
           childSessionId: string | null,
+          cancelOptions?: { readonly permanent?: boolean },
         ) {
           if (childSessionId === null) return;
           const rootSessionId = yield* Ref.get(activeSessionId);
           if (rootSessionId !== null && childSessionId === rootSessionId) return;
+          if (cancelOptions?.permanent !== false) {
+            terminatedChildSessionIds.add(childSessionId);
+          }
+          const waiters = childRequestWaiters.get(childSessionId);
+          if (waiters !== undefined) {
+            childRequestWaiters.delete(childSessionId);
+            for (const waiter of waiters) {
+              yield* Deferred.succeed(waiter, undefined).pipe(Effect.ignore);
+            }
+          }
           yield* cancelPendingRuntimeRequests({
             stopMcpCalls: false,
             cancelTurnWaiters: false,
@@ -13324,7 +13569,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           resultOverride?: string | null,
         ) {
           if (acpSubagentStatusIsTerminal(status)) {
-            yield* cancelChildSessionPendingRequests(subagent.childSessionId);
+            yield* cancelChildSessionPendingRequests(subagent.childSessionId, {
+              permanent: !(
+                followsAgentWorkState &&
+                status === "completed" &&
+                subagent.childSessionId !== null &&
+                nativeChildren.has(subagent.childSessionId)
+              ),
+            });
           }
           const now = yield* DateTime.now;
           const result =
@@ -13928,11 +14180,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             request: AcpAdapterV2UserInputRequest,
             requestContext: EffectAcpProtocol.AcpRequestContext,
           ) =>
-            requestUserInputWithAdmission(
+            holdingAgentRequest(
               handlerGeneration,
-              () => Effect.succeed(request),
-              requestContext.requestId,
               request.nativeSessionId,
+            )(({ noteOwnerTurn, entryUnfinalizedTurn, childCancelSignal }) =>
+              requestUserInputWithAdmission(
+                handlerGeneration,
+                () => Effect.succeed(request),
+                requestContext.requestId,
+                request.nativeSessionId,
+                noteOwnerTurn,
+                entryUnfinalizedTurn,
+                childCancelSignal,
+              ),
             );
           const clientFileSystem = flavor.clientFileSystem;
           if (clientFileSystem !== undefined) {
@@ -13971,10 +14231,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             holdingAgentRequest(
               handlerGeneration,
               nativeParams.sessionId,
-            )(({ noteOwnerTurn, entryUnfinalizedTurn }) =>
+            )(({ noteOwnerTurn, entryUnfinalizedTurn, childCancelSignal }) =>
               Effect.gen(function* () {
                 if (
-                  yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, nativeParams.sessionId)
+                  (yield* isChildRequestCancelled(
+                    nativeParams.sessionId,
+                    entryUnfinalizedTurn,
+                    childCancelSignal,
+                    { allowIdleNativeWake: true },
+                  )) ||
+                  (yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, nativeParams.sessionId))
                 ) {
                   return { outcome: { outcome: "cancelled" } } as const;
                 }
@@ -14013,6 +14279,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     params.sessionId,
                     noteOwnerTurn,
                     entryUnfinalizedTurn,
+                    childCancelSignal,
                   );
                   const response =
                     userInput.answers === null
@@ -14046,7 +14313,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   trackedTurn !== null && params.sessionId === (yield* Ref.get(activeSessionId))
                     ? trackedTurn.tools.get(params.toolCall.toolCallId)
                     : undefined;
-                const needsTurnWait =
+                let needsTurnWait =
                   (followsAgentWorkState &&
                     dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask") ||
                   (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest === true);
@@ -14068,6 +14335,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       handlerGeneration,
                       entryUnfinalizedTurn,
                       params.sessionId,
+                      childCancelSignal,
                     );
                     if (turnWait._tag === "cancelled") {
                       return { outcome: { outcome: "cancelled" } } as const;
@@ -14080,6 +14348,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     Effect.gen(function* () {
                       const current = yield* Ref.get(activeTurn);
                       if (
+                        (yield* isRequestQuarantined) ||
+                        (yield* isChildRequestCancelled(
+                          params.sessionId,
+                          current,
+                          childCancelSignal,
+                          { allowIdleNativeWake: true },
+                        )) ||
                         (yield* shouldCancelForCapturedTurn(
                           entryUnfinalizedTurn,
                           params.sessionId,
@@ -14092,7 +14367,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       if (matchedTurn !== null && (current === null || current.finalized)) {
                         return { _tag: "RetryAwaitTurn" as const };
                       }
-                      const context = followsAgentWorkState ? current : yield* activeContext;
+                      const context =
+                        current !== null && !current.finalized && !current.interrupted
+                          ? current
+                          : null;
+                      if (!followsAgentWorkState && context === null) {
+                        return { _tag: "Cancelled" as const };
+                      }
                       const isRootSession = params.sessionId === (yield* Ref.get(activeSessionId));
                       if (
                         isRootSession &&
@@ -14138,33 +14419,42 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       if (latestTurn?.interrupted === true) {
                         return { _tag: "Cancelled" as const };
                       }
-                      const approvalContext = yield* activeContext;
-                      if (approvalContext !== null) {
-                        const matchesRootApprovalSession =
-                          isRootSession && approvalContext.nativeThreadId === params.sessionId;
+                      if (latestTurn === null || latestTurn.finalized) {
                         if (
-                          matchesRootApprovalSession &&
-                          approvalContext.providerRetry?.confirmOnOutcome === true &&
-                          approvalContext.capturedWakeFailure === undefined &&
-                          !hasPendingUsageOutcomeCheck(approvalContext) &&
-                          !approvalContext.tools.has(params.toolCall.toolCallId)
+                          followsAgentWorkState ||
+                          (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
                         ) {
-                          yield* emitProviderRetry(approvalContext, "completed");
+                          needsTurnWait = true;
+                          return { _tag: "RetryAwaitTurn" as const };
                         }
-                        if (
-                          matchesRootApprovalSession &&
-                          approvalContext.failedPreSteerPrompt !== null &&
-                          !approvalContext.tools.has(params.toolCall.toolCallId)
-                        ) {
-                          yield* clearFailedPreSteerPrompt(approvalContext);
-                        }
-                        yield* applySteerBoundaryPermissionRequest(approvalContext, params);
+                        return { _tag: "Cancelled" as const };
                       }
+                      const approvalContext = latestTurn;
+                      const matchesRootApprovalSession =
+                        isRootSession && approvalContext.nativeThreadId === params.sessionId;
+                      if (
+                        matchesRootApprovalSession &&
+                        approvalContext.providerRetry?.confirmOnOutcome === true &&
+                        approvalContext.capturedWakeFailure === undefined &&
+                        !hasPendingUsageOutcomeCheck(approvalContext) &&
+                        !approvalContext.tools.has(params.toolCall.toolCallId)
+                      ) {
+                        yield* emitProviderRetry(approvalContext, "completed");
+                      }
+                      if (
+                        matchesRootApprovalSession &&
+                        approvalContext.failedPreSteerPrompt !== null &&
+                        !approvalContext.tools.has(params.toolCall.toolCallId)
+                      ) {
+                        yield* clearFailedPreSteerPrompt(approvalContext);
+                      }
+                      yield* applySteerBoundaryPermissionRequest(approvalContext, params);
                       const pending = yield* beginApprovalRequest(
                         approvalContext,
                         params,
                         handlerGeneration,
                         transportRequestId,
+                        childCancelSignal,
                       );
                       if (pending === undefined) {
                         return { _tag: "Cancelled" as const };
@@ -14193,6 +14483,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const checked = yield* runRuntimeCallbackAtGeneration(
                     handlerGeneration,
                     Effect.gen(function* () {
+                      const current = yield* Ref.get(activeTurn);
+                      if (
+                        (yield* isRequestQuarantined) ||
+                        (yield* isChildRequestCancelled(
+                          params.sessionId,
+                          current,
+                          childCancelSignal,
+                          { allowIdleNativeWake: true },
+                        ))
+                      ) {
+                        return { outcome: { outcome: "cancelled" } } as const;
+                      }
                       const nativeResponseAcknowledgement = yield* Deferred.make<
                         void,
                         EffectAcpErrors.AcpError
@@ -14275,295 +14577,425 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               "sessionId" in params && typeof params.sessionId === "string"
                 ? params.sessionId
                 : undefined;
-            return holdingAgentRequest(
-              handlerGeneration,
-              requestSessionId,
-            )(({ noteOwnerTurn, noteDetachedChild, entryUnfinalizedTurn, releaseRequestHold }) =>
-              Effect.gen(function* () {
-                if (yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, requestSessionId)) {
-                  return { action: "cancel" } as const;
-                }
-                const transportRequestId = requestContext.requestId;
-                if (
-                  params.mode === "form" &&
-                  (unknownRecord(params._meta)?.codex_approval_kind === "mcp_tool_call" ||
-                    transportRequestId.startsWith("mcp_tool_call_approval_"))
-                ) {
-                  const mcpApprovalDisposition = yield* runRuntimeCallbackAtGeneration(
-                    handlerGeneration,
-                    Effect.gen(function* () {
-                      const current = yield* Ref.get(activeTurn);
-                      if (
-                        (yield* shouldCancelForCapturedTurn(
-                          entryUnfinalizedTurn,
-                          requestSessionId,
-                        )) ||
-                        (yield* shouldCancelForCapturedTurn(current, requestSessionId))
-                      ) {
-                        return "cancel" as const;
-                      }
-                      const context = yield* activeContext;
-                      const disposition = acpMcpToolApprovalElicitationDisposition(
-                        context.input.runtimePolicy,
-                        params,
-                        transportRequestId,
-                      );
-                      if (disposition === undefined || disposition === "ask") {
-                        return disposition;
-                      }
-                      noteOwnerTurn(context);
-                      const nativeResponseAcknowledgement = yield* Deferred.make<
-                        void,
-                        EffectAcpErrors.AcpError
-                      >();
-                      yield* registerNativeResponseAcknowledgement(
+            const allowIdleNativeWake = params.mode !== "url";
+            return holdingAgentRequest(handlerGeneration, requestSessionId, {
+              allowIdleNativeWake,
+            })(
+              ({
+                noteOwnerTurn,
+                noteDetachedChild,
+                entryUnfinalizedTurn,
+                childCancelSignal,
+                releaseRequestHold,
+              }) =>
+                Effect.gen(function* () {
+                  if (
+                    (yield* isChildRequestCancelled(
+                      requestSessionId,
+                      entryUnfinalizedTurn,
+                      childCancelSignal,
+                      { allowIdleNativeWake },
+                    )) ||
+                    (yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, requestSessionId))
+                  ) {
+                    return { action: "cancel" } as const;
+                  }
+                  const transportRequestId = requestContext.requestId;
+                  if (
+                    params.mode === "form" &&
+                    (unknownRecord(params._meta)?.codex_approval_kind === "mcp_tool_call" ||
+                      transportRequestId.startsWith("mcp_tool_call_approval_"))
+                  ) {
+                    let mcpApprovalDisposition: "allow" | "ask" | undefined;
+                    while (true) {
+                      const turnWait = yield* awaitRequestTurn(
                         handlerGeneration,
-                        transportRequestId,
-                        nativeResponseAcknowledgement,
+                        entryUnfinalizedTurn,
+                        requestSessionId,
+                        childCancelSignal,
                       );
-                      return disposition;
-                    }),
-                  );
-                  if (Option.isNone(mcpApprovalDisposition)) return yield* Effect.never;
-                  if (mcpApprovalDisposition.value === "cancel") {
-                    return { action: "cancel" } as const;
-                  }
-                  if (mcpApprovalDisposition.value === "allow") {
-                    return { action: "accept", content: {} } as const;
-                  }
-                }
-                if (
-                  params.mode === "url" &&
-                  "url" in params &&
-                  typeof params.url === "string" &&
-                  "elicitationId" in params &&
-                  typeof params.elicitationId === "string"
-                ) {
-                  const { elicitationId, url } = params;
-                  const admittedUrl = yield* runRuntimeCallbackAtGeneration(
-                    handlerGeneration,
-                    Effect.gen(function* () {
-                      const currentContext = yield* Ref.get(activeTurn);
-                      const liveChildSession =
-                        requestSessionId !== undefined &&
-                        (yield* isLiveChildSession(requestSessionId, currentContext));
-                      if (
-                        (yield* shouldCancelForCapturedTurn(
-                          entryUnfinalizedTurn,
-                          requestSessionId,
-                        )) ||
-                        (yield* shouldCancelForCapturedTurn(currentContext, requestSessionId)) ||
-                        (entryUnfinalizedTurn !== null &&
-                          (currentContext === null ||
-                            currentContext.finalized ||
-                            currentContext !== entryUnfinalizedTurn) &&
-                          !liveChildSession)
-                      ) {
-                        return { _tag: "Cancel" as const };
-                      }
-                      const matchesRootSession =
-                        requestSessionId === undefined ||
-                        (requestSessionId === (yield* Ref.get(activeSessionId)) &&
-                          currentContext?.nativeThreadId === requestSessionId);
-                      if (
-                        matchesRootSession &&
-                        currentContext !== null &&
-                        !currentContext.finalized &&
-                        currentContext.providerRetry?.confirmOnOutcome === true &&
-                        currentContext.capturedWakeFailure === undefined &&
-                        !hasPendingUsageOutcomeCheck(currentContext)
-                      ) {
-                        yield* emitProviderRetry(currentContext, "completed");
-                      }
-                      if (
-                        matchesRootSession &&
-                        currentContext !== null &&
-                        !currentContext.finalized &&
-                        currentContext.failedPreSteerPrompt !== null
-                      ) {
-                        yield* clearFailedPreSteerPrompt(currentContext);
-                      }
-                      const ownerTurn =
-                        currentContext !== null &&
-                        !currentContext.finalized &&
-                        !currentContext.interrupted
-                          ? currentContext
-                          : null;
-                      if (ownerTurn !== null) {
-                        noteOwnerTurn(ownerTurn);
-                      } else if (liveChildSession) {
-                        noteDetachedChild();
-                      }
-                      const cancelSignal = yield* Deferred.make<void>();
-                      const urlRequestToken = Symbol("urlElicitation");
-                      const urlEntry: PendingUrlElicitation = {
-                        generation: handlerGeneration,
-                        ownerTurn,
-                        nativeSessionId: requestSessionId,
-                        cancelSignal,
-                        retainedByChildSessionId:
-                          ownerTurn === null && liveChildSession ? requestSessionId : null,
-                      };
-                      const registered = yield* pendingRequestLifecyclePermit.withPermit(
-                        Effect.gen(function* () {
-                          if (
-                            (ownerTurn !== null &&
-                              (ownerTurn.interrupted || ownerTurn.finalized)) ||
-                            (yield* Ref.get(runtimeCallbackGeneration)) !== handlerGeneration
-                          ) {
-                            return false;
-                          }
-                          yield* Ref.update(pendingUrlElicitations, (current) => {
-                            const updated = new Map(current);
-                            updated.set(urlRequestToken, urlEntry);
-                            return updated;
-                          });
-                          return true;
-                        }),
-                      );
-                      if (!registered) {
-                        return { _tag: "Cancel" as const };
-                      }
-                      return {
-                        _tag: "Pending" as const,
-                        ownerTurn,
-                        cancelSignal,
-                        urlRequestToken,
-                        urlEntry,
-                      };
-                    }),
-                  );
-                  if (Option.isNone(admittedUrl)) return yield* Effect.never;
-                  if (admittedUrl.value._tag === "Cancel") {
-                    return { action: "cancel" } as const;
-                  }
-                  const pendingUrl = admittedUrl.value;
-                  const urlOutcome = yield* Effect.raceFirst(
-                    (
-                      flavor.onUrlElicitation?.({
-                        elicitationId,
-                        url,
-                        message: params.message,
-                      }) ?? Effect.succeed(false)
-                    ).pipe(Effect.map((accepted) => ({ _tag: "Result" as const, accepted }))),
-                    Deferred.await(pendingUrl.cancelSignal).pipe(
-                      Effect.andThen(releaseRequestHold(true)),
-                      Effect.as({ _tag: "Cancelled" as const }),
-                    ),
-                  ).pipe(
-                    Effect.ensuring(
-                      pendingRequestLifecyclePermit.withPermit(
-                        Ref.update(pendingUrlElicitations, (current) => {
-                          if (!current.has(pendingUrl.urlRequestToken)) return current;
-                          const updated = new Map(current);
-                          updated.delete(pendingUrl.urlRequestToken);
-                          return updated;
-                        }),
-                      ),
-                    ),
-                  );
-                  const validated = yield* runRuntimeCallbackAtGeneration(
-                    handlerGeneration,
-                    Effect.gen(function* () {
-                      const registerUrlResponseAck = Effect.gen(function* () {
-                        const nativeResponseAcknowledgement = yield* Deferred.make<
-                          void,
-                          EffectAcpErrors.AcpError
-                        >();
-                        yield* registerNativeResponseAcknowledgement(
-                          handlerGeneration,
-                          transportRequestId,
-                          nativeResponseAcknowledgement,
-                        );
-                      });
-                      if (
-                        urlOutcome._tag === "Cancelled" ||
-                        (yield* Deferred.isDone(pendingUrl.cancelSignal))
-                      ) {
-                        yield* registerUrlResponseAck;
+                      if (turnWait._tag === "cancelled") {
                         return { action: "cancel" } as const;
                       }
-                      const retainedChildId = pendingUrl.urlEntry.retainedByChildSessionId;
-                      if (retainedChildId !== null) {
-                        if (!(yield* isLiveChildSession(retainedChildId))) {
-                          yield* registerUrlResponseAck;
-                          return { action: "cancel" } as const;
-                        }
-                      } else {
-                        const owner = pendingUrl.ownerTurn;
-                        if (owner !== null) {
+                      const step = yield* runRuntimeCallbackAtGeneration(
+                        handlerGeneration,
+                        Effect.gen(function* () {
                           const current = yield* Ref.get(activeTurn);
-                          if (owner.interrupted || owner.finalized || current !== owner) {
-                            yield* registerUrlResponseAck;
-                            return { action: "cancel" } as const;
+                          if (
+                            (yield* isRequestQuarantined) ||
+                            (yield* isChildRequestCancelled(
+                              requestSessionId,
+                              current,
+                              childCancelSignal,
+                              { allowIdleNativeWake: true },
+                            )) ||
+                            (yield* shouldCancelForCapturedTurn(
+                              entryUnfinalizedTurn,
+                              requestSessionId,
+                            )) ||
+                            (yield* shouldCancelForCapturedTurn(turnWait.turn, requestSessionId)) ||
+                            (yield* shouldCancelForCapturedTurn(current, requestSessionId))
+                          ) {
+                            return { _tag: "Cancel" as const };
                           }
-                        }
-                      }
-                      yield* registerUrlResponseAck;
-                      return urlOutcome.accepted
-                        ? ({ action: "accept" } as const)
-                        : ({ action: "decline" } as const);
-                    }),
-                  );
-                  if (Option.isNone(validated)) return yield* Effect.never;
-                  return validated.value;
-                }
-                if (params.mode !== "form" || !("requestedSchema" in params)) {
-                  return { action: "decline" } as const;
-                }
-                const nativeForm = flavor.extractElicitationForm?.(params);
-                const parsedForm =
-                  nativeForm === undefined
-                    ? parseElicitationForm(params.requestedSchema, params.message, {
-                        allowOther:
-                          unknownRecord(params._meta)?.["cognition.ai/allowOther"] === true,
-                      })
-                    : undefined;
-                const form: ElicitationQuestionForm | undefined =
-                  nativeForm !== undefined
-                    ? withOptionalChoices(nativeForm, params.requestedSchema)
-                    : parsedForm === undefined
-                      ? undefined
-                      : {
-                          questions: parsedForm.questions,
-                          respond: (answers) => {
-                            const content = parsedForm.content(answers);
-                            return content === undefined
-                              ? { action: "cancel" }
-                              : { action: "accept", content };
-                          },
-                        };
-                if (form === undefined) return { action: "decline" } as const;
-
-                const userInput = yield* requestUserInputWithAdmission(
-                  handlerGeneration,
-                  (context) =>
-                    Effect.gen(function* () {
-                      yield* applySteerBoundaryUserInputRequest(context);
-                      const ordinal = yield* Ref.getAndUpdate(
-                        nextElicitationOrdinal,
-                        (current) => current + 1,
+                          if (turnWait.turn !== null && (current === null || current.finalized)) {
+                            return { _tag: "RetryAwaitTurn" as const };
+                          }
+                          if (current === null || current.finalized || current.interrupted) {
+                            return { _tag: "Cancel" as const };
+                          }
+                          const disposition = acpMcpToolApprovalElicitationDisposition(
+                            current.input.runtimePolicy,
+                            params,
+                            transportRequestId,
+                          );
+                          if (disposition === undefined || disposition === "ask") {
+                            return { _tag: "Done" as const, disposition };
+                          }
+                          noteOwnerTurn(current);
+                          const nativeResponseAcknowledgement = yield* Deferred.make<
+                            void,
+                            EffectAcpErrors.AcpError
+                          >();
+                          yield* registerNativeResponseAcknowledgement(
+                            handlerGeneration,
+                            transportRequestId,
+                            nativeResponseAcknowledgement,
+                          );
+                          return { _tag: "Done" as const, disposition };
+                        }),
                       );
-                      // An ACP session survives a restart, but this counter starts over.
-                      const nativeRequestId = `${context.nativeTurnId}:elicitation:${ordinal}`;
-                      return {
-                        nativeItemId: nativeRequestId,
-                        nativeRequestId,
-                        questions: form.questions,
-                      };
-                    }),
-                  transportRequestId,
-                  requestSessionId,
-                  noteOwnerTurn,
-                  entryUnfinalizedTurn,
-                );
-                const response =
-                  userInput.answers === null
-                    ? ({ action: "cancel" } as const)
-                    : form.respond(userInput.answers);
-                yield* userInput.acknowledgeNativeResponse;
-                return response;
-              }),
+                      if (Option.isNone(step)) return yield* Effect.never;
+                      if (step.value._tag === "Cancel") {
+                        return { action: "cancel" } as const;
+                      }
+                      if (step.value._tag === "RetryAwaitTurn") {
+                        continue;
+                      }
+                      mcpApprovalDisposition = step.value.disposition;
+                      break;
+                    }
+                    if (mcpApprovalDisposition === "allow") {
+                      return { action: "accept", content: {} } as const;
+                    }
+                  }
+                  if (
+                    params.mode === "url" &&
+                    "url" in params &&
+                    typeof params.url === "string" &&
+                    "elicitationId" in params &&
+                    typeof params.elicitationId === "string"
+                  ) {
+                    const { elicitationId, url } = params;
+                    let registeredUrlToken: symbol | null = null;
+                    const removePendingUrlEntry = (token: symbol) =>
+                      pendingRequestLifecyclePermit.withPermit(
+                        Ref.update(pendingUrlElicitations, (current) => {
+                          if (!current.has(token)) return current;
+                          const updated = new Map(current);
+                          updated.delete(token);
+                          return updated;
+                        }),
+                      );
+                    return yield* Effect.gen(function* () {
+                      const admittedUrl = yield* runRuntimeCallbackAtGeneration(
+                        handlerGeneration,
+                        Effect.gen(function* () {
+                          const currentContext = yield* Ref.get(activeTurn);
+                          const liveChildSession =
+                            requestSessionId !== undefined &&
+                            (yield* isLiveChildSession(requestSessionId, currentContext));
+                          const stoppedQuarantine = yield* Ref.get(stoppedRunQuarantine);
+                          if (
+                            stoppedQuarantine ||
+                            (!liveChildSession && (yield* Ref.get(runtimeRestartRequired))) ||
+                            (yield* isChildRequestCancelled(
+                              requestSessionId,
+                              currentContext,
+                              childCancelSignal,
+                            ))
+                          ) {
+                            return { _tag: "Cancel" as const };
+                          }
+                          if (
+                            (yield* shouldCancelForCapturedTurn(
+                              entryUnfinalizedTurn,
+                              requestSessionId,
+                            )) ||
+                            (yield* shouldCancelForCapturedTurn(
+                              currentContext,
+                              requestSessionId,
+                            )) ||
+                            (entryUnfinalizedTurn !== null &&
+                              (currentContext === null ||
+                                currentContext.finalized ||
+                                currentContext !== entryUnfinalizedTurn) &&
+                              !liveChildSession)
+                          ) {
+                            return { _tag: "Cancel" as const };
+                          }
+                          const matchesRootSession =
+                            requestSessionId === undefined ||
+                            (requestSessionId === (yield* Ref.get(activeSessionId)) &&
+                              currentContext?.nativeThreadId === requestSessionId);
+                          if (
+                            matchesRootSession &&
+                            currentContext !== null &&
+                            !currentContext.finalized &&
+                            currentContext.providerRetry?.confirmOnOutcome === true &&
+                            currentContext.capturedWakeFailure === undefined &&
+                            !hasPendingUsageOutcomeCheck(currentContext)
+                          ) {
+                            yield* emitProviderRetry(currentContext, "completed");
+                          }
+                          if (
+                            matchesRootSession &&
+                            currentContext !== null &&
+                            !currentContext.finalized &&
+                            currentContext.failedPreSteerPrompt !== null
+                          ) {
+                            yield* clearFailedPreSteerPrompt(currentContext);
+                          }
+                          const isCarryoverChild =
+                            liveChildSession &&
+                            currentContext !== null &&
+                            !currentContext.subagentsBySessionId.has(requestSessionId) &&
+                            ((yield* Ref.get(carryoverSubagents))?.subagents.some(
+                              (subagent) =>
+                                subagent.childSessionId === requestSessionId &&
+                                acpSubagentHasPendingBackgroundWork(subagent),
+                            ) === true ||
+                              (followsAgentWorkState &&
+                                nativeChildren.get(requestSessionId)?.startedTurn !==
+                                  currentContext));
+                          const isDetachedChildUrl =
+                            liveChildSession &&
+                            (currentContext === null ||
+                              currentContext.finalized ||
+                              currentContext.interrupted ||
+                              entryUnfinalizedTurn === null ||
+                              entryUnfinalizedTurn !== currentContext ||
+                              isCarryoverChild);
+                          const ownerTurn =
+                            !isDetachedChildUrl &&
+                            currentContext !== null &&
+                            !currentContext.finalized &&
+                            !currentContext.interrupted
+                              ? currentContext
+                              : null;
+                          if (ownerTurn !== null) {
+                            noteOwnerTurn(ownerTurn);
+                          } else if (liveChildSession) {
+                            noteDetachedChild();
+                          }
+                          const cancelSignal = yield* Deferred.make<void>();
+                          const urlRequestToken = Symbol("urlElicitation");
+                          const urlEntry: PendingUrlElicitation = {
+                            generation: handlerGeneration,
+                            ownerTurn,
+                            nativeSessionId: requestSessionId,
+                            cancelSignal,
+                            retainedByChildSessionId:
+                              ownerTurn === null && liveChildSession ? requestSessionId : null,
+                          };
+                          const registered = yield* pendingRequestLifecyclePermit.withPermit(
+                            Effect.gen(function* () {
+                              if (
+                                (yield* Ref.get(stoppedRunQuarantine)) ||
+                                (!liveChildSession && (yield* Ref.get(runtimeRestartRequired))) ||
+                                (yield* isChildRequestCancelled(
+                                  requestSessionId,
+                                  currentContext,
+                                  childCancelSignal,
+                                )) ||
+                                (ownerTurn !== null &&
+                                  (ownerTurn.interrupted || ownerTurn.finalized)) ||
+                                (yield* Ref.get(runtimeCallbackGeneration)) !== handlerGeneration
+                              ) {
+                                return false;
+                              }
+                              registeredUrlToken = urlRequestToken;
+                              yield* Ref.update(pendingUrlElicitations, (current) => {
+                                const updated = new Map(current);
+                                updated.set(urlRequestToken, urlEntry);
+                                return updated;
+                              });
+                              return true;
+                            }),
+                          );
+                          if (!registered) {
+                            return { _tag: "Cancel" as const };
+                          }
+                          if (
+                            ownerTurn === null &&
+                            liveChildSession &&
+                            currentContext !== null &&
+                            !currentContext.finalized
+                          ) {
+                            yield* settleIdleWork(currentContext);
+                            yield* rearmDeferredFinalize(currentContext);
+                          }
+                          return {
+                            _tag: "Pending" as const,
+                            ownerTurn,
+                            cancelSignal,
+                            urlRequestToken,
+                            urlEntry,
+                            isChildSession: liveChildSession,
+                          };
+                        }),
+                      );
+                      if (Option.isNone(admittedUrl)) return yield* Effect.never;
+                      if (admittedUrl.value._tag === "Cancel") {
+                        return { action: "cancel" } as const;
+                      }
+                      const pendingUrl = admittedUrl.value;
+                      const urlOutcome = yield* Effect.raceFirst(
+                        (
+                          flavor.onUrlElicitation?.({
+                            elicitationId,
+                            url,
+                            message: params.message,
+                          }) ?? Effect.succeed(false)
+                        ).pipe(Effect.map((accepted) => ({ _tag: "Result" as const, accepted }))),
+                        Deferred.await(pendingUrl.cancelSignal).pipe(
+                          Effect.andThen(releaseRequestHold(true)),
+                          Effect.as({ _tag: "Cancelled" as const }),
+                        ),
+                      );
+                      const validated = yield* runRuntimeCallbackAtGeneration(
+                        handlerGeneration,
+                        Effect.gen(function* () {
+                          const registerUrlResponseAck = Effect.gen(function* () {
+                            const nativeResponseAcknowledgement = yield* Deferred.make<
+                              void,
+                              EffectAcpErrors.AcpError
+                            >();
+                            yield* registerNativeResponseAcknowledgement(
+                              handlerGeneration,
+                              transportRequestId,
+                              nativeResponseAcknowledgement,
+                            );
+                          });
+                          const stoppedQuarantine = yield* Ref.get(stoppedRunQuarantine);
+                          const response = yield* Effect.gen(function* () {
+                            if (
+                              urlOutcome._tag === "Cancelled" ||
+                              (yield* Deferred.isDone(pendingUrl.cancelSignal)) ||
+                              stoppedQuarantine ||
+                              (yield* isChildRequestCancelled(
+                                requestSessionId,
+                                yield* Ref.get(activeTurn),
+                                childCancelSignal,
+                              ))
+                            ) {
+                              return { action: "cancel" } as const;
+                            }
+                            const retainedChildId = pendingUrl.urlEntry.retainedByChildSessionId;
+                            if (retainedChildId !== null) {
+                              if (!(yield* isLiveChildSession(retainedChildId))) {
+                                return { action: "cancel" } as const;
+                              }
+                            } else {
+                              if (yield* Ref.get(runtimeRestartRequired)) {
+                                return { action: "cancel" } as const;
+                              }
+                              if (
+                                pendingUrl.isChildSession &&
+                                requestSessionId !== undefined &&
+                                !(yield* isLiveChildSession(requestSessionId))
+                              ) {
+                                return { action: "cancel" } as const;
+                              }
+                              const owner = pendingUrl.ownerTurn;
+                              if (owner !== null) {
+                                const current = yield* Ref.get(activeTurn);
+                                if (owner.interrupted || owner.finalized || current !== owner) {
+                                  return { action: "cancel" } as const;
+                                }
+                              }
+                            }
+                            return urlOutcome.accepted
+                              ? ({ action: "accept" } as const)
+                              : ({ action: "decline" } as const);
+                          });
+                          yield* removePendingUrlEntry(pendingUrl.urlRequestToken);
+                          registeredUrlToken = null;
+                          if (!stoppedQuarantine) {
+                            yield* registerUrlResponseAck;
+                          }
+                          return response;
+                        }),
+                      );
+                      if (Option.isNone(validated)) return yield* Effect.never;
+                      return validated.value;
+                    }).pipe(
+                      Effect.ensuring(
+                        Effect.suspend(() =>
+                          registeredUrlToken === null
+                            ? Effect.void
+                            : removePendingUrlEntry(registeredUrlToken),
+                        ),
+                      ),
+                    );
+                  }
+                  if (params.mode !== "form" || !("requestedSchema" in params)) {
+                    return { action: "decline" } as const;
+                  }
+                  const nativeForm = flavor.extractElicitationForm?.(params);
+                  const parsedForm =
+                    nativeForm === undefined
+                      ? parseElicitationForm(params.requestedSchema, params.message, {
+                          allowOther:
+                            unknownRecord(params._meta)?.["cognition.ai/allowOther"] === true,
+                        })
+                      : undefined;
+                  const form: ElicitationQuestionForm | undefined =
+                    nativeForm !== undefined
+                      ? withOptionalChoices(nativeForm, params.requestedSchema)
+                      : parsedForm === undefined
+                        ? undefined
+                        : {
+                            questions: parsedForm.questions,
+                            respond: (answers) => {
+                              const content = parsedForm.content(answers);
+                              return content === undefined
+                                ? { action: "cancel" }
+                                : { action: "accept", content };
+                            },
+                          };
+                  if (form === undefined) return { action: "decline" } as const;
+
+                  const userInput = yield* requestUserInputWithAdmission(
+                    handlerGeneration,
+                    (context) =>
+                      Effect.gen(function* () {
+                        yield* applySteerBoundaryUserInputRequest(context);
+                        const ordinal = yield* Ref.getAndUpdate(
+                          nextElicitationOrdinal,
+                          (current) => current + 1,
+                        );
+                        // An ACP session survives a restart, but this counter starts over.
+                        const nativeRequestId = `${context.nativeTurnId}:elicitation:${ordinal}`;
+                        return {
+                          nativeItemId: nativeRequestId,
+                          nativeRequestId,
+                          questions: form.questions,
+                        };
+                      }),
+                    transportRequestId,
+                    requestSessionId,
+                    noteOwnerTurn,
+                    entryUnfinalizedTurn,
+                    childCancelSignal,
+                  );
+                  const response =
+                    userInput.answers === null
+                      ? ({ action: "cancel" } as const)
+                      : form.respond(userInput.answers);
+                  yield* userInput.acknowledgeNativeResponse;
+                  return response;
+                }),
             );
           });
           if (flavor.registerExtensions !== undefined) {
@@ -16259,6 +16691,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const threadDisposition = options?.threadDisposition ?? "reusable";
               context.finalizedStatus = settledStatus;
               context.finalized = true;
+              if (
+                followsAgentWorkState &&
+                settledStatus !== "interrupted" &&
+                agentWork?.state === "idle" &&
+                (agentWork.stopReason !== undefined || agentWork.error !== undefined)
+              ) {
+                agentWork = { sessionUpdate: "state_update", state: "idle" };
+              }
               yield* Deferred.succeed(context.wakeReplayCompleted, undefined);
               if (threadDisposition === "broken") {
                 yield* requireRuntimeRestart;
@@ -16853,6 +17293,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 threadDisposition === "broken" ||
                 directStopQuarantine
               ) {
+                if (threadDisposition === "broken" || directStopQuarantine) {
+                  yield* cancelAllChildRequestWaiters;
+                }
                 yield* cancelPendingRuntimeRequests({ stopMcpCalls: false });
               } else {
                 yield* cancelPendingRuntimeRequests({
@@ -25850,6 +26293,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             agentWork = null;
                             agentRequests.clear();
                             nativeChildren.clear();
+                            yield* cancelAllChildRequestWaiters;
                             yield* quarantineStoppedRun();
                             if (context !== null) context.interrupted = true;
                             yield* cancelPendingRuntimeRequests();
