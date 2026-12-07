@@ -9,6 +9,7 @@
 # - runs-on: Blacksmith labels mapped to the same size on Depot (8 vCPU -> depot-ubuntu-24.04-8,
 #   4 vCPU -> depot-ubuntu-24.04-4, 2 vCPU -> depot-ubuntu-latest).
 # - Removed mobile_native_static_analysis and its entry in check.needs: it needs macOS, which Depot CI lacks.
+# - setup-ci-deps gets task-cache-write-token: Depot CI has no GitHub OIDC, so cache uploads use a writer token.
 name: CI
 on:
   pull_request:
@@ -93,6 +94,7 @@ jobs:
         uses: ./.depot/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          task-cache-write-token: ${{ secrets.T3_TASK_CACHE_WRITE_TOKEN }}
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
       - name: Cache Electron download
@@ -156,6 +158,7 @@ jobs:
         uses: ./.depot/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          task-cache-write-token: ${{ secrets.T3_TASK_CACHE_WRITE_TOKEN }}
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
       - name: Cache Electron download
@@ -299,6 +302,7 @@ jobs:
         uses: ./.depot/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          task-cache-write-token: ${{ secrets.T3_TASK_CACHE_WRITE_TOKEN }}
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
       - name: Cache Electron download
@@ -395,6 +399,7 @@ jobs:
         uses: ./.depot/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          task-cache-write-token: ${{ secrets.T3_TASK_CACHE_WRITE_TOKEN }}
       # The browser project runs React tests in headless Chromium. Same cache key as
       # test_server, so both jobs share one downloaded browser.
       - name: Resolve Playwright version
@@ -458,6 +463,7 @@ jobs:
         uses: ./.depot/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          task-cache-write-token: ${{ secrets.T3_TASK_CACHE_WRITE_TOKEN }}
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
       # job, which covers @t3tools/desktop, needs the download.
@@ -621,6 +627,7 @@ jobs:
         uses: ./.depot/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          task-cache-write-token: ${{ secrets.T3_TASK_CACHE_WRITE_TOKEN }}
       - name: Exercise release-only workflow steps
         run: node scripts/release-smoke.ts
   # Branch protection requires this job by its name, `Check`. It fails when any

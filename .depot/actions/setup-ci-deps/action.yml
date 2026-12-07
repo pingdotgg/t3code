@@ -5,6 +5,10 @@ inputs:
     description: Read-only credential for the private maintainer task cache
     required: false
     default: ""
+  task-cache-write-token:
+    description: Writer credential for jobs allowed to upload to the task cache
+    required: false
+    default: ""
   install:
     description: Set to "false" to set up Vite+ only, with no pnpm store or install
     required: false
@@ -160,17 +164,20 @@ runs:
 
     - name: Enable shared task cache
       if: >-
-        github.repository == 'pingdotgg/t3code' &&
+        github.repository == 'Plana-Solutions/t3-plana' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
         hashFiles('.task-cache.json') != '' &&
         inputs.task-cache-read-token != ''
       shell: bash
       env:
         T3_TASK_CACHE_READ_TOKEN: ${{ inputs.task-cache-read-token }}
+        T3_TASK_CACHE_WRITE_TOKEN: ${{ inputs.task-cache-write-token }}
       run: |
-        node infra/task-cache/scripts/install-ci.ts
         if [[ ( "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" == main ) || ( "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ) ]]; then
-          echo 'VP_REMOTE_CACHE=read-write' >> "$GITHUB_ENV"
+          mode=read-write
         else
-          echo 'VP_REMOTE_CACHE=read' >> "$GITHUB_ENV"
+          mode=read
+          unset T3_TASK_CACHE_WRITE_TOKEN
         fi
+        node infra/task-cache/scripts/install-ci.ts
+        echo "VP_REMOTE_CACHE=$mode" >> "$GITHUB_ENV"
