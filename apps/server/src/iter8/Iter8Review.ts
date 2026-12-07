@@ -63,7 +63,10 @@ const make = Effect.fn("Iter8Review.make")(function* () {
     const watcher = yield* makeDirectoryWatcher({
       debounce: Duration.millis(500),
       accept: (_dir, file) => file === dbFile || file === `${dbFile}-wal`,
-    }).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
     // Listen before the initial read so a write during subscription startup is observed.
     const changes = yield* Stream.toPull(watcher.changes);
     yield* watcher.watch(directory);

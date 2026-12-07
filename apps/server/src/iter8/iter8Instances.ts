@@ -64,6 +64,11 @@ const PageIdentity = Schema.Struct({
 });
 const decodeStatus = Schema.decodeUnknownOption(Schema.fromJsonString(ServiceStatus));
 const decodeIdentity = Schema.decodeUnknownOption(Schema.fromJsonString(PageIdentity));
+const StatusRequest = Schema.Struct({
+  identities: Schema.Tuple([]),
+  owner: Schema.Null,
+});
+const encodeStatusRequest = Schema.encodeSync(Schema.fromJsonString(StatusRequest));
 const REQUEST_TIMEOUT = Duration.seconds(5);
 
 const requestText = (options: NodeHttp.RequestOptions, payload?: string) =>
@@ -92,7 +97,7 @@ const requestText = (options: NodeHttp.RequestOptions, payload?: string) =>
 export const probeIter8Service = Effect.fn("Iter8Instances.probeService")(function* (
   home: Iter8InstanceHome,
 ): Effect.fn.Return<Iter8ServiceStatus | null> {
-  const payload = JSON.stringify({ identities: [], owner: null });
+  const payload = encodeStatusRequest({ identities: [], owner: null });
   const text = yield* requestText(
     {
       socketPath: NodePath.join(home.home, "control.sock"),

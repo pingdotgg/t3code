@@ -28,7 +28,7 @@ const collectChanges = Effect.fnUntraced(function* (options: {
   return { watcher, seen };
 });
 
-const pending = (seen: Queue.Queue<void>) => Queue.size(seen);
+const pending = <A>(queue: Queue.Queue<A>) => Queue.size(queue);
 
 it.layer(NodeServices.layer)("directory watcher", (it) => {
   it.effect("emits one change after a wake's delay and none before", () =>

@@ -2,7 +2,7 @@
 import * as NodeHttp from "node:http";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -234,7 +234,7 @@ it.live.each([
       response.writeHead(code).end(JSON.stringify(answer));
     });
     const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Expected a TCP address");
+    assert(address !== null && typeof address !== "string", "Expected a TCP address");
     const { port } = address;
     const target = { pageId: "pg1", port, token: "page-token" };
     const pools = [
