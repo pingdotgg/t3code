@@ -221,3 +221,42 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
 });
+
+it("shows the hidden queued count on the collapse toggle and expands all items", async () => {
+  setup();
+  const buildQueuedRuns = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      run: { id: `run:queued-${index + 1}`, userMessageId: `message:queued-${index + 1}` },
+      text: `Queued message ${index + 1}`,
+      attachments: [],
+    }));
+
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: buildQueuedRuns(3),
+  };
+  await using screen = await renderQueue();
+  expect(page.getByRole("button", { name: /more queued/ }).query()).toBeNull();
+  await expect.element(page.getByText("Queued message 3", { exact: true })).toBeVisible();
+
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: buildQueuedRuns(5),
+  };
+  await screen.rerender(<QueuedRunsControl {...baseProps} />);
+
+  const expandButton = page.getByRole("button", { name: "Show 3 more queued" });
+  await expect.element(expandButton).toBeVisible();
+  await expect.element(page.getByText("Queued message 2", { exact: true })).toBeVisible();
+  expect(page.getByText("Queued message 3", { exact: true }).query()).toBeNull();
+
+  await expandButton.click();
+  await expect.element(page.getByRole("button", { name: "Show fewer" })).toBeVisible();
+  await expect.element(page.getByText("Queued message 5", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Show fewer" }).click();
+  await expect.element(page.getByRole("button", { name: "Show 3 more queued" })).toBeVisible();
+  expect(page.getByText("Queued message 5", { exact: true }).query()).toBeNull();
+});
