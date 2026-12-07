@@ -304,6 +304,7 @@ export function UsageScreen() {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: m(msg({ context: "screen title" })`Usage`) }}
+        railCompose
         {...(showEnvironmentFilter ? { filters: environmentFilter } : {})}
       />
       <List
@@ -443,7 +444,7 @@ function ChartCard(props: {
   const axisLabel = (index: number, day: string) =>
     props.isPast24Hours
       ? formatHourShort(props.days[index] ?? "", props.timeZone)
-      : formatDayShort(day);
+      : formatDayShort(day, locale);
 
   const chartDays = buildChartDays(props.days, props.daily, props.metric);
   const scrubbed =

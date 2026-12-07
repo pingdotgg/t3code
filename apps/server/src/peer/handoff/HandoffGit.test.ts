@@ -1408,17 +1408,36 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const handoff = yield* HandoffGit.HandoffGit;
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+        // A developer's global core.hooksPath must not receive the hooks this test installs.
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-home-" });
+        const globalHooks = path.join(home, "global-hooks");
+        yield* fileSystem.makeDirectory(globalHooks);
+        yield* fileSystem.writeFileString(
+          path.join(home, "gitconfig"),
+          `[core]\n\thooksPath = ${globalHooks}\n`,
+        );
+        const env = process.env;
+        const previousGlobal = env.GIT_CONFIG_GLOBAL;
+        env.GIT_CONFIG_GLOBAL = path.join(home, "gitconfig");
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (previousGlobal === undefined) delete env.GIT_CONFIG_GLOBAL;
+            else env.GIT_CONFIG_GLOBAL = previousGlobal;
+          }),
+        );
         const { laptop, box, outDir } = yield* repos;
         yield* workOnLaptop(laptop);
         const ran = path.join(path.dirname(box), "hook-ran");
         const installHook = (repo: string, name: string) =>
           Effect.gen(function* () {
-            const hooks = yield* sh(repo, [
+            // `--git-path hooks` would follow a global core.hooksPath; keep hooks in this repo.
+            const gitDir = yield* sh(repo, [
               "rev-parse",
               "--path-format=absolute",
-              "--git-path",
-              "hooks",
+              "--git-common-dir",
             ]);
+            const hooks = path.join(gitDir, "hooks");
+            yield* sh(repo, ["config", "core.hooksPath", hooks]);
             const hook = path.join(hooks, name);
             yield* fileSystem.makeDirectory(hooks, { recursive: true });
             yield* fileSystem.writeFileString(hook, `#!/bin/sh\ntouch "${ran}"\nexit 1\n`);
@@ -1455,6 +1474,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* applied.undo;
         assert.isFalse(yield* fileSystem.exists(ran));
         assert.equal(yield* sh(box, ["rev-parse", "fix/login"]), moved);
+        assert.deepEqual(yield* fileSystem.readDirectory(globalHooks), []);
       }),
     ),
   );
