@@ -276,6 +276,10 @@ export type ProjectionSettlementCandidate = Pick<
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
+    /** When the pipeline run this thread belongs to ended. */
+    readonly pipelineRunEndedAt?: DateTime.Utc | null;
+    /** A step of a run whose parent is settled; it settles with the run. */
+    readonly settlesWithPipelineParent?: boolean;
   };
 
 const ProjectionCheckpointContext = Schema.Struct({
@@ -1505,6 +1509,8 @@ type SettlementThreadRow = Pick<
   | "latest_user_message_at"
 > & {
   readonly latest_resuming_message_at: string | null;
+  readonly pipeline_run_completed_at: string | null;
+  readonly pipeline_parent_settled: number | null;
 };
 
 type ShellRunItemCountRow = {
@@ -11014,7 +11020,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
-              ) AS latest_resuming_message_at
+              ) AS latest_resuming_message_at,
+              pipeline_run.completed_at AS pipeline_run_completed_at,
+              (
+                json_extract(t.payload_json, '$.pipeline.stepId') IS NOT NULL
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_threads pipeline_parent
+                  WHERE pipeline_parent.thread_id = pipeline_run.parent_thread_id
+                    AND pipeline_parent.deleted_at IS NULL
+                    AND json_extract(pipeline_parent.payload_json, '$.settledOverride') = 'settled'
+                )
+              ) AS pipeline_parent_settled
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
               SELECT latest.run_id FROM orchestration_v2_projection_runs latest
@@ -11023,7 +11039,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY latest.ordinal DESC, latest.run_id DESC
               LIMIT 1
             )
+            LEFT JOIN pipeline_runs pipeline_run
+              ON pipeline_run.run_id = json_extract(t.payload_json, '$.pipeline.runId')
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
+              -- A live run stays in view as one unit until its parent is settled.
+              AND (
+                pipeline_run.run_id IS NULL
+                OR pipeline_run.status NOT IN ('running', 'paused')
+                OR pipeline_parent_settled
+              )
               AND json_extract(t.payload_json, '$.archivedAt') IS NULL
               AND json_extract(t.payload_json, '$.settledOverride') IS NULL
               AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
@@ -11140,6 +11164,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     row.latest_resuming_message_at === null
                       ? null
                       : DateTime.makeUnsafe(row.latest_resuming_message_at),
+                  pipelineRunEndedAt:
+                    row.pipeline_run_completed_at === null
+                      ? null
+                      : DateTime.makeUnsafe(row.pipeline_run_completed_at),
+                  settlesWithPipelineParent: row.pipeline_parent_settled === 1,
                   activityRunStatus: null,
                   activityRunStartedAt: null,
                   pendingRuntimeRequest: null,

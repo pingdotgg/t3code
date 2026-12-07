@@ -517,7 +517,7 @@ describe("buildThreadListV2Items", () => {
     });
   });
 
-  it("keeps a settled pipeline out of Settled while a step works or needs the user", () => {
+  it("settles a pipeline as one unit unless a step works or needs the user", () => {
     const run = { runId: "run-1" as never };
     const flow = makeThread({
       id: ThreadId.make("flow"),
@@ -526,7 +526,7 @@ describe("buildThreadListV2Items", () => {
       settledOverride: "settled",
       settledAt: "2026-06-01T00:00:00.000Z",
     });
-    const build = (step: Partial<EnvironmentThreadShell>, working = false) =>
+    const build = (step: Partial<EnvironmentThreadShell>, working = false, paused = false) =>
       buildThreadListV2Items({
         threads: [
           flow,
@@ -544,9 +544,29 @@ describe("buildThreadListV2Items", () => {
         workingShelfExpanded: true,
         expandedPipelineKeys: [`${environmentId}:flow`],
         isWorking: (thread) => working && thread.id === "one",
+        pipelineRuns: indexPipelineLiveRuns([
+          {
+            environmentId,
+            runs: paused ? [{ id: "run-1" as never, status: "paused", steps: [] } as never] : [],
+          },
+        ]),
       });
 
     expect(build({}).settledCount).toBe(1);
+    const lingering = build(
+      {
+        runtime: null,
+        latestRun: { completedAt: "2026-06-01T23:00:00.000Z" } as never,
+        pendingBackgroundTasks: [{ taskId: "dev-server", kind: "command" }],
+      },
+      false,
+      true,
+    );
+    expect(lingering.settledCount).toBe(1);
+    expect(lingering.items.map((item) => [item.thread.id, item.variant])).toEqual([
+      ["flow", "slim"],
+      ["one", "slim"],
+    ]);
     const waiting = build({ hasPendingUserInput: true });
     expect(waiting.settledCount).toBe(0);
     expect(waiting.items.map((item) => item.thread.id)).toEqual(["flow", "one"]);

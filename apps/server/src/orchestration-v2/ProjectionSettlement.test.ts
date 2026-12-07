@@ -5,6 +5,7 @@ import {
   NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
+  PipelineRunId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -519,5 +520,57 @@ it.effect("sql: a finished subagent waits for its active parent to hold the resu
       }
     }
     assert.deepEqual(new Set(yield* ids()), new Set([parent, child]));
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: a pipeline run settles as one unit with its parent", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const runId = PipelineRunId.make("pipeline-run:settlement");
+    const parent = yield* createThread("pipeline-parent", { pipeline: { runId, stepId: null } });
+    const step = yield* createThread("pipeline-step", { pipeline: { runId, stepId: "one" } });
+    const setRun = (status: string, completedAt: string | null) =>
+      sql`INSERT INTO pipeline_runs (run_id, definition_json, project_id, parent_thread_id, input,
+          workspace_strategy_json, status, current_step_index, created_by, creation_source,
+          created_at, updated_at, completed_at)
+        VALUES (${runId}, '{}', 'project:settlement', ${parent}, '', '{}', ${status}, 0, 'user',
+          'web', ${DateTime.formatIso(old)}, ${DateTime.formatIso(now)}, ${completedAt})
+        ON CONFLICT (run_id) DO UPDATE SET status = excluded.status,
+          completed_at = excluded.completed_at`;
+    const candidates = () =>
+      store
+        .getSettlementCandidates()
+        .pipe(
+          Effect.map((rows) =>
+            rows.map((row) => [row.id, row.settlesWithPipelineParent ?? false] as const),
+          ),
+        );
+
+    yield* setRun("paused", null);
+    assert.deepEqual(yield* candidates(), []);
+
+    yield* setRun("completed", DateTime.formatIso(now));
+    assert.deepEqual(yield* candidates(), [
+      [parent, false],
+      [step, false],
+    ]);
+    const [parentRow] = yield* store.getSettlementCandidates(parent);
+    assert.deepEqual(parentRow?.pipelineRunEndedAt, now);
+
+    yield* setRun("paused", null);
+    yield* store.apply({
+      id: EventId.make("event:settlement:pipeline-parent:settled"),
+      type: "thread.settled",
+      threadId: parent,
+      occurredAt: now,
+      payload: {
+        ...(yield* store.getThread(parent)),
+        settledOverride: "settled",
+        settledAt: now,
+        updatedAt: now,
+      },
+    });
+    assert.deepEqual(yield* candidates(), [[step, true]]);
   }).pipe(Effect.provide(layerSql)),
 );
