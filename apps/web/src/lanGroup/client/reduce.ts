@@ -85,6 +85,11 @@ export function applyLanGroupStreamItem(
         },
       };
     }
+    case "task-change.upserted":
+      return {
+        ...state,
+        snapshot: { ...next, taskChanges: upsertBy(next.taskChanges ?? [], event.proposal) },
+      };
     case "job.offered":
     case "job.withdrawn":
     case "job.answered":

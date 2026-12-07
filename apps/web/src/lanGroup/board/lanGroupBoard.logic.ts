@@ -222,6 +222,30 @@ export function canRemove(
   );
 }
 
+/**
+ * What I may change on a task as its requester or the group owner: anything before it starts,
+ * all but who it is for after its AI failed. The host also counts a round its AI took as started.
+ */
+export function taskChangeAccess(
+  task: LanGroupTask,
+  me: LanGroupMemberId,
+  ownerId: LanGroupMemberId,
+): "any" | "content" | null {
+  if (isRemoved(task) || task.column !== "todo") return null;
+  if (me !== ownerId && me !== task.requestedBy) return null;
+  return isAiWork(task) && currentStage(task) === "failed" ? "content" : "any";
+}
+
+/** The titles of the tasks on the board that wait on this one or review it. */
+export const waitingTitles = (task: LanGroupTask, byId: TaskById) =>
+  [...byId.values()].flatMap((other) =>
+    other.id !== task.id &&
+    !isRemoved(other) &&
+    (other.waitsOn.includes(task.id) || other.reviews.includes(task.id))
+      ? [other.title]
+      : [],
+  );
+
 /** Whether I can hand my own task to my AI: a person's open work task for me, and I offer one. */
 export function canHandToMyAi(
   task: LanGroupTask,

@@ -29,7 +29,9 @@ import {
   sharedRequirement,
   taskNumbers,
   tasksByColumn,
+  taskChangeAccess,
   todoItems,
+  waitingTitles,
   waitTitles,
 } from "./lanGroupBoard.logic";
 
@@ -270,6 +272,24 @@ describe("group board view", () => {
     const alone = indexTasks([failed]);
     expect(canRemove(failed, ZHANGSAN, ZHANGSAN, alone)).toBe(true);
     expect(canRemove(failed, LISI, ZHANGSAN, alone)).toBe(false);
+  });
+
+  it("lets the requester or the owner change a task until it starts, and says what waits on it", () => {
+    const failed = { ...board02[2]!, column: "todo" as const, progress: failedRound(0) };
+    const review = board02.find((entry) => entry.id === T4)!;
+    // 张三 asked for these tasks and owns the group; 小王 neither.
+    expect(taskChangeAccess(review, ZHANGSAN, ZHANGSAN)).toBe("any");
+    expect(taskChangeAccess({ ...review, requestedBy: XIAOWANG }, XIAOWANG, ZHANGSAN)).toBe("any");
+    expect(taskChangeAccess(review, XIAOWANG, ZHANGSAN)).toBeNull();
+    // At work, or off the board: no more changes. Failed: all but who it is for.
+    expect(taskChangeAccess(board02[2]!, ZHANGSAN, ZHANGSAN)).toBeNull();
+    expect(taskChangeAccess(failed, ZHANGSAN, ZHANGSAN)).toBe("content");
+    expect(
+      taskChangeAccess({ ...review, archivedAt: "2026-12-04T03:00:00.000Z" }, ZHANGSAN, ZHANGSAN),
+    ).toBeNull();
+    const byId = indexTasks(board02);
+    expect(waitingTitles(failed, byId)).toEqual([review.title]);
+    expect(waitingTitles(review, byId)).toEqual([]);
   });
 
   it("lists who a task can go to, and lets only my own AI take my task", () => {

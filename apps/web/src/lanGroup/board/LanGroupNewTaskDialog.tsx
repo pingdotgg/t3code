@@ -31,13 +31,15 @@ import { sendLanGroupCommand } from "../client/hooks";
 import { assigneeChoices, assigneeKey } from "./lanGroupBoard.logic";
 
 /**
- * "New task" on the board, and "hand on when done" in a task's detail (the new task waits on
- * that one): a title, details, what counts as done, and a person, someone's AI or the group AI.
+ * "New task" on the board, "hand on when done" in a task's detail (the new task waits on that
+ * one), and "edit" of a task that has not started: a title, details, what counts as done, and a
+ * person, someone's AI or the group AI.
  */
 export function LanGroupNewTaskDialog({
   groupId,
   snapshot,
   after,
+  editing,
   onClose,
   onCreated,
 }: {
@@ -45,16 +47,24 @@ export function LanGroupNewTaskDialog({
   readonly snapshot: LanGroupSnapshot;
   /** The task the new one comes after. */
   readonly after?: LanGroupTask;
+  /** The task to change instead of adding one; who it is for stays when it may not change. */
+  readonly editing?: { readonly task: LanGroupTask; readonly assigneeFixed: boolean };
   readonly onClose: () => void;
-  readonly onCreated: (taskId: LanGroupTaskId) => void;
+  readonly onCreated?: (taskId: LanGroupTaskId) => void;
 }) {
   const gt = useGT();
   const formId = useId();
-  const choices = assigneeChoices(snapshot.members);
-  const [title, setTitle] = useState("");
-  const [details, setDetails] = useState("");
-  const [criteria, setCriteria] = useState("");
-  const [assignee, setAssignee] = useState<LanGroupAssignee>({ type: "group-ai" });
+  const original = editing?.task;
+  // A review stays with a person.
+  const choices = assigneeChoices(snapshot.members).filter(
+    (choice) => original?.kind !== "review" || choice.type === "member",
+  );
+  const [title, setTitle] = useState(original?.title ?? "");
+  const [details, setDetails] = useState(original?.details ?? "");
+  const [criteria, setCriteria] = useState(original?.acceptanceCriteria.join("\n") ?? "");
+  const [assignee, setAssignee] = useState<LanGroupAssignee>(
+    original?.assignee ?? { type: "group-ai" },
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ready = title.trim() !== "" && !submitting;
@@ -75,21 +85,34 @@ export function LanGroupNewTaskDialog({
     if (!ready) return;
     setSubmitting(true);
     setError(null);
+    const acceptanceCriteria = criteria
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
     try {
+      if (original !== undefined) {
+        await sendLanGroupCommand(groupId, {
+          type: "task.update",
+          taskId: original.id,
+          title: title.trim(),
+          details: details.trim(),
+          acceptanceCriteria,
+          ...(assigneeKey(assignee) === assigneeKey(original.assignee) ? {} : { assignee }),
+        });
+        onClose();
+        return;
+      }
       const result = await sendLanGroupCommand(groupId, {
         type: "task.create",
         title: title.trim(),
         details: details.trim(),
-        acceptanceCriteria: criteria
-          .split("\n")
-          .map((line) => line.trim())
-          .filter((line) => line !== ""),
+        acceptanceCriteria,
         assignee,
         waitsOn: after === undefined ? [] : [after.id],
       });
       const created = result.taskIds?.[0];
       onClose();
-      if (created !== undefined) onCreated(created);
+      if (created !== undefined) onCreated?.(created);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
       setSubmitting(false);
@@ -106,12 +129,20 @@ export function LanGroupNewTaskDialog({
       <DialogPopup className="max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            {after === undefined ? <T>New task</T> : <T>Hand on when done</T>}
+            {original !== undefined ? (
+              <T>Edit task</T>
+            ) : after === undefined ? (
+              <T>New task</T>
+            ) : (
+              <T>Hand on when done</T>
+            )}
           </DialogTitle>
           <DialogDescription>
-            {after === undefined
-              ? gt("It goes onto the group board in to-do.")
-              : gt("The new task starts once “{title}” is done.", { title: after.title })}
+            {original !== undefined
+              ? gt("If its AI has not taken it yet, the AI gets the new version.")
+              : after === undefined
+                ? gt("It goes onto the group board in to-do.")
+                : gt("The new task starts once “{title}” is done.", { title: after.title })}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel scrollFade={false}>
@@ -141,6 +172,7 @@ export function LanGroupNewTaskDialog({
               {gt("For", { $context: "who a new group task goes to" })}
               <Select
                 value={assigneeKey(assignee)}
+                disabled={editing?.assigneeFixed === true}
                 onValueChange={(key) => {
                   const chosen = choices.find((choice) => assigneeKey(choice) === key);
                   if (chosen !== undefined) setAssignee(chosen);
@@ -157,6 +189,11 @@ export function LanGroupNewTaskDialog({
                   ))}
                 </SelectPopup>
               </Select>
+              {editing?.assigneeFixed === true ? (
+                <span className="text-xs font-normal text-muted-foreground">
+                  {gt("Who it is for can only change before it starts.")}
+                </span>
+              ) : null}
             </div>
             {error !== null ? (
               <p role="alert" className="text-sm text-destructive-foreground">
@@ -170,7 +207,11 @@ export function LanGroupNewTaskDialog({
             <T>Cancel</T>
           </Button>
           <Button type="submit" form={formId} disabled={!ready}>
-            <T context="button, puts a new task on the group board">Add task</T>
+            {original !== undefined ? (
+              <T context="button, saves changes to a group task">Save</T>
+            ) : (
+              <T context="button, puts a new task on the group board">Add task</T>
+            )}
           </Button>
         </DialogFooter>
       </DialogPopup>

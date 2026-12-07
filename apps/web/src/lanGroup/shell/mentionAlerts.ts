@@ -139,6 +139,8 @@ export function messageSnippet(message: LanGroupMessage, resolve: MessageResolve
       return resolve(msg("Drafted tasks for the group owner to confirm"));
     case "job-request":
       return resolve(msg("An AI at work needs someone to approve or answer"));
+    case "task-change":
+      return resolve(msg("An AI proposes to change a task"));
     default:
       return "";
   }

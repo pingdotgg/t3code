@@ -12,6 +12,7 @@ import {
   BotIcon,
   CheckIcon,
   CornerDownRightIcon,
+  PencilIcon,
   RotateCcwIcon,
   Trash2Icon,
   Undo2Icon,
@@ -19,6 +20,15 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../../components/ui/alert-dialog";
 import { Button } from "../../components/ui/button";
 import { Textarea } from "../../components/ui/textarea";
 import { cn } from "../../lib/utils";
@@ -35,6 +45,8 @@ import {
   myTaskAction,
   pendingWaitTitles,
   reviewOf,
+  taskChangeAccess,
+  waitingTitles,
 } from "./lanGroupBoard.logic";
 import { LanGroupHandToMyAiDialog } from "./LanGroupHandToMyAiDialog";
 import { LanGroupNewTaskDialog } from "./LanGroupNewTaskDialog";
@@ -43,7 +55,8 @@ import { usePendingAiRequests } from "./localAi";
 /**
  * What I can do on a task, where I see it: complete my own task, pass or send back my review,
  * accept or decline a job my AI waits on, retry or remove a failed round, hand my task to my AI,
- * and (in the detail) add the task that follows it. The host checks the same rules again.
+ * and (in the detail) add the task that follows it, or edit or delete a task I asked for (or own
+ * the group) that has not started or failed. The host checks the same rules again.
  */
 export function LanGroupTaskActions({
   groupId,
@@ -66,10 +79,12 @@ export function LanGroupTaskActions({
   const [saving, setSaving] = useState(false);
   const [outcome, setOutcome] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"hand-on" | "my-ai" | null>(null);
+  const [dialog, setDialog] = useState<"hand-on" | "my-ai" | "edit" | "delete" | null>(null);
   const { me, members } = snapshot;
   const ownerId = snapshot.group.ownerMemberId;
   const byId = indexTasks(snapshot.tasks);
+  // Editing and deleting happen in the task detail.
+  const changeAccess = onSelectTask === undefined ? null : taskChangeAccess(task, me, ownerId);
   const action = myTaskAction(task, me, byId);
   // The review of AI work is acted on where the work is shown, too.
   const linkedReview = isAiWork(task) ? reviewOf(task, byId) : null;
@@ -82,7 +97,8 @@ export function LanGroupTaskActions({
   const jobId = lanGroupJobId(task.id, task.round);
   const approval = isMyAi(task, me, ownerId) && pending.some((request) => request.job.id === jobId);
   const retry = canRetry(task, me, ownerId);
-  const remove = canRemove(task, me, ownerId, byId);
+  // Where deleting is offered, it covers removing a failed task.
+  const remove = changeAccess === null && canRemove(task, me, ownerId, byId);
   const toMyAi = !isLanGroupBrowserPage() && canHandToMyAi(task, me, members);
   const handOn = onSelectTask !== undefined && task.archivedAt == null;
   const mine = task.assignee.type === "member" && task.assignee.memberId === me;
@@ -282,6 +298,23 @@ export function LanGroupTaskActions({
               {gt("Hand on when done…")}
             </Button>
           ) : null}
+          {changeAccess !== null ? (
+            <>
+              <Button size="xs" variant="ghost" disabled={saving} onClick={() => setDialog("edit")}>
+                <PencilIcon />
+                {gt("Edit…", { $context: "change a group task's title, details or assignee" })}
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={saving}
+                onClick={() => setDialog("delete")}
+              >
+                <Trash2Icon />
+                {gt("Delete…", { $context: "take a group task off the board for good" })}
+              </Button>
+            </>
+          ) : null}
         </div>
       ) : null}
       {action === null && review === null && blockedBy.length > 0 ? (
@@ -317,7 +350,92 @@ export function LanGroupTaskActions({
           onDone={() => setOutcome(gt("Handed to your AI. It takes the task when it is ready."))}
         />
       ) : null}
+      {dialog === "edit" && changeAccess !== null ? (
+        <LanGroupNewTaskDialog
+          groupId={groupId}
+          snapshot={snapshot}
+          editing={{ task, assigneeFixed: changeAccess === "content" }}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+      {dialog === "delete" ? (
+        <DeleteTaskDialog
+          title={task.title}
+          waiting={waitingTitles(task, byId)}
+          onClose={() => setDialog(null)}
+          onDelete={() =>
+            sendLanGroupCommand(groupId, { type: "task.delete", taskId: task.id }).then(() =>
+              setOutcome(gt("Deleted. The task is off the board.")),
+            )
+          }
+        />
+      ) : null}
     </div>
+  );
+}
+
+/** Asks before deleting; while other tasks wait on this one, says which and deletes nothing. */
+function DeleteTaskDialog({
+  title,
+  waiting,
+  onClose,
+  onDelete,
+}: {
+  readonly title: string;
+  readonly waiting: ReadonlyArray<string>;
+  readonly onClose: () => void;
+  readonly onDelete: () => Promise<void>;
+}) {
+  const gt = useGT();
+  const [deleting, setDeleting] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const confirm = async () => {
+    setDeleting(true);
+    setFailure(null);
+    try {
+      await onDelete();
+      onClose();
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error));
+      setDeleting(false);
+    }
+  };
+  return (
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{gt("Delete “{title}”?", { title })}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {waiting.length > 0
+              ? gt("It cannot be deleted while other tasks wait on it: {titles}.", {
+                  titles: waiting.map((entry) => `“${entry}”`).join(", "),
+                })
+              : gt(
+                  "It leaves the group board and never counts as done. If its AI has not taken it yet, the AI no longer gets it.",
+                )}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {failure !== null ? (
+          <p role="alert" className="px-6 text-sm text-destructive-foreground">
+            {failure}
+          </p>
+        ) : null}
+        <AlertDialogFooter>
+          <AlertDialogClose render={<Button variant="outline" />}>{gt("Cancel")}</AlertDialogClose>
+          {waiting.length === 0 ? (
+            <Button variant="destructive" disabled={deleting} onClick={() => void confirm()}>
+              <Trash2Icon />
+              {gt("Delete", { $context: "confirm taking a group task off the board" })}
+            </Button>
+          ) : null}
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
   );
 }
 

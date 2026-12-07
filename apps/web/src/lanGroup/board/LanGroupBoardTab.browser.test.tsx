@@ -52,7 +52,14 @@ interface FakeGroup extends Disposable {
 }
 
 /** The fake host leaves these to the test: it records them, and adds a task for task.create. */
-const RECORDED = new Set(["task.create", "task.assignToMyAi", "task.retry", "task.remove"]);
+const RECORDED = new Set([
+  "task.create",
+  "task.assignToMyAi",
+  "task.retry",
+  "task.remove",
+  "task.update",
+  "task.delete",
+]);
 
 /**
  * The prototypes' fake group as `who` sees it, the page's client for one test; `atReview` starts
@@ -331,5 +338,84 @@ describe("LanGroupBoardTab", () => {
     expect(group.sent).toEqual([
       { type: "task.assignToMyAi", taskId: "task-sign-off", aiModel: null },
     ]);
+  });
+
+  it("lets the task's requester edit and delete it before it starts, and nobody else", async () => {
+    using group = fakeGroup("zhangsan", false);
+    await page.viewport(1240, 860);
+    await using screen = await render(<Board initial={REVIEW} />);
+
+    await page.getByRole("button", { name: "Edit…" }).click();
+    const title = page.getByRole("textbox", { name: "Title" });
+    await expect.element(title).toHaveValue("验收 Excel 导出");
+    await title.fill("验收 Excel 和 CSV 导出");
+    await page.getByRole("button", { name: "Save" }).click();
+    expect(group.sent[0]).toEqual({
+      type: "task.update",
+      taskId: REVIEW,
+      title: "验收 Excel 和 CSV 导出",
+      details: "核对文件、字段和金额格式。",
+      acceptanceCriteria: [
+        "下载的 .xlsx 文件能用 Excel 打开",
+        "表头依次为订单号、金额、下单时间",
+        "金额保留两位小数，空数据只导出表头",
+      ],
+    });
+
+    await page.getByRole("button", { name: "Delete…" }).click();
+    await expect
+      .element(screen.getByText(/^It leaves the group board and never counts as done/))
+      .toBeVisible();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    expect(group.sent[1]).toEqual({ type: "task.delete", taskId: REVIEW });
+    await expect.element(screen.getByText("Deleted. The task is off the board.")).toBeVisible();
+  });
+
+  it("offers no editing once the AI is at work, nor to someone else's task", async () => {
+    {
+      using _group = fakeGroup("zhangsan", false);
+      await page.viewport(1240, 860);
+      await using screen = await render(<Board initial={TESTS} />);
+      await expect.element(screen.getByText("Checks running")).toBeVisible();
+      await expect.element(page.getByRole("button", { name: "Edit…" })).not.toBeInTheDocument();
+    }
+    // 李四 neither asked for the review nor owns the group.
+    using _group = fakeGroup("lisi", false);
+    await using screen = await render(<Board initial={REVIEW} />);
+    await expect.element(screen.getByText("Task details")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Edit…" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Delete…" })).not.toBeInTheDocument();
+  });
+
+  it("names what waits on a failed task before deleting it, and keeps who it is for", async () => {
+    using group = fakeGroup("zhangsan", false, (tasks) =>
+      tasks.map((task) =>
+        task.id === TESTS && task.progress !== null
+          ? { ...task, column: "todo", progress: { ...task.progress, stage: "failed" } }
+          : task,
+      ),
+    );
+    await page.viewport(1240, 860);
+    await using screen = await render(<Board initial={TESTS} />);
+
+    await page.getByRole("button", { name: "Delete…" }).click();
+    await expect
+      .element(
+        screen.getByText("It cannot be deleted while other tasks wait on it: “验收 Excel 导出”."),
+      )
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Delete", exact: true }))
+      .not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Cancel" }).click();
+
+    await page.getByRole("button", { name: "Edit…" }).click();
+    await expect
+      .element(page.getByRole("combobox", { name: "Who the task is for" }))
+      .toBeDisabled();
+    await expect
+      .element(screen.getByText("Who it is for can only change before it starts."))
+      .toBeVisible();
+    expect(group.sent).toEqual([]);
   });
 });

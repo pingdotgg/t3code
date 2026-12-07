@@ -1,5 +1,6 @@
 import type {
   LanGroupCommand,
+  LanGroupEvent,
   LanGroupId,
   LanGroupJobRequest,
   LanGroupMemberId,
@@ -143,15 +144,12 @@ export function testLanGroupClient(
     updatePersonalAi: async () => personalAi!,
     decidePersonalAi: async () => undefined,
   };
-  /** The host publishes a request as it now stands. */
-  const upsert = (request: LanGroupJobRequest) => {
+  /** The host publishes a change. */
+  const emit = (event: LanGroupEvent) => {
     seq += 1;
-    for (const listener of listeners) {
-      listener({
-        type: "event",
-        envelope: { seq, event: { type: "job-request.upserted", request } },
-      });
-    }
+    for (const listener of listeners) listener({ type: "event", envelope: { seq, event } });
   };
-  return { client, commands, upsert };
+  /** The host publishes a request as it now stands. */
+  const upsert = (request: LanGroupJobRequest) => emit({ type: "job-request.upserted", request });
+  return { client, commands, upsert, emit };
 }
