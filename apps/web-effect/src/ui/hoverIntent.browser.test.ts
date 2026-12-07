@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
-import { commands, page } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import * as PreviewCard from "./PreviewCard.ts";
 import * as Tooltip from "./Tooltip.ts";
@@ -56,11 +56,14 @@ const openPopupWith = (text: string) =>
 const travel = async (
   from: { readonly x: number; readonly y: number },
   to: { readonly x: number; readonly y: number },
+  // What happens with the pointer at `to`, before time moves again.
+  then?: () => Promise<void>,
 ) => {
   await commands.movePointer(from.x, from.y, 1);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
     await commands.movePointer(to.x, to.y, 12);
+    await then?.();
   } finally {
     vi.useRealTimers();
   }
@@ -242,6 +245,44 @@ it.live("hands a shared hover card to the row the pointer moves straight onto", 
       const rowB = rectOf("Row B");
       await commands.movePointer(rowB.left + 20, rowB.top + rowB.height / 2, 4);
       await expect.element(page.getByText("Card for row-b")).toBeVisible();
+    });
+  }),
+);
+
+/** Opens the top row's tooltip, then stops the pointer halfway along its diagonal trip there. */
+const stopHalfwayToTopTooltip = async (then: () => Promise<void>) => {
+  const top = rectOf("Top row");
+  await commands.movePointer(top.left + 20, top.top + top.height / 2, 1);
+  const link = page.getByRole("button", { name: "PR #7580" });
+  await expect.element(link).toBeVisible();
+  const target = link.element().getBoundingClientRect();
+  const from = { x: top.left + top.width * 0.6, y: top.bottom - 2 };
+  const to = { x: target.left + 8, y: target.top + target.height / 2 };
+  await travel(from, { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, then);
+};
+
+it.live("Escape closes a tooltip while the pointer is on its way to it", () =>
+  Effect.gen(function* () {
+    yield* mount((container) => BrowserHost.mount(Rows, {}, container));
+    yield* step(async () => {
+      await stopHalfwayToTopTooltip(async () => {
+        expect(openPopupWith("Top row details")).toBe(true);
+        await userEvent.keyboard("{Escape}");
+      });
+      await expect.poll(() => openPopupWith("Top row details")).toBe(false);
+    });
+  }),
+);
+
+it.live("a press outside closes a tooltip while the pointer is on its way to it", () =>
+  Effect.gen(function* () {
+    yield* mount((container) => BrowserHost.mount(Rows, {}, container));
+    yield* step(async () => {
+      await stopHalfwayToTopTooltip(async () => {
+        expect(openPopupWith("Top row details")).toBe(true);
+        await commands.pressPointer();
+      });
+      await expect.poll(() => openPopupWith("Top row details")).toBe(false);
     });
   }),
 );

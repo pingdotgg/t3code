@@ -1,4 +1,4 @@
-import { Mount, UiSchema, View, type Component } from "effect/ui";
+import { Component, Mount, UiSchema, View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   PreviewCard as KitPreviewCard,
@@ -25,12 +25,15 @@ const RootMessage = UiSchema.TaggedEnum({
   LeftSafePolygon: { over: Schema.NullOr(Schema.String) },
 });
 
+// The kit's own close requests carry an Escape's or outside press's reason, so `Dismissed` is moot.
 const fromHoverIntent = (intent: HoverIntent) =>
   intent._tag === "Departed"
     ? RootMessage.DepartedTrigger()
     : intent._tag === "Reached"
       ? RootMessage.ReachedPopup()
-      : RootMessage.LeftSafePolygon({ over: intent.over });
+      : intent._tag === "Left"
+        ? RootMessage.LeftSafePolygon({ over: intent.over })
+        : Component.noop;
 
 /**
  * ui-kit's `PreviewCard` with apps/web's hover intent: once the pointer leaves the card's trigger

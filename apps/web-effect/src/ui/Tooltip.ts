@@ -138,6 +138,7 @@ const RootMessage = UiSchema.TaggedEnum({
   DepartedTrigger: {},
   ReachedPopup: {},
   LeftSafePolygon: {},
+  Dismissed: {},
   HoveredTrigger: { hovered: Schema.Boolean },
   ChangedGroupTravel: { traveling: Schema.Boolean },
 });
@@ -147,7 +148,9 @@ const fromHoverIntent = (intent: HoverIntent) =>
     ? RootMessage.DepartedTrigger()
     : intent._tag === "Reached"
       ? RootMessage.ReachedPopup()
-      : RootMessage.LeftSafePolygon();
+      : intent._tag === "Left"
+        ? RootMessage.LeftSafePolygon()
+        : RootMessage.Dismissed();
 
 /**
  * ui-kit's `Tooltip` with apps/web's hover intent, for a consumer that owns `open`. Once the
@@ -208,6 +211,11 @@ export const Root = Html.component({
     DepartedTrigger: ($) => ($.props.open ? $.evolve({ traveling: true }) : $.model),
     ReachedPopup: ($) => $.evolve({ traveling: false }),
     LeftSafePolygon: ($) =>
+      $.model.traveling
+        ? $.evolve({ traveling: false }).emit(TooltipEvents.RequestedClose())
+        : $.model,
+    // The kit asks to close on these too, but its request was refused while traveling.
+    Dismissed: ($) =>
       $.model.traveling
         ? $.evolve({ traveling: false }).emit(TooltipEvents.RequestedClose())
         : $.model,

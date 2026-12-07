@@ -202,6 +202,11 @@ const browserTestProject = {
         movePointer: async ({ page }, x: number, y: number, steps: number) => {
           await page.mouse.move(x, y, { steps });
         },
+        // A press and release where the pointer is, without moving it first as a click would.
+        pressPointer: async ({ page }) => {
+          await page.mouse.down();
+          await page.mouse.up();
+        },
       },
     },
   },

@@ -9,12 +9,14 @@ import { trackSafePolygon, type SafePolygonSide } from "../lib/safePolygon.ts";
 /**
  * How the pointer's trip from a popup's trigger toward the popup goes: it `Departed` into the
  * safe polygon, `Reached` the popup or came back, or `Left` the polygon, over the trigger with id
- * `over` (one of the popup's other triggers) or over none.
+ * `over` (one of the popup's other triggers) or over none. `Dismissed` is Escape, or a press
+ * outside the popup and its trigger, which a kit close request doesn't tell apart from a hover's.
  */
 export const HoverIntent = UiSchema.TaggedEnum({
   Departed: {},
   Reached: {},
   Left: { over: Schema.NullOr(Schema.String) },
+  Dismissed: {},
 });
 export type HoverIntent = typeof HoverIntent.Type;
 
@@ -117,11 +119,31 @@ export const TrackHoverIntent = Mount.makeStream(
           stopTrip = tracker.stop;
           Queue.offerUnsafe(queue, HoverIntent.Departed());
         };
+        const onPress = (event: MouseEvent) => {
+          const target = event.target;
+          if (
+            target instanceof Node &&
+            (node.contains(target) ||
+              (target instanceof Element && target.closest(current.trigger) !== null))
+          ) {
+            return;
+          }
+          Queue.offerUnsafe(queue, HoverIntent.Dismissed());
+        };
+        const onKey = (event: KeyboardEvent) => {
+          if (event.key === "Escape") Queue.offerUnsafe(queue, HoverIntent.Dismissed());
+        };
         yield* Effect.acquireRelease(
-          Effect.sync(() => document.addEventListener("pointerleave", onLeave, true)),
+          Effect.sync(() => {
+            document.addEventListener("pointerleave", onLeave, true);
+            document.addEventListener("mousedown", onPress, true);
+            document.addEventListener("keydown", onKey, true);
+          }),
           () =>
             Effect.sync(() => {
               document.removeEventListener("pointerleave", onLeave, true);
+              document.removeEventListener("mousedown", onPress, true);
+              document.removeEventListener("keydown", onKey, true);
               stop();
             }),
         );
