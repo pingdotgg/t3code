@@ -150,8 +150,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     checked: false,
     published: true,
   });
+  type PendingRecheck = {
+    readonly token: symbol;
+    readonly generation: number;
+    readonly deferredFailure: boolean;
+  };
   const settingsRef = yield* Ref.make(initialSettings);
-  const recheckPendingRef = yield* Ref.make<symbol | null>(null);
+  const recheckPendingRef = yield* Ref.make<PendingRecheck | null>(null);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
   const enrichmentBarrierRef = yield* Ref.make<{
@@ -161,6 +166,20 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const scope = yield* Effect.scope;
   const awaitEnrichmentOnRefresh =
     input.enrichSnapshot !== undefined && input.awaitEnrichmentOnRefresh === true;
+
+  const needsProviderRefresh = (snapshot: ServerProvider) =>
+    input.refreshOnInterval !== false &&
+    (typeof input.refreshOnInterval !== "function" || input.refreshOnInterval(snapshot));
+
+  const shouldRetrySnapshotSoon = (snapshot: ServerProvider, firstEnabledCheck: boolean) =>
+    input.retryCheckSoon !== undefined
+      ? input.retryCheckSoon(snapshot)
+      : firstEnabledCheck &&
+        snapshot.enabled &&
+        snapshot.installed &&
+        snapshot.status === "error" &&
+        snapshot.auth.status !== "unauthenticated" &&
+        needsProviderRefresh(snapshot);
 
   const publishPendingSnapshot = (generation: number) =>
     Ref.modify(snapshotStateRef, (state) =>
@@ -177,29 +196,45 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     generation: number,
     nextSnapshot: ServerProvider,
   ) {
-    const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
-      if (state.enrichmentGeneration !== generation) {
-        return [null, state] as const;
-      }
-      // Enrichment must not revert usage updates newer than its input snapshot.
-      const merged = withUsageLimits(
-        state.usageAuthLabel === undefined
-          ? nextSnapshot
-          : {
-              ...nextSnapshot,
-              auth: { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
-            },
-        state.snapshot.usageLimits,
-      );
-      if (state.published && Equal.equals(state.snapshot, merged)) {
-        return [null, state] as const;
-      }
-      return [merged, { ...state, snapshot: merged, published: true }] as const;
-    });
-    if (snapshotToPublish === null) {
-      return;
-    }
-    yield* PubSub.publish(changesPubSub, snapshotToPublish);
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
+          if (state.enrichmentGeneration !== generation) {
+            return [null, state] as const;
+          }
+          // Enrichment must not revert usage updates newer than its input snapshot.
+          const merged = withUsageLimits(
+            state.usageAuthLabel === undefined
+              ? nextSnapshot
+              : {
+                  ...nextSnapshot,
+                  auth: { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
+                },
+            state.snapshot.usageLimits,
+          );
+          if (state.published && Equal.equals(state.snapshot, merged)) {
+            return [null, state] as const;
+          }
+          return [merged, { ...state, snapshot: merged, published: true }] as const;
+        });
+        if (snapshotToPublish === null) {
+          return;
+        }
+        // Streamed recovery (e.g. a live session succeeding before the 30s startup retry)
+        // invalidates the pending startup retry so it cannot run un-deferred over the healthy snapshot.
+        if (!shouldRetrySnapshotSoon(snapshotToPublish, true)) {
+          const cleared = yield* Ref.modify(recheckPendingRef, (current) =>
+            current !== null && !current.deferredFailure && current.generation === generation
+              ? ([true, null] as const)
+              : ([false, current] as const),
+          );
+          if (cleared) {
+            yield* Queue.offer(refreshIntervalChanges, undefined);
+          }
+        }
+        yield* PubSub.publish(changesPubSub, snapshotToPublish);
+      }),
+    );
   });
 
   const restartSnapshotEnrichment = Effect.fn("restartSnapshotEnrichment")(function* (
@@ -275,10 +310,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     );
   });
 
-  const needsProviderRefresh = (snapshot: ServerProvider) =>
-    input.refreshOnInterval !== false &&
-    (typeof input.refreshOnInterval !== "function" || input.refreshOnInterval(snapshot));
-
   const applySnapshotBase = Effect.fn("applySnapshot")(function* (
     nextSettings: Settings,
     options?: {
@@ -333,9 +364,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       probedSnapshot.status === "error" &&
       probedSnapshot.auth.status !== "unauthenticated"
     ) {
-      const { snapshot } = yield* Ref.get(snapshotStateRef);
+      const { snapshot, enrichmentGeneration } = yield* Ref.get(snapshotStateRef);
       if (snapshot.enabled && snapshot.status === "ready") {
-        yield* Ref.set(recheckPendingRef, Symbol());
+        yield* Ref.set(recheckPendingRef, {
+          token: Symbol(),
+          generation: enrichmentGeneration,
+          deferredFailure: true,
+        });
         return snapshot;
       }
     }
@@ -409,17 +444,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         yield* Ref.set(settingsRef, nextSettings);
         // Startup checks run concurrently across providers and can transiently time out;
         // retry once after 30s without putting a broken install into a 30s spawn loop.
-        const retry =
-          input.retryCheckSoon !== undefined
-            ? input.retryCheckSoon(snapshot)
-            : firstEnabledCheck &&
-              snapshot.enabled &&
-              snapshot.installed &&
-              snapshot.status === "error" &&
-              snapshot.auth.status !== "unauthenticated" &&
-              needsProviderRefresh(snapshot);
+        const retry = shouldRetrySnapshotSoon(snapshot, firstEnabledCheck);
         // Wake the interval loop so its next sleep matches this check, wherever the check ran.
-        const nextRecheck = retry ? Symbol() : null;
+        const nextRecheck: PendingRecheck | null = retry
+          ? { token: Symbol(), generation, deferredFailure: false }
+          : null;
         if ((yield* Ref.getAndSet(recheckPendingRef, nextRecheck)) !== nextRecheck) {
           yield* Queue.offer(refreshIntervalChanges, undefined);
         }
@@ -705,10 +734,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   yield* Effect.forever(
     Effect.all([getRefreshInterval, Ref.get(recheckPendingRef)]).pipe(
-      Effect.flatMap(([configuredInterval, recheckToken]) => {
+      Effect.flatMap(([configuredInterval, recheck]) => {
         const configuredMs = Duration.toMillis(Duration.fromInputUnsafe(configuredInterval));
         const refreshInterval =
-          recheckToken !== null && configuredMs > 0
+          recheck !== null && configuredMs > 0
             ? Duration.millis(Math.min(configuredMs, Duration.toMillis(FAILED_CHECK_RECHECK_DELAY)))
             : configuredInterval;
         // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - races the interval against a settings-change signal, not a timeout
@@ -723,16 +752,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                     shouldRefresh
                       ? refreshSemaphore.withPermits(1)(
                           Effect.gen(function* () {
-                            if (recheckToken !== null) {
-                              // Skip if another check already cleared or replaced this retry while waiting for the permit.
+                            if (recheck !== null) {
+                              // Skip if another check or streamed recovery already cleared or replaced this retry.
                               const stillPending = yield* Ref.modify(recheckPendingRef, (current) =>
-                                current === recheckToken
+                                current?.token === recheck.token
                                   ? ([true, null] as const)
                                   : ([false, current] as const),
                               );
                               if (!stillPending) return;
                             }
-                            yield* refreshOnInterval(recheckToken === null);
+                            yield* refreshOnInterval(recheck === null);
                           }),
                         )
                       : Effect.void,
