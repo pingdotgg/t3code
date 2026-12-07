@@ -5,6 +5,7 @@
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -21,6 +22,8 @@ import type { AdfNode } from "./adf.ts";
 
 export const KIND = IssueTrackerKind.make("jira");
 const REQUEST_TIMEOUT = "30 seconds";
+const ATLASSIAN_API_ORIGIN = "https://api.atlassian.com";
+const MAX_CACHED_ROUTES = 16;
 const PAGE = 100;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
 const MAX_PAGES = 5;
@@ -112,6 +115,12 @@ const ErrorBody = Schema.fromJsonString(
   }),
 );
 const decodeErrorBody = Schema.decodeUnknownOption(ErrorBody);
+
+const TenantInfo = Schema.Struct({
+  cloudId: Schema.String,
+});
+
+const isValidCloudId = (value: string) => /^[a-z0-9-]+$/i.test(value);
 
 interface JiraSite {
   readonly origin: string;
@@ -248,6 +257,48 @@ export class JiraApi extends Context.Service<
 export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const host = yield* IssueTrackerHost.IssueTrackerHost;
+  const cloudIds = new Map<string, string>();
+  const pendingCloudIds = new Map<string, Deferred.Deferred<string | null>>();
+  const gatewayRoutes = new Map<
+    string,
+    { readonly email: string; readonly token: string; readonly baseUrl: string }
+  >();
+
+  const resolveCloudId = Effect.fn("JiraApi.resolveCloudId")(function* (
+    origin: string,
+  ): Effect.fn.Return<string | null> {
+    const cached = cloudIds.get(origin);
+    if (cached !== undefined) return cached;
+    const pending = pendingCloudIds.get(origin);
+    if (pending !== undefined) return yield* Deferred.await(pending);
+
+    const deferred = yield* Deferred.make<string | null>();
+    pendingCloudIds.set(origin, deferred);
+    return yield* Effect.gen(function* () {
+      // Tenant metadata is public; omit Basic auth when resolving the cloud ID.
+      const response = yield* httpClient
+        .execute(
+          HttpClientRequest.get(`${origin}/_edge/tenant_info`).pipe(HttpClientRequest.acceptJson),
+        )
+        .pipe(Effect.orElseSucceed(() => null));
+      if (response === null || response.status < 200 || response.status >= 300) return null;
+      const parsed = yield* HttpClientResponse.schemaBodyJson(TenantInfo)(response).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      const cloudId = parsed?.cloudId.trim() ?? "";
+      if (!isValidCloudId(cloudId)) return null;
+      if (cloudIds.size >= MAX_CACHED_ROUTES) cloudIds.clear();
+      cloudIds.set(origin, cloudId);
+      return cloudId;
+    }).pipe(
+      Effect.tap((cloudId) => Deferred.succeed(deferred, cloudId)),
+      Effect.ensuring(
+        Effect.sync(() => {
+          pendingCloudIds.delete(origin);
+        }).pipe(Effect.andThen(Deferred.succeed(deferred, null))),
+      ),
+    );
+  });
 
   const storedSite = (operation: string) =>
     host.credentials.get(KIND).pipe(
@@ -309,22 +360,65 @@ export const make = Effect.gen(function* () {
       request.credential === undefined
         ? yield* storedSite(operation)
         : yield* toSite(operation, request.credential);
-    const base = HttpClientRequest.make(request.method)(`${site.origin}${request.path}`, {
-      urlParams: Object.entries(request.query ?? {}).flatMap(([key, value]) =>
-        value === undefined ? [] : [[key, String(value)] as const],
-      ),
-    }).pipe(HttpClientRequest.acceptJson, HttpClientRequest.basicAuth(site.email, site.token));
     const unreachable = (cause: unknown) =>
       fail(operation, "failed", "Jira could not be reached.", { cause });
-    // The deadline covers the body too: a site can send its headers and then stall.
-    return yield* Effect.gen(function* () {
-      const response = yield* httpClient
+    const executeRequest = (baseUrl: string) => {
+      const base = HttpClientRequest.make(request.method)(`${baseUrl}${request.path}`, {
+        urlParams: Object.entries(request.query ?? {}).flatMap(([key, value]) =>
+          value === undefined ? [] : [[key, String(value)] as const],
+        ),
+      }).pipe(HttpClientRequest.acceptJson, HttpClientRequest.basicAuth(site.email, site.token));
+      return httpClient
         .execute(
           request.body === undefined
             ? base
             : base.pipe(HttpClientRequest.bodyJsonUnsafe(request.body)),
         )
         .pipe(Effect.mapError(unreachable));
+    };
+    // The deadline covers the body too: a site can send its headers and then stall.
+    return yield* Effect.gen(function* () {
+      const cached = gatewayRoutes.get(site.origin);
+      const cachedBase =
+        cached !== undefined && cached.email === site.email && cached.token === site.token
+          ? cached.baseUrl
+          : null;
+      let response = yield* executeRequest(cachedBase ?? site.origin);
+      if (response.status === 401) {
+        if (cachedBase !== null) {
+          const current = gatewayRoutes.get(site.origin);
+          if (
+            current !== undefined &&
+            current.email === site.email &&
+            current.token === site.token
+          ) {
+            gatewayRoutes.delete(site.origin);
+          }
+        } else if (site.origin !== ATLASSIAN_API_ORIGIN) {
+          // Scoped Atlassian API tokens return 401 on the site origin and must go through
+          // api.atlassian.com/ex/jira/<cloudId>; classic tokens work directly on the site origin.
+          const cloudId = yield* resolveCloudId(site.origin);
+          if (cloudId !== null) {
+            const gatewayBase = `${ATLASSIAN_API_ORIGIN}/ex/jira/${cloudId}`;
+            response = yield* executeRequest(gatewayBase);
+            if (response.status >= 200 && response.status < 300) {
+              if (gatewayRoutes.size >= MAX_CACHED_ROUTES) gatewayRoutes.clear();
+              gatewayRoutes.set(site.origin, {
+                email: site.email,
+                token: site.token,
+                baseUrl: gatewayBase,
+              });
+            }
+          }
+        }
+      } else if (
+        request.credential === undefined &&
+        cachedBase === null &&
+        response.status >= 200 &&
+        response.status < 300
+      ) {
+        gatewayRoutes.delete(site.origin);
+      }
       if (response.status < 200 || response.status >= 300) {
         return yield* refusal(operation, response);
       }
