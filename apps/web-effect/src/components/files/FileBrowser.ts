@@ -102,6 +102,8 @@ export const FileBrowserModel = Schema.Struct({
   selectionAnchor: Schema.String,
   /** A file this tree opened: its reveal is skipped, so a click keeps the search. */
   openedFromTree: Schema.String,
+  /** When a row of the tree this one replaced opened the selected file; 0 for none. */
+  openedAt: Schema.Number,
   /** How far the tree is scrolled, once a scroll settles. */
   offset: Schema.Number,
   /** Where a tree opened from another one's row starts scrolled; 0 at the top. */
@@ -130,8 +132,12 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
     toggle: Schema.Boolean,
     /** Shift: selects the rows from the anchor to this one. */
     range: Schema.Boolean,
+    /** When it was pressed, in epoch milliseconds. */
+    at: Schema.Number,
   },
   DoubleClickedFile: { path: Schema.String },
+  /** A double click on the tree outside any row, `at` epoch milliseconds. */
+  DoubleClickedTree: { at: Schema.Number },
   ScrolledTree: { offset: Schema.Number },
   ToggledAllFolders: {},
   UpdatedSearch: { value: Schema.String },
@@ -206,8 +212,15 @@ const storedExpanded = (cwd: string) =>
 const storedOpening = (cwd: string) =>
   storedSessionJson(
     `t3code.effect.fileTree.opening.${cwd}`,
-    Schema.Struct({ offset: Schema.Number, path: Schema.String }),
+    Schema.Struct({
+      offset: Schema.Number,
+      path: Schema.String,
+      at: Schema.optional(Schema.Number),
+    }),
   );
+
+/** The longest gap between a double click's presses, as browsers default to. */
+const DOUBLE_CLICK_MS = 500;
 
 const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)?.label ?? id;
 
@@ -530,6 +543,7 @@ export const FileBrowserNoDeps = Html.component({
       selection: [],
       selectionAnchor: "",
       openedFromTree: opening?.path ?? "",
+      openedAt: opening?.at ?? 0,
       offset: opening?.offset ?? 0,
       restoredOffset: opening?.offset ?? 0,
       expandAll: false,
@@ -596,8 +610,16 @@ export const FileBrowserNoDeps = Html.component({
       ),
     ScrolledTree: ($, { offset }) => $.evolve({ offset }),
     DoubleClickedFile: ($, { path }) =>
-      $.emit(FileBrowserEvents.RequestedOpenFile({ path, preview: false })),
-    PressedRow: ($, { path, kind, toggle, range }) => {
+      $.evolve({ openedAt: 0 }).emit(FileBrowserEvents.RequestedOpenFile({ path, preview: false })),
+    // The other tree's row opened this file and this one has yet to draw that row, so the
+    // double click's second press lands on the tree itself.
+    DoubleClickedTree: ($, { at }) =>
+      $.props.selectedPath !== "" && at - $.model.openedAt < DOUBLE_CLICK_MS
+        ? $.evolve({ openedAt: 0 }).emit(
+            FileBrowserEvents.RequestedOpenFile({ path: $.props.selectedPath, preview: false }),
+          )
+        : $,
+    PressedRow: ($, { path, kind, toggle, range, at }) => {
       if (toggle) {
         const selection = $.model.selection.includes(path)
           ? $.model.selection.filter((selected) => selected !== path)
@@ -617,7 +639,7 @@ export const FileBrowserNoDeps = Html.component({
             // The open file opens no reveal, so only a new one is marked.
             openedFromTree: path === $.props.selectedPath ? "" : path,
           })
-          .run(storedOpening($.props.cwd).save({ offset: $.model.offset, path }))
+          .run(storedOpening($.props.cwd).save({ offset: $.model.offset, path, at }))
           .emit(FileBrowserEvents.RequestedOpenFile({ path, preview: true }));
       }
       if (searchResultsOf($.model, treeData($.queries)) !== null) {
@@ -919,6 +941,7 @@ export const FileBrowserNoDeps = Html.component({
               kind: entry.kind,
               toggle: ctrl || meta,
               range: shift && !(ctrl || meta),
+              at: Date.now(),
             }),
           )
           .on("dblclick", ({ ctrl, meta, shift }) =>
@@ -1191,7 +1214,10 @@ export const FileBrowserNoDeps = Html.component({
                         h.div
                           .attr("role", "tree")
                           .attr("aria-label", m(msg`${{ projectName: props.projectName }} files`))
-                          .class("min-h-0 flex-1 overflow-y-auto px-4 pb-1"),
+                          .class("min-h-0 flex-1 overflow-y-auto px-4 pb-1")
+                          .on("dblclick", () =>
+                            FileBrowserMessage.DoubleClickedTree({ at: Date.now() }),
+                          ),
                       )
                       .children(
                         virtualList.list(h.div.attr("role", "none")).children(

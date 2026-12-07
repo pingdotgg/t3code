@@ -243,17 +243,21 @@ it.effect("a file tab's explorer starts where the tree that opened the file was 
       .childEmit(VirtualList, VirtualListEvents.Scrolled({ ...scrolled, scrolling: false }))
       .click(HtmlLocator.role("treeitem", { name: "README.md" }))
       .emitted(FileBrowserEvents.RequestedOpenFile({ path: "README.md", preview: true }));
-    assert.deepStrictEqual(files.pending.at(-1)?.command.args, {
-      key: `t3code.effect.fileTree.opening.${props.cwd}`,
-      value: JSON.stringify({ offset: 480, path: "README.md" }),
-      area: "session",
-    });
+    const write = files.pending.at(-1)?.command.args as {
+      key: string;
+      value: string;
+      area: string;
+    };
+    assert.strictEqual(write.key, `t3code.effect.fileTree.opening.${props.cwd}`);
+    assert.strictEqual(write.area, "session");
+    const opening = JSON.parse(write.value) as { offset: number; path: string; at: number };
+    assert.deepStrictEqual(
+      { offset: opening.offset, path: opening.path },
+      { offset: 480, path: "README.md" },
+    );
     // A scene settles the write without running it; this is the write it makes.
     files.resolve(PersistStoredValue, Component.noop);
-    stored.set(
-      `t3code.effect.fileTree.opening.${props.cwd}`,
-      JSON.stringify({ offset: 480, path: "README.md" }),
-    );
+    stored.set(`t3code.effect.fileTree.opening.${props.cwd}`, write.value);
 
     // The explorer starts at that offset, and its mount reveal leaves the opened row in place.
     const explorer = yield* Story.make(FileBrowserNoDeps, { ...props, selectedPath: "README.md" });
@@ -262,5 +266,13 @@ it.effect("a file tab's explorer starts where the tree that opened the file was 
       .send(FileBrowserMessage.RequestedReveal({ path: "README.md", explicit: false }));
     assert.strictEqual(explorer.model.restoredOffset, 480);
     assert.strictEqual(explorer.model.scrollRequest, 0);
+
+    // Its rows are not drawn yet, so the double click's second press lands on the tree itself;
+    // it keeps the tab, as apps/web's one tree does. A late press is a click of its own.
+    explorer.send(FileBrowserMessage.DoubleClickedTree({ at: opening.at + 2_000 }));
+    assert.strictEqual(explorer.model.openedAt, opening.at);
+    explorer
+      .send(FileBrowserMessage.DoubleClickedTree({ at: opening.at + 120 }))
+      .emitted(FileBrowserEvents.RequestedOpenFile({ path: "README.md", preview: false }));
   }),
 );
