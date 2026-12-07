@@ -286,6 +286,7 @@ import {
   withdrawDisplacedAnswer,
   moveToQuestion,
   pickOption,
+  projectQuestionAnswers,
   type QuestionProgress,
   questionProgress,
   typeAnswer,
@@ -1705,18 +1706,32 @@ const scanningWorkspace = (
     (entry) => entry.cwd === props.cwd,
   ) === false;
 
+/**
+ * The text apps/web's composer trigger reads: the draft, or while the agent asks, the answer the
+ * prompt holds. An answer that can't be typed, or one with a literal starting text, has no menu.
+ */
+const menuSource = (
+  model: Pick<ComposerModel, "draft" | "cursor" | "questionDraft" | "shownQuestion">,
+  props: ComposerProps,
+) => {
+  const question = openQuestion(model, props);
+  if (question === null) return { text: model.draft, cursor: model.cursor, question: null };
+  return answerTyping(question, props) && question.question.initialAnswer === undefined
+    ? { text: question.customAnswer, cursor: question.draft.cursor, question }
+    : null;
+};
+
 function menuStateOf(
   model: ComposerView,
   props: ComposerProps,
   pullRequests: MentionablePullRequests,
   resolve: Messages = mFallback,
 ) {
-  const trigger = activeTrigger(
-    model.draft,
-    model.cursor,
-    model.dismissedTrigger,
-    model.caretClosedTrigger,
-  );
+  const source = menuSource(model, props);
+  const trigger =
+    source === null
+      ? null
+      : activeTrigger(source.text, source.cursor, model.dismissedTrigger, model.caretClosedTrigger);
   const items =
     trigger === null
       ? []
@@ -1745,6 +1760,7 @@ function menuStateOf(
             settings: model.settings,
             freshContextAvailable: model.catalog?.freshContextSupported === true,
             compactAvailable:
+              source?.question === null &&
               trigger.kind === "slash-command" &&
               canSendDirectly(props) &&
               props.sendDisabledReason === undefined &&
@@ -4304,6 +4320,38 @@ const threadReference = (environmentId: EnvironmentId, mention: ThreadMention) =
     threadContextRecord({ environmentId, threadId: mention.threadId }, mention.title),
   )} `;
 
+/**
+ * apps/web's thread drop while the agent asks: the chips go in the answer at the caret, a space
+ * before them when the text runs up to it; an answer that can't be typed now refuses them.
+ */
+const dropThreadsIntoAnswer = (
+  $: ComposerStep,
+  m: Messages,
+  question: QuestionProgress,
+  mentions: ReadonlyArray<ThreadMention>,
+) => {
+  if (!answerTyping(question, $.props)) {
+    return $.send(
+      Toast.Owner,
+      Toast.add({
+        id: "composer-thread-drop",
+        variant: "error",
+        title: m(msg("Unable to add thread")),
+        description: m(msg("The composer is busy; try again once it is ready.")),
+      }),
+    );
+  }
+  const text = mentions.map((mention) => threadReference($.props.environmentId, mention)).join("");
+  const answer = question.customAnswer;
+  const caret = Math.min(question.draft.cursor ?? answer.length, answer.length);
+  const leading = caret > 0 && !/\s/.test(answer[caret - 1] ?? "") ? " " : "";
+  const next = replaceRange(answer, caret, caret, `${leading}${text}`);
+  return $.evolve({
+    questionDraft: typeAnswer(question, next.text, next.cursor),
+    threadMentions: (list) => mentions.reduce((acc, mention) => withMention(mention)(acc), list),
+  }).run(focusPrompt());
+};
+
 const withMention = (mention: ThreadMention) => (list: ReadonlyArray<ThreadMention>) => [
   ...list.filter((entry) => entry.threadId !== mention.threadId),
   mention,
@@ -5198,6 +5246,9 @@ const pasteContextIntoAnswer = (
   const target = questionTargetOf(progress);
   return $.evolve({
     questionDraft: typeAnswer(progress, next.text, next.cursor),
+    // apps/web keeps a pasted thread chip's record for the answer, which sends it as a link.
+    threadMentions: (list) =>
+      imported.threadMentions.reduce((mentions, mention) => withMention(mention)(mentions), list),
     annotations: (list) => [
       ...list.filter((entry) => !added.has(entry.contextId)),
       ...imported.annotations,
@@ -5403,10 +5454,23 @@ const applyMenuItem = (
   pullRequests: MentionablePullRequests,
 ) => {
   const { trigger } = menuStateOf(viewOf($), $.props, pullRequests);
-  if (!trigger) return $.model;
+  const source = menuSource($.model, $.props);
+  if (!trigger || source === null) return $.model;
+  const answer = source.question;
+  // apps/web: a pick while the agent asks goes in the answer the prompt holds.
+  const write = (text: string, cursor: number) =>
+    answer === null
+      ? editPrompt($, text, cursor)
+      : $.evolve({
+          questionDraft: typeAnswer(answer, text, cursor),
+          menuIndex: 0,
+          menuHovered: false,
+          dismissedTrigger: null,
+          caretClosedTrigger: null,
+        }).run(focusPrompt());
   const replace = (replacement: string) => {
-    const next = replaceRange($.model.draft, trigger.rangeStart, trigger.rangeEnd, replacement);
-    return editPrompt($, next.text, next.cursor);
+    const next = replaceRange(source.text, trigger.rangeStart, trigger.rangeEnd, replacement);
+    return write(next.text, next.cursor);
   };
   switch (item.kind) {
     case "path":
@@ -5425,8 +5489,8 @@ const applyMenuItem = (
     }
     case "provider-command":
       if (item.name === USAGE_LIMITS_COMMAND.name && usageLimitsOffered($)) {
-        const cleared = replaceRange($.model.draft, trigger.rangeStart, trigger.rangeEnd, "");
-        const step = editPrompt($, cleared.text, cleared.cursor);
+        const cleared = replaceRange(source.text, trigger.rangeStart, trigger.rangeEnd, "");
+        const step = write(cleared.text, cleared.cursor);
         return usageLimitsAvailable($)
           ? step.run(ReadUsageLimitsClock.make())
           : step
@@ -5438,8 +5502,8 @@ const applyMenuItem = (
       if (item.command === "side" || item.command === "btw") {
         return $.props.sideChatDisabledReason ? $.model : replace(`/${item.command} `);
       }
-      const cleared = replaceRange($.model.draft, trigger.rangeStart, trigger.rangeEnd, "");
-      const step = editPrompt($, cleared.text, cleared.cursor);
+      const cleared = replaceRange(source.text, trigger.rangeStart, trigger.rangeEnd, "");
+      const step = write(cleared.text, cleared.cursor);
       switch (item.command) {
         case "model":
           return step.evolve({ panel: "model", modelQuery: "" });
@@ -5555,7 +5619,10 @@ const advanceQuestion = ($: ComposerStep, progress: QuestionProgress) => {
   return $.evolve({ questionDraft: progress.draft }).emit(
     ComposerEvents.AnsweredQuestion({
       requestId: progress.pending.requestId,
-      answers: progress.answers,
+      answers: projectQuestionAnswers(
+        progress.answers,
+        draftContextRecords($.model, $.props.environmentId, $.reads.reviewComments),
+      ),
       attachments,
     }),
   );
@@ -6954,9 +7021,19 @@ export const ComposerNoDeps = ComposerDef.make({
       const question = openQuestion($.model, $.props);
       if (question !== null) {
         if (!answerTyping(question, $.props)) return $.model;
-        return textChanged
-          ? withdrawRestoredAnswer($, question, value, cursor).evolve({ selection })
-          : $.evolve({ questionDraft: { ...question.draft, cursor }, selection });
+        // apps/web's trigger follows the answer, so its `@` menu searches as the prompt's does.
+        const { commands, fields } = triggerSearches($, value, cursor);
+        return (
+          textChanged
+            ? withdrawRestoredAnswer($, question, value, cursor).evolve({
+                selection,
+                menuIndex: 0,
+                ...triggerStateAfterEdit(value, cursor, $.model.dismissedTrigger),
+              })
+            : $.evolve({ questionDraft: { ...question.draft, cursor }, selection })
+        )
+          .evolve(fields)
+          .run(...commands);
       }
       if (!textChanged) return moveCaret($, cursor).evolve({ selection });
       // Typing in the prompt returns focus from any open panel.
@@ -7630,6 +7707,10 @@ export const ComposerNoDeps = ComposerDef.make({
       ),
     ResolvedDroppedThreads: ($, { mentions, imports }) => {
       const m = messagesFor($.reads.i18n.locale);
+      const question = openQuestion($.model, $.props);
+      if (question !== null && mentions.length > 0) {
+        return dropThreadsIntoAnswer($, m, question, mentions);
+      }
       const current = $.model.draft;
       const added = mentions
         .map((mention) => threadReference($.props.environmentId, mention))
@@ -8951,7 +9032,7 @@ export const ComposerNoDeps = ComposerDef.make({
     const question = openQuestion(model, props);
     // apps/web: while the agent asks, the prompt holds the answer and the thread's draft waits.
     const promptText = question === null ? model.draft : question.customAnswer;
-    const menuOpen = question === null && menu.trigger !== null && model.panel === "none";
+    const menuOpen = menu.trigger !== null && model.panel === "none";
     const catalogProvider = providerForCwd(
       findCatalogProvider(model.catalog, props.provider),
       props.cwd,

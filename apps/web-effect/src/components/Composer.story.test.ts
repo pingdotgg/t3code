@@ -16,9 +16,11 @@ import {
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
+  threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { mFallback } from "gt-i18n";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -639,6 +641,61 @@ describe("Composer question", () => {
         attachments: {},
       }),
     );
+  });
+
+  it("a dropped thread and an @-picked one go in the answer as chips, and reach the agent as links, as apps/web", () => {
+    const dropped = { threadId: ThreadId.make("thread-notes"), title: "Release notes" };
+    const picked = { threadId: ThreadId.make("thread-relay"), title: "Relay fix" };
+    const chip = (mention: typeof dropped) =>
+      formatComposerContextReference(
+        threadContextRecord(
+          { environmentId: memoryEnvironmentId, threadId: mention.threadId },
+          mention.title,
+        ),
+      );
+    const link = (mention: typeof dropped) =>
+      formatThreadLink(
+        { environmentId: memoryEnvironmentId, threadId: mention.threadId },
+        mention.title,
+      );
+    const answer = (step: ReturnType<typeof startAsked>) =>
+      step.current.model.questionDraft?.answers.db?.customAnswer ?? "";
+    const keepAll = (step: ReturnType<typeof startAsked>) => {
+      for (const pending of step.current.pending) step.keepPending(pending.command);
+    };
+
+    const s = startAsked();
+    s.send(ComposerMessage.EditedPrompt({ value: "See", cursor: 3, textChanged: true }));
+    keepAll(s);
+    s.send(ComposerMessage.ResolvedDroppedThreads({ mentions: [dropped], imports: [] }));
+    keepAll(s);
+    assert.strictEqual(answer(s), `See ${chip(dropped)} `);
+    assert.strictEqual(s.current.model.draft, "");
+
+    // The answer's `@` searches threads as the prompt's does, and the pick goes in the answer.
+    const typed = `${answer(s)}and @rel`;
+    s.send(ComposerMessage.EditedPrompt({ value: typed, cursor: typed.length, textChanged: true }));
+    assert.isDefined(
+      s.current.pending.find((pending) => pending.command.name === "t3/ComposerSearchThreads"),
+    );
+    keepAll(s);
+    s.send(
+      ComposerMessage.SucceededSearchThreads({ query: "rel", threads: [picked], projects: [] }),
+    ).send(ComposerMessage.PickedMenuItem({ id: `thread:${picked.threadId}` }));
+    keepAll(s);
+    assert.strictEqual(answer(s), `See ${chip(dropped)} and ${chip(picked)} `);
+
+    s.send(ComposerMessage.PressedSend({ alternate: false }));
+    keepAll(s);
+    s.send(ComposerMessage.PickedQuestionOption({ value: "unit" }))
+      .send(ComposerMessage.PressedSend({ alternate: false }))
+      .emitted(
+        ComposerEvents.AnsweredQuestion({
+          requestId,
+          answers: { db: `See ${link(dropped)} and ${link(picked)}`, tests: ["unit"] },
+          attachments: {},
+        }),
+      );
   });
 
   it("a question's files upload apart from the draft and go with its answer", () => {
