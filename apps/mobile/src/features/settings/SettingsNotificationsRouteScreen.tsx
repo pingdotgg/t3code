@@ -586,7 +586,10 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             }
             onValueChange={(enabled) => void handleLiveActivitiesChange(enabled)}
           />
-          {liveActivityStatus === "signed-out" && canClearLiveActivitiesPreference ? (
+          {/* The switch reads off until this device registers, so it cannot turn a saved preference off. */}
+          {canClearLiveActivitiesPreference &&
+          (liveActivityStatus === "signed-out" ||
+            (liveActivityStatus === "enabled" && !deviceRegistered)) ? (
             <SettingsRow
               icon="bolt.circle"
               label={gt`Turn off Live Activity preference`}
