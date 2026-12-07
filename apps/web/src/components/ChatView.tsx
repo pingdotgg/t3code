@@ -201,7 +201,7 @@ import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
-import { PopoverCreateHandle } from "./ui/popover";
+import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import {
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
@@ -4159,9 +4159,27 @@ export default function ChatView(props: ChatViewProps) {
                               />
                             ) : null}
                             {detailsTaskList ? (
-                              <div className="max-h-64 overflow-y-auto border-t bg-background [&>section]:px-0 [&>section]:py-0">
-                                <ThreadDetailsTasks plan={detailsTaskList} compact={false} />
-                              </div>
+                              <Popover>
+                                <PopoverTrigger
+                                  render={
+                                    <div
+                                      role="button"
+                                      tabIndex={0}
+                                      aria-label="Show tasks"
+                                      className="h-6 cursor-pointer overflow-hidden border-t bg-background [&>section]:px-0 [&>section]:py-0 hover:bg-muted/40"
+                                    />
+                                  }
+                                >
+                                  <ThreadDetailsTasks plan={detailsTaskList} compact />
+                                </PopoverTrigger>
+                                <PopoverPopup
+                                  side="top"
+                                  align="center"
+                                  className="w-[min(28rem,calc(100vw-2rem))] p-0"
+                                >
+                                  <ThreadDetailsTasks plan={detailsTaskList} compact={false} />
+                                </PopoverPopup>
+                              </Popover>
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
