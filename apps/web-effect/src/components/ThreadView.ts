@@ -3,6 +3,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   GuestMessageId,
+  isProviderDriverKind,
   type OrchestrationV2Subagent,
   ProviderInstanceId,
   RunId,
@@ -3019,8 +3020,19 @@ const ThreadViewBase = Html.component({
         runtimeStatus === "preparing" ||
         runtimeStatus === "starting" ||
         runtimeStatus === "queued";
-      const capabilities = Option.getOrNull(AsyncResult.value(h.queries.config))?.environment
-        .capabilities;
+      const serverConfig = Option.getOrNull(AsyncResult.value(h.queries.config));
+      const capabilities = serverConfig?.environment.capabilities;
+      const startedProvider = meta?.startedProvider ?? null;
+      // apps/web deriveLockedProvider: the session's driver, else the catalog's for its instance.
+      const threadDriver =
+        startedProvider === null
+          ? null
+          : ([
+              startedProvider.sessionDriver,
+              serverConfig?.providers.find(
+                (provider) => provider.instanceId === startedProvider.instanceId,
+              )?.driver ?? startedProvider.instanceId,
+            ].find((driver) => driver != null && isProviderDriverKind(driver)) ?? null);
       const syncStatus = ThreadSyncStatus(h, {
         key: "thread-sync-status",
         props: { environmentId: h.props.environmentId, threadId: h.props.threadId },
@@ -3034,6 +3046,7 @@ const ThreadViewBase = Html.component({
             runIsLive,
             working: isWorking,
             canOperate: model.operateGranted !== false,
+            driver: threadDriver,
             canForceStop: model.operateGranted !== false && capabilities?.threadForceStop === true,
             streamsOutput: capabilities?.commandOutputStreaming === true,
             appearance: h.props.theme,

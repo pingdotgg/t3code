@@ -748,6 +748,16 @@ export const ThreadMeta = Schema.Struct({
    */
   lockedProvider: Schema.NullOr(ProviderInstanceId),
   /**
+   * A started thread's provider instance and its session's driver (apps/web deriveLockedProvider
+   * reads the catalog when there is no session); null before it starts.
+   */
+  startedProvider: Schema.NullOr(
+    Schema.Struct({
+      instanceId: ProviderInstanceId,
+      sessionDriver: Schema.NullOr(Schema.String),
+    }),
+  ),
+  /**
    * A workflow thread opens with its script: that message, and the parent whose coordinator row
    * describes the workflow (apps/web workflowOpeningParentThreadId).
    */
@@ -803,6 +813,7 @@ export const emptyThreadMeta: ThreadMeta = {
   canResume: false,
   handoffActive: false,
   lockedProvider: null,
+  startedProvider: null,
   workflowOpening: null,
   hasEarlier: false,
   loadingEarlier: false,
@@ -3235,6 +3246,12 @@ export function projectThreadSnapshot(
         threadHasStarted(projection, runtime) && !threadSupportsProviderHandoff(projection)
           ? projection.thread.providerInstanceId
           : null,
+      startedProvider: threadHasStarted(projection, runtime)
+        ? {
+            instanceId: projection.thread.providerInstanceId,
+            sessionDriver: runtime?.providerName ?? null,
+          }
+        : null,
       workflowOpening: workflowOpeningOf(projection),
       ...history,
       historyGaps: gapAnchors(projection, rows, gaps),

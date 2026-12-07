@@ -6,11 +6,12 @@ import {
   isBackgroundWorkStopPending,
   presentPendingBackgroundWork,
   presentProviderGoal,
+  providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
 import { withVisibleControlCharacters } from "@t3tools/client-runtime/work-log/command-label";
 import { keyedLines, wordsOf } from "@t3tools/client-runtime/work-log/embedded-scripts";
-import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderDriverKind, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import {
@@ -923,6 +924,8 @@ const ThreadNowProps = Schema.Struct({
   /** The thread does work now, so an active goal reads as pursued rather than set. */
   working: Schema.Boolean,
   canOperate: Schema.Boolean,
+  /** The thread's provider driver, which decides the goal controls the server accepts. */
+  driver: Schema.NullOr(ProviderDriverKind),
   /** The server serves Force stop (`threadForceStop`) and the session may use it. */
   canForceStop: Schema.Boolean,
   streamsOutput: Schema.Boolean,
@@ -1112,6 +1115,11 @@ export const ThreadNow = Html.component({
           ? null
           : (() => {
               const presentation = presentProviderGoal(goal, h.props.working, m);
+              const controls = providerGoalControls({
+                goal,
+                driver: h.props.driver,
+                busy: h.props.working,
+              });
               return nowLine(h, {
                 key: "goal",
                 icon: LucideIcon(h, Target),
@@ -1146,23 +1154,24 @@ export const ThreadNow = Html.component({
                     ),
                 }),
                 description: presentation.objective,
-                // Clear stops goal work; Resume would stop unrelated work, so it waits.
-                actions: [
-                  ...(presentation.canResume && !h.props.working
-                    ? [
-                        InlineButton(h, {
-                          disabled: !h.props.canOperate,
-                          onPress: ThreadNowMessage.PressedResumeGoal(),
-                        }).children(m(msg({ context: "verb, resumes the goal" })`Resume`)),
-                        h.span.attr("aria-hidden", "true").children("·"),
-                      ]
-                    : []),
-                  InlineButton(h, {
-                    tone: "muted",
-                    disabled: !h.props.canOperate,
-                    onPress: ThreadNowMessage.PressedClearGoal(),
-                  }).children(m(msg({ context: "verb, clears the goal" })`Clear`)),
-                ],
+                ...(controls.canClear && {
+                  actions: [
+                    ...(controls.canResume
+                      ? [
+                          InlineButton(h, {
+                            disabled: !h.props.canOperate,
+                            onPress: ThreadNowMessage.PressedResumeGoal(),
+                          }).children(m(msg({ context: "verb, resumes the goal" })`Resume`)),
+                          h.span.attr("aria-hidden", "true").children("·"),
+                        ]
+                      : []),
+                    InlineButton(h, {
+                      tone: "muted",
+                      disabled: !h.props.canOperate,
+                      onPress: ThreadNowMessage.PressedClearGoal(),
+                    }).children(m(msg({ context: "verb, clears the goal" })`Clear`)),
+                  ],
+                }),
               });
             })();
       return h.div
