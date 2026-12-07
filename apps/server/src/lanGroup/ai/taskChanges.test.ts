@@ -154,16 +154,29 @@ it.effect("withdraws an offer nobody took when its task changes, and offers the 
         [lanGroupJobId(tests.id, 1), "补导出和导入测试"],
       ],
     );
-    // Reconnecting, the machine gets the new round again, never the withdrawn one.
+    // Reconnecting, the machine gets the new round again, never the withdrawn one, and hears
+    // again that the old one was withdrawn, in case it was away then.
     yield* offers.resendPending(GROUP, LISI);
     assert.strictEqual(offered(LISI).at(-1)?.id, lanGroupJobId(tests.id, 1));
     assert.strictEqual(offered(LISI).length, 3);
-    // What the machine says about the withdrawn job counts no more.
+    assert.deepStrictEqual(withdrawn(), [
+      { jobId: lanGroupJobId(tests.id, 0), to: LISI },
+      { jobId: lanGroupJobId(tests.id, 0), to: LISI },
+    ]);
+    // What the machine says about the withdrawn job counts no more; a yes for it is refused,
+    // so a machine that missed the withdrawal does not start it.
     yield* offers.handleCommand(
       { groupId: GROUP, memberId: LISI },
       { type: "job.report", report: { jobId: lanGroupJobId(tests.id, 0), stage: "started" } },
     );
     assert.strictEqual((yield* board.getTask(GROUP, tests.id)).column, "todo");
+    const lateYes = yield* Effect.flip(
+      offers.handleCommand(
+        { groupId: GROUP, memberId: LISI },
+        { type: "job.decide", jobId: lanGroupJobId(tests.id, 0), decision: "accept" },
+      ),
+    );
+    assert.strictEqual(lateYes.code, "conflict");
 
     // Once the AI takes the round, the task is under way.
     yield* offers.handleCommand(

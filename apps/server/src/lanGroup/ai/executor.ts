@@ -562,6 +562,24 @@ export const makeExecutor = Effect.gen(function* () {
     yield* updatePresence(job.groupId);
   });
 
+  /**
+   * Tells the host this machine takes the job before any work starts; false when the host
+   * withdrew it meanwhile (its task changed while this machine was away). A host out of reach
+   * hears it later; the job goes ahead.
+   */
+  const confirmAccept = (job: LanGroupJob) =>
+    uplink.send(job.groupId, { type: "job.decide", jobId: job.id, decision: "accept" }).pipe(
+      Effect.as(true),
+      Effect.catch((error) =>
+        error.code === "conflict"
+          ? Effect.succeed(false)
+          : Effect.logWarning("LAN group job acceptance not delivered", {
+              jobId: job.id,
+              cause: error,
+            }).pipe(Effect.as(true)),
+      ),
+    );
+
   /** Moves a pending job on as far as it can go now. Idempotent. */
   const advance = (jobId: string) =>
     lock.withPermit(
@@ -584,10 +602,10 @@ export const makeExecutor = Effect.gen(function* () {
             yield* report(jobId, reportOf("waiting-approval"));
             return;
           }
-          yield* background.run(
-            "accept",
-            uplink.send(job.groupId, { type: "job.decide", jobId: job.id, decision: "accept" }),
-          );
+          if (!(yield* confirmAccept(job))) {
+            yield* withdrawNow(job.id);
+            return;
+          }
         }
         const current = yield* getRow(jobId);
         if (current !== null) yield* start(current, job);
@@ -884,23 +902,23 @@ export const makeExecutor = Effect.gen(function* () {
     });
   });
 
-  const withdraw = (jobId: LanGroupJobId) =>
-    lock.withPermit(
-      Effect.gen(function* () {
-        const row = yield* getRow(jobId);
-        if (row === null || (row.status !== "pending" && !WATCHED.has(row.status))) return;
-        yield* sql`
-          UPDATE lan_group_ai_jobs SET status = 'withdrawn', updated_at = ${yield* now}
-          WHERE job_id = ${jobId}
-        `;
-        if (row.thread_id !== null && watched.get(row.thread_id) === jobId) {
-          watched.delete(row.thread_id);
-        }
-        yield* changed;
-        yield* syncRequests(jobId);
-        yield* updatePresence(row.group_id);
-      }),
-    );
+  /** The host took the job back: it stops here. Run under the lock. */
+  const withdrawNow = Effect.fn("LanGroupJobs.withdraw")(function* (jobId: string) {
+    const row = yield* getRow(jobId);
+    if (row === null || (row.status !== "pending" && !WATCHED.has(row.status))) return;
+    yield* sql`
+      UPDATE lan_group_ai_jobs SET status = 'withdrawn', updated_at = ${yield* now}
+      WHERE job_id = ${jobId}
+    `;
+    if (row.thread_id !== null && watched.get(row.thread_id) === jobId) {
+      watched.delete(row.thread_id);
+    }
+    yield* changed;
+    yield* syncRequests(jobId);
+    yield* updatePresence(row.group_id);
+  });
+
+  const withdraw = (jobId: LanGroupJobId) => lock.withPermit(withdrawNow(jobId));
 
   const receive = Effect.fn("LanGroupJobs.receive")(
     function* (groupId: LanGroupId, event: LanGroupJobEvent) {
@@ -1019,19 +1037,32 @@ export const makeExecutor = Effect.gen(function* () {
           WHERE job_id = ${row.job_id}
         `;
         if (input.decision === "decline") yield* queueReport(row.job_id, reportOf("declined"));
-        return LanGroupId.make(row.group_id);
+        return yield* decodeJob(row);
       }),
     );
     if (decided === null) return {} satisfies LanGroupEmptyResult;
     yield* changed;
-    yield* background.run(
-      "decide",
-      uplink.send(decided, { type: "job.decide", jobId: input.jobId, decision: input.decision }),
-    );
-    yield* background.run(
-      "job",
-      input.decision === "decline" ? lock.withPermit(deliver(input.jobId)) : advance(input.jobId),
-    );
+    if (input.decision === "decline") {
+      yield* background.run(
+        "decide",
+        uplink.send(decided.groupId, {
+          type: "job.decide",
+          jobId: input.jobId,
+          decision: "decline",
+        }),
+      );
+      yield* background.run("job", lock.withPermit(deliver(input.jobId)));
+    } else {
+      // The work starts once the host knows; a job it withdrew meanwhile stops here instead.
+      yield* background.run(
+        "job",
+        confirmAccept(decided).pipe(
+          Effect.flatMap((taken) =>
+            taken ? advance(input.jobId) : lock.withPermit(withdrawNow(input.jobId)),
+          ),
+        ),
+      );
+    }
     return {} satisfies LanGroupEmptyResult;
   }, Effect.mapError(unavailable));
 

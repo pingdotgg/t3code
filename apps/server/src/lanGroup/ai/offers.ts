@@ -54,6 +54,9 @@ const aiOf = (assignee: LanGroupAssignee): LanGroupAiRefType | null =>
 const roundKindOf = (task: LanGroupTask): LanGroupRoundKind =>
   task.roundKind ?? (task.round === 0 ? "first" : "returned");
 
+/** The host's answer to a yes for a job a change to its task withdrew; its machine drops it. */
+const JOB_WITHDRAWN = "The task changed, so this job was withdrawn.";
+
 const isLanGroupError = Schema.is(LanGroupError);
 const unavailable = (cause: unknown) =>
   isLanGroupError(cause)
@@ -230,8 +233,14 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
         code: "forbidden",
       });
     }
-    // A change to the task withdrew this job; what its machine sent meanwhile counts no more.
-    if (row.decision === "withdrawn") return {} satisfies LanGroupCommandResult;
+    // A change to the task withdrew this job; what its machine sent meanwhile counts no more, and
+    // a machine that missed the withdrawal learns it when it says yes.
+    if (row.decision === "withdrawn") {
+      if (command.type === "job.decide" && command.decision === "accept") {
+        return yield* new LanGroupError({ message: JOB_WITHDRAWN, code: "conflict" });
+      }
+      return {} satisfies LanGroupCommandResult;
+    }
     const at = yield* now;
     const task = yield* board.getTask(caller.groupId, LanGroupTaskId.make(row.task_id));
     const previous = task.progress?.round === row.round ? task.progress : null;
@@ -338,11 +347,21 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
     memberId: LanGroupMemberId,
   ) {
     const rows = yield* sql<OfferRow>`
-      SELECT * FROM lan_group_job_offers WHERE group_id = ${groupId} AND decision IS NULL
+      SELECT * FROM lan_group_job_offers
+      WHERE group_id = ${groupId} AND (decision IS NULL OR decision = 'withdrawn')
     `;
     for (const row of rows) {
       const ai = yield* decodeAi(row);
       if (ai.type !== "member-ai" || ai.memberId !== memberId) continue;
+      // A machine that was away may have missed that the task changed under its offer.
+      if (row.decision === "withdrawn") {
+        yield* bus.publish(
+          groupId,
+          { type: "job.withdrawn", jobId: LanGroupJobId.make(row.job_id) },
+          { to: memberId },
+        );
+        continue;
+      }
       // Only the round the task is on now; an older round was replaced by it.
       const task = yield* board
         .getTask(groupId, LanGroupTaskId.make(row.task_id))

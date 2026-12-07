@@ -193,6 +193,8 @@ function makeWorld() {
     modelAnswer: "",
     /** The host cannot be reached: every command to it fails. */
     hostDown: false,
+    /** Jobs the host withdrew: it refuses a yes for them. */
+    withdrawn: new Set<string>(),
     /** Launches hang after creating their thread, as if the server stopped right there. */
     launchHangs: null as Deferred.Deferred<void> | null,
     threadsByCommand: new Map<string, string>(),
@@ -210,7 +212,9 @@ function makeWorld() {
     send: (_groupId, command) =>
       world.hostDown
         ? Effect.fail(new LanGroupError({ message: "offline", code: "unreachable" }))
-        : Effect.sync(() => (world.sent.push(command), {})),
+        : command.type === "job.decide" && world.withdrawn.has(command.jobId)
+          ? Effect.fail(new LanGroupError({ message: "withdrawn", code: "conflict" }))
+          : Effect.sync(() => (world.sent.push(command), {})),
     fetchAttachment: (_groupId, attachmentId) => {
       const data = world.files.get(attachmentId);
       return data === undefined
@@ -2213,6 +2217,38 @@ it.effect("knows which job a thread works on, only while it runs", () =>
       assert.isNull(yield* ai.runningJob(ThreadId.make("thread-elsewhere")));
       yield* ai.jobs.receive(GROUP, { type: "job.withdrawn", jobId: jobFor().id });
       assert.isNull(yield* ai.runningJob(ThreadId.make("thread-1")));
+    }),
+  ),
+);
+
+it.effect("starts no job the host withdrew while this machine was away", () =>
+  run(({ world }) =>
+    Effect.gen(function* () {
+      const ai = yield* buildAi;
+      const settings = { enabled: true, projectId: PROJECT, autoAcceptFrom: [ZHANGSAN_ENTRY] };
+      yield* ai.personal.update(settings);
+      // The rules would take it, but the host says the task changed under it.
+      const auto = jobFor();
+      world.withdrawn.add(auto.id);
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job: auto });
+      yield* ai.drain;
+      // My own yes for another one meets the same answer.
+      yield* ai.personal.update({ ...settings, autoAcceptFrom: [] });
+      const asked = otherTask("task-asked");
+      world.withdrawn.add(asked.id);
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job: asked });
+      yield* ai.drain;
+      yield* ai.personal.decide({ jobId: asked.id, decision: "accept" });
+      yield* ai.drain;
+      assert.strictEqual(world.launches.length, 0);
+      const state = yield* stateOf(ai);
+      assert.deepStrictEqual(
+        state?.requests.map((request) => [request.job.id, request.status]).toSorted(),
+        [
+          [asked.id, "withdrawn"],
+          [auto.id, "withdrawn"],
+        ].toSorted(),
+      );
     }),
   ),
 );
