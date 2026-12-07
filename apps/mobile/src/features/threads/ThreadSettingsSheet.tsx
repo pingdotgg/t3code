@@ -113,6 +113,7 @@ import type { AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow, ChoiceRow } from "./ThreadSettingsRows";
 import {
   compatibleRuntimeModeForChoices,
+  runtimeModeChoicesForBoth,
   runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
   withProviderRuntimeModeLimits,
@@ -534,28 +535,41 @@ function ThreadSettingsSessionProvider(
       })
     : props.optionDescriptors;
   const promptTraits = getPromptControlledTraits(displayedDescriptors, displayedPrompt);
-  const displayedModel =
-    pendingModel ??
+  const appliedModel =
     props.providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ??
     null;
   // The sheet mounts when it opens, which asks again once the last answer is a few seconds old.
-  const runtimeModeLimits = useEnvironmentQuery(
-    props.environmentId && props.cwd && displayedModel
+  const runtimeModeLimitsFor = (model: ModelOption | null) =>
+    props.environmentId && props.cwd && model
       ? serverEnvironment.providerRuntimeModeLimits({
           environmentId: props.environmentId,
-          input: { instanceId: displayedModel.selection.instanceId, cwd: props.cwd },
+          input: { instanceId: model.selection.instanceId, cwd: props.cwd },
         })
-      : null,
-  ).data?.limits;
-  const runtimeModeChoices = withProviderRuntimeModeLimits(
-    withManagedRuntimeModeLimits(
-      runtimeModeChoicesForSupportedModes(displayedModel?.supportedRuntimeModes),
-      [config?.managedPolicy],
+      : null;
+  const appliedRuntimeModeLimits = useEnvironmentQuery(runtimeModeLimitsFor(appliedModel)).data
+    ?.limits;
+  const pendingRuntimeModeLimits = useEnvironmentQuery(runtimeModeLimitsFor(pendingModel)).data
+    ?.limits;
+  const runtimeModeChoicesFor = (
+    model: ModelOption | null,
+    limits: typeof appliedRuntimeModeLimits,
+  ) =>
+    withProviderRuntimeModeLimits(
+      withManagedRuntimeModeLimits(
+        runtimeModeChoicesForSupportedModes(model?.supportedRuntimeModes),
+        [config?.managedPolicy],
+        messages,
+      ),
+      limits,
       messages,
-    ),
-    runtimeModeLimits,
-    messages,
-  );
+    );
+  const appliedRuntimeModeChoices = runtimeModeChoicesFor(appliedModel, appliedRuntimeModeLimits);
+  const runtimeModeChoices = pendingModel
+    ? runtimeModeChoicesForBoth(
+        runtimeModeChoicesFor(pendingModel, pendingRuntimeModeLimits),
+        appliedRuntimeModeChoices,
+      )
+    : appliedRuntimeModeChoices;
   const compatibleRuntimeMode = compatibleRuntimeModeForChoices(
     props.runtimeMode,
     runtimeModeChoices,
@@ -1622,6 +1636,8 @@ export function ExistingThreadSettingsRouteScreen({
 
   return (
     <ThreadSettingsPickerScreen
+      // A pick staged for a queued edit that has since ended must not land on the thread's draft.
+      key={draftKey}
       environmentId={selectedThread.environmentId}
       projectId={selectedThread.projectId}
       cwd={selectedThreadCwd}
