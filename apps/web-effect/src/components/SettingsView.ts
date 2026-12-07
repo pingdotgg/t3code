@@ -78,6 +78,7 @@ import {
 import { keybindingsOf, shortcutLabelForCommand } from "../lib/keybindings.ts";
 import {
   environmentPinFailedToast,
+  isPinShortcut,
   SetEnvironmentPinned,
   setEnvironmentPinned,
 } from "./settings/connections/environmentPin.ts";
@@ -262,6 +263,8 @@ export const SettingsModel = Schema.Struct({
   scopeEnvironmentOrder: Schema.Array(EnvironmentId),
   /** The filter typed into a long scope menu. */
   scopeQuery: Schema.String,
+  /** The open scope menu's highlighted row, which the thread pin shortcut pins. */
+  scopeHighlight: Schema.NullOr(Schema.String),
   /** The checkout (project id) of the project in scope; null is all of them. */
   checkoutScope: Schema.NullOr(Schema.String),
   availability: SettingsAvailabilityModel,
@@ -302,6 +305,7 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   OpenedAccessPicker: {},
   ClosedAccessPicker: {},
   ClosedScopeMenu: {},
+  HighlightedScopeRow: { value: Schema.NullOr(Schema.String) },
   UpdatedScopeQuery: { query: Schema.String },
   PickedScopeProject: { project: Schema.NullOr(Schema.String) },
   PickedScopeCheckout: { checkout: Schema.NullOr(Schema.String) },
@@ -739,6 +743,7 @@ const SettingsViewBase = SettingsDef.make({
       scopeMenu: null,
       scopeEnvironmentOrder: [],
       scopeQuery: "",
+      scopeHighlight: null,
       checkoutScope: null,
       availability: NO_ENVIRONMENT_AVAILABILITY,
       search: "",
@@ -785,6 +790,7 @@ const SettingsViewBase = SettingsDef.make({
       $.evolve({
         scopeMenu: menu,
         scopeQuery: "",
+        scopeHighlight: null,
         scopeEnvironmentOrder: ($.props.environments ?? []).map((env) => env.environmentId),
       }),
     PressedPinScopeEnvironment: ($, { environmentId, pinned }) =>
@@ -800,7 +806,8 @@ const SettingsViewBase = SettingsDef.make({
             Toast.Owner,
             environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
           ),
-    ClosedScopeMenu: ($) => $.evolve({ scopeMenu: null, scopeQuery: "" }),
+    ClosedScopeMenu: ($) => $.evolve({ scopeMenu: null, scopeQuery: "", scopeHighlight: null }),
+    HighlightedScopeRow: ($, { value }) => $.evolve({ scopeHighlight: value }),
     UpdatedScopeQuery: ($, { query }) => $.evolve({ scopeQuery: query }),
     PickedScopeCheckout: ($, { checkout }) =>
       $.evolve({ scopeMenu: null, scopeQuery: "", checkoutScope: checkout }),
@@ -1418,6 +1425,10 @@ const SettingsViewBase = SettingsDef.make({
                           }),
                           onPinEnvironment: (environmentId, pinned) =>
                             SettingsMessage.PressedPinScopeEnvironment({ environmentId, pinned }),
+                          highlighted: model.scopeHighlight,
+                          onHighlight: (value) => SettingsMessage.HighlightedScopeRow({ value }),
+                          isPinShortcut: (press) =>
+                            isPinShortcut(press, keybindingsOf(h.queries.config)),
                         }),
                     model.error
                       ? Alert(h, { variant: "error" }).children(resolveCopy(m, model.error))

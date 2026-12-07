@@ -1871,7 +1871,14 @@ export const SidebarNoDeps = SidebarDef.make({
                           ),
                         }),
                         popover.mounted &&
-                          ProjectScopePopover(h, m, model, derived.orderedProjects, popover),
+                          ProjectScopePopover(
+                            h,
+                            m,
+                            model,
+                            derived.orderedProjects,
+                            popover,
+                            keybindings,
+                          ),
                       );
                     },
                   }),

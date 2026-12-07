@@ -1,10 +1,11 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Command } from "effect/ui";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { resolveShortcutCommand, type KeyPressLike } from "../../../lib/keybindings.ts";
 import * as Environments from "../../../services/Environments.ts";
 import { Toast } from "../../../ui/index.ts";
 
@@ -70,3 +71,10 @@ export const isPinnedSectionBoundary = <T>(
   if (index <= 0 || item === undefined || isPinned(item)) return false;
   return items.slice(0, index).every(isPinned);
 };
+
+/** apps/web's isProjectPinShortcut: the thread pin shortcut pins the highlighted row of a list. */
+export const isPinShortcut = (press: KeyPressLike, keybindings: ResolvedKeybindingsConfig) =>
+  resolveShortcutCommand(press, {
+    keybindings,
+    context: { modelPickerOpen: false, editableFocus: true },
+  }) === "thread.pin";

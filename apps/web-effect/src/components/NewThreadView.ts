@@ -70,6 +70,7 @@ import { messagesFor } from "../i18n/messages.ts";
 import {
   environmentPinFailedToast,
   isPinnedSectionBoundary,
+  isPinShortcut,
   SetEnvironmentPinned,
   setEnvironmentPinned,
 } from "./settings/connections/environmentPin.ts";
@@ -359,6 +360,8 @@ export const NewThreadModel = Schema.Struct({
   projectOrder: Schema.Array(Schema.String),
   /** The machines' order when "Run on" opened, so a pin does not move a row under the pointer. */
   environmentOrder: Schema.Array(Schema.String),
+  /** The open picker's highlighted row, which the thread pin shortcut pins. */
+  pinHighlight: Schema.NullOr(Schema.String),
   favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   selectedBranch: Schema.NullOr(Schema.String),
   branchQuery: Schema.String,
@@ -524,6 +527,7 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   },
   FailedPinProject: { message: Schema.String },
   PressedPinEnvironment: { environmentId: EnvironmentId, pinned: Schema.Boolean },
+  HighlightedPickerRow: { value: Schema.NullOr(Schema.String) },
   CompletedPinEnvironment: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   PressedCreateRef: { name: Schema.String },
   SucceededCreateRef: { cwd: Schema.String, name: Schema.String },
@@ -2089,6 +2093,7 @@ export const NewThreadViewNoDeps = Html.component({
       projectQuery: "",
       projectOrder: [],
       environmentOrder: [],
+      pinHighlight: null,
       favicons: {},
       startFromOrigin: session.startFromOrigin,
       worktreePath: session.worktreePath,
@@ -2345,6 +2350,7 @@ export const NewThreadViewNoDeps = Html.component({
         repositoryFilter: "",
         projectOrder,
         environmentOrder,
+        pinHighlight: null,
       });
       // A repository can get its first commit outside the app, so the list is read again.
       return picker === "repositories" && project !== undefined
@@ -2362,7 +2368,14 @@ export const NewThreadViewNoDeps = Html.component({
       return args === undefined ? $.model : $.run(RefreshWorktreeRepositories.make(args));
     },
     RequestedClosePicker: ($) =>
-      $.evolve({ picker: "none", branchQuery: "", projectQuery: "", repositoryFilter: "" }),
+      $.evolve({
+        picker: "none",
+        branchQuery: "",
+        projectQuery: "",
+        repositoryFilter: "",
+        pinHighlight: null,
+      }),
+    HighlightedPickerRow: ($, { value }) => $.evolve({ pinHighlight: value }),
     UpdatedBranchQuery: ($, { query }) => $.evolve({ branchQuery: query }),
     // A branch picked by hand keeps the draft on this machine (apps/web's "manual").
     PickedBranch: ($, { branch }) => {
@@ -3204,35 +3217,50 @@ export const NewThreadViewNoDeps = Html.component({
                               member.environmentId === project.environmentId &&
                               member.id === project.id,
                           );
-                        return h.div
-                          .key(row.key)
-                          .attr("role", "none")
-                          .class(
-                            "group/row flex w-full min-w-0 items-center gap-1 rounded-sm pe-1",
-                            selected ? "bg-accent" : "",
-                          )
-                          .children(
-                            Button(h, {
-                              variant: "ghost",
-                              size: "sm",
-                              align: "start",
-                              gap: "md",
-                              weight: "normal",
-                              onPress: NewThreadMessage.SelectedProject({
-                                project: projectRefOf(row.target),
-                              }),
-                            })
-                              .attr("role", "option")
-                              .attr("aria-selected", selected ? "true" : "false")
-                              .attr("aria-label", row.label)
-                              .class("min-w-0 flex-1")
-                              .children(
-                                avatar(row.target),
-                                h.span.class("truncate").children(row.label),
-                              ),
-                            pinButton(row),
-                            showProjectEnvironments && environmentBadge(row),
-                          );
+                        return (
+                          h.div
+                            .key(row.key)
+                            .attr("role", "none")
+                            .class(
+                              "group/row flex w-full min-w-0 items-center gap-1 rounded-sm pe-1",
+                              selected ? "bg-accent" : "",
+                            )
+                            // The focused row is the highlighted one: the thread pin shortcut pins it.
+                            .on(
+                              "keydown",
+                              (press) =>
+                                isPinShortcut(press, keybindings)
+                                  ? NewThreadMessage.PressedPinProject({
+                                      project: projectRefOf(row.target),
+                                      members: row.members.map(projectRefOf),
+                                      pinned: !row.pinned,
+                                    })
+                                  : undefined,
+                              { preventDefault: true },
+                            )
+                            .children(
+                              Button(h, {
+                                variant: "ghost",
+                                size: "sm",
+                                align: "start",
+                                gap: "md",
+                                weight: "normal",
+                                onPress: NewThreadMessage.SelectedProject({
+                                  project: projectRefOf(row.target),
+                                }),
+                              })
+                                .attr("role", "option")
+                                .attr("aria-selected", selected ? "true" : "false")
+                                .attr("aria-label", row.label)
+                                .class("min-w-0 flex-1")
+                                .children(
+                                  avatar(row.target),
+                                  h.span.class("truncate").children(row.label),
+                                ),
+                              pinButton(row),
+                              showProjectEnvironments && environmentBadge(row),
+                            )
+                        );
                       }),
                   projectQuery.length === 0 &&
                     Button(h, {
@@ -3335,6 +3363,16 @@ export const NewThreadViewNoDeps = Html.component({
         ? undefined
         : NewThreadMessage.SelectedEnvironment({ environmentId: picked.environmentId });
     };
+    // apps/web's handleHighlightedPinKeyDown: the thread pin shortcut pins the highlighted machine.
+    const pinHighlightedMachine = (press: Html.KeyPayload) => {
+      const env = environmentOptions.find((option) => option.environmentId === model.pinHighlight);
+      return env !== undefined && isPinShortcut(press, keybindings)
+        ? NewThreadMessage.PressedPinEnvironment({
+            environmentId: env.environmentId,
+            pinned: !env.pinned,
+          })
+        : undefined;
+    };
     // apps/web's RunContextSelector rows: pinned machines first, a separator, and a pin per row.
     // The pin sits beside the item, so pressing it does not pick the machine.
     const machineRows = (
@@ -3385,6 +3423,7 @@ export const NewThreadViewNoDeps = Html.component({
           onEmit: Menu.events(h, {
             ...pickerEvents("environment"),
             onPick: pickedMachine,
+            onHighlight: (value) => NewThreadMessage.HighlightedPickerRow({ value }),
           }),
           view: (menu) =>
             h.span.class("inline-flex min-w-0 max-w-full").children(
@@ -3403,23 +3442,27 @@ export const NewThreadViewNoDeps = Html.component({
               Menu.Popup(h, menu)
                 .attr("aria-label", m(msg("Run on")))
                 .children(
-                  menu.group({ element: h.div, group: "run-on" }).children(
-                    Menu.GroupLabel(h, menu, { group: "run-on" }).children(m(msg("Run on"))),
-                    menu
-                      .radioGroup(h.div)
-                      .children(autoOffered && autoItem(menu), machineRows(menu)),
-                    addTargets.length > 0 &&
-                      Menu.Item(h, menu, { value: ADD_MACHINE_VALUE, closeOnClick: true })
-                        .key(ADD_MACHINE_VALUE)
-                        .children(
-                          h.span
-                            .class(ADD_TO_MACHINE_LABEL)
-                            .children(
-                              LucideIcon(h, Plus, { size: 12 }).attr("aria-hidden", "true"),
-                              m(msg("Add to another machine")),
-                            ),
-                        ),
-                  ),
+                  menu
+                    .group({ element: h.div, group: "run-on" })
+                    // The kit owns the popup's own keydown; the focused item's bubbles through here.
+                    .on("keydown", pinHighlightedMachine, { preventDefault: true })
+                    .children(
+                      Menu.GroupLabel(h, menu, { group: "run-on" }).children(m(msg("Run on"))),
+                      menu
+                        .radioGroup(h.div)
+                        .children(autoOffered && autoItem(menu), machineRows(menu)),
+                      addTargets.length > 0 &&
+                        Menu.Item(h, menu, { value: ADD_MACHINE_VALUE, closeOnClick: true })
+                          .key(ADD_MACHINE_VALUE)
+                          .children(
+                            h.span
+                              .class(ADD_TO_MACHINE_LABEL)
+                              .children(
+                                LucideIcon(h, Plus, { size: 12 }).attr("aria-hidden", "true"),
+                                m(msg("Add to another machine")),
+                              ),
+                          ),
+                    ),
                 ),
             ),
         })
@@ -3565,6 +3608,7 @@ export const NewThreadViewNoDeps = Html.component({
       },
       onEmit: Menu.events(h, {
         ...pickerEvents("run-context"),
+        onHighlight: (value) => NewThreadMessage.HighlightedPickerRow({ value }),
         onPick: (value) => {
           if (value === ADD_MACHINE_VALUE) return undefined;
           const machine = pickedMachine(value);
@@ -3596,70 +3640,79 @@ export const NewThreadViewNoDeps = Html.component({
             .class(previous === null ? "" : "w-[min(21rem,calc(100vw-2rem))]")
             .children(
               canPickEnvironment &&
-                menu.group({ element: h.div, group: "run-context-machine" }).children(
-                  Menu.GroupLabel(h, menu, { group: "run-context-machine" }).children(
-                    m(msg("Run on")),
-                  ),
-                  menu.radioGroup(h.div).children(autoOffered && autoItem(menu), machineRows(menu)),
-                  // apps/web's "Add to another machine" submenu, one item per machine.
-                  addTargets.length > 0 &&
-                    Menu.Root(h, {
-                      key: "add-machine-submenu",
-                      props: {
-                        open: model.picker === "add-machine",
-                        items: addTargets.map((target) => ({
-                          value: target.environmentId,
-                          label: target.label,
-                        })),
-                        parentItem: ADD_MACHINE_VALUE,
-                      },
-                      onEmit: Menu.events(h, {
-                        onOpen: () =>
-                          NewThreadMessage.RequestedOpenPicker({ picker: "add-machine" }),
-                        onClose: () =>
-                          NewThreadMessage.RequestedOpenPicker({ picker: "run-context" }),
-                        onPick: (value) => {
-                          const target = addTargets.find((entry) => entry.environmentId === value);
-                          return target === undefined
-                            ? undefined
-                            : NewThreadMessage.PickedAddToMachine({
-                                targetEnvironmentId: target.environmentId,
-                              });
+                menu
+                  .group({ element: h.div, group: "run-context-machine" })
+                  .on("keydown", pinHighlightedMachine, { preventDefault: true })
+                  .children(
+                    Menu.GroupLabel(h, menu, { group: "run-context-machine" }).children(
+                      m(msg("Run on")),
+                    ),
+                    menu
+                      .radioGroup(h.div)
+                      .children(autoOffered && autoItem(menu), machineRows(menu)),
+                    // apps/web's "Add to another machine" submenu, one item per machine.
+                    addTargets.length > 0 &&
+                      Menu.Root(h, {
+                        key: "add-machine-submenu",
+                        props: {
+                          open: model.picker === "add-machine",
+                          items: addTargets.map((target) => ({
+                            value: target.environmentId,
+                            label: target.label,
+                          })),
+                          parentItem: ADD_MACHINE_VALUE,
                         },
-                      }),
-                      view: (submenu) =>
-                        h.div.class("contents").children(
-                          Menu.SubmenuTrigger(h, menu, submenu, {
-                            value: ADD_MACHINE_VALUE,
-                            onOpen: NewThreadMessage.RequestedOpenPicker({ picker: "add-machine" }),
-                          }).children(
-                            h.span
-                              .class(ADD_TO_MACHINE_LABEL)
-                              .children(
-                                LucideIcon(h, Plus, { size: 12 }).attr("aria-hidden", "true"),
-                                h.span
-                                  .class("min-w-0 truncate")
-                                  .children(m(msg("Add to another machine"))),
-                              ),
-                            Menu.SubmenuChevron(h),
-                          ),
-                          Menu.Popup(h, submenu).children(
-                            addTargets.map((target) =>
-                              Menu.Item(h, submenu, { value: target.environmentId })
-                                .key(target.environmentId)
+                        onEmit: Menu.events(h, {
+                          onOpen: () =>
+                            NewThreadMessage.RequestedOpenPicker({ picker: "add-machine" }),
+                          onClose: () =>
+                            NewThreadMessage.RequestedOpenPicker({ picker: "run-context" }),
+                          onPick: (value) => {
+                            const target = addTargets.find(
+                              (entry) => entry.environmentId === value,
+                            );
+                            return target === undefined
+                              ? undefined
+                              : NewThreadMessage.PickedAddToMachine({
+                                  targetEnvironmentId: target.environmentId,
+                                });
+                          },
+                        }),
+                        view: (submenu) =>
+                          h.div.class("contents").children(
+                            Menu.SubmenuTrigger(h, menu, submenu, {
+                              value: ADD_MACHINE_VALUE,
+                              onOpen: NewThreadMessage.RequestedOpenPicker({
+                                picker: "add-machine",
+                              }),
+                            }).children(
+                              h.span
+                                .class(ADD_TO_MACHINE_LABEL)
                                 .children(
+                                  LucideIcon(h, Plus, { size: 12 }).attr("aria-hidden", "true"),
                                   h.span
-                                    .class("flex min-w-0 items-center gap-1.5")
-                                    .children(
-                                      MachineIcon(h, target.machine, 12),
-                                      h.span.class("min-w-0 truncate").children(target.label),
-                                    ),
+                                    .class("min-w-0 truncate")
+                                    .children(m(msg("Add to another machine"))),
                                 ),
+                              Menu.SubmenuChevron(h),
+                            ),
+                            Menu.Popup(h, submenu).children(
+                              addTargets.map((target) =>
+                                Menu.Item(h, submenu, { value: target.environmentId })
+                                  .key(target.environmentId)
+                                  .children(
+                                    h.span
+                                      .class("flex min-w-0 items-center gap-1.5")
+                                      .children(
+                                        MachineIcon(h, target.machine, 12),
+                                        h.span.class("min-w-0 truncate").children(target.label),
+                                      ),
+                                  ),
+                              ),
                             ),
                           ),
-                        ),
-                    }),
-                ),
+                      }),
+                  ),
               canPickEnvironment && Menu.Separator(h, menu),
               menu.group({ element: h.div, group: "run-context-workspace" }).children(
                 Menu.GroupLabel(h, menu, { group: "run-context-workspace" }).children(

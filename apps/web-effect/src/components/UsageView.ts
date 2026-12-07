@@ -35,6 +35,7 @@ import {
   environmentPinFailedToast,
   SetEnvironmentPinned,
   setEnvironmentPinned,
+  isPinShortcut,
 } from "./settings/connections/environmentPin.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS, resolveShortcutCommand } from "../lib/keybindings.ts";
 import { resolveHour12 } from "../lib/time.ts";
@@ -575,6 +576,7 @@ const UsageViewBase = Html.component({
     providerMenuOpen: false,
     environmentMenuOpen: false,
     environmentOrder: [],
+    environmentHighlight: null,
     headerSelect: null,
     openSegment: null,
     confirmingCredit: null,
@@ -590,6 +592,7 @@ const UsageViewBase = Html.component({
         providerMenuOpen: false,
         environmentMenuOpen: false,
         environmentOrder: [],
+        environmentHighlight: null,
         headerSelect: null,
         breakdown: "model",
         selectedModel: null,
@@ -655,7 +658,9 @@ const UsageViewBase = Html.component({
         $.evolve({
           environmentMenuOpen: true,
           environmentOrder: ($.props.environments ?? []).map((env) => env.environmentId),
+          environmentHighlight: null,
         }),
+      HighlightedEnvironmentRow: ($, { value }) => $.evolve({ environmentHighlight: value }),
       PressedPinEnvironment: ($, { environmentId, pinned }) =>
         $.run(
           setEnvironmentPinned(environmentId, pinned, (error) =>
@@ -1082,6 +1087,10 @@ const UsageViewBase = Html.component({
     view: (h, model) => {
       const locale = h.reads.i18n.locale;
       const m = messagesFor(locale);
+      const pageKeybindings = Option.match(AsyncResult.value(h.queries.environment), {
+        onNone: () => DEFAULT_RESOLVED_KEYBINDINGS,
+        onSome: (environment) => environment.keybindings,
+      });
       const data = usageData(h.queries, model.days);
       const hour12 = resolveHour12(data.timestampFormat);
       const hidden = new Set<UsageProviderKind>(model.hiddenProviders);
@@ -1321,6 +1330,8 @@ const UsageViewBase = Html.component({
                         hasIssue: failed.length > 0 || (merged?.contractMismatches.length ?? 0) > 0,
                         isPartial,
                         coverage,
+                        highlighted: model.environmentHighlight,
+                        isPinShortcut: (press) => isPinShortcut(press, pageKeybindings),
                       }),
                     ),
                   BreadcrumbSeparator(h),

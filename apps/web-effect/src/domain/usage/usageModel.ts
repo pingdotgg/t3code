@@ -138,6 +138,8 @@ export const UsageModel = Schema.Struct({
   environmentMenuOpen: Schema.Boolean,
   /** The environments' order when the picker opened, so a pin does not move a row. */
   environmentOrder: Schema.Array(EnvironmentId),
+  /** The picker's highlighted row, which the thread pin shortcut pins. */
+  environmentHighlight: Schema.NullOr(Schema.String),
   /** The period or metric select the narrow header shows instead of its segmented controls. */
   headerSelect: Schema.NullOr(Schema.Literals(["period", "metric"])),
   breakdown: Breakdown,
@@ -173,6 +175,7 @@ export const UsageMessage = UiSchema.TaggedEnum({
   PickedProviderMenuItem: { value: Schema.String },
   RequestedOpenEnvironmentMenu: {},
   RequestedCloseEnvironmentMenu: {},
+  HighlightedEnvironmentRow: { value: Schema.NullOr(Schema.String) },
   PickedEnvironmentMenuItem: { value: Schema.String },
   PressedPinEnvironment: { environmentId: EnvironmentId, pinned: Schema.Boolean },
   CompletedPinEnvironment: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
