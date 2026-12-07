@@ -212,6 +212,7 @@ import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import {
   claudeLocalSettingsDirectory,
   claudeSignedOutMessage,
+  lockedClaudeEnvironment,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
@@ -16965,13 +16966,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       hostEnvironment,
     );
     const claudeEnvironment = yield* makeClaudeEnvironment(config, baseEnvironment);
-    // Claude Code ranks settings.json env above its process env; flag settings rank above both.
-    const lockedEnvironment = Object.fromEntries(
-      environment.flatMap(({ name, locked }) => {
-        const value = claudeEnvironment[name] ?? claudeEnvironment[name.toUpperCase()];
-        return locked === true && value !== undefined ? [[name, value]] : [];
-      }),
-    );
+    const lockedEnvironment = lockedClaudeEnvironment(environment, claudeEnvironment);
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const binaryPath = yield* resolveClaudeSdkExecutablePath(
@@ -16982,7 +16977,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       instanceId,
       settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,
-      ...(Object.keys(lockedEnvironment).length === 0 ? {} : { lockedEnvironment }),
+      ...(lockedEnvironment === undefined ? {} : { lockedEnvironment }),
       attachmentsDir: serverConfig.attachmentsDir,
       fileSystem,
       path,

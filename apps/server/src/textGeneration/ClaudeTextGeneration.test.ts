@@ -1,6 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { ClaudeSettings, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  ClaudeSettings,
+  ProviderInstanceId,
+  type ProviderInstanceEnvironment,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
@@ -70,6 +74,7 @@ function withFakeClaudeEnv<A, E, R>(
     cwdMustNotBe?: string;
     settingsLog?: string;
     claudeConfig?: Partial<ClaudeSettings>;
+    instanceEnvironment?: ProviderInstanceEnvironment;
   },
   effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
 ) {
@@ -104,6 +109,9 @@ function withFakeClaudeEnv<A, E, R>(
         Object.entries(fakeClaudeEnv).filter(([, value]) => value !== undefined),
       ),
       PATH: `${binDir}${pathDelimiter}${hostEnv.PATH ?? ""}`,
+      ...Object.fromEntries(
+        (input.instanceEnvironment ?? []).map(({ name, value }) => [name, String(value)]),
+      ),
     };
 
     const config = decodeClaudeSettings(input.claudeConfig ?? {});
@@ -111,6 +119,8 @@ function withFakeClaudeEnv<A, E, R>(
       config,
       environment,
       Effect.succeed(SYNTHETIC_CLAUDE_MODEL_CATALOG),
+      undefined,
+      input.instanceEnvironment,
     );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
@@ -140,7 +150,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
       yield* fs.writeFileString(
         path.join(home, "settings.json"),
         JSON.stringify({
-          env: { ENDPOINT: "user", SHARED: "user" },
+          env: { ENDPOINT: "user", SHARED: "user", ANTHROPIC_BASE_URL: "https://user.example" },
           permissions: { allow: ["Bash(touch:*)"], deny: ["Read(./private/**)"] },
         }),
       );
@@ -158,6 +168,14 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           expectedTools: "Read,Grep,Glob,Bash",
           settingsLog,
           claudeConfig: { homePath: home, launchArgs: `--settings '${launchSettings}'` },
+          instanceEnvironment: [
+            {
+              name: "ANTHROPIC_BASE_URL",
+              value: "https://gateway.example",
+              sensitive: false,
+              locked: true,
+            },
+          ],
         },
         (textGeneration) =>
           textGeneration.generateReviewGuide({
@@ -167,7 +185,8 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           }),
       );
       expect(JSON.parse(yield* fs.readFileString(settingsLog))).toEqual({
-        env: { ENDPOINT: "user", SHARED: "launch" },
+        // A locked pin outranks the user's settings, as in chat.
+        env: { ENDPOINT: "user", SHARED: "launch", ANTHROPIC_BASE_URL: "https://gateway.example" },
         permissions: { deny: ["Read(./private/**)", "Read(./keys/**)"] },
         disableAllHooks: true,
       });

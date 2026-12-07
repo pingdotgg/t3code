@@ -124,7 +124,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 ### Providers
 
 - `providers.allowedDrivers`: Whitelist of driver IDs (`codex`, `claudeAgent`, `cursor` (Grok Build), `opencode`, `antigravity`, `fx`, `kiro`, `pi`, `muse`, `acpRegistry`).
-- `providers.instances`: Sets or locks (`"locked": true`) fields across all instances of a driver (e.g., Bedrock/gateway env vars, `binaryPath`, `launchArgs`, and Antigravity's `authMethod`, `gcpProject`, and `gcpLocation`). Locking `codex` (or using `maxRuntimeMode`) disables ChatGPT-managed Codex; locking `opencode` disables external `serverUrl`.
+- `providers.instances`: Sets or locks (`"locked": true`) fields across all instances of a driver (e.g., Bedrock/gateway env vars, `binaryPath`, `launchArgs`, and Antigravity's `authMethod`, `gcpProject`, and `gcpLocation`). Locking `codex` (or using `maxRuntimeMode`) disables ChatGPT-managed Codex; locking `opencode` disables external `serverUrl`. Locking Antigravity to `agent-platform` with a project and location uses Application Default Credentials and ignores a saved API key until the lock is removed.
 - Locked Claude env vars also override `env` in Claude's user and project `settings.json` files, so a project cannot redirect a pinned `ANTHROPIC_BASE_URL`. Unlocked ones are defaults that those files can still replace.
 
 ### Updates

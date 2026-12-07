@@ -49,6 +49,23 @@ export const makeClaudeEnvironment = Effect.fn("makeClaudeEnvironment")(function
   };
 });
 
+/**
+ * Values of variables a locked policy pin sets. Claude Code ranks settings.json `env` above its
+ * process env and flag settings above both, so every launch puts these in its flag settings `env`.
+ */
+export const lockedClaudeEnvironment = (
+  instanceEnvironment: ProviderInstanceEnvironment | undefined,
+  environment: NodeJS.ProcessEnv,
+): Readonly<Record<string, string>> | undefined => {
+  const locked = Object.fromEntries(
+    (instanceEnvironment ?? []).flatMap(({ name, locked }) => {
+      const value = environment[name] ?? environment[name.toUpperCase()];
+      return locked === true && value !== undefined ? [[name, value]] : [];
+    }),
+  );
+  return Object.keys(locked).length === 0 ? undefined : locked;
+};
+
 // A Claude Code session that launched T3 exports these. A claude spawned with them acts as part of
 // that session: its session id, messaging socket and token, and effort.
 const CLAUDE_HOST_SESSION_VARIABLES = [

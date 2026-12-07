@@ -227,6 +227,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       processEnv,
       modelCatalog,
       modelRoutes.route,
+      environment,
     );
 
     // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.

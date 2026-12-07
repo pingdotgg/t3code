@@ -2175,15 +2175,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
     it.effect("pins Antigravity's Vertex project and flags only locked variables", () =>
       Effect.gen(function* () {
         const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
         const antigravityId = ProviderInstanceId.make("antigravity");
         const gateway = { name: "OPENAI_BASE_URL", value: "https://gateway.example.com/openai" };
+        const storedAntigravity = { driver: antigravity, config: { apiKey: "personal-key" } };
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({ providerInstances: { [antigravityId]: storedAntigravity } }),
+        );
 
+        // A saved key would outrank the pinned project, so it is not used; it stays stored.
         const effective = yield* service.getSettings;
         assert.deepEqual(effective.providerInstances[antigravityId]?.config, {
           authMethod: "agent-platform",
           gcpProject: "example-vertex",
           gcpLocation: "europe-west4",
         });
+        yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId: antigravityId,
+          instance: { ...effective.providerInstances[antigravityId]!, displayName: "Work" },
+        });
+        assert.deepEqual(
+          JSON.parse(yield* fs.readFileString(config.settingsPath)).providerInstances[
+            antigravityId
+          ],
+          // The key moved to the secret store, where it waits for the policy to go.
+          { ...storedAntigravity, displayName: "Work", config: { apiKey: SECRET_REDACTED } },
+        );
         assert.deepEqual(
           effective.providerInstances[ProviderInstanceId.make("codex")]?.environment,
           [{ ...gateway, sensitive: false }],
@@ -2413,6 +2433,52 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.notInclude(JSON.stringify(cleared), "op://Private");
       }).pipe(Effect.provide(shared));
     });
+
+    it.effect("keeps a pinned Antigravity Vertex project under the ceiling", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const antigravityId = ProviderInstanceId.make("antigravity");
+        const vertex = {
+          authMethod: "agent-platform",
+          gcpProject: "example-vertex",
+          gcpLocation: "europe-west4",
+        };
+        assert.deepEqual((yield* service.getSettings).providerInstances[antigravityId]?.config, {
+          ...vertex,
+        });
+        const refused = yield* service
+          .updateProviderInstance({
+            operation: "upsert",
+            instanceId: antigravityId,
+            instance: {
+              driver: ProviderDriverKind.make("antigravity"),
+              config: { ...vertex, gcpProject: "personal-project" },
+            },
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused.managedSetting, "providerInstances.antigravity.config.gcpProject");
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: {
+              maxRuntimeMode: "auto-accept-edits",
+              providers: {
+                instances: {
+                  [ProviderDriverKind.make("antigravity")]: {
+                    locked: true,
+                    authMethod: "agent-platform",
+                    gcpProject: "example-vertex",
+                    gcpLocation: "europe-west4",
+                  },
+                },
+              },
+            },
+          }),
+        ),
+      ),
+    );
 
     it.effect("ignores stored launch configuration and refuses new values", () =>
       Effect.gen(function* () {
