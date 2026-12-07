@@ -80,8 +80,14 @@ function threadActivityAtMs(thread: ProjectionStore.ProjectionSettlementCandidat
       toMillis(thread.latestRunRequestedAt),
       toMillis(thread.latestRunStartedAt),
       toMillis(thread.latestRunCompletedAt),
+      toMillis(thread.pipelineRunEndedAt),
     ]) ?? DateTime.toEpochMillis(thread.createdAt)
   );
+}
+
+/** Threads that settle once their parent's work is done, without the user's settle rules. */
+function settlesWithParent(thread: ProjectionStore.ProjectionSettlementCandidate): boolean {
+  return isDelegatedAppThread(thread) || thread.settlesWithPipelineParent === true;
 }
 
 function pullRequestMatchesProject(
@@ -373,7 +379,7 @@ export const make = Effect.gen(function* () {
     const completedRunId = threadId === undefined ? undefined : completedRunIds.get(threadId);
     if (threadId !== undefined) completedRunIds.delete(threadId);
     const settlesWithoutTimer = (thread: ProjectionStore.ProjectionSettlementCandidate) =>
-      isDelegatedAppThread(thread) ||
+      settlesWithParent(thread) ||
       (thread.latestRunQuiet === true && thread.latestRunId === completedRunId);
     // A thread that is not a candidate now (still running) must not keep a merged PR's quiet entry.
     if (mergedPullRequest !== null) yield* pauseQuietReads();
@@ -401,7 +407,8 @@ export const make = Effect.gen(function* () {
           if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
           // The store returns a subagent once its parent is done, or once its own run ended and
           // the parent holds its result. A task delegated from a linked environment has no parent
-          // here, so it settles once its own work is done. Neither runs its own lookup.
+          // here, so it settles once its own work is done. A pipeline step settles with its run's
+          // parent. None runs its own lookup.
           const uuid = yield* random.uuidV4();
           yield* orchestrator.dispatch({
             type: "thread.auto-settle",

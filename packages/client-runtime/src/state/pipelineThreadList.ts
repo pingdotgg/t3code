@@ -48,7 +48,7 @@ function keyOf(thread: PipelineNestable): string {
 /**
  * `partitionThreadList` with pipeline runs as one entry: steps nest under their parent, in its
  * section; the group works while a step does; stalled runs or threads get their own list. A
- * settled parent leaves Settled while its run is live or a step needs the user.
+ * settled parent leaves Settled while a step works or needs the user.
  */
 export function partitionPipelineThreadList<T extends PipelineListThread>(
   input: PartitionThreadListInput<T> & {
@@ -64,15 +64,14 @@ export function partitionPipelineThreadList<T extends PipelineListThread>(
   const isWorking = input.isWorking ?? isThreadWorking;
   const isGroupWorking = (thread: T) =>
     isPipelineGroupActive(thread, stepsOfParent, isWorking, input.liveRuns);
-  const runIsLive = (parent: T, steps: readonly T[]) =>
-    livePipelineRunOf(input.liveRuns, parent) !== undefined ||
+  // Settling the parent settles the run; only work or a question in a step brings it back.
+  const runNeedsView = (steps: readonly T[]) =>
     steps.some(
       (step) =>
         isWorking(step) ||
         step.hasPendingApprovals ||
         step.hasPendingUserInput ||
-        step.pendingSubagentRequest != null ||
-        waitOf(step) !== null,
+        step.pendingSubagentRequest != null,
     );
   const partition = partitionThreadList({
     ...input,
@@ -85,7 +84,7 @@ export function partitionPipelineThreadList<T extends PipelineListThread>(
       const own = input.overrideThread?.(thread, threadKey) ?? null;
       if (own !== null || thread.settledOverride !== "settled") return own;
       const steps = stepsOfParent.get(threadKey);
-      if (steps === undefined || !runIsLive(thread, steps)) return null;
+      if (steps === undefined || !runNeedsView(steps)) return null;
       if (
         (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
         effectiveSnoozed(thread, { now: input.now })
