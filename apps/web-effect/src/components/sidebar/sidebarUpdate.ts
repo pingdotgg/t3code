@@ -64,6 +64,7 @@ import {
   findMenuItem,
   type SidebarMenuItem,
 } from "./sidebarMenus.ts";
+import { collapsedFoldersFromAppsWeb, projectScopeFromAppsWeb } from "./appsWebSidebar.ts";
 import { findForMessageMatch } from "./messageFind.ts";
 import { makeOperationRunner, operationErrorText } from "./sidebarOperations.ts";
 import {
@@ -492,6 +493,20 @@ export const revealedSelectedThread = (ref: ScopedThreadRef) =>
       ? $.model
       : $.combine(scopedTo([])).evolve({ selection: [] });
   });
+
+/** apps/web's project filter and closed folders, now that the project rows they name loaded. */
+export const tookInAppsWebLayout = SidebarDef.update(($) => {
+  const pending = $.model.appsWebLayout;
+  if (pending === null) return $.model;
+  const scoped = pending.scope
+    ? $.combine(scopedTo(projectScopeFromAppsWeb(pending.layout, $.props.projects)))
+    : $;
+  if (!pending.folders) return scoped.evolve({ appsWebLayout: null });
+  const folders = collapsedFoldersFromAppsWeb(pending.layout, $.props.projects);
+  return scoped
+    .evolve({ appsWebLayout: null, collapsedFolders: folders })
+    .run(StoredCollapsedFolders.save(folders));
+});
 
 /** Opens or closes a project's folder and saves which are closed. */
 export const toggledFolder = (project: ScopedProjectRef) =>

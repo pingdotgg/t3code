@@ -162,8 +162,7 @@ import {
   clampWidth,
   maxWidthOf,
   minWidthOf,
-  StoredCollapsedFolders,
-  StoredProjectScope,
+  initialProjectLayout,
   StoredSidebarWidth,
 } from "./sidebar/sidebarStored.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
@@ -228,6 +227,7 @@ import {
   threadMenuOf,
   togglePin,
   toggledFolder,
+  tookInAppsWebLayout,
   toggledShelf,
   unsentDraftProjectKey,
   messageSearchFailed,
@@ -880,9 +880,8 @@ export const SidebarNoDeps = SidebarDef.make({
       projectFilterOpen: false,
       projectQuery: "",
       projectActive: null,
-      projectScope: StoredProjectScope.readOr([]),
+      ...initialProjectLayout(),
       addProjectPath: null,
-      collapsedFolders: StoredCollapsedFolders.readOr([]),
       foldersShowingAll: [],
       menu: null,
       renaming: null,
@@ -1016,6 +1015,7 @@ export const SidebarNoDeps = SidebarDef.make({
     SubmittedAddProject: ($) => $.combine(submitAddProject),
     CancelledAddProject: ($) => $.evolve({ addProjectPath: null }),
     ToggledProjectFolder: ($, { project }) => $.combine(toggledFolder(project)),
+    LoadedProjectRows: ($) => $.combine(tookInAppsWebLayout),
     PressedFolderShowMore: ($, { project }) =>
       $.evolve({ foldersShowingAll: (refs) => toggledProject(refs, project) }),
     ClickedThread: ($, input) => $.combine(clickedThread(input)),
@@ -1377,6 +1377,11 @@ export const SidebarNoDeps = SidebarDef.make({
       heldFileDrop !== undefined &&
         Subscription.make("held-file-drop", heldFileDrop.id, (id) =>
           heldFileDropOutcome(id, heldFileDrop.thread),
+        ),
+      model.appsWebLayout !== null &&
+        props.projects.length > 0 &&
+        Subscription.make("appsWebLayout", "", () =>
+          Stream.make(SidebarMessage.LoadedProjectRows()),
         ),
       settling &&
         Subscription.make("messageOrderSettle", searched, (query) =>

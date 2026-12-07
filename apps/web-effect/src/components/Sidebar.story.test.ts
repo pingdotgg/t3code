@@ -4,6 +4,7 @@ import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -869,4 +870,52 @@ describe("Sidebar", () => {
       { olderSettledBefore: "2026-11-20T00:00:00.000Z", environmentLabel: "Build box" },
     );
   });
+});
+
+it("a first run here takes in apps/web's project filter and closed folders once the projects load", () => {
+  const [codething, effect, website] = projects;
+  const physical = (row: (typeof projects)[number]) => `${row.environmentId}:${row.workspaceRoot}`;
+  // As apps/web's uiStateStore saves it.
+  const values = new Map([
+    [
+      "t3code:ui-state:v1",
+      JSON.stringify({
+        projectExpandedById: { [physical(effect!)]: false, [physical(website!)]: true },
+        projectOrder: [physical(website!), physical(codething!)],
+        threadLastVisitedAtById: {},
+        defaultAdvertisedEndpointKey: null,
+        sidebarProjectScopeKeys: [physical(codething!), physical(effect!)],
+        sidebarProjectScopeKey: null,
+        pullRequestMergeMethod: "merge",
+      }),
+    ],
+  ]);
+  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
+  const s = (() => {
+    try {
+      return story();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  })();
+  assert.deepStrictEqual(s.model.projectOrder, [physical(website!), physical(codething!)]);
+  const key = s.current.subscriptions().find((entry) => entry.includes("appsWebLayout"));
+  assert.isDefined(key);
+  s.subscription(key!, SidebarMessage.LoadedProjectRows());
+  assert.deepStrictEqual(s.model.collapsedFolders, [effect!.ref]);
+  assert.deepStrictEqual(s.model.projectScope, [codething!.ref, effect!.ref]);
+  assert.isNull(s.model.appsWebLayout);
+  assert.deepStrictEqual(
+    s.current.pending.flatMap(({ command }) =>
+      command.name === "PersistStoredValue" ? [command.args] : [],
+    ),
+    [
+      {
+        key: "t3code:sidebar:project-scope",
+        value: JSON.stringify([codething!.ref, effect!.ref]),
+      },
+      { key: "t3code:sidebar:collapsed-folders", value: JSON.stringify([effect!.ref]) },
+    ],
+  );
+  s.resolve(PersistStoredValue, Component.noop).resolve(PersistStoredValue, Component.noop);
 });
