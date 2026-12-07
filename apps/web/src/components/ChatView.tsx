@@ -365,6 +365,7 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
+import { ThreadDetailsTasks } from "./chat/ThreadDetailsTasks";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
   offersWorkspaceModes,
@@ -4156,6 +4157,11 @@ export default function ChatView(props: ChatViewProps) {
                                   ) : null
                                 }
                               />
+                            ) : null}
+                            {detailsTaskList ? (
+                              <div className="h-6 overflow-hidden border-t bg-background [&>section]:px-0 [&>section]:py-0">
+                                <ThreadDetailsTasks plan={detailsTaskList} compact />
+                              </div>
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
