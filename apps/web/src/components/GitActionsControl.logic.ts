@@ -106,27 +106,12 @@ export interface RegeneratePullRequestCandidate {
 }
 
 export function resolveRegeneratePullRequestCandidates(
-  gitStatus: VcsStatusResult | null,
   thread: {
     readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
     readonly linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
   } | null,
 ): ReadonlyArray<RegeneratePullRequestCandidate> {
   const candidates = new Map<string, RegeneratePullRequestCandidate>();
-  const branchPr = gitStatus?.pr;
-  const branchReference = branchPr
-    ? sourceControlClients.parseChangeRequestUrl(branchPr.url)?.link
-    : null;
-  if (branchPr?.state === "open" && branchReference) {
-    candidates.set(threadPullRequestKeyOf(branchReference), {
-      url: branchPr.url,
-      number: branchPr.number,
-      title: branchPr.title,
-      repository: branchReference.repository,
-      headBranch: branchPr.headRef,
-      baseBranch: branchPr.baseRef,
-    });
-  }
   for (const link of visibleThreadPullRequests(threadPullRequestsOf(thread ?? {}))) {
     if (link.snapshot !== null && link.snapshot.state !== "open") continue;
     const key = threadPullRequestKeyOf(link);

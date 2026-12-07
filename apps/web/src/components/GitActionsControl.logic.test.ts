@@ -517,32 +517,25 @@ describe("resolveRegeneratePullRequestCandidates", () => {
     };
   }
 
-  it("combines the branch request with linked requests without duplicating it", () => {
-    const candidates = resolveRegeneratePullRequestCandidates(
-      status({
-        pr: {
-          number: 1,
-          title: "Branch request",
-          url: link(1).url,
-          headRef: "feature",
-          baseRef: "main",
-          state: "open",
-        },
-      }),
-      { pullRequests: [link(1), link(2, { source: "stack" })] },
-    );
+  it("offers only linked requests and ignores the checkout request", () => {
+    const thread = {
+      pullRequests: [link(1), link(2, { source: "stack" }), link(1)],
+      branchPullRequest: {
+        number: 99,
+        repository: "group/repo",
+        url: link(99).url,
+      },
+    };
+    const candidates = resolveRegeneratePullRequestCandidates(thread);
     assert.deepEqual(
       candidates.map(({ number }) => number),
       [1, 2],
     );
-    assert.equal(candidates[0]?.title, "Branch request");
+    assert.deepEqual(resolveRegeneratePullRequestCandidates({ ...thread, pullRequests: [] }), []);
   });
 
   it("offers linked requests even when the checkout has no request", () => {
-    assert.equal(
-      resolveRegeneratePullRequestCandidates(status(), { pullRequests: [link(2)] }).length,
-      1,
-    );
+    assert.equal(resolveRegeneratePullRequestCandidates({ pullRequests: [link(2)] }).length, 1);
   });
 
   it("omits dismissed, closed and merged requests", () => {
@@ -559,7 +552,7 @@ describe("resolveRegeneratePullRequestCandidates", () => {
     });
     const merged = link(3, { snapshot: { ...closed.snapshot!, state: "merged" } });
     assert.deepEqual(
-      resolveRegeneratePullRequestCandidates(status(), {
+      resolveRegeneratePullRequestCandidates({
         pullRequests: [link(1, { source: "stack-dismissed" }), closed, merged],
       }),
       [],
@@ -567,7 +560,7 @@ describe("resolveRegeneratePullRequestCandidates", () => {
   });
 
   it("keeps requests with the same number in different repositories distinct", () => {
-    const candidates = resolveRegeneratePullRequestCandidates(status(), {
+    const candidates = resolveRegeneratePullRequestCandidates({
       pullRequests: [
         link(1),
         link(1, {
