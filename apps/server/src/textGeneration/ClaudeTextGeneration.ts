@@ -108,9 +108,13 @@ const ClaudeErrorResult = Schema.Struct({
 const isClaudeErrorResult = Schema.is(ClaudeErrorResult);
 const decodeJsonOption = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
+// Claude prints its JSON result as the last line of stdout; a wrapper around the
+// binary may print its own lines before it.
+const claudeResultLine = (stdout: string) => stdout.trim().split("\n").at(-1) ?? "";
+
 // Claude reports JSON errors on stdout; stderr may contain only wrapper notices.
 function claudeErrorResult(stdout: string): string | undefined {
-  const output = Option.getOrUndefined(decodeJsonOption(stdout));
+  const output = Option.getOrUndefined(decodeJsonOption(claudeResultLine(stdout)));
   const messages: ReadonlyArray<unknown> = Array.isArray(output) ? output : [output];
   return messages
     .filter(isClaudeErrorResult)
@@ -399,7 +403,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
 
       // stream-json prints one message per line and ends with the result message.
       return {
-        stdout: streamJson ? (stdout.trim().split("\n").at(-1) ?? "") : stdout,
+        stdout: streamJson ? claudeResultLine(stdout) : stdout,
         stderr,
         exitCode,
       };
@@ -460,13 +464,13 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       ),
     );
 
-    const output = yield* decodeClaudeOutput(rawStdout).pipe(
+    const output = yield* decodeClaudeOutput(claudeResultLine(rawStdout)).pipe(
       Effect.catchTags({
         SchemaError: (cause) =>
           Effect.fail(
             new TextGenerationError({
               operation,
-              detail: "Claude CLI returned unexpected output format.",
+              detail: `Claude CLI returned unexpected output format. If the Claude binary is a wrapper script, check what it prints to stdout. Output started with: ${rawStdout.trim().slice(0, 200)}`,
               cause,
             }),
           ),
