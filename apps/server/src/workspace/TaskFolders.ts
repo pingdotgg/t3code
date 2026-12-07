@@ -1034,7 +1034,9 @@ const make = Effect.gen(function* () {
     const holds = (holder: string, target: string) =>
       holder !== target && isWithinRoot(path, target, holder);
     const forgetWithin = Effect.fnUntraced(function* (worktreePath: string) {
-      remaining = remaining.filter((entry) => !isWithinRoot(path, entry.worktreePath, worktreePath));
+      remaining = remaining.filter(
+        (entry) => !isWithinRoot(path, entry.worktreePath, worktreePath),
+      );
       // After each one, so a crash leaves a record that matches the disk.
       if (input.forget) yield* store.put({ ...taskFolder, repositories: remaining });
     });
