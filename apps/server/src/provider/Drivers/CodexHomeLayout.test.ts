@@ -15,6 +15,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import {
   CodexShadowHomeEntryConflictError,
+  CodexShadowHomeFileSystemError,
   CodexShadowHomePathConflictError,
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
@@ -455,6 +456,127 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           );
           expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
             'model = "gpt-5.5"\n',
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "AGENTS.md"))).toBe(
+            "# Local edit\n",
+          );
+
+          // Interrupted config write leaves the prior valid copy intact and cleans up temp files so retry refreshes cleanly.
+          const manifestPath = path.join(shadowHome, ".t3-shared-config-copies.json");
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5.6"\n');
+          let failConfigWrite = true;
+          const partialConfigWriteFs: FileSystem.FileSystem = {
+            ...epermFs,
+            writeFileString: (filePath, data, options) => {
+              if (failConfigWrite && path.basename(filePath).includes("config.toml")) {
+                failConfigWrite = false;
+                return realFs.writeFileString(filePath, 'model = "', options).pipe(
+                  Effect.flatMap(() =>
+                    Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "Unknown",
+                        module: "FileSystem",
+                        method: "writeFileString",
+                        pathOrDescriptor: filePath,
+                        cause: Object.assign(new Error("EIO"), { code: "EIO" }),
+                      }),
+                    ),
+                  ),
+                );
+              }
+              return realFs.writeFileString(filePath, data, options);
+            },
+          };
+          const partialConfigErr = yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, partialConfigWriteFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.flip,
+          );
+          expect(partialConfigErr).toBeInstanceOf(CodexShadowHomeFileSystemError);
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "gpt-5.5"\n',
+          );
+          expect(
+            (yield* realFs.readDirectory(shadowHome)).some((entry) =>
+              entry.startsWith(".t3-atomic-"),
+            ),
+          ).toBe(false);
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "gpt-5.6"\n',
+          );
+
+          // Interrupted manifest write leaves the prior valid manifest intact so retry succeeds without entry conflicts.
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5.7"\n');
+          let failManifestWrite = true;
+          const partialManifestWriteFs: FileSystem.FileSystem = {
+            ...epermFs,
+            writeFileString: (filePath, data, options) => {
+              if (
+                failManifestWrite &&
+                path.basename(filePath).includes(".t3-shared-config-copies.json")
+              ) {
+                failManifestWrite = false;
+                return realFs.writeFileString(filePath, '{"config.toml":', options).pipe(
+                  Effect.flatMap(() =>
+                    Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "Unknown",
+                        module: "FileSystem",
+                        method: "writeFileString",
+                        pathOrDescriptor: filePath,
+                        cause: Object.assign(new Error("EIO"), { code: "EIO" }),
+                      }),
+                    ),
+                  ),
+                );
+              }
+              return realFs.writeFileString(filePath, data, options);
+            },
+          };
+          const partialManifestErr = yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, partialManifestWriteFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.flip,
+          );
+          expect(partialManifestErr).toBeInstanceOf(CodexShadowHomeFileSystemError);
+          const manifestAfterFailure = yield* realFs.readFileString(manifestPath);
+          expect(JSON.parse(manifestAfterFailure)).toHaveProperty("config.toml");
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "gpt-5.6"\n',
+          );
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "gpt-5.7"\n',
+          );
+
+          // A damaged manifest recovers without overwriting local edits and resumes syncing unmodified copies.
+          yield* writeTextFile(manifestPath, '{"config.toml":');
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "AGENTS.md"))).toBe(
+            "# Local edit\n",
+          );
+          expect(JSON.parse(yield* realFs.readFileString(manifestPath))).toEqual({
+            "config.toml": [expect.any(String)],
+            "AGENTS.md": [],
+          });
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5.8"\n');
+          yield* writeTextFile(path.join(sharedHome, "AGENTS.md"), "# Upstream edit 2\n");
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "gpt-5.8"\n',
           );
           expect(yield* realFs.readFileString(path.join(shadowHome, "AGENTS.md"))).toBe(
             "# Local edit\n",

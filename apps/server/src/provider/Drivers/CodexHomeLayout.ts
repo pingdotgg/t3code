@@ -153,6 +153,8 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
 const BUNDLED_MARKETPLACE = "openai-bundled";
 const BUNDLED_MARKETPLACES_DIR = "bundled-marketplaces";
 const SHARED_CONFIG_COPIES_MANIFEST = ".t3-shared-config-copies.json";
+const ATOMIC_TEMP_PREFIX = ".t3-atomic-";
+const ATOMIC_TEMP_SUFFIX = ".tmp";
 const LEGACY_ROLLOUT_SUBDIRECTORIES = ["sessions", "archived_sessions"] as const;
 const COMPRESSED_ROLLOUT_SUFFIX = ".jsonl.zst";
 const MAX_ROLLOUT_HEADER_BYTES = 16 * 1024 * 1024;
@@ -273,6 +275,7 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShad
       "stat",
       "readFile",
       "writeFile",
+      "rename",
       "copyFile",
     ]),
     path: Schema.String,
@@ -413,6 +416,49 @@ const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(f
   }
 });
 
+const writeFileAtomic = Effect.fn("CodexHomeLayout.writeFileAtomic")(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+  readonly destinationPath: string;
+  readonly content: string;
+  readonly entryName?: string;
+  readonly targetPath?: string;
+}): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+  const path = yield* Path.Path;
+  const tempPath = path.join(
+    path.dirname(input.destinationPath),
+    `${ATOMIC_TEMP_PREFIX}${path.basename(input.destinationPath)}-${NodeCrypto.randomUUID()}${ATOMIC_TEMP_SUFFIX}`,
+  );
+
+  const fsError = (operation: CodexShadowHomeFileSystemError["operation"], cause: unknown) =>
+    new CodexShadowHomeFileSystemError({
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      operation,
+      path: input.destinationPath,
+      ...(input.targetPath !== undefined ? { targetPath: input.targetPath } : {}),
+      ...(input.entryName !== undefined ? { entryName: input.entryName } : {}),
+      cause,
+    });
+
+  const cleanupTemp = input.fileSystem.remove(tempPath).pipe(Effect.ignore);
+
+  yield* input.fileSystem.writeFileString(tempPath, input.content).pipe(
+    Effect.tapError(() => cleanupTemp),
+    Effect.catchTags({
+      PlatformError: (cause) => Effect.fail(fsError("writeFile", cause)),
+    }),
+  );
+
+  yield* input.fileSystem.rename(tempPath, input.destinationPath).pipe(
+    Effect.tapError(() => cleanupTemp),
+    Effect.catchTags({
+      PlatformError: (cause) => Effect.fail(fsError("rename", cause)),
+    }),
+  );
+});
+
 const persistSharedConfigCopyHashes = Effect.fn("CodexHomeLayout.persistSharedConfigCopyHashes")(
   function* (input: {
     readonly fileSystem: FileSystem.FileSystem;
@@ -420,7 +466,7 @@ const persistSharedConfigCopyHashes = Effect.fn("CodexHomeLayout.persistSharedCo
     readonly effectiveHomePath: string;
     readonly manifestPath: string;
     readonly copiedFiles: ReadonlyMap<string, ReadonlyArray<string>>;
-  }): Effect.fn.Return<void, CodexShadowHomeError> {
+  }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
     if (input.copiedFiles.size === 0) {
       yield* input.fileSystem.remove(input.manifestPath).pipe(
         Effect.catchTags({
@@ -439,18 +485,97 @@ const persistSharedConfigCopyHashes = Effect.fn("CodexHomeLayout.persistSharedCo
       return;
     }
     const encoded = encodeSharedConfigCopyHashes(Object.fromEntries(input.copiedFiles));
-    yield* input.fileSystem.writeFileString(input.manifestPath, encoded).pipe(
+    yield* writeFileAtomic({
+      fileSystem: input.fileSystem,
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      destinationPath: input.manifestPath,
+      content: encoded,
+    });
+  },
+);
+
+const loadSharedConfigCopyHashes = Effect.fn("CodexHomeLayout.loadSharedConfigCopyHashes")(
+  function* (input: {
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly sharedHomePath: string;
+    readonly effectiveHomePath: string;
+    readonly manifestPath: string;
+    readonly entries: ReadonlySet<string>;
+  }): Effect.fn.Return<Map<string, ReadonlyArray<string>>, CodexShadowHomeError, Path.Path> {
+    const path = yield* Path.Path;
+    const raw = yield* input.fileSystem.readFileString(input.manifestPath).pipe(
+      Effect.asSome,
       Effect.catchTags({
         PlatformError: (cause) =>
-          new CodexShadowHomeFileSystemError({
-            sharedHomePath: input.sharedHomePath,
-            effectiveHomePath: input.effectiveHomePath,
-            operation: "writeFile",
-            path: input.manifestPath,
-            cause,
-          }),
+          cause.reason._tag === "NotFound"
+            ? Effect.succeed(Option.none<string>())
+            : Effect.fail(
+                new CodexShadowHomeFileSystemError({
+                  sharedHomePath: input.sharedHomePath,
+                  effectiveHomePath: input.effectiveHomePath,
+                  operation: "readFile",
+                  path: input.manifestPath,
+                  cause,
+                }),
+              ),
       }),
     );
+    if (Option.isNone(raw)) return new Map();
+
+    const decoded = decodeSharedConfigCopyHashes(raw.value);
+    if (Option.isSome(decoded)) {
+      return new Map(Object.entries(decoded.value));
+    }
+
+    // Recover a damaged manifest without overwriting independent local edits: regular shadow files
+    // matching their shared counterpart resume syncing, while differing files stay preserved ([]).
+    yield* Effect.logWarning(
+      "Codex shadow home config copy manifest is damaged; recovering tracked entries without overwriting local edits.",
+      { path: input.manifestPath },
+    );
+    const recovered = new Map<string, ReadonlyArray<string>>();
+    for (const entryName of input.entries) {
+      if (isPrivateEntryName(entryName)) continue;
+      const linkPath = path.join(input.effectiveHomePath, entryName);
+      const linkState = yield* readLinkState({
+        fileSystem: input.fileSystem,
+        sharedHomePath: input.sharedHomePath,
+        effectiveHomePath: input.effectiveHomePath,
+        entryName,
+        linkPath,
+      });
+      if (linkState._tag !== "NotSymlink") continue;
+      const targetPath = path.join(input.sharedHomePath, entryName);
+      const [linkStat, targetStat] = yield* Effect.all([
+        input.fileSystem.stat(linkPath).pipe(Effect.option),
+        input.fileSystem.stat(targetPath).pipe(Effect.option),
+      ]);
+      if (
+        Option.isNone(linkStat) ||
+        linkStat.value.type !== "File" ||
+        Option.isNone(targetStat) ||
+        targetStat.value.type !== "File"
+      ) {
+        continue;
+      }
+      const [linkContent, targetContent] = yield* Effect.all([
+        input.fileSystem.readFileString(linkPath).pipe(Effect.option),
+        input.fileSystem.readFileString(targetPath).pipe(Effect.option),
+      ]);
+      if (Option.isNone(linkContent) || Option.isNone(targetContent)) continue;
+      const linkHash = sha256Hex(linkContent.value);
+      const targetHash = sha256Hex(targetContent.value);
+      recovered.set(entryName, linkHash === targetHash ? [targetHash] : []);
+    }
+    yield* persistSharedConfigCopyHashes({
+      fileSystem: input.fileSystem,
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      manifestPath: input.manifestPath,
+      copiedFiles: recovered,
+    });
+    return recovered;
   },
 );
 
@@ -560,16 +685,29 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
         ),
       );
     }
-    yield* input.fileSystem
-      .writeFileString(link, source)
-      .pipe(Effect.mapError((cause) => fsError("writeFile", link, cause, target)));
+    yield* writeFileAtomic({
+      fileSystem: input.fileSystem,
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      destinationPath: link,
+      content: source,
+      entryName: input.entryName,
+      targetPath: target,
+    });
     if (copiedFiles !== undefined) {
-      copiedFiles.set(input.entryName, [sourceHash]);
-      yield* persistManifest();
+      const currentRecorded = copiedFiles.get(input.entryName);
+      if (
+        currentRecorded === undefined ||
+        currentRecorded.length !== 1 ||
+        currentRecorded[0] !== sourceHash
+      ) {
+        copiedFiles.set(input.entryName, [sourceHash]);
+        yield* persistManifest();
+      }
     }
   });
 
-  const createLink: Effect.Effect<void, CodexShadowHomeError> = input.fileSystem
+  const createLink: Effect.Effect<void, CodexShadowHomeError, Path.Path> = input.fileSystem
     .symlink(target, link)
     .pipe(
       Effect.catchTags({
@@ -817,18 +955,16 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
       }
 
       const copiedFilesManifestPath = path.join(effectiveHomePath, SHARED_CONFIG_COPIES_MANIFEST);
-      const initialCopiedFiles =
+      const copiedFiles =
         mode === "configOverlay"
-          ? yield* fileSystem.readFileString(copiedFilesManifestPath).pipe(
-              Effect.map((content) =>
-                Option.getOrElse(decodeSharedConfigCopyHashes(content), () => ({})),
-              ),
-              Effect.orElseSucceed((): Record<string, ReadonlyArray<string>> => ({})),
-            )
-          : {};
-      const copiedFiles = new Map<string, ReadonlyArray<string>>(
-        Object.entries(initialCopiedFiles),
-      );
+          ? yield* loadSharedConfigCopyHashes({
+              fileSystem,
+              sharedHomePath: layout.sharedHomePath,
+              effectiveHomePath,
+              manifestPath: copiedFilesManifestPath,
+              entries,
+            })
+          : new Map<string, ReadonlyArray<string>>();
       let cleanupMutatedManifest = false;
 
       yield* Effect.forEach(
@@ -836,6 +972,12 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
         (entryName) => {
           if (entryName === "auth.json") return Effect.void;
           if (mode === "configOverlay") {
+            if (
+              entryName.startsWith(ATOMIC_TEMP_PREFIX) &&
+              entryName.endsWith(ATOMIC_TEMP_SUFFIX)
+            ) {
+              return fileSystem.remove(path.join(effectiveHomePath, entryName)).pipe(Effect.ignore);
+            }
             if (entries.has(entryName)) return Effect.void;
             if (copiedFiles.has(entryName)) {
               const copiedPath = path.join(effectiveHomePath, entryName);
