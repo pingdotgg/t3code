@@ -31,6 +31,7 @@ import { AppRoute } from "../routes.ts";
 import {
   LoadCitedPage,
   LoadEarlier,
+  RefreshCheckoutStatus,
   RenameThread,
   ResolveRelatedThread,
   RestoreThreadBranch,
@@ -304,6 +305,33 @@ describe("ThreadView", () => {
       s.send(ThreadViewMessage.PressedFindNext());
       assert.strictEqual(s.model.findAnnouncement, "2/2");
     }),
+  );
+
+  it.effect(
+    "git status reads again when the agent may have changed the checkout, as apps/web",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(ThreadView, props);
+        const cwd = props.cwd;
+        s.loaded("worktreeSetup", null)
+          .loaded("childInputs", [])
+          .keepPending("config")
+          .keepPending("settings")
+          .loaded("thread", snapshot([["m-1", "hello"]]))
+          // The first revision seen is the one the status was read under.
+          .send(ThreadViewMessage.ChangedWorkspaceRevision({ cwd, revision: "turn-1" }))
+          .expectNone()
+          .send(ThreadViewMessage.ChangedWorkspaceRevision({ cwd, revision: "turn-1" }))
+          .expectNone()
+          .send(ThreadViewMessage.ChangedWorkspaceRevision({ cwd, revision: "turn-2" }))
+          .expectExact(RefreshCheckoutStatus.make({ cwd }))
+          .resolve(RefreshCheckoutStatus, Component.noop)
+          // Another checkout's first read is not a change.
+          .send(
+            ThreadViewMessage.ChangedWorkspaceRevision({ cwd: "/worktree", revision: "turn-3" }),
+          )
+          .expectNone();
+      }),
   );
 
   it.effect("refuses an empty title and leaves an unchanged one", () =>

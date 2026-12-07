@@ -22,6 +22,8 @@ import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
 import {
   ThreadDetailsCard,
   ThreadDetailsCardEvents,
+  ThreadDetailsCardMessage,
+  LoadBranchChanges,
   UpdateItemSettings,
 } from "./ThreadDetailsCard.ts";
 import {
@@ -333,4 +335,52 @@ it.effect("lists a task delegated to a linked environment, on it with its timer,
         }),
       );
   }),
+);
+
+it.effect(
+  "reads the Changes totals again when the agent may have changed the workspace, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const revisioned = { ...props, workspaceRevision: "turn-1" };
+      const load = { environmentId: props.environmentId, cwd: props.cwd, threadId: props.threadId };
+      const s = yield* HtmlScene.make(ThreadDetailsCard, revisioned);
+      s.shared(ThreadDetailsPullRequestsExpanded, false)
+        .shared(ThreadDetailsIssuesExpanded, false)
+        .expectMount(FitDetailsDensity({ density: "full" }));
+      s.shared(I18n, { locale: "en" })
+        .keepPending("access")
+        .keepPending("config")
+        .keepPending("remoteOpen")
+        .keepPending("remoteEditors")
+        .keepPending("settings")
+        .keepPending("relations")
+        .keepPending("facts")
+        .loaded("vcs", {
+          isRepo: true,
+          hasPrimaryRemote: false,
+          isDefaultRef: false,
+          refName: "t3/feature",
+          hasWorkingTreeChanges: true,
+          workingTree: { files: [], insertions: 3, deletions: 1 },
+          hasUpstream: false,
+          aheadCount: 0,
+          behindCount: 0,
+          pr: null,
+        })
+        .expectExact(LoadBranchChanges.make(load))
+        .resolve(
+          LoadBranchChanges,
+          ThreadDetailsCardMessage.LoadedBranchChanges({ changes: null }),
+        );
+      s.props({ ...revisioned, workspaceRevision: "turn-2" })
+        .subscription(
+          'workspace-revision:"turn-2"',
+          ThreadDetailsCardMessage.ChangedWorkspaceRevision({ revision: "turn-2" }),
+        )
+        .expectExact(LoadBranchChanges.make({ ...load, fresh: true }))
+        .resolve(
+          LoadBranchChanges,
+          ThreadDetailsCardMessage.LoadedBranchChanges({ changes: null }),
+        );
+    }),
 );

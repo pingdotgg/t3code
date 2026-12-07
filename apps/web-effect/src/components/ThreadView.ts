@@ -197,6 +197,7 @@ import { resolveWorkflowOpening } from "../domain/thread/workflowOpening.ts";
 import { LiveThreadSnapshot, liveThreadSnapshotArgs } from "../queries/LiveThreadSnapshot.ts";
 import { LiveWorktreeSetup } from "../queries/LiveWorktreeSetup.ts";
 import { LiveVcsStatus } from "../queries/LiveVcsStatus.ts";
+import { WorkspaceRevision } from "../lib/WorkspaceRevision.ts";
 import { accessOf, GetGitAccess } from "./thread/gitAccess.ts";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { AppRoute } from "../routes.ts";
@@ -384,6 +385,10 @@ export const ThreadViewModel = Schema.Struct({
   faviconUrl: Schema.NullOr(Schema.String),
   /** The parent's title for a side chat's or subagent's "Context from" divider. */
   parentTitle: Schema.NullOr(Schema.String),
+  /** The checkout and workspace revision git status was last read under, as apps/web keys it. */
+  statusRead: Schema.NullOr(
+    Schema.Struct({ cwd: Schema.String, revision: Schema.NullOr(Schema.String) }),
+  ),
   /** An ask of the right panel it has not reported handled; the panel opens for it. */
   panelRequest: Schema.NullOr(PanelRequest),
   /** The last `seq` given to a composer or panel ask. */
@@ -700,6 +705,22 @@ export class DismissUserInput extends Command.Service<DismissUserInput>()("t3/Di
               ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
           }),
         );
+    }),
+  );
+}
+
+/** Asks the server to read the checkout's git status again; every reader of it gets the answer. */
+export class RefreshCheckoutStatus extends Command.Service<RefreshCheckoutStatus>()(
+  "t3/thread/RefreshCheckoutStatus",
+  {
+    args: { cwd: Schema.String },
+    success: Component.Noop,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ cwd }) => api.refreshVcsStatus(cwd).pipe(Effect.as(Component.noop));
     }),
   );
 }
@@ -1788,6 +1809,7 @@ const ThreadViewBase = Html.component({
         floatingPreviewTabId: null,
         faviconUrl: null,
         parentTitle: null,
+        statusRead: null,
         panelRequest: null,
         requestSeq: 0,
         pendingRewind: null,
@@ -2608,6 +2630,13 @@ const ThreadViewBase = Html.component({
         askPanel($, PanelAsk.OpenSideChat({ threadId }), $.props.diffPanelOpen),
       ReceivedFavicon: ($, { url }) => $.evolve({ faviconUrl: url }),
       ReceivedParentTitle: ($, { title }) => $.evolve({ parentTitle: title }),
+      // apps/web's revisioned git status: the agent may have changed the checkout since its read.
+      ChangedWorkspaceRevision: ($, { cwd, revision }) => {
+        const read = $.model.statusRead;
+        const moved = read !== null && read.cwd === cwd && read.revision !== revision;
+        const next = $.evolve({ statusRead: { cwd, revision } });
+        return moved && revision !== null ? next.run(RefreshCheckoutStatus.make({ cwd })) : next;
+      },
       // apps/web onOpenRelatedThread: the thread's shell says whether it opens as a side thread.
       PressedOpenThread: ($, { threadId }) =>
         $.run(
@@ -2916,6 +2945,18 @@ const ThreadViewBase = Html.component({
               Stream.mapEffect(() => Clock.currentTimeMillis),
               Stream.map((now) => ThreadViewMessage.TickedClock({ now })),
             ),
+          ),
+        snapshot !== null &&
+          Subscription.make(
+            "workspace-revision",
+            [
+              snapshot.meta.worktreePath ?? props.fallbackThread?.worktreePath ?? props.cwd,
+              snapshot.meta.workspaceRevision,
+            ],
+            ([cwd, revision]) =>
+              cwd.length === 0
+                ? Stream.empty
+                : Stream.succeed(ThreadViewMessage.ChangedWorkspaceRevision({ cwd, revision })),
           ),
         props.cwd.length > 0 &&
           Subscription.make("favicon", [props.cwd, props.projectFaviconPath ?? ""], ([cwd, path]) =>
@@ -3245,6 +3286,7 @@ const ThreadViewBase = Html.component({
                     ...(detailsPopover ? { popover: true } : {}),
                     branch: h.props.fallbackThread?.branch ?? null,
                     worktreePath: workspaceCwd === h.props.cwd ? null : workspaceCwd,
+                    workspaceRevision: snapshot.meta.workspaceRevision,
                   },
                   onEmit: (event) => {
                     switch (event._tag) {
@@ -3431,67 +3473,73 @@ const ThreadViewBase = Html.component({
                                           m(msg("Send a message to start the conversation.")),
                                         ),
                                     )
-                                : ThreadTimeline(h, {
-                                    props: {
-                                      ...(hidden ? { onScreen: false } : {}),
-                                      rows: withFeedbackRows(
-                                        withWorktreeSetupRows(
-                                          withWorkflowOpening(
-                                            withParentLink(snapshot, model.parentTitle, m),
-                                            snapshot.meta.workflowOpening,
-                                            h.props.threadId,
-                                            Option.getOrNull(
-                                              AsyncResult.value(h.queries.workflowParent),
+                                : WorkspaceRevision(h, {
+                                    props: { revision: snapshot.meta.workspaceRevision },
+                                    view: () =>
+                                      ThreadTimeline(h, {
+                                        props: {
+                                          ...(hidden ? { onScreen: false } : {}),
+                                          rows: withFeedbackRows(
+                                            withWorktreeSetupRows(
+                                              withWorkflowOpening(
+                                                withParentLink(snapshot, model.parentTitle, m),
+                                                snapshot.meta.workflowOpening,
+                                                h.props.threadId,
+                                                Option.getOrNull(
+                                                  AsyncResult.value(h.queries.workflowParent),
+                                                ),
+                                                m,
+                                              ),
+                                              worktreeSetup,
                                             ),
+                                            h.reads.feedbackSubmissions,
                                             m,
                                           ),
-                                          worktreeSetup,
-                                        ),
-                                        h.reads.feedbackSubmissions,
-                                        m,
-                                      ),
-                                      threadId: h.props.threadId,
-                                      theme: h.props.theme,
-                                      // The preview panel opens files here, as apps/web's.
-                                      canOpenInBrowser: true,
-                                      busy: busy || isWorking,
-                                      findQuery: model.findOpen ? model.findQuery : "",
-                                      readOnly: false,
-                                      guestShareId: null,
-                                      hasEarlier: snapshot.meta.hasEarlier,
-                                      loadingEarlier: snapshot.meta.loadingEarlier,
-                                      earlierError: snapshot.meta.earlierError,
-                                      historyGaps: snapshot.meta.historyGaps,
-                                      scrollRequest: model.scrollRequest,
-                                      anchorRowId: model.anchor?.rowId ?? null,
-                                      // Read when the timeline mounts: shown again, it opens here.
-                                      ...(model.settledNonce === model.scrollRequest.nonce
-                                        ? {
-                                            resume: model.atBottom ? null : model.firstVisibleRowId,
-                                          }
-                                        : {}),
-                                      ...(citedRowId === null || model.citationReveal === null
-                                        ? {}
-                                        : {
-                                            citation: {
-                                              rowId: citedRowId,
-                                              nonce: model.citationReveal.nonce,
-                                            },
-                                          }),
-                                      timestampFormat,
-                                      modelNames: modelNamesOf(
-                                        Option.getOrNull(AsyncResult.value(h.queries.config)),
-                                      ),
-                                      ...(Option.getOrNull(AsyncResult.value(h.queries.config))
-                                        ?.environment.platform.os === "windows"
-                                        ? { windowsHost: true }
-                                        : {}),
-                                      cwd: workspaceCwd,
-                                      environmentId: h.props.environmentId,
-                                      scrollContainer: "[data-thread-timeline]",
-                                    },
-                                    slots: { footer, status: syncStatus },
-                                    onEmit: onTimelineEvent,
+                                          threadId: h.props.threadId,
+                                          theme: h.props.theme,
+                                          // The preview panel opens files here, as apps/web's.
+                                          canOpenInBrowser: true,
+                                          busy: busy || isWorking,
+                                          findQuery: model.findOpen ? model.findQuery : "",
+                                          readOnly: false,
+                                          guestShareId: null,
+                                          hasEarlier: snapshot.meta.hasEarlier,
+                                          loadingEarlier: snapshot.meta.loadingEarlier,
+                                          earlierError: snapshot.meta.earlierError,
+                                          historyGaps: snapshot.meta.historyGaps,
+                                          scrollRequest: model.scrollRequest,
+                                          anchorRowId: model.anchor?.rowId ?? null,
+                                          // Read when the timeline mounts: shown again, it opens here.
+                                          ...(model.settledNonce === model.scrollRequest.nonce
+                                            ? {
+                                                resume: model.atBottom
+                                                  ? null
+                                                  : model.firstVisibleRowId,
+                                              }
+                                            : {}),
+                                          ...(citedRowId === null || model.citationReveal === null
+                                            ? {}
+                                            : {
+                                                citation: {
+                                                  rowId: citedRowId,
+                                                  nonce: model.citationReveal.nonce,
+                                                },
+                                              }),
+                                          timestampFormat,
+                                          modelNames: modelNamesOf(
+                                            Option.getOrNull(AsyncResult.value(h.queries.config)),
+                                          ),
+                                          ...(Option.getOrNull(AsyncResult.value(h.queries.config))
+                                            ?.environment.platform.os === "windows"
+                                            ? { windowsHost: true }
+                                            : {}),
+                                          cwd: workspaceCwd,
+                                          environmentId: h.props.environmentId,
+                                          scrollContainer: "[data-thread-timeline]",
+                                        },
+                                        slots: { footer, status: syncStatus },
+                                        onEmit: onTimelineEvent,
+                                      }),
                                   }),
                             !hasRows && footer,
                           ),
@@ -3786,71 +3834,75 @@ const ThreadViewBase = Html.component({
           ),
 
         (h.props.diffPanelOpen || h.props.diffPanelMounted === true) &&
-          DiffView(h, {
-            key: `diff:${h.props.threadId}:${workspaceCwd}`,
-            props: {
-              ...(hidden || !h.props.diffPanelOpen ? { onScreen: false } : {}),
-              ...(h.props.diffPanelOpen ? {} : { open: false }),
-              cwd: workspaceCwd,
-              files: derived.diffFiles,
-              theme: h.props.theme,
-              threadId: h.props.threadId,
-              turnCount: derived.turnCount,
-              workspaceRevision: snapshot?.meta.workspaceRevision ?? null,
-              editor: model.editor,
-              projectName: h.props.projectTitle,
-              request: model.panelRequest,
-              terminalOpen: h.props.terminalOpen,
-              detailsOpen: detailsPopover,
-              environmentId: h.props.environmentId,
-              previewUrls: (h.props.scripts ?? []).flatMap((script) =>
-                script.previewUrl === undefined ? [] : [script.previewUrl],
-              ),
-              ...(meta?.startsSideChats === true
-                ? {
-                    sideChats: {
-                      hasMessages: derived.hasPrompts,
-                      // apps/web useSideChat: the new side chat takes the composer's mode.
-                      runtimeMode: runtimeModeOf(
-                        detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
-                      ),
-                    },
+          WorkspaceRevision(h, {
+            props: { revision: snapshot?.meta.workspaceRevision ?? null },
+            view: () =>
+              DiffView(h, {
+                key: `diff:${h.props.threadId}:${workspaceCwd}`,
+                props: {
+                  ...(hidden || !h.props.diffPanelOpen ? { onScreen: false } : {}),
+                  ...(h.props.diffPanelOpen ? {} : { open: false }),
+                  cwd: workspaceCwd,
+                  files: derived.diffFiles,
+                  theme: h.props.theme,
+                  threadId: h.props.threadId,
+                  turnCount: derived.turnCount,
+                  workspaceRevision: snapshot?.meta.workspaceRevision ?? null,
+                  editor: model.editor,
+                  projectName: h.props.projectTitle,
+                  request: model.panelRequest,
+                  terminalOpen: h.props.terminalOpen,
+                  detailsOpen: detailsPopover,
+                  environmentId: h.props.environmentId,
+                  previewUrls: (h.props.scripts ?? []).flatMap((script) =>
+                    script.previewUrl === undefined ? [] : [script.previewUrl],
+                  ),
+                  ...(meta?.startsSideChats === true
+                    ? {
+                        sideChats: {
+                          hasMessages: derived.hasPrompts,
+                          // apps/web useSideChat: the new side chat takes the composer's mode.
+                          runtimeMode: runtimeModeOf(
+                            detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
+                          ),
+                        },
+                      }
+                    : {}),
+                },
+                onEmit: (event) => {
+                  switch (event._tag) {
+                    case "RequestedClose":
+                      return ThreadViewMessage.PressedToggleDiffPanel();
+                    case "RequestedOpenTerminal":
+                      return h.props.terminalOpen
+                        ? undefined
+                        : ThreadViewMessage.PressedToggleTerminal();
+                    case "RequestedToggleTerminal":
+                      return ThreadViewMessage.PressedToggleTerminal();
+                    case "RequestedToggleDetails":
+                      return ThreadViewMessage.ToggledDetailsCard();
+                    case "RequestedComposerMention":
+                      return ThreadViewMessage.RequestedComposerInsert({
+                        text: serializeComposerFileLink(event.path),
+                      });
+                    case "RequestedFloatPreview":
+                      return ThreadViewMessage.RequestedFloatPreview({ tabId: event.tabId });
+                    case "RequestedAddThreadToChat":
+                      return ThreadViewMessage.RequestedComposerThreadMention({
+                        threadId: event.threadId,
+                        title: event.title,
+                      });
+                    case "HandledRequest":
+                      return ThreadViewMessage.HandledPanelRequest({ seq: event.seq });
+                    case "RequestedLaunchThread":
+                      return ThreadViewMessage.ForwardedLaunchThread(event);
+                    case "RequestedOpenThread":
+                      return ThreadViewMessage.ForwardedOpenThread(event);
+                    case "RequestedCheckoutThread":
+                      return ThreadViewMessage.ForwardedCheckoutThread(event);
                   }
-                : {}),
-            },
-            onEmit: (event) => {
-              switch (event._tag) {
-                case "RequestedClose":
-                  return ThreadViewMessage.PressedToggleDiffPanel();
-                case "RequestedOpenTerminal":
-                  return h.props.terminalOpen
-                    ? undefined
-                    : ThreadViewMessage.PressedToggleTerminal();
-                case "RequestedToggleTerminal":
-                  return ThreadViewMessage.PressedToggleTerminal();
-                case "RequestedToggleDetails":
-                  return ThreadViewMessage.ToggledDetailsCard();
-                case "RequestedComposerMention":
-                  return ThreadViewMessage.RequestedComposerInsert({
-                    text: serializeComposerFileLink(event.path),
-                  });
-                case "RequestedFloatPreview":
-                  return ThreadViewMessage.RequestedFloatPreview({ tabId: event.tabId });
-                case "RequestedAddThreadToChat":
-                  return ThreadViewMessage.RequestedComposerThreadMention({
-                    threadId: event.threadId,
-                    title: event.title,
-                  });
-                case "HandledRequest":
-                  return ThreadViewMessage.HandledPanelRequest({ seq: event.seq });
-                case "RequestedLaunchThread":
-                  return ThreadViewMessage.ForwardedLaunchThread(event);
-                case "RequestedOpenThread":
-                  return ThreadViewMessage.ForwardedOpenThread(event);
-                case "RequestedCheckoutThread":
-                  return ThreadViewMessage.ForwardedCheckoutThread(event);
-              }
-            },
+                },
+              }),
           }),
       );
     },
@@ -3878,7 +3930,7 @@ const ThreadViewBase = Html.component({
     Component.provide(GuestShareAction.layer),
     Component.provide([LoadEarlier.layer, LoadCitedPage.layer, RetryThreadStream.layer]),
     Component.provide([SearchThreadFind.layer, RestoreThreadBranch.layer, RunHandoffAction.layer]),
-    Component.provide(LoadFoldWork.layer),
+    Component.provide([LoadFoldWork.layer, RefreshCheckoutStatus.layer]),
     Component.provide(RunThreadAction.layer),
     Component.provide([
       RunThreadMenuOp.layer,

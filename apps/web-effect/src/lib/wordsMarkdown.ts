@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import {
   chatMarkdownClipboardPayload,
   serializeCodeBlockToMarkdown,
@@ -16,6 +17,7 @@ import {
 import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
 import { init as initWords, renderToHtml as wordsRenderToHtml } from "@pierre/words/core";
 import DOMPurify from "dompurify";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -48,6 +50,7 @@ import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLink
 
 import { LINK_HERE } from "../model.ts";
 import { I18n } from "../i18n/I18n.ts";
+import { WorkspaceRevision } from "./WorkspaceRevision.ts";
 import { DEFAULT_LOCALE, messagesFor } from "../i18n/messages.ts";
 import { isElectron } from "./desktop.ts";
 import { mayOpenInPanel } from "../components/panel/openChangeRequest.ts";
@@ -1551,7 +1554,12 @@ type DrawEvent =
   | { readonly _tag: "run"; readonly command: string }
   | { readonly _tag: "template"; readonly template: ArtifactTemplate }
   | { readonly _tag: "drag"; readonly path: string }
-  | { readonly _tag: "images"; readonly requests: ReadonlyArray<ImageRequest> }
+  | {
+      readonly _tag: "images";
+      readonly requests: ReadonlyArray<ImageRequest>;
+      /** Minted before, asked again because the agent may have changed the workspace. */
+      readonly remint?: boolean;
+    }
   | { readonly _tag: "openAudio"; readonly path: string }
   | { readonly _tag: "gallery"; readonly gallery: LightboxGallery }
   | { readonly _tag: "changeRequest"; readonly url: string }
@@ -1569,6 +1577,8 @@ const DrawChatMarkdown = Mount.makeStream(
       /** Null when nothing can mint asset URLs: host images show as unavailable. */
       images: Schema.NullOr(ImageUrls),
       editableTasks: Schema.Boolean,
+      /** apps/web's workspace mutation id: a move mints the shown images again. */
+      workspaceRevision: Schema.NullOr(Schema.String),
     },
   },
   (node: HTMLDivElement, initial, changes) => {
@@ -1577,7 +1587,8 @@ const DrawChatMarkdown = Mount.makeStream(
     let drawnActions: boolean | null = null;
     let drawnResolves = false;
     let actions = initial.actions;
-    const requested = new Set<string>();
+    const requested = new Map<string, ImageRequest>();
+    let mintedRevision = initial.workspaceRevision;
     // Events from the first draw wait for the stream, which starts after it.
     const early: Array<DrawEvent> = [];
     let send: ((event: DrawEvent) => void) | null = null;
@@ -1587,7 +1598,7 @@ const DrawChatMarkdown = Mount.makeStream(
     };
     const onImages = (requests: ReadonlyArray<ImageRequest>) => {
       const fresh = requests.filter((request) => !requested.has(request.path));
-      for (const request of fresh) requested.add(request.path);
+      for (const request of fresh) requested.set(request.path, request);
       if (fresh.length > 0) offer({ _tag: "images", requests: fresh });
     };
     let latest = initial;
@@ -1596,6 +1607,16 @@ const DrawChatMarkdown = Mount.makeStream(
       if (typeof window === "undefined") return () => Effect.void;
       const input = next ?? latest;
       latest = input;
+      // apps/web's revisioned asset URLs; a video keeps its URL, so playback isn't cut off.
+      if (input.workspaceRevision !== mintedRevision) {
+        mintedRevision = input.workspaceRevision;
+        const remint = [...requested.values()].filter(
+          (request) => mediaKindFromPath(request.path) !== "video",
+        );
+        if (input.images !== null && remint.length > 0) {
+          offer({ _tag: "images", requests: remint, remint: true });
+        }
+      }
       if (next === null) drawn = null;
       actions = input.actions;
       const resolve = messagesFor(input.locale);
@@ -1821,7 +1842,10 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   PressedChangeRequestLink: { url: Schema.String },
   StartedFileChipDrag: { path: Schema.String },
   PressedAudioFile: { path: Schema.String },
-  RequestedImages: { requests: Schema.Array(ImageRequestSchema) },
+  RequestedImages: {
+    requests: Schema.Array(ImageRequestSchema),
+    remint: Schema.optional(Schema.Boolean),
+  },
   ResolvedImages: { images: ImageUrls },
   PressedImage: { gallery: LightboxGallery },
   PressedContextChip: { contextId: Schema.String, anchorId: Schema.String },
@@ -1934,33 +1958,66 @@ const refusedFileRead = (error: unknown, depth = 0): boolean => {
   return "cause" in error && refusedFileRead(error.cause, depth + 1);
 };
 
+const KEEP_URL_MIN_LIFE_MS = 5 * 60_000;
+
+/**
+ * apps/web keepUnchangedFile: a re-mint signs a new URL even for an unchanged file, and a new URL
+ * reloads the image, so the shown one stays while the file revision matches and it has time left.
+ */
+const keepsShownUrl = (shown: MintedMedia, next: MintedMedia, now: number) =>
+  shown.url !== null &&
+  next.url !== null &&
+  next.fileRevision !== undefined &&
+  next.fileRevision === shown.fileRevision &&
+  shown.expiresAt !== undefined &&
+  shown.expiresAt - now > KEEP_URL_MIN_LIFE_MS;
+
 /** apps/web ChatMarkdownAssetImage: each host image through a short-lived asset URL. */
 export class ResolveMarkdownImages extends Command.Service<ResolveMarkdownImages>()(
   "t3/markdown/ResolveImages",
   {
-    args: { threadId: ThreadId, requests: Schema.Array(ImageRequestSchema) },
+    args: {
+      threadId: ThreadId,
+      requests: Schema.Array(ImageRequestSchema),
+      /** On a re-mint, the media shown now: an unchanged file keeps its URL. */
+      shown: Schema.optional(ImageUrls),
+    },
     success: ChatMarkdownMessage,
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, requests }) =>
+      return ({ threadId, requests, shown }) =>
         Effect.forEach(
           requests,
           ({ path, hostOnly }) =>
             api.mintedAsset(mediaFileResource(threadId, path, hostOnly)).pipe(
               Effect.match({
-                onSuccess: ({ url, imageDimensions }): MintedMedia =>
-                  imageDimensions === undefined
-                    ? { url }
-                    : { url, width: imageDimensions.width, height: imageDimensions.height },
+                onSuccess: ({ url, imageDimensions, fileRevision, expiresAt }): MintedMedia => ({
+                  url,
+                  ...(imageDimensions === undefined
+                    ? {}
+                    : { width: imageDimensions.width, height: imageDimensions.height }),
+                  ...(fileRevision === undefined ? {} : { fileRevision }),
+                  ...(expiresAt === undefined ? {} : { expiresAt }),
+                }),
                 onFailure: (error): MintedMedia =>
                   refusedFileRead(error)
                     ? { url: null, reason: "missing-file-access" }
                     : { url: null },
               }),
-              Effect.map((media) => [path, media] as const),
+              Effect.flatMap((media) =>
+                Effect.map(Clock.currentTimeMillis, (now) => {
+                  const previous = shown?.[path];
+                  return [
+                    path,
+                    previous !== undefined && keepsShownUrl(previous, media, now)
+                      ? previous
+                      : media,
+                  ] as const;
+                }),
+              ),
             ),
           { concurrency: 4 },
         ).pipe(
@@ -2109,7 +2166,7 @@ export const ChatMarkdown = Html.component({
   }),
   message: ChatMarkdownMessage,
   events: ChatMarkdownEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, workspace: { owner: WorkspaceRevision, optional: true } },
 })
   .make({
     init: () => ({ menu: null, copied: null, fileMenu: null, images: {} }),
@@ -2250,11 +2307,17 @@ export const ChatMarkdown = Html.component({
               }),
             )
           : $,
-      RequestedImages: ($, { requests }) => {
+      RequestedImages: ($, { requests, remint }) => {
         const threadId = $.props.threadId;
         return threadId === undefined
           ? $
-          : $.run(ResolveMarkdownImages.make({ threadId, requests }));
+          : $.run(
+              ResolveMarkdownImages.make({
+                threadId,
+                requests,
+                ...(remint === true ? { shown: $.model.images } : {}),
+              }),
+            );
       },
       ResolvedImages: ($, { images }) => $.evolve({ images: (prev) => ({ ...prev, ...images }) }),
       PressedImage: ($, { gallery }) => $.run(ShowLightbox.make(gallery)),
@@ -2279,6 +2342,7 @@ export const ChatMarkdown = Html.component({
             actions,
             images: props.threadId === undefined ? null : model.images,
             editableTasks: props.editableTasks === true,
+            workspaceRevision: h.reads.workspace?.revision ?? null,
             ...(locale ? { locale } : {}),
             ...(props.changeRequest ? { changeRequest: props.changeRequest } : {}),
             ...(props.cwd ? { cwd: props.cwd } : {}),
@@ -2308,7 +2372,10 @@ export const ChatMarkdown = Html.component({
                 case "drag":
                   return ChatMarkdownMessage.StartedFileChipDrag({ path: event.path });
                 case "images":
-                  return ChatMarkdownMessage.RequestedImages({ requests: event.requests });
+                  return ChatMarkdownMessage.RequestedImages({
+                    requests: event.requests,
+                    ...(event.remint === true ? { remint: true } : {}),
+                  });
                 case "openAudio":
                   return ChatMarkdownMessage.PressedAudioFile({ path: event.path });
                 case "gallery":

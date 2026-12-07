@@ -27,6 +27,9 @@ export const MintedMedia = Schema.Struct({
   /** The image's size, when the server read it with the mint. */
   width: Schema.optional(Schema.Number),
   height: Schema.optional(Schema.Number),
+  /** The file's revision and the URL's expiry, so an unchanged file keeps its URL on a re-mint. */
+  fileRevision: Schema.optional(Schema.String),
+  expiresAt: Schema.optional(Schema.Number),
 });
 export type MintedMedia = typeof MintedMedia.Type;
 

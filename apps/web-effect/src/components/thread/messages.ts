@@ -180,6 +180,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   HandledComposerRequest: { seq: Schema.Number },
   ReceivedFavicon: { url: Schema.NullOr(Schema.String) },
   ReceivedParentTitle: { title: Schema.String },
+  /** apps/web's workspace mutation id for the thread's checkout moved, or was first seen. */
+  ChangedWorkspaceRevision: { cwd: Schema.String, revision: Schema.NullOr(Schema.String) },
   RequestedFloatPreview: { tabId: Schema.String },
   ClosedFloatingPreview: {},
   EndedFloatingPreview: { openerTabId: Schema.NullOr(Schema.String) },

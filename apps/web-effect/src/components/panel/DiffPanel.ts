@@ -167,6 +167,8 @@ export const DiffPanelProps = Schema.Struct({
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
   /** False while the panel is closed or another tab is in front: its diffs are not read then. */
   onScreen: Schema.optional(Schema.Boolean),
+  /** apps/web's workspace mutation id: a move reads the branch or working tree diff again. */
+  workspaceRevision: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type DiffPanelProps = typeof DiffPanelProps.Type;
 
@@ -200,6 +202,8 @@ const CommentDraft = Schema.Struct({
 type FilePatchStatus = "loading" | "loaded" | "partial" | "failed";
 
 export const DiffPanelModel = Schema.Struct({
+  /** The workspace revision the git diff was last read under. */
+  diffRevision: Schema.NullOr(Schema.String),
   /** "branch", "unstaged", "turn:<count>", "commit:<sha>" or "tool-call:<timeline item id>". */
   scope: Schema.String,
   scopeMenuOpen: Schema.Boolean,
@@ -302,6 +306,7 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   PickedGitRepository: { value: Schema.String },
   /** The thread's repositories or its folder's Git status changed. */
   ObservedRepositories: {},
+  ChangedWorkspaceRevision: { revision: Schema.NullOr(Schema.String) },
   ScrolledFiles: { first: Schema.Number, last: Schema.Number, scrolling: Schema.Boolean },
   PickedLayout: { layout: DiffLayout },
   ToggledWrap: {},
@@ -353,7 +358,7 @@ export const DiffPanelEvents = UiSchema.TaggedEnum({
 export type DiffPanelEvents = typeof DiffPanelEvents.Type;
 
 /** Reads the shown git diff again, past its cached reads; the files shown stay until it answers. */
-class RefreshDiff extends Command.Service<RefreshDiff>()("t3/panel/RefreshDiff", {
+export class RefreshDiff extends Command.Service<RefreshDiff>()("t3/panel/RefreshDiff", {
   args: DiffQueries.GitComparison,
   success: Component.Noop,
 }) {
@@ -1367,6 +1372,7 @@ export const DiffPanelNoDeps = Html.component({
     const view = viewStates.get(threadKey($.props));
     const anchors = view?.anchors ?? {};
     return $.set({
+      diffRevision: $.props.workspaceRevision ?? null,
       scope,
       scopeMenuOpen: false,
       turnMenuOpen: false,
@@ -1426,6 +1432,18 @@ export const DiffPanelNoDeps = Html.component({
     DismissedCommitMenu: ($) => $.evolve({ commitMenuOpen: false }),
     ObservedTurns: ($, { turns }) => $.evolve(withTurnOnlyScope($, { ...$.model, turns })),
     ObservedRepositories: ($) => $.evolve(withTurnOnlyScope($, $.model)),
+    // apps/web's canRefreshGitDiff: a commit never changes, a turn's diff is its checkpoint's.
+    ChangedWorkspaceRevision: ($, { revision }) => {
+      if (revision === $.model.diffRevision) return $;
+      const next = $.evolve({ diffRevision: revision });
+      const git = gitComparisonOf(
+        $.props,
+        $.model,
+        $.queries,
+        ignoreWhitespaceOf($.model, $.reads),
+      );
+      return git === null || git.source === "commit" ? next : next.run(RefreshDiff.make(git));
+    },
     ActedOnReveal: ($, { seq }) => $.emit(DiffPanelEvents.HandledReveal({ seq })),
     RequestedRevealFile: ($, { path, scope }) => {
       // An empty path selects the scope alone, as a commit link does.
@@ -1740,6 +1758,9 @@ export const DiffPanelNoDeps = Html.component({
     },
   },
   subscriptions: ({ props }) => [
+    Subscription.make("workspace-revision", [props.workspaceRevision ?? null], ([revision]) =>
+      Stream.succeed(DiffPanelMessage.ChangedWorkspaceRevision({ revision })),
+    ),
     props.revealRequest != null &&
       Subscription.make(
         `reveal:${props.revealRequest.seq}`,

@@ -7,6 +7,8 @@ import * as ThreadApiFixtures from "../services/ThreadApi.test-fixtures.ts";
 import { ResolveMarkdownImages, wordsRenderOptions } from "./wordsMarkdown.ts";
 
 const threadId = ThreadId.make("thread-1");
+// The memory clock starts at 0, so the shown URLs have this long left.
+const LATER = 60 * 60_000;
 
 layer(
   ResolveMarkdownImages.layer.pipe(
@@ -18,6 +20,14 @@ layer(
             imageDimensions: { width: 1200, height: 800 },
           },
           "/repo/logo.svg": { url: "/api/assets/b/logo.svg" },
+        },
+        mediaFileMints: {
+          "/repo/rewritten.png": [
+            { url: "/api/assets/c2/rewritten.png", fileRevision: "v2", expiresAt: LATER },
+          ],
+          "/repo/same.png": [
+            { url: "/api/assets/d2/same.png", fileRevision: "v1", expiresAt: LATER },
+          ],
         },
       }),
     ),
@@ -42,6 +52,47 @@ layer(
         },
       });
     }),
+  );
+
+  it.effect(
+    "a re-mint keeps the shown URL of a file whose revision is unchanged, and takes a rewritten file's, as apps/web",
+    () =>
+      Effect.gen(function* () {
+        const resolved = yield* ResolveMarkdownImages.make({
+          threadId,
+          requests: [
+            { path: "/repo/rewritten.png", hostOnly: false },
+            { path: "/repo/same.png", hostOnly: false },
+          ],
+          shown: {
+            "/repo/rewritten.png": {
+              url: "/api/assets/c1/rewritten.png",
+              fileRevision: "v1",
+              expiresAt: LATER,
+            },
+            "/repo/same.png": {
+              url: "/api/assets/d1/same.png",
+              fileRevision: "v1",
+              expiresAt: LATER,
+            },
+          },
+        }).effect;
+        assert.deepStrictEqual(resolved, {
+          _tag: "ResolvedImages",
+          images: {
+            "/repo/rewritten.png": {
+              url: "/api/assets/c2/rewritten.png",
+              fileRevision: "v2",
+              expiresAt: LATER,
+            },
+            "/repo/same.png": {
+              url: "/api/assets/d1/same.png",
+              fileRevision: "v1",
+              expiresAt: LATER,
+            },
+          },
+        });
+      }),
   );
 });
 

@@ -236,11 +236,14 @@ export const ThreadDetailsCardProps = Schema.Struct({
   branchLabel: Schema.optional(Schema.String),
   /** A new-thread draft owns its branch: a picked ref is reported, not checked out here. */
   draftPicksBranch: Schema.optional(Schema.Boolean),
+  /** apps/web's workspace mutation id: a move reads the Changes totals again. */
+  workspaceRevision: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   /** Git status for the folder stored a new result. */
   ReceivedStatus: {},
+  ChangedWorkspaceRevision: { revision: Schema.NullOr(Schema.String) },
   ReceivedScriptSettings: { settings: ScriptSettings },
   LoadedBranchChanges: { changes: Schema.NullOr(VcsChanges) },
   RequestedMenu: { menu: OpenMenu },
@@ -342,7 +345,13 @@ export const ThreadDetailsCardEvents = UiSchema.TaggedEnum({
 export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
   "t3/thread/LoadBranchChanges",
   {
-    args: { environmentId: EnvironmentId, cwd: Schema.String, threadId: Schema.NullOr(ThreadId) },
+    args: {
+      environmentId: EnvironmentId,
+      cwd: Schema.String,
+      threadId: Schema.NullOr(ThreadId),
+      /** Past the cached read: the agent may have changed the workspace since. */
+      fresh: Schema.optional(Schema.Boolean),
+    },
     success: ThreadDetailsCardMessage,
     mode: "switch",
   },
@@ -351,14 +360,13 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
     Effect.gen(function* () {
       const context = yield* Effect.context<DiffQueries.GitDiffQuery | Query.Cache>();
       const settings = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ environmentId, cwd, threadId }) =>
+      return ({ environmentId, cwd, threadId, fresh }) =>
         Effect.gen(function* () {
           // The Diff panel's base and whitespace setting, so both read one comparison.
           const selection =
             threadId === null ? Option.none() : yield* storedDiffSelection(threadId).get;
           const client = yield* Stream.runHead(settings.clientSettings);
-          // The panel's own cache entry, so opening it after the card paints at once.
-          return yield* DiffQueries.branchDiffTotals({
+          const input = {
             environmentId,
             cwd,
             baseRef: Option.match(selection, {
@@ -369,7 +377,10 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
               onNone: () => true,
               onSome: (value) => value.diffIgnoreWhitespace,
             }),
-          });
+          };
+          if (fresh === true) yield* DiffQueries.invalidateBranchDiffTotals(input);
+          // The panel's own cache entry, so opening it after the card paints at once.
+          return yield* DiffQueries.branchDiffTotals(input);
         }).pipe(
           Effect.provideContext(context),
           Effect.orElseSucceed(() => null),
@@ -646,6 +657,8 @@ const ThreadDetailsCardModel = Schema.Struct({
   branchChanges: Schema.NullOr(VcsChanges),
   /** The git status revision the branch diff was last loaded for. */
   branchChangesRevision: Schema.NullOr(Schema.String),
+  /** The workspace revision the branch diff was last loaded under. */
+  branchChangesWorkspace: Schema.NullOr(Schema.String),
   scriptSettings: Schema.NullOr(ScriptSettings),
   menu: OpenMenu,
   /** The editor picked last; the server's config lists the ones it detected. */
@@ -942,6 +955,7 @@ export const ThreadDetailsCard = Html.component({
       $.set({
         branchChanges: null,
         branchChangesRevision: null,
+        branchChangesWorkspace: $.props.workspaceRevision ?? null,
         scriptSettings: null,
         menu: null,
         editor: Option.getOrNull(lastEditor.read()),
@@ -974,6 +988,21 @@ export const ThreadDetailsCard = Html.component({
             );
       },
       ReceivedScriptSettings: ($, { settings }) => $.evolve({ scriptSettings: settings }),
+      // apps/web reads the branch changes preview under the workspace mutation id too.
+      ChangedWorkspaceRevision: ($, { revision }) => {
+        if (revision === $.model.branchChangesWorkspace) return $;
+        const next = $.evolve({ branchChangesWorkspace: revision });
+        return $.model.branchChangesRevision === null
+          ? next
+          : next.run(
+              LoadBranchChanges.make({
+                environmentId: $.props.environmentId,
+                cwd: $.props.cwd,
+                threadId: $.props.threadId,
+                fresh: true,
+              }),
+            );
+      },
       LoadedBranchChanges: ($, { changes }) =>
         changes === null ? $ : $.evolve({ branchChanges: changes }),
       // As apps/web: opening the git menu asks for fresh status, since terminal edits publish none.
@@ -1345,6 +1374,9 @@ export const ThreadDetailsCard = Html.component({
         $.emit(ThreadDetailsCardEvents.RequestedShowPreview({ tabId })),
     },
     subscriptions: ({ props, queries }) => [
+      Subscription.make("workspace-revision", [props.workspaceRevision ?? null], ([revision]) =>
+        Stream.succeed(ThreadDetailsCardMessage.ChangedWorkspaceRevision({ revision })),
+      ),
       // apps/web OpenInPickerShortcut: the shortcut presses this card's primary Open-in button.
       props.onScreen !== false &&
         HtmlSubscription.onDocument("keydown", (press) => {

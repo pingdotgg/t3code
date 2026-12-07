@@ -2242,6 +2242,7 @@ export const DiffViewNoDeps = Html.component({
               timelineFiles: props.files,
               theme: props.theme,
               revealRequest: model.diffReveal,
+              workspaceRevision: props.workspaceRevision ?? null,
             },
             onEmit: (event) => {
               switch (event._tag) {

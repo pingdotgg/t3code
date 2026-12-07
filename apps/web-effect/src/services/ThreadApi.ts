@@ -333,6 +333,8 @@ export const threadApiErrorText = (error: { readonly _tag: string; readonly mess
 /** A minted asset URL, and the image's size when the server read one. */
 export interface MintedAsset {
   readonly url: string;
+  readonly expiresAt?: number;
+  readonly fileRevision?: string;
   readonly imageDimensions?: AssetImageDimensions;
   /** What an MCP app's served document must present to get the host bridge. */
   readonly mcpAppDocumentProof?: string;
@@ -1376,6 +1378,8 @@ const make = Effect.gen(function* () {
       rpc.run(minter.mint({ resource })).pipe(
         Effect.map((result): MintedAsset => ({
           url: result.relativeUrl,
+          expiresAt: result.expiresAt,
+          ...(result.fileRevision === undefined ? {} : { fileRevision: result.fileRevision }),
           ...(result.imageDimensions === undefined
             ? {}
             : { imageDimensions: result.imageDimensions }),
