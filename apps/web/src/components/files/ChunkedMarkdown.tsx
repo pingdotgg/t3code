@@ -160,7 +160,7 @@ export function ChunkedMarkdown(props: {
     const container = containerRef.current;
     if (!container || search.length === 0 || typeof Highlight === "undefined") return;
     const paint = () => {
-      const passive: Range[] = [];
+      const passive = new Highlight();
       let active: Range | null = null;
       for (const row of container.querySelectorAll<HTMLElement>("[data-find-item]")) {
         const ranges = collectTextFindRanges(row, search);
@@ -168,9 +168,9 @@ export function ChunkedMarkdown(props: {
         if (Number(row.dataset.findItem) === findItem) {
           active = ranges[Math.min(findOccurrence, ranges.length - 1)] ?? null;
         }
-        for (const range of ranges) if (range !== active) passive.push(range);
+        for (const range of ranges) if (range !== active) passive.add(range);
       }
-      CSS.highlights.set(FIND_HIGHLIGHT_NAME, new Highlight(...passive));
+      CSS.highlights.set(FIND_HIGHLIGHT_NAME, passive);
       if (active) CSS.highlights.set(FIND_ACTIVE_HIGHLIGHT_NAME, new Highlight(active));
       else CSS.highlights.delete(FIND_ACTIVE_HIGHLIGHT_NAME);
       return active;
