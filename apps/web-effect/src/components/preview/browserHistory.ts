@@ -44,9 +44,9 @@ export const StampVisit = Command.make(
   ({ url }) => Effect.map(Clock.currentTimeMillis, (at) => ({ url, at })),
 );
 
-/** Whose history a tab records into: its project's, else its own thread's. */
-export const browserHistoryKey = (threadId: string, projectId: string | undefined) =>
-  projectId === undefined ? `thread:${threadId}` : `project:${projectId}`;
+/** Whose history a tab records into: its project group's, as apps/web's, else its own thread's. */
+export const browserHistoryKey = (threadId: string, projectKey: string | undefined) =>
+  projectKey === undefined ? `thread:${threadId}` : `project:${projectKey}`;
 
 /** Incognito visits stay out of the persisted history, as in apps/web. */
 export const recordsHistory = (profileId: string | undefined) =>
@@ -105,19 +105,23 @@ const decodeLegacyFile = Schema.decodeUnknownOption(
 const decodeEntry = Schema.decodeUnknownOption(BrowserHistoryEntry);
 
 /**
- * The visits apps/web recorded for the thread `threadId`'s project, newest first, as this app keeps
- * them: apps/web's migratePersistedBrowserHistoryState, read through the thread it registered.
+ * The visits apps/web recorded under the project group `projectKey` (its deriveHistoryProjectKey),
+ * or, for a thread without one, under the project apps/web registered the thread to; newest
+ * first, as this app keeps them (apps/web's migratePersistedBrowserHistoryState).
  */
 export const appsWebHistoryFor = (
   history: ReadonlyArray<AppsWebHistory>,
   threadId: string,
+  projectKey: string | null = null,
 ): ReadonlyArray<BrowserHistoryEntry> => {
   const suffix = `:${threadId}`;
   const entries = history.flatMap((file) => {
-    const projectKey = Object.entries(file.projectKeyByThreadKey ?? {}).find(([threadKey]) =>
-      threadKey.endsWith(suffix),
-    )?.[1];
-    return projectKey === undefined ? [] : (file.byProjectKey[projectKey] ?? []);
+    const key =
+      projectKey ??
+      Object.entries(file.projectKeyByThreadKey ?? {}).find(([threadKey]) =>
+        threadKey.endsWith(suffix),
+      )?.[1];
+    return key === undefined ? [] : (file.byProjectKey[key] ?? []);
   });
   const visits = entries.flatMap((raw) => {
     const entry = Option.getOrNull(decodeEntry(raw));
@@ -134,8 +138,10 @@ export const appsWebHistoryFor = (
  */
 export const ImportAppsWebHistory = Command.make(
   "t3/preview/ImportAppsWebHistory",
-  { args: { key: Schema.String, threadId: Schema.String } },
-  ({ key, threadId }) =>
+  {
+    args: { key: Schema.String, threadId: Schema.String, projectKey: Schema.NullOr(Schema.String) },
+  },
+  ({ key, threadId, projectKey }) =>
     readStoredText(storageKey(key)) !== null
       ? Effect.succeed<ReadonlyArray<BrowserHistoryEntry>>([])
       : Effect.map(
@@ -149,6 +155,7 @@ export const ImportAppsWebHistory = Command.make(
                 ),
               ],
               threadId,
+              projectKey,
             ),
         ),
 );

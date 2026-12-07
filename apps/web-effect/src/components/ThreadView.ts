@@ -318,6 +318,8 @@ export const ThreadViewProps = Schema.Struct({
   threadId: ThreadId,
   fallbackThread: Schema.optional(Schema.NullOr(ThreadItem)),
   projectTitle: Schema.String,
+  /** apps/web's history project key: the project group the browser tabs' history is kept by. */
+  historyProjectKey: Schema.optional(Schema.String),
   /** The project's icon override; without one the header shows its icon file or a monogram. */
   projectIcon: ProjectItem.fields.icon,
   /** The project's chosen icon file, relative to `cwd`. */
@@ -3790,6 +3792,9 @@ const ThreadViewBase = Html.component({
               previewUrls: (h.props.scripts ?? []).flatMap((script) =>
                 script.previewUrl === undefined ? [] : [script.previewUrl],
               ),
+              ...(h.props.historyProjectKey === undefined
+                ? {}
+                : { historyProjectKey: h.props.historyProjectKey }),
               ...(meta?.startsSideChats === true
                 ? {
                     sideChats: {

@@ -198,6 +198,8 @@ export const DiffViewProps = Schema.Struct({
   closedViewOwner: Schema.optional(ClosedViewOwner),
   /** The project scripts' preview URLs, which the browser lists first. */
   previewUrls: Schema.optional(Schema.Array(Schema.String)),
+  /** apps/web's history project key: the project group the browser tabs' history is kept by. */
+  historyProjectKey: Schema.optional(Schema.String),
 });
 export type DiffViewProps = typeof DiffViewProps.Type;
 
@@ -1919,7 +1921,9 @@ export const DiffViewNoDeps = Html.component({
     const props = h.props;
     const keybindings = keybindingsOf(h.queries.config);
     const previewContext = {
-      ...(model.relations === null ? {} : { projectId: model.relations.projectId }),
+      ...(props.historyProjectKey === undefined
+        ? {}
+        : { historyProjectKey: props.historyProjectKey }),
       ...(props.previewUrls === undefined ? {} : { configuredUrls: props.previewUrls }),
     };
     const m = messagesFor(h.reads.i18n.locale);

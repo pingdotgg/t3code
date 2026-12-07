@@ -122,8 +122,8 @@ export const PreviewSurfaceProps = Schema.Struct({
   snapshot: PreviewSessionSnapshot,
   /** The user's keymap, which the preview's own shortcuts follow. */
   keybindings: ResolvedKeybindingsConfig,
-  /** The thread's project, whose browser history a blank tab offers; the thread's own without. */
-  projectId: Schema.optional(Schema.String),
+  /** apps/web's history project key: the project group whose browser history this tab uses. */
+  historyProjectKey: Schema.optional(Schema.String),
   /** The project scripts' `previewUrl`s, whose live servers a blank tab lists first. */
   configuredUrls: Schema.optional(Schema.Array(Schema.String)),
 });
@@ -464,7 +464,7 @@ export const PreviewSurfaceNoDeps = Html.component({
     i18n: I18n,
     history: {
       owner: StoredBrowserHistory,
-      select: (_model, props) => browserHistoryKey(props.threadId, props.projectId),
+      select: (_model, props) => browserHistoryKey(props.threadId, props.historyProjectKey),
     },
   },
   queries: {
@@ -499,8 +499,9 @@ export const PreviewSurfaceNoDeps = Html.component({
       capture: null,
     }).run(
       ImportAppsWebHistory.make({
-        key: browserHistoryKey($.props.threadId, $.props.projectId),
+        key: browserHistoryKey($.props.threadId, $.props.historyProjectKey),
         threadId: $.props.threadId,
+        projectKey: $.props.historyProjectKey ?? null,
       }).pipe(
         Command.map((entries) =>
           entries.length === 0
@@ -513,7 +514,7 @@ export const PreviewSurfaceNoDeps = Html.component({
     ImportedAppsWebHistory: ($, { entries }) =>
       $.run(
         StoredBrowserHistory.set(
-          browserHistoryKey($.props.threadId, $.props.projectId),
+          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
           withAppsWebHistory($.reads.history, entries),
         ),
       ),
@@ -563,14 +564,14 @@ export const PreviewSurfaceNoDeps = Html.component({
     StampedVisit: ($, { url, at }) =>
       $.run(
         StoredBrowserHistory.set(
-          browserHistoryKey($.props.threadId, $.props.projectId),
+          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
           recordVisit($.reads.history, url, at),
         ),
       ),
     PressedRemoveRecent: ($, { url }) =>
       $.run(
         StoredBrowserHistory.set(
-          browserHistoryKey($.props.threadId, $.props.projectId),
+          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
           removeVisit($.reads.history, url),
         ),
       ),

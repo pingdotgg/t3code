@@ -158,6 +158,13 @@ function computeGroups<P extends ProjectItem, T extends ThreadItem>(
   };
 }
 
+/**
+ * apps/web's deriveHistoryProjectKey: the project group a thread's browser history is kept under,
+ * shared by every project of the group.
+ */
+export const historyProjectKeyOf = (project: ProjectItem, settings: ProjectGroupingSettings) =>
+  logicalKeyOf(project, settings);
+
 const logicalKeyOf = (project: ProjectItem, settings: ProjectGroupingSettings) =>
   deriveLogicalProjectKeyFromSettings(
     {

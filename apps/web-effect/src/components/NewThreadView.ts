@@ -77,7 +77,11 @@ import {
   ProviderModelOption,
   UploadedAttachment,
 } from "../model.ts";
-import { DEFAULT_PROJECT_GROUPING, projectDisplayTitle } from "../lib/projectGroups.ts";
+import {
+  DEFAULT_PROJECT_GROUPING,
+  historyProjectKeyOf,
+  projectDisplayTitle,
+} from "../lib/projectGroups.ts";
 import {
   type KeybindingCommand,
   keybindingsOf,
@@ -4498,6 +4502,12 @@ export const NewThreadViewNoDeps = Html.component({
             threadId: model.draftThreadId,
             turnCount: 0,
             projectName: project.title,
+            historyProjectKey: historyProjectKeyOf(
+              project,
+              clientSettings === null
+                ? DEFAULT_PROJECT_GROUPING
+                : selectProjectGroupingSettings(clientSettings),
+            ),
             terminalOpen,
             ...(detailsAvailable ? { detailsOpen: detailsPopover } : {}),
             environmentId: model.selectedEnvironmentId,

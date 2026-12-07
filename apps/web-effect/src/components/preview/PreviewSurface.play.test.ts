@@ -88,7 +88,7 @@ it.effect("a blank tab offers the pages apps/web's tabs visited for the thread's
                 { url: "http://localhost:5173/", lastVisitedAt: 100, title: "Acme dashboard" },
               ],
             },
-            projectKeyByThreadKey: { [`local:${threadId}`]: "github.com/acme/app" },
+            projectKeyByThreadKey: {},
           },
           version: 1,
         }),
@@ -109,7 +109,8 @@ it.effect("a blank tab offers the pages apps/web's tabs visited for the thread's
     yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
     const play = yield* HtmlPlay.make(HostedPreview, {
       threadId,
-      projectId: "project-acme",
+      // Kept by the thread's project group, which apps/web's other threads recorded into.
+      historyProjectKey: "github.com/acme/app",
       snapshot: tab({ _tag: "Idle" }),
       keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     });

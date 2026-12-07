@@ -2,6 +2,11 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";
 
+import { EnvironmentId, ProjectId, RepositoryIdentity } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import { DEFAULT_PROJECT_GROUPING, historyProjectKeyOf } from "../../lib/projectGroups.ts";
+import type { ProjectItem } from "../../model.ts";
 import { appsWebHistoryFor, ImportAppsWebHistory, withAppsWebHistory } from "./browserHistory.ts";
 
 // As apps/web's browserHistoryStore keeps it (its IndexedDB record, or this localStorage file).
@@ -18,6 +23,11 @@ const history = {
   projectKeyByThreadKey: { "env-1:thread-1": "github.com/acme/app" },
 };
 
+const identity = Schema.decodeSync(RepositoryIdentity)({
+  canonicalKey: "github.com/acme/app",
+  locator: { source: "git-remote", remoteName: "origin", remoteUrl: "git@github.com:acme/app.git" },
+});
+
 describe("apps/web's browser history", () => {
   it("gives the thread's project's visits, newest first, one per page, without credentials", () => {
     assert.deepStrictEqual(appsWebHistoryFor([history], "thread-1"), [
@@ -26,6 +36,24 @@ describe("apps/web's browser history", () => {
     ]);
     // A thread apps/web never registered has no project to read.
     assert.deepStrictEqual(appsWebHistoryFor([history], "thread-2"), []);
+  });
+
+  it("is kept by project group, so every project of the group finds it", () => {
+    const project = (environment: string, root: string): ProjectItem => ({
+      id: ProjectId.make("p"),
+      environmentId: EnvironmentId.make(environment),
+      title: "app",
+      workspaceRoot: root,
+      repositoryIdentity: identity,
+      defaultProvider: null,
+      defaultModel: null,
+    });
+    const keys = [project("laptop", "/repo/app"), project("build-box", "/srv/app")].map((row) =>
+      historyProjectKeyOf(row, DEFAULT_PROJECT_GROUPING),
+    );
+    assert.deepStrictEqual(keys, ["github.com/acme/app", "github.com/acme/app"]);
+    // A thread apps/web never registered still finds its group's history.
+    assert.lengthOf(appsWebHistoryFor([history], "thread-2", keys[0]!), 2);
   });
 
   it("joins this app's own visits, the newest of each page kept", () => {
@@ -53,12 +81,14 @@ describe("apps/web's browser history", () => {
       const imported = yield* ImportAppsWebHistory.make({
         key: "project:project-1",
         threadId: "thread-1",
+        projectKey: null,
       }).effect;
       assert.lengthOf(imported, 2);
       values.set("t3code.effect.browserHistory:project:project-1", "[]");
       const again = yield* ImportAppsWebHistory.make({
         key: "project:project-1",
         threadId: "thread-1",
+        projectKey: null,
       }).effect;
       assert.deepStrictEqual(again, []);
     }).pipe(Effect.scoped),
