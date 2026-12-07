@@ -11,6 +11,8 @@ interface ThreadHeaderTitleProps {
   readonly title: string;
   /** Transient status or link origin — takes precedence over project/branch when present. */
   readonly statusSubtitle?: string | null;
+  /** When set (e.g. new chat draft), shown in the subheader instead of project/branch. */
+  readonly environmentLabel?: string | null;
   readonly projectTitle?: string | null;
   readonly branchName?: string | null;
   readonly isConnected?: boolean;
@@ -31,10 +33,17 @@ export function ThreadHeaderTitle(props: ThreadHeaderTitleProps) {
     : undefined;
 
   const statusText = props.statusSubtitle?.trim() || null;
+  const environmentText = props.environmentLabel?.trim() || null;
   const projectText = props.projectTitle?.trim() || null;
   const branchText = props.branchName?.trim() || null;
-  const hasMetadata = statusText !== null || projectText !== null || branchText !== null;
-  const accessibilityLabel = `${props.title}, ${props.isConnected ? gt`Connected` : gt`Offline`}`;
+  const hasMetadata =
+    statusText !== null || environmentText !== null || projectText !== null || branchText !== null;
+  const accessibilityLabel =
+    environmentText !== null
+      ? props.isConnected
+        ? gt`Choose environment, ${{ label: environmentText }}, Connected`
+        : gt`Choose environment, ${{ label: environmentText }}, Offline`
+      : `${props.title}, ${props.isConnected ? gt`Connected` : gt`Offline`}`;
 
   const content = (
     <View
@@ -61,6 +70,8 @@ export function ThreadHeaderTitle(props: ThreadHeaderTitleProps) {
         >
           {props.isConnected ? (
             <View className="size-1.5 shrink-0 rounded-full bg-adaptive-emerald-600-400" />
+          ) : environmentText !== null ? (
+            <View className="size-1.5 shrink-0 rounded-full bg-danger-foreground" />
           ) : null}
           {statusText !== null ? (
             <Text
@@ -71,6 +82,25 @@ export function ThreadHeaderTitle(props: ThreadHeaderTitleProps) {
             >
               {statusText}
             </Text>
+          ) : environmentText !== null ? (
+            <>
+              <Text
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                className="shrink text-foreground-muted"
+                style={styles.subtitle}
+              >
+                {environmentText}
+              </Text>
+              {props.onPress ? (
+                <SymbolView
+                  name="chevron.right"
+                  size={9}
+                  tintColorClassName="accent-icon-muted"
+                  type="monochrome"
+                />
+              ) : null}
+            </>
           ) : (
             <>
               {projectText !== null ? (

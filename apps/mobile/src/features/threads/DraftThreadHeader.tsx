@@ -20,12 +20,16 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs";
 import { useVcsActionState } from "../../state/use-vcs-action-state";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { ThreadHeader } from "./ThreadHeader";
 
 export function DraftThreadHeader(props: {
   readonly thread: EnvironmentThreadShell;
   readonly project: EnvironmentProject;
   readonly cwd: string | null;
+  readonly environmentLabel?: string | null | undefined;
+  readonly onPressEnvironment?: (() => void) | undefined;
+  readonly extraMenuItems?: ReadonlyArray<AppBarMenuItem> | undefined;
   readonly providers?: readonly ServerProvider[] | undefined;
   readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
 }) {
@@ -59,7 +63,11 @@ export function DraftThreadHeader(props: {
       draft
       title={gt`New thread`}
       subtitle=""
+      environmentLabel={props.environmentLabel}
       projectTitle={props.project.title}
+      onPressTitle={props.onPressEnvironment}
+      titleAccessibilityHint={props.onPressEnvironment ? gt`Choose environment` : undefined}
+      extraMenuItems={props.extraMenuItems}
       providers={props.providers}
       usageLimitSources={props.usageLimitSources}
       modelSelection={props.thread.modelSelection}

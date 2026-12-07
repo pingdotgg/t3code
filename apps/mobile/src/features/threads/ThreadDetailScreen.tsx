@@ -234,6 +234,7 @@ import type { ThreadChangeSummary } from "./thread-changes-summary";
 import { setReviewSelectedSectionId } from "../review/reviewState";
 import { useHardwareBack } from "../../lib/backHandler";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
+import { DraftKeyboardDismissSurface } from "./DraftKeyboardDismissSurface";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
@@ -1719,6 +1720,11 @@ function ThreadDetailBody(
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
         </View>
+      ) : showContent && props.draftMode ? (
+        <DraftKeyboardDismissSurface
+          hidden={showModelSwitcher}
+          onDismissKeyboard={collapseComposer}
+        />
       ) : (
         <View className="flex-1" />
       )}

@@ -23,7 +23,7 @@ import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-
 
 import { AppBar } from "../../components/ui/AppBar";
 import { Toolbar } from "../../components/ui/Toolbar";
-import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
+import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { useNowMinuteMs } from "../../lib/clock";
 import {
   useAdaptiveWorkspaceLayout,
@@ -47,12 +47,16 @@ import { ThreadHeaderUsageRing } from "./ThreadHeaderUsageRing";
 export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
+  readonly environmentLabel?: string | null | undefined;
   readonly projectTitle?: string | null | undefined;
   readonly providers?: readonly ServerProvider[] | undefined;
   readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
   readonly modelSelection?: ModelSelection | null | undefined;
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
+  readonly onPressTitle?: (() => void) | undefined;
+  readonly titleAccessibilityHint?: string | undefined;
+  readonly extraMenuItems?: ReadonlyArray<AppBarMenuItem> | undefined;
   readonly draft?: boolean;
   readonly hasThreadCwd: boolean;
   readonly cwd: string | null;
@@ -162,15 +166,21 @@ export function ThreadHeader(props: {
     });
   }
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
-  const splitGitMenu = workspaceItem
-    ? { ...gitMenu, items: [...gitMenu.items, workspaceItem] }
-    : gitMenu;
+  const extraMenuItems = props.extraMenuItems ?? [];
+  const splitGitMenu =
+    extraMenuItems.length > 0 || workspaceItem
+      ? {
+          ...gitMenu,
+          items: [...extraMenuItems, ...gitMenu.items, ...(workspaceItem ? [workspaceItem] : [])],
+        }
+      : gitMenu;
   const splitMenus = terminalMenu ? [splitGitMenu, terminalMenu] : [splitGitMenu];
   const compactMenu: AppBarMenu = {
     title: gt`More actions`,
     icon: "ellipsis",
     separateBackground: true,
     items: [
+      ...extraMenuItems,
       ...(workspaceItem ? [workspaceItem] : []),
       ...actions.map((action) => ({
         id: action.accessibilityLabel,
@@ -191,15 +201,22 @@ export function ThreadHeader(props: {
   };
 
   const branchName = props.gitControls.currentBranch ?? null;
+  const titleOnPress = props.onPressTitle ?? openWorkspaceOverview;
+  const titleAccessibilityHint = props.onPressTitle
+    ? props.titleAccessibilityHint
+    : openWorkspaceOverview
+      ? gt`Opens workspace details`
+      : undefined;
   const headerTitle = (
     <ThreadHeaderTitle
       title={props.title}
       statusSubtitle={props.subtitle || null}
+      environmentLabel={props.environmentLabel}
       projectTitle={props.projectTitle}
       branchName={branchName}
       isConnected={isConnected}
-      onPress={openWorkspaceOverview}
-      accessibilityHint={openWorkspaceOverview ? gt`Opens workspace details` : undefined}
+      onPress={titleOnPress}
+      accessibilityHint={titleAccessibilityHint}
     />
   );
 
@@ -212,13 +229,14 @@ export function ThreadHeader(props: {
       optionsVersion={[
         props.title,
         props.subtitle,
+        props.environmentLabel ?? null,
         props.projectTitle ?? null,
         branchName,
         isConnected,
         usage?.percent ?? null,
         usage?.windowLabel ?? null,
         usage?.driver ?? null,
-        openWorkspaceOverview !== undefined,
+        titleOnPress !== undefined,
       ]}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
