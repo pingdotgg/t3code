@@ -443,6 +443,29 @@ describe("document preview contents", () => {
     );
   });
 
+  it("keeps an EPUB stylesheet imported with a media type under a linked stylesheet's media", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html><head><link rel="stylesheet" href="book.css" media="screen"/></head><body><p>Text</p></body></html>',
+      )
+      .file("book.css", '@import url("fonts.css") screen;\nh1{color:blue}')
+      .file("fonts.css", "p{color:red}");
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.styles).toEqual([
+      { css: "@media screen{p{color:red}}", media: "screen" },
+      { css: "\nh1{color:blue}", media: "screen" },
+    ]);
+  });
+
   it("reads EPUB chapters in spine order and removes active and remote content", async () => {
     const reversedList = '<ol reversed="reversed"><li>First</li><li>Second</li><li>Third</li></ol>';
     const metadata = Buffer.alloc(65_537);
