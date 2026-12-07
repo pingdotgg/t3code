@@ -17,6 +17,7 @@ import {
   type AntigravityAuthConfig,
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
+  isAntigravityNoBrowserError,
   isAntigravitySignInRequiredError,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
@@ -242,6 +243,32 @@ describe("Antigravity sign-in errors", () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it("classifies only internal no-browser request errors with isAntigravityNoBrowserError", () => {
+    expect(
+      isAntigravityNoBrowserError(
+        new AcpErrors.AcpRequestError({
+          method: "authenticate",
+          code: -32603,
+          errorMessage:
+            "No browser is available here (no graphical display is available to open a browser).",
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isAntigravityNoBrowserError(
+        AcpErrors.AcpRequestError.invalidParams("No browser is available here"),
+      ),
+    ).toBe(false);
+    expect(
+      isAntigravityNoBrowserError(AcpErrors.AcpRequestError.internalError("Internal error")),
+    ).toBe(false);
+    expect(
+      isAntigravityNoBrowserError(
+        AcpErrors.AcpRequestError.internalError("Wrapped: No browser is available here"),
+      ),
+    ).toBe(false);
   });
 });
 
