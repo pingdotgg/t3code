@@ -14,6 +14,13 @@ extension HybridT3UIKit {
     }
   }
 
+  func takePhoto(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
+    return .async {
+      let picked = try await AttachmentPicker.presentCamera()
+      return await AttachmentPicker.copy(picked, options: options, fromDocuments: false)
+    }
+  }
+
   func pickDocuments(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
     return .async {
       let picked = await AttachmentPicker.presentDocuments()
@@ -61,6 +68,36 @@ private enum AttachmentPicker {
       let handler = PhotoPickerDelegate { results in
         delegate = nil
         continuation.resume(returning: results.map(photoPick))
+      }
+      delegate = handler
+      picker.delegate = handler
+      presenter.present(picker, animated: true)
+    }
+  }
+
+  @MainActor
+  static func presentCamera() async throws -> [PendingPick] {
+    guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+      throw RuntimeError("This device has no camera.")
+    }
+    switch AVCaptureDevice.authorizationStatus(for: .video) {
+    case .denied, .restricted: throw RuntimeError("Camera access was denied.")
+    default: break
+    }
+    guard let presenter = presenterViewController() else { return [] }
+    return await withCheckedContinuation { continuation in
+      let picker = UIImagePickerController()
+      picker.sourceType = .camera
+      picker.mediaTypes = [UTType.image.identifier]
+      let handler = CameraPickerDelegate { image in
+        delegate = nil
+        guard let data = image?.jpegData(compressionQuality: jpegQuality) else {
+          continuation.resume(returning: [])
+          return
+        }
+        continuation.resume(returning: [
+          PendingPick(name: "photo.jpg") { destination in try data.write(to: destination) }
+        ])
       }
       delegate = handler
       picker.delegate = handler
@@ -347,6 +384,32 @@ private final class PhotoPickerDelegate: NSObject, PHPickerViewControllerDelegat
 
   private func finish(_ results: [PHPickerResult]) {
     onFinish?(results)
+    onFinish = nil
+  }
+}
+
+private final class CameraPickerDelegate: NSObject, UIImagePickerControllerDelegate,
+  UINavigationControllerDelegate
+{
+  private var onFinish: ((UIImage?) -> Void)?
+
+  init(onFinish: @escaping (UIImage?) -> Void) { self.onFinish = onFinish }
+
+  func imagePickerController(
+    _ picker: UIImagePickerController,
+    didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+  ) {
+    picker.dismiss(animated: true)
+    finish(info[.originalImage] as? UIImage)
+  }
+
+  func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+    picker.dismiss(animated: true)
+    finish(nil)
+  }
+
+  private func finish(_ image: UIImage?) {
+    onFinish?(image)
     onFinish = nil
   }
 }
