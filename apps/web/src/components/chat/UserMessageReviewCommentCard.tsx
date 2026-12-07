@@ -28,15 +28,8 @@ export default function UserMessageReviewCommentCard({
   const renderedAppearance = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(renderedAppearance);
   const ctx = use(TimelineRowCtx);
-  const fenceLanguage = comment.fenceLanguage ?? "diff";
-  // A Files panel comment quotes file lines, even from a `.diff` file; only other comments hold hunks.
-  const quotesFile = comment.sectionId.startsWith("file:");
-  const renderablePatch = getRenderablePatch(
-    buildReviewCommentRenderablePatch(comment),
-    `review-comment:${comment.id}`,
-    undefined,
-    m,
-  );
+  const patch = buildReviewCommentRenderablePatch(comment);
+  const renderablePatch = getRenderablePatch(patch, `review-comment:${comment.id}`, undefined, m);
 
   return (
     <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3">
@@ -62,9 +55,9 @@ export default function UserMessageReviewCommentCard({
           />
         </div>
       )}
-      {(quotesFile || fenceLanguage !== "diff") && comment.diff.trim().length > 0 && (
+      {patch.length === 0 && comment.diff.trim().length > 0 && (
         <ChatMarkdown
-          text={formatReviewCommentFence(fenceLanguage, comment.diff)}
+          text={formatReviewCommentFence(comment.fenceLanguage ?? "diff", comment.diff)}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
           skills={ctx.skills}
