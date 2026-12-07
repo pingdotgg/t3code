@@ -48,6 +48,7 @@ describe("embeddedScripts", () => {
     [`env FOO=1 sudo -u bob python3 -c 'print(1)'`, "python", "print(1)"],
     [`timeout 30 python3 -c 'print(1)'`, "python", "print(1)"],
     [`pwsh -NoP -exec bypass -c "Get-Date"`, "powershell", "Get-Date"],
+    [`bun --cwd dir -e 'console.log(1)'`, "typescript", "console.log(1)"],
   ])("finds the inline script in %s", (command, language, script) => {
     expect(scriptsOf(command)).toEqual([[language, script, expect.any(String)]]);
   });
