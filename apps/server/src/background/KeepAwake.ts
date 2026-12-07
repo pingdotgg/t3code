@@ -140,28 +140,6 @@ export const holdWhileEnabled = <E1, R1, E2, R2, R3>(
 const isSystemdInhibit = (command: InhibitorCommand): boolean =>
   command.command === "systemd-inhibit";
 
-const withoutNoAskPassword = (command: InhibitorCommand): InhibitorCommand => ({
-  ...command,
-  args: command.args.filter((arg) => arg !== NO_ASK_PASSWORD_FLAG),
-});
-
-const isUnsupportedNoAskPassword = (
-  command: InhibitorCommand,
-  exitCode: number,
-  stderr: string,
-): boolean =>
-  isSystemdInhibit(command) &&
-  command.args.includes(NO_ASK_PASSWORD_FLAG) &&
-  exitCode !== 0 &&
-  UNSUPPORTED_NO_ASK_PASSWORD_PATTERN.test(stderr);
-
-const isPolkitAuthorizationDenied = (
-  command: InhibitorCommand,
-  exitCode: number,
-  stderr: string,
-): boolean =>
-  isSystemdInhibit(command) && exitCode !== 0 && AUTHORIZATION_DENIED_PATTERN.test(stderr);
-
 // Reads, the event subscription and the inhibitor retry until they succeed; the cap keeps a
 // host without an inhibitor (e.g. no logind) from retrying and warning constantly.
 const backoff = Schedule.exponential("5 seconds").pipe(
@@ -237,16 +215,20 @@ export const makeInhibitorHold = Effect.fn("KeepAwake.makeInhibitorHold")(functi
     if (yield* Ref.get(denied)) return;
 
     while (true) {
-      const useNoAskPassword = yield* Ref.get(noAskPassword);
-      const currentCommand =
-        isSystemdInhibit(command) && !useNoAskPassword ? withoutNoAskPassword(command) : command;
+      const currentCommand = (yield* Ref.get(noAskPassword))
+        ? command
+        : { ...command, args: command.args.filter((arg) => arg !== NO_ASK_PASSWORD_FLAG) };
       const { exitCode, stderr, wasHeld } = yield* spawnOnce(currentCommand);
       // systemd < 257 rejects --no-ask-password and already refuses interactive polkit prompts.
-      if (!wasHeld && isUnsupportedNoAskPassword(currentCommand, exitCode, stderr)) {
+      if (
+        !wasHeld &&
+        currentCommand.args.includes(NO_ASK_PASSWORD_FLAG) &&
+        UNSUPPORTED_NO_ASK_PASSWORD_PATTERN.test(stderr)
+      ) {
         yield* Ref.set(noAskPassword, false);
         continue;
       }
-      if (!wasHeld && isPolkitAuthorizationDenied(currentCommand, exitCode, stderr)) {
+      if (!wasHeld && AUTHORIZATION_DENIED_PATTERN.test(stderr)) {
         yield* Ref.set(denied, true);
         yield* Effect.logWarning(
           "keep-awake sleep inhibitor denied by polkit; pausing keep-awake until the setting is toggled or the server restarts. Grant org.freedesktop.login1.inhibit-block-sleep via a polkit rule, run inside a user session, or turn off Keep awake while agents work.",
