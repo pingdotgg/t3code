@@ -43,6 +43,7 @@ import {
   ThreadViewEvents,
   ThreadViewMessage,
 } from "./ThreadView.ts";
+import { type FindServer } from "./thread/threadFind.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -1147,6 +1148,14 @@ describe("ThreadView handoff", () => {
   );
 });
 
+/** A server that labels skills itself reads the thread's provider's. */
+const serverFind: FindServer = {
+  progressive: true,
+  theme: "dark",
+  providerInstanceId: ProviderInstanceId.make("devReplay"),
+  skills: null,
+};
+
 describe("ThreadView progressive find", () => {
   it.effect("shows the first match while the server counts, and steps once it is done", () =>
     Effect.gen(function* () {
@@ -1156,7 +1165,13 @@ describe("ThreadView progressive find", () => {
         .loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("settings")
-        .loaded("config", ServerConfigFixtures.serverConfig({ threadFindProgressive: true }))
+        .loaded(
+          "config",
+          ServerConfigFixtures.serverConfig({
+            threadFindProgressive: true,
+            threadFindServerSkills: true,
+          }),
+        )
         .loaded("thread", { ...loaded, meta: { ...loaded.meta, hasEarlier: true } })
         .send(ThreadViewMessage.UpdatedFindQuery({ value: "needle" }))
         .expectExact(
@@ -1166,7 +1181,7 @@ describe("ThreadView progressive find", () => {
             start: { entryId: "m-1", occurrence: 0 },
             offset: 0,
             debounce: true,
-            progressive: true,
+            ...serverFind,
           }),
         );
 
@@ -1201,7 +1216,7 @@ describe("ThreadView progressive find", () => {
           start: { entryId: "m-1", occurrence: 0 },
           offset: 1,
           debounce: false,
-          progressive: true,
+          ...serverFind,
         }),
       );
       s.resolve(SearchThreadFind, ThreadViewMessage.FailedFindSearch({ query: "stale" }));

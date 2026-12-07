@@ -69,6 +69,8 @@ import {
   findAnnouncementPatch,
   findBarState,
   FindSearchArgs,
+  type FindServer,
+  findServerOf,
   landedFindPatch,
   receivedFindPlan,
   searchFindPlan,
@@ -1160,13 +1162,17 @@ const findEnabled = (result: AsyncResult.AsyncResult<ServerConfig, unknown>) =>
 interface FindContext {
   readonly snapshot: ThreadSnapshot | null;
   readonly threadId: ThreadId;
-  /** apps/web ChatView: the server streams find's first match before its count. */
-  readonly progressive: boolean;
+  /** apps/web ChatView's find options, for the thread's provider and folder. */
+  readonly server: FindServer;
   readonly m: M;
 }
 
 const findContext = ($: {
-  readonly props: { readonly threadId: ThreadId };
+  readonly props: {
+    readonly threadId: ThreadId;
+    readonly theme: "dark" | "light";
+    readonly cwd: string;
+  };
   readonly queries: {
     readonly thread: AsyncResult.AsyncResult<ThreadSnapshot, unknown>;
     readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
@@ -1175,8 +1181,11 @@ const findContext = ($: {
 }): FindContext => ({
   snapshot: snapshotOf($.queries.thread),
   threadId: $.props.threadId,
-  progressive:
-    Option.getOrNull(AsyncResult.value($.queries.config))?.threadFindProgressive === true,
+  server: findServerOf(Option.getOrNull(AsyncResult.value($.queries.config)), {
+    theme: $.props.theme,
+    provider: snapshotOf($.queries.thread)?.detail.provider,
+    cwd: snapshotOf($.queries.thread)?.meta.worktreePath ?? $.props.cwd,
+  }),
   m: messagesFor($.reads.i18n.locale),
 });
 
@@ -1190,7 +1199,7 @@ function searchFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, va
         SearchSideChatFind.make({
           ...plan.search,
           threadId: context.threadId,
-          progressive: context.progressive,
+          ...context.server,
         }),
       );
 }
@@ -1204,7 +1213,7 @@ function stepFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, delt
         SearchSideChatFind.make({
           ...plan.search,
           threadId: context.threadId,
-          progressive: context.progressive,
+          ...context.server,
         }),
       );
 }

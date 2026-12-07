@@ -32,6 +32,7 @@ import {
   SideChatPaneEvents,
   SideChatPaneMessage,
 } from "./SideChatPane.ts";
+import { type FindServer } from "../thread/threadFind.ts";
 
 const threadId = ThreadId.make("side-1");
 
@@ -58,6 +59,14 @@ const props = {
   environmentId: memoryEnvironmentId,
   cwd: "/workspace/codething-mvp",
   theme: "dark" as const,
+};
+
+/** An older server is told the thread's provider's skill labels. */
+const olderServerFind: FindServer = {
+  progressive: false,
+  theme: "dark",
+  providerInstanceId: ProviderInstanceId.make("devReplay"),
+  skills: [],
 };
 
 it.effect("tells its tab what changed in the side chat, once per change", () =>
@@ -245,7 +254,7 @@ it.effect("finds in the side chat's unloaded history through the server, loading
           start: { entryId: entryIdOf(newRow), occurrence: 0 },
           offset: 0,
           debounce: true,
-          progressive: false,
+          ...olderServerFind,
         }),
       );
     assert.strictEqual(s.model.findAnnouncement, "Searching…");
@@ -269,7 +278,7 @@ it.effect("finds in the side chat's unloaded history through the server, loading
         start: { entryId: entryIdOf(newRow), occurrence: 0 },
         offset: -1,
         debounce: false,
-        progressive: false,
+        ...olderServerFind,
       }),
     );
     s.resolve(

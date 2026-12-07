@@ -1,7 +1,8 @@
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
-import { RunId, ThreadId } from "@t3tools/contracts";
+import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
+import { ProviderInstanceId, RunId, type ServerConfig, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -147,6 +148,22 @@ export interface FindSearch {
   readonly debounce: boolean;
 }
 
+/** How the server searches: apps/web's ChatView find options. */
+const FindServerArgs = {
+  /** The server's `threadFindProgressive`: its first match comes before the full count. */
+  progressive: Schema.Boolean,
+  theme: Schema.Literals(["dark", "light"]),
+  /** A server that labels skills itself (`threadFindServerSkills`) reads this provider's. */
+  providerInstanceId: Schema.NullOr(ProviderInstanceId),
+  /** An older server is told the skill labels; null where the server reads them. */
+  skills: Schema.NullOr(
+    Schema.Array(
+      Schema.Struct({ name: Schema.String, displayName: Schema.optional(Schema.String) }),
+    ),
+  ),
+};
+export type FindServer = Schema.Struct.Type<typeof FindServerArgs>;
+
 /** The args of a component's find Command: a search, its thread, and how the server answers. */
 export const FindSearchArgs = {
   threadId: ThreadId,
@@ -154,9 +171,38 @@ export const FindSearchArgs = {
   start: Schema.NullOr(Schema.Struct({ entryId: Schema.String, occurrence: Schema.Number })),
   offset: Schema.Number,
   debounce: Schema.Boolean,
-  /** The server's `threadFindProgressive`: its first match comes before the full count. */
-  progressive: Schema.Boolean,
+  ...FindServerArgs,
 };
+
+/**
+ * apps/web's find options: the thread's provider labels the skills a message names, read by the
+ * server where it can, and otherwise sent from the provider's skills for the thread's folder.
+ */
+export function findServerOf(
+  config: ServerConfig | null,
+  thread: {
+    readonly theme: "dark" | "light";
+    readonly provider: ProviderInstanceId | null | undefined;
+    readonly cwd: string | null;
+  },
+): FindServer {
+  const providerInstanceId = thread.provider ?? null;
+  const provider = config?.providers.find((entry) => entry.instanceId === providerInstanceId);
+  return {
+    progressive: config?.threadFindProgressive === true,
+    theme: thread.theme,
+    providerInstanceId,
+    skills:
+      config?.threadFindServerSkills === true
+        ? null
+        : (provider === undefined ? [] : resolveProviderSkillsForCwd(provider, thread.cwd)).map(
+            ({ name, displayName }) => ({
+              name,
+              ...(displayName === undefined ? {} : { displayName }),
+            }),
+          ),
+  };
+}
 
 export interface FindResult {
   readonly query: string;
@@ -168,14 +214,17 @@ export interface FindResult {
 /** The server's find over the whole thread, loaded history or not. */
 export function threadFindResults(
   api: ThreadApi.ThreadApi["Service"],
-  args: FindSearch & { readonly threadId: ThreadId; readonly progressive: boolean },
+  args: FindSearch & FindServer & { readonly threadId: ThreadId },
 ) {
-  const { threadId, query, start, offset, debounce, progressive } = args;
+  const { threadId, query, start, offset, debounce, progressive, theme } = args;
+  const { providerInstanceId, skills } = args;
   const input = {
     threadId,
     query,
+    theme,
     ...(start === null ? {} : { start }),
     ...(offset === 0 ? {} : { offset }),
+    ...(skills !== null ? { skills } : providerInstanceId === null ? {} : { providerInstanceId }),
   };
   return Stream.unwrap(
     (debounce ? Effect.sleep("100 millis") : Effect.void).pipe(
