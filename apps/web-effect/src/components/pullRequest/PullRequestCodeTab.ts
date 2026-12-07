@@ -148,6 +148,21 @@ const DiffSettings = Schema.Struct({
 type DiffSettings = typeof DiffSettings.Type;
 
 const Fold = Schema.Literals(["folded", "expanded"]);
+export function newestCommitsFirst({
+  commits,
+  provider,
+}: {
+  readonly commits: ReadonlyArray<PullRequestCommit>;
+  readonly provider?: SourceControlProviderKind | undefined;
+}) {
+  // GitHub already lists a PR's commits oldest first, even ones that share a timestamp.
+  if (provider === "github") return commits.toReversed();
+  // GitLab keeps UTC offsets, so compare instants.
+  return commits.toSorted(
+    (left, right) => Date.parse(right.committedDate) - Date.parse(left.committedDate),
+  );
+}
+
 const OpenMenu = Schema.NullOr(Schema.Literals(["commits", "options"]));
 
 export const PullRequestCodeTabModel = Schema.Struct({
@@ -751,10 +766,7 @@ export const PullRequestCodeTab = Html.component({
       const hiddenTestFileCount = model.hideTestFiles ? testFileCount : 0;
       const viewed = new Set(model.viewed);
       const allFolded = files.length > 0 && files.every((file) => isFolded(model, file.path));
-      // GitLab keeps UTC offsets, so compare instants.
-      const commits = h.props.commits.toSorted(
-        (left, right) => Date.parse(right.committedDate) - Date.parse(left.committedDate),
-      );
+      const commits = newestCommitsFirst(h.props);
       const selectedCommit = commits.find((entry) => entry.oid === model.commit);
       const scopeLabel = selectedCommit?.messageHeadline ?? m(msg("All commits"));
       const reportedFileCount = selectedCommit ? selectedCommit.changedFiles : h.props.changedFiles;

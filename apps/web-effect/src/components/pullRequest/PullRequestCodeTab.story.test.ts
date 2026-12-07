@@ -1,5 +1,5 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { it } from "@effect/vitest";
+import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
 import { Story } from "effect/ui/testing";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import * as Effect from "effect/Effect";
@@ -9,6 +9,7 @@ import {
   PullRequestCodeTab,
   PullRequestCodeTabEvents,
   PullRequestCodeTabMessage,
+  newestCommitsFirst,
 } from "./PullRequestCodeTab.ts";
 import { PullRequestDetailPanelMessage } from "./pullRequestDetailSchema.ts";
 import { ReviewThreadId } from "./pullRequestWrites.ts";
@@ -105,3 +106,17 @@ it.effect(
         );
     }),
 );
+it("lists GitHub commits newest first even when they share a timestamp", () => {
+  const at = "2026-11-26T00:00:00Z";
+  const commits = ["first", "second", "third"].map((oid) => ({
+    oid,
+    messageHeadline: oid,
+    committedDate: at,
+  }));
+  assert.deepStrictEqual(
+    newestCommitsFirst({ commits, provider: SourceControlProviderKind.make("github") }).map(
+      (commit) => commit.oid,
+    ),
+    ["third", "second", "first"],
+  );
+});
