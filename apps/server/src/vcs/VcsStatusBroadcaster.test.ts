@@ -388,13 +388,6 @@ describe("VcsStatusBroadcaster", () => {
       remoteInvalidationCalls: 0,
       fileSystem: FileSystem.makeNoop({ realPath: (cwd) => Effect.succeed(cwd) }),
     };
-    NodeV8.setFlagsFromString("--expose-gc");
-    const collectGarbage = NodeVM.runInNewContext("gc") as () => void;
-    // WeakRefs created in this job keep their targets alive until it ends.
-    const eventLoopTurn = Effect.promise(
-      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary that ends the job holding the WeakRef targets, not a wait for time
-      () => new Promise<void>((resolve) => setImmediate(resolve)),
-    );
     return Effect.gen(function* () {
       const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
       const snapshotSeen = yield* Deferred.make<void>();
@@ -630,10 +623,8 @@ describe("VcsStatusBroadcaster", () => {
       state.currentLocalStatus = { ...baseLocalStatus, refName: "feature/next" };
       const update = yield* branches.pipe(Effect.forkScoped({ startImmediately: true }));
       yield* broadcaster.refreshBranchStatus({ cwd: "/repo" });
-      assert.deepEqual(
-        update.pollUnsafe(),
-        Exit.succeed([{ refName: "feature/next", isRepo: true }]),
-      );
+      // The detailed read is still held, so the branch arrives without waiting for it.
+      assert.deepEqual(yield* Fiber.join(update), [{ refName: "feature/next", isRepo: true }]);
       state.beforeLocalStatus = Effect.void;
       yield* Deferred.succeed(resume, undefined);
       yield* Fiber.join(details);
@@ -1654,6 +1645,14 @@ describe("VcsStatusBroadcaster", () => {
   });
 });
 
+NodeV8.setFlagsFromString("--expose-gc");
+const collectGarbage = NodeVM.runInNewContext("gc") as () => void;
+// WeakRefs created in a job keep their targets alive until it ends.
+const eventLoopTurn = Effect.promise(
+  // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary that ends the job holding the WeakRef targets, not a wait for time
+  () => new Promise<void>((resolve) => setImmediate(resolve)),
+);
+
 const newState = (): Parameters<typeof layerTestFor>[0] => ({
   fileSystem: FileSystem.makeNoop({ realPath: (cwd) => Effect.succeed(cwd) }),
   currentLocalStatus: baseLocalStatus,
@@ -1788,6 +1787,40 @@ it.effect(
         );
         assert.isUndefined(fullUpdate.local.workingTree.filesOmitted);
       }
+    }).pipe(Effect.provide(layerTestFor(state)));
+  },
+);
+
+it.effect(
+  "a branch subscriber blocked on its snapshot does not keep the branches it missed",
+  () => {
+    const state = newState();
+    return Effect.gen(function* () {
+      const b = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const snapshotSeen = yield* Deferred.make<void>();
+      yield* b.streamBranchStatus({ cwd: "/repo" }).pipe(
+        Stream.runForEach(() =>
+          Deferred.succeed(snapshotSeen, undefined).pipe(Effect.andThen(Effect.never)),
+        ),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(snapshotSeen);
+      yield* eventLoopTurn;
+      collectGarbage();
+      const heapBefore = NodeV8.getHeapStatistics().used_heap_size;
+
+      const branchNameLength = 100_000;
+      for (let index = 0; index < 200; index++) {
+        const refName = `${index}-`.padEnd(branchNameLength, "x");
+        state.branchRead = () => Effect.succeed(refName);
+        yield* b.refreshBranchStatus({ cwd: "/repo" });
+      }
+      yield* eventLoopTurn;
+      collectGarbage();
+
+      // Holding every missed branch would keep 200 names; the backlog keeps at most 16 and the latest.
+      const grown = NodeV8.getHeapStatistics().used_heap_size - heapBefore;
+      assert.isBelow(grown, 50 * branchNameLength);
     }).pipe(Effect.provide(layerTestFor(state)));
   },
 );
