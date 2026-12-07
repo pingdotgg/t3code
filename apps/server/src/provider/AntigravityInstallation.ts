@@ -696,8 +696,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             EXTERNAL_PROBE_TIMEOUT_MS,
             processEnvironment,
           );
-          const totalBudgetMs = Math.max(probeTimeoutMs, EXTERNAL_PROBE_TIMEOUT_MS * 2);
-          const startedAtNanos = yield* Clock.monotonicTimeNanos;
+          const hasTimeoutOverride = probeTimeoutMs > EXTERNAL_PROBE_TIMEOUT_MS;
+          const startedAtNanos = hasTimeoutOverride ? yield* Clock.monotonicTimeNanos : 0n;
           const versionResult = yield* runExternalProbeCommand(
             executablePath,
             ["--version"],
@@ -715,12 +715,16 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           const version =
             versionResult.output === null ? null : parseAntigravityCliVersion(versionResult.output);
           if (version === null) return null;
-          // Share one budget across both commands (at least the default 10s total) so a small
-          // override cannot shorten a working probe and a large override cannot outlast the outer
-          // health or usage deadline.
-          const elapsedNanos = (yield* Clock.monotonicTimeNanos) - startedAtNanos;
-          const elapsedMs = Math.max(0, Number(elapsedNanos / 1_000_000n));
-          const acpTimeoutMs = Math.min(probeTimeoutMs, Math.max(0, totalBudgetMs - elapsedMs));
+          // When overridden, share one monotonic budget across both commands (at least the default
+          // 10s total) so a small override cannot shorten a working probe and a large override
+          // cannot outlast the outer health or usage deadline. When unset, keep separate 5s timeouts.
+          let acpTimeoutMs = EXTERNAL_PROBE_TIMEOUT_MS;
+          if (hasTimeoutOverride) {
+            const totalBudgetMs = Math.max(probeTimeoutMs, EXTERNAL_PROBE_TIMEOUT_MS * 2);
+            const elapsedNanos = (yield* Clock.monotonicTimeNanos) - startedAtNanos;
+            const elapsedMs = Math.max(0, Number(elapsedNanos / 1_000_000n));
+            acpTimeoutMs = Math.min(probeTimeoutMs, Math.max(0, totalBudgetMs - elapsedMs));
+          }
           if (acpTimeoutMs <= 0) {
             return {
               version,
