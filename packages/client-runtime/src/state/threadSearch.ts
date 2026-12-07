@@ -252,8 +252,11 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       const next = get(results(key)).rows.flatMap((row) =>
         row.environmentId === environmentId ? [row.read] : [],
       );
-      if (next.length === previous.length && next.every((read, index) => read === previous[index]))
-        return previous;
+      // `results` wraps each read afresh on every run, so compare what the wrapper holds.
+      const same = (read: OrchestrationV2ThreadFamily, index: number) =>
+        read.threads === previous[index]?.threads &&
+        read.snapshotSequence === previous[index]?.snapshotSequence;
+      if (next.length === previous.length && next.every(same)) return previous;
       previous = next.length === 0 ? EMPTY_READS : next;
       return previous;
     }).pipe(Atom.withLabel(`${options.labelPrefix}-rows:${rowsKey}`));

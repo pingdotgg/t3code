@@ -4,6 +4,7 @@ import {
   ThreadId,
   type OrchestrationSearchThreadsResult,
   type OrchestrationV2SearchThreadsInput,
+  type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -72,10 +73,16 @@ it("merges successful environments, and reports a failure only when none answere
 it("asks environments that omit older settled threads for their rows, with the caller's scope", () => {
   const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
   const row = { id: ThreadId.make("thread-old") } as OrchestrationV2ThreadShell;
+  const found = AsyncResult.success<OrchestrationV2SearchThreadsResult>({
+    matches: [],
+    snapshotSequence: 9,
+    threads: [row],
+  });
+  const envBSearch = Atom.make(found);
   const search = createThreadSearchResultsAtomFamily<Error>({
     getSearchAtom: (environmentId, input) => {
       inputs.push([environmentId, input]);
-      return Atom.make(AsyncResult.success({ matches: [], snapshotSequence: 9, threads: [row] }));
+      return environmentId === envA ? Atom.make(found) : envBSearch;
     },
     olderSettledBefore: (environmentId) =>
       Atom.make(environmentId === envA ? "2026-10-01T00:00:00.000Z" : null),
@@ -114,6 +121,14 @@ it("asks environments that omit older settled threads for their rows, with the c
   // Message hits stay in the caller's projects without an older settled cut too.
   registry.get(search.results(makeThreadSearchKey([envB], "needle", scope)));
   expect(inputs).toEqual([[envB, { query: "needle", projectIds: [projectB] }]]);
+
+  // Another environment's answer leaves env A's rows as they were, so its shell skips a rebuild.
+  const bothKey = makeThreadSearchKey([envA, envB], "needle");
+  const release = registry.mount(search.rows(bothKey, envA));
+  const first = registry.get(search.rows(bothKey, envA));
+  registry.set(envBSearch, AsyncResult.success({ matches: [] }));
+  expect(registry.get(search.rows(bothKey, envA))).toBe(first);
+  release();
 
   registry.dispose();
 });
