@@ -93,12 +93,37 @@ const STATUS_QUOTA_ERROR = Buffer.concat([
     "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.",
   ),
 ]);
+// Antigravity 1.5 can attach the quota details only as the HTTP JSON body, pretty-printed or compact.
+const jsonQuotaError = (metadata: Record<string, string>, compact = false) => {
+  const response = {
+    error: {
+      code: 429,
+      details: [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          domain: "cloudcode-pa.googleapis.com",
+          metadata,
+          reason: "QUOTA_EXHAUSTED",
+        },
+        { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "42s" },
+      ],
+      message: "Quota exhausted for test model.",
+      status: "RESOURCE_EXHAUSTED",
+    },
+  };
+  const body = compact ? JSON.stringify(response) : JSON.stringify(response, null, 2);
+  return errorPayload(
+    `RESOURCE_EXHAUSTED (code 429): Quota exhausted for test model.\u001aHTTP 429 Too Many Requests\n\n${body}\n`,
+  );
+};
 // The model's reply quoting the agent's quota notice is an ordinary planner response.
 const QUOTED_NOTICE = Buffer.from(
   "Usage Limit Reached\n\nYou have reached your current quota for this period. Your limit will reset in 1 hour.",
 );
 const reusable = (failure: OrchestrationV2ProviderFailure) =>
   ({ failure, threadDisposition: "reusable" }) as const;
+const failureOf = <A>(outcome: A | "completed") =>
+  outcome === "completed" ? assert.fail("expected no completed outcome") : outcome;
 
 describe("watchAntigravityPromptOutcome", () => {
   it.effect("fails only turns whose own steps end in an upstream error", () =>
@@ -130,7 +155,7 @@ describe("watchAntigravityPromptOutcome", () => {
         Effect.gen(function* () {
           const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
           appendSteps(steps);
-          return yield* check(result, options);
+          return failureOf(yield* check(result, options));
         });
       const input = Buffer.from("Run the fixture.");
       const reply = Buffer.from("FIXTURE_OK");
@@ -162,6 +187,42 @@ describe("watchAntigravityPromptOutcome", () => {
         ]))?.failure,
         { class: "usage_limit", resetAt: "1970-01-01T00:04:42.000Z" },
       );
+      for (const compact of [false, true]) {
+        assert.deepEqual(
+          yield* turn([
+            [USER_INPUT, input],
+            [
+              ERROR_MESSAGE,
+              jsonQuotaError(
+                { quotaResetDelay: "3600s", quotaResetTimeStamp: "2026-11-09T01:05:00Z" },
+                compact,
+              ),
+            ],
+          ]),
+          reusable({
+            class: "usage_limit",
+            message: "You have reached your Antigravity quota for this period.",
+            code: "RESOURCE_EXHAUSTED",
+            retryable: true,
+            resetAt: "2026-11-09T01:05:00.000Z",
+          }),
+        );
+        // The quota reset delay outranks the retry delay here too.
+        assert.equal(
+          (yield* turn([
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, jsonQuotaError({ quotaResetDelay: "3600s" }, compact)],
+          ]))?.failure.resetAt,
+          "1970-01-01T01:00:00.000Z",
+        );
+        assert.equal(
+          (yield* turn([
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, jsonQuotaError({}, compact)],
+          ]))?.failure.resetAt,
+          "1970-01-01T00:00:42.000Z",
+        );
+      }
       // The earlier error step is outside this turn.
       assert.isUndefined(
         yield* turn(
@@ -262,6 +323,65 @@ describe("watchAntigravityPromptOutcome", () => {
         ]))?.failure.retryable,
         false,
       );
+      // A prompt-steer reads its own final step, but the model answering earlier in the turn counts.
+      const steered = (
+        beforeSteer: ReadonlyArray<readonly [number, Uint8Array]>,
+        afterSteer: ReadonlyArray<readonly [number, Uint8Array]>,
+      ) =>
+        Effect.gen(function* () {
+          const turnStart = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+          appendSteps(beforeSteer);
+          const check = yield* watchAntigravityPromptOutcome(
+            profileDirectory,
+            sessionId,
+            turnStart,
+          );
+          appendSteps(afterSteer);
+          return failureOf(yield* check({ stopReason: "end_turn" }));
+        });
+      assert.deepEqual(
+        yield* steered(
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+          ],
+          [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, NOT_FOUND_ERROR],
+          ],
+        ),
+        {
+          ...reusable({
+            class: "provider_error",
+            message: "Requested entity was not found.",
+            code: "NOT_FOUND",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+        },
+      );
+      assert.equal(
+        (yield* steered(
+          [[USER_INPUT, input]],
+          [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, NOT_FOUND_ERROR],
+          ],
+        ))?.failure.retryable,
+        false,
+      );
+      const errorBeforeSteer = [
+        [USER_INPUT, input],
+        [PLANNER_RESPONSE, reply],
+        [ERROR_MESSAGE, NOT_FOUND_ERROR],
+      ] as const;
+      assert.isUndefined(
+        yield* steered(errorBeforeSteer, [
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, reply],
+        ]),
+      );
+      assert.isUndefined(yield* steered(errorBeforeSteer, []));
       // Google account verification errors surface the verified continuation link on both
       // pretty-printed and compact HTTP bodies, while rejecting untrusted or malformed URLs.
       for (const [url, compact, accepted] of [
@@ -366,7 +486,10 @@ describe("watchAntigravityPromptOutcome", () => {
       const linked = yield* watchAntigravityPromptOutcome(profileDirectory, own);
       append(peer, ERROR_MESSAGE, QUOTA_ERROR);
       assert.isUndefined(yield* linked({ stopReason: "end_turn" }));
-      assert.equal((yield* linked({ stopReason: "refusal" }))?.failure.class, "usage_limit");
+      assert.equal(
+        failureOf(yield* linked({ stopReason: "refusal" }))?.failure.class,
+        "usage_limit",
+      );
 
       // An unreadable log gives no evidence, but the agent's typed refusal still fails the turn.
       yield* fs.remove(path.join(conversations, `${own}.db`));

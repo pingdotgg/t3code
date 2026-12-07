@@ -5,6 +5,7 @@ import {
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
   composerMathRanges,
+  restoreTrailingTokenSpace,
 } from "./composerInlineTokens.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
@@ -222,10 +223,21 @@ describe("collectComposerInlineTokens", () => {
     "src/routes/_chat.$environmentId.$threadId.tsx",
     "pages/posts/[id].tsx",
     "app/blog/[...slug].tsx",
+    "notes/[TODO].md",
+    "notes/~~draft~~.md",
+    "notes/&#91;TODO&#93;.md",
+    `notes/${"[".repeat(120)}].md`,
   ])("keeps a file link whose name looks like TeX as one mention: %s", (path) => {
     const link = serializeComposerFileLink(path);
     expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
       { type: "mention", value: path, source: link },
+    ]);
+  });
+
+  it("still reads legacy backslash-escaped bracket file links as mentions", () => {
+    const link = String.raw`[\[TODO\].md](notes/%5BTODO%5D.md)`;
+    expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
+      { type: "mention", value: "notes/[TODO].md", source: link },
     ]);
   });
 
@@ -344,16 +356,43 @@ describe("collectComposerInlineTokens", () => {
 
 describe("composerFileLinksToPlainText", () => {
   it("shows file mentions by name and leaves other links as written", () => {
-    const mentions = ["src/foo.ts", ".gitignore", "pkg/__init__.py", "docs/My File (draft).md"]
+    const mentions = [
+      "src/foo.ts",
+      ".gitignore",
+      "pkg/__init__.py",
+      "docs/My File (draft).md",
+      "notes/[TODO].md",
+      "notes/~~draft~~.md",
+      "notes/&#91;TODO&#93;.md",
+    ]
       .map(serializeComposerFileLink)
       .join(" ");
     expect(composerFileLinksToPlainText(`Review ${mentions}`)).toBe(
-      "Review foo.ts .gitignore __init__.py My File (draft).md",
+      "Review foo.ts .gitignore __init__.py My File (draft).md [TODO].md ~~draft~~.md &#91;TODO&#93;.md",
     );
     const links = "See [docs](https://example.com) and [the config](src/config.ts)";
     expect(composerFileLinksToPlainText(links)).toBe(links);
     expect(composerFileLinksToPlainText("See [WIP and [app.ts](src/app.ts) please")).toBe(
       "See [WIP and app.ts please",
     );
+  });
+});
+
+describe("restoreTrailingTokenSpace", () => {
+  const collect = (text: string) => collectComposerInlineTokens(text);
+
+  it("gives a sent prompt's trailing skill or mention back the space that makes it a chip", () => {
+    expect(restoreTrailingTokenSpace("use $ui-taste $ui-ux-pro-max", collect)).toBe(
+      "use $ui-taste $ui-ux-pro-max ",
+    );
+    expect(restoreTrailingTokenSpace("look at @AGENTS.md", collect)).toBe("look at @AGENTS.md ");
+  });
+
+  it("leaves prose, prices, and formulas as sent", () => {
+    expect(restoreTrailingTokenSpace("use $ui-taste please", collect)).toBe("use $ui-taste please");
+    expect(restoreTrailingTokenSpace("it costs $5", collect)).toBe("it costs $5");
+    expect(restoreTrailingTokenSpace("solve $x + y$", collect)).toBe("solve $x + y$");
+    const chipsAtEnd = (text: string) => [{ end: text.trimEnd().length }];
+    expect(restoreTrailingTokenSpace("already a chip", chipsAtEnd)).toBe("already a chip");
   });
 });

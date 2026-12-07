@@ -1,5 +1,6 @@
 import { act, render } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
+import { createRef } from "react";
 import "~/index.css";
 
 const { refresh, assetUrlState } = vi.hoisted(() => ({
@@ -215,8 +216,6 @@ it.each([
       });
       expect(result.type).toBe("xlsx");
       if (result.type !== "xlsx") throw new Error("Expected bounded workbook");
-      // The engine counts the chart sheet before it.
-      expect(result.view?.hiddenGridlines).toEqual([1]);
       const bounded = await JSZip.loadAsync(result.bytes);
       const sheet = new DOMParser().parseFromString(
         await bounded.file("xl/worksheets/sheet1.xml")!.async("string"),
@@ -233,15 +232,17 @@ it.each([
       }
       expect(sheet.getElementsByTagNameNS(ns, "dimension")).toHaveLength(0);
       expect(sheet.getElementsByTagNameNS(ns, "mergeCell")).toHaveLength(0);
+      const sheetView = sheet.getElementsByTagNameNS(ns, "sheetView")[0]!;
+      expect(sheetView.getAttribute("showGridLines")).toBe("0");
+      const sheetFormat = sheet.getElementsByTagNameNS(ns, "sheetFormatPr")[0]!;
+      expect(sheetFormat.getAttribute("defaultColWidth")).toBe("30");
       const columns = [...sheet.getElementsByTagNameNS(ns, "col")].map((column) =>
         ["min", "max", "width"].map((name) => column.getAttribute(name)),
       );
-      // The engine ignores `defaultColWidth`, so the columns it sizes are spelled out.
       expect(columns).toEqual([
         [String(OFFICE_PREVIEW_MAX_COLUMNS - 1), String(OFFICE_PREVIEW_MAX_COLUMNS), "20"],
         // Hidden columns keep their span past the limit, so they stay hidden.
         [String(OFFICE_PREVIEW_MAX_COLUMNS + 1), String(OFFICE_PREVIEW_MAX_COLUMNS + 30), null],
-        ["1", String(OFFICE_PREVIEW_MAX_COLUMNS - 2), "30"],
       ]);
     } finally {
       worker.terminate();
@@ -276,6 +277,34 @@ it("reports the final slide at maximum scroll after page visibility changes", as
     scroller.scrollTop = 10;
   });
   await vi.waitFor(() => expect(changed).toHaveBeenLastCalledWith(0));
+});
+
+it("scrolls to a page requested before layout adds it once its row mounts", async () => {
+  const { OfficePages } = await import("./office/OfficePages");
+  const scroll = createRef<(index: number, y?: number) => void>();
+  const container = document.createElement("div");
+  container.style.cssText = "display:flex;flex-direction:column;width:400px;height:400px";
+  const pages = (count: number) => (
+    <OfficePages
+      pages={Array.from({ length: count }, () => ({ width: 400, height: 240 }))}
+      kind="page"
+      paint={async () => undefined}
+      scrollRef={scroll}
+      onError={(error) => {
+        throw error;
+      }}
+    />
+  );
+  await using screen = await render(pages(6), { container });
+  const scroller = screen.container.querySelector<HTMLElement>("[data-office-pages]")!;
+  await act(() => scroll.current?.(58));
+  expect(scroller.scrollTop).toBe(0);
+  await screen.rerender(pages(60));
+  await vi.waitFor(() => {
+    const row = screen.container.querySelector<HTMLElement>('[aria-label="Page 59"]');
+    expect(row).not.toBeNull();
+    expect(scroller.scrollTop).toBe(row!.offsetTop - 24);
+  });
 });
 
 it("preserves merged text across tile clears", async () => {
@@ -948,7 +977,8 @@ it.each(['<u val="double"/>', '<u val="double"></u>'])(
     )
       .file("xl/styles.xml")!
       .async("string");
-    expect(styles).toContain("<font><u/>");
+    expect(styles).toContain(underline);
+    expect(styles).toContain('numFmtId="007"');
     const worker = new Worker(new URL("./office/spreadsheet.worker.ts", import.meta.url), {
       type: "module",
     });
@@ -1037,7 +1067,7 @@ it("keeps spreadsheet dates on their calendar day west of UTC", async () => {
       "open",
       {
         bytes,
-        view: { hiddenGridlines: [], themeFonts: { major: "Calibri Light", minor: "Calibri" } },
+        view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
       },
       { transfer: [bytes] },
     );
@@ -1086,4 +1116,52 @@ it.each([60, 100])("prepares all %i pages of a table-heavy Word report", async (
   });
   expect(screen.container.textContent).not.toContain("Preview limited");
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it.each([
+  [
+    new URL("../../../test/fixtures/file-passwords/locked.docx", import.meta.url),
+    "docx",
+    "Unlocked Word",
+  ],
+  [
+    new URL("../../../test/fixtures/file-passwords/standard.docx", import.meta.url),
+    "docx",
+    "Unlocked Word",
+  ],
+  [
+    new URL("../../../test/fixtures/file-passwords/locked.odt", import.meta.url),
+    "odt",
+    "Unlocked Writer",
+  ],
+  [
+    new URL("../../../test/fixtures/file-passwords/locked.epub", import.meta.url),
+    "epub",
+    "Unlocked EPUB",
+  ],
+] as const)("opens the password-protected document at %s", async (src, kind, content) => {
+  const blob = await fetch(src).then((response) => response.blob());
+  const file = new File([blob], `locked.${kind}`, { type: "application/octet-stream" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name={file.name}
+      mimeType={file.type}
+      file={file}
+      sizeBytes={file.size}
+    />,
+  );
+  const password = screen.getByLabelText("File password");
+  await password.fill("wrong");
+  await screen.getByRole("button", { name: "Unlock" }).click();
+  await expect.element(screen.getByText("Incorrect password. Try again.")).toBeVisible();
+  await expect.element(password).toHaveFocus();
+  await password.fill("open me");
+  await screen.getByRole("button", { name: "Unlock" }).click();
+  if (kind === "docx") await expect.element(screen.getByText(content)).toBeVisible();
+  else {
+    await vi.waitFor(() => {
+      const frame = screen.container.querySelector("iframe");
+      expect(frame?.getAttribute("srcdoc")).toContain(content);
+    });
+  }
 });

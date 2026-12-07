@@ -1,6 +1,6 @@
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import type { PullRequestRef, PullRequestStack, ThreadPullRequestLink } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { msg, select, plural, part } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
@@ -20,17 +20,25 @@ export function pullRequestStackMerge(
   const reason =
     position < 0
       ? resolve(
-          msg(
-            "This {term, select, mr {merge request} cr {change request} other {pull request}} is no longer in the stack. Refresh it.",
+          msg`This ${select(
             { term },
-          ),
+            {
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
+            },
+          )} is no longer in the stack. Refresh it.`,
         )
       : stack.layers[position]?.state !== "open" || layers.length === 0
         ? resolve(
-            msg(
-              "There are no open layers to merge through this {term, select, mr {merge request} cr {change request} other {pull request}}.",
+            msg`There are no open layers to merge through this ${select(
               { term },
-            ),
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )}.`,
           )
         : layers.some((layer) => layer.state !== "open")
           ? resolve(msg("Reopen the closed layers before merging this stack."))
@@ -40,6 +48,23 @@ export function pullRequestStackMerge(
               ? resolve(msg("Refresh the stack to load its latest revisions before merging."))
               : null;
   return { position: position + 1, layers, heads, reason };
+}
+
+export function pullRequestStackMergeLabel(
+  label: string,
+  count: number,
+  number: number,
+  resolve: MessageResolver = m,
+) {
+  return resolve(
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ label }}, ${{ count }} stack layer through #${{ number }}`,
+        other: part`${{ label }}, ${{ count }} stack layers through #${{ number }}`,
+      },
+    )}`,
+  );
 }
 
 /** Saved membership supplies navigation while offline, never revisions for a merge. */
