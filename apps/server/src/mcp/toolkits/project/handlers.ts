@@ -33,6 +33,7 @@ import * as Repositories from "../../../sourceControl/SourceControlRepositorySer
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as UsageLimitSources from "../../../usage/UsageLimitSources.ts";
 import * as DateTime from "effect/DateTime";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
@@ -456,6 +457,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 fallbackSelection: projectDefaults.fallbackModelSelection,
                 providers: yield* ProviderRegistry.ProviderRegistry.pipe(
                   Effect.flatMap((registry) => registry.getProviders),
+                ),
+                usageLimitSources: yield* Effect.serviceOption(
+                  UsageLimitSources.UsageLimitSources,
+                ).pipe(
+                  Effect.flatMap(
+                    Option.match({
+                      onNone: () => Effect.succeed(undefined),
+                      onSome: (sources) => sources.current,
+                    }),
+                  ),
                 ),
                 settings: projectDefaults,
                 projectId,

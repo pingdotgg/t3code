@@ -163,6 +163,7 @@ export function defaultNewThreadModel(
     defaultSelection,
     fallbackSelection: config?.settings.fallbackModelSelection ?? null,
     providers: config?.providers ?? [],
+    usageLimitSources: config?.usageLimitSources,
     now: Date.now(),
     ...(config ? { settings: config.settings } : {}),
     projectId: project?.id ?? null,
