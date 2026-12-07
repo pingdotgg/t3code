@@ -209,7 +209,7 @@ export function ContextAgentMemoryPage() {
   );
 }
 
-/** The tools the app's models call: the skill search and Kagi's web search. */
+/** The built-in tools the app's models call: the skill search and Kagi's web search. Upstream's Tools page lists MCP servers. */
 export function ContextAgentToolsPage() {
   const gt = useGT();
   return (
