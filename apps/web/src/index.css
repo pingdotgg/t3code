@@ -140,7 +140,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-controls-edge-right: env(safe-area-inset-right);
   --workspace-topbar-height: var(--workspace-chrome-row-height);
   --workspace-controls-top: var(--workspace-chrome-controls-top);
-  --workspace-controls-left: calc(env(safe-area-inset-left) + 0.375rem);
+  --workspace-titlebar-control-size: 2rem;
+  --workspace-titlebar-control-gap: 0.75rem;
+  /* Center the 1rem trigger glyph on the sidebar's 1.5rem icon column (Search and footer). */
+  --workspace-controls-left-inset: calc(
+    var(--sidebar-content-inset) + 0.5rem - (var(--workspace-titlebar-control-size) - 1rem) / 2
+  );
+  --workspace-controls-left: calc(env(safe-area-inset-left) + var(--workspace-controls-left-inset));
   --workspace-controls-right: calc(var(--workspace-controls-edge-right) + 0.75rem);
   --workspace-native-controls-inset: 0px;
   /* The inset content pane on the chrome (pen mSaSF): 12px from the window
@@ -161,8 +167,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      full-bleed, those match the window's. */
   --workspace-pane-local-controls-top: var(--workspace-controls-top);
   --workspace-pane-local-controls-right: var(--workspace-controls-right);
-  --workspace-titlebar-control-size: 1.75rem;
-  --workspace-titlebar-control-gap: 0.75rem;
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --chat-content-max-width: 45rem;
   --html-preview-max-width: var(--chat-content-max-width);
@@ -193,6 +197,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
   @variant sm {
     --workspace-gutter: 1.25rem;
+    --workspace-titlebar-control-size: 1.75rem;
     --type-title: 1.375rem;
     --type-prompt: 0.875rem;
     --type-label: 0.875rem;
@@ -217,7 +222,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-controls-edge-right: calc(
     100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)
   );
-  --workspace-controls-left: calc(env(titlebar-area-x, 0px) + 0.375rem);
+  --workspace-controls-left: calc(env(titlebar-area-x, 0px) + var(--workspace-controls-left-inset));
   --workspace-native-controls-inset: calc(var(--workspace-controls-edge-right) + 0.75rem);
   /* The caption buttons already reach past the pane's right edge. */
   --workspace-pane-controls-right: calc(var(--workspace-controls-edge-right) + 0.75rem);
@@ -4772,7 +4777,7 @@ body {
 /* Spaces a user typed at the start of a line, which Markdown would otherwise drop. pre-wrap, not
    pre, so an indent wider than the bubble wraps instead of pushing the line's text out of view.
    Not selectable, so a selection, a drag or a copy carries the text as it did before. */
-.chat-markdown.user-message-markdown [data-leading-whitespace] {
+.chat-markdown [data-leading-whitespace] {
   white-space: pre-wrap;
   user-select: none;
 }
@@ -4811,6 +4816,13 @@ body {
   overflow-x: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Italic ink overhangs the content box; the clip stops at the padding edge, so padding makes
+   room and the negative margin keeps the layout. (Safari lacks overflow-clip-margin.) */
+:is(em, i) .chat-markdown-file-link {
+  padding-inline-end: 0.15em;
+  margin-inline-end: -0.15em;
 }
 
 .chat-markdown-file-link > :is(svg, img) {

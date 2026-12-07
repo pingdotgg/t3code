@@ -24,6 +24,7 @@ import {
   removeSpeechSynthesisModel,
   setCloudSpeechKey,
 } from "@t3tools/client-runtime/voice-input";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironments } from "../../state/environments";
@@ -44,6 +45,7 @@ import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
 
 export function ReadAloudSection() {
   const gt = useGT();
+  const speedFormat = new Intl.NumberFormat(useFormattingLocale());
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const settings = useReadAloudSettings();
   const prepared = Option.getOrNull(usePreparedConnection(settings.environmentId));
@@ -297,7 +299,7 @@ export function ReadAloudSection() {
             )}
             <ListActionRow
               label={gt`Speed`}
-              detail={gt`${{ speed: settings.speed }}×`}
+              detail={gt`${{ speed: speedFormat.format(settings.speed) }}×`}
               onPress={() => setSheet("speed")}
             />
             <ListToggleRow
@@ -567,7 +569,7 @@ export function ReadAloudSection() {
                 {READ_ALOUD_SPEEDS.map((speed) => (
                   <ListChoiceRow
                     key={speed}
-                    label={gt`${{ speed }}×`}
+                    label={gt`${{ speed: speedFormat.format(speed) }}×`}
                     selected={settings.speed === speed}
                     onPress={() => {
                       change({ speed });

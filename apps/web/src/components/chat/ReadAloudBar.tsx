@@ -2,6 +2,7 @@ import { READ_ALOUD_SPEEDS } from "@t3tools/contracts";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon, PauseIcon, PlayIcon, SquareIcon } from "lucide-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { readAloudController } from "../../speech/readAloud";
 import {
@@ -19,6 +20,7 @@ import { VoiceWaveform } from "./VoiceInputPill";
 /** Tucked above the composer while a reply is read: what it is doing, how loud, how fast. */
 export function ReadAloudBar() {
   const gt = useGT();
+  const speedFormat = new Intl.NumberFormat(useFormattingLocale());
   const state = useSyncExternalStore(
     readAloudController.subscribe,
     readAloudController.getSnapshot,
@@ -93,12 +95,12 @@ export function ReadAloudBar() {
                 }}
               >
                 <SelectTrigger size="compact" variant="ghost" aria-label={gt`Read-aloud speed`}>
-                  <SelectValue>{settings.speed}×</SelectValue>
+                  <SelectValue>{speedFormat.format(settings.speed)}×</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {READ_ALOUD_SPEEDS.map((speed) => (
                     <SelectItem key={speed} value={String(speed)}>
-                      {speed}×
+                      {speedFormat.format(speed)}×
                     </SelectItem>
                   ))}
                 </SelectPopup>

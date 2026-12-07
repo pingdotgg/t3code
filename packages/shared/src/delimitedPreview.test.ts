@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { delimitedColumnKinds, parseDelimitedPreview } from "./delimitedPreview.ts";
+import {
+  delimitedColumnKinds,
+  filePreviewDelimiter,
+  parseDelimitedPreview,
+} from "./delimitedPreview.ts";
 
 describe("delimited file previews", () => {
   it("classifies number, date and text columns from body cells", () => {
@@ -12,6 +16,12 @@ describe("delimited file previews", () => {
         6,
       ),
     ).toEqual(["date", "text", "number", "number", "text", "text"]);
+  });
+
+  it("reads a CSV that Windows with Excel labels as an Excel sheet", () => {
+    const mimeType = "application/vnd.ms-excel";
+    expect(filePreviewDelimiter({ name: "report.csv", mimeType })).toBe(",");
+    expect(filePreviewDelimiter({ name: "report.xls", mimeType })).toBeNull();
   });
 
   it("preserves quoted separators, escaped quotes, blank cells and line breaks", () => {
