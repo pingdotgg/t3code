@@ -1,5 +1,6 @@
 import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
 import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import { legacyTextEncoding } from "@t3tools/shared/filePreview";
 import {
   LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_ROWS,
@@ -123,7 +124,10 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       utf8.decode(value, { stream: value !== undefined });
       return;
     } catch {
-      encoding = "gb18030";
+      const bytes = await new Blob(chunks.map((chunk) => chunk.blob)).arrayBuffer();
+      const legacy = legacyTextEncoding(new Uint8Array(bytes), true);
+      if (!legacy) throw new PreviewError({ code: "text-not-utf8" });
+      encoding = legacy;
     }
     // Pages already sent during indexing were decoded as UTF-8.
     for (const index of utf8Pages) await page(index);

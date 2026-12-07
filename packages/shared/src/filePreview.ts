@@ -198,18 +198,31 @@ export function officePreviewKind(file: {
   return null;
 }
 
-// GB18030 (a superset of GBK) covers Chinese sources that are not UTF-8. Hermes lacks it, so mobile
-// installs a TextDecoder polyfill; any other runtime without it keeps the UTF-8-only error.
-const FILE_PREVIEW_ENCODINGS = ["utf-8", "gb18030"] as const;
+// GB18030 (a superset of GBK) covers Chinese sources that are not UTF-8, but it accepts almost any
+// pair of high bytes, so EUC-KR/CP949 Korean also "decodes" as Chinese. Bytes that read as Hangul
+// without Han under EUC-KR are ambiguous and get no fallback; GBK Chinese nearly always hits Han or a
+// pair EUC-KR rejects. Hermes lacks both labels, so mobile installs a TextDecoder polyfill.
+export function legacyTextEncoding(bytes: Uint8Array, truncated = false): "gb18030" | null {
+  try {
+    const korean = new TextDecoder("euc-kr", { fatal: true }).decode(bytes, { stream: truncated });
+    if (/[가-힣]/.test(korean) && !/\p{Script=Han}/u.test(korean)) return null;
+  } catch {}
+  return "gb18030";
+}
 
 function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
-  for (const encoding of FILE_PREVIEW_ENCODINGS) {
-    try {
-      // `stream` drops a multi-byte character the byte cap cut in half instead of failing on it.
-      return new TextDecoder(encoding, { fatal: true }).decode(bounded, { stream: truncated });
-    } catch {}
+  // `stream` drops a multi-byte character the byte cap cut in half instead of failing on it.
+  const decode = (label: string) =>
+    new TextDecoder(label, { fatal: true }).decode(bounded, { stream: truncated });
+  try {
+    return decode("utf-8");
+  } catch {}
+  const legacy = legacyTextEncoding(bounded, truncated);
+  try {
+    return legacy && decode(legacy);
+  } catch {
+    return null;
   }
-  return null;
 }
 
 export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {
