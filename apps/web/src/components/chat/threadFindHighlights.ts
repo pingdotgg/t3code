@@ -16,6 +16,65 @@ interface ThreadFindRange {
   readonly range: Range;
 }
 
+/** Matches in one element's shown text. A phrase can cross inline elements but not blocks. */
+export function collectFindRanges(scope: Element, query: string): Range[] {
+  const ranges: Range[] = [];
+  if (query.length === 0) return ranges;
+  let text = "";
+  let nodes: { node: Node; start: number; end: number; crlf: boolean }[] = [];
+  // Each CRLF is one character in the matched text but two in the DOM node.
+  const domOffset = (entry: (typeof nodes)[number], offset: number) => {
+    let raw = offset - entry.start;
+    if (!entry.crlf) return raw;
+    const value = entry.node.nodeValue ?? "";
+    for (let index = value.indexOf("\r\n"); index !== -1 && index < raw;) {
+      raw++;
+      index = value.indexOf("\r\n", index + 2);
+    }
+    return raw;
+  };
+  const flush = () => {
+    let startIndex = 0;
+    let endIndex = 0;
+    for (const offset of findThreadSearchOccurrences(text, query)) {
+      while (startIndex < nodes.length && nodes[startIndex]!.end <= offset) startIndex++;
+      if (endIndex < startIndex) endIndex = startIndex;
+      while (endIndex < nodes.length && nodes[endIndex]!.end < offset + query.length) endIndex++;
+      const start = nodes[startIndex];
+      const end = nodes[endIndex];
+      if (!start || !end) continue;
+      const range = scope.ownerDocument.createRange();
+      range.setStart(start.node, domOffset(start, offset));
+      range.setEnd(end.node, domOffset(end, offset + query.length));
+      ranges.push(range);
+    }
+    text = "";
+    nodes = [];
+  };
+  const visit = (node: Node, inPre = false) => {
+    const element = node.nodeType === 1 ? (node as Element) : null;
+    if (element?.matches("svg")) return;
+    if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"]`)) {
+      flush();
+      return;
+    }
+    const tag = element?.tagName.toLowerCase() ?? "";
+    const block = THREAD_FIND_BLOCK_TAGS.has(tag);
+    if (block) flush();
+    if (node.nodeType === 3) {
+      const value = node.nodeValue ?? "";
+      const start = text.length;
+      text += inPre ? value : value.replace(/\r?\n/g, " ");
+      nodes.push({ node, start, end: text.length, crlf: !inPre && value.includes("\r\n") });
+    }
+    for (const child of node.childNodes) visit(child, inPre || tag === "pre");
+    if (block) flush();
+  };
+  visit(scope);
+  flush();
+  return ranges;
+}
+
 export function collectThreadFindRanges(container: HTMLElement, query: string): ThreadFindRange[] {
   if (query.length === 0) return [];
 
@@ -26,61 +85,11 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
     if (scope.parentElement?.closest(THREAD_FIND_TEXT_SELECTOR)) continue;
     const rowId = scope.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id");
     if (!rowId) continue;
-
-    let text = "";
-    let nodes: { node: Node; start: number; end: number; crlf: boolean }[] = [];
-    // Each CRLF is one character in the matched text but two in the DOM node.
-    const domOffset = (entry: (typeof nodes)[number], offset: number) => {
-      let raw = offset - entry.start;
-      if (!entry.crlf) return raw;
-      const value = entry.node.nodeValue ?? "";
-      for (let index = value.indexOf("\r\n"); index !== -1 && index < raw;) {
-        raw++;
-        index = value.indexOf("\r\n", index + 2);
-      }
-      return raw;
-    };
-    const flush = () => {
-      let startIndex = 0;
-      let endIndex = 0;
-      for (const offset of findThreadSearchOccurrences(text, query)) {
-        while (startIndex < nodes.length && nodes[startIndex]!.end <= offset) startIndex++;
-        if (endIndex < startIndex) endIndex = startIndex;
-        while (endIndex < nodes.length && nodes[endIndex]!.end < offset + query.length) endIndex++;
-        const start = nodes[startIndex];
-        const end = nodes[endIndex];
-        if (!start || !end) continue;
-        const range = container.ownerDocument.createRange();
-        range.setStart(start.node, domOffset(start, offset));
-        range.setEnd(end.node, domOffset(end, offset + query.length));
-        const occurrence = occurrenceByRowId.get(rowId) ?? 0;
-        ranges.push({ rowId, occurrence, range });
-        occurrenceByRowId.set(rowId, occurrence + 1);
-      }
-      text = "";
-      nodes = [];
-    };
-    const visit = (node: Node, inPre = false) => {
-      const element = node.nodeType === 1 ? (node as Element) : null;
-      if (element?.matches("svg")) return;
-      if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"]`)) {
-        flush();
-        return;
-      }
-      const tag = element?.tagName.toLowerCase() ?? "";
-      const block = THREAD_FIND_BLOCK_TAGS.has(tag);
-      if (block) flush();
-      if (node.nodeType === 3) {
-        const value = node.nodeValue ?? "";
-        const start = text.length;
-        text += inPre ? value : value.replace(/\r?\n/g, " ");
-        nodes.push({ node, start, end: text.length, crlf: !inPre && value.includes("\r\n") });
-      }
-      for (const child of node.childNodes) visit(child, inPre || tag === "pre");
-      if (block) flush();
-    };
-    visit(scope);
-    flush();
+    for (const range of collectFindRanges(scope, query)) {
+      const occurrence = occurrenceByRowId.get(rowId) ?? 0;
+      ranges.push({ rowId, occurrence, range });
+      occurrenceByRowId.set(rowId, occurrence + 1);
+    }
   }
   return ranges;
 }
@@ -103,7 +112,8 @@ function foldsHiding(range: Range, container: HTMLElement): Element[] {
   return folds;
 }
 
-function revealFolded(range: Range, container: HTMLElement): boolean {
+/** Asks the folds hiding a match to open; true when the match was hidden. */
+export function revealFolded(range: Range, container: HTMLElement): boolean {
   const folds = foldsHiding(range, container);
   for (const fold of folds) fold.dispatchEvent(new Event("beforematch"));
   return folds.length > 0;
