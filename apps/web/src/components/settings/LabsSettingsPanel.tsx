@@ -1,4 +1,5 @@
-import { msg } from "gt-react";
+import { APP_BASE_NAME } from "~/branding";
+import { msg, Var, type Msg } from "gt-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
@@ -315,7 +316,7 @@ function McpGatewayRow() {
       serverScoped
       {...searchableSetting("mcp-gateway-beta")}
       settingKeys={["mcpGatewayEnabled"]}
-      description={gt`Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.`}
+      description={gt`Agents reach HTTP MCP servers through ${{ app: APP_BASE_NAME }}, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.`}
       control={
         <ScopedSwitch
           settingKeys={["mcpGatewayEnabled"]}
@@ -353,7 +354,7 @@ function SimlockHostsRow() {
           <Link to="/settings/devices" className="underline underline-offset-2">
             Devices
           </Link>
-          . An alpha that may change or break. T3 Code never installs Simlock.
+          . An alpha that may change or break. <Var>{APP_BASE_NAME}</Var> never installs Simlock.
         </T>
       }
       control={
@@ -412,14 +413,10 @@ const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
   "on-request": msg("When I ask"),
   auto: msg("Automatic"),
 };
-const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
+const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string | Msg> = {
   off: msg("Agents send no feedback to the T3 team."),
-  "on-request": msg(
-    "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.",
-  ),
-  auto: msg(
-    "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.",
-  ),
+  "on-request": msg`When you ask, agents show you a short report about ${{ app: APP_BASE_NAME }} and send it to the T3 team if you approve.`,
+  auto: msg`Agents also report ${{ app: APP_BASE_NAME }} problems they hit on their own, such as a T3 tool that failed.`,
 };
 
 function AgentFeedbackRow() {

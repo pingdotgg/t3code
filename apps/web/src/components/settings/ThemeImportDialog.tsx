@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { DownloadIcon, PlusIcon } from "lucide-react";
 import type { ChangeEvent, DragEvent, UIEvent } from "react";
@@ -552,7 +553,7 @@ function ThemeImportBody({
                   <T>Theme file</T>
                 </p>
                 <p className="truncate text-xs text-muted-foreground">
-                  {fileName ?? gt`Drop T3 Code or VS Code .json files`}
+                  {fileName ?? gt`Drop ${{ app: APP_BASE_NAME }} or VS Code .json files`}
                 </p>
               </div>
               {chooseButton()}

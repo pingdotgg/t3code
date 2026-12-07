@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import {
   AuthSettingsWriteScope,
   isManagedSettingPath,
@@ -11,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { BuildingIcon, CheckIcon, EllipsisIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
@@ -615,9 +616,14 @@ function McpGatewayServerRow({
             <AlertDialogTitle>{gt`Remove ${{ server: server.name }}?`}</AlertDialogTitle>
             <AlertDialogDescription>
               {server.signIn === "signed-in" ? (
-                <T>Agents stop getting it from T3 Code, and T3 Code signs out of it.</T>
+                <T>
+                  Agents stop getting it from <Var>{APP_BASE_NAME}</Var>, and{" "}
+                  <Var>{APP_BASE_NAME}</Var> signs out of it.
+                </T>
               ) : (
-                <T>Agents stop getting it from T3 Code.</T>
+                <T>
+                  Agents stop getting it from <Var>{APP_BASE_NAME}</Var>.
+                </T>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -683,17 +689,17 @@ function mcpServerNoteCopy(
     case "signed-in-turned-off":
       return {
         label: gt({ context: "MCP server status" })`Turned off`,
-        detail: gt`Turned off in settings. T3 Code still holds its sign-in.`,
+        detail: gt`Turned off in settings. ${{ app: APP_BASE_NAME }} still holds its sign-in.`,
       };
     case "signed-in-local":
       return {
         label: gt({ context: "MCP server runs locally as a command" })`Local`,
-        detail: gt`Runs on this machine. T3 Code still holds its sign-in.`,
+        detail: gt`Runs on this machine. ${{ app: APP_BASE_NAME }} still holds its sign-in.`,
       };
     case "signed-in-insecure":
       return {
         label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
-        detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.`,
+        detail: gt`Plain HTTP to another machine; ${{ app: APP_BASE_NAME }} won't send it a sign-in. ${{ app: APP_BASE_NAME }} still holds its sign-in.`,
       };
     case "unreachable":
       return {
@@ -718,7 +724,7 @@ function mcpServerNoteCopy(
     case "insecure":
       return {
         label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
-        detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in.`,
+        detail: gt`Plain HTTP to another machine; ${{ app: APP_BASE_NAME }} won't send it a sign-in.`,
       };
     case "turned-off":
       return {
@@ -802,8 +808,8 @@ function AgentMcpServerRows({
       title={gt`Found in your agents`}
       description={
         <T>
-          Servers from your agents' own configs. Adding one copies it to T3 Code without changing
-          their files.
+          Servers from your agents' own configs. Adding one copies it to <Var>{APP_BASE_NAME}</Var>{" "}
+          without changing their files.
         </T>
       }
       headerAction={filter}
@@ -975,7 +981,7 @@ function AgentMcpServerRows({
                     render={
                       <span className="inline-flex cursor-default items-center gap-1 text-xs leading-5 text-muted-foreground" />
                     }
-                    label={gt`Already in T3 Code.`}
+                    label={gt`Already in ${{ app: APP_BASE_NAME }}.`}
                   >
                     <CheckIcon aria-hidden className="size-3.5 shrink-0" />
                     <T context="agent MCP server already added to T3 Code">Added</T>
@@ -988,7 +994,7 @@ function AgentMcpServerRows({
                         className="inline-flex cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       />
                     }
-                    label={gt`Uses SSE, which T3 Code doesn't support.`}
+                    label={gt`Uses SSE, which ${{ app: APP_BASE_NAME }} doesn't support.`}
                   >
                     <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
                     <T context="agent MCP server uses unsupported transport">Unsupported</T>
@@ -998,7 +1004,7 @@ function AgentMcpServerRows({
                     <Button
                       size="sm"
                       variant="outline"
-                      aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
+                      aria-label={gt`Add ${{ server: server.name }} to ${{ app: APP_BASE_NAME }}`}
                       disabled={!canAdd}
                       onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
                     >

@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { plural, part, T, useGT, useLocale, Var } from "gt-react";
 import * as Option from "effect/Option";
@@ -961,7 +962,7 @@ export function ReadAloudSettingsSection() {
                     ? readAloudController.stop()
                     : void readAloudController.start(
                         "read-aloud-preview",
-                        gt`This is T3 Code. Your agent’s response is ready to read aloud.`,
+                        gt`This is ${{ app: APP_BASE_NAME }}. Your agent’s response is ready to read aloud.`,
                         settings,
                       )
                 }

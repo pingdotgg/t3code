@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "./DesktopAppName.ts";
 import type {
   DesktopAppBranding,
   DesktopAppStageLabel,
@@ -85,8 +86,6 @@ export class DesktopEnvironment extends Context.Service<
     readonly resolveResourcePathCandidates: (fileName: string) => readonly string[];
   }
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
-
-const APP_BASE_NAME = "NoeHarness";
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;

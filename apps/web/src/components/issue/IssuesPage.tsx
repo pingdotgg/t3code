@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   applyIssueContinuations,
@@ -565,7 +566,7 @@ export function IssuesPage() {
   const listBody: ReactNode = !issuesSupported ? (
     <PullRequestsUnavailableState
       title={gt`Issues unavailable`}
-      error={gt`Update this environment's T3 Code server to browse issues.`}
+      error={gt`Update this environment's ${{ app: APP_BASE_NAME }} server to browse issues.`}
     />
   ) : noneAnswered && list.isPending ? (
     <PullRequestListGhost />

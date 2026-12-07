@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   ClientSettingsSchema,
@@ -710,7 +711,9 @@ async function persistScopedSettingsPlan(
       return [
         {
           ...environment,
-          message: m(msg("This environment does not support this setting. Update T3 Code on it.")),
+          message: m(
+            msg`This environment does not support this setting. Update ${{ app: APP_BASE_NAME }} on it.`,
+          ),
         },
       ];
     }

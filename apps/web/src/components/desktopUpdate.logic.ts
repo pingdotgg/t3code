@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import { desktopTrackMismatchText } from "@t3tools/client-runtime/state/server";
 import type {
   DesktopBridge,
@@ -92,22 +93,16 @@ export function getArm64IntelBuildWarningDescription(
   const action = resolveDesktopUpdateButtonAction(state);
   if (action === "download") {
     return resolve(
-      msg(
-        "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
-      ),
+      msg`This Mac has Apple Silicon, but ${{ app: APP_BASE_NAME }} is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.`,
     );
   }
   if (action === "install") {
     return resolve(
-      msg(
-        "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
-      ),
+      msg`This Mac has Apple Silicon, but ${{ app: APP_BASE_NAME }} is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.`,
     );
   }
   return resolve(
-    msg(
-      "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
-    ),
+    msg`This Mac has Apple Silicon, but ${{ app: APP_BASE_NAME }} is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.`,
   );
 }
 
@@ -207,14 +202,12 @@ export function getDesktopUpdateInstallConfirmationMessage(
   const version = state.downloadedVersion ?? state.availableVersion;
   return version
     ? resolve(
-        msg`Install update ${{ version }} and restart T3 Code?
+        msg`Install update ${{ version }} and restart ${{ app: APP_BASE_NAME }}?
 
 Any running tasks will be interrupted. Make sure you're ready before continuing.`,
       )
     : resolve(
-        msg(
-          "Install update and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
-        ),
+        msg`Install update and restart ${{ app: APP_BASE_NAME }}?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.`,
       );
 }
 

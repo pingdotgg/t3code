@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -146,7 +147,10 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       replace: true,
     }).catch(() => null);
     if (opened === null) {
-      setState({ status: "failed", message: gt`T3 Code could not open a new thread.` });
+      setState({
+        status: "failed",
+        message: gt`${{ app: APP_BASE_NAME }} could not open a new thread.`,
+      });
       return;
     }
     setState({ status: "opened" });
@@ -209,7 +213,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     if (environmentId === null || serverConfig === null || newProjectsRoot === null) {
       setState({
         status: "failed",
-        message: gt`This machine cannot clone from a link. Update T3 Code on it, or clone the repository from the command palette.`,
+        message: gt`This machine cannot clone from a link. Update ${{ app: APP_BASE_NAME }} on it, or clone the repository from the command palette.`,
       });
       return;
     }

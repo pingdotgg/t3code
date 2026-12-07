@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -268,7 +269,7 @@ export function SnapShotSettings() {
   const shortcutStatus = recording
     ? gt`Press your shortcut. Esc cancels.`
     : candidateConflict
-      ? gt`T3 Code already uses this for "${{ command: commandLabel(candidateConflict, messages) }}".`
+      ? gt`${{ app: APP_BASE_NAME }} already uses this for "${{ command: commandLabel(candidateConflict, messages) }}".`
       : shortcutCheck.status === "checking"
         ? gt`Checking shortcut…`
         : shortcutCheck.availability

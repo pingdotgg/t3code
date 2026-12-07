@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import {
   type AuthMcpApprovalDecision,
   type AuthMcpApprovalDetails,
@@ -351,8 +352,8 @@ export function McpConsent({
             />
             <p className="text-xs text-muted-foreground">
               <T>
-                Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or{" "}
-                <code>t3 auth pairing create</code> on this machine.
+                Get one from Use <Var>{APP_BASE_NAME}</Var> in another app (MCP), Settings → Sharing
+                & access, or <code>t3 auth pairing create</code> on this machine.
               </T>
             </p>
           </div>

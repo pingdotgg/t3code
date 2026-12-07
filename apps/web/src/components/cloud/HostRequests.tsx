@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   hostRequestObservedLabel,
@@ -80,7 +81,7 @@ export function T3ConnectHostRequests() {
                   <h4 className="truncate text-sm font-medium text-foreground">{hostName}</h4>
                   <p className="mt-1">
                     <T>
-                      Reported: <Var>{platform}</Var> <Var>{arch}</Var>, T3 Code{" "}
+                      Reported: <Var>{platform}</Var> <Var>{arch}</Var>, <Var>{APP_BASE_NAME}</Var>{" "}
                       <Var>{version}</Var>
                     </T>
                   </p>

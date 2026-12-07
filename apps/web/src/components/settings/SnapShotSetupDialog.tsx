@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import { PermissionChecklist, PermissionContinueButton } from "../permissions/PermissionChecklist";
 import { usePermissionStatus } from "../permissions/usePermissionStatus";
 import {
@@ -20,7 +21,7 @@ import {
   captureSetupShortcutReady,
   type CaptureSetupStep,
 } from "./SnapShotSetupDialog.logic";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 
 const SETUP_STEPS = [
   { id: "access", label: msg({ context: "setup step: capture permissions" })`Access` },
@@ -177,7 +178,7 @@ export function SnapShotSetupDialog({
                     helper?.status === "update-required"
                       ? gt`Update the capture helper`
                       : gt`Allow snapshots`,
-                  description: gt`T3 Code's capture helper lets you capture other apps and return to your draft. It's included with T3 Code.`,
+                  description: gt`${{ app: APP_BASE_NAME }}'s capture helper lets you capture other apps and return to your draft. It's included with ${{ app: APP_BASE_NAME }}.`,
                 }
           : backend === "niri"
             ? {
@@ -362,7 +363,9 @@ export function SnapShotSetupDialog({
                   ))}
                   {step === "access" && (backend === "gnome" || helperBackend) ? (
                     <p>
-                      <T>Included with T3 Code. No download needed.</T>
+                      <T>
+                        Included with <Var>{APP_BASE_NAME}</Var>. No download needed.
+                      </T>
                     </p>
                   ) : null}
                   {step === "access" && backend === "gnome" && extension?.status === "enabled" ? (

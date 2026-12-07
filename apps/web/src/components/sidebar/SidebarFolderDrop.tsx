@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import {
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
   DesktopAppActivationPlatform,
@@ -74,7 +75,8 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
         stackedThreadToast({
           type: "error",
           title: gt`Could not add "${{ name: folder.name }}"`,
-          description: response?.message ?? gt`T3 Code could not read the folder's path.`,
+          description:
+            response?.message ?? gt`${{ app: APP_BASE_NAME }} could not read the folder's path.`,
         }),
       );
     }

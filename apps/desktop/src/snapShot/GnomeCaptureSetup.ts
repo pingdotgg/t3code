@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- GNOME's per-user installation is a native adapter boundary.
 // @effect-diagnostics globalTimers:off -- Bound calls into the user's desktop session.
+import { APP_BASE_NAME } from "../app/DesktopAppName.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { Message, sessionBus, type MessageBus, type MessageLike } from "dbus-next";
@@ -54,7 +55,9 @@ export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths
       await NodeFSP.readFile(NodePath.join(target, "metadata.json"), "utf8"),
     );
     if (installed.version > metadata.version)
-      throw new Error("A newer extension is installed. Update T3 Code instead of replacing it.");
+      throw new Error(
+        `A newer extension is installed. Update ${APP_BASE_NAME} instead of replacing it.`,
+      );
   }
   const staged = await NodeFSP.mkdtemp(NodePath.join(parent, ".t3-capture-install-"));
   let backup: string | undefined;
@@ -180,8 +183,7 @@ export class GnomeCaptureSetup {
       if (installed && (!info.state || (info.version && installed.version > info.version.value)))
         return {
           status: "restart-required",
-          message:
-            "Installed. Save your work, sign out of GNOME and sign back in, then return here to enable the extension. Restarting T3 Code alone is not enough.",
+          message: `Installed. Save your work, sign out of GNOME and sign back in, then return here to enable the extension. Restarting ${APP_BASE_NAME} alone is not enough.`,
         };
       if ((installed?.version ?? info.version?.value ?? 0) < bundled.version)
         return {
@@ -192,8 +194,7 @@ export class GnomeCaptureSetup {
       if (!properties.UserExtensionsEnabled.value)
         return {
           status: "extensions-disabled",
-          message:
-            "GNOME has disabled user extensions. Turn on Extensions in the GNOME Extensions app, then check again. T3 Code will not enable your other extensions for you.",
+          message: `GNOME has disabled user extensions. Turn on Extensions in the GNOME Extensions app, then check again. ${APP_BASE_NAME} will not enable your other extensions for you.`,
         };
       if (info.state?.value === 1)
         return {

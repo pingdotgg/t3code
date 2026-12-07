@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "~/branding";
 import type {
   ServerProvider,
   ServerProviderVersionAdvisory,
@@ -73,7 +74,9 @@ export function getProviderSummary(
       headline: resolve(msg({ context: "provider status" })`Disabled`),
       detail:
         provider.message ??
-        resolve(msg("This provider is installed but disabled for new sessions in T3 Code.")),
+        resolve(
+          msg`This provider is installed but disabled for new sessions in ${{ app: APP_BASE_NAME }}.`,
+        ),
     };
   }
   if (!provider.installed) {
