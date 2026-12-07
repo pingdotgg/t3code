@@ -1200,7 +1200,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     };
   }, [thread, props.providers]);
 
-  const providerInstance = props.providerInstance;
+  // Halo: compact drawer rows never show or announce the provider.
+  const providerInstance = props.compact === undefined ? props.providerInstance : null;
   const providerNameLabel = providerInstance
     ? providerInstanceNameLabel({
         provider: providerInstance.driverKind,

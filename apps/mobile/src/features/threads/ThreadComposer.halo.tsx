@@ -247,6 +247,7 @@ export function PresetRailComposerSurface(
       <ComposerSurface
         {...surfaceProps}
         accessibilityHidden={railVisible}
+        // Halo's pill keeps its continuous curve whatever upstream sets at the call site.
         style={{ ...style, borderCurve: "continuous" }}
       />
     </Animated.View>
