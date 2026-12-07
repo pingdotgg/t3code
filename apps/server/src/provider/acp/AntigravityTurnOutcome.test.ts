@@ -6705,6 +6705,123 @@ describe("watchAntigravityPromptOutcome", () => {
         "completed",
         "C must complete cleanly after B's capture floor stays uncorrupted by C's stale capture",
       );
+
+      // A stale concurrent watcher with a shorter tail entry ("ok" vs prior "continue") must not
+      // drop the shorter tail needle during compaction and falsely assign B's mixed-field row to A.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const staleProtoBaseA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const staleProtoEntryA = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const staleProtoChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [staleProtoEntryA],
+      };
+      staleProtoBaseA.attachPromptSequence!({
+        chain: staleProtoChain,
+        targetEntry: staleProtoEntryA,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      const staleProtoEntryB = {
+        needle: "ok",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const staleProtoBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        staleProtoBaseA,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: staleProtoBaseA,
+          promptSequence: { chain: staleProtoChain, targetIndex: 1 },
+        },
+      );
+      staleProtoChain.entries.push(staleProtoEntryB);
+      staleProtoBCheck.attachPromptSequence!({
+        chain: staleProtoChain,
+        targetEntry: staleProtoEntryB,
+        targetIndex: 1,
+      });
+      writeResumedEdgeSteps([
+        [
+          USER_INPUT,
+          3,
+          Buffer.concat([
+            encodeProtoLengthDelimited(1, Buffer.from("ok")),
+            encodeProtoLengthDelimited(2, Buffer.from("continue")),
+          ]),
+        ],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      // C captures a stale watcher with targetIndex=1 while A is already settled maybeRejected.
+      yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        staleProtoBaseA,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: staleProtoBaseA,
+          promptSequence: { chain: staleProtoChain, targetIndex: 1 },
+        },
+      );
+      assert.equal(
+        staleProtoChain.baseIndex,
+        0,
+        "stale watcher must decode tail needles before compacting and must not assign B's mixed-field row to A",
+      );
+      const staleProtoEntryC = {
+        needle: "go",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const staleProtoCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        staleProtoBaseA,
+        {
+          priorPromptCount: 2,
+          promptCountBaseline: staleProtoBaseA,
+          promptSequence: { chain: staleProtoChain, targetIndex: 2 },
+        },
+      );
+      staleProtoChain.entries.push(staleProtoEntryC);
+      staleProtoCCheck.attachPromptSequence!({
+        chain: staleProtoChain,
+        targetEntry: staleProtoEntryC,
+        targetIndex: 2,
+      });
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("go")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const staleProtoBIdx = yield* staleProtoBCheck.ownUserInputIndex!();
+      const staleProtoCIdx = yield* staleProtoCCheck.ownUserInputIndex!();
+      assert.isDefined(staleProtoBIdx);
+      assert.isDefined(staleProtoCIdx);
+      assert.isAbove(
+        staleProtoCIdx!,
+        staleProtoBIdx!,
+        "B must own its mixed-field row and C must own its later row",
+      );
+      assert.equal(
+        yield* staleProtoCCheck(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+        "C must complete cleanly after retrying past the stale mixed-field watcher capture",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

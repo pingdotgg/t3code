@@ -3675,22 +3675,50 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                 Math.min(chain.entries.length, sequenceInput!.targetIndex - chain.baseIndex),
               );
               const priorSlice = chain.entries.slice(0, localPriorEnd);
-              const tailCanMatchPriorRows = (priorRows: ReadonlyArray<AlignmentRow>): boolean => {
-                if (localPriorEnd >= chain.entries.length || priorRows.length === 0) return false;
-                const tailEntries = chain.entries.slice(localPriorEnd);
-                const { prepared: tailPrepared } = prepareSequenceEntries(tailEntries);
-                const tailMinRowIndexes = buildEntryMinRowIndexes(tailEntries);
-                for (let i = 0; i < tailPrepared.length; i += 1) {
-                  const prep = tailPrepared[i]!;
-                  const minRowIdx = tailMinRowIndexes[i]!;
-                  for (let j = 0; j < priorRows.length; j += 1) {
-                    const row = priorRows[j]!;
+              const compactFullChainThroughPrior = () => {
+                if (
+                  chain.frozenAtReanchor === true ||
+                  chain.entries.length > MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES
+                ) {
+                  return;
+                }
+                const { prepared: fullPrepared, minByteLength: fullMinByteLength } =
+                  prepareSequenceEntries(chain.entries);
+                const fullRowLimit = Math.max(chain.entries.length + 16, 64);
+                const fullRows = loadAlignmentRows(
+                  database,
+                  effectiveAnchorStartIndex,
+                  currentStartIndex,
+                  fullRowLimit,
+                  fullMinByteLength,
+                );
+                if (fullRows.length === 0 || fullRows.length >= fullRowLimit) return;
+                const fullM = fullRows.length;
+                const fullMinRowIndexes = buildEntryMinRowIndexes(chain.entries);
+                const fullCanMatch = fullPrepared.map((prep, i) => {
+                  const matchRow = new Uint8Array(fullM);
+                  const minRowIdx = fullMinRowIndexes[i]!;
+                  for (let j = 0; j < fullM; j += 1) {
+                    const row = fullRows[j]!;
                     if (row.idx > minRowIdx && canMatchPreparedSequenceEntry(prep, row)) {
-                      return true;
+                      matchRow[j] = 1;
                     }
                   }
+                  return matchRow;
+                });
+                const fullFwd = buildSequenceForwardDp(chain.entries, fullM, fullCanMatch);
+                const fullBwd = buildSequenceBackwardDp(chain.entries, fullM, fullCanMatch);
+                if (fullBwd[0]![0] === 1) {
+                  compactAlignedSequenceChain(
+                    chain,
+                    fullRows,
+                    fullM,
+                    fullCanMatch,
+                    fullFwd,
+                    fullBwd,
+                    localPriorEnd,
+                  );
                 }
-                return false;
               };
               const resolveShiftedPrior = (
                 entries: ReadonlyArray<PromptSequenceEntry>,
@@ -3751,7 +3779,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                   const effectiveCommitted = Math.max(0, m - only.w);
                   if (lastEntryMatched) {
                     if (
-                      !tailCanMatchPriorRows(priorRows) &&
+                      localPriorEnd === chain.entries.length &&
                       m >= effectiveChainExtraCompletion &&
                       chain.frozenAtReanchor !== true &&
                       compactSizeForThreshold >= CLEAN_PREFIX_COMPACT_THRESHOLD &&
@@ -3885,21 +3913,25 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                 const fwd = buildSequenceForwardDp(activePrefix, m, canMatch);
                 const bwd = buildSequenceBackwardDp(activePrefix, m, canMatch);
                 if (
-                  !tailCanMatchPriorRows(priorRows) &&
                   effectiveChainExtraCompletion === 0 &&
                   chain.frozenAtReanchor !== true &&
-                  priorRows.length < rowLimit &&
-                  bwd[0]![0] === 1
+                  priorRows.length < rowLimit
                 ) {
-                  compactAlignedSequenceChain(
-                    chain,
-                    priorRows,
-                    m,
-                    canMatch,
-                    fwd,
-                    bwd,
-                    activePrefix.length,
-                  );
+                  if (localPriorEnd === chain.entries.length) {
+                    if (bwd[0]![0] === 1) {
+                      compactAlignedSequenceChain(
+                        chain,
+                        priorRows,
+                        m,
+                        canMatch,
+                        fwd,
+                        bwd,
+                        activePrefix.length,
+                      );
+                    }
+                  } else {
+                    compactFullChainThroughPrior();
+                  }
                 }
                 const tailExhausted = buildSequenceTailExhausted(fwd, m);
                 const allExplained = fwd[lastActiveIndex + 1]![m] === 1;
