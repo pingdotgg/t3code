@@ -88,6 +88,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
+- `seat.previous` (`mod+alt+[`) / `seat.next` (`mod+alt+]`): Moves between the planner, driver and supervisor of a [dispatch pair](./dispatch-pairs.md). They don't fire while a terminal has focus.
 - `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-thread) or [without a project](./thread-sidebar.md#start-without-a-project).
 
 ## Reserved and platform shortcuts

@@ -11,12 +11,21 @@ import {
 
 const liveDecisionKeys = vi.hoisted(() => new Set<string>());
 const readDecisionKeys = vi.hoisted(() => vi.fn());
+const livePairWaitingKeys = vi.hoisted(() => new Map<string, "input" | "decision">());
+const readPairWaitingKeys = vi.hoisted(() => vi.fn());
 
 vi.mock(import("../pluginCards/live/liveAtoms"), () => ({
   readDispatchDecisionThreadKeys: readDecisionKeys,
 }));
 
+vi.mock(import("../components/chat/pair/pairState"), () => ({
+  readDispatchPairWaitingThreadKeys: readPairWaitingKeys,
+}));
+
 beforeEach(() => {
+  livePairWaitingKeys.clear();
+  readPairWaitingKeys.mockReset();
+  readPairWaitingKeys.mockImplementation(() => livePairWaitingKeys);
   liveDecisionKeys.clear();
   readDecisionKeys.mockReset();
   readDecisionKeys.mockImplementation(() => liveDecisionKeys);
@@ -189,6 +198,34 @@ describe("isThreadWaiting", () => {
     expect(isThreadWaiting(shell({ id: "t", ...testCase.thread }), contextFor(testCase))).toBe(
       false,
     );
+  });
+
+  it("is waiting on a planner whose pair waits on the person, whichever way", () => {
+    for (const kind of ["input", "decision"] as const) {
+      expect(
+        isThreadWaiting(shell({ id: "t" }), {
+          ...NO_LOCAL,
+          pairWaitingThreadKeys: new Map([["env:t", kind]]),
+        }),
+      ).toBe(true);
+    }
+  });
+
+  it("is not waiting on a chat when only another chat's pair waits", () => {
+    expect(
+      isThreadWaiting(shell({ id: "t" }), {
+        ...NO_LOCAL,
+        pairWaitingThreadKeys: new Map([["env:other", "input"]]),
+      }),
+    ).toBe(false);
+  });
+
+  it("reads the pair snapshot of the thread's own environment when no map is given", () => {
+    livePairWaitingKeys.set("env:t", "input");
+    expect(isThreadWaiting(shell({ id: "t" }), NO_LOCAL)).toBe(true);
+    expect(readPairWaitingKeys).toHaveBeenCalledWith([EnvironmentId.make("env")]);
+    livePairWaitingKeys.clear();
+    expect(isThreadWaiting(shell({ id: "t" }), NO_LOCAL)).toBe(false);
   });
 
   it("counts a shell with only a pending approval set and none with nothing set", () => {

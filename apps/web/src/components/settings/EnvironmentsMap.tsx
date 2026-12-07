@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useSearch } from "@tanstack/react-router";
 import {
   type ConnectionRouteKind,
   connectionRouteId,
@@ -14,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
-import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthAccessWriteScope, EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { useGT, useMessages } from "gt-react";
@@ -404,7 +405,15 @@ export function EnvironmentsMap(
   const [expanded, setExpanded] = useState(NO_STACKS);
   const stacks = fleetStacks(graph, expanded);
   const key = fleetShapeKey(graph, stacks);
-  const [picked, setPicked] = useState<FleetFocus | null>(null);
+  const machine = useSearch({
+    strict: false,
+    select: (search) => search.machine,
+  });
+  const [picked, setPicked] = useState<FleetFocus | null>(() =>
+    typeof machine === "string" && machine.trim() !== ""
+      ? { kind: "node", id: fleetEnvironmentNodeId(EnvironmentId.make(machine)) }
+      : null,
+  );
   // Machines ticked for a batch link: apart from `picked`, which is what the details show.
   const [ticked, setTicked] = useState(NO_SELECTION);
   // The machine a search landed on inside a stack, for the stack's list to scroll to.

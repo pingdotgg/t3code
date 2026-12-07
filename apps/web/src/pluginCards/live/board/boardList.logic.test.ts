@@ -2,7 +2,8 @@ import {
   EnvironmentId,
   PluginCardId,
   ThreadId,
-  type PluginBoardColumn,
+  type PluginBoardCard,
+  type PluginBoardState,
   type PluginClosedInitiative,
   type PluginLiveDecision,
   type PluginLiveInitiative,
@@ -13,9 +14,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildBoardCards,
+  buildBoardLanes,
   initiativeActivityAt,
-  isQuiet,
   matchesProjectRoot,
+  offBoardInitiatives,
   suggestedOutcome,
   type BoardCard,
   type BoardEnvironmentInput,
@@ -120,334 +122,335 @@ function omit<T extends object, K extends keyof T>(
   return copy as Omit<T, K>;
 }
 
-const sectionOf = (cards: ReadonlyArray<BoardCard>, slug: string) =>
-  cards.find((card) => card.slug === slug)?.section;
+const emptyLanes = { parked: [], later: [], next: [], now: [], done: [] };
 
-function boardWith(
-  initiatives: ReadonlyArray<PluginLiveInitiative>,
-  overrides: Partial<PluginLiveState> = {},
-  env: Partial<BoardEnvironmentInput> = {},
-) {
-  return buildBoardCards([environment(state({ initiatives, ...overrides }), env)], noFilters, NOW);
+function placement(slug: string, overrides: Partial<PluginBoardCard> = {}): PluginBoardCard {
+  return {
+    slug,
+    lane: "next",
+    index: 0,
+    movedAt: ago(0),
+    movedItselfFrom: null,
+    returnTo: null,
+    closedAt: null,
+    outcome: null,
+    ...overrides,
+  };
 }
 
-describe("isQuiet", () => {
-  const base = {
-    activityAt: ago(10),
-    waitingDecisions: 0,
-    running: 0,
-    quietAfterDays: 7,
-    evaluatedAtMs: NOW,
-  };
+function board(...cards: PluginBoardCard[]): PluginBoardState {
+  return { revision: 0, placements: [], quietAfterDays: null, cards };
+}
 
-  it.each([
-    ["older than the setting", { activityAt: ago(7, 1) }, true],
-    ["exactly the setting", { activityAt: ago(7) }, false],
-    ["one millisecond inside the setting", { activityAt: ago(7, -1) }, false],
-    ["a different setting moves the line", { activityAt: ago(3), quietAfterDays: 2 }, true],
-    ["a waiting decision", { waitingDecisions: 1 }, false],
-    ["a running part", { running: 1 }, false],
-    ["the setting off", { quietAfterDays: null }, false],
-    ["unknown activity", { activityAt: null }, false],
-    ["unparseable activity", { activityAt: "not a date" }, false],
-    ["unknown evaluation time", { evaluatedAtMs: Number.NaN }, false],
-    ["activity after the evaluation time", { activityAt: ago(-1) }, false],
-  ] as const)("%s", (_name, overrides, expected) => {
-    expect(isQuiet({ ...base, ...overrides })).toBe(expected);
-  });
-});
-
-describe("quiet section", () => {
-  it("places an idle initiative older than the setting in quiet and a recent one in next", () => {
-    const cards = boardWith([
-      initiative({ slug: "old", lastLedgerEventAt: ago(8) }),
-      initiative({ slug: "fresh", lastLedgerEventAt: ago(6) }),
-    ]);
-    expect([sectionOf(cards, "old"), sectionOf(cards, "fresh")]).toEqual(["quiet", "next"]);
-  });
-
-  it("keeps the placed column on a quiet card so it returns there", () => {
-    const cards = boardWith([initiative({ lastLedgerEventAt: ago(8) })], {
-      board: {
-        revision: 1,
-        placements: [{ slug: "checkout", column: "now", movedAt: ago(9) }],
-        quietAfterDays: 7,
-      },
-    });
-    expect(cards[0]).toMatchObject({ section: "quiet", column: "now" });
-  });
-
-  it("keeps an old initiative out of quiet while a decision waits on a person", () => {
-    const cards = boardWith([initiative({ lastLedgerEventAt: ago(30) })], {
-      decisions: [decision({ waitsOnPerson: true })],
-    });
-    expect(cards[0]).toMatchObject({ section: "next", waitingDecisions: 1 });
-  });
-
-  it.each([
-    ["waitsOnPerson false", { waitsOnPerson: false, needsPerson: true }, 0],
-    ["waitsOnPerson true", { waitsOnPerson: true, applyAfter: ago(0) }, 1],
-    ["absent field with needsPerson", { needsPerson: true, applyAfter: ago(0) }, 1],
-    ["absent field with no apply-after time", { needsPerson: false, applyAfter: null }, 1],
-    ["absent field with a default pending", { needsPerson: false, applyAfter: ago(0) }, 0],
-    ["another initiative's decision", { waitsOnPerson: true, initiative: "billing" }, 0],
-    ["a decision with no initiative", { waitsOnPerson: true, initiative: null }, 0],
-  ] as const)("counts a decision with %s", (_name, overrides, expected) => {
-    const cards = boardWith([initiative({ lastLedgerEventAt: ago(30) })], {
-      decisions: [decision(overrides)],
-    });
-    expect(cards[0]?.waitingDecisions).toBe(expected);
-    expect(cards[0]?.section).toBe(expected > 0 ? "next" : "quiet");
-  });
-
-  it("counts waiting decisions per initiative", () => {
-    const cards = boardWith(
-      [initiative({ slug: "a", title: "A" }), initiative({ slug: "b", title: "B" })],
-      {
-        decisions: [
-          decision({ cardId: PluginCardId.make("d1"), initiative: "a", waitsOnPerson: true }),
-          decision({ cardId: PluginCardId.make("d2"), initiative: "a", waitsOnPerson: true }),
-          decision({ cardId: PluginCardId.make("d3"), initiative: "b", waitsOnPerson: true }),
-        ],
-      },
-    );
-    expect(cards.map(({ slug, waitingDecisions }) => [slug, waitingDecisions])).toEqual([
-      ["a", 2],
-      ["b", 1],
-    ]);
-  });
-
-  it("keeps an old initiative out of quiet while a part runs", () => {
-    const cards = boardWith([initiative({ lastLedgerEventAt: ago(30), running: 1 })]);
-    expect(cards[0]).toMatchObject({ section: "next", running: 1 });
-  });
-
-  it("never goes quiet when the setting is off", () => {
-    const cards = boardWith([initiative({ lastLedgerEventAt: ago(400) })], {
-      board: { revision: 0, placements: [], quietAfterDays: null },
-    });
-    expect(cards[0]?.section).toBe("next");
-  });
-
-  it("never goes quiet on an older server that sends no board state", () => {
-    const cards = buildBoardCards(
+describe("buildBoardLanes", () => {
+  it("shows all five lanes in display order and uses saved lane membership for every card", () => {
+    const lanes = buildBoardLanes(
       [
         environment(
-          omit(state({ initiatives: [initiative({ lastLedgerEventAt: ago(400) })] }), "board"),
+          state({
+            initiatives: [
+              initiative({ slug: "now" }),
+              initiative({ slug: "next", lastLedgerEventAt: ago(90) }),
+              initiative({ slug: "later" }),
+              initiative({ slug: "parked" }),
+              initiative({ slug: "unplaced" }),
+            ],
+            closedInitiatives: [
+              closedInitiative({ slug: "closed", closedAt: ago(30) }),
+              closedInitiative({ slug: "dropped", outcome: "dropped" }),
+              closedInitiative({ slug: "closed-off-board" }),
+            ],
+            board: board(
+              placement("now", { lane: "now" }),
+              placement("closed", { lane: "done", closedAt: ago(30), outcome: "verified" }),
+              placement("dropped", {
+                lane: "done",
+                index: 1,
+                closedAt: ago(1),
+                outcome: "dropped",
+              }),
+              placement("next"),
+              placement("later", { lane: "later" }),
+              placement("parked", { lane: "parked" }),
+              placement("absent", { lane: "next", index: 1 }),
+            ),
+          }),
         ),
       ],
       noFilters,
-      NOW,
     );
-    expect(cards[0]?.section).toBe("next");
+
+    expect(Object.keys(lanes)).toStrictEqual(["parked", "later", "next", "now", "done"]);
+    expect(Object.values(lanes).map((cards) => cards.map(({ slug }) => slug))).toStrictEqual([
+      ["parked"],
+      ["later"],
+      ["next"],
+      ["now"],
+      ["closed", "dropped"],
+    ]);
+    expect(lanes.next[0]).toMatchObject({ lane: "next", activityAt: 1788264000000 });
+  });
+
+  it("sorts by saved index before activity, decisions or title and breaks ties by environment input order", () => {
+    const first = environment(
+      state({
+        initiatives: [initiative({ slug: "shared" }), initiative({ slug: "last", title: "AAA" })],
+        decisions: [decision({ initiative: "last", waitsOnPerson: true })],
+        board: board(placement("last", { index: 2 }), placement("shared")),
+      }),
+      { environmentId: beta, label: "Beta" },
+    );
+    const second = environment(
+      state({
+        initiatives: [initiative({ slug: "middle" }), initiative({ slug: "shared" })],
+        board: board(placement("middle", { index: 1 }), placement("shared")),
+      }),
+    );
+
+    const order = (environments: BoardEnvironmentInput[]) =>
+      buildBoardLanes(environments, noFilters).next.map(({ environmentId, slug, index }) => [
+        environmentId,
+        slug,
+        index,
+      ]);
+    expect(order([first, second])).toStrictEqual([
+      [beta, "shared", 0],
+      [alpha, "shared", 0],
+      [alpha, "middle", 1],
+      [beta, "last", 2],
+    ]);
+    expect(order([second, first])).toStrictEqual([
+      [alpha, "shared", 0],
+      [beta, "shared", 0],
+      [alpha, "middle", 1],
+      [beta, "last", 2],
+    ]);
   });
 
   it.each([
-    ["no ledger or decision time and no thread activity", null, null],
-    ["unparseable times", "garbage", "garbage"],
-  ] as const)("never goes quiet with %s", (_name, ledger, decisionAt) => {
-    const cards = boardWith([
-      initiative({ lastLedgerEventAt: ledger, lastDecisionActivityAt: decisionAt }),
-    ]);
-    expect(cards[0]).toMatchObject({ section: "next", activityAt: null });
-  });
-
-  it("keeps a card out of quiet when a member thread was active inside the window", () => {
-    const stale = initiative({
-      lastLedgerEventAt: ago(30),
-      orchestratorThreadId: orchestrator,
-      parts: [{ id: "p1", title: "Part", wave: 1, status: "specced", threadIds: [partThread] }],
-    });
-    const quiet = boardWith([stale]);
-    const viaOrchestrator = boardWith(
-      [stale],
-      {},
-      {
-        memberActivity: new Map([[orchestrator, ago(2)]]),
-      },
-    );
-    const viaPart = boardWith([stale], {}, { memberActivity: new Map([[partThread, ago(2)]]) });
-    const staleThreads = boardWith(
-      [stale],
-      {},
-      {
-        memberActivity: new Map([
-          [orchestrator, ago(20)],
-          [partThread, null],
-        ]),
-      },
-    );
-    expect(quiet[0]?.section).toBe("quiet");
-    expect(viaOrchestrator[0]).toMatchObject({ section: "next", activityAt: ago(2) });
-    expect(viaPart[0]).toMatchObject({ section: "next", activityAt: ago(2) });
-    expect(staleThreads[0]).toMatchObject({ section: "quiet", activityAt: ago(20) });
-  });
-
-  it("keeps a card out of quiet when a decision was raised or resolved inside the window", () => {
-    const cards = boardWith([
-      initiative({ lastLedgerEventAt: ago(30), lastDecisionActivityAt: ago(3) }),
-    ]);
-    expect(cards[0]).toMatchObject({ section: "next", activityAt: ago(3) });
-  });
-
-  describe("evaluated at the last successful read", () => {
-    const idleSince = initiative({ lastLedgerEventAt: ago(20) });
-    // Read 19 days ago, when the card had been idle for one day.
-    const readThen = ago(19);
-
-    it("does not turn a card quiet that was active at the last read when the read failed", () => {
-      const cards = boardWith([idleSince], {
-        readAt: readThen,
-        readFailure: { at: ago(0), detail: "dp exited 1" },
-      });
-      expect(cards[0]?.section).toBe("next");
-    });
-
-    it("does not turn a card quiet that was active at the last read when offline", () => {
-      const cards = boardWith([idleSince], { readAt: readThen }, { online: false });
-      expect(cards[0]?.section).toBe("next");
-    });
-
-    it("still tucks away a card that was already quiet at the last read", () => {
-      const cards = boardWith([initiative({ lastLedgerEventAt: ago(30) })], {
-        readAt: ago(19),
-        readFailure: { at: ago(0), detail: "dp exited 1" },
-      });
-      expect(cards[0]?.section).toBe("quiet");
-    });
-
-    it("evaluates at the read time even when it is the failure that is recent", () => {
-      const cards = boardWith([idleSince], {
-        readAt: ago(10),
-        readFailure: { at: ago(0), detail: "dp exited 1" },
-      });
-      expect(cards[0]?.section).toBe("quiet");
-    });
-
-    it("never goes quiet when the read time is missing", () => {
-      const cards = buildBoardCards(
-        [
-          environment(omit(state({ initiatives: [idleSince] }), "readAt"), {
-            online: false,
+    ["no environments", []],
+    ["a loading snapshot", [environment(null)]],
+    ["no board field", [environment(omit(state({ initiatives: [initiative()] }), "board"))]],
+    [
+      "legacy placements only",
+      [
+        environment(
+          state({
+            initiatives: [initiative()],
+            board: {
+              revision: 0,
+              quietAfterDays: 7,
+              placements: [{ slug: "checkout", column: "now", movedAt: ago(0) }],
+            },
           }),
+        ),
+      ],
+    ],
+    ["empty membership", [environment(state({ initiatives: [initiative()], board: board() }))]],
+  ] as const)("returns empty lanes for %s", (_name, environments) => {
+    expect(buildBoardLanes(environments, noFilters)).toStrictEqual(emptyLanes);
+  });
+
+  it("retains an offline snapshot and projects saved placement and live card details", () => {
+    const live = state({
+      initiatives: [
+        initiative({
+          title: null,
+          lastLedgerEventAt: "malformed",
+          orchestratorThreadId: orchestrator,
+          parts: [
+            { id: "a", title: null, wave: 1, status: "merged", threadIds: [] },
+            { id: "b", title: null, wave: 1, status: "gate-fail", threadIds: [partThread] },
+            { id: "c", title: null, wave: 1, status: "planned", threadIds: [] },
+          ],
+          checkout: "/acme/worktrees/checkout",
+          repoRoots: ["/acme"],
+          spend: { usd: 61, state: "estimated" },
+        }),
+      ],
+      board: board(placement("checkout", { lane: "now", index: 3, movedItselfFrom: "later" })),
+    });
+    const env = environment(live, {
+      online: false,
+      label: "Retained machine",
+      memberActivity: new Map([[partThread, "1970-01-01T00:00:00.000Z"]]),
+    });
+
+    expect(buildBoardLanes([env], noFilters).now).toMatchObject([
+      {
+        environmentId: alpha,
+        environmentLabel: "Retained machine",
+        online: false,
+        slug: "checkout",
+        title: "checkout",
+        lane: "now",
+        index: 3,
+        movedItselfFrom: "later",
+        orchestratorThreadId: orchestrator,
+        merged: 1,
+        total: 3,
+        activityAt: 0,
+        closedAt: null,
+        outcome: null,
+        run: null,
+        waitingDecisions: 0,
+        checkout: "/acme/worktrees/checkout",
+        repoRoots: ["/acme"],
+        initiativeSpendUsd: 61,
+      },
+    ]);
+    expect(buildBoardLanes([{ ...env, online: true }], noFilters).now[0]?.online).toBe(true);
+  });
+
+  it("uses saved closure metadata for Done and the closed summary for card details", () => {
+    const lanes = buildBoardLanes(
+      [
+        environment(
+          state({
+            closedInitiatives: [
+              closedInitiative({
+                title: "Billing cleanup",
+                closedAt: ago(2),
+                outcome: "verified",
+                repoRoots: ["/acme/billing"],
+              }),
+            ],
+            board: board(
+              placement("billing", {
+                lane: "done",
+                closedAt: ago(1),
+                outcome: "dropped",
+                movedItselfFrom: "now",
+              }),
+            ),
+          }),
+        ),
+      ],
+      noFilters,
+    );
+
+    expect(lanes.done).toMatchObject([
+      {
+        title: "Billing cleanup",
+        lane: "done",
+        closedAt: 1795953600000,
+        outcome: "dropped",
+        movedItselfFrom: "now",
+        repoRoots: ["/acme/billing"],
+        checkout: null,
+        merged: 0,
+        total: 0,
+      },
+    ]);
+  });
+
+  it.each([
+    ["honors an explicit wait", { waitsOnPerson: true }, 1],
+    [
+      "honors explicit false over legacy conditions",
+      { waitsOnPerson: false, needsPerson: true, applyAfter: null },
+      0,
+    ],
+    ["counts a legacy person request", { needsPerson: true }, 1],
+    ["counts a legacy decision without a timer", { applyAfter: null }, 1],
+    ["ignores a legacy timed default", {}, 0],
+    [
+      "ignores decisions for another initiative",
+      { initiative: "elsewhere", waitsOnPerson: true },
+      0,
+    ],
+    ["ignores decisions without an initiative", { initiative: null, waitsOnPerson: true }, 0],
+  ] satisfies Array<[string, Partial<PluginLiveDecision>, number]>)(
+    "%s",
+    (_name, pending, count) => {
+      const lanes = buildBoardLanes(
+        [
+          environment(
+            state({
+              initiatives: [initiative()],
+              decisions: [decision(pending)],
+              board: board(placement("checkout")),
+            }),
+          ),
         ],
         noFilters,
-        NOW,
       );
-      expect(cards[0]?.section).toBe("next");
-    });
-
-    it("evaluates at the current time when online and the last read succeeded", () => {
-      const cards = boardWith([idleSince], { readAt: readThen, readFailure: null });
-      expect(cards[0]?.section).toBe("quiet");
-    });
-  });
-});
-
-describe("columns", () => {
-  it("puts an initiative with no stored placement in next", () => {
-    expect(boardWith([initiative()])[0]).toMatchObject({ section: "next", column: "next" });
-  });
-
-  it.each(["now", "next", "later", "parked"] as const satisfies ReadonlyArray<PluginBoardColumn>)(
-    "uses the stored %s placement",
-    (column) => {
-      const cards = boardWith([initiative()], {
-        board: {
-          revision: 3,
-          placements: [{ slug: "checkout", column, movedAt: ago(1) }],
-          quietAfterDays: 7,
-        },
-      });
-      expect(cards[0]).toMatchObject({ section: column, column });
+      expect(lanes.next[0]?.waitingDecisions).toBe(count);
     },
   );
 
-  it("ignores a placement stored for a different initiative", () => {
-    const cards = boardWith([initiative()], {
-      board: {
-        revision: 3,
-        placements: [{ slug: "billing", column: "parked", movedAt: ago(1) }],
-        quietAfterDays: 7,
-      },
+  it("counts multiple waiting decisions without mixing equal slugs across machines", () => {
+    const live = state({
+      initiatives: [initiative()],
+      decisions: [
+        decision({ waitsOnPerson: true }),
+        decision({
+          decisionId: "two",
+          cardId: PluginCardId.make("dispatch.decision:two"),
+          applyAfter: null,
+        }),
+      ],
+      board: board(placement("checkout")),
     });
-    expect(cards[0]?.section).toBe("next");
-  });
-
-  it("falls back to next on an older server that sends no board state", () => {
-    const cards = buildBoardCards(
-      [environment(omit(state({ initiatives: [initiative()] }), "board"))],
+    const lanes = buildBoardLanes(
+      [environment(live), environment({ ...live, decisions: [] }, { environmentId: beta })],
       noFilters,
-      NOW,
     );
-    expect(cards[0]?.section).toBe("next");
+    expect(lanes.next.map(({ waitingDecisions }) => waitingDecisions)).toStrictEqual([2, 0]);
+  });
+
+  it("combines environment and project filters for both open and closed cards", () => {
+    const live = state({
+      initiatives: [
+        initiative({ repoRoots: ["/acme/web/sub"] }),
+        initiative({ slug: "sibling", repoRoots: ["/acme/website"] }),
+        initiative({ slug: "unknown" }),
+      ],
+      closedInitiatives: [closedInitiative({ repoRoots: ["/acme/web"] })],
+      board: board(
+        placement("checkout"),
+        placement("sibling", { index: 1 }),
+        placement("unknown", { index: 2 }),
+        placement("billing", { lane: "done", closedAt: ago(1), outcome: "verified" }),
+      ),
+    });
+    const environments = [environment(live), environment(live, { environmentId: beta })];
+    const identities = (filters: BoardFilters) =>
+      Object.values(buildBoardLanes(environments, filters))
+        .flat()
+        .map(({ environmentId, slug }) => [environmentId, slug]);
+
+    expect(identities({ environmentId: beta, projectRoot: null })).toStrictEqual([
+      [beta, "checkout"],
+      [beta, "sibling"],
+      [beta, "unknown"],
+      [beta, "billing"],
+    ]);
+    expect(identities({ environmentId: null, projectRoot: "/acme/web" })).toStrictEqual([
+      [alpha, "checkout"],
+      [beta, "checkout"],
+      [alpha, "billing"],
+      [beta, "billing"],
+    ]);
+    expect(identities({ environmentId: beta, projectRoot: "/acme/web" })).toStrictEqual([
+      [beta, "checkout"],
+      [beta, "billing"],
+    ]);
   });
 });
 
-describe("closed window", () => {
-  const closedWith = (closed: PluginClosedInitiative, days: number | null = 7) =>
-    boardWith([], {
-      closedInitiatives: [closed],
-      board: { revision: 0, placements: [], quietAfterDays: days },
-    });
+describe("buildBoardCards", () => {
+  function cardsFor(
+    overrides: Partial<PluginLiveState>,
+    env: Partial<BoardEnvironmentInput> = {},
+    filters: BoardFilters = noFilters,
+  ) {
+    return buildBoardCards([environment(state(overrides), env)], filters, NOW);
+  }
 
-  it.each([
-    ["verified", "done"],
-    ["unverified", "done"],
-    ["dropped", "dropped"],
-  ] as const)("shows a %s close in %s", (outcome, section) => {
-    expect(closedWith(closedInitiative({ outcome }))[0]).toMatchObject({
-      section,
-      column: null,
-      closed: { outcome },
-      activityAt: ago(1),
-    });
-  });
+  const placed = board(placement("checkout"));
 
-  it.each([
-    ["exactly the setting", ago(7), 7, true],
-    ["a millisecond past the setting", ago(7, 1), 7, false],
-    ["a shorter setting", ago(3, 1), 3, false],
-    ["inside a shorter setting", ago(2), 3, true],
-    ["a week ago with the setting off", ago(7), null, true],
-    ["past the default week with the setting off", ago(7, 1), null, false],
-    ["a closure time in the future", ago(-1), 7, true],
-  ] as const)("closed %s", (_name, closedAt, days, visible) => {
-    const cards = closedWith(closedInitiative({ closedAt }), days);
-    expect(cards).toHaveLength(visible ? 1 : 0);
-  });
-
-  it("hides a close with no closure time", () => {
-    expect(closedWith(closedInitiative({ closedAt: null }))).toHaveLength(0);
-  });
-
-  it("hides a close whose time cannot be read", () => {
-    expect(closedWith(closedInitiative({ closedAt: "garbage" }))).toHaveLength(0);
-  });
-
-  it("measures the window from the last read while offline", () => {
-    const cards = boardWith(
-      [],
-      { closedInitiatives: [closedInitiative({ closedAt: ago(20) })], readAt: ago(15) },
-      { online: false },
-    );
-    expect(cards).toHaveLength(1);
-  });
-
-  it("lists an initiative once when it is both open and closed", () => {
-    const cards = boardWith([initiative({ slug: "billing" })], {
-      closedInitiatives: [closedInitiative()],
-    });
-    expect(cards.map((card) => card.section)).toEqual(["next"]);
-  });
-
-  it("does not treat a closed live row as an open card", () => {
-    expect(boardWith([initiative({ closed: true })])).toHaveLength(0);
-  });
-});
-
-describe("card fields", () => {
-  it("counts merged parts and takes the pair from the matching run", () => {
+  it("counts merged and failing parts and takes the pair from the matching run", () => {
     const run = {
       slug: "checkout",
       state: "degraded",
@@ -457,131 +460,243 @@ describe("card fields", () => {
       ],
     } as unknown as PluginRun;
     const other = { slug: "billing", state: "running", flags: [] } as unknown as PluginRun;
-    const cards = boardWith(
-      [
+    const cards = cardsFor({
+      initiatives: [
         initiative({
+          running: 1,
           parts: [
             { id: "a", title: null, wave: 1, status: "merged", threadIds: [] },
             { id: "b", title: null, wave: 1, status: "merged", threadIds: [] },
-            { id: "c", title: null, wave: 2, status: "mr-open", threadIds: [] },
+            { id: "c", title: null, wave: 1, status: "gate-fail", threadIds: [] },
+            { id: "d", title: null, wave: 2, status: "mr-open", threadIds: [] },
           ],
           checkout: "/work/checkout",
           repoRoots: ["/work/checkout"],
         }),
       ],
-      { runs: [other, run] },
-    );
-    expect(cards[0]).toMatchObject({
-      partsMerged: 2,
-      partsTotal: 3,
-      pairState: "degraded",
-      pairFlags: ["heartbeat-late-12m", "pair-degraded-driver-gone"],
-      checkout: "/work/checkout",
-      repoRoots: ["/work/checkout"],
+      decisions: [decision({ waitsOnPerson: true })],
+      runs: [other, run],
+      board: placed,
     });
-  });
 
-  it("counts the parts whose gate failed, apart from the merged ones", () => {
-    const [card] = boardWith([
-      initiative({
-        parts: [
-          { id: "a", title: null, wave: 1, status: "gate-fail", threadIds: [] },
-          { id: "b", title: null, wave: 1, status: "gate-fail", threadIds: [] },
-          { id: "c", title: null, wave: 1, status: "merged", threadIds: [] },
-          { id: "d", title: null, wave: 2, status: "running", threadIds: [] },
-        ],
-      }),
+    expect(cards).toMatchObject([
+      {
+        section: "next",
+        column: "next",
+        activityAt: ago(1),
+        partsMerged: 2,
+        partsTotal: 4,
+        partsFailing: 1,
+        waitingDecisions: 1,
+        running: 1,
+        pairState: "degraded",
+        pairFlags: ["heartbeat-late-12m", "pair-degraded-driver-gone"],
+        checkout: "/work/checkout",
+        repoRoots: ["/work/checkout"],
+        closed: null,
+        interactive: true,
+      },
     ]);
-    expect(card).toMatchObject({ partsFailing: 2, partsMerged: 1, partsTotal: 4 });
   });
 
-  it("counts no failing parts when none failed and for a closed initiative", () => {
-    expect(
-      boardWith([
-        initiative({
-          parts: [{ id: "a", title: null, wave: 1, status: "running", threadIds: [] }],
-        }),
-      ])[0]?.partsFailing,
-    ).toBe(0);
-    expect(boardWith([], { closedInitiatives: [closedInitiative()] })[0]?.partsFailing).toBe(0);
+  it("has no pair, no failing parts and the slug as title when nothing says otherwise", () => {
+    const cards = cardsFor({
+      initiatives: [initiative({ title: null, lastLedgerEventAt: null })],
+      board: placed,
+    });
+    expect(cards).toMatchObject([
+      { title: "checkout", activityAt: null, partsFailing: 0, pairState: null, pairFlags: [] },
+    ]);
   });
 
-  it("has no pair when no run matches or the server sends none", () => {
-    expect(boardWith([initiative()])[0]).toMatchObject({ pairState: null, pairFlags: [] });
+  it("keeps the matching pair of an offline card, which is not interactive", () => {
+    const run = { slug: "checkout", state: "running", flags: [] } as unknown as PluginRun;
+    const cards = cardsFor(
+      { initiatives: [initiative()], runs: [run], board: placed },
+      { online: false },
+    );
+    expect(cards).toMatchObject([{ interactive: false, pairState: "running" }]);
   });
 
-  it("falls back to the slug when an initiative has no title", () => {
-    expect(boardWith([initiative({ title: null })])[0]?.title).toBe("checkout");
+  it("carries the closed record of a Done card and follows the machine being online", () => {
+    const overrides: Partial<PluginLiveState> = {
+      closedInitiatives: [
+        closedInitiative({ outcome: "dropped", note: "Superseded", repoRoots: ["/acme"] }),
+      ],
+      board: board(placement("billing", { lane: "done", closedAt: ago(1), outcome: "dropped" })),
+    };
+
+    expect(cardsFor(overrides)).toMatchObject([
+      {
+        section: "done",
+        column: null,
+        activityAt: ago(1),
+        partsMerged: 0,
+        partsTotal: 0,
+        partsFailing: 0,
+        running: 0,
+        pairState: null,
+        interactive: true,
+        closed: {
+          slug: "billing",
+          title: "Billing cleanup",
+          outcome: "dropped",
+          closedAt: ago(1),
+          note: "Superseded",
+          repoRoots: ["/acme"],
+        },
+      },
+    ]);
+    expect(cardsFor(overrides, { online: false })[0]?.interactive).toBe(false);
   });
 
-  it("is interactive only while the environment is online", () => {
-    expect(boardWith([initiative()])[0]?.interactive).toBe(true);
-    expect(boardWith([initiative()], {}, { online: false })[0]?.interactive).toBe(false);
-    expect(
-      boardWith([], { closedInitiatives: [closedInitiative()] }, { online: false })[0]?.interactive,
-    ).toBe(false);
+  it("treats a card outside Done as open although a closed record exists", () => {
+    const cards = cardsFor({
+      initiatives: [initiative({ slug: "billing" })],
+      closedInitiatives: [closedInitiative()],
+      board: board(placement("billing")),
+    });
+    expect(cards).toMatchObject([{ section: "next", closed: null }]);
+  });
+
+  it("lists lanes in display order, each in stored order, leaving out initiatives off the board", () => {
+    const cards = cardsFor({
+      initiatives: [
+        initiative({ slug: "second", lastLedgerEventAt: ago(0) }),
+        initiative({ slug: "first", lastLedgerEventAt: ago(5) }),
+        initiative({ slug: "parked" }),
+        initiative({ slug: "unplaced" }),
+      ],
+      board: board(
+        placement("second", { index: 1 }),
+        placement("first"),
+        placement("parked", { lane: "parked" }),
+      ),
+    });
+    expect(cards.map(({ slug, section, column }) => [slug, section, column])).toStrictEqual([
+      ["parked", "parked", "parked"],
+      ["first", "next", "next"],
+      ["second", "next", "next"],
+    ]);
   });
 
   it("keys cards by environment and slug so equal slugs in two environments stay apart", () => {
+    const live = state({ initiatives: [initiative()], board: placed });
     const cards = buildBoardCards(
-      [
-        environment(state({ initiatives: [initiative()] })),
-        environment(state({ initiatives: [initiative()] }), { environmentId: beta }),
-      ],
+      [environment(live), environment(live, { environmentId: beta })],
       noFilters,
       NOW,
     );
-    expect(cards.map((card) => card.key).toSorted()).toEqual(["alpha:checkout", "beta:checkout"]);
+    expect(cards.map(({ key }) => key)).toStrictEqual(["alpha:checkout", "beta:checkout"]);
+  });
+
+  it("applies the environment and project filters", () => {
+    const live = { initiatives: [initiative({ repoRoots: ["/a/b/app"] })], board: placed };
+    expect(cardsFor(live, {}, { environmentId: null, projectRoot: "/a/b" })).toHaveLength(1);
+    expect(cardsFor(live, {}, { environmentId: null, projectRoot: "/a/bc" })).toStrictEqual([]);
+    expect(cardsFor(live, {}, { environmentId: beta, projectRoot: null })).toStrictEqual([]);
   });
 
   it("skips an environment with no live state yet", () => {
-    expect(buildBoardCards([environment(null)], noFilters, NOW)).toEqual([]);
+    expect(buildBoardCards([environment(null)], noFilters, NOW)).toStrictEqual([]);
+  });
+
+  it.each([
+    ["suggests unverified when every part is merged", "merged", "unverified"],
+    ["suggests nothing while a part is unmerged", "running", null],
+  ] as const)("%s", (_name, status, expected) => {
+    const cards = cardsFor({
+      initiatives: [
+        initiative({
+          parts: [
+            { id: "a", title: null, wave: 1, status: "merged", threadIds: [] },
+            { id: "b", title: null, wave: 1, status, threadIds: [] },
+          ],
+        }),
+      ],
+      board: placed,
+    });
+    expect(suggestedOutcome(cards[0]!)).toBe(expected);
   });
 });
 
-describe("filters", () => {
-  const environments = [
-    environment(
-      state({
-        initiatives: [initiative({ slug: "in-alpha", repoRoots: ["/a/b/app"] })],
-        closedInitiatives: [closedInitiative({ slug: "closed-alpha", repoRoots: ["/a/b"] })],
-      }),
-    ),
-    environment(state({ initiatives: [initiative({ slug: "in-beta", repoRoots: ["/a/bc"] })] }), {
-      environmentId: beta,
-    }),
-  ];
-  const slugs = (filters: BoardFilters) =>
-    buildBoardCards(environments, filters, NOW)
-      .map((card) => card.slug)
-      .toSorted();
-
-  it("returns every environment's cards with no filter", () => {
-    expect(slugs(noFilters)).toEqual(["closed-alpha", "in-alpha", "in-beta"]);
-  });
-
-  it("keeps only the chosen environment", () => {
-    expect(slugs({ environmentId: beta, projectRoot: null })).toEqual(["in-beta"]);
-  });
-
-  it("filters open and closed cards by project root without matching a sibling prefix", () => {
-    expect(slugs({ environmentId: null, projectRoot: "/a/b" })).toEqual([
-      "closed-alpha",
-      "in-alpha",
+describe("offBoardInitiatives", () => {
+  it("lists only open nonmembers across all environments, newest known activity first", () => {
+    const cards = offBoardInitiatives([
+      environment(
+        state({
+          initiatives: [
+            initiative({ slug: "old", lastLedgerEventAt: ago(6) }),
+            initiative({ slug: "unknown", lastLedgerEventAt: "malformed" }),
+            initiative({ slug: "member" }),
+            initiative({ slug: "retired", closed: true }),
+          ],
+          closedInitiatives: [closedInitiative()],
+          board: board(placement("member"), placement("missing")),
+        }),
+      ),
+      environment(
+        state({
+          initiatives: [
+            initiative({ slug: "old", lastLedgerEventAt: ago(1) }),
+            initiative({
+              slug: "newest",
+              title: null,
+              lastLedgerEventAt: ago(4),
+              orchestratorThreadId: orchestrator,
+            }),
+          ],
+          board: board(),
+        }),
+        {
+          environmentId: beta,
+          label: "Beta",
+          online: false,
+          memberActivity: new Map([[orchestrator, ago(0)]]),
+        },
+      ),
+      environment(null, { environmentId: EnvironmentId.make("loading") }),
     ]);
+    expect(
+      cards.map(({ environmentId, slug, online }) => [environmentId, slug, online]),
+    ).toStrictEqual([
+      [beta, "newest", false],
+      [beta, "old", false],
+      [alpha, "old", true],
+      [alpha, "unknown", true],
+    ]);
+    expect(cards[0]).toMatchObject({
+      title: "newest",
+      lane: "next",
+      index: 0,
+      environmentLabel: "Beta",
+      activityAt: 1796040000000,
+    });
+    expect(cards[3]?.activityAt).toBeNull();
   });
 
-  it("combines both filters", () => {
-    expect(slugs({ environmentId: beta, projectRoot: "/a/b" })).toEqual([]);
+  it("offers a reopened initiative that still has a closed record", () => {
+    const cards = offBoardInitiatives([
+      environment(
+        state({
+          initiatives: [initiative({ slug: "billing" })],
+          closedInitiatives: [closedInitiative()],
+          board: board(),
+        }),
+      ),
+    ]);
+    expect(cards.map(({ slug }) => slug)).toStrictEqual(["billing"]);
   });
 
-  it("drops cards that record no repo roots when a project root is chosen", () => {
-    const cards = buildBoardCards(
-      [environment(state({ initiatives: [omit(initiative(), "repoRoots")] }))],
-      { environmentId: null, projectRoot: "/a/b" },
-      NOW,
-    );
-    expect(cards).toEqual([]);
+  it.each([
+    ["no board", omit(state({ initiatives: [initiative()] }), "board")],
+    ["a board without cards", state({ initiatives: [initiative()] })],
+  ])("offers nothing from a server that sends %s", (_name, older) => {
+    expect(offBoardInitiatives([environment(older)])).toStrictEqual([]);
+  });
+
+  it("returns no candidates with no snapshots", () => {
+    expect(offBoardInitiatives([])).toStrictEqual([]);
   });
 });
 
@@ -664,129 +779,13 @@ describe("suggestedOutcome", () => {
     expect(suggestedOutcome(card(merged, total, section))).toBe(expected);
   });
 
-  it("suggests nothing for an unmerged initiative with a waiting decision", () => {
-    const cards = boardWith([initiative({ lastLedgerEventAt: ago(30) })], {
-      decisions: [decision({ waitsOnPerson: true })],
-    });
-    expect(suggestedOutcome(cards[0]!)).toBeNull();
-  });
-
-  it("suggests nothing for an unmerged initiative with a running part", () => {
-    const cards = boardWith([initiative({ lastLedgerEventAt: ago(30), running: 1 })]);
-    expect(suggestedOutcome(cards[0]!)).toBeNull();
-  });
-
-  it("suggests nothing for an unmerged initiative with recent activity", () => {
-    const cards = boardWith([initiative({ lastLedgerEventAt: ago(1) })]);
-    expect(suggestedOutcome(cards[0]!)).toBeNull();
-  });
-
-  it("suggests dropping a quiet unmerged initiative with nothing waiting", () => {
-    const cards = boardWith([initiative({ lastLedgerEventAt: ago(30) })]);
-    expect(cards[0]?.section).toBe("quiet");
-    expect(suggestedOutcome(cards[0]!)).toBe("dropped");
-  });
-
-  it("suggests unverified for a built card whose parts are all merged", () => {
-    const cards = boardWith([
-      initiative({
-        parts: [
-          { id: "a", title: null, wave: 1, status: "merged", threadIds: [] },
-          { id: "b", title: null, wave: 1, status: "merged", threadIds: [] },
-        ],
-      }),
-    ]);
-    expect(suggestedOutcome(cards[0]!)).toBe("unverified");
-  });
-});
-
-describe("ordering", () => {
-  it("orders sections now to dropped, then newest activity first with unknown last, then title", () => {
-    const cards = boardWith(
-      [
-        initiative({ slug: "unknown", title: "Zed", lastLedgerEventAt: null }),
-        initiative({ slug: "older", title: "Older", lastLedgerEventAt: ago(3) }),
-        initiative({ slug: "newer", title: "Newer", lastLedgerEventAt: ago(1) }),
-        initiative({ slug: "tie-b", title: "Beta", lastLedgerEventAt: ago(2) }),
-        initiative({ slug: "tie-a", title: "Alpha", lastLedgerEventAt: ago(2) }),
-        initiative({ slug: "unknown-first", title: "Able", lastLedgerEventAt: null }),
-        initiative({ slug: "parked", lastLedgerEventAt: ago(0) }),
-        initiative({ slug: "tidy", title: "Tidy", lastLedgerEventAt: ago(30) }),
-      ],
-      {
-        closedInitiatives: [
-          closedInitiative({ slug: "dropped", outcome: "dropped" }),
-          closedInitiative({ slug: "done" }),
-        ],
-        board: {
-          revision: 1,
-          placements: [{ slug: "parked", column: "parked", movedAt: ago(0) }],
-          quietAfterDays: 7,
-        },
-      },
-    );
-    expect(cards.map((card) => card.slug)).toEqual([
-      "newer",
-      "tie-a",
-      "tie-b",
-      "older",
-      "unknown-first",
-      "unknown",
-      "parked",
-      "tidy",
-      "done",
-      "dropped",
-    ]);
-  });
-
-  describe("waiting decisions", () => {
-    const waiting = (id: string, slug: string) =>
-      decision({ cardId: PluginCardId.make(id), initiative: slug, waitsOnPerson: true });
-
-    it("puts initiatives with waiting decisions first within a section, most waiting first, then newest", () => {
-      const cards = boardWith(
-        [
-          initiative({ slug: "fresh", title: "Fresh", lastLedgerEventAt: ago(0) }),
-          initiative({ slug: "one", title: "One", lastLedgerEventAt: ago(3) }),
-          initiative({ slug: "two", title: "Two", lastLedgerEventAt: ago(4) }),
-          initiative({ slug: "one-newer", title: "One newer", lastLedgerEventAt: ago(2) }),
-        ],
-        {
-          decisions: [
-            waiting("d1", "one"),
-            waiting("d2", "two"),
-            waiting("d3", "two"),
-            waiting("d4", "one-newer"),
-          ],
-        },
-      );
-      expect(cards.map((card) => card.slug)).toEqual(["two", "one-newer", "one", "fresh"]);
-    });
-
-    it("does not lift a waiting card out of its own section", () => {
-      const cards = boardWith(
-        [
-          initiative({ slug: "later", lastLedgerEventAt: ago(5) }),
-          initiative({ slug: "next", lastLedgerEventAt: ago(0) }),
-          initiative({ slug: "parked", lastLedgerEventAt: ago(0) }),
-        ],
-        {
-          decisions: [waiting("d1", "later")],
-          board: {
-            revision: 1,
-            placements: [
-              { slug: "later", column: "later", movedAt: ago(0) },
-              { slug: "parked", column: "parked", movedAt: ago(0) },
-            ],
-            quietAfterDays: 7,
-          },
-        },
-      );
-      expect(cards.map((card) => [card.slug, card.section])).toEqual([
-        ["next", "next"],
-        ["later", "later"],
-        ["parked", "parked"],
-      ]);
-    });
+  it.each([
+    [3, 3, "unverified"],
+    [1, 1, "unverified"],
+    [2, 3, null],
+    [0, 3, null],
+    [0, 0, null],
+  ] as const)("suggests for a lane card with %s of %s merged: %s", (merged, total, expected) => {
+    expect(suggestedOutcome({ merged, total })).toBe(expected);
   });
 });

@@ -193,6 +193,7 @@ import {
   emptyProjection,
   threadShellFromProjection,
   ProjectionStoreV2,
+  ProjectionStoreThreadNotFoundError,
   type ProjectionRecordField,
   type ProjectionTimelinePage,
   type ProjectionTimelinePageOptions,
@@ -4285,6 +4286,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
+    let parent: OrchestrationV2AppThread | null = null;
+    if (
+      command.parentThreadId !== undefined &&
+      command.createdBy === "system" &&
+      command.creationSource === "server"
+    ) {
+      const parentThreadId = command.parentThreadId;
+      parent = yield* findThread(parentThreadId);
+      if (parent === null || parent.deletedAt !== null || parent.projectId !== command.projectId) {
+        return yield* new OrchestratorProjectionError({
+          threadId: parentThreadId,
+          cause: new ProjectionStoreThreadNotFoundError({ threadId: parentThreadId }),
+        });
+      }
+    }
+
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const thread: OrchestrationV2AppThread = {
@@ -4310,9 +4327,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { delegatedFrom: command.delegatedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
       lineage: {
-        parentThreadId: null,
+        parentThreadId: parent?.id ?? null,
         relationshipToParent: null,
-        rootThreadId: command.threadId,
+        rootThreadId: parent?.lineage.rootThreadId ?? command.threadId,
         ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
       },
       forkedFrom: null,

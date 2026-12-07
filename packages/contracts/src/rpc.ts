@@ -104,6 +104,11 @@ import {
 } from "./auth.ts";
 import { ClientActivityReportInput } from "./background.ts";
 import {
+  BootServiceControlError,
+  BootServiceSetEnabledInput,
+  BootServiceStatus,
+} from "./bootService.ts";
+import {
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
   FilesystemBrowseInput,
@@ -430,6 +435,7 @@ import {
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
+import { RefereeStatus } from "./referee.ts";
 import {
   HostResourcesSnapshot,
   ResourceTelemetryHistory,
@@ -508,6 +514,8 @@ import {
   PluginPairCloseResult,
   PluginInitiativeCloseInput,
   PluginInitiativeCloseResult,
+  PluginInitiativeReopenInput,
+  PluginInitiativeReopenResult,
   PluginBoardMoveInput,
   PluginBoardMoveResult,
   PluginLiveState,
@@ -518,6 +526,25 @@ import {
   PluginRunSessionsPage,
   PluginThreadCards,
 } from "./pluginCards.ts";
+import {
+  DispatchPairActionResult,
+  DispatchPairAnswerDecisionInput,
+  DispatchPairDeclineInput,
+  DispatchPairPackInput,
+  DispatchPairPackResult,
+  DispatchPairRaiseCeilingInput,
+  DispatchPairReleaseInput,
+  DispatchPairReleaseResult,
+  DispatchPairRpcError,
+  DispatchPairSetNotNowInput,
+  DispatchPairSetSupervisionInput,
+  DispatchPairSlugInput,
+  DispatchPairSnapshot,
+  DispatchPairStartInput,
+  DispatchPairStopInput,
+  DispatchPairUnpackInput,
+  DispatchPairUnpackResult,
+} from "./dispatchPair.ts";
 import {
   Iter8CreateNoteInput,
   Iter8DeleteNoteInput,
@@ -683,6 +710,8 @@ export const WS_METHODS = {
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
+  bootServiceGetStatus: "bootService.getStatus",
+  bootServiceSetEnabled: "bootService.setEnabled",
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
   threadHandoffOptions: "threadHandoff.options",
@@ -715,6 +744,7 @@ export const WS_METHODS = {
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
   serverGetHostResources: "server.getHostResources",
+  refereeSubscribe: "referee.subscribe",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
@@ -756,9 +786,24 @@ export const WS_METHODS = {
   pluginCardsDropInitiative: "pluginCards.dropInitiative",
   pluginCardsClosePair: "pluginCards.closePair",
   pluginCardsCloseInitiative: "pluginCards.closeInitiative",
+  pluginCardsReopenInitiative: "pluginCards.reopenInitiative",
   pluginCardsMoveBoardInitiative: "pluginCards.moveBoardInitiative",
   pluginCardsRefreshDispatchReadiness: "pluginCards.refreshDispatchReadiness",
   pluginCardsListRunSessions: "pluginCards.listRunSessions",
+  dispatchPairSubscribe: "dispatchPair.subscribe",
+  dispatchPairAuthorize: "dispatchPair.authorize",
+  dispatchPairDecline: "dispatchPair.decline",
+  dispatchPairSetNotNow: "dispatchPair.setNotNow",
+  dispatchPairStart: "dispatchPair.start",
+  dispatchPairSetSupervision: "dispatchPair.setSupervision",
+  dispatchPairCheckIn: "dispatchPair.checkIn",
+  dispatchPairStop: "dispatchPair.stop",
+  dispatchPairSettle: "dispatchPair.settle",
+  dispatchPairRaiseCeiling: "dispatchPair.raiseCeiling",
+  dispatchPairAnswerDecision: "dispatchPair.answerDecision",
+  dispatchPairPackInitiative: "dispatchPair.packInitiative",
+  dispatchPairUnpackInitiative: "dispatchPair.unpackInitiative",
+  dispatchPairReleaseInitiative: "dispatchPair.releaseInitiative",
   iter8SubscribeReview: "iter8.subscribeReview",
   iter8CreateNote: "iter8.createNote",
   iter8UpdateNote: "iter8.updateNote",
@@ -1154,6 +1199,18 @@ const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabas
   error: Schema.Union([DatabaseReclaimError, EnvironmentAuthorizationError]),
 });
 
+const WsBootServiceGetStatusRpc = Rpc.make(WS_METHODS.bootServiceGetStatus, {
+  payload: Schema.Struct({}),
+  success: BootServiceStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsBootServiceSetEnabledRpc = Rpc.make(WS_METHODS.bootServiceSetEnabled, {
+  payload: BootServiceSetEnabledInput,
+  success: BootServiceStatus,
+  error: Schema.Union([BootServiceControlError, EnvironmentAuthorizationError]),
+});
+
 const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {
   payload: Schema.Struct({}),
   success: Schema.Struct({ links: Schema.Array(PeerLinkSummary) }),
@@ -1332,6 +1389,12 @@ const WsServerGetHostResourcesRpc = Rpc.make(WS_METHODS.serverGetHostResources, 
   payload: Schema.Struct({}),
   success: HostResourcesSnapshot,
   error: EnvironmentAuthorizationError,
+});
+
+const WsRefereeSubscribeRpc = Rpc.make(WS_METHODS.refereeSubscribe, {
+  payload: Schema.Struct({}),
+  success: RefereeStatus,
+  stream: true,
 });
 
 const WsServerGetProcessResourceHistoryRpc = Rpc.make(WS_METHODS.serverGetProcessResourceHistory, {
@@ -2788,6 +2851,12 @@ const WsPluginCardsCloseInitiativeRpc = Rpc.make(WS_METHODS.pluginCardsCloseInit
   error: PluginCardsRpcError,
 });
 
+const WsPluginCardsReopenInitiativeRpc = Rpc.make(WS_METHODS.pluginCardsReopenInitiative, {
+  payload: PluginInitiativeReopenInput,
+  success: PluginInitiativeReopenResult,
+  error: PluginCardsRpcError,
+});
+
 const WsPluginCardsMoveBoardInitiativeRpc = Rpc.make(WS_METHODS.pluginCardsMoveBoardInitiative, {
   payload: PluginBoardMoveInput,
   success: PluginBoardMoveResult,
@@ -2807,6 +2876,91 @@ const WsPluginCardsListRunSessionsRpc = Rpc.make(WS_METHODS.pluginCardsListRunSe
   payload: PluginRunSessionsInput,
   success: PluginRunSessionsPage,
   error: PluginCardsRpcError,
+});
+
+const WsDispatchPairSubscribeRpc = Rpc.make(WS_METHODS.dispatchPairSubscribe, {
+  payload: Schema.Struct({}),
+  success: DispatchPairSnapshot,
+  error: DispatchPairRpcError,
+  stream: true,
+});
+
+const WsDispatchPairAuthorizeRpc = Rpc.make(WS_METHODS.dispatchPairAuthorize, {
+  payload: DispatchPairSlugInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairDeclineRpc = Rpc.make(WS_METHODS.dispatchPairDecline, {
+  payload: DispatchPairDeclineInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairSetNotNowRpc = Rpc.make(WS_METHODS.dispatchPairSetNotNow, {
+  payload: DispatchPairSetNotNowInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairStartRpc = Rpc.make(WS_METHODS.dispatchPairStart, {
+  payload: DispatchPairStartInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairSetSupervisionRpc = Rpc.make(WS_METHODS.dispatchPairSetSupervision, {
+  payload: DispatchPairSetSupervisionInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairCheckInRpc = Rpc.make(WS_METHODS.dispatchPairCheckIn, {
+  payload: DispatchPairSlugInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairStopRpc = Rpc.make(WS_METHODS.dispatchPairStop, {
+  payload: DispatchPairStopInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairSettleRpc = Rpc.make(WS_METHODS.dispatchPairSettle, {
+  payload: DispatchPairSlugInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairRaiseCeilingRpc = Rpc.make(WS_METHODS.dispatchPairRaiseCeiling, {
+  payload: DispatchPairRaiseCeilingInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairAnswerDecisionRpc = Rpc.make(WS_METHODS.dispatchPairAnswerDecision, {
+  payload: DispatchPairAnswerDecisionInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairPackInitiativeRpc = Rpc.make(WS_METHODS.dispatchPairPackInitiative, {
+  payload: DispatchPairPackInput,
+  success: DispatchPairPackResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairUnpackInitiativeRpc = Rpc.make(WS_METHODS.dispatchPairUnpackInitiative, {
+  payload: DispatchPairUnpackInput,
+  success: DispatchPairUnpackResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairReleaseInitiativeRpc = Rpc.make(WS_METHODS.dispatchPairReleaseInitiative, {
+  payload: DispatchPairReleaseInput,
+  success: DispatchPairReleaseResult,
+  error: DispatchPairRpcError,
 });
 
 const Iter8ReviewRpcError = Schema.Union([Iter8ReviewError, EnvironmentAuthorizationError]);
@@ -2972,6 +3126,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetDatabaseStorageRpc,
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
+  WsBootServiceGetStatusRpc,
+  WsBootServiceSetEnabledRpc,
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
@@ -3004,6 +3160,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetTraceDiagnosticsRpc,
   WsServerGetProcessDiagnosticsRpc,
   WsServerGetHostResourcesRpc,
+  WsRefereeSubscribeRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,
@@ -3042,9 +3199,24 @@ export const WsRpcGroup = RpcGroup.make(
   WsPluginCardsDropInitiativeRpc,
   WsPluginCardsClosePairRpc,
   WsPluginCardsCloseInitiativeRpc,
+  WsPluginCardsReopenInitiativeRpc,
   WsPluginCardsMoveBoardInitiativeRpc,
   WsPluginCardsRefreshDispatchReadinessRpc,
   WsPluginCardsListRunSessionsRpc,
+  WsDispatchPairSubscribeRpc,
+  WsDispatchPairAuthorizeRpc,
+  WsDispatchPairDeclineRpc,
+  WsDispatchPairSetNotNowRpc,
+  WsDispatchPairStartRpc,
+  WsDispatchPairSetSupervisionRpc,
+  WsDispatchPairCheckInRpc,
+  WsDispatchPairStopRpc,
+  WsDispatchPairSettleRpc,
+  WsDispatchPairRaiseCeilingRpc,
+  WsDispatchPairAnswerDecisionRpc,
+  WsDispatchPairPackInitiativeRpc,
+  WsDispatchPairUnpackInitiativeRpc,
+  WsDispatchPairReleaseInitiativeRpc,
   WsIter8SubscribeReviewRpc,
   WsIter8CreateNoteRpc,
   WsIter8UpdateNoteRpc,

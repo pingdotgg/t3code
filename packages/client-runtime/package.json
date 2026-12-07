@@ -395,9 +395,17 @@
       "types": "./src/state/usageProgress.ts",
       "default": "./src/state/usageProgress.ts"
     },
+    "./state/referee": {
+      "types": "./src/state/referee.ts",
+      "default": "./src/state/referee.ts"
+    },
     "./state/server": {
       "types": "./src/state/server.ts",
       "default": "./src/state/server.ts"
+    },
+    "./state/dispatch-pair": {
+      "types": "./src/state/dispatchPair.ts",
+      "default": "./src/state/dispatchPair.ts"
     },
     "./state/outdatedServerUpdate": {
       "types": "./src/state/outdatedServerUpdate.ts",

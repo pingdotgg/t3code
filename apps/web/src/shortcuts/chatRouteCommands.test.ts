@@ -1,4 +1,12 @@
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type DispatchPair,
+  type DispatchPairSeat,
+  type DispatchPairSnapshot,
+} from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -13,7 +21,9 @@ import * as threadActions from "../lib/chatThreadActions";
 import * as entities from "../state/entities";
 import * as projectsState from "../state/projects";
 import * as session from "../state/session";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
+import * as Cause from "effect/Cause";
+import { dispatchPairAtoms } from "../components/chat/pair/pairState";
 import type { Project } from "../types";
 import { installChatRouteCommands } from "./chatRouteCommands";
 import * as dispatcher from "./dispatcher";
@@ -229,5 +239,168 @@ describe("thread.nextWaiting", () => {
 
     expect(navigate).not.toHaveBeenCalled();
     expect(titles).toEqual(["No chat waiting"]);
+  });
+});
+
+describe("seat cycling", () => {
+  const planner = ThreadId.make("planner-chat");
+  const driver = ThreadId.make("thread:dp-pair:notes-ux:driver");
+  const supervisor = ThreadId.make("thread:dp-pair:notes-ux:supervisor");
+
+  function seat(role: DispatchPairSeat["role"], threadId: ThreadId | null): DispatchPairSeat {
+    return {
+      role,
+      threadId,
+      model: "sonnet",
+      status: threadId === null ? "launching" : "active",
+      since: null,
+      step: "",
+      spendUsd: 0,
+    };
+  }
+
+  function pair(seats: ReadonlyArray<DispatchPairSeat>): DispatchPair {
+    return {
+      initiative: "notes-ux",
+      title: "Notes UX",
+      environmentId: EnvironmentId.make("local"),
+      parentThreadId: planner,
+      dir: "/work/notes-ux",
+      generation: 1,
+      lifecycle: "running",
+      stateReason: "",
+      startedAt: "2026-12-04T08:00:00.000Z",
+      closedAt: null,
+      start: {
+        ceilingUsd: 600,
+        driverModel: "sonnet",
+        supervisorModel: "opus",
+        permissionMode: "auto",
+        dir: "/work/notes-ux",
+        statusPath: "status.md",
+        donePath: "done.md",
+        handoffPath: "handoff.md",
+      },
+      progress: { wave: 1, wavesTotal: 2, partsMerged: 0, partsTotal: 3, partsRunning: 1 },
+      spend: {
+        totalUsd: 1,
+        ceilingUsd: 600,
+        fraction: 0,
+        nearCeiling: false,
+        atCeiling: false,
+        costState: "final",
+        wavesUsd: 0,
+        bySeat: { driver: 1, supervisor: 0 },
+      },
+      supervision: {
+        paused: false,
+        lastCheckinAt: null,
+        lastWakeAt: null,
+        nextDigestAt: null,
+        wakePending: false,
+      },
+      restart: { seenAt: null, reconciledAt: null },
+      seats,
+      attention: [],
+      decisions: [],
+      notes: [],
+      pendingIntents: 0,
+      notNow: false,
+      updatedAt: "2026-12-04T09:30:00.000Z",
+    };
+  }
+
+  type SnapshotResult = AsyncResult.AsyncResult<DispatchPairSnapshot, unknown>;
+  const fullPair = pair([seat("driver", driver), seat("supervisor", supervisor)]);
+  const ready = (pairs: ReadonlyArray<DispatchPair>): SnapshotResult =>
+    AsyncResult.success({ status: "ready", detail: "", pairs });
+  const loading: SnapshotResult = AsyncResult.initial(true);
+  const failed: SnapshotResult = AsyncResult.failure(Cause.fail("offline"));
+
+  function press(input: {
+    command: "seat.previous" | "seat.next";
+    openThreadId: string | null;
+    snapshot: SnapshotResult;
+  }) {
+    using _snapshot = vi
+      .spyOn(dispatchPairAtoms, "snapshot")
+      .mockReturnValue(Atom.make(input.snapshot) as never);
+    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
+    const navigate = vi.fn();
+    const router = {
+      state: {
+        matches: [
+          {
+            routeId: "/_chat/$environmentId/$threadId",
+            params:
+              input.openThreadId === null
+                ? {}
+                : { environmentId: "local", threadId: input.openThreadId },
+          },
+        ],
+      },
+      navigate,
+    } as unknown as AnyRouter;
+    const uninstall = installChatRouteCommands(router);
+    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
+    const result = register.mock.calls[0]![0][input.command]!(event);
+    uninstall();
+    const opened = navigate.mock.calls.map(([options]) => options.params.threadId);
+    return { opened, result, claimed: vi.mocked(event.preventDefault).mock.calls.length > 0 };
+  }
+
+  it.each([
+    { from: planner, command: "seat.next", to: driver },
+    { from: driver, command: "seat.next", to: supervisor },
+    { from: supervisor, command: "seat.next", to: planner },
+    { from: planner, command: "seat.previous", to: supervisor },
+    { from: supervisor, command: "seat.previous", to: driver },
+    { from: driver, command: "seat.previous", to: planner },
+  ] as const)("$command from $from opens $to and claims the key", ({ from, command, to }) => {
+    const { opened, claimed } = press({ command, openThreadId: from, snapshot: ready([fullPair]) });
+
+    expect(opened).toEqual([to]);
+    expect(claimed).toBe(true);
+  });
+
+  it("skips a seat whose thread has not started yet", () => {
+    const starting = pair([seat("driver", driver), seat("supervisor", null)]);
+
+    expect(
+      press({ command: "seat.next", openThreadId: driver, snapshot: ready([starting]) }).opened,
+    ).toEqual([planner]);
+    expect(
+      press({ command: "seat.previous", openThreadId: planner, snapshot: ready([starting]) })
+        .opened,
+    ).toEqual([driver]);
+  });
+
+  it.each([
+    { name: "the thread is in no pair", openThreadId: "other-chat", snapshot: ready([fullPair]) },
+    { name: "no pair exists", openThreadId: planner, snapshot: ready([]) },
+    { name: "the route is not a thread", openThreadId: null, snapshot: ready([fullPair]) },
+    {
+      name: "the pair snapshot is still loading",
+      openThreadId: planner,
+      snapshot: loading,
+    },
+    {
+      name: "the pair snapshot failed",
+      openThreadId: planner,
+      snapshot: failed,
+    },
+    {
+      name: "no seat has a thread yet",
+      openThreadId: planner,
+      snapshot: ready([pair([seat("driver", null), seat("supervisor", null)])]),
+    },
+  ])("passes the key through when $name", ({ openThreadId, snapshot }) => {
+    for (const command of ["seat.next", "seat.previous"] as const) {
+      const { opened, result, claimed } = press({ command, openThreadId, snapshot });
+
+      expect(opened).toEqual([]);
+      expect(result).toBe(false);
+      expect(claimed).toBe(false);
+    }
   });
 });

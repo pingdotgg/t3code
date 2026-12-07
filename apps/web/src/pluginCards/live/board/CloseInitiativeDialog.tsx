@@ -1,6 +1,6 @@
 import { CONSULT_SKIP_MIN_WORDS, type PluginInitiativeCloseInput } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
-import { useId, useReducer, useRef, useState } from "react";
+import { useId, useReducer, useRef, useState, type ComponentProps } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -31,12 +31,16 @@ import {
 
 export type { CloseDialogTarget, CloseSubmitOutcome } from "./closeInitiative.logic";
 
+export type CloseDialogFinalFocus = ComponentProps<typeof DialogPopup>["finalFocus"];
+
 export function CloseInitiativeDialog({
   target,
+  finalFocus,
   onOpenChange,
   submit,
 }: {
   readonly target: CloseDialogTarget | null;
+  readonly finalFocus?: CloseDialogFinalFocus;
   readonly onOpenChange: (open: boolean) => void;
   readonly submit: (input: PluginInitiativeCloseInput) => Promise<CloseSubmitOutcome>;
 }) {
@@ -49,7 +53,7 @@ export function CloseInitiativeDialog({
         onOpenChange(open);
       }}
     >
-      <DialogPopup>
+      <DialogPopup finalFocus={finalFocus}>
         {target ? (
           <CloseDialogBody
             key={`${target.environmentLabel ?? ""}:${target.slug}`}
@@ -119,9 +123,9 @@ function CloseDialogBody({
           </p>
         )}
         <DialogDescription>
-          {gt("Closing is recorded in the dispatch ledger. To reopen it, run {command}.", {
-            command: `dp initiative reopen ${target.slug}`,
-          })}
+          {gt(
+            "Closing is recorded in the dispatch ledger. Choose Reopen… on the card in Done to bring it back.",
+          )}
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>

@@ -28,6 +28,14 @@ const state = vi.hoisted(() => ({
   providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
   threadTitles: {} as Record<string, string>,
   archivedThreads: [] as unknown[],
+  pair: null as {
+    pair: { seats: ReadonlyArray<{ threadId: string | null }> };
+    role: string;
+  } | null,
+}));
+
+vi.mock(import("./pair/pairState"), () => ({
+  usePairForThread: (() => state.pair) as never,
 }));
 
 vi.mock(import("../../state/query"), async (original) => ({
@@ -120,6 +128,7 @@ function setup() {
   state.providers = new Map();
   state.threadTitles = { source: "Source" };
   state.archivedThreads = [];
+  state.pair = null;
   state.projection = {
     thread: {
       id: threadId,
@@ -794,4 +803,93 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
   viewport.scrollTop = 0;
   await userEvent.wheel(list, { delta: { y: 300 } });
   await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+});
+
+const driverThreadId = "thread:dp-pair:driver";
+const supervisorThreadId = "thread:dp-pair:supervisor";
+
+const childOf = (id: string, title: string) => ({
+  id: ThreadId.make(id),
+  title,
+  forkedFrom: null,
+  lineage: { parentThreadId: threadId, relationshipToParent: "subagent" },
+  activityRunStatus: "running",
+  status: "running",
+});
+
+function setupPlanner(role: string, seats: ReadonlyArray<string | null> = [driverThreadId]) {
+  setup();
+  state.pair = { pair: { seats: seats.map((threadId) => ({ threadId })) }, role };
+  state.projection = {
+    ...(state.projection as object),
+    thread: {
+      id: threadId,
+      title: "Planner",
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null },
+      forkedFrom: null,
+    },
+  };
+}
+
+const renderLineage = () =>
+  render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats={false}
+    />,
+  );
+
+it("leaves a planner's Driver and Supervisor out of Lineage and keeps its other subagents", async () => {
+  setupPlanner("planner", [driverThreadId, supervisorThreadId]);
+  state.relatedShells = [
+    childOf(driverThreadId, "Pair driver thread"),
+    childOf("reviewer", "Reviewer agent"),
+    childOf(supervisorThreadId, "Pair supervisor thread"),
+  ];
+  await using screen = await renderLineage();
+  await expect.element(screen.getByRole("button", { name: /^Reviewer agent/ })).toBeVisible();
+  await expect.element(screen.getByText("Pair driver thread")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Pair supervisor thread")).not.toBeInTheDocument();
+});
+
+it("lists every child of a planner whose pair has a seat that has not launched", async () => {
+  setupPlanner("planner", [null, driverThreadId]);
+  state.relatedShells = [
+    childOf(driverThreadId, "Pair driver thread"),
+    childOf("reviewer", "Reviewer agent"),
+  ];
+  await using screen = await renderLineage();
+  await expect.element(screen.getByRole("button", { name: /^Reviewer agent/ })).toBeVisible();
+  await expect.element(screen.getByText("Pair driver thread")).not.toBeInTheDocument();
+});
+
+it("shows a planner whose only children are the pair's seats like a thread with no children", async () => {
+  setupPlanner("planner", [driverThreadId, supervisorThreadId]);
+  state.relatedShells = [
+    childOf(driverThreadId, "Pair driver thread"),
+    childOf(supervisorThreadId, "Pair supervisor thread"),
+  ];
+  await using withSeats = await renderLineage();
+  const withSeatsHtml = document.body.innerHTML;
+  await withSeats[Symbol.asyncDispose]();
+
+  state.pair = null;
+  state.relatedShells = [];
+  await using bare = await renderLineage();
+  expect(document.body.innerHTML).toBe(withSeatsHtml);
+  await expect.element(bare.getByRole("list", { name: "Related threads" })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["while the pair snapshot is loading or failed", null, "planner"],
+  ["on a seat's own thread", "pair", "supervisor"],
+])("lists the seat threads as ordinary children %s", async (_name, pair, role) => {
+  setupPlanner(role);
+  state.pair = pair === null ? null : state.pair;
+  state.relatedShells = [childOf(driverThreadId, "Pair driver thread")];
+  await using screen = await renderLineage();
+  await expect.element(screen.getByRole("button", { name: /^Pair driver thread/ })).toBeVisible();
 });

@@ -59,16 +59,6 @@ export class HandoffMissingBaseError extends Schema.TaggedError<HandoffMissingBa
   }
 }
 
-/** The branch is checked out in another worktree here, at another commit. */
-export class HandoffBranchCheckedOutError extends Schema.TaggedError<HandoffBranchCheckedOutError>()(
-  "HandoffBranchCheckedOutError",
-  { branch: Schema.String },
-) {
-  override get message(): string {
-    return `${this.branch} is checked out in another worktree here and differs. Switch that checkout off it, then hand off again.`;
-  }
-}
-
 /** The branch here has commits the handed-off work lacks. */
 export class HandoffBranchDivergedError extends Schema.TaggedError<HandoffBranchDivergedError>()(
   "HandoffBranchDivergedError",
@@ -110,14 +100,14 @@ export type HandoffGitError =
   | HandoffNotARepositoryError
   | HandoffTooLargeError
   | HandoffMissingBaseError
-  | HandoffBranchCheckedOutError
   | HandoffBranchDivergedError
   | HandoffGitStepError;
 
 /**
  * Moves a thread's git work as one bundle: commits no remote has, plus a snapshot commit of
  * the working tree. Applying it touches only the checkout it creates, moves an existing
- * branch only forward, and undoes what it did when a step fails.
+ * branch only forward, and undoes what it did when a step fails. When the branch here is
+ * checked out at another commit or has commits of its own, the work lands on a fresh branch.
  */
 export class HandoffGit extends Context.Service<
   HandoffGit,
@@ -147,6 +137,7 @@ export class HandoffGit extends Context.Service<
     /**
      * Applies a package in `repoRoot`: a new worktree at `worktreePath` on its
      * branch, with the working tree as it was. Nothing is left behind on failure.
+     * The result's `branch` is `<branch>-<handoffId prefix>` when the branch here can't take the work.
      */
     readonly apply: (input: {
       readonly repoRoot: string;
@@ -518,6 +509,17 @@ const make = Effect.gen(function* () {
     );
     return yield* Effect.gen(function* () {
       const fetched = yield* fetchSnapshot(input.repoRoot, input, undo);
+      const createBranch = (ref: string) =>
+        git(input.repoRoot, ["update-ref", ref, input.tip, ""]).pipe(
+          // Only while it is still the tip: a branch someone moved on since keeps their commits.
+          Effect.tap(() =>
+            Effect.sync(() =>
+              undo.push(
+                git(input.repoRoot, ["update-ref", "-d", ref, input.tip]).pipe(Effect.ignore),
+              ),
+            ),
+          ),
+        );
       // The branch here may only move forward to the tip, and only when no
       // checkout has it, so nobody's work is overwritten.
       let branch = input.branch;
@@ -526,29 +528,31 @@ const make = Effect.gen(function* () {
         const existing = yield* git(input.repoRoot, ["rev-parse", "--verify", "--quiet", ref], {
           allowNonZeroExit: true,
         });
-        if (existing.exitCode === 0) {
+        if (existing.exitCode !== 0) {
+          yield* createBranch(ref);
+        } else {
           const current = existing.stdout.trim();
           const checkedOut = (yield* out(input.repoRoot, ["worktree", "list", "--porcelain"]))
             .split("\n")
             .some((line) => line === `branch ${ref}`);
-          if (checkedOut && current !== input.tip) {
-            return yield* new HandoffBranchCheckedOutError({ branch });
-          }
-          if (current !== input.tip) {
-            if (!(yield* ok(input.repoRoot, ["merge-base", "--is-ancestor", current, input.tip]))) {
-              return yield* new HandoffBranchDivergedError({ branch });
-            }
+          if (current === input.tip) {
+            // Git allows a branch in one worktree only; the same commit needs no branch of its own.
+            if (checkedOut) branch = null;
+          } else if (
+            !checkedOut &&
+            (yield* ok(input.repoRoot, ["merge-base", "--is-ancestor", current, input.tip]))
+          ) {
             // Compare-and-swap: fails if the branch moved since it was read.
             yield* git(input.repoRoot, ["update-ref", ref, input.tip, current]);
             undo.push(
               git(input.repoRoot, ["update-ref", ref, current, input.tip]).pipe(Effect.ignore),
             );
+          } else {
+            // Refusing would strand every move of a thread on a branch this machine has checked
+            // out, `main` most of all.
+            branch = `${branch}-${input.handoffId.slice(0, 8)}`;
+            yield* createBranch(`refs/heads/${branch}`);
           }
-          if (checkedOut) branch = null;
-        } else {
-          yield* git(input.repoRoot, ["update-ref", ref, input.tip, ""]);
-          // Only while it is still the tip: a branch someone moved on since keeps their commits.
-          undo.push(git(input.repoRoot, ["update-ref", "-d", ref, input.tip]).pipe(Effect.ignore));
         }
       }
       // The removal below is forced, so it must never meet a checkout that was already there.

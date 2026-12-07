@@ -76,6 +76,9 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+w", command: "terminal.close", when: "terminalFocus" },
   { key: "ctrl+alt+[", command: "terminal.previous", when: "terminalFocus && !isMac" },
   { key: "ctrl+alt+]", command: "terminal.next", when: "terminalFocus && !isMac" },
+  // Shares Ctrl+Alt+[ / ] with terminal cycling on Linux and Windows; terminalFocus picks one.
+  { key: "mod+alt+[", command: "seat.previous", when: "!terminalFocus" },
+  { key: "mod+alt+]", command: "seat.next", when: "!terminalFocus" },
   { key: "mod+w", command: "rightPanel.close", when: "!terminalFocus" },
   { key: "mod+shift+t", command: "view.reopenClosed" },
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
