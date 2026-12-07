@@ -319,8 +319,6 @@ const threadCostAtom = Atom.family((key: string) => {
     }
     const projection = get(environmentThreadDetails.quietThreadAtom(ref))?.projection;
     if (projection === undefined) return null;
-    const presentation = get(environmentPresentations.presentationAtom(environmentId));
-    if (presentation?.connection.phase !== "connected") return null;
     const connection = AsyncResult.getOrElse(
       get(environmentConnectionAtom(connectionAtomRuntime, environmentId)),
       () => null,
@@ -329,7 +327,8 @@ const threadCostAtom = Atom.family((key: string) => {
     const input = threadUsageSummaryInput({
       threadId,
       createdAt: projection.thread.createdAt,
-      capabilities: presentation.serverConfig?.environment.capabilities,
+      capabilities: get(environmentPresentations.presentationAtom(environmentId))?.serverConfig
+        ?.environment.capabilities,
     });
     if (input === null) return { status: "unavailable", reason: "unsupportedServer" };
     const query = serverEnvironment.usageSummary({
