@@ -325,10 +325,15 @@ async function odfHtml(
       childScript,
     );
     children += html;
-    const off =
-      paragraph && child.name === "text:span"
-        ? odfStyleMarks(listStyles, "text", child.attrs["text:style-name"]).off
-        : [];
+    // A frame's paragraphs keep their own style, as in Writer, so frames sit outside every mark: inside
+    // <strong> or <u> the browser rebuilds the marks around the frame's own paragraph.
+    const off = !paragraph
+      ? []
+      : child.name.startsWith("draw:")
+        ? (style?.marks ?? [])
+        : child.name === "text:span"
+          ? odfStyleMarks(listStyles, "text", child.attrs["text:style-name"]).off
+          : [];
     const last = parts.at(-1);
     if (last && last[1].join() === off.join()) last[0] += html;
     else parts.push([html, off]);
