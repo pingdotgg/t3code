@@ -1,4 +1,4 @@
-import { T3UIKit } from "app-t3uikit";
+import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -53,6 +53,45 @@ export function installComposeTab(
 export function rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffer> {
   native ??= new T3UIKit();
   return native.rasterizeSvg(svg, pixelSize);
+}
+
+/** apps/mobile's native image gallery (iOS); `onDismiss` fires once it is gone. */
+export function presentImageViewer(
+  items: ImageViewerItem[],
+  selectedIndex: number,
+  onDismiss: () => void,
+): void {
+  native ??= new T3UIKit();
+  const position = "{position}";
+  const total = "{total}";
+  native.presentImageViewer(
+    items,
+    selectedIndex,
+    {
+      loadFailed: m(msg("This image could not be loaded.")),
+      tryAgain: m(msg("Try Again")),
+      save: m(msg("Save image")),
+      saved: m(msg("Saved to Photos")),
+      saveFailed: m(msg("Could not save image")),
+      saveFailedDetail: m(msg("Try again.")),
+      photosDenied: m(msg("Allow T3 Code to add photos in Settings.")),
+      ok: m(msg("OK")),
+      counter: m(msg`${{ position }} of ${{ total }}`),
+    },
+    onDismiss,
+  );
+}
+
+/** Delivers the open gallery a URL that was still resolving; an empty one marks the page failed. */
+export function updateImageViewer(index: number, url: string): void {
+  native ??= new T3UIKit();
+  native.updateImageViewer(index, url);
+}
+
+/** A video's first frame as JPEG bytes, for an inline player's poster. */
+export function videoPoster(url: string, maxEdge: number): Promise<ArrayBuffer> {
+  native ??= new T3UIKit();
+  return native.videoPoster(url, maxEdge);
 }
 
 export interface AlertAction {
