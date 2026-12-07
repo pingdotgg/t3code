@@ -23,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
@@ -39,6 +40,8 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../../serverActivation.ts";
+import * as TaskFolders from "../../workspace/TaskFolders.ts";
+import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -125,8 +128,10 @@ const make = Effect.gen(function* () {
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
   const git = yield* HandoffGit.HandoffGit;
+  const taskFolders = yield* TaskFolders.TaskFolders;
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
@@ -384,6 +389,36 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => undefined),
       );
       const cwd = thread.worktreePath ?? project?.workspaceRoot;
+      // The other repositories the thread works in: its task folder's worktrees, or the
+      // project's folders when it runs in the project folder itself. A retry confirming an
+      // import skips them: the attempt that sent it already found them clean.
+      const taskFolder =
+        thread.worktreePath === null || handoff.confirmingImport === true
+          ? null
+          : yield* taskFolders
+              .find(thread.worktreePath)
+              .pipe(
+                Effect.mapError(
+                  (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+                ),
+              );
+      const trackedFolders =
+        handoff.confirmingImport === true
+          ? []
+          : taskFolder !== null
+            ? taskFolder.repositories.map(({ worktreePath, name }) => ({
+                path: worktreePath,
+                name,
+              }))
+            : project !== undefined && cwd === project.workspaceRoot
+              ? yield* projectFolders({
+                  workspaceRoot: project.workspaceRoot,
+                  trackedFolders: project.trackedFolders ?? [],
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                )
+              : [];
       const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
           () =>
@@ -396,12 +431,19 @@ const make = Effect.gen(function* () {
       const packed =
         cwd === undefined
           ? undefined
-          : yield* git.pack({ cwd, handoffId: handoff.handoffId, outDir: tempDir }).pipe(
-              // A folder outside git is refused too: moving only the conversation leaves its files behind.
-              Effect.mapError(
-                (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
-              ),
-            );
+          : yield* git
+              .pack({
+                cwd,
+                handoffId: handoff.handoffId,
+                outDir: tempDir,
+                trackedFolders,
+              })
+              .pipe(
+                // A folder outside git is refused too: moving only the conversation leaves its files behind.
+                Effect.mapError(
+                  (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+                ),
+              );
       const attachmentId =
         packed === undefined ? undefined : yield* upload(scope, handoff.environmentId, packed);
       const importThere = forwarding.call(

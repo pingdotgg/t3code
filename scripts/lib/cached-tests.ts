@@ -23,6 +23,28 @@ interface TaskRunSummary {
   }>;
 }
 
+// Vite Task records every directory Vitest's `include` globs list as an input, so a new file anywhere
+// would miss every cached task; generated commands set this marker to include only the named files.
+// Inspect with `vp run -vv` (each cached run's inputs) or `vp run --dry-run --json` (would it hit).
+const includeMarker = "T3_CACHED_TEST_INCLUDE";
+
+/** The literal `test.include` for a generated cached test command, or undefined for any other run. */
+export async function cachedTestInclude(
+  env = process.env,
+  argv = process.argv,
+  cwd = process.cwd(),
+) {
+  if (env[includeMarker] !== "1") return undefined;
+  const { cliTestFiles } = await import("./cli-test-files.ts");
+  const files = await cliTestFiles(argv, cwd);
+  const root = NodePath.resolve(import.meta.dirname, "../..");
+  return files?.map((file) =>
+    NodePath.relative(cwd, NodePath.join(root, file))
+      .replaceAll("\\", "/")
+      .replace(/[\\*?[\]{}()!+@|]/g, "\\$&"),
+  );
+}
+
 // vp keeps one last-summary.json per cache, rewritten by every `vp run`, so a run is
 // recognized by an uncached task that every test depends on and that carries its id.
 const runTask = "test-cache:run";
@@ -127,13 +149,13 @@ export function cachedTestTasks(
     groups.push(...entries.filter((file) => uncached.includes(file)).map((file) => [file]));
     for (const group of groups) {
       const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
+      const cached = !uncached.includes(group[0]!);
       tasks[`test-cache:${key}`] = {
         dependsOn: [runTask],
-        command: `${command} ${group.map((file) => `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`).join(" ")}`,
+        command: `${cached ? `${includeMarker}=1 ` : ""}${command} ${group.map((file) => `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`).join(" ")}`,
         ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),
-        cache: uncached.includes(group[0]!)
-          ? false
-          : {
+        cache: cached
+          ? {
               // Vitest reads and rewrites these caches while running otherwise unchanged tests.
               input: [
                 { auto: true },
@@ -141,7 +163,8 @@ export function cachedTestTasks(
                 "!**/node_modules/.vitest-cache/**",
               ],
               output: [],
-            },
+            }
+          : false,
       };
     }
   }

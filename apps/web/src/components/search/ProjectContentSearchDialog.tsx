@@ -150,6 +150,10 @@ function OpenContentSearchDialog(props: {
   }
   const visibleMatches = matches.slice(0, visibleCount);
   const groups = groupMatches(visibleMatches);
+  const matchCounts = new Map<string, number>();
+  for (const { path } of matches) {
+    matchCounts.set(path, (matchCounts.get(path) ?? 0) + 1);
+  }
 
   const observeLoadMoreSentinel = (sentinel: HTMLElement | null) => {
     if (!sentinel) return;
@@ -169,7 +173,7 @@ function OpenContentSearchDialog(props: {
     props.onOpenChange(false);
     useRightPanelStore.getState().openFile(target.threadRef, match.path, match.lineNumber);
   };
-  const fileCount = new Set(matches.map((match) => match.path)).size;
+  const fileCount = matchCounts.size;
   const showSearchStatus =
     search.canReadFiles && (search.isPending || search.error !== null || search.invalidRegex);
   const resultCount =
@@ -315,8 +319,8 @@ function OpenContentSearchDialog(props: {
                     {path.directory ? (
                       <span className="min-w-0 truncate text-dim-foreground">{path.directory}</span>
                     ) : null}
-                    <Badge className="ml-auto" variant="secondary">
-                      {group.matches.length}
+                    <Badge className="ml-auto tabular-nums" variant="secondary">
+                      {matchCounts.get(group.path)}
                     </Badge>
                   </div>
                   {group.matches.map((match) => (

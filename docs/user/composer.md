@@ -93,7 +93,7 @@ On web and desktop, press `ArrowUp` in an empty composer to recall earlier promp
 
 Enable **Settings → Labs → Suggest next prompt** (web and desktop) to show a predicted next message in the empty composer after a Claude or Codex turn completes.
 
-- Press `Tab` to accept or `Escape` to dismiss.
+- Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss.
 - Each suggestion uses one cached request against your plan's usage. Claude skips suggestions on the first turn and near usage limits.
 - Codex requires CLI version 0.165+ (update in **Settings → Providers**). Open Claude threads pick up the setting after restarting.
 

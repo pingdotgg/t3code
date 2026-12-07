@@ -683,7 +683,7 @@ function ProjectScriptEditorForm({
             variant="secondary"
             className="sm:mr-auto"
             disabled={isSaving || !canEditActions}
-            onClick={() => onRequestDelete(name)}
+            onClick={() => onRequestDelete(request.initial.name)}
           >
             <Trash2Icon aria-hidden />
             <T context="verb, delete the action">Delete</T>
