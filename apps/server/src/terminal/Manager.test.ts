@@ -2660,10 +2660,7 @@ it.layer(
         yield* manager.open(openInput());
         expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
 
-        yield* TestClock.adjust("1 second");
-        expect(inspections).toBe(1);
-        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
-
+        // The poller wakes as soon as a shell starts, then polls once per interval.
         yield* TestClock.adjust("1 second");
         expect(inspections).toBe(2);
 
@@ -2759,7 +2756,7 @@ it.layer(
         );
         yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
 
-        yield* TestClock.adjust("1 second");
+        // The poller wakes as soon as a shell starts; that first poll fails here.
         yield* Deferred.await(firstInspectionFailed);
         yield* Effect.yieldNow;
         expect(inspections).toBe(1);
