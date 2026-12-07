@@ -8669,6 +8669,11 @@
     " y reiniciar Context Agent?\n\nSe interrumpirán las tareas en curso. Asegúrate de estar listo antes de continuar."
   ],
   "ead543380f9bccd6": "¿Instalar la actualización y reiniciar Context Agent?\n\nSe interrumpirán las tareas en curso. Asegúrate de estar listo antes de continuar.",
+  "5090bb6f64bd88c0": "Las actualizaciones están desactivadas en este equipo.",
+  "ea082490e2d242a2": "Las actualizaciones automáticas no están disponibles porque no hay ninguna fuente de actualizaciones configurada.",
+  "8f162d317d1c7dd9": "Las actualizaciones automáticas solo están disponibles en compilaciones de producción empaquetadas.",
+  "2285b4279bb921c5": "Las actualizaciones automáticas están desactivadas por la opción T3CODE_DISABLE_AUTO_UPDATE.",
+  "12d8ea1893037f2e": "Las actualizaciones automáticas en Linux requieren la AppImage o el paquete .deb.",
   "592fa6b64e637926": "Las actualizaciones automáticas no están disponibles en esta compilación.",
   "21f3082feec7a4a3": "Actualizaciones no disponibles",
   "785d723afe13e35d": "Buscar actualizaciones",

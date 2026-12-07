@@ -2,6 +2,7 @@ import { desktopTrackMismatchText } from "@t3tools/client-runtime/state/server";
 import type {
   DesktopBridge,
   DesktopUpdateActionResult,
+  DesktopUpdateDisabledReason,
   DesktopUpdateState,
 } from "@t3tools/contracts";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
@@ -265,14 +266,31 @@ export function canCheckForUpdate(state: DesktopUpdateState | null): boolean {
   );
 }
 
+const DISABLED_REASON_TEXT: Record<
+  DesktopUpdateDisabledReason,
+  (resolve: MessageResolver) => string
+> = {
+  "policy-off": (resolve) => resolve(msg("Updates are turned off on this machine.")),
+  "no-update-feed": (resolve) =>
+    resolve(msg("Automatic updates are not available because no update feed is configured.")),
+  "not-packaged": (resolve) =>
+    resolve(msg("Automatic updates are only available in packaged production builds.")),
+  "disabled-by-env": (resolve) =>
+    resolve(msg("Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.")),
+  "linux-needs-package": (resolve) =>
+    resolve(msg("Automatic updates on Linux require the AppImage or the .deb package.")),
+};
+
 /** `managedDenial` is this machine's policy refusing updates (`managedUpdatesDenial`); it wins. */
 export function getDesktopUpdateDisabledReason(
-  state: Pick<DesktopUpdateState, "enabled" | "status" | "message"> | null,
+  state: Pick<DesktopUpdateState, "enabled" | "status" | "message" | "disabledReason"> | null,
   managedDenial?: string,
   resolve: MessageResolver = m,
 ): string | null {
   if (managedDenial !== undefined) return managedDenial;
   if (!state || (state.enabled && state.status !== "disabled")) return null;
+  if (state.disabledReason !== undefined)
+    return DISABLED_REASON_TEXT[state.disabledReason](resolve);
   return (
     state.message?.trim() || resolve(msg("Automatic updates are not available in this build."))
   );

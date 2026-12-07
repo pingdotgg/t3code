@@ -8519,6 +8519,11 @@
     " and restart Context Agent?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
   ],
   "ead543380f9bccd6": "Install update and restart Context Agent?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+  "5090bb6f64bd88c0": "Updates are turned off on this machine.",
+  "ea082490e2d242a2": "Automatic updates are not available because no update feed is configured.",
+  "8f162d317d1c7dd9": "Automatic updates are only available in packaged production builds.",
+  "2285b4279bb921c5": "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.",
+  "12d8ea1893037f2e": "Automatic updates on Linux require the AppImage or the .deb package.",
   "592fa6b64e637926": "Automatic updates are not available in this build.",
   "21f3082feec7a4a3": "Updates unavailable",
   "785d723afe13e35d": "Check for updates",

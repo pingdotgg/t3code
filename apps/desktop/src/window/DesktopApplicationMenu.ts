@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { DesktopUpdateChannel } from "@t3tools/contracts";
+import type { DesktopUpdateChannel, DesktopUpdateDisabledReason } from "@t3tools/contracts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -148,6 +148,18 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
   }
 }).pipe(Effect.withSpan("desktop.menu.checkForUpdates"));
 
+const DISABLED_REASON_DETAIL: Record<DesktopUpdateDisabledReason, () => string> = {
+  "policy-off": () => m(msg("Updates are turned off on this machine.")),
+  "no-update-feed": () =>
+    m(msg("Automatic updates are not available because no update feed is configured.")),
+  "not-packaged": () =>
+    m(msg("Automatic updates are only available in packaged production builds.")),
+  "disabled-by-env": () =>
+    m(msg("Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.")),
+  "linux-needs-package": () =>
+    m(msg("Automatic updates on Linux require the AppImage or the .deb package.")),
+};
+
 const handleCheckForUpdatesMenuClick = Effect.gen(function* () {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
@@ -160,7 +172,10 @@ const handleCheckForUpdatesMenuClick = Effect.gen(function* () {
       type: "info",
       title: m(msg("Updates unavailable")),
       message: m(msg("Automatic updates are not available right now.")),
-      detail: disabledReason.value,
+      detail: Option.match(DesktopUpdates.disabledReasonOf(disabledReason.value), {
+        onNone: () => disabledReason.value,
+        onSome: (reason) => DISABLED_REASON_DETAIL[reason](),
+      }),
       buttons: [m(msg("OK"))],
     });
     return;

@@ -153,6 +153,11 @@
     "."
   ],
   "1f5f812f6dfbddce": "Une erreur inconnue s’est produite. Veuillez réessayer plus tard.",
+  "5090bb6f64bd88c0": "Les mises à jour sont désactivées sur cette machine.",
+  "ea082490e2d242a2": "Les mises à jour automatiques ne sont pas disponibles, car aucun flux de mises à jour n’est configuré.",
+  "8f162d317d1c7dd9": "Les mises à jour automatiques ne sont disponibles que dans les versions de production empaquetées.",
+  "2285b4279bb921c5": "Les mises à jour automatiques sont désactivées par le réglage T3CODE_DISABLE_AUTO_UPDATE.",
+  "12d8ea1893037f2e": "Sous Linux, les mises à jour automatiques nécessitent l’AppImage ou le paquet .deb.",
   "21f3082feec7a4a3": "Mises à jour indisponibles",
   "f50c240922fc42a6": "Les mises à jour automatiques ne sont pas disponibles pour le moment.",
   "461d2709ee66419a": ["À propos de ", ["appName"]],

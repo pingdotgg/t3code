@@ -53,10 +53,12 @@ describe("DesktopUpdates", () => {
       const deb = yield* linuxState("deb\n");
       assert.equal(deb.state.status, "idle");
       assert.isTrue(deb.canInstallUpdates);
+      assert.isUndefined(deb.state.disabledReason);
 
       const unmarked = yield* linuxState(undefined);
       assert.equal(unmarked.state.status, "disabled");
       assert.isFalse(unmarked.canInstallUpdates);
+      assert.equal(unmarked.state.disabledReason, "linux-needs-package");
     }),
   );
 
@@ -732,6 +734,8 @@ describe("DesktopUpdates under a managed policy", () => {
         const state = yield* updates.getState;
         assert.equal(state.status, "disabled");
         assert.equal(state.message, message);
+        // The organization's own text has no reason to translate, so clients show it as written.
+        assert.isUndefined(state.disabledReason);
         assert.isFalse((yield* updates.check("menu")).checked);
         assert.deepEqual(yield* updates.disabledReason, Option.some(message));
         assert.equal(harness.checkCount(), 0);

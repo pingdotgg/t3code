@@ -107,6 +107,15 @@ export const DesktopRuntimeArchSchema = Schema.Literals(["arm64", "x64", "other"
 export const DesktopThemeSchema = Schema.Literals(["light", "dark", "system"]);
 export const DesktopUpdateChannelSchema = Schema.Literals(["latest", "nightly"]);
 export const DesktopAppStageLabelSchema = Schema.Literals(["Alpha", "Beta", "Dev", "Nightly"]);
+/** Why this build cannot update itself, for clients to show in their own language. */
+export const DesktopUpdateDisabledReasonSchema = Schema.Literals([
+  "policy-off",
+  "no-update-feed",
+  "not-packaged",
+  "disabled-by-env",
+  "linux-needs-package",
+]);
+export type DesktopUpdateDisabledReason = typeof DesktopUpdateDisabledReasonSchema.Type;
 
 export interface DesktopAppBranding {
   baseName: string;
@@ -299,6 +308,8 @@ export interface DesktopUpdateState {
   channelBlockedByPolicy?: true;
   /** The check failed only because this build's track differs from the saved `channel`. */
   trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
+  /** Set while disabled for one of these reasons; `message` keeps the English text. */
+  disabledReason?: DesktopUpdateDisabledReason;
 }
 
 export interface DesktopUpdateReleaseNote {
@@ -344,6 +355,7 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   notAppliedVersion: Schema.optionalKey(Schema.String),
   channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
+  disabledReason: Schema.optionalKey(DesktopUpdateDisabledReasonSchema),
 });
 
 export const DesktopCliCommandStateSchema = Schema.Struct({

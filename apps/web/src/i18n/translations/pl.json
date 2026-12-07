@@ -9572,6 +9572,11 @@
     " i ponownie uruchomić Context Agent?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz."
   ],
   "ead543380f9bccd6": "Zainstalować aktualizację i ponownie uruchomić Context Agent?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz.",
+  "5090bb6f64bd88c0": "Aktualizacje są wyłączone na tym komputerze.",
+  "ea082490e2d242a2": "Automatyczne aktualizacje nie są dostępne, ponieważ nie skonfigurowano źródła aktualizacji.",
+  "8f162d317d1c7dd9": "Automatyczne aktualizacje są dostępne tylko w spakowanych wersjach produkcyjnych.",
+  "2285b4279bb921c5": "Automatyczne aktualizacje są wyłączone przez ustawienie T3CODE_DISABLE_AUTO_UPDATE.",
+  "12d8ea1893037f2e": "Automatyczne aktualizacje w systemie Linux wymagają pakietu AppImage lub .deb.",
   "592fa6b64e637926": "Automatyczne aktualizacje nie są dostępne w tej wersji.",
   "21f3082feec7a4a3": "Aktualizacje niedostępne",
   "785d723afe13e35d": "Sprawdź aktualizacje",

@@ -8615,6 +8615,11 @@
     " och starta om Context Agent?\n\nPågående uppgifter avbryts. Se till att du är redo innan du fortsätter."
   ],
   "ead543380f9bccd6": "Installera uppdateringen och starta om Context Agent?\n\nPågående uppgifter avbryts. Se till att du är redo innan du fortsätter.",
+  "5090bb6f64bd88c0": "Uppdateringar är avstängda på den här datorn.",
+  "ea082490e2d242a2": "Automatiska uppdateringar är inte tillgängliga eftersom inget uppdateringsflöde är konfigurerat.",
+  "8f162d317d1c7dd9": "Automatiska uppdateringar finns bara i paketerade produktionsversioner.",
+  "2285b4279bb921c5": "Automatiska uppdateringar är avstängda av inställningen T3CODE_DISABLE_AUTO_UPDATE.",
+  "12d8ea1893037f2e": "Automatiska uppdateringar på Linux kräver AppImage eller .deb-paketet.",
   "592fa6b64e637926": "Automatiska uppdateringar är inte tillgängliga i den här versionen.",
   "21f3082feec7a4a3": "Uppdateringar är inte tillgängliga",
   "785d723afe13e35d": "Sök efter uppdateringar",

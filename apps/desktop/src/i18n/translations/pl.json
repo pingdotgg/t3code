@@ -142,6 +142,11 @@
     "."
   ],
   "1f5f812f6dfbddce": "Wystąpił nieznany błąd. Spróbuj ponownie później.",
+  "5090bb6f64bd88c0": "Aktualizacje są wyłączone na tym komputerze.",
+  "ea082490e2d242a2": "Automatyczne aktualizacje nie są dostępne, ponieważ nie skonfigurowano źródła aktualizacji.",
+  "8f162d317d1c7dd9": "Automatyczne aktualizacje są dostępne tylko w spakowanych wersjach produkcyjnych.",
+  "2285b4279bb921c5": "Automatyczne aktualizacje są wyłączone przez ustawienie T3CODE_DISABLE_AUTO_UPDATE.",
+  "12d8ea1893037f2e": "Automatyczne aktualizacje w systemie Linux wymagają pakietu AppImage lub .deb.",
   "21f3082feec7a4a3": "Aktualizacje niedostępne",
   "f50c240922fc42a6": "Automatyczne aktualizacje są obecnie niedostępne.",
   "461d2709ee66419a": ["O aplikacji ", ["appName"]],
