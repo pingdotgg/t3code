@@ -286,6 +286,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     target: Schema.Literals(["new", "pull-requests", "issues", "workflows", "usage"]),
   },
   RequestedGoHome: {},
+  /** Setup is done: apps/web lands in the imported project's new thread, or else home. */
+  FinishedWelcome: { project: Schema.NullOr(ScopedProjectRef) },
   /** Leaves Settings or Usage for the page that opened it. */
   RequestedCloseAppModal: {},
   /** The empty workspace's "Start without a project": a draft in the scratch project. */

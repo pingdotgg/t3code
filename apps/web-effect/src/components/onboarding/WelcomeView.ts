@@ -8,7 +8,11 @@ import {
   ProjectId,
   ResolvedKeybindingsConfig,
   EnvironmentId,
+  CommandId,
+  ScopedProjectRef,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import * as Clock from "effect/Clock";
@@ -20,8 +24,6 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { DeclineNavigation } from "../../lib/navigationBlocks.ts";
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
-import * as SidebarApi from "../../services/SidebarApi.ts";
-import { makeInEnvironment } from "../palette/paletteEnvironment.ts";
 import { FolderSearch } from "lucide";
 
 import {
@@ -44,6 +46,12 @@ import {
   groupWelcomeAgents,
   isInstallableDriver,
   setupCommand,
+  EMPTY_IMPORT_PROGRESS,
+  importedThreadTotal,
+  importWarning,
+  landingProject,
+  WelcomeImportProgress,
+  type WelcomeImportWarning,
   type WelcomeAgentState,
 } from "./welcomeLogic.ts";
 
@@ -110,6 +118,16 @@ export const WelcomeModel = Schema.Struct({
   includeUsage: Schema.Boolean,
   /** From Start until the landing: leaving earlier would drop the import or the landing. */
   finishing: Schema.Boolean,
+  /** apps/web's import refs, so a second Start resumes instead of adding the projects again. */
+  importProgress: WelcomeImportProgress,
+  /** The last import's selection, threads it could not bring, and its warning, for the landing. */
+  lastImport: Schema.NullOr(
+    Schema.Struct({
+      selection: Schema.Array(Schema.String),
+      importedProjects: Schema.Number,
+      skippedThreads: Schema.Number,
+    }),
+  ),
 });
 export type WelcomeModel = typeof WelcomeModel.Type;
 
@@ -149,15 +167,23 @@ export const WelcomeMessage = UiSchema.TaggedEnum({
   ToggledReviewProjects: {},
   PressedSelectNoProjects: {},
   PressedStart: {},
-  CompletedOnboarding: {},
+  /** The import ran: what it brought, kept for a second Start, and what it could not. */
+  FinishedImport: {
+    progress: WelcomeImportProgress,
+    selection: Schema.Array(Schema.String),
+    importedProjects: Schema.Number,
+    skippedThreads: Schema.Number,
+  },
+  CompletedOnboarding: { project: Schema.NullOr(ScopedProjectRef) },
+  FailedCompleteSetup: {},
   /** A navigation tried to leave while setup was finishing; the page holds. */
   TriedLeavingWhileFinishing: {},
 });
 export type WelcomeMessage = typeof WelcomeMessage.Type;
 
 export const WelcomeEvents = UiSchema.TaggedEnum({
-  /** Setup is done; the app moves on to its home. */
-  Finished: {},
+  /** Setup is done; the app lands in the imported project, or else its home. */
+  Finished: { project: Schema.NullOr(ScopedProjectRef) },
   RequestedOpenProviderSettings: {},
 });
 export type WelcomeEvents = typeof WelcomeEvents.Type;
@@ -206,6 +232,28 @@ const noUnloadWarning = Stream.callback<never>(() =>
     ),
   ),
 );
+
+/** apps/web's runImport warning, in its words. */
+const importWarningText = (m: Messages, warning: WelcomeImportWarning) => {
+  switch (warning.kind) {
+    case "imported-and-skipped":
+      return `${m(
+        msg`${plural({ count: warning.imported }, { one: gtPart`Imported ${{ count: warning.imported }} thread.`, other: gtPart`Imported ${{ count: warning.imported }} threads.` })}`,
+      )} ${m(
+        msg`${plural({ count: warning.skipped }, { one: gtPart`${{ count: warning.skipped }} thread could not be imported.`, other: gtPart`${{ count: warning.skipped }} threads could not be imported.` })}`,
+      )}`;
+    case "skipped":
+      return m(
+        msg`${plural({ count: warning.skipped }, { one: gtPart`${{ count: warning.skipped }} thread could not be imported.`, other: gtPart`${{ count: warning.skipped }} threads could not be imported.` })}`,
+      );
+    case "some-history-missing":
+      return m(
+        msg`${plural({ count: warning.imported }, { one: gtPart`Imported ${{ count: warning.imported }} thread. Some thread history could not be imported.`, other: gtPart`Imported ${{ count: warning.imported }} threads. Some thread history could not be imported.` })}`,
+      );
+    case "nothing-imported":
+      return m(msg("Could not import thread history."));
+  }
+};
 
 /** The project-import section, which `#projects:<environment>` scrolls to. */
 const ProjectsSection = Html.ref("WelcomeProjectsSection", "section");
@@ -393,45 +441,130 @@ class UseExistingCli extends Command.Service<UseExistingCli>()("onboarding/UseEx
   );
 }
 
-/** Adds the picked projects, imports their threads, and marks setup done. */
-class ImportAndStart extends Command.Service<ImportAndStart>()("onboarding/ImportAndStart", {
-  args: { environmentId: Environment, projects: Schema.Array(ImportProject) },
+/**
+ * apps/web's runImport: adds each picked project (with ids kept from an earlier Start, so a retry
+ * sends the same command) and imports its threads. A project that fails is left for the next
+ * Start; the rest go on. Projects an earlier Start finished are skipped.
+ */
+export class RunImport extends Command.Service<RunImport>()("onboarding/RunImport", {
+  args: {
+    environmentId: Environment,
+    /** Whose project list an earlier, cut-short Start's project is found in. */
+    listedIn: Schema.NullOr(EnvironmentId),
+    projects: Schema.Array(ImportProject),
+    progress: WelcomeImportProgress,
+  },
   success: WelcomeMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const apiIn = yield* OnboardingApi.forEnvironment;
-      const inEnvironment = yield* makeInEnvironment;
-      const rootSidebar = yield* SidebarApi.SidebarApi;
-      return ({ environmentId, projects }) =>
+      return ({ environmentId, listedIn, projects, progress: start }) =>
         Effect.gen(function* () {
           const api = yield* apiIn(environmentId);
-          const addProject = (input: { readonly workspaceRoot: string; readonly title: string }) =>
-            environmentId === null
-              ? rootSidebar.addProject(input)
-              : inEnvironment(
-                  environmentId,
-                  Effect.flatMap(Effect.service(SidebarApi.SidebarApi), (sidebar) =>
-                    sidebar.addProject(input),
-                  ),
-                );
+          const attempts = { ...start.attempts };
+          const imported = { ...start.imported };
+          const withHistory = { ...start.withHistory };
+          const threads = { ...start.threads };
+          let importedProjects = projects.filter(
+            (project) => imported[project.path] !== undefined,
+          ).length;
+          let skippedThreads = 0;
           for (const project of projects) {
-            const projectId =
+            if (imported[project.path] !== undefined) continue;
+            let projectId =
               project.projectId ??
-              (yield* addProject({ workspaceRoot: project.path, title: project.title }));
-            yield* api.importThreads({ projectId, workspaceRoot: project.path });
+              (listedIn === null
+                ? null
+                : Option.getOrNull(yield* api.projectAt(listedIn, project.path)));
+            if (projectId === null) {
+              const fresh = ProjectId.make(SecureRandom.uuidV4Unsafe());
+              const ids = attempts[project.path] ?? {
+                projectId: fresh,
+                commandId: CommandId.make(`onboarding:project:create:${fresh}`),
+              };
+              attempts[project.path] = ids;
+              projectId = ids.projectId;
+              const created = yield* Effect.exit(
+                api.createProject({
+                  projectId,
+                  commandId: ids.commandId,
+                  title: project.title,
+                  workspaceRoot: project.path,
+                }),
+              );
+              if (created._tag === "Failure") {
+                delete attempts[project.path];
+                continue;
+              }
+            }
+            const result = yield* Effect.exit(
+              api.importThreads({ projectId, workspaceRoot: project.path }),
+            );
+            if (result._tag === "Failure") {
+              delete attempts[project.path];
+              continue;
+            }
+            threads[project.path] = (threads[project.path] ?? 0) + result.value.importedCount;
+            skippedThreads += result.value.skippedCount;
+            if (result.value.importedCount > 0) withHistory[project.path] = projectId;
+            if (result.value.skippedCount === 0) {
+              importedProjects += 1;
+              imported[project.path] = projectId;
+            }
           }
-          yield* api.completeOnboarding;
-          return WelcomeMessage.CompletedOnboarding();
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.succeed(
-              error._tag === "SidebarRequestError"
-                ? WelcomeMessage.FailedAction({ message: SidebarApi.sidebarErrorText(error) })
-                : failed(error),
+          return WelcomeMessage.FinishedImport({
+            progress: { attempts, imported, withHistory, threads },
+            selection: projects.map((project) => project.path),
+            importedProjects,
+            skippedThreads,
+          });
+        });
+    }),
+  );
+}
+
+// apps/web's waitForProject: a project that never reaches the client finishes setup without
+// landing in it.
+const PROJECT_ARRIVAL_TIMEOUT = "10 seconds";
+
+/**
+ * apps/web's finishAfterImport and finish: waits for the landing project to reach this client,
+ * then marks setup done.
+ */
+export class CompleteSetup extends Command.Service<CompleteSetup>()("onboarding/CompleteSetup", {
+  args: {
+    /** Where the landing project lives; null without a known computer, which cannot land. */
+    environmentId: Schema.NullOr(EnvironmentId),
+    onboardingEnvironmentId: Environment,
+    landing: Schema.NullOr(ProjectId),
+  },
+  success: WelcomeMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const apiIn = yield* OnboardingApi.forEnvironment;
+      return ({ environmentId, onboardingEnvironmentId, landing }) =>
+        Effect.gen(function* () {
+          const api = yield* apiIn(onboardingEnvironmentId);
+          const arrived =
+            landing === null || environmentId === null
+              ? null
+              : (yield* api.awaitProject(environmentId, landing, PROJECT_ARRIVAL_TIMEOUT))
+                ? landing
+                : null;
+          return yield* api.completeOnboarding.pipe(
+            Effect.as(
+              WelcomeMessage.CompletedOnboarding({
+                project:
+                  arrived === null || environmentId === null
+                    ? null
+                    : { environmentId, projectId: arrived },
+              }),
             ),
-          ),
-        );
+            Effect.orElseSucceed(() => WelcomeMessage.FailedCompleteSetup()),
+          );
+        });
     }),
   );
 }
@@ -506,6 +639,8 @@ export const WelcomeView = Html.component({
         scanRequested: false,
         includeUsage: true,
         finishing: false,
+        importProgress: EMPTY_IMPORT_PROGRESS,
+        lastImport: null,
       }).run(ReadResumeHash.make({})),
     update: {
       // apps/web's welcome route: `#agents:<env>` and `#projects:<env>` set up that computer once
@@ -515,7 +650,9 @@ export const WelcomeView = Html.component({
         const named =
           reviewProjects || hash.startsWith("agents:") ? hash.slice(hash.indexOf(":") + 1) : null;
         const known = $.props.environmentIds.find((id) => id === named) ?? null;
-        if (known === null && reviewProjects) return $.emit(WelcomeEvents.Finished());
+        if (known === null && reviewProjects) {
+          return $.emit(WelcomeEvents.Finished({ project: null }));
+        }
         const environmentId = known ?? $.props.primaryEnvironmentId;
         const step = $.evolve({ environmentId }).run(
           LoadWelcome.make({ environmentId, refresh: true }),
@@ -664,12 +801,88 @@ export const WelcomeView = Html.component({
             title: candidate.title,
             projectId: candidate.projectId ?? null,
           }));
+        if ($.model.finishing) return $.model;
         return $.evolve({ actionError: null, finishing: true }).run(
-          ImportAndStart.make({ environmentId: $.model.environmentId, projects }),
+          RunImport.make({
+            environmentId: $.model.environmentId,
+            listedIn: $.model.environmentId ?? $.props.primaryEnvironmentId,
+            projects,
+            progress: $.model.importProgress,
+          }),
+        );
+      },
+      FinishedImport: ($, { progress, selection, importedProjects, skippedThreads }) => {
+        const environmentId = $.model.environmentId ?? $.props.primaryEnvironmentId;
+        const landing = landingProject(selection, progress);
+        return $.evolve({
+          importProgress: progress,
+          lastImport: { selection, importedProjects, skippedThreads },
+        }).run(
+          CompleteSetup.make({
+            environmentId,
+            onboardingEnvironmentId: $.model.environmentId,
+            landing,
+          }),
         );
       },
       // The hold ends before the landing, so the landing's own navigation goes through.
-      CompletedOnboarding: ($) => $.evolve({ finishing: false }).emit(WelcomeEvents.Finished()),
+      CompletedOnboarding: ($, { project }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        const last = $.model.lastImport;
+        const importedThreads =
+          last === null ? 0 : importedThreadTotal(last.selection, $.model.importProgress);
+        const warning =
+          last === null
+            ? null
+            : importWarning({
+                selected: last.selection.length,
+                importedProjects: last.importedProjects,
+                importedThreads,
+                skippedThreads: last.skippedThreads,
+              });
+        const step = $.evolve({
+          finishing: false,
+          importProgress: EMPTY_IMPORT_PROGRESS,
+          lastImport: null,
+        }).emit(WelcomeEvents.Finished({ project }));
+        if (warning !== null) {
+          return step.send(
+            Toast.Owner,
+            Toast.add({
+              id: "welcome-import-warning",
+              variant: "warning",
+              title: m(msg("Some history was not imported")),
+              description: importWarningText(m, warning),
+              timeout: 0,
+            }),
+          );
+        }
+        return importedThreads > 0
+          ? step.send(
+              Toast.Owner,
+              Toast.add({
+                id: "welcome-import-success",
+                variant: "success",
+                title: m(
+                  msg`${plural({ count: importedThreads }, { one: gtPart`Imported ${{ count: importedThreads }} thread`, other: gtPart`Imported ${{ count: importedThreads }} threads` })}`,
+                ),
+              }),
+            )
+          : step;
+      },
+      // apps/web's finish failure: the import's progress stays, so Start again resumes it.
+      FailedCompleteSetup: ($) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.evolve({ finishing: false }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "welcome-complete-error",
+            variant: "error",
+            title: m(msg("Could not finish setup")),
+            description: m(msg("Your settings could not be saved. Try again.")),
+          }),
+        );
+      },
       TriedLeavingWhileFinishing: ($) =>
         $.send(
           Toast.Owner,
@@ -720,7 +933,7 @@ export const WelcomeView = Html.component({
       );
       const groups = groupWelcomeAgents(model.providers);
       const agentReady = groups.readyCount > 0;
-      const starting = h.isRunning(ImportAndStart);
+      const starting = model.finishing;
       const rechecking = h.isRunning(LoadWelcome);
       const busy =
         h.isRunning(RunSetupCommand) ||
@@ -1359,6 +1572,7 @@ export const WelcomeView = Html.component({
     Component.provide(TurnOnProvider.layer),
     Component.provide(StartChatGptSignIn.layer),
     Component.provide(UseExistingCli.layer),
-    Component.provide(ImportAndStart.layer),
+    Component.provide(RunImport.layer),
+    Component.provide(CompleteSetup.layer),
     Component.provide(DeclineNavigation.layer),
   );

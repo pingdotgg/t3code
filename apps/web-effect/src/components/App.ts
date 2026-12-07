@@ -1409,6 +1409,18 @@ export const AppNoDeps = Html.component({
         $.run(
           Router.replace(AppRoute, homeRoute(stateOf($.model, $.queries))).pipe(Command.asNoop),
         ),
+      // apps/web's welcome onDone: a new thread in the project it imported, in place of the page.
+      FinishedWelcome: ($, { project }) =>
+        $.run(
+          Router.replace(
+            AppRoute,
+            project === null
+              ? homeRoute(stateOf($.model, $.queries))
+              : AppRoute.NewThread({
+                  search: { env: project.environmentId, project: project.projectId },
+                }),
+          ).pipe(Command.asNoop),
+        ),
       RequestedCloseAppModal: ($) => $.run(CloseAppModal.make({})),
       SucceededCreateThread: ($, { thread }) =>
         $.run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop)),

@@ -245,7 +245,7 @@ export function AppView(
         },
         onEmit: (event) =>
           event._tag === "Finished"
-            ? AppMessage.RequestedGoHome()
+            ? AppMessage.FinishedWelcome({ project: event.project })
             : AppMessage.RequestedSettingsSection({ section: "providers" }),
       }),
       hasCloudPublicConfig()

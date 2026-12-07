@@ -7,6 +7,7 @@ import {
   AuthMcpApprovalRedirect,
   AuthMcpAuthorizationRequest,
   AuthSessionState,
+  type CommandId,
   DEFAULT_TERMINAL_ID,
   type EnvironmentId,
   GUEST_HISTORY_ROUTE,
@@ -28,6 +29,10 @@ import {
   GuestShareId,
   withProviderUsageAccess,
 } from "@t3tools/contracts";
+import * as Operations from "@t3tools/client-runtime/operations";
+import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
+import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
+import * as Duration from "effect/Duration";
 import { msg } from "gt-i18n";
 import { withDetail } from "../i18n/messages.ts";
 import * as Context from "effect/Context";
@@ -96,6 +101,7 @@ const ONBOARDING_FAILURES = {
   startSignIn: "Start sign-in failed",
   signInUpdates: "Sign-in updates failed",
   importThreads: "Import threads failed",
+  createProject: "Add project failed",
 } as const;
 
 /** The UI words these by the underlying failure's own message, as the server sent it. */
@@ -113,6 +119,7 @@ class OnboardingRequestError extends Schema.TaggedError<OnboardingRequestError>(
       "startSignIn",
       "signInUpdates",
       "importThreads",
+      "createProject",
     ]),
     cause: Schema.Defect(),
   },
@@ -277,11 +284,41 @@ export class OnboardingApi extends Context.Service<
     readonly signInUpdates: (
       instanceId: ProviderInstanceId,
     ) => Stream.Stream<WelcomeSignIn, OnboardingError>;
-    /** Brings an agent's past sessions for a project into T3 Code as threads. */
+    /**
+     * Brings an agent's past sessions for a project into T3 Code as threads: how many came, and
+     * how many could not.
+     */
     readonly importThreads: (input: {
       readonly projectId: ProjectId;
       readonly workspaceRoot: string;
-    }) => Effect.Effect<number, OnboardingError>;
+    }) => Effect.Effect<
+      { readonly importedCount: number; readonly skippedCount: number },
+      OnboardingError
+    >;
+    /**
+     * apps/web's onboarding project create: with the caller's ids, so a second Start sends the
+     * same command, and without creating a missing folder.
+     */
+    readonly createProject: (input: {
+      readonly projectId: ProjectId;
+      readonly commandId: CommandId;
+      readonly title: string;
+      readonly workspaceRoot: string;
+    }) => Effect.Effect<void, OnboardingError>;
+    /**
+     * apps/web's waitForProject: whether the project reached this client's list within
+     * `timeout`, so setup can land in it.
+     */
+    /** apps/web's resolveOnboardingProjectId fallback: the listed project at `path`, if any. */
+    readonly projectAt: (
+      environmentId: EnvironmentId,
+      path: string,
+    ) => Effect.Effect<Option.Option<ProjectId>>;
+    readonly awaitProject: (
+      environmentId: EnvironmentId,
+      projectId: ProjectId,
+      timeout: Duration.Input,
+    ) => Effect.Effect<boolean>;
   }
 >()("@t3tools/web-effect/services/OnboardingApi") {}
 
@@ -734,7 +771,30 @@ const make = Effect.gen(function* () {
           (cause) => new OnboardingRequestError({ operation: "importThreads", cause }),
         ),
       );
-      return result.importedCount;
+      return { importedCount: result.importedCount, skippedCount: result.skippedCount };
+    }),
+    createProject: Effect.fn("OnboardingApi.createProject")(function* (input: {
+      readonly projectId: ProjectId;
+      readonly commandId: CommandId;
+      readonly title: string;
+      readonly workspaceRoot: string;
+    }) {
+      yield* rpc
+        .run(
+          Operations.createProject({
+            projectId: input.projectId,
+            commandId: input.commandId,
+            title: input.title,
+            workspaceRoot: input.workspaceRoot,
+            createWorkspaceRootIfMissing: false,
+            defaultModelSelection: null,
+          }),
+        )
+        .pipe(
+          Effect.mapError(
+            (cause) => new OnboardingRequestError({ operation: "createProject", cause }),
+          ),
+        );
     }),
     completeOnboarding: Effect.flatMap(DateTime.now, (at) =>
       settings.updateClientSettings({ onboardingCompletedAt: DateTime.formatIso(at) }),
@@ -742,7 +802,44 @@ const make = Effect.gen(function* () {
   };
 });
 
-export const layer = Layer.effect(OnboardingApi, make);
+/** Reads of the app's shells, which every environment shares. */
+const makeShellReads = Effect.map(EnvironmentShells.EnvironmentShells, (shells) => ({
+  projectAt: Effect.fn("OnboardingApi.projectAt")(function* (
+    environmentId: EnvironmentId,
+    path: string,
+  ) {
+    const state = yield* Stream.runHead(shells.changes(environmentId));
+    return Option.flatMap(
+      Option.flatMap(state, (current) => current.snapshot),
+      (snapshot) => Option.fromNullishOr(findProjectByPath(snapshot.projects, path)?.id),
+    );
+  }),
+  // apps/web's waitForProject.
+  awaitProject: Effect.fn("OnboardingApi.awaitProject")(function* (
+    environmentId: EnvironmentId,
+    projectId: ProjectId,
+    timeout: Duration.Input,
+  ) {
+    const found = yield* shells.changes(environmentId).pipe(
+      Stream.filter((state) =>
+        Option.exists(state.snapshot, (snapshot) =>
+          snapshot.projects.some((project) => project.id === projectId),
+        ),
+      ),
+      Stream.runHead,
+      Effect.timeoutOption(timeout),
+    );
+    return Option.isSome(Option.flatten(found));
+  }),
+}));
+
+export const layer = Layer.effect(
+  OnboardingApi,
+  Effect.gen(function* () {
+    const api = yield* make;
+    return OnboardingApi.of({ ...api, ...(yield* makeShellReads) });
+  }),
+);
 
 /**
  * Welcome sets up any known computer, as apps/web's WelcomePage takes an `environmentId`: the
@@ -762,6 +859,14 @@ export const forEnvironment = Effect.gen(function* () {
             : make.pipe(
                 Effect.provideService(SettingsCoreApi.SettingsCoreApi, settings),
                 Effect.provide(environments.get(environmentId)),
+                // The root's shells serve every environment.
+                Effect.map((api) =>
+                  OnboardingApi.of({
+                    ...api,
+                    projectAt: root.projectAt,
+                    awaitProject: root.awaitProject,
+                  }),
+                ),
               ),
         );
 });
