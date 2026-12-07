@@ -391,6 +391,47 @@ it.live("adopts the checkouts a project's own layout command makes, and runs its
   ),
 );
 
+it.live("adopts and restores layout worktrees with relative gitdir backlinks", (ctx) =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const [, major = 0, minor = 0] = (
+        /(\d+)\.(\d+)/u.exec(yield* run(tmp, "--version")) ?? []
+      ).map(Number);
+      if (major < 2 || (major === 2 && minor < 48))
+        return ctx.skip("Needs Git 2.48 or later for relative worktree paths.");
+
+      const project = yield* repository("project");
+      yield* run(project, "config", "worktree.useRelativePaths", "true");
+      yield* run(project, "branch", "feature");
+      yield* fileSystem.writeFileString(
+        path.join(project, "layout.cjs"),
+        'require("node:child_process").execFileSync("git", ["worktree", "add", "-q", process.env.T3_WORKTREE_PROJECT_PATH, process.env.T3_WORKTREE_BRANCH]);',
+      );
+      yield* fileSystem.writeFileString(
+        path.join(project, "t3.json"),
+        JSON.stringify({ worktreeLayout: { create: "node layout.cjs" } }),
+      );
+      state.workspaceRoot = project;
+      yield* approveLayoutCommands;
+
+      const { taskFolder } = yield* create("feature");
+      assert.isTrue(taskFolder.projectIsWorktree);
+      const adminDir = yield* run(taskFolder.projectPath, "rev-parse", "--absolute-git-dir");
+      const backlink = (yield* fileSystem.readFileString(path.join(adminDir, "gitdir"))).trim();
+      assert.isFalse(path.isAbsolute(backlink));
+
+      yield* run(project, "worktree", "remove", taskFolder.projectPath);
+      yield* (yield* TaskFolders.TaskFolders).restore({
+        taskFolder,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("the layout command restores the worktree"),
+      });
+    }),
+  ),
+);
+
 it.live("keeps a checkout that gained work while its folder's remove command waited its turn", () =>
   withState((state) =>
     Effect.gen(function* () {

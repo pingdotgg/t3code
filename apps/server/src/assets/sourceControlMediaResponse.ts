@@ -8,7 +8,13 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
-const FORWARDED_REQUEST_HEADERS = ["range", "if-range"] as const;
+const FORWARDED_REQUEST_HEADERS = [
+  "range",
+  "if-range",
+  "if-none-match",
+  "if-modified-since",
+] as const;
+const FORWARDED_304_RESPONSE_HEADERS = ["etag", "last-modified"] as const;
 const FORWARDED_RESPONSE_HEADERS = [
   "content-type",
   "content-length",
@@ -102,6 +108,27 @@ export const sourceControlMediaResponse = Effect.fn(
       headers,
     });
   }
+  const cacheControlFor = (receivedAt: number) => {
+    const maxAge = Math.floor(
+      Math.min(
+        (asset.expiresAt - receivedAt) / 1000,
+        upstreamFreshSeconds(
+          response.headers,
+          media.immutable === true,
+          Math.ceil((receivedAt - requestedAt) / 1000),
+        ),
+      ),
+    );
+    return maxAge > 0 ? `private, max-age=${maxAge}` : NO_STORE;
+  };
+  if (response.status === 304) {
+    for (const name of FORWARDED_304_RESPONSE_HEADERS) {
+      const value = response.headers[name];
+      if (value !== undefined) headers[name] = value;
+    }
+    headers["cache-control"] = cacheControlFor(yield* Clock.currentTimeMillis);
+    return HttpServerResponse.empty({ status: 304, headers });
+  }
   const upstreamType =
     response.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   const contentType = MEDIA_CONTENT_TYPE_PATTERN.test(upstreamType)
@@ -116,18 +143,7 @@ export const sourceControlMediaResponse = Effect.fn(
   }
   headers["content-type"] = contentType;
   // Measured after the upstream answered: a slow upstream uses up both lifetimes.
-  const receivedAt = yield* Clock.currentTimeMillis;
-  const maxAge = Math.floor(
-    Math.min(
-      (asset.expiresAt - receivedAt) / 1000,
-      upstreamFreshSeconds(
-        response.headers,
-        media.immutable === true,
-        Math.ceil((receivedAt - requestedAt) / 1000),
-      ),
-    ),
-  );
-  if (maxAge > 0) headers["cache-control"] = `private, max-age=${maxAge}`;
+  headers["cache-control"] = cacheControlFor(yield* Clock.currentTimeMillis);
   if (contentType === SVG_CONTENT_TYPE) {
     headers["content-security-policy"] = SVG_CONTENT_SECURITY_POLICY;
   }

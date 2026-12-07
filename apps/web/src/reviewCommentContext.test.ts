@@ -1,7 +1,16 @@
 import { hydratePartialDiff } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
+import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
+import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { describe, expect, it } from "vite-plus/test";
 
+import {
+  buildAskAboutGuideStopHandoff,
+  buildPullRequestCommentContext,
+  buildPullRequestContext,
+  buildPullRequestReferenceContext,
+} from "./components/pullRequest/pullRequestDetail.logic";
+import { reviewCommentContextRecord, reviewCommentFromRecord } from "./lib/composerContextRecords";
 import {
   buildDiffReviewComment,
   buildFileReviewComment,
@@ -28,6 +37,20 @@ describe("review comment context parsing", () => {
     expect(formatReviewCommentFence(comment.fenceLanguage!, comment.diff)).toBe(
       `\`\`\`\`ts\n${contents}\n\`\`\`\``,
     );
+  });
+  it("quotes the commented lines of a file that breaks lines with a lone CR or CRLF", () => {
+    const lines = ["const a = 1;", "const b = 2;", "const c = 3;"];
+    for (const lineBreak of ["\r", "\r\n"]) {
+      const comment = buildFileReviewComment({
+        id: "comment-cr",
+        filePath: "src/server.ts",
+        startLine: 2,
+        endLine: 3,
+        text: "Check these",
+        contents: `${lines.join(lineBreak)}${lineBreak}`,
+      });
+      expect(comment.diff).toBe("const b = 2;\nconst c = 3;");
+    }
   });
   it("formats mixed diff-side selections with the mobile review-comment contract", () => {
     const [fileDiff] = parsePatchFiles(
@@ -187,5 +210,122 @@ describe("review comment context parsing", () => {
     expect(
       resolveDiffReviewAnchor(fileDiff, { start: 2, side: "additions", end: 22 }, true),
     ).toEqual({ position: { kind: "added", newLine: 22 } });
+  });
+
+  it("distinguishes user-typed PR Code-tab comments from generated PR context and imported findings", () => {
+    const [fileDiff] = parsePatchFiles(
+      [
+        "diff --git a/src/math.ts b/src/math.ts",
+        "--- a/src/math.ts",
+        "+++ b/src/math.ts",
+        "@@ -1,1 +1,1 @@",
+        "-const formula = '$x$';",
+        "+const formula = '$x^2$';",
+      ].join("\n"),
+      { cacheKeyPrefix: "review-user-authored-test" },
+    )[0]!.files;
+
+    const typedPrSelection = buildDiffReviewComment({
+      id: `pull-request-selection:${diffReviewSelectionId("src/math.ts", {
+        start: 1,
+        side: "additions",
+        end: 1,
+      })}`,
+      sectionId: "pull-request:42",
+      sectionTitle: "PR #42 review",
+      filePath: "src/math.ts",
+      fileDiff: fileDiff!,
+      range: { start: 1, side: "additions", end: 1 },
+      text: "Keep `$x^2$` literal: $x^2$",
+    })!;
+    const typedPrSelectionRecord = reviewCommentContextRecord(typedPrSelection);
+    const roundTrippedPrSelection = reviewCommentFromRecord(typedPrSelectionRecord);
+
+    const fileComment = buildFileReviewComment({
+      id: "file-comment:1",
+      filePath: "src/math.ts",
+      startLine: 1,
+      endLine: 1,
+      text: "Check $x^2$",
+      contents: "const formula = '$x^2$';",
+    });
+
+    const prMetadata = {
+      number: 42,
+      title: "Fix $x^2$ parsing",
+      url: "https://github.com/pingdotgg/t3code/pull/42",
+      headBranch: "fix/math",
+      baseBranch: "main",
+      state: "open" as const,
+      isDraft: false,
+    };
+    const generatedPrSummary = buildPullRequestContext(prMetadata);
+    const generatedPrReference = buildPullRequestReferenceContext(prMetadata);
+    const importedPrComment = buildPullRequestCommentContext(
+      { ...prMetadata, reviewThreads: [] },
+      {
+        kind: "comment",
+        comment: {
+          id: "comment-1",
+          kind: "issue-comment",
+          author: { login: "reviewer", name: null, avatarUrl: null },
+          body: "Formula $x^2$ should render.",
+          createdAt: "2026-12-06T00:00:00.000Z",
+          url: "https://github.com/pingdotgg/t3code/pull/42#issuecomment-1",
+          path: null,
+          reviewState: null,
+        },
+      },
+    )!;
+    const importedPrFinding = {
+      id: "pull-request-finding:PRRT_123",
+      sectionId: "pull-request:42",
+      sectionTitle: "PR #42 review",
+      filePath: "src/math.ts",
+      startIndex: 0,
+      endIndex: 0,
+      rangeLabel: "L1",
+      text: "Bot finding with $x^2$",
+      diff: "",
+    };
+    const guideStop = buildAskAboutGuideStopHandoff({
+      ...prMetadata,
+      stop: {
+        index: 0,
+        title: "Math handling",
+        summary: "Guide summary with $x^2$",
+        attention: null,
+        excerpts: [],
+      },
+      question: "Explain this",
+    }).reviewComments[1]!;
+
+    for (const userAuthored of [
+      fileComment,
+      typedPrSelection,
+      typedPrSelectionRecord,
+      { ...typedPrSelection, id: typedPrSelectionRecord.contextId },
+      roundTrippedPrSelection,
+    ]) {
+      expect(isUserAuthoredReviewComment(userAuthored)).toBe(true);
+    }
+
+    for (const generated of [
+      pullRequestComposerContext(prMetadata, "550e8400-e29b-41d4-a716-446655440001"),
+      generatedPrSummary,
+      reviewCommentContextRecord(generatedPrSummary),
+      generatedPrReference,
+      reviewCommentContextRecord(generatedPrReference),
+      importedPrComment,
+      reviewCommentContextRecord(importedPrComment),
+      { ...importedPrComment, id: reviewCommentContextRecord(importedPrComment).contextId },
+      reviewCommentContextRecord(importedPrFinding),
+      { ...importedPrFinding, id: reviewCommentContextRecord(importedPrFinding).contextId },
+      guideStop,
+      reviewCommentContextRecord(guideStop),
+      { ...guideStop, id: reviewCommentContextRecord(guideStop).contextId },
+    ]) {
+      expect(isUserAuthoredReviewComment(generated)).toBe(false);
+    }
   });
 });
