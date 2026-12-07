@@ -29,6 +29,7 @@ import {
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request } from "../rpc/client.ts";
 
@@ -240,7 +241,7 @@ type IssueListRefreshMode = "manual" | "background";
  * the page, which knows which listings it is showing.
  */
 export function createIssueEnvironmentAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | PullRequestRefreshes | R, E>,
 ) {
   const commandScheduler = createAtomCommandScheduler();
   const serialPerEnvironment = {

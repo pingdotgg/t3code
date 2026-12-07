@@ -71,6 +71,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import { createLinkedPullRequestSummaryAtomFamily } from "./pullRequests.ts";
+import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import * as EnvironmentServers from "./environmentServers.ts";
@@ -287,6 +288,11 @@ const makeRpcRuntime = Effect.fn("WireEfficiency.makeRpcRuntime")(function* (
       Layer.provideMerge(
         Layer.mergeAll(
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+          PullRequestRefreshes.layer.pipe(
+            Layer.provide(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+            ),
+          ),
           Layer.succeed(Persistence.EnvironmentCacheStore, NOOP_CACHE_STORE),
           Layer.succeed(EnvironmentQueryStore, null),
         ),

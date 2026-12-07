@@ -419,6 +419,9 @@ const makeTestRuntime = Effect.fn("makeTestRuntime")(function* (
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
           Layer.succeed(PullRequestDiffLoader.PullRequestDiffLoader, diffLoader),
           Layer.succeed(EnvironmentQueryStore, queryStore),
+          ...(routingPermissions === undefined
+            ? []
+            : [Layer.succeed(PullRequestRoutingPermissions, routingPermissions)]),
         ),
       ),
     ),
