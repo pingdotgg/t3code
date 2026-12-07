@@ -1,9 +1,8 @@
 import { isDraftThreadRoute } from "./thread-route-state";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
+import { msg, useGT, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
   useFocusEffect,
@@ -11,7 +10,6 @@ import {
   useNavigation,
   type StaticScreenProps,
 } from "@react-navigation/native";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
@@ -19,9 +17,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { resolveEnvironmentMachineKind, type EnvironmentId } from "@t3tools/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { useCallback, useEffect, useRef } from "react";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
@@ -29,7 +26,6 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
-import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -42,8 +38,14 @@ import { useWorkspaceState } from "../../state/workspace";
 import { useIncomingShare } from "../sharing/IncomingShareProvider";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import { resolveNewTaskScratchOption } from "./new-task-project-selection";
-import { orderNewTaskProjectsByRecency } from "./newTaskProjectOrder";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import {
+  NewTaskEnvironmentChips,
+  NewTaskHeader,
+  NewTaskProjectList,
+  withNewTaskListInsets,
+  useNewTaskEnvironmentPicker,
+} from "./NewTaskRouteScreen.halo";
 
 type NewTaskRouteParams = {
   readonly incomingShareId?: string | string[];
@@ -122,39 +124,11 @@ function deriveProjectEmptyState(
   };
 }
 
-function NewTaskHeader(props: {
-  readonly title: string;
-  readonly subtitle: string | null;
-  readonly onClose: () => void;
-  readonly onConfirm: () => void;
-}) {
-  const gt = useGT();
-  return (
-    <AppBar
-      title={props.title}
-      subtitle={props.subtitle ?? undefined}
-      hideBottomBorder
-      onClose={props.onClose}
-      confirm={{
-        label: gt`Done`,
-        onPress: props.onConfirm,
-      }}
-    />
-  );
-}
-
 export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRouteParams | undefined>) {
   const gt = useGT();
   const m = useMessages();
   const projects = useProjects();
-  const {
-    projectScopes,
-    selectedEnvironmentId,
-    selectedProject,
-    isScratchDraft,
-    threads: threadShells,
-    setProject,
-  } = useNewTaskFlow();
+  const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -207,21 +181,15 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       ) ?? null)
     : null;
   const { connectedEnvironments } = useRemoteConnectionStatus();
-  const [chosenEnvironmentId, setChosenEnvironmentId] = useState<EnvironmentId | null>(null);
-  const activeEnvironmentId =
-    chosenEnvironmentId &&
-    connectedEnvironments.some((environment) => environment.environmentId === chosenEnvironmentId)
-      ? chosenEnvironmentId
-      : (selectedEnvironmentId ?? connectedEnvironments[0]?.environmentId ?? null);
   const connectedEnvironmentIds = new Set(
     connectedEnvironments
       .filter((environment) => environment.connectionState === "connected")
       .map((environment) => environment.environmentId),
   );
-  const visibleProjects = orderNewTaskProjectsByRecency({
-    scopes: listScopes,
-    threads: threadShells ?? [],
-    activeEnvironmentId,
+  const environmentPicker = useNewTaskEnvironmentPicker({
+    selectedEnvironmentId,
+    listScopes,
+    connectedEnvironments,
     connectedEnvironmentIds,
   });
   const openScratch = useAtomCommand(projectEnvironment.openScratch, {
@@ -232,7 +200,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       ? resolveNewTaskScratchOption({
           environments: connectedEnvironments,
           serverConfigs,
-          selectedEnvironmentId: activeEnvironmentId,
+          selectedEnvironmentId: environmentPicker.activeEnvironmentId,
         })
       : null;
   const canStartScratch = scratchOption?.ready === true;
@@ -359,41 +327,20 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     });
   }, [incomingShare, isFocused, reservedDestinationProject, selectDetail]);
 
-  const goBack = () => {
-    if (navigation.canGoBack()) navigation.goBack();
-    else navigation.getParent()?.goBack();
-  };
-  const handleConfirm = () => {
-    if (reservedDestinationProject !== null) {
-      goBack();
-      return;
-    }
-    if (activeEnvironmentId !== null && selectedProject?.environmentId !== activeEnvironmentId) {
-      const firstProject = visibleProjects[0]?.target;
-      if (firstProject) {
-        chooseProject(firstProject);
-        return;
-      }
-      if (canStartScratch) {
-        void startScratch();
-        return;
-      }
-    }
-    goBack();
-  };
-  const isScratchSelected =
-    isScratchDraft === true &&
-    (activeEnvironmentId === null || selectedProject?.environmentId === activeEnvironmentId);
-  const showScratchRow = scratchOption !== null && visibleProjects.length > 0;
-  const cardRadiusClass = Platform.OS === "android" ? "rounded-[28px]" : "rounded-[24px]";
-
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <NewTaskHeader
         title={screenTitle}
         subtitle={incomingShareSubtitle}
-        onClose={goBack}
-        onConfirm={handleConfirm}
+        onClose={environmentPicker.goBack}
+        onConfirm={() =>
+          environmentPicker.confirm({
+            hasReservedDestination: reservedDestinationProject !== null,
+            canStartScratch,
+            chooseProject,
+            startScratch,
+          })
+        }
       />
 
       <ScreenContent>
@@ -403,71 +350,24 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           className="flex-1"
-          contentContainerStyle={{
-            gap: 12,
-            paddingBottom:
-              Platform.OS === "ios"
-                ? insets.bottom > 0
-                  ? 12
-                  : 16
-                : Math.max(insets.bottom, 18) + 18,
+          contentContainerStyle={withNewTaskListInsets(insets.bottom, {
+            gap: Platform.OS === "android" ? 8 : 12,
+            paddingBottom: Math.max(insets.bottom, 18) + 18,
             paddingHorizontal: Platform.OS === "android" ? 16 : 20,
-            paddingTop: Platform.OS === "android" ? 12 : 8,
-            ...(Platform.OS === "android" && visibleProjects.length === 0
+            paddingTop: Platform.OS === "android" ? 16 : 8,
+            ...(Platform.OS === "android" && environmentPicker.visibleProjects.length === 0
               ? { flexGrow: 1, justifyContent: "center" as const }
               : {}),
-          }}
+          })}
         >
-          {connectedEnvironments.length > 0 ? (
-            <View className="flex-row flex-wrap items-center gap-2 pb-1">
-              {connectedEnvironments.map((environment) => {
-                const isSelectedEnv = activeEnvironmentId === environment.environmentId;
-                const isConnectedEnv = environment.connectionState === "connected";
-                const envLabel = environment.environmentLabel ?? gt`Environment`;
-                const envServerConfig = serverConfigs.get(environment.environmentId);
-                return (
-                  <Pressable
-                    key={String(environment.environmentId)}
-                    accessibilityRole="button"
-                    accessibilityLabel={envLabel}
-                    accessibilityState={{ selected: isSelectedEnv }}
-                    onPress={() => setChosenEnvironmentId(environment.environmentId)}
-                    className={cn(
-                      "flex-row items-center gap-2 rounded-full px-3.5 py-2 active:opacity-70",
-                      isSelectedEnv && "bg-grouped-card",
-                    )}
-                  >
-                    {isSelectedEnv ? (
-                      <View
-                        className={cn(
-                          "size-1.5 rounded-full",
-                          isConnectedEnv ? "bg-adaptive-emerald-600-400" : "bg-danger-foreground",
-                        )}
-                      />
-                    ) : null}
-                    <EnvironmentMachineSymbol
-                      kind={resolveEnvironmentMachineKind(
-                        envServerConfig?.environment ? envServerConfig : null,
-                      )}
-                      size={14}
-                      tintColorClassName={isSelectedEnv ? "accent-icon" : "accent-icon-muted"}
-                    />
-                    <Text
-                      className={cn(
-                        "text-sm",
-                        isSelectedEnv ? "font-t3-medium text-foreground" : "text-foreground-muted",
-                      )}
-                      numberOfLines={1}
-                    >
-                      {envLabel}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          ) : null}
+          <NewTaskEnvironmentChips
+            connectedEnvironments={connectedEnvironments}
+            serverConfigs={serverConfigs}
+            activeEnvironmentId={environmentPicker.activeEnvironmentId}
+            onChooseEnvironment={environmentPicker.chooseEnvironment}
+          />
 
-          {visibleProjects.length === 0 ? (
+          {environmentPicker.visibleProjects.length === 0 ? (
             <View
               collapsable={false}
               className={cn(
@@ -514,112 +414,18 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               )}
             </View>
           ) : (
-            <View className="gap-2">
-              <View className="flex-row items-center justify-between px-1">
-                <Text className="text-[13px] font-t3-medium text-foreground-muted">
-                  <T>Projects</T>
-                </Text>
-                {catalogState.hasReadyEnvironment ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt`Add project`}
-                    hitSlop={8}
-                    onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
-                    className="items-center justify-center active:opacity-60"
-                  >
-                    <SymbolView
-                      name="plus"
-                      size={14}
-                      tintColorClassName="accent-icon-muted"
-                      type="monochrome"
-                    />
-                  </Pressable>
-                ) : null}
-              </View>
-              <View
-                collapsable={false}
-                className={cn(
-                  "overflow-hidden border border-border-subtle bg-grouped-card",
-                  cardRadiusClass,
-                )}
-              >
-                {showScratchRow ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt`No project`}
-                    accessibilityState={{ selected: isScratchSelected }}
-                    disabled={!canStartScratch}
-                    onPress={() => void startScratch()}
-                    className={cn(
-                      "min-h-[52px] flex-row items-center gap-3.5 px-4 py-3.5 active:bg-subtle",
-                      !canStartScratch && "opacity-45",
-                    )}
-                  >
-                    <SymbolView
-                      name="doc"
-                      size={18}
-                      tintColorClassName="accent-icon"
-                      type="monochrome"
-                    />
-                    <Text className="min-w-0 flex-1 text-[15px] text-foreground" numberOfLines={1}>
-                      <T>No project</T>
-                    </Text>
-                    {isScratchSelected ? (
-                      <SymbolView
-                        name="checkmark"
-                        size={15}
-                        tintColorClassName="accent-icon"
-                        type="monochrome"
-                      />
-                    ) : null}
-                  </Pressable>
-                ) : null}
-                {visibleProjects.map((item, index) => {
-                  const isSelected =
-                    !isScratchSelected &&
-                    selectedProject?.environmentId === item.target.environmentId &&
-                    selectedProject?.id === item.target.id;
-                  return (
-                    <View
-                      key={item.key}
-                      className={cn(
-                        (showScratchRow || index > 0) && "border-t border-border-subtle",
-                      )}
-                    >
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={item.title}
-                        accessibilityState={{ selected: isSelected }}
-                        disabled={reservedDestinationProject !== null}
-                        onPress={() => chooseProject(item.target)}
-                        className="min-h-[52px] flex-row items-center gap-3.5 px-4 py-3.5 active:bg-subtle"
-                      >
-                        <SymbolView
-                          name="folder"
-                          size={18}
-                          tintColorClassName="accent-icon"
-                          type="monochrome"
-                        />
-                        <Text
-                          className="min-w-0 flex-1 text-[15px] text-foreground"
-                          numberOfLines={1}
-                        >
-                          {item.title}
-                        </Text>
-                        {isSelected ? (
-                          <SymbolView
-                            name="checkmark"
-                            size={15}
-                            tintColorClassName="accent-icon"
-                            type="monochrome"
-                          />
-                        ) : null}
-                      </Pressable>
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
+            <NewTaskProjectList
+              visibleProjects={environmentPicker.visibleProjects}
+              selectedProject={environmentPicker.selectedProject}
+              offersScratch={scratchOption !== null}
+              canStartScratch={canStartScratch}
+              isScratchSelected={environmentPicker.isScratchSelected}
+              canAddProject={catalogState.hasReadyEnvironment}
+              disabled={reservedDestinationProject !== null}
+              onAddProject={() => navigation.dispatch(StackActions.push("AddProject"))}
+              onStartScratch={() => void startScratch()}
+              onChooseProject={chooseProject}
+            />
           )}
         </ScrollView>
       </ScreenContent>

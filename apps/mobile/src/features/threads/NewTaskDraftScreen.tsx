@@ -1,20 +1,15 @@
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftThreadHeader } from "./DraftThreadHeader";
-import { DraftKeyboardDismissSurface } from "./DraftKeyboardDismissSurface";
-import { buildDraftCheckoutMenuItems } from "./draftCheckoutMenu";
-import { ThreadHeaderTitle } from "./ThreadHeaderTitle";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { submittedThreadParams } from "./thread-route-state";
-import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
+import { ThreadScreenBinding } from "./ThreadScreenHost";
 import { draftThreadShell } from "./draft-thread-shell";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
-import { AppBar } from "../../components/ui/AppBar";
-import { SYSTEM_FONT_FAMILY } from "../../lib/fontFamilies";
 import { ThreadId } from "@t3tools/contracts";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -33,7 +28,7 @@ import {
 } from "@react-navigation/native";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
+import { KeyboardController } from "react-native-keyboard-controller";
 
 import {
   AuthOrchestrationOperateScope,
@@ -41,17 +36,10 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts";
 
-import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
+import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import { composerContextImportsAtom } from "../../state/use-composer-drafts";
 import { abortComposerDraftOperations } from "../../state/composerDraftOperations";
 import { composerContextSendBlockReason } from "../../lib/composerContext";
-import { ComposerInlineControl } from "../../components/ComposerToolbar";
-import {
-  ComposerSurface,
-  EXPANDED_COMPOSER_MIN_VIEWPORT_HEIGHT,
-  useComposerBottomInset,
-} from "../../components/ComposerSurface";
-import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 
 import {
   composerAttachmentUploadBlockReason,
@@ -59,7 +47,6 @@ import {
   composerAttachmentUploadsAtom,
 } from "../../state/composer-attachment-uploads";
 
-import { AppText as Text } from "../../components/ui/AppText";
 import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
 
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
@@ -106,6 +93,11 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import {
+  NewTaskDraftContext,
+  NewTaskNoModelScreen,
+  newTaskDraftChrome,
+} from "./NewTaskDraftScreen.halo";
 
 export function NewTaskDraftScreen(props: {
   readonly initialProjectRef?: {
@@ -126,7 +118,6 @@ export function NewTaskDraftScreen(props: {
   const navigation = useNavigation();
   const isFocused = useIsFocused();
   const goBack = useWorkspaceBackNavigation();
-  const composerBottomInset = useComposerBottomInset();
   const currentRoute = useRoute();
   const flowKey = newTaskFlowKey(currentRoute);
   const { getShare, isLoading: isIncomingShareInboxLoading } = useIncomingShare();
@@ -718,85 +709,21 @@ export function NewTaskDraftScreen(props: {
   const contextProjectLabel = flow.isScratchDraft
     ? gt`No project`
     : (selectedProjectLabel ?? selectedProject.title);
-  const placeholder = flow.isScratchDraft
-    ? gt`Ask anything`
-    : gt`What should we build in ${{ project: contextProjectLabel }}?`;
-  const startsNewWorktree = flow.workspaceMode === "worktree";
-  const offersRepositoryChoice =
-    startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
+  const draftChrome = newTaskDraftChrome(
+    {
+      flow,
+      locked: isComposerInteractionLocked,
+      projectLabel: contextProjectLabel,
+    },
+    gt,
+    m,
+  );
   const chooseEnvironment = isComposerInteractionLocked
     ? undefined
     : () => openContextPicker("NewTaskEnvironment");
-  const draftCheckoutMenuItems = buildDraftCheckoutMenuItems(
-    {
-      canChooseWorkspace: flow.canChooseWorkspace,
-      workspaceMode: flow.workspaceMode,
-      worktreePath: flow.selectedWorktreePath,
-      disabled: isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories),
-      onSelectWorkspaceMode: flow.setWorkspaceMode,
-    },
-    m,
-  );
-  // Keep only project and branch (plus multi-repo selection) inline; environment lives in the header title and checkout mode in the header menu.
-  const contextChips = (
-    <>
-      <ComposerInlineControl
-        size="compact"
-        accessibilityHint={gt`Opens the project picker`}
-        accessibilityLabel={gt`Project: ${{ project: contextProjectLabel }}`}
-        chevronDirection="right"
-        disabled={isComposerInteractionLocked}
-        icon="folder"
-        label={contextProjectLabel}
-        maxWidth={170}
-        onPress={chooseProject}
-      />
-      {flow.canChooseWorkspace ? (
-        <>
-          {offersRepositoryChoice ? (
-            <ComposerInlineControl
-              size="compact"
-              accessibilityHint={gt`Chooses the repositories the new worktree holds`}
-              accessibilityLabel={gt`Repositories in the new worktree: ${{ selection: flow.worktreeRepositorySelection.label }}`}
-              chevronDirection="right"
-              disabled={isComposerInteractionLocked}
-              icon="folder.badge.plus"
-              label={flow.worktreeRepositorySelection.label}
-              maxWidth={190}
-              onPress={() => {
-                flow.refreshWorktreeRepositoryChoices();
-                openContextPicker("NewTaskRepositories");
-              }}
-              {...(flow.worktreeRepositorySelection.needsChoice
-                ? { tone: "warning" as const }
-                : {})}
-            />
-          ) : null}
-          {startsNewWorktree && !flow.isGitRepo ? (
-            <Text className="px-1 text-[13px] text-foreground-muted" numberOfLines={1}>
-              <T>Each repository starts from its own default branch</T>
-            </Text>
-          ) : (
-            <ComposerInlineControl
-              size="compact"
-              accessibilityLabel={
-                startsNewWorktree
-                  ? gt`Base branch: ${{ branch: selectedBranchLabel }}`
-                  : gt`Branch: ${{ branch: selectedBranchLabel }}`
-              }
-              chevronDirection="right"
-              disabled={isComposerInteractionLocked || !flow.isGitRepo}
-              icon="arrow.triangle.branch"
-              label={showBranchLoading ? gt`Loading branches…` : selectedBranchLabel}
-              maxWidth={190}
-              onPress={() => openContextPicker("NewTaskBranch")}
-            />
-          )}
-        </>
-      ) : null}
-    </>
-  );
-
+  const startsNewWorktree = flow.workspaceMode === "worktree";
+  const offersRepositoryChoice =
+    startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
   const draftControls = (viewportHeight: number) => (
     <View className="pb-2">
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
@@ -823,120 +750,37 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       ) : null}
-      {isIncomingShareUnavailable ? (
-        <Text textRole="footnote" className="px-2 pb-1 text-foreground-muted">
-          <T>
-            The shared content is no longer in the inbox. You can continue editing this task draft.
-          </T>
-        </Text>
-      ) : null}
-      {viewportHeight < EXPANDED_COMPOSER_MIN_VIEWPORT_HEIGHT ? (
-        <View className="h-11">
-          <NativeScrollView
-            horizontal
-            contentInsetAdjustmentBehavior="never"
-            keyboardShouldPersistTaps="handled"
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ alignItems: "center", gap: 6, paddingHorizontal: 4 }}
-          >
-            {contextChips}
-          </NativeScrollView>
-        </View>
-      ) : (
-        <View className="flex-row flex-wrap items-center gap-x-1.5 gap-y-2 px-1">
-          {contextChips}
-        </View>
-      )}
+      <NewTaskDraftContext
+        flow={flow}
+        viewportHeight={viewportHeight}
+        shareUnavailable={isIncomingShareUnavailable}
+        locked={isComposerInteractionLocked}
+        projectLabel={contextProjectLabel}
+        branchLabel={selectedBranchLabel}
+        showBranchLoading={showBranchLoading}
+        startsNewWorktree={startsNewWorktree}
+        offersRepositoryChoice={offersRepositoryChoice}
+        onChooseProject={chooseProject}
+        onOpenContextPicker={openContextPicker}
+      />
     </View>
   );
 
   if (!flow.selectedModel) {
     return (
-      <ThreadScreenFallback
-        header={
-          <AppBar
-            title={gt`New thread`}
-            titleContent={
-              <ThreadHeaderTitle
-                title={gt`New thread`}
-                environmentLabel={selectedEnvironmentLabel}
-                isConnected={environmentConnected}
-                onPress={chooseEnvironment}
-                accessibilityHint={
-                  !isComposerInteractionLocked ? gt`Choose environment` : undefined
-                }
-              />
-            }
-            compactTitle
-            optionsVersion={[
-              selectedEnvironmentLabel,
-              environmentConnected,
-              !isComposerInteractionLocked,
-            ]}
-            menus={
-              draftCheckoutMenuItems.length > 0
-                ? [
-                    {
-                      title: gt`More actions`,
-                      icon: "ellipsis",
-                      separateBackground: true,
-                      items: draftCheckoutMenuItems,
-                    },
-                  ]
-                : undefined
-            }
-            onBack={goBack}
-            hideBottomBorder
-          />
-        }
-      >
-        <View className="flex-1">
-          <DraftKeyboardDismissSurface
-            onDismissKeyboard={() => {
-              promptInputRef.current?.blur();
-              void KeyboardController.dismiss({ animated: true });
-            }}
-          />
-          <KeyboardStickyView
-            pointerEvents="box-none"
-            style={{ position: "absolute", bottom: 0, left: 0, right: 0, top: 0 }}
-            offset={{ closed: 0, opened: composerBottomInset }}
-          >
-            <View
-              pointerEvents="box-none"
-              className="flex-1 justify-end px-3"
-              style={{ paddingBottom: composerBottomInset + 6 }}
-            >
-              {draftControls(0)}
-              <Text accessibilityLiveRegion="polite" className="px-2 pb-3 text-foreground-muted">
-                {environmentConnected && selectedEnvironmentServerConfig ? (
-                  <T>
-                    Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> has no
-                    model available. Install or sign in to a provider there to choose one.
-                  </T>
-                ) : (
-                  <T>
-                    Your draft is saved on this device. Connect to an environment to choose its
-                    first model.
-                  </T>
-                )}
-              </Text>
-              <ComposerSurface animateLayout={false} style={{ borderRadius: 24, padding: 14 }}>
-                <ComposerEditor
-                  ref={promptInputRef}
-                  draftKey={flow.draftKey}
-                  value={flow.prompt}
-                  onChangeText={flow.setPrompt}
-                  placeholder={placeholder}
-                  multiline
-                  textStyle={{ fontFamily: SYSTEM_FONT_FAMILY }}
-                  style={{ minHeight: 44 }}
-                />
-              </ComposerSurface>
-            </View>
-          </KeyboardStickyView>
-        </View>
-      </ThreadScreenFallback>
+      <NewTaskNoModelScreen
+        flow={flow}
+        editorRef={promptInputRef}
+        placeholder={draftChrome.placeholder}
+        environmentLabel={selectedEnvironmentLabel}
+        environmentConnected={environmentConnected}
+        hasEnvironmentServerConfig={selectedEnvironmentServerConfig !== null}
+        locked={isComposerInteractionLocked}
+        onChooseEnvironment={chooseEnvironment}
+        checkoutMenuItems={draftChrome.checkoutMenuItems}
+        onBack={goBack}
+        draftControls={draftControls(0)}
+      />
     );
   }
   const thread = draftThreadShell(
@@ -964,14 +808,14 @@ export function NewTaskDraftScreen(props: {
             cwd={flow.workspaceCwd}
             environmentLabel={selectedEnvironmentLabel}
             onPressEnvironment={chooseEnvironment}
-            extraMenuItems={draftCheckoutMenuItems}
+            extraMenuItems={draftChrome.checkoutMenuItems}
             providers={selectedEnvironmentServerConfig?.providers}
             usageLimitSources={selectedEnvironmentServerConfig?.usageLimitSources}
           />
         }
         draftMode={{
           controls: draftControls,
-          placeholder,
+          placeholder: draftChrome.placeholder,
           onSelectModelPreset: flow.setModelPreset,
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
