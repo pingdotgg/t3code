@@ -1366,10 +1366,11 @@ describe("question answer paths", () => {
               '<w:p><w:r><w:t xml:space="preserve">Dear </w:t><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r>' +
               '<w:r><w:fldChar w:fldCharType="begin"/><w:instrText> MERGEFIELD Gender </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>«Gender»</w:t><w:fldChar w:fldCharType="end"/></w:r>' +
               '<w:r><w:instrText> = "M" "Mr." "Ms." </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>Mr.</w:t><w:fldChar w:fldCharType="end"/><w:t xml:space="preserve"> Smith,</w:t></w:r></w:p>' +
+              '<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText> REF x </w:instrText></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="separate"/><w:t>Secret</w:t></w:r><w:r><w:t>Shown</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>' +
               "</w:body></w:document>",
           },
-          expected: ["Intro 3\nFee $700\tdue\nDear Mr. Smith,"],
-          absent: ["PAGEREF", "$500", "Moved", "\u2011"],
+          expected: ["Intro 3\nFee $700\tdue\nDear Mr. Smith,\nShown"],
+          absent: ["PAGEREF", "$500", "Moved", "\u2011", "Secret"],
         },
         {
           ext: "docx",

@@ -700,6 +700,8 @@ function xml(
       (isCompatibilityChoice && parent.hasSelectedChoice)
     ) {
       parent.children.pop();
+      if (wordRunHidden)
+        parent.children.push(...children(node).filter((c) => c.name === "fldChar"));
       return;
     }
     if (
@@ -900,16 +902,14 @@ function* all(
     else if (!skip.includes(child.name)) yield* all(child, name, skip);
   }
 }
-
 function omitWordFieldCodes(story: XmlNode) {
   const boundaries = [...HIDDEN, "txbxContent"];
   for (const box of all(story, "txbxContent", boundaries)) omitWordFieldCodes(box);
   const starts: XmlNode[] = [];
   const paired = new Set<XmlNode>();
-  for (const marker of all(story, "fldChar", boundaries)) {
+  for (const marker of all(story, "fldChar", boundaries))
     if (marker.attrs.fldCharType === "begin") starts.push(marker);
     else if (marker.attrs.fldCharType === "end" && starts.length) paired.add(starts.pop()!);
-  }
   if (!paired.size) return;
   const code: boolean[] = [];
   const keep = (child: XmlNode | string): boolean => {
