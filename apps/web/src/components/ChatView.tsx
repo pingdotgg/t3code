@@ -201,7 +201,7 @@ import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
-import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "./ui/popover";
+import { PopoverCreateHandle } from "./ui/popover";
 import {
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
@@ -366,6 +366,7 @@ import {
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
 import { ThreadDetailsTasks } from "./chat/ThreadDetailsTasks";
+import { PinnedTaskPanel } from "./chat/PinnedTaskPanel";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
   offersWorkspaceModes,
@@ -4158,29 +4159,7 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
-                            {detailsTaskList ? (
-                              <Popover>
-                                <PopoverTrigger
-                                  render={
-                                    <div
-                                      role="button"
-                                      tabIndex={0}
-                                      aria-label="Show tasks"
-                                      className="h-6 cursor-pointer overflow-hidden border-t bg-background [&>section]:px-0 [&>section]:py-0 hover:bg-muted/40"
-                                    />
-                                  }
-                                >
-                                  <ThreadDetailsTasks plan={detailsTaskList} compact />
-                                </PopoverTrigger>
-                                <PopoverPopup
-                                  side="top"
-                                  align="center"
-                                  className="w-[min(26rem,calc(100vw-2rem))] rounded-2xl border p-1 shadow-xl"
-                                >
-                                  <ThreadDetailsTasks plan={detailsTaskList} compact={false} />
-                                </PopoverPopup>
-                              </Popover>
-                            ) : null}
+                            {detailsTaskList ? <PinnedTaskPanel plan={detailsTaskList} /> : null}
                             {!composerMounted ? null : (
                               <ChatComposer
                                 canOperateThread={canOperateThread}
