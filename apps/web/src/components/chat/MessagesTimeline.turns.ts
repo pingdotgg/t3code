@@ -97,7 +97,13 @@ export function deriveTerminalAssistantMessageIds(
       nullTurnResponseIndex += 1;
       continue;
     }
-    if (message.role !== "assistant") continue;
+    if (
+      message.role !== "assistant" ||
+      (timelineEntry.projectedItem?.item.type === "assistant_message" &&
+        timelineEntry.projectedItem.item.delivery === "async")
+    ) {
+      continue;
+    }
     const responseKey = message.runId
       ? `turn:${message.runId}`
       : `unkeyed:${nullTurnResponseIndex}`;

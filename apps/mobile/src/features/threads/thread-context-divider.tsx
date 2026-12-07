@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import { Pressable, StyleSheet, View, type ColorValue } from "react-native";
+import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
-import { flattenThemeColor } from "../../lib/mobileTheme";
+import { SurfaceFrame } from "../../components/ui/SurfaceFrame";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ShimmeringWorkContent } from "./thread-work-log";
 
@@ -99,15 +99,7 @@ export function ThreadStatusLine(props: {
 }) {
   const { line } = props;
   const { action } = line;
-  const { surfaceTokens, themeVariables } = useAppearancePreferences();
-  const backgroundColor = flattenThemeColor(
-    surfaceTokens.card.backgroundColor,
-    themeVariables["--color-screen"],
-  );
-  const borderColor =
-    surfaceTokens.card.borderColor === "transparent"
-      ? themeVariables["--color-border-subtle"]
-      : surfaceTokens.card.borderColor;
+  const { surfaceTokens } = useAppearancePreferences();
   const body = (
     <>
       <SymbolView name={line.icon} size={13} tintColor={props.iconColor} type="monochrome" />
@@ -135,9 +127,11 @@ export function ThreadStatusLine(props: {
     </>
   );
   return (
-    <View
-      className="mb-2.5 flex-row items-center gap-2 rounded-2xl px-3 py-2"
-      style={{ backgroundColor, borderColor, borderWidth: StyleSheet.hairlineWidth }}
+    <SurfaceFrame
+      tokens={surfaceTokens.card}
+      borderRadius={16}
+      className="mb-2.5"
+      contentClassName="flex-row items-center gap-2 px-3 py-2"
     >
       {line.onOpen ? (
         <Pressable
@@ -165,10 +159,21 @@ export function ThreadStatusLine(props: {
         disabled={action.disabled}
         onPress={action.onPress}
         hitSlop={6}
-        className={`shrink-0 rounded-full bg-subtle px-2.5 py-1 active:opacity-70 ${action.disabled ? "opacity-50" : ""}`}
+        className={action.disabled ? "shrink-0 opacity-50" : "shrink-0 active:opacity-75"}
       >
-        <Text className="font-t3-medium text-xs text-foreground-secondary">{action.label}</Text>
+        <SurfaceFrame
+          tokens={surfaceTokens.raised}
+          borderRadius={999}
+          contentClassName="px-2.5 py-1"
+        >
+          <Text
+            className="font-t3-medium text-xs"
+            style={{ color: surfaceTokens.raisedForegroundColor }}
+          >
+            {action.label}
+          </Text>
+        </SurfaceFrame>
       </Pressable>
-    </View>
+    </SurfaceFrame>
   );
 }

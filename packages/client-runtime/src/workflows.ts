@@ -120,6 +120,16 @@ export function withWorkflowRun(
   };
 }
 
+/** The runs `node` invoked: the detail reaches past the list's window, and the list's copies are live. */
+export function workflowRunChildren(
+  node: WorkflowRunNode,
+  detail: Pick<WorkflowRunDetail, "children"> | null | undefined,
+): ReadonlyArray<WorkflowRun> {
+  const children = new Map((detail?.children ?? []).map((child) => [child.runId, child]));
+  for (const { run } of node.children) children.set(run.runId, run);
+  return [...children.values()];
+}
+
 export interface WorkflowRunNode {
   readonly run: WorkflowRun;
   /** The runs it invoked, in the order they started. */

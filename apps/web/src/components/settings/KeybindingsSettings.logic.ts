@@ -500,6 +500,7 @@ const COMMAND_LABELS: Partial<Record<string, string | Msg>> = {
   "composer.sendAlternate": msg("Send with the opposite queue or steer action"),
   "composer.sendBackground": msg("Start in background"),
   "composer.sendAndNewThread": msg("Send and start a new thread"),
+  "composer.sendAndNextThread": msg("Composer: Send and Go to Next Thread"),
   "composer.dictation": msg("Start or finish dictation"),
   "composer.host": msg("Choose machine"),
   "composer.effort": msg("Choose effort"),

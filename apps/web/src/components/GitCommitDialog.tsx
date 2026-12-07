@@ -20,6 +20,7 @@ import {
 } from "./ui/dialog";
 import { Label } from "./ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
+import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
 
 type CommitBranchTarget = "current" | "new";
@@ -115,6 +116,9 @@ export function GitCommitDialog({
   onOpenChange,
   gitStatus,
   isDefaultRef,
+  isLoadingFiles = false,
+  filesError = null,
+  onRetryFiles,
   canWriteSourceControl,
   canChangeThreadBranch,
   canOpenFiles,
@@ -129,6 +133,9 @@ export function GitCommitDialog({
   onOpenChange: (open: boolean) => void;
   gitStatus: VcsStatusResult | null;
   isDefaultRef: boolean;
+  isLoadingFiles?: boolean;
+  filesError?: string | null;
+  onRetryFiles?: () => void;
   canWriteSourceControl: boolean;
   /** A new branch also moves the thread onto it. */
   canChangeThreadBranch: boolean;
@@ -286,7 +293,23 @@ export function GitCommitDialog({
                 </span>
               ) : null}
             </div>
-            {allFiles.length === 0 ? (
+            {isLoadingFiles ? (
+              <div className="flex items-center py-2">
+                <Spinner size="sm" />
+              </div>
+            ) : filesError !== null ? (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-card surface-card-settings px-3 py-2 text-meta text-destructive-foreground"
+              >
+                <span className="min-w-0 break-words">{filesError}</span>
+                {onRetryFiles ? (
+                  <Button variant="secondary" size="xs" onClick={onRetryFiles}>
+                    <T>Retry</T>
+                  </Button>
+                ) : null}
+              </div>
+            ) : allFiles.length === 0 ? (
               <p className="rounded-card surface-card-settings px-3 py-2 text-body text-muted-foreground">
                 <T>No changed files.</T>
               </p>

@@ -11,7 +11,6 @@ import {
   presentPendingBackgroundWork,
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { flattenThemeColor } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -24,6 +23,7 @@ import { environmentThreadShells, threadEnvironment } from "../../state/threads.
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 
@@ -202,27 +202,19 @@ export function BackgroundWorkLine(props: {
       : m(msg({ context: "thread status" })`Running`)
     : presentation.title;
   const statusDetail = hasNamedSingleItem ? singleItem.label : undefined;
-  const surfaceBackground = flattenThemeColor(
-    theme.surfaceTokens.card.backgroundColor,
-    theme.screen,
-  );
-  const surfaceBorder =
-    theme.surfaceTokens.card.borderColor === "transparent"
-      ? theme.border
-      : theme.surfaceTokens.card.borderColor;
 
   return (
-    <View
-      layout={{
+    <SurfaceFrame
+      tokens={theme.surfaceTokens.card}
+      cornerRadius={16}
+      contentLayout={{
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
         minHeight: 40,
         paddingLeft: 12,
         paddingRight: 6,
-        borderWidth: 1,
       }}
-      style={{ background: surfaceBackground, cornerRadius: 16, borderColor: surfaceBorder }}
     >
       <Pressable
         onPress={() => navigation.push("ThreadBackgroundWork", props.threadRef)}
@@ -277,6 +269,6 @@ export function BackgroundWorkLine(props: {
           {pending ? m(msg("Stopping...")) : m(msg({ context: "verb, button" })`Stop`)}
         </Text>
       </Pressable>
-    </View>
+    </SurfaceFrame>
   );
 }

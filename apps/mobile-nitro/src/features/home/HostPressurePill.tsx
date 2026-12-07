@@ -309,8 +309,8 @@ function kindTitle(resolve: MessageResolver, kind: HostPressureKind, name: strin
   switch (kind) {
     case "memory":
       return name === null
-        ? resolve(msg("Memory is slowing agents down"))
-        : resolve(msg`Memory is slowing agents on ${{ name }}`);
+        ? resolve(msg("Low on memory"))
+        : resolve(msg`${{ name }} is low on memory`);
     case "disk":
       return name === null
         ? resolve(msg("Almost out of disk space"))

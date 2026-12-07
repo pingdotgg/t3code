@@ -20,6 +20,7 @@ import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  type ComposerContextRecord,
   type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ScopedThreadRef,
@@ -45,8 +46,8 @@ import {
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
-import { flattenThemeColor } from "@t3tools/shared/mobileTheme";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -113,9 +114,11 @@ import {
   type ComposerEditorHandle,
   type ComposerEditorState,
 } from "../../ui/ComposerEditor.tsx";
+import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
@@ -156,10 +159,12 @@ import { useThreadContentInsets } from "./embedWidth.ts";
 const BUTTON = 44;
 // About six lines before the draft scrolls inside the composer.
 const MAX_INPUT_HEIGHT = 140;
-// The Nitro TextInput's system 17 pt; the inset centres one line on the 44 pt buttons.
-const FONT_SIZE = 17;
-const LINE_HEIGHT = 22;
+// apps/mobile's body role; the inset centres one line on the 44 pt buttons.
+const FONT_SIZE = 16;
+const LINE_HEIGHT = 23;
 const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
+// Narrower than a few characters, the inline slot cannot tell a wrapped draft from a squeezed one.
+const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
 
@@ -180,6 +185,82 @@ function sameTrigger(a: ComposerTrigger | null, b: ComposerTrigger | null): bool
       a.query === b.query &&
       a.rangeStart === b.rangeStart &&
       a.rangeEnd === b.rangeEnd)
+  );
+}
+
+function ComposerSendPill(props: { readonly large?: boolean; readonly children: React.ReactNode }) {
+  const theme = useTheme();
+  const pillHeight = props.large ? 42 : 34;
+  return (
+    <View
+      layout={{
+        height: BUTTON,
+        justifyContent: "center",
+        paddingRight: props.large ? 4 : 6,
+      }}
+    >
+      <SurfaceFrame
+        tokens={theme.surfaceTokens.pill.surface}
+        cornerRadius={pillHeight / 2}
+        contentLayout={{
+          flexDirection: "row",
+          alignItems: "center",
+          height: pillHeight,
+        }}
+      >
+        {props.children}
+      </SurfaceFrame>
+    </View>
+  );
+}
+
+function ComposerSendPillSlot(props: {
+  readonly kind: "mic" | "action" | "stop";
+  readonly icon?: string;
+  readonly onPress: () => void;
+  readonly large?: boolean;
+  readonly enabled?: boolean;
+  /** A native menu over the slot, opened by a long press. */
+  readonly menu?: React.ReactNode;
+}) {
+  const theme = useTheme();
+  const pill = theme.surfaceTokens.pill;
+  const enabled = props.enabled ?? true;
+  const pillHeight = props.large ? 42 : 34;
+  const slotWidth = props.large ? 40 : 34;
+  const stopSquareSize = props.large ? 13 : 11;
+  const iconSize = props.kind === "mic" ? (props.large ? 19 : 16) : props.large ? 19 : 15;
+  return (
+    <Pressable
+      onPress={() => {
+        if (enabled) props.onPress();
+      }}
+      layout={{
+        width: slotWidth,
+        height: pillHeight,
+        justifyContent: "center",
+        alignItems: "center",
+      }}
+    >
+      {props.kind === "stop" ? (
+        <View
+          layout={{ width: stopSquareSize, height: stopSquareSize }}
+          style={{
+            background: pill.stopColor,
+            cornerRadius: 2.5,
+            opacity: enabled ? 1 : 0.45,
+          }}
+        />
+      ) : props.icon ? (
+        <Icon
+          name={props.icon}
+          size={iconSize}
+          color={props.kind === "mic" ? pill.iconColor : pill.foregroundColor}
+          opacity={enabled ? 1 : 0.58}
+        />
+      ) : null}
+      {props.menu}
+    </Pressable>
   );
 }
 
@@ -248,7 +329,7 @@ function RoundButton(props: {
         <Icon
           name={props.icon}
           size={iconSize}
-          color={enabled ? theme.foreground : theme.tertiary}
+          color={enabled ? theme.iconMuted : theme.tertiary}
         />
       )}
       {props.menu}
@@ -256,7 +337,7 @@ function RoundButton(props: {
   );
 }
 
-/** Send, with apps/mobile's long-press menu of follow-up modes while a turn runs. */
+/** Send slot inside ComposerSendPill, with apps/mobile's long-press menu of follow-up modes. */
 function SendButton(props: {
   readonly presentation: ComposerSendPresentation;
   readonly large?: boolean;
@@ -269,10 +350,10 @@ function SendButton(props: {
     (action): action is ActiveTurnComposerAction => action !== null,
   );
   return (
-    <RoundButton
+    <ComposerSendPillSlot
+      kind="action"
       icon={presentation.icon}
       onPress={() => props.onSend()}
-      filled
       large={props.large}
       enabled={props.enabled}
       menu={
@@ -315,17 +396,6 @@ function Waveform(props: { readonly levels: ReadonlyArray<number> }) {
   );
 }
 
-function composerNoticeSurface(theme: ReturnType<typeof useTheme>) {
-  return {
-    background: flattenThemeColor(theme.surfaceTokens.composer.backgroundColor, theme.screen),
-    borderColor:
-      theme.surfaceTokens.card.borderColor === "transparent"
-        ? theme.border
-        : theme.surfaceTokens.card.borderColor,
-    cornerRadius: 16,
-  } as const;
-}
-
 /** A line above the composer, as apps/mobile's floating notices; `onDismiss` adds its close button. */
 function ComposerNotice(props: {
   readonly icon: string;
@@ -337,8 +407,10 @@ function ComposerNotice(props: {
   const theme = useTheme();
   const color = props.tone === "danger" ? theme.danger : theme.secondary;
   return (
-    <View
-      layout={{
+    <SurfaceFrame
+      tokens={theme.surfaceTokens.card}
+      cornerRadius={16}
+      contentLayout={{
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
@@ -346,9 +418,7 @@ function ComposerNotice(props: {
         paddingRight: props.onDismiss ? 4 : 12,
         paddingTop: 6,
         paddingBottom: 6,
-        borderWidth: 1,
       }}
-      style={composerNoticeSurface(theme)}
     >
       <Icon name={props.icon} size={13} color={color} />
       <View layout={{ flex: 1, gap: 2, paddingTop: 2, paddingBottom: 2 }}>
@@ -369,7 +439,7 @@ function ComposerNotice(props: {
           <Icon name="xmark" size={11} color={theme.secondary} />
         </Pressable>
       ) : null}
-    </View>
+    </SurfaceFrame>
   );
 }
 
@@ -471,6 +541,7 @@ export function Composer(props: {
   };
 }) {
   const theme = useTheme();
+  const { uiFonts } = useAppearanceTypography();
   const m = useMessages();
   const sides = useThreadContentInsets();
   const splitExpanded = useIsSplitExpanded();
@@ -586,6 +657,11 @@ export function Composer(props: {
   const clearDraft = () => {
     replaceDraft("");
     clearComposerDraft(composerKey);
+  };
+  // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
+  const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
+    restoreComposerDraft(composerKey, text, records);
+    replaceDraft(text);
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
@@ -737,7 +813,7 @@ export function Composer(props: {
     if (!canSend) return;
     setError(null);
     const sending = attachments;
-    const text = draftRef.current.trim();
+    const text = trimMessageText(draftRef.current);
     const records = composerDraftContext(composerKey, text);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
@@ -818,8 +894,7 @@ export function Composer(props: {
       }
       setError(failure);
       if (restoreText) {
-        replaceDraft(text);
-        restoreComposerDraft(composerKey, text, records);
+        restoreDraft(text, records);
       }
       restoreDraftAttachments(composerKey, environmentId, sending);
     };
@@ -871,8 +946,7 @@ export function Composer(props: {
       }
       if (!declined) {
         release();
-        replaceDraft(text);
-        restoreComposerDraft(composerKey, text, records);
+        restoreDraft(text, records);
         restoreDraftAttachments(composerKey, environmentId, sending);
         return;
       }
@@ -1103,39 +1177,39 @@ export function Composer(props: {
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      {/* apps/mobile hides dictation where no transcriber is available. */}
-      {dictation.isAvailable ? (
-        <RoundButton
-          icon="mic"
-          onPress={microphoneSettings ? openMicrophoneSettings : dictation.start}
-          filled={false}
-          large={usesLargeControls}
-        />
-      ) : null}
-      {showStop ? (
-        <RoundButton
-          icon="stop.fill"
-          onPress={() => props.run?.onStop()}
-          filled
-          large={usesLargeControls}
-          tone="danger"
-        />
-      ) : showResume ? (
-        <RoundButton
-          icon="play"
-          onPress={() => void resume()}
-          filled
-          large={usesLargeControls}
-          enabled={!resuming}
-        />
-      ) : (
-        <SendButton
-          presentation={presentation}
-          large={usesLargeControls}
-          enabled={canSend}
-          onSend={(followUp) => void send(followUp)}
-        />
-      )}
+      <ComposerSendPill large={usesLargeControls}>
+        {/* apps/mobile hides dictation where no transcriber is available. */}
+        {dictation.isAvailable ? (
+          <ComposerSendPillSlot
+            kind="mic"
+            icon="mic"
+            onPress={microphoneSettings ? openMicrophoneSettings : dictation.start}
+            large={usesLargeControls}
+          />
+        ) : null}
+        {showStop ? (
+          <ComposerSendPillSlot
+            kind="stop"
+            onPress={() => props.run?.onStop()}
+            large={usesLargeControls}
+          />
+        ) : showResume ? (
+          <ComposerSendPillSlot
+            kind="action"
+            icon="play"
+            onPress={() => void resume()}
+            large={usesLargeControls}
+            enabled={!resuming}
+          />
+        ) : (
+          <SendButton
+            presentation={presentation}
+            large={usesLargeControls}
+            enabled={canSend}
+            onSend={(followUp) => void send(followUp)}
+          />
+        )}
+      </ComposerSendPill>
     </>
   );
   return (
@@ -1166,8 +1240,10 @@ export function Composer(props: {
       />
       {props.accessory}
       {queuedEdit === null ? null : (
-        <View
-          layout={{
+        <SurfaceFrame
+          tokens={theme.surfaceTokens.card}
+          cornerRadius={16}
+          contentLayout={{
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
@@ -1175,9 +1251,7 @@ export function Composer(props: {
             paddingRight: 6,
             paddingTop: 2,
             paddingBottom: 2,
-            borderWidth: 1,
           }}
-          style={composerNoticeSurface(theme)}
         >
           <Icon name="pencil" size={12} color={theme.iconMuted} />
           <Text fontSize={12} color={theme.secondary} numberOfLines={1} layout={{ flex: 1 }}>
@@ -1200,50 +1274,50 @@ export function Composer(props: {
               {m(msg("Cancel"))}
             </Text>
           </Pressable>
-        </View>
+        </SurfaceFrame>
       )}
       {advisory ? (
-        <View
-          layout={{
+        <SurfaceFrame
+          tokens={theme.surfaceTokens.card}
+          cornerRadius={16}
+          contentLayout={{
             paddingLeft: 12,
             paddingRight: 12,
             paddingTop: 8,
             paddingBottom: 8,
-            borderWidth: 1,
           }}
-          style={composerNoticeSurface(theme)}
         >
           <Text fontSize={12} color={advisory.broken ? theme.danger : theme.secondary}>
             {advisory.message}
           </Text>
-        </View>
+        </SurfaceFrame>
       ) : null}
       {modelUnavailable ? (
-        <Pressable
-          onPress={() => openModelPicker(props.threadRef)}
-          layout={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-            paddingLeft: 12,
-            paddingRight: 12,
-            paddingTop: 9,
-            paddingBottom: 9,
-            borderWidth: 1,
-          }}
-          style={composerNoticeSurface(theme)}
-        >
-          <Icon name="exclamationmark.circle" size={14} color={theme.iconMuted} />
-          <Text
-            fontSize={12}
-            fontWeight="medium"
-            color={theme.secondary}
-            layout={{ flex: 1, minWidth: 0 }}
+        <SurfaceFrame tokens={theme.surfaceTokens.card} cornerRadius={16}>
+          <Pressable
+            onPress={() => openModelPicker(props.threadRef)}
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              paddingLeft: 12,
+              paddingRight: 12,
+              paddingTop: 9,
+              paddingBottom: 9,
+            }}
           >
-            {m(msg("Model unavailable. Open model settings."))}
-          </Text>
-          <Icon name="chevron.right" size={11} color={theme.iconSubtle} />
-        </Pressable>
+            <Icon name="exclamationmark.circle" size={14} color={theme.iconMuted} />
+            <Text
+              fontSize={12}
+              fontWeight="medium"
+              color={theme.secondary}
+              layout={{ flex: 1, minWidth: 0 }}
+            >
+              {m(msg("Model unavailable. Open model settings."))}
+            </Text>
+            <Icon name="chevron.right" size={11} color={theme.iconSubtle} />
+          </Pressable>
+        </SurfaceFrame>
       ) : null}
       {freshSession && local.offersFreshSession && queuedEdit === null && !redirectsApproval ? (
         <ComposerNotice
@@ -1266,8 +1340,10 @@ export function Composer(props: {
       )}
       <ComposerFeedback composerKey={composerKey} />
       {message === null ? null : microphoneSettings ? (
-        <View
-          layout={{
+        <SurfaceFrame
+          tokens={theme.surfaceTokens.card}
+          cornerRadius={16}
+          contentLayout={{
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
@@ -1275,46 +1351,38 @@ export function Composer(props: {
             paddingRight: 8,
             paddingTop: 6,
             paddingBottom: 6,
-            borderWidth: 1,
           }}
-          style={composerNoticeSurface(theme)}
         >
           <Text fontSize={12} color={theme.secondary} layout={{ flex: 1 }}>
             {message}
           </Text>
           <Button label={m(msg("Settings"))} tone="text" onPress={openMicrophoneSettings} />
-        </View>
+        </SurfaceFrame>
       ) : (
-        <View
-          layout={{
+        <SurfaceFrame
+          tokens={theme.surfaceTokens.card}
+          cornerRadius={16}
+          contentLayout={{
             paddingLeft: 12,
             paddingRight: 12,
             paddingTop: 8,
             paddingBottom: 8,
-            borderWidth: 1,
           }}
-          style={composerNoticeSurface(theme)}
         >
           <Text fontSize={12} color={theme.danger}>
             {message}
           </Text>
-        </View>
+        </SurfaceFrame>
       )}
       {/* apps/mobile's surface: untinted glass on iOS; elevated card surface + border on Android. */}
       <View
-        layout={
-          Platform.OS === "android"
-            ? { borderWidth: theme.surfaceTokens.composer.borderColor === "transparent" ? 0 : 1 }
-            : undefined
-        }
         style={{
           cornerRadius: pillRadius,
           ...(Platform.OS === "android"
             ? {
-                background: theme.surfaceTokens.composer.backgroundColor,
-                ...(theme.surfaceTokens.composer.borderColor === "transparent"
-                  ? {}
-                  : { borderColor: theme.surfaceTokens.composer.borderColor }),
+                background: theme.composerSurface,
+                borderWidth: 1,
+                borderColor: theme.composerBorder,
               }
             : {
                 boxShadow: [
@@ -1401,12 +1469,13 @@ export function Composer(props: {
                     )}
                   </View>
                   {controls?.interruptibleRunId != null ? (
-                    <RoundButton
-                      icon="stop.fill"
-                      onPress={() => props.run?.onStop()}
-                      filled
-                      tone="danger"
-                    />
+                    <ComposerSendPill large={usesLargeControls}>
+                      <ComposerSendPillSlot
+                        kind="stop"
+                        onPress={() => props.run?.onStop()}
+                        large={usesLargeControls}
+                      />
+                    </ComposerSendPill>
                   ) : null}
                   {transcribing ? (
                     <View layout={{ width: BUTTON, height: BUTTON }} />
@@ -1422,6 +1491,7 @@ export function Composer(props: {
                     textColor={theme.foreground}
                     placeholderColor={theme.secondary}
                     fontSize={FONT_SIZE}
+                    font={uiFonts.regular}
                     lineHeight={LINE_HEIGHT}
                     contentInsetVertical={TEXT_INSET}
                     editable={editable}
@@ -1477,7 +1547,13 @@ export function Composer(props: {
                     onChipPress={openChip}
                     onContentSizeChange={(width, height, viewWidth) =>
                       setTextSize((size) => {
-                        const multiline = height > LINE_HEIGHT * 1.5;
+                        // A slot too narrow for a word wraps whatever is typed (it is unlaid-out,
+                        // or squeezed by the controls), so its height says nothing about the draft.
+                        const measurable = viewWidth >= MIN_MEASURABLE_WIDTH;
+                        // A draft's own line breaks need the room whatever the slot measures.
+                        const multiline =
+                          (measurable && height > LINE_HEIGHT * 1.5) ||
+                          draftRef.current.includes("\n");
                         // A draft that fits the inline slot again collapses; measuring against
                         // that slot keeps the wider row from bouncing it back and forth.
                         const next = size.expanded
@@ -1489,9 +1565,9 @@ export function Composer(props: {
                               inlineWidth: size.inlineWidth,
                             }
                           : {
-                              height,
+                              height: measurable ? height : LINE_HEIGHT,
                               expanded: draftRef.current !== "" && multiline,
-                              inlineWidth: viewWidth,
+                              inlineWidth: measurable ? viewWidth : size.inlineWidth,
                             };
                         return next.height === size.height &&
                           next.expanded === size.expanded &&
@@ -1502,8 +1578,13 @@ export function Composer(props: {
                     }
                     layout={{
                       flex: 1,
+                      // apps/mobile's INLINE_EDITOR_MIN_WIDTH: the draft keeps its share of the
+                      // one-row composer unless attachments or the compaction control need it.
+                      minWidth:
+                        expanded || attachments.length > 0 || compactControl !== null ? 0 : "40%",
                       height: editorHeight,
-                      marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
+                      // apps/mobile's inline editor starts 4 pt after the attach button.
+                      marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
                       marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
                     }}
                   />

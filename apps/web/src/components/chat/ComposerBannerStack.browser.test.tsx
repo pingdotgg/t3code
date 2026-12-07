@@ -157,6 +157,7 @@ it("wraps actions cleanly at 420px without crushing the banner title or renderin
           goal={goalNowItem({
             threadId: ThreadId.make("thread-narrow"),
             goal,
+            driver: null,
             isWorking: false,
             onSendCommand: async () => {},
           })}

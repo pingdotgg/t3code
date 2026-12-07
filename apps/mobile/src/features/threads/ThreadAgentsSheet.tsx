@@ -55,7 +55,10 @@ function useThreadActivity(target: AgentsTarget) {
   const { environmentId, threadId } = target;
   const ref = useMemo(() => ({ environmentId, threadId }), [environmentId, threadId]);
   const config = useAtomValue(serverEnvironment.configValueAtom(target.environmentId));
-  const deviceCount = useThreadDevicePreviewCount(target.environmentId, target.threadId);
+  const deviceCount = useThreadDevicePreviewCount({
+    ...target,
+    enabled: config?.settings.enableDeviceSupport === true,
+  });
   const browserCount = useThreadServerBrowserTabCount({
     ...target,
     enabled: config?.environment.capabilities.serverBrowser === true,

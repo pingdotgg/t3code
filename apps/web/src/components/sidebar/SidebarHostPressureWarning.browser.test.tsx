@@ -84,11 +84,11 @@ describe("SidebarHostPressureWarning", () => {
     await using screen = await render(renderWarning());
     const trigger = screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]");
     expect(screen.container.querySelectorAll("[data-host-pressure]")).toHaveLength(1);
-    expect(trigger?.getAttribute("aria-label")).toBe("Memory is slowing agents on cups");
+    expect(trigger?.getAttribute("aria-label")).toBe("cups is low on memory");
 
     await act(() => trigger!.click());
     await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("Memory is slowing agents on cups");
+      expect(document.body.textContent).toContain("cups is low on memory");
     });
   });
 

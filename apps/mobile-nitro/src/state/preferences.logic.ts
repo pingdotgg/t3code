@@ -4,6 +4,7 @@ import {
   PullRequestSavedView,
 } from "@t3tools/client-runtime/pull-request-list";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
+import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import {
   EnvironmentId,
   IssueInvolvement,
@@ -262,11 +263,14 @@ const Preferences = Schema.Struct({
   composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
   threadListFilters: ThreadListFilters,
+  /** Recent Chats searches, newest first, as apps/mobile saves them. */
+  threadSearchHistory: Schema.Array(Schema.String),
   pullRequestListFilters: PullRequestListPreferences,
   pullRequestMergeMethod: Schema.NullOr(PullRequestMergeMethod),
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   issueSavedViews: Schema.Array(IssueSavedView),
   workingShelfEnabled: Schema.Boolean,
+  boringSidebarEnabled: Schema.Boolean,
   useLastProjectForNewThreads: Schema.Boolean,
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
   navigationTabOrder: Schema.Array(NavigationTabSchema),
@@ -274,6 +278,7 @@ const Preferences = Schema.Struct({
   threadRowLayout: ThreadRowLayoutSchema,
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
+  threadListCollapsedProjectFolders: Schema.Array(Schema.String),
   threadListSnoozedShelfExpanded: Schema.Boolean,
   threadListSettledShelfExpanded: Schema.Boolean,
   /** Accounts that chose "Don't show this again" on the post-sign-in T3 Connect sheet. */
@@ -310,11 +315,13 @@ export const DEFAULT_PREFERENCES: Preferences = {
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
   threadListFilters: { environmentId: null, projectKey: null },
+  threadSearchHistory: [],
   pullRequestListFilters: { environmentId: null, controls: {} },
   pullRequestMergeMethod: null,
   pullRequestSavedViews: [],
   issueSavedViews: [],
   workingShelfEnabled: true,
+  boringSidebarEnabled: false,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
   navigationTabOrder: [],
@@ -322,6 +329,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadRowLayout: {},
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
+  threadListCollapsedProjectFolders: [],
   threadListSnoozedShelfExpanded: false,
   threadListSettledShelfExpanded: false,
   connectOnboardingOptOutAccounts: [],
@@ -413,6 +421,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.threadListFilters,
       DEFAULT_PREFERENCES.threadListFilters,
     ),
+    threadSearchHistory: readSearchQueryHistory(record.threadSearchHistory),
     pullRequestListFilters: fieldOr(
       PullRequestListPreferences,
       record.pullRequestListFilters,
@@ -434,6 +443,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Schema.Boolean,
       record.workingShelfEnabled,
       DEFAULT_PREFERENCES.workingShelfEnabled,
+    ),
+    boringSidebarEnabled: fieldOr(
+      Schema.Boolean,
+      record.boringSidebarEnabled,
+      DEFAULT_PREFERENCES.boringSidebarEnabled,
     ),
     useLastProjectForNewThreads: fieldOr(
       Schema.Boolean,
@@ -458,6 +472,15 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.threadListWorkingShelfExpanded,
       DEFAULT_PREFERENCES.threadListWorkingShelfExpanded,
     ),
+    threadListCollapsedProjectFolders: Array.isArray(record.threadListCollapsedProjectFolders)
+      ? [
+          ...new Set(
+            record.threadListCollapsedProjectFolders.filter(
+              (key): key is string => typeof key === "string" && key.length > 0,
+            ),
+          ),
+        ]
+      : DEFAULT_PREFERENCES.threadListCollapsedProjectFolders,
     threadListSnoozedShelfExpanded: fieldOr(
       Schema.Boolean,
       record.threadListSnoozedShelfExpanded,
