@@ -1492,6 +1492,8 @@ const make = Effect.gen(function* () {
         tab.desktopViewportStale = true;
         tab.desktopViewportChanges += 1;
         if (tab.viewers.size > 0) return broadcastViewport(tab).catch(constVoid);
+        // Recording frames scale the cursor by this width, so keep it current mid-recording.
+        if (tab.recording) return layoutSize(tab).catch(constVoid);
       };
       cdp.on("Page.frameResized", () => {
         const drawn = tab.desktopResize;
@@ -2550,7 +2552,9 @@ const make = Effect.gen(function* () {
   };
 
   // Pointer positions are page CSS pixels, so zoom shrinks the width they scale against.
+  // Desktop pages zoom themselves; their measured CSS width already accounts for it.
   const recordingCssWidth = (tab: ServerTab, fallback: number = UNATTACHED_FILL_VIEWPORT.width) => {
+    if (tab.desktop) return tab.desktopViewport?.width ?? fallback;
     const width = tab.page.viewportSize()?.width;
     return width === undefined ? fallback : width / tab.zoomFactor;
   };
@@ -2567,6 +2571,7 @@ const make = Effect.gen(function* () {
           format: "jpeg",
           quality: RECORDING_SCREENCAST.quality,
         });
+        if (tab.desktop) await layoutSize(tab);
         await encoder.evaluate(
           ([data, width]) =>
             (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
@@ -2704,6 +2709,7 @@ const make = Effect.gen(function* () {
             RECORDING_SCREENCAST.quality,
           );
           if (finalFrame !== undefined) {
+            if (tab.desktop) await layoutSize(tab);
             await recording.encoder
               .evaluate(
                 ([data, width]) =>
