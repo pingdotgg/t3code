@@ -206,8 +206,9 @@ function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
   switch (kind) {
     case "relay":
       return "T3 Connect";
+    // A loopback address can be a tunnel's end to another machine, so it names the route only.
     case "loopback":
-      return gt`This device`;
+      return "localhost";
     case "lan":
       return "LAN";
     case "tailnet":
