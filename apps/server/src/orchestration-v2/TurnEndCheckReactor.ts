@@ -166,9 +166,7 @@ const make = Effect.gen(function* () {
           last_assistant_message: final.text,
           // The message that started the run; created_by is "user" only when a person typed it.
           user_message:
-            opening === undefined
-              ? null
-              : { text: opening.text, created_by: opening.createdBy },
+            opening === undefined ? null : { text: opening.text, created_by: opening.createdBy },
           stop_hook_active: depth > 0,
           tool_calls: toolCallsOf(records.turnItems),
         });

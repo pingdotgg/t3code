@@ -1,6 +1,6 @@
 import * as NodeEvents from "node:events";
-import { test } from "node:test";
-import { strict as assert } from "node:assert";
+import * as NodeTest from "node:test";
+import * as NodeAssert from "node:assert";
 import { attach, Budget } from "./flow.mjs";
 
 // A socket whose teardown method is recorded, so a test can tell a clean FIN
@@ -34,10 +34,10 @@ function attachWith(reason) {
   return socket;
 }
 
-test("a cut stream resets the local socket", () => {
-  assert.equal(attachWith("relay error").teardown, "resetAndDestroy");
+NodeTest.test("a cut stream resets the local socket", () => {
+  NodeAssert.strict.equal(attachWith("relay error").teardown, "resetAndDestroy");
 });
 
-test("a stream both sides ended closes the local socket cleanly", () => {
-  assert.equal(attachWith("both streams ended").teardown, "destroy");
+NodeTest.test("a stream both sides ended closes the local socket cleanly", () => {
+  NodeAssert.strict.equal(attachWith("both streams ended").teardown, "destroy");
 });
