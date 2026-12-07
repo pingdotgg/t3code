@@ -195,10 +195,21 @@ function LinkedIssueRow({
         {status}
       </div>
     </div>
-  ) : (
+  ) : mountScope === "linked-items" ? (
     <LinkedIssueListRow link={link} threadRef={threadRef} anchorProps={anchorProps}>
       {lines}
     </LinkedIssueListRow>
+  ) : (
+    // Tooltip previews sit above menu popups, so their rows stay plain links.
+    <a
+      {...anchorProps}
+      className={cn(
+        PULL_REQUEST_ROW_CLASS,
+        "px-2 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+      )}
+    >
+      {lines}
+    </a>
   );
 }
 
