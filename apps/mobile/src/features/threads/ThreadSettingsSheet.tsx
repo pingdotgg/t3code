@@ -7,7 +7,9 @@ import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
 import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import type { ModelPin } from "@t3tools/contracts/settings";
 import {
+  modelPinsEqual,
   modelPreferencesMigrationPatch,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
@@ -63,6 +65,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
+import { uuidv4 } from "../../lib/uuid";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import {
   buildModelOptions,
@@ -98,7 +101,7 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
-import { mobilePreferencesAtom } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -108,7 +111,15 @@ import {
 } from "./provider-catalog-refresh";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import type { AppBarSearch } from "../../components/ui/AppBar";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED } from "../layout/native-mail-search-toolbar";
 import { ModelRow, ChoiceRow } from "./ThreadSettingsRows";
+import {
+  buildEffectivePinOptions,
+  resolveVisiblePinnedModels,
+  ThreadSettingsPinnedModelsSection,
+  type ResolvedPinnedModel,
+} from "./ThreadSettingsPinnedModels";
 import {
   compatibleRuntimeModeForChoices,
   runtimeModeChoicesForSupportedModes,
@@ -146,6 +157,7 @@ const EMPTY_MODEL_FAVORITES: ReadonlyArray<{
   readonly provider: ProviderInstanceId;
   readonly model: string;
 }> = [];
+const EMPTY_COLLAPSED_SECTIONS: Readonly<Record<string, boolean>> = {};
 const FAVORITES_SECTION_KEY = "section:favorites";
 // Servers that predate `migrateModelPreferences` drop it and keep reporting null favorites.
 const attemptedMigrationGenerations = new Map<EnvironmentId, number>();
@@ -300,10 +312,15 @@ type ThreadSettingsSessionProps = {
   readonly prompt: string;
   readonly onPromptChange: (prompt: string) => void;
   readonly reportedModelSelection?: ModelSelection | null;
-  readonly onSelectModel: (option: ModelOption) => void;
+  readonly onSelectModel: (option: ModelOption, remember?: boolean) => void;
+  /** A queued message's model is its own, so its picks never feed the remembered per-model options. */
+  readonly editingQueuedRun?: boolean;
   readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
   readonly optionDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
-  readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
+  readonly onUpdateOptionSelections: (
+    selections: ReadonlyArray<ProviderOptionSelection>,
+    remember?: boolean,
+  ) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
 };
@@ -321,7 +338,13 @@ type ThreadSettingsSessionValue = {
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
+  readonly modelPins: ReadonlyArray<ModelPin>;
+  readonly pinsLoaded: boolean;
   readonly toggleFavorite: (option: ModelOption) => void;
+  readonly pinCurrentModel: () => void;
+  readonly renamePin: (pin: ModelPin, label: string | null) => void;
+  readonly unpinModel: (pin: ModelPin) => void;
+  readonly selectPinnedModel: (item: ResolvedPinnedModel) => boolean;
   readonly toggleHidden: (option: ModelOption) => void;
   readonly pendingHiddenKeys: ReadonlySet<string>;
   readonly manageHidden: boolean;
@@ -331,9 +354,10 @@ type ThreadSettingsSessionValue = {
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
+  readonly displayedModel: ModelOption | null;
   readonly displayedModelSelection: ModelSelection | null;
   readonly reportedModelSelection: ModelSelection | null;
-  readonly providerExpansionOverrides: ReadonlySet<string>;
+  readonly collapsedSections: Readonly<Record<string, boolean>>;
   readonly hasLegacyModels: boolean;
   readonly pendingModel: ModelOption | null;
   readonly favoritesOnly: boolean;
@@ -349,7 +373,7 @@ type ThreadSettingsSessionValue = {
   readonly setProviderFilter: (providerKey: string | null) => void;
   readonly setSearchQuery: (query: string) => void;
   readonly setShowLegacy: (showLegacy: boolean) => void;
-  readonly toggleProvider: (providerKey: string) => void;
+  readonly toggleProvider: (providerKey: string, collapsed: boolean) => void;
   /** The provider whose catalog for this folder the picker keeps fresh. */
   readonly workspaceScan: { readonly instanceId: ProviderInstanceId; readonly cwd: string } | null;
 };
@@ -396,6 +420,14 @@ function ThreadSettingsSessionProvider(
   const modelFavorites = resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, {
     favorites: legacyFavorites,
   }).favorites;
+  const [optimisticPins, setOptimisticPins] = useState<{
+    readonly basePins: ServerSettings["pins"] | undefined;
+    readonly pins: ReadonlyArray<ModelPin>;
+  } | null>(null);
+  const serverPins = resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS).pins;
+  const modelPins =
+    optimisticPins && optimisticPins.basePins === settings?.pins ? optimisticPins.pins : serverPins;
+  const pinsLoaded = settings !== undefined && props.environmentId !== null;
   const saveSettings = useAtomCommand(serverEnvironment.updateSettings, "model favorites update");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the one-time legacy model favorites migration to server settings once per connection
   useEffect(() => {
@@ -511,13 +543,28 @@ function ThreadSettingsSessionProvider(
       setPendingHiddenKeys(new Set(pendingHidden.current));
     });
   };
-  const [showLegacyToggle, setShowLegacyToggle] = useState(false);
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [providerFilter, setProviderFilter] = useState<string | null>(null);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const savedPreferences = AsyncResult.isSuccess(preferences) ? preferences.value : null;
+  const showLegacyToggle = savedPreferences?.modelPickerShowLegacy === true;
+  const favoritesOnly = savedPreferences?.modelPickerFavoritesOnly === true;
+  const savedProviderFilter = savedPreferences?.modelPickerProviderFilter ?? null;
+  const providerFilter =
+    savedProviderFilter !== null &&
+    props.providerGroups.some((group) => group.providerKey === savedProviderFilter)
+      ? savedProviderFilter
+      : null;
+  const collapsedSections =
+    savedPreferences?.modelPickerCollapsedSections ?? EMPTY_COLLAPSED_SECTIONS;
+  const setShowLegacyToggle = (value: boolean) => {
+    void savePreferences({ modelPickerShowLegacy: value });
+  };
+  const setFavoritesOnly = (value: boolean) => {
+    void savePreferences({ modelPickerFavoritesOnly: value });
+  };
+  const setProviderFilter = (value: string | null) => {
+    void savePreferences({ transform: () => ({ modelPickerProviderFilter: value ?? undefined }) });
+  };
   const [searchQuery, setSearchQuery] = useState("");
-  const [providerExpansionOverrides, setProviderExpansionOverrides] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
   const [pendingModel, setPendingModel] = useState<ModelOption | null>(null);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const displayedPrompt = pendingModel ? (pendingPrompt ?? props.prompt) : props.prompt;
@@ -583,6 +630,140 @@ function ThreadSettingsSessionProvider(
     return true;
   };
 
+  const pinCurrentModel = () => {
+    const environmentId = props.environmentId;
+    const currentSelection = pendingModel?.selection ?? props.selectedModel;
+    if (
+      !pinsLoaded ||
+      !environmentId ||
+      !displayedModel ||
+      !currentSelection ||
+      displayedModel.isUnavailable ||
+      displayedModel.isHidden
+    ) {
+      return;
+    }
+    const explicitOptions = buildEffectivePinOptions(
+      displayedDescriptors,
+      currentSelection.options,
+    );
+    const nextPin: ModelPin = {
+      id: uuidv4(),
+      provider: currentSelection.instanceId,
+      model: currentSelection.model,
+      ...(explicitOptions.length > 0 ? { options: [...explicitOptions] } : {}),
+    };
+    const nextPins = [...modelPins, nextPin];
+    const basePins = settings?.pins;
+    setOptimisticPins({ basePins, pins: nextPins });
+    void Haptics.selectionAsync();
+    void saveSettings({
+      environmentId,
+      input: {
+        patch: {
+          setModelPins: [{ ...nextPin, pin: true }],
+        },
+      },
+    }).then((result) => {
+      if (!AsyncResult.isSuccess(result)) {
+        setOptimisticPins((current) => (current?.pins === nextPins ? null : current));
+      }
+    });
+  };
+
+  const unpinModel = (pin: ModelPin) => {
+    const environmentId = props.environmentId;
+    if (!pinsLoaded || !environmentId) return;
+    const normalizedOptions = pin.options && pin.options.length > 0 ? [...pin.options] : undefined;
+    const nextPins = modelPins.filter((candidate) => !modelPinsEqual(candidate, pin));
+    const basePins = settings?.pins;
+    setOptimisticPins({ basePins, pins: nextPins });
+    void Haptics.selectionAsync();
+    void saveSettings({
+      environmentId,
+      input: {
+        patch: {
+          setModelPins: [
+            {
+              ...(pin.id ? { id: pin.id } : {}),
+              provider: pin.provider,
+              model: pin.model,
+              ...(normalizedOptions ? { options: normalizedOptions } : {}),
+              pin: false,
+            },
+          ],
+        },
+      },
+    }).then((result) => {
+      if (!AsyncResult.isSuccess(result)) {
+        setOptimisticPins((current) => (current?.pins === nextPins ? null : current));
+      }
+    });
+  };
+
+  const renamePin = (pin: ModelPin, label: string | null) => {
+    const environmentId = props.environmentId;
+    if (!pinsLoaded || !environmentId) return;
+    const normalizedOptions = pin.options && pin.options.length > 0 ? [...pin.options] : undefined;
+    const trimmed = label?.trim() ?? "";
+    const nextPins = modelPins.map((candidate) => {
+      if (!modelPinsEqual(candidate, pin)) return candidate;
+      const { label: _existingLabel, ...rest } = candidate;
+      return trimmed.length > 0 ? { ...rest, label: trimmed } : rest;
+    });
+    const basePins = settings?.pins;
+    setOptimisticPins({ basePins, pins: nextPins });
+    void saveSettings({
+      environmentId,
+      input: {
+        patch: {
+          setModelPins: [
+            {
+              ...(pin.id ? { id: pin.id } : {}),
+              provider: pin.provider,
+              model: pin.model,
+              ...(normalizedOptions ? { options: normalizedOptions } : {}),
+              label: trimmed.length > 0 ? trimmed : null,
+              pin: true,
+            },
+          ],
+        },
+      },
+    }).then((result) => {
+      if (!AsyncResult.isSuccess(result)) {
+        setOptimisticPins((current) => (current?.pins === nextPins ? null : current));
+      }
+    });
+  };
+
+  const selectPinnedModel = (item: ResolvedPinnedModel) => {
+    if (!canCommitPendingModel(item.option, props.providerGroups)) {
+      Dialog.alert(
+        gt`Model unavailable`,
+        gt`Set up this provider on web or desktop, or select another model.`,
+      );
+      return false;
+    }
+    void Haptics.selectionAsync();
+    if (isApplied(item.option)) {
+      setPendingModel(null);
+      setPendingPrompt(null);
+      props.onUpdateOptionSelections([...item.explicitOptions], props.editingQueuedRun !== true);
+    } else {
+      props.onSelectModel(
+        {
+          ...item.option,
+          selection: {
+            ...item.option.selection,
+            options: [...item.explicitOptions],
+          },
+        },
+        props.editingQueuedRun !== true,
+      );
+    }
+    return true;
+  };
+
   const applyOptionChange = (id: string, value: string | boolean) => {
     const descriptor = displayedDescriptors.find((entry) => entry.id === id);
     const change =
@@ -620,13 +801,14 @@ function ThreadSettingsSessionProvider(
     }
   };
 
-  const toggleProvider = (providerKey: string) => {
-    setProviderExpansionOverrides((current) => {
-      const next = new Set(current);
-      if (!next.delete(providerKey)) {
-        next.add(providerKey);
-      }
-      return next;
+  const toggleProvider = (providerKey: string, collapsed: boolean) => {
+    void savePreferences({
+      transform: (current) => ({
+        modelPickerCollapsedSections: {
+          ...current.modelPickerCollapsedSections,
+          [providerKey]: !collapsed,
+        },
+      }),
     });
   };
 
@@ -665,11 +847,14 @@ function ThreadSettingsSessionProvider(
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     displayedDescriptors,
     promptTraits,
+    displayedModel,
     displayedModelSelection: pendingModel?.selection ?? props.selectedModel,
     reportedModelSelection: pendingModel ? null : (props.reportedModelSelection ?? null),
     favoriteKeys,
     favoritesLoaded,
-    providerExpansionOverrides,
+    modelPins,
+    pinsLoaded,
+    collapsedSections,
     hasLegacyModels,
     pendingModel,
     favoritesOnly,
@@ -687,6 +872,10 @@ function ThreadSettingsSessionProvider(
     setShowLegacy: setShowLegacyToggle,
     toggleProvider,
     toggleFavorite,
+    pinCurrentModel,
+    renamePin,
+    unpinModel,
+    selectPinnedModel,
     workspaceScan,
   } satisfies ThreadSettingsSessionValue;
 
@@ -735,6 +924,11 @@ type ThreadSettingsProviderCatalog = {
 };
 
 type ThreadSettingsCatalogItem =
+  | {
+      readonly kind: "pinnedModelsContent";
+      readonly key: "pinned-models:content";
+      readonly resolvedPins: ReadonlyArray<ResolvedPinnedModel>;
+    }
   | {
       readonly kind: "favorites";
       readonly key: typeof FAVORITES_SECTION_KEY;
@@ -813,7 +1007,7 @@ function ThreadSettingsFavoritesListHeader(props: {
 }) {
   const gt = useGT();
   const session = useThreadSettingsSession();
-  const onToggle = () => session.toggleProvider(FAVORITES_SECTION_KEY);
+  const onToggle = () => session.toggleProvider(FAVORITES_SECTION_KEY, props.item.collapsed);
 
   return (
     <ProviderHeader
@@ -833,7 +1027,7 @@ function ThreadSettingsProviderListHeader(props: {
   readonly provider: ThreadSettingsProviderCatalog;
 }) {
   const session = useThreadSettingsSession();
-  const onToggle = () => session.toggleProvider(props.provider.key);
+  const onToggle = () => session.toggleProvider(props.provider.key, props.provider.collapsed);
 
   return (
     <ProviderHeader
@@ -852,7 +1046,7 @@ function ThreadSettingsSubProviderListHeader(props: {
   readonly item: Extract<ThreadSettingsCatalogItem, { kind: "subProvider" }>;
 }) {
   const session = useThreadSettingsSession();
-  const onToggle = () => session.toggleProvider(props.item.expansionKey);
+  const onToggle = () => session.toggleProvider(props.item.expansionKey, props.item.collapsed);
 
   return (
     <ProviderHeader
@@ -915,7 +1109,7 @@ function subProviderCatalogItems(
         subProvider.unavailableReason !== undefined ||
         providerSectionIsCollapsed({
           defaultExpanded: backendModels.some(session.isApplied),
-          hasExpansionOverride: session.providerExpansionOverrides.has(expansionKey),
+          savedCollapsed: session.collapsedSections[expansionKey],
           isNarrowed: false,
         });
       return [
@@ -942,16 +1136,32 @@ function buildThreadSettingsCatalogItems(
   resolve: MessageResolver,
   locale: string,
 ): ReadonlyArray<ThreadSettingsCatalogItem> {
-  const isUnfiltered =
-    !session.favoritesOnly &&
-    session.providerFilter === null &&
-    session.searchQuery.trim().length === 0;
-  const favoriteModels = isUnfiltered
-    ? favoriteCatalogModels(session.providerGroups, session.favoriteKeys)
+  const searching = session.searchQuery.trim().length > 0;
+  const scopedGroups =
+    session.providerFilter === null
+      ? session.providerGroups
+      : session.providerGroups.filter((group) => group.providerKey === session.providerFilter);
+  const resolvedPins = searching ? [] : resolveVisiblePinnedModels(session.modelPins, scopedGroups);
+  const showPinnedModelsSection =
+    !searching &&
+    (resolvedPins.length > 0 ||
+      (session.displayedModel !== null &&
+        scopedGroups.some((group) =>
+          group.models.some((model) => model.key === session.displayedModel?.key),
+        )));
+  const pinnedModelsItems: ReadonlyArray<ThreadSettingsCatalogItem> = showPinnedModelsSection
+    ? [
+        {
+          kind: "pinnedModelsContent" as const,
+          key: "pinned-models:content" as const,
+          resolvedPins,
+        },
+      ]
     : [];
+  const favoriteModels = searching ? [] : favoriteCatalogModels(scopedGroups, session.favoriteKeys);
   const favoritesCollapsed = providerSectionIsCollapsed({
     defaultExpanded: true,
-    hasExpansionOverride: session.providerExpansionOverrides.has(FAVORITES_SECTION_KEY),
+    savedCollapsed: session.collapsedSections[FAVORITES_SECTION_KEY],
     isNarrowed: false,
   });
   const favoritesItems: ReadonlyArray<ThreadSettingsCatalogItem> =
@@ -971,9 +1181,13 @@ function buildThreadSettingsCatalogItems(
         ];
 
   return [
+    ...pinnedModelsItems,
     ...favoritesItems,
     ...session.providerGroups.flatMap((group) => {
       if (session.providerFilter !== null && group.providerKey !== session.providerFilter) {
+        return [];
+      }
+      if (session.favoritesOnly && !searching) {
         return [];
       }
       const driver = group.models[0]?.providerDriver ?? group.providerKey;
@@ -1007,7 +1221,7 @@ function buildThreadSettingsCatalogItems(
       const collapsible = !isNarrowed;
       const collapsed = providerSectionIsCollapsed({
         defaultExpanded: isPrimary || containsAppliedSelection,
-        hasExpansionOverride: session.providerExpansionOverrides.has(group.providerKey),
+        savedCollapsed: session.collapsedSections[group.providerKey],
         isNarrowed,
       });
       const provider: ThreadSettingsProviderCatalog = {
@@ -1125,18 +1339,6 @@ function ThreadSettingsOptionsItem(props: {
           />
         </Animated.View>
       </Animated.View>
-
-      <Text className="px-5 pb-2 pt-7 text-sm font-t3-medium text-foreground-muted">
-        {gt({ context: "section heading for the model catalog" })`Catalog`}
-      </Text>
-      <View className="mx-4 overflow-hidden rounded-2xl bg-grouped-card">
-        <SwitchRow
-          label={gt`Manage hidden models`}
-          value={session.manageHidden}
-          onValueChange={session.setManageHidden}
-          isLast
-        />
-      </View>
     </View>
   );
 }
@@ -1149,6 +1351,7 @@ function ThreadSettingsMainContent(props: {
   const m = useMessages();
   const locale = useLocale();
   const session = useThreadSettingsSession();
+  const presentation = useThreadSettingsPickerPresentation();
   const refreshProvidersCommand = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -1208,6 +1411,26 @@ function ThreadSettingsMainContent(props: {
   // showed it half transparent. The list's item layout animation still moves rows on filter changes.
   const renderCatalogItem = (itemProps: LegendListRenderItemProps<ThreadSettingsCatalogItem>) => {
     const item = itemProps.item;
+    if (item.kind === "pinnedModelsContent") {
+      return (
+        <ThreadSettingsPinnedModelsSection
+          resolvedPins={item.resolvedPins}
+          displayedModel={session.displayedModel}
+          displayedModelSelection={session.displayedModelSelection}
+          reportedModelSelection={session.reportedModelSelection}
+          displayedDescriptors={session.displayedDescriptors}
+          promptTraits={session.promptTraits}
+          canEditPins={session.pinsLoaded}
+          onSelectPin={(resolved) => {
+            if (!session.selectPinnedModel(resolved)) return;
+            presentation.onClose();
+          }}
+          onPinCurrentModel={session.pinCurrentModel}
+          onRenamePin={session.renamePin}
+          onUnpin={session.unpinModel}
+        />
+      );
+    }
     if (item.kind === "favorites") {
       return <ThreadSettingsFavoritesListHeader item={item} />;
     }
@@ -1265,7 +1488,12 @@ function ThreadSettingsMainContent(props: {
       contentInsetAdjustmentBehavior="automatic"
       data={listItems}
       estimatedItemSize={ROW_MIN_HEIGHT.item}
-      extraData={animationsReady}
+      extraData={{
+        animationsReady,
+        displayedModel: session.displayedModel,
+        displayedModelSelection: session.displayedModelSelection,
+        displayedDescriptors: session.displayedDescriptors,
+      }}
       getItemType={(item) =>
         item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind
       }
@@ -1418,7 +1646,10 @@ function ThreadSettingsModelsScreen() {
   const presentation = useThreadSettingsPickerPresentation();
   const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
   const hasCustomCatalogFilter =
-    session.favoritesOnly || session.providerFilter !== null || session.showLegacy;
+    session.favoritesOnly ||
+    session.providerFilter !== null ||
+    session.showLegacy ||
+    session.manageHidden;
   const commitAndClose = useEffectEvent(() => {
     if (!session.commitPendingModel()) return;
     presentation.onClose();
@@ -1441,6 +1672,55 @@ function ThreadSettingsModelsScreen() {
     })),
   ];
 
+  const modelFilterItems: ReadonlyArray<AppBarMenuItem> = [
+    {
+      id: "favorites-only",
+      title: gt`Favorites and pins only`,
+      selected: session.favoritesOnly,
+      onPress: () => session.setFavoritesOnly(!session.favoritesOnly),
+    },
+    {
+      id: "provider",
+      title: gt`Provider`,
+      items: providerFilters.map((filter) => ({
+        id: filter.id,
+        title: filter.title,
+        selected: session.providerFilter === filter.value,
+        onPress: () => session.setProviderFilter(filter.value),
+      })),
+    },
+    {
+      id: "visibility",
+      inline: true,
+      items: [
+        ...(session.hasLegacyModels
+          ? [
+              {
+                id: "show-legacy",
+                title: gt`Show legacy models`,
+                selected: session.showLegacy,
+                onPress: () => session.setShowLegacy(!session.showLegacy),
+              },
+            ]
+          : []),
+        {
+          id: "show-hidden",
+          title: gt`Show hidden models`,
+          selected: session.manageHidden,
+          onPress: () => session.setManageHidden(!session.manageHidden),
+        },
+      ],
+    },
+  ];
+  // The native bottom search toolbar opens its menu upward and lists items bottom-first.
+  const modelFilterMenuItems = NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED
+    ? modelFilterItems
+        .map((item) =>
+          "items" in item && item.inline ? { ...item, items: [...item.items].reverse() } : item,
+        )
+        .reverse()
+    : modelFilterItems;
+
   return (
     <>
       <AppBar
@@ -1454,34 +1734,7 @@ function ThreadSettingsModelsScreen() {
             icon: hasCustomCatalogFilter
               ? "line.3.horizontal.decrease.circle.fill"
               : "line.3.horizontal.decrease",
-            items: [
-              {
-                id: "favorites-only",
-                title: gt`Favorites only`,
-                selected: session.favoritesOnly,
-                onPress: () => session.setFavoritesOnly(!session.favoritesOnly),
-              },
-              {
-                id: "provider",
-                title: gt`Provider`,
-                items: providerFilters.map((filter) => ({
-                  id: filter.id,
-                  title: filter.title,
-                  selected: session.providerFilter === filter.value,
-                  onPress: () => session.setProviderFilter(filter.value),
-                })),
-              },
-              ...(session.hasLegacyModels
-                ? [
-                    {
-                      id: "show-legacy",
-                      title: gt`Show legacy models`,
-                      selected: session.showLegacy,
-                      onPress: () => session.setShowLegacy(!session.showLegacy),
-                    },
-                  ]
-                : []),
-            ],
+            items: modelFilterMenuItems,
           },
         ]}
         optionsVersion={[
@@ -1489,6 +1742,7 @@ function ThreadSettingsModelsScreen() {
           session.providerFilter,
           session.providerGroups.map((group) => group.providerKey),
           session.showLegacy,
+          session.manageHidden,
           session.hasLegacyModels,
         ]}
         confirm={{
@@ -1633,12 +1887,15 @@ export function ExistingThreadSettingsRouteScreen({
       prompt={prompt}
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
       reportedModelSelection={reportedModelSelection}
-      onSelectModel={(option) => {
+      editingQueuedRun={draftKey !== threadKey}
+      onSelectModel={(option, remember = true) => {
         const selection = withStoredThreadModelOptions(
           option.selection,
           selectedThread.modelSelection,
         );
-        rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
+        if (remember) {
+          rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
+        }
         updateModelSelection(selection);
       }}
       restoreSelection={withRememberedModelOptions}
@@ -1646,8 +1903,10 @@ export function ExistingThreadSettingsRouteScreen({
         capabilities: currentModelOption?.capabilities,
         selections: modelSelection.options,
       })}
-      onUpdateOptionSelections={(options) => {
-        rememberModelOptions(modelSelection.instanceId, modelSelection.model, options ?? []);
+      onUpdateOptionSelections={(options, remember = true) => {
+        if (remember) {
+          rememberModelOptions(modelSelection.instanceId, modelSelection.model, options ?? []);
+        }
         updateModelSelection({ ...modelSelection, options });
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}

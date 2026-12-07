@@ -179,6 +179,11 @@ export interface Preferences {
     readonly provider: ProviderInstanceId;
     readonly model: string;
   }>;
+  /** Model picker sections the user collapsed (true) or expanded (false), shared across threads. */
+  readonly modelPickerCollapsedSections?: Readonly<Record<string, boolean>>;
+  readonly modelPickerFavoritesOnly?: boolean;
+  readonly modelPickerProviderFilter?: string;
+  readonly modelPickerShowLegacy?: boolean;
   readonly threadListSettledShelfExpanded?: boolean;
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
@@ -275,6 +280,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
+    modelPickerCollapsedSections?: Readonly<Record<string, boolean>>;
+    modelPickerFavoritesOnly?: boolean;
+    modelPickerProviderFilter?: string;
+    modelPickerShowLegacy?: boolean;
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
@@ -459,6 +468,25 @@ function sanitizePreferences(parsed: Preferences): Preferences {
         typeof favorite.model === "string" &&
         favorite.model.trim().length > 0,
     );
+  }
+  if (
+    typeof parsed.modelPickerCollapsedSections === "object" &&
+    parsed.modelPickerCollapsedSections
+  ) {
+    preferences.modelPickerCollapsedSections = Object.fromEntries(
+      Object.entries(parsed.modelPickerCollapsedSections).filter(
+        (entry): entry is [string, boolean] => typeof entry[1] === "boolean",
+      ),
+    );
+  }
+  if (typeof parsed.modelPickerFavoritesOnly === "boolean") {
+    preferences.modelPickerFavoritesOnly = parsed.modelPickerFavoritesOnly;
+  }
+  if (typeof parsed.modelPickerProviderFilter === "string") {
+    preferences.modelPickerProviderFilter = parsed.modelPickerProviderFilter;
+  }
+  if (typeof parsed.modelPickerShowLegacy === "boolean") {
+    preferences.modelPickerShowLegacy = parsed.modelPickerShowLegacy;
   }
   if (typeof parsed.threadListSettledShelfExpanded === "boolean") {
     preferences.threadListSettledShelfExpanded = parsed.threadListSettledShelfExpanded;
