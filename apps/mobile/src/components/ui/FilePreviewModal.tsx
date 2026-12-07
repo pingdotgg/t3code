@@ -17,6 +17,12 @@ export type {
   ResolvedFilePreviewSource,
 } from "./FilePreviewModal.types";
 
+interface NativeAttachedImage {
+  readonly uri: string;
+  readonly name: string;
+  readonly mimeType: string;
+}
+
 const NativeControls = requireNativeModule<{
   presentFile(
     uri: string,
@@ -30,10 +36,12 @@ const NativeControls = requireNativeModule<{
     selectedIndex: number,
     sourceIdentifiers: readonly string[],
     identifier: string,
-  ): Promise<void>;
+    canAttachToChat: boolean,
+  ): Promise<NativeAttachedImage | null>;
   updateFile(identifier: string, index: number, uri: string | null): Promise<void>;
   dismissFile(identifier: string): Promise<void>;
   isFilePreviewFinished(identifier: string): boolean;
+  deleteTemporaryFile(uri: string): Promise<void>;
 }>("T3NativeControls");
 
 // Null tells the viewer an image failed; undefined means its URL has not arrived yet.
@@ -47,6 +55,26 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   const delivered = useRef<(string | null | undefined)[]>([]);
   const onRequestClose = useEffectEvent(props.onRequestClose);
   const onPresent = useEffectEvent((isFinished: () => boolean) => props.onPresent?.(isFinished));
+  const onAttachAnnotatedImage = useEffectEvent((attached: NativeAttachedImage) => {
+    const dispose = () => {
+      void NativeControls.deleteTemporaryFile(attached.uri).catch(() => undefined);
+    };
+    if (!props.onAttachFile) {
+      dispose();
+      return;
+    }
+    void props
+      .onAttachFile(async () => ({
+        uri: attached.uri,
+        name: attached.name,
+        mimeType: attached.mimeType,
+        dispose,
+      }))
+      .catch(() => {
+        dispose();
+      });
+  });
+  const canAttachToChat = props.onAttachFile !== undefined;
   const onOpenError = useEffectEvent((error: unknown) => {
     if (props.onOpenError) props.onOpenError(error);
     else
@@ -56,7 +84,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- presents the native file preview and dismisses it on cleanup
   useEffect(() => {
     let canceled = false;
-    let presentation: Promise<void>;
+    let presentation: Promise<NativeAttachedImage | null | void>;
     // Images hand over before every URL resolves; other files must download first so Quick Look can refuse them.
     if (presented.kind === "image") {
       const { images, selectedIndex } = presented;
@@ -69,6 +97,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
         selectedIndex,
         images.map((image) => image.sourceIdentifier ?? ""),
         identifier,
+        canAttachToChat,
       );
     } else {
       const { uri, name, sourceIdentifier } = presented;
@@ -81,6 +110,14 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
     }
     onPresent(() => NativeControls.isFilePreviewFinished(identifier));
     void presentation
+      .then((attached) => {
+        if (!attached) return;
+        if (canceled) {
+          void NativeControls.deleteTemporaryFile(attached.uri).catch(() => undefined);
+          return;
+        }
+        onAttachAnnotatedImage(attached);
+      })
       .catch((error: unknown) => {
         if (!canceled) onOpenError(error);
       })
@@ -91,7 +128,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
       canceled = true;
       void NativeControls.dismissFile(identifier).catch(() => undefined);
     };
-  }, [presented, identifier]);
+  }, [presented, identifier, canAttachToChat]);
 
   const images = props.source.kind === "image" ? props.source.images : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands image URLs that resolve after opening to the native viewer
