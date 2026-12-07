@@ -930,18 +930,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const selected = OpenCodeRuntime.openCodeVariant(selection);
       let listed = modelVariants.get(directory)?.get(selection.model);
       let pending = pendingModelReads.get(directory);
-      if (selected !== undefined && pending !== undefined && !listed?.has(selected)) {
-        do {
-          yield* Deferred.await(pending);
-          listed = modelVariants.get(directory)?.get(selection.model);
-          pending = pendingModelReads.get(directory);
-        } while (pending !== undefined && !listed?.has(selected));
-        if (!listed?.has(selected)) {
-          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-            driver,
-            detail: `OpenCode did not confirm variant '${selected}' for model '${selection.model}'.`,
-          });
-        }
+      while (selected !== undefined && pending !== undefined && !listed?.has(selected)) {
+        yield* Deferred.await(pending);
+        listed = modelVariants.get(directory)?.get(selection.model);
+        pending = pendingModelReads.get(directory);
       }
       return modelRef(selection, listed);
     });
