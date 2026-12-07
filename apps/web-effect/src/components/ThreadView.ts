@@ -131,6 +131,7 @@ import {
   citationPath,
   OpenCitationSource,
 } from "../lib/markdown/citations.ts";
+import { MarkdownMentionCatalog, markdownMentionsOf } from "../lib/markdown/mentions.ts";
 import {
   kitItems,
   RunThreadMenuOp,
@@ -3333,63 +3334,76 @@ const ThreadViewBase = Html.component({
                                           m(msg("Send a message to start the conversation.")),
                                         ),
                                     )
-                                : ThreadTimeline(h, {
+                                : MarkdownMentionCatalog(h, {
+                                    key: "markdown-mentions",
                                     props: {
-                                      ...(hidden ? { onScreen: false } : {}),
-                                      rows: withFeedbackRows(
-                                        withWorktreeSetupRows(
-                                          withWorkflowOpening(
-                                            withParentLink(snapshot, model.parentTitle, m),
-                                            snapshot.meta.workflowOpening,
-                                            h.props.threadId,
-                                            Option.getOrNull(
-                                              AsyncResult.value(h.queries.workflowParent),
+                                      mentions: markdownMentionsOf(
+                                        Option.getOrNull(AsyncResult.value(h.queries.config)),
+                                        detail?.provider ?? h.props.fallbackThread?.provider,
+                                        workspaceCwd,
+                                      ),
+                                    },
+                                    view: () =>
+                                      ThreadTimeline(h, {
+                                        props: {
+                                          ...(hidden ? { onScreen: false } : {}),
+                                          rows: withFeedbackRows(
+                                            withWorktreeSetupRows(
+                                              withWorkflowOpening(
+                                                withParentLink(snapshot, model.parentTitle, m),
+                                                snapshot.meta.workflowOpening,
+                                                h.props.threadId,
+                                                Option.getOrNull(
+                                                  AsyncResult.value(h.queries.workflowParent),
+                                                ),
+                                                m,
+                                              ),
+                                              worktreeSetup,
                                             ),
+                                            h.reads.feedbackSubmissions,
                                             m,
                                           ),
-                                          worktreeSetup,
-                                        ),
-                                        h.reads.feedbackSubmissions,
-                                        m,
-                                      ),
-                                      threadId: h.props.threadId,
-                                      theme: h.props.theme,
-                                      // The preview panel opens files here, as apps/web's.
-                                      canOpenInBrowser: true,
-                                      busy: busy || isWorking,
-                                      findQuery: model.findOpen ? model.findQuery : "",
-                                      readOnly: false,
-                                      guestShareId: null,
-                                      hasEarlier: snapshot.meta.hasEarlier,
-                                      loadingEarlier: snapshot.meta.loadingEarlier,
-                                      earlierError: snapshot.meta.earlierError,
-                                      historyGaps: snapshot.meta.historyGaps,
-                                      scrollRequest: model.scrollRequest,
-                                      anchorRowId: model.anchor?.rowId ?? null,
-                                      // Read when the timeline mounts: shown again, it opens here.
-                                      ...(model.settledNonce === model.scrollRequest.nonce
-                                        ? {
-                                            resume: model.atBottom ? null : model.firstVisibleRowId,
-                                          }
-                                        : {}),
-                                      ...(citedRowId === null || model.citationReveal === null
-                                        ? {}
-                                        : {
-                                            citation: {
-                                              rowId: citedRowId,
-                                              nonce: model.citationReveal.nonce,
-                                            },
-                                          }),
-                                      timestampFormat,
-                                      modelNames: modelNamesOf(
-                                        Option.getOrNull(AsyncResult.value(h.queries.config)),
-                                      ),
-                                      cwd: workspaceCwd,
-                                      environmentId: h.props.environmentId,
-                                      scrollContainer: "[data-thread-timeline]",
-                                    },
-                                    slots: { footer, status: syncStatus },
-                                    onEmit: onTimelineEvent,
+                                          threadId: h.props.threadId,
+                                          theme: h.props.theme,
+                                          // The preview panel opens files here, as apps/web's.
+                                          canOpenInBrowser: true,
+                                          busy: busy || isWorking,
+                                          findQuery: model.findOpen ? model.findQuery : "",
+                                          readOnly: false,
+                                          guestShareId: null,
+                                          hasEarlier: snapshot.meta.hasEarlier,
+                                          loadingEarlier: snapshot.meta.loadingEarlier,
+                                          earlierError: snapshot.meta.earlierError,
+                                          historyGaps: snapshot.meta.historyGaps,
+                                          scrollRequest: model.scrollRequest,
+                                          anchorRowId: model.anchor?.rowId ?? null,
+                                          // Read when the timeline mounts: shown again, it opens here.
+                                          ...(model.settledNonce === model.scrollRequest.nonce
+                                            ? {
+                                                resume: model.atBottom
+                                                  ? null
+                                                  : model.firstVisibleRowId,
+                                              }
+                                            : {}),
+                                          ...(citedRowId === null || model.citationReveal === null
+                                            ? {}
+                                            : {
+                                                citation: {
+                                                  rowId: citedRowId,
+                                                  nonce: model.citationReveal.nonce,
+                                                },
+                                              }),
+                                          timestampFormat,
+                                          modelNames: modelNamesOf(
+                                            Option.getOrNull(AsyncResult.value(h.queries.config)),
+                                          ),
+                                          cwd: workspaceCwd,
+                                          environmentId: h.props.environmentId,
+                                          scrollContainer: "[data-thread-timeline]",
+                                        },
+                                        slots: { footer, status: syncStatus },
+                                        onEmit: onTimelineEvent,
+                                      }),
                                   }),
                             !hasRows && footer,
                           ),

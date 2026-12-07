@@ -1,4 +1,5 @@
 import {
+  formatThemeColorNumber,
   getStandardThemeColors,
   mixThemeRgbColors,
   parseThemeColor,
@@ -48,6 +49,17 @@ export type ContextChipAccentKind = keyof typeof CONTEXT_CHIP_ACCENTS;
 /** `var(--context-chip-<kind>)`'s name. */
 export const contextChipColorVariable = (kind: ContextChipAccentKind): string =>
   `--context-chip-${kind}`;
+
+/** apps/web contextChipAccentWithHueOf: `kind`'s solved lightness in `color`'s chroma and hue. */
+export function contextChipAccentWithHueOf(
+  kind: ContextChipAccentKind,
+  color: string,
+): string | null {
+  const parsed = parseThemeColor(color);
+  if (!parsed) return null;
+  const { C, h } = parsed.color;
+  return `oklch(from var(${contextChipColorVariable(kind)}) l ${formatThemeColorNumber(C, 4)} ${formatThemeColorNumber(h, 2)})`;
+}
 
 const CONTRAST = 5;
 const MESSAGE_VARIABLE = "--context-chip-message";

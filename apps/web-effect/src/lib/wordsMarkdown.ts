@@ -70,6 +70,12 @@ import {
 import { replaceWithCitationCard } from "./markdown/citations.ts";
 import { breakSoftLines, drawContextChips, MarkdownContextChip } from "./markdown/contextChips.ts";
 import {
+  drawMentionChips,
+  MarkdownMentionCatalog,
+  MarkdownMentions,
+  mentionsInMarkdown,
+} from "./markdown/mentions.ts";
+import {
   fileMenuItems,
   withoutTrailingSeparator,
   type FileMenuContext,
@@ -1020,6 +1026,8 @@ const MarkdownArgs = {
   lineBreaks: Schema.optional(Schema.Boolean),
   /** How the message's `t3-context:` links draw. */
   contextChips: Schema.optional(Schema.Array(MarkdownContextChip)),
+  /** The models and skills its mentions name, which draw as chips. */
+  mentions: Schema.optional(MarkdownMentions),
 };
 
 interface MarkdownInput {
@@ -1034,6 +1042,7 @@ interface MarkdownInput {
   readonly userMessage?: boolean | undefined;
   readonly lineBreaks?: boolean | undefined;
   readonly contextChips?: ReadonlyArray<MarkdownContextChip> | undefined;
+  readonly mentions?: MarkdownMentions | undefined;
 }
 
 function openThreadLink(event: Event, threadPath: string) {
@@ -1210,6 +1219,10 @@ function renderMarkdown(
       breakSoftLines(template.content);
     }
     drawContextChips(template.content, input.contextChips ?? []);
+    drawMentionChips(template.content, input.mentions, {
+      locale: input.locale ?? "",
+      canOpen: handlers.openFiles,
+    });
     prepareImages(
       template.content,
       input.cwd,
@@ -1277,7 +1290,8 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   sameLabels(a.environmentLabels, b.environmentLabels) &&
   a.userMessage === b.userMessage &&
   a.lineBreaks === b.lineBreaks &&
-  sameChips(a.contextChips, b.contextChips);
+  sameChips(a.contextChips, b.contextChips) &&
+  (a.mentions === b.mentions || JSON.stringify(a.mentions) === JSON.stringify(b.mentions));
 
 const sameChips = (
   a: ReadonlyArray<MarkdownContextChip> | undefined,
@@ -1389,7 +1403,7 @@ type DrawEvent =
   | { readonly _tag: "run"; readonly command: string }
   | { readonly _tag: "drag"; readonly path: string }
   | { readonly _tag: "images"; readonly requests: ReadonlyArray<ImageRequest> }
-  | { readonly _tag: "openAudio"; readonly path: string }
+  | { readonly _tag: "openFile"; readonly path: string }
   | { readonly _tag: "gallery"; readonly gallery: LightboxGallery }
   | { readonly _tag: "changeRequest"; readonly url: string }
   | { readonly _tag: "task"; readonly markerOffset: number; readonly checked: boolean }
@@ -1490,7 +1504,12 @@ const DrawChatMarkdown = Mount.makeStream(
         });
         node.addEventListener("requestedaudioopen", (event) => {
           const path = audioPath(event.target);
-          if (path !== null) offer({ _tag: "openAudio", path });
+          if (path !== null) offer({ _tag: "openFile", path });
+        });
+        // apps/web SkillChipPopover's View instructions opens the skill's file beside the thread.
+        node.addEventListener("requestedskillinstructions", (event) => {
+          const path = event.target instanceof Element ? event.target.getAttribute("path") : null;
+          if (path) offer({ _tag: "openFile", path });
         });
         // A keyboard-opened menu has no pointer, so it opens below the chip, as apps/web's.
         const pointOf = (event: MouseEvent) => {
@@ -1648,7 +1667,7 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   PressedRunCommand: { command: Schema.String },
   PressedChangeRequestLink: { url: Schema.String },
   StartedFileChipDrag: { path: Schema.String },
-  PressedAudioFile: { path: Schema.String },
+  PressedOpenFile: { path: Schema.String },
   RequestedImages: { requests: Schema.Array(ImageRequestSchema) },
   ResolvedImages: { images: ImageUrls },
   PressedImage: { gallery: LightboxGallery },
@@ -1935,7 +1954,7 @@ export const ChatMarkdown = Html.component({
   }),
   message: ChatMarkdownMessage,
   events: ChatMarkdownEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, mentions: { owner: MarkdownMentionCatalog, optional: true } },
 })
   .make({
     init: () => ({ menu: null, copied: null, fileMenu: null, images: {} }),
@@ -2061,7 +2080,7 @@ export const ChatMarkdown = Html.component({
         $.emit(ChatMarkdownEvents.RequestedOpenChangeRequest({ url })),
       StartedFileChipDrag: ($, { path }) =>
         $.props.actions === true ? $.emit(ChatMarkdownEvents.RequestedFileDrag({ path })) : $,
-      PressedAudioFile: ($, { path }) =>
+      PressedOpenFile: ($, { path }) =>
         $.props.actions === true
           ? $.emit(
               ChatMarkdownEvents.RequestedOpenFile({
@@ -2090,6 +2109,7 @@ export const ChatMarkdown = Html.component({
       const actions = props.actions === true;
       const menu = model.menu;
       const fileMenu = model.fileMenu;
+      const mentions = mentionsInMarkdown(props.markdown, h.reads.mentions);
       const body = h.div
         .class(props.className)
         .attr("data-thread-find-text", props.findText ? "true" : undefined)
@@ -2108,6 +2128,7 @@ export const ChatMarkdown = Html.component({
             ...(props.userMessage === true ? { userMessage: true } : {}),
             ...(props.lineBreaks === true ? { lineBreaks: true } : {}),
             ...(props.contextChips ? { contextChips: props.contextChips } : {}),
+            ...(mentions ? { mentions } : {}),
           }).pipe(
             Mount.map((event) => {
               switch (event._tag) {
@@ -2126,8 +2147,8 @@ export const ChatMarkdown = Html.component({
                   return ChatMarkdownMessage.StartedFileChipDrag({ path: event.path });
                 case "images":
                   return ChatMarkdownMessage.RequestedImages({ requests: event.requests });
-                case "openAudio":
-                  return ChatMarkdownMessage.PressedAudioFile({ path: event.path });
+                case "openFile":
+                  return ChatMarkdownMessage.PressedOpenFile({ path: event.path });
                 case "gallery":
                   return ChatMarkdownMessage.PressedImage({ gallery: event.gallery });
                 case "changeRequest":

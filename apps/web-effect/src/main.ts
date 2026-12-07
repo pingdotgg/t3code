@@ -12,6 +12,7 @@ import { App, appHostLayer } from "./components/App.ts";
 import { crashErrorOf, renderCrashPage } from "./components/app/CrashPage.ts";
 import { MarkdownAudioElement } from "./components/media/MarkdownAudio.ts";
 import { MarkdownVideoElement } from "./components/media/MarkdownVideo.ts";
+import { MarkdownMentionElement } from "./components/thread/MarkdownMention.ts";
 import { systemUiLanguages } from "./components/app/desktopShell.ts";
 import { loadLocale, resolveUiLocale } from "./i18n/messages.ts";
 import { applyT3ThemeColors } from "./lib/theme.ts";
@@ -32,12 +33,13 @@ if (!root) {
   throw new Error("Missing #root element");
 }
 
-// Chat markdown's videos and audio are `<t3-markdown-video>` and `<t3-markdown-audio>` elements,
-// defined for the app's lifetime.
+// Chat markdown's videos, audio and mention chips are `<t3-markdown-video>`, `<t3-markdown-audio>`
+// and `<t3-markdown-mention>` elements, defined for the app's lifetime.
 const Main = Layer.mergeAll(
   BrowserHost.mount(App, Router.props(AppRoute), root),
   MarkdownVideoElement,
   MarkdownAudioElement,
+  MarkdownMentionElement,
 ).pipe(
   Layer.provide(BrowserRouter.layer({ routes: AppRoute })),
   Layer.provide(appHostLayer),
