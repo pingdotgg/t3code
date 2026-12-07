@@ -25,6 +25,8 @@ const POWERSHELL_SETUP_PROGRAMS = new Set(["pop-location", "push-location", "set
 const POWERSHELL_PARAMETERS: ReadonlyArray<readonly [string, string, ...string[]]> = [
   ["command", "c"],
   ["configurationname", "config"],
+  ["configurationfile", "configurationfile"],
+  ["custompipename", "custompipename"],
   ["encodedcommand", "e", "ec"],
   ["executionpolicy", "ex", "ep"],
   ["file", "f"],
@@ -34,6 +36,7 @@ const POWERSHELL_PARAMETERS: ReadonlyArray<readonly [string, string, ...string[]
   ["noninteractive", "noni"],
   ["noprofile", "nop"],
   ["outputformat", "o", "of"],
+  ["settingsfile", "settingsfile", "settings"],
   ["sta", "sta"],
   ["version", "v"],
   ["windowstyle", "w"],
@@ -41,10 +44,13 @@ const POWERSHELL_PARAMETERS: ReadonlyArray<readonly [string, string, ...string[]
 ];
 const POWERSHELL_FLAGS = new Set(["mta", "nologo", "noninteractive", "noprofile", "sta"]);
 const POWERSHELL_OPTIONS_WITH_VALUE = new Set([
+  "configurationfile",
   "configurationname",
+  "custompipename",
   "executionpolicy",
   "inputformat",
   "outputformat",
+  "settingsfile",
   "version",
   "windowstyle",
   "workingdirectory",
@@ -63,6 +69,10 @@ function powerShellParameter(token: string): string | null {
     if (key.length >= shortest.length && name.startsWith(key)) return name;
   }
   return null;
+}
+export function isPowerShellValueOption(token: string): boolean {
+  const parameter = powerShellParameter(token);
+  return parameter !== null && POWERSHELL_OPTIONS_WITH_VALUE.has(parameter);
 }
 const START_PROCESS_FLAGS = new Set([
   "-confirm",
