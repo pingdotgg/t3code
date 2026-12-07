@@ -6,6 +6,7 @@ import {
   insightSource,
   markBlockquoteAlerts,
   mathSourceOffsets,
+  speechSourceOffsets,
   utf16Offsets,
   type RenderWords,
 } from "./wordsSource.ts";
@@ -42,5 +43,40 @@ it("points formulas in a message with insight blocks at the message's own text",
   assert.include(
     mathSourceOffsets(render(plain), utf16Offsets(plain), false),
     'data-math-start="2" data-math-end="5"',
+  );
+});
+
+it("gives read aloud each list item's and code block's place in the message, as apps/web's rehypeSpeechOffsets", () => {
+  const text = "Café list:\n\n- première\n- two\n\n```js\nx\n```\n";
+  const html = mathSourceOffsets(
+    speechSourceOffsets(render(text), utf16Offsets(text), null),
+    utf16Offsets(text),
+    false,
+  );
+  const slices = [
+    ...html.matchAll(/<(\w+) data-speech-start="(\d+)" data-speech-end="(\d+)"/g),
+  ].map((match) => [match[1], text.slice(Number(match[2]), Number(match[3]))]);
+  assert.deepStrictEqual(slices, [
+    ["li", "- première"],
+    ["li", "- two"],
+    ["pre", "```js\nx\n```"],
+  ]);
+  assert.notInclude(html, "data-sourcepos");
+
+  // Raw HTML that writes Words' positions itself is trusted for none of them.
+  const spoofed = '- one\n\n<p data-sourcepos="0-5">raw</p>\n\n<li data-sourcepos="0-5">raw</li>\n';
+  const escaped = decoder.decode(
+    renderToHtml(spoofed, {
+      math: true,
+      incomplete: true,
+      sourcePositions: true,
+      escapeHtml: true,
+    }),
+  );
+  const marked = speechSourceOffsets(render(spoofed), utf16Offsets(spoofed), escaped);
+  assert.notInclude(marked, "data-speech-start");
+  assert.include(
+    speechSourceOffsets(render(spoofed), utf16Offsets(spoofed), null),
+    '<li data-speech-start="0" data-speech-end="5"',
   );
 });

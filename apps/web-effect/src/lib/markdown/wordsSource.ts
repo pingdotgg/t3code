@@ -154,6 +154,43 @@ export function markBlockquoteAlerts(html: string, insightMarker: RegExp | null)
   );
 }
 
+// apps/web's rehypeSpeechOffsets blocks. Not `table`: each row is read as its own block.
+const SPEECH_BLOCK = /<(p|li|h[1-6]|tr|pre)\b([^>]*?) data-sourcepos="(\d+)-(\d+)"/g;
+const POSITIONED = /<([a-z][a-z0-9]*)\b[^>]*? data-sourcepos="(\d+)-(\d+)"/gi;
+
+/**
+ * Each read-aloud block's place in the message as `data-speech-start`/`data-speech-end`, which
+ * read aloud matches its highlight to, as apps/web's wordsHast and rehypeSpeechOffsets. Raw HTML
+ * can write its own `data-sourcepos`, so given `generated`, Words' HTML with raw HTML escaped, a
+ * range claimed more often than Words generates it is trusted for none of its claimants.
+ */
+export function speechSourceOffsets(
+  html: string,
+  offsetOf: (byte: number) => number,
+  generated: string | null,
+): string {
+  const key = (tag: string, start: string, end: string) =>
+    `${tag.toLowerCase()}:${offsetOf(Number(start))}-${offsetOf(Number(end))}`;
+  const count = (source: string) => {
+    const counts = new Map<string, number>();
+    for (const [, tag = "", start = "", end = ""] of source.matchAll(POSITIONED)) {
+      const at = key(tag, start, end);
+      counts.set(at, (counts.get(at) ?? 0) + 1);
+    }
+    return counts;
+  };
+  const trusted = generated === null ? null : count(generated);
+  const claimed = trusted === null ? null : count(html);
+  return html.replace(
+    SPEECH_BLOCK,
+    (match, tag: string, attributes: string, start: string, end: string) => {
+      const at = key(tag, start, end);
+      if (trusted !== null && (claimed?.get(at) ?? 0) > (trusted.get(at) ?? 0)) return match;
+      return `<${tag}${attributes} data-speech-start="${offsetOf(Number(start))}" data-speech-end="${offsetOf(Number(end))}" data-sourcepos="${start}-${end}"`;
+    },
+  );
+}
+
 /**
  * Each formula's place in the message as `data-math-start`/`data-math-end`, which citations and
  * read aloud read; `offsetOf` maps a `data-sourcepos` byte to it. Other positions are dropped

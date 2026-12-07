@@ -75,6 +75,7 @@ import {
   insightSource,
   markBlockquoteAlerts,
   mathSourceOffsets,
+  speechSourceOffsets,
   utf16Offsets,
 } from "./markdown/wordsSource.ts";
 import { replaceWithCitationCard } from "./markdown/citations.ts";
@@ -270,11 +271,11 @@ function renderUncachedWordsHtml(
       .replaceAll("\n", "<br>")}</p>`;
   }
   try {
-    const formulas = math && !userMessage && MATH_CANDIDATE.test(markdown);
     const openInsights = insights && !userMessage && markdown.includes("★ Insight");
     const directives = CODEX_DIRECTIVE_CANDIDATE.test(markdown);
+    // Replies always carry positions, which read aloud matches its highlight to.
     const options = wordsRenderOptions(
-      sourcePositions || formulas || openInsights || directives,
+      sourcePositions || !userMessage || directives,
       userMessage,
       math,
     );
@@ -283,7 +284,20 @@ function renderUncachedWordsHtml(
     let rawHtml = markBlockquoteAlerts(insight?.html ?? render(markdown), insight?.marker ?? null);
     const offsetOf = insight?.toOriginal ?? utf16Offsets(markdown);
     if (directives) rawHtml = codexDirectivesHtml(rawHtml, markdown, offsetOf);
-    if (formulas || openInsights || directives) {
+    if (!userMessage) {
+      const renderEscaped = (source: string) =>
+        decoder.decode(wordsRenderToHtml(source, { ...options, escapeHtml: true }));
+      const generated = /data-sourcepos/i.test(markdown)
+        ? openInsights
+          ? (insightSource(markdown, renderEscaped)?.html ?? renderEscaped(markdown))
+          : renderEscaped(markdown)
+        : null;
+      rawHtml = mathSourceOffsets(
+        speechSourceOffsets(rawHtml, offsetOf, generated),
+        offsetOf,
+        sourcePositions,
+      );
+    } else if (directives) {
       rawHtml = mathSourceOffsets(rawHtml, offsetOf, sourcePositions);
     }
     return DOMPurify.sanitize(userMessage ? rawHtml : preserveBareAnchorPlaceholders(rawHtml), {
