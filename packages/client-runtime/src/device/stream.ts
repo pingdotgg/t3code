@@ -493,11 +493,12 @@ export function createDeviceStreamClient(
       !inputOpen() ||
       event.isComposing ||
       // The next keydown carries the composed character, which US strokes type in full.
-      (usLayout && event.key === "Dead") ||
-      /^(Shift|Control|Alt|Meta)/.test(event.code)
+      (usLayout && event.key === "Dead")
     ) {
       return;
     }
+    // A held modifier must reach the simulator before a touch, for Shift-click selection.
+    if (/^(Shift|Control|Alt|Meta)/.test(event.code)) return syncIosModifiers(event);
     const character = typedCharacter(event);
     // Keypad keys type the same character on every layout.
     if (usLayout && character !== null && !event.code.startsWith("Numpad")) {
@@ -508,6 +509,9 @@ export function createDeviceStreamClient(
     const usage = hidUsageForCode(usShortcutCode ?? event.code);
     if (usage === null) return;
     syncIosModifiers(event);
+    // A repeat after the layout read can map the same key to a new usage.
+    const previous = iosPressedKeys.get(event.code);
+    if (previous !== undefined && previous !== usage) sendIosKey("up", previous);
     sendIosKey("down", usage);
     // macOS browsers fire no keyup for a key pressed while Cmd is held.
     if (event.metaKey) sendIosKey("up", usage);

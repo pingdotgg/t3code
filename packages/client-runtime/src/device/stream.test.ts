@@ -180,7 +180,7 @@ describe("native device stream transport", () => {
     const take = () => {
       const keys = socket.send.mock.calls.map(([packet]) => {
         const { type, usage } = JSON.parse(new TextDecoder().decode(packet.subarray(1)));
-        return `${type} ${usage.toString(16)}`;
+        return usage === undefined ? `touch ${type}` : `${type} ${usage.toString(16)}`;
       });
       socket.send.mockClear();
       return keys;
@@ -220,7 +220,14 @@ describe("native device stream transport", () => {
     press("Digit0", "@", ctrlAlt, true);
     // Chromium on Windows reports AltGr without Ctrl and Alt.
     press("Digit0", "@", {}, true);
-    expect(take()).toEqual([...shifted("1f"), ...shifted("1f")]);
+    expect(take()).toEqual([
+      "down e3",
+      "up e3",
+      "down e2",
+      "up e2",
+      ...shifted("1f"),
+      ...shifted("1f"),
+    ]);
     press("Comma", ".", { shiftKey: true });
     expect(take()).toEqual(["down 37", "up 37"]);
     press("BracketLeft", "Dead");
@@ -310,6 +317,29 @@ describe("native device stream transport", () => {
     press("BracketLeft", "Dead");
     press("KeyE", "ê");
     expect(take()).toEqual(["down 2f", "up 2f", "down 8", "up 8"]);
+    client.stop();
+  });
+
+  it("sends a held modifier before a touch", async () => {
+    vi.stubGlobal("navigator", { platform: "Win32" });
+    const { client, take, keyEvent } = await connectIosKeys(true);
+    client.sendKey(keyEvent("ShiftLeft", "Shift", { shiftKey: true }), "down", true);
+    client.sendTouch("begin", 0.5, 0.5);
+    client.sendTouch("end", 0.5, 0.5);
+    client.sendKey(keyEvent("ShiftLeft", "Shift"), "up", true);
+    expect(take()).toEqual(["down e1", "touch begin", "touch end", "up e1"]);
+    client.stop();
+  });
+
+  it("releases a held key when its repeat maps to a new key", async () => {
+    vi.stubGlobal("navigator", { platform: "Win32" });
+    const { client, take, keyEvent } = await connectIosKeys();
+    // Windows AZERTY Ctrl+A, held while the layout read answers US.
+    const ctrlA = keyEvent("KeyQ", "a", { ctrlKey: true });
+    client.sendKey(ctrlA, "down", false);
+    client.sendKey(ctrlA, "down", true);
+    client.sendKey(ctrlA, "up", true);
+    expect(take()).toEqual(["down e3", "down 14", "up 14", "down 4", "up 4"]);
     client.stop();
   });
 
