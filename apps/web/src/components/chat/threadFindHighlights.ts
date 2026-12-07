@@ -34,8 +34,7 @@ const COLLAPSIBLE_SPACE = /[ \t\n\r\f]/;
 
 // Spaces collapse unless white-space preserves them; a detached element has no style and collapses.
 const collapsesSpaces = (element: Element | null) =>
-  element !== null &&
-  !/^(pre|pre-wrap|break-spaces)$/.test(getComputedStyle(element).whiteSpace);
+  element !== null && !/^(pre|pre-wrap|break-spaces)$/.test(getComputedStyle(element).whiteSpace);
 
 // A text node's shown text: line breaks read as spaces, and collapsed space runs as one space.
 function shownText(value: string, collapse: boolean, afterSpace: boolean) {
