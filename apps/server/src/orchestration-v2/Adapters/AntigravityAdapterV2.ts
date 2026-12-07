@@ -396,10 +396,13 @@ export function makeAntigravityAcpAdapterFlavor(
               siblings,
               finalize,
             }),
-          hasPendingReply: (sessionId: string) =>
+          hasPendingReply: (sessionId: string, pendingOptions) =>
             readAntigravityPendingReply({
               profileDirectory,
               sessionId,
+              ...(pendingOptions?.includePendingUserInput === true
+                ? { includePendingUserInput: true }
+                : {}),
             }),
           executedModel: (sessionId: string) =>
             readAntigravityExecutedModel({ profileDirectory, sessionId }),
