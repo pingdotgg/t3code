@@ -2549,6 +2549,12 @@ const make = Effect.gen(function* () {
     return run;
   };
 
+  // Pointer positions are page CSS pixels, so zoom shrinks the width they scale against.
+  const recordingCssWidth = (tab: ServerTab, fallback: number = UNATTACHED_FILL_VIEWPORT.width) => {
+    const width = tab.page.viewportSize()?.width;
+    return width === undefined ? fallback : width / tab.zoomFactor;
+  };
+
   const startRecording = (tab: ServerTab): Promise<Recording> => {
     const started = withCaptureLock(tab, async () => {
       if (tab.recording) return tab.recording;
@@ -2564,7 +2570,7 @@ const make = Effect.gen(function* () {
         await encoder.evaluate(
           ([data, width]) =>
             (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
-          [firstFrame, tab.page.viewportSize()?.width ?? UNATTACHED_FILL_VIEWPORT.width] as const,
+          [firstFrame, recordingCssWidth(tab)] as const,
         );
         const opened = await tab.page.context().newCDPSession(tab.page);
         session = opened;
@@ -2593,9 +2599,8 @@ const make = Effect.gen(function* () {
           void opened
             .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
             .catch(constVoid);
-          const cssWidth = tab.page.viewportSize()?.width ?? frame.metadata.deviceWidth;
           const delivering = framesInFlight.size > 0;
-          pendingFrame = [frame.data, cssWidth];
+          pendingFrame = [frame.data, recordingCssWidth(tab, frame.metadata.deviceWidth)];
           if (delivering) return;
           const delivered: Promise<void> = deliverPending().finally(() =>
             framesInFlight.delete(delivered),
@@ -2703,10 +2708,7 @@ const make = Effect.gen(function* () {
               .evaluate(
                 ([data, width]) =>
                   (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
-                [
-                  finalFrame,
-                  tab.page.viewportSize()?.width ?? UNATTACHED_FILL_VIEWPORT.width,
-                ] as const,
+                [finalFrame, recordingCssWidth(tab)] as const,
               )
               .catch(constVoid);
           }
