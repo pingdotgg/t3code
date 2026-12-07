@@ -3437,6 +3437,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           return sessionEntity;
         },
         canResumeAfterRestart: true,
+        idleTimeoutMs: 30 * 60 * 1000,
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
         // An async pi-subagents run dies with the Pi process, so the session stays loaded for it.
