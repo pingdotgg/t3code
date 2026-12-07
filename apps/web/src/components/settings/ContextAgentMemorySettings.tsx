@@ -13,7 +13,7 @@ import type {
   ContextAgentUnplacedReason,
   ContextAgentWebGpuFailure,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
@@ -45,12 +45,12 @@ export function MemorySections(props: {
   return (
     <>
       <SettingsSection
-        title={gt("Memory", { $context: "what the context-agent app remembers of conversations" })}
+        title={gt({ context: "what the context-agent app remembers of conversations" })`Memory`}
       >
         <SummaryStartRow percent={settings.conversation.summaryStartPercent} controls={controls} />
         <CrossProjectRecallRow enabled={settings.recall.crossProjectRecall} controls={controls} />
       </SettingsSection>
-      <SettingsSection title={gt("Memory search")}>
+      <SettingsSection title={gt`Memory search`}>
         <EmbeddingModeRow embedding={settings.embedding} controls={controls} />
         <WebGpuRow embedding={settings.embedding} controls={controls} />
         {settings.modelDownloads.map((download) => (
@@ -77,9 +77,7 @@ function SummaryStartRow(props: { readonly percent: number; readonly controls: C
   return (
     <SettingsRow
       {...searchable("context-agent-summary-start")}
-      description={gt(
-        "Turns go to the model as written until its context is this full, in percent. After that, earlier turns go as a summary, and the full text stays in memory for the model to read again. 0 summarizes from the start; 50 is the most. Applies from the next answer.",
-      )}
+      description={gt`Turns go to the model as written until its context is this full, in percent. After that, earlier turns go as a summary, and the full text stays in memory for the model to read again. 0 summarizes from the start; 50 is the most. Applies from the next answer.`}
       control={
         <form
           className="flex items-center gap-1"
@@ -89,7 +87,7 @@ function SummaryStartRow(props: { readonly percent: number; readonly controls: C
             void props.controls
               .run(
                 { _tag: "SetSummaryStart", percent: typed },
-                gt("Could not change when summaries start"),
+                gt`Could not change when summaries start`,
               )
               .then((saved) => {
                 if (saved) setDraft(null);
@@ -103,7 +101,7 @@ function SummaryStartRow(props: { readonly percent: number; readonly controls: C
             min={0}
             max={SUMMARY_START_LIMIT}
             step={5}
-            aria-label={gt("Summary start, in percent of the context")}
+            aria-label={gt`Summary start, in percent of the context`}
             value={shown}
             disabled={props.controls.disabled}
             onValueChange={setDraft}
@@ -113,7 +111,7 @@ function SummaryStartRow(props: { readonly percent: number; readonly controls: C
             size="xs"
             disabled={props.controls.disabled || !valid || typed === props.percent}
           >
-            {gt("Save", { $context: "verb" })}
+            {gt({ context: "verb" })`Save`}
           </Button>
         </form>
       }
@@ -128,9 +126,7 @@ function CrossProjectRecallRow(props: { readonly enabled: boolean; readonly cont
   return (
     <SettingsRow
       {...row}
-      description={gt(
-        "Memory search also finds other projects' conversations, except projects kept out of it.",
-      )}
+      description={gt`Memory search also finds other projects' conversations, except projects kept out of it.`}
       control={
         <Switch
           checked={props.enabled}
@@ -139,7 +135,7 @@ function CrossProjectRecallRow(props: { readonly enabled: boolean; readonly cont
           onCheckedChange={(checked) =>
             void props.controls.run(
               { _tag: "SetCrossProjectRecall", enabled: Boolean(checked) },
-              gt("Could not change where memory search looks"),
+              gt`Could not change where memory search looks`,
             )
           }
         />
@@ -152,15 +148,11 @@ const runnerText = (embedding: ContextAgentEmbeddingSettings, gt: Translate) => 
   const { runner } = embedding;
   if (runner._tag === "Other") return null;
   if (runner.device === null)
-    return gt("{mode} mode, not loaded yet. The model loads with the first statement it embeds.", {
-      mode: runner.mode.toUpperCase(),
-    });
-  if (runner.mode === "cpu") return gt("Running on the CPU.");
+    return gt`${{ mode: runner.mode.toUpperCase() }} mode, not loaded yet. The model loads with the first statement it embeds.`;
+  if (runner.mode === "cpu") return gt`Running on the CPU.`;
   return runner.device === "webgpu"
-    ? gt("Running on the GPU through WebGPU.")
-    : gt(
-        "GPU mode, running on the CPU: WebGPU is missing, so the GPU model makes the same vectors more slowly.",
-      );
+    ? gt`Running on the GPU through WebGPU.`
+    : gt`GPU mode, running on the CPU: WebGPU is missing, so the GPU model makes the same vectors more slowly.`;
 };
 
 function EmbeddingModeRow(props: {
@@ -172,33 +164,31 @@ function EmbeddingModeRow(props: {
   const row = searchable("context-agent-embedding");
   const { embedding } = props;
   const modes: { readonly [Mode in ContextAgentEmbeddingMode]: string } = {
-    auto: gt("Automatic", { $context: "where embedding runs" }),
+    auto: gt({ context: "where embedding runs" })`Automatic`,
     cpu: "CPU",
-    gpu: gt("GPU (faster)"),
+    gpu: gt`GPU (faster)`,
   };
   const restarts =
     embedding.runner._tag === "Local" && embedding.runner.mode !== embedding.nextMode;
   const status = [
     runnerText(embedding, gt),
     restarts
-      ? gt(
-          "After the app restarts it runs in {mode} mode, and makes the vectors again if that mode has none. Text search works meanwhile.",
-          { mode: embedding.nextMode.toUpperCase() },
-        )
+      ? gt`After the app restarts it runs in ${{ mode: embedding.nextMode.toUpperCase() }} mode, and makes the vectors again if that mode has none. Text search works meanwhile.`
       : null,
     embedding.unindexed > 0
-      ? gt(
-          "{count, plural, one {{count} statement has no vector yet.} other {{count} statements have no vector yet.}} Recent conversations go first.",
+      ? gt`${plural(
           { count: embedding.unindexed },
-        )
+          {
+            one: part`${{ count: embedding.unindexed }} statement has no vector yet.`,
+            other: part`${{ count: embedding.unindexed }} statements have no vector yet.`,
+          },
+        )} Recent conversations go first.`
       : null,
   ].filter((line) => line !== null);
   return (
     <SettingsRow
       {...row}
-      description={gt(
-        "Memory search finds your and the model's statements by meaning with vectors; tool records are found by their text. The CPU uses several cores while it makes vectors. The GPU uses far less CPU and is about five times faster. Automatic is the GPU, and runs the same model on the CPU when WebGPU is missing. A change applies when the app next starts.",
-      )}
+      description={gt`Memory search finds your and the model's statements by meaning with vectors; tool records are found by their text. The CPU uses several cores while it makes vectors. The GPU uses far less CPU and is about five times faster. Automatic is the GPU, and runs the same model on the CPU when WebGPU is missing. A change applies when the app next starts.`}
       status={status.length === 0 ? undefined : status.join(" ")}
       control={
         <Select
@@ -208,7 +198,7 @@ function EmbeddingModeRow(props: {
             if (mode === null || mode === embedding.mode) return;
             void props.controls.run(
               { _tag: "SetEmbeddingMode", mode },
-              gt("Could not change where embedding runs"),
+              gt`Could not change where embedding runs`,
             );
           }}
         >
@@ -228,12 +218,12 @@ function EmbeddingModeRow(props: {
 
 const webGpuFailureText = (failure: ContextAgentWebGpuFailure, gt: Translate) =>
   ({
-    noDevice: gt("No WebGPU device was found."),
-    workerLoadFailed: gt("The embedding worker could not load the model."),
-    workerRunFailed: gt("The embedding worker could not embed a test statement."),
-    workerLost: gt("The embedding worker ended without answering."),
-    testFailed: gt("The test embedding failed."),
-    other: gt("Something went wrong while checking."),
+    noDevice: gt`No WebGPU device was found.`,
+    workerLoadFailed: gt`The embedding worker could not load the model.`,
+    workerRunFailed: gt`The embedding worker could not embed a test statement.`,
+    workerLost: gt`The embedding worker ended without answering.`,
+    testFailed: gt`The test embedding failed.`,
+    other: gt`Something went wrong while checking.`,
   })[failure];
 
 function WebGpuRow(props: {
@@ -247,17 +237,12 @@ function WebGpuRow(props: {
   const checking = check._tag === "Checking";
   const description =
     check._tag === "Unchecked"
-      ? gt("Not checked yet.")
+      ? gt`Not checked yet.`
       : check._tag === "Checking"
-        ? gt("Checking. The first check downloads the GPU model, about 570 MB.")
+        ? gt`Checking. The first check downloads the GPU model, about 570 MB.`
         : check._tag === "Available"
-          ? gt("Available, checked {time}.", {
-              time: formatDateTimeTimestamp(check.checkedAt, timestampFormat),
-            })
-          : gt("Unavailable, checked {time}. {reason}", {
-              time: formatDateTimeTimestamp(check.checkedAt, timestampFormat),
-              reason: webGpuFailureText(check.failure, gt),
-            });
+          ? gt`Available, checked ${{ time: formatDateTimeTimestamp(check.checkedAt, timestampFormat) }}.`
+          : gt`Unavailable, checked ${{ time: formatDateTimeTimestamp(check.checkedAt, timestampFormat) }}. ${{ reason: webGpuFailureText(check.failure, gt) }}`;
   return (
     <SettingsRow
       {...searchable("context-agent-webgpu")}
@@ -268,11 +253,11 @@ function WebGpuRow(props: {
           variant="outline"
           disabled={props.controls.disabled || checking}
           onClick={() =>
-            void props.controls.run({ _tag: "CheckWebGpu" }, gt("Could not check WebGPU"))
+            void props.controls.run({ _tag: "CheckWebGpu" }, gt`Could not check WebGPU`)
           }
         >
           {checking ? <Spinner size="sm" /> : null}
-          {gt("Check again", { $context: "check whether WebGPU works" })}
+          {gt({ context: "check whether WebGPU works" })`Check again`}
         </Button>
       }
     />
@@ -281,20 +266,17 @@ function WebGpuRow(props: {
 
 const purposeName = (purpose: ContextAgentModelPurpose, gt: Translate) =>
   ({
-    embedding: gt("Embedding model"),
-    rerank: gt("Search result ranking model"),
-    gpuCheck: gt("Embedding model for the WebGPU check"),
+    embedding: gt`Embedding model`,
+    rerank: gt`Search result ranking model`,
+    gpuCheck: gt`Embedding model for the WebGPU check`,
   })[purpose];
 
 const timeLeftText = (secondsLeft: number, gt: Translate) => {
-  if (secondsLeft < 60) return gt("under a minute left");
+  if (secondsLeft < 60) return gt`under a minute left`;
   const minutes = Math.round(secondsLeft / 60);
   return minutes < 60
-    ? gt("about {minutes} min left", { minutes })
-    : gt("about {hours} h {minutes} min left", {
-        hours: Math.floor(minutes / 60),
-        minutes: minutes % 60,
-      });
+    ? gt`about ${{ minutes }} min left`
+    : gt`about ${{ hours: Math.floor(minutes / 60) }} h ${{ minutes: minutes % 60 }} min left`;
 };
 
 function ModelDownloadRow(props: {
@@ -308,9 +290,7 @@ function ModelDownloadRow(props: {
     return (
       <SettingsRow
         title={title}
-        description={gt("Could not download {model}. Check the network and try again.", {
-          model: download.model,
-        })}
+        description={gt`Could not download ${{ model: download.model }}. Check the network and try again.`}
         control={
           <Button
             size="xs"
@@ -319,11 +299,11 @@ function ModelDownloadRow(props: {
             onClick={() =>
               void props.controls.run(
                 { _tag: "RetryModelDownload", purpose: download.purpose },
-                gt("Could not download the model again"),
+                gt`Could not download the model again`,
               )
             }
           >
-            {gt("Try again")}
+            {gt`Try again`}
           </Button>
         }
       />
@@ -331,22 +311,18 @@ function ModelDownloadRow(props: {
   const { loadedBytes, totalBytes, secondsLeft } = download;
   const amount =
     totalBytes === 0
-      ? gt("Finding the download size")
+      ? gt`Finding the download size`
       : loadedBytes >= totalBytes
-        ? gt("Downloaded; loading the model")
-        : gt("{loaded} of {total} ({percent}%)", {
-            loaded: formatBytes(loadedBytes),
-            total: formatBytes(totalBytes),
-            percent: Math.round((loadedBytes / totalBytes) * 100),
-          });
+        ? gt`Downloaded; loading the model`
+        : gt`${{ loaded: formatBytes(loadedBytes) }} of ${{ total: formatBytes(totalBytes) }} (${{ percent: Math.round((loadedBytes / totalBytes) * 100) }}%)`;
   return (
     <SettingsRow
       title={title}
-      description={gt("Downloading {model}", { model: download.model })}
+      description={gt`Downloading ${{ model: download.model }}`}
       status={secondsLeft === null ? amount : `${amount} · ${timeLeftText(secondsLeft, gt)}`}
       control={
         <progress
-          aria-label={gt("{model} download", { model: title })}
+          aria-label={gt`${{ model: title }} download`}
           className="block h-1 w-40 appearance-none overflow-hidden rounded-full bg-muted forced-colors:border [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-primary forced-colors:[&::-moz-progress-bar]:bg-[Highlight] [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary forced-colors:[&::-webkit-progress-value]:bg-[Highlight]"
           // Without sizes the bar has no value and shows that it waits.
           {...(totalBytes === 0
@@ -365,28 +341,19 @@ function MemoryRepairRow(props: { readonly repair: ContextAgentMemoryRepair }) {
   const fixed = repair.repairedEdges + repair.suppressedEdges + repair.retiredTopics;
   const status =
     repair.status === "pending"
-      ? gt("The app checks the stored memory soon.")
+      ? gt`The app checks the stored memory soon.`
       : repair.status === "running"
-        ? gt("Checking the stored memory.")
+        ? gt`Checking the stored memory.`
         : repair.status === "failed"
-          ? gt("The check failed: {error}", { error: repair.error ?? "" })
+          ? gt`The check failed: ${{ error: repair.error ?? "" }}`
           : fixed > 0
-            ? gt(
-                "Fixed {repaired} evidence links and {suppressed} meaning links, and retired {retired} stray topics.",
-                {
-                  repaired: repair.repairedEdges,
-                  suppressed: repair.suppressedEdges,
-                  retired: repair.retiredTopics,
-                },
-              )
+            ? gt`Fixed ${{ repaired: repair.repairedEdges }} evidence links and ${{ suppressed: repair.suppressedEdges }} meaning links, and retired ${{ retired: repair.retiredTopics }} stray topics.`
             : null;
   if (status === null) return null;
   return (
     <SettingsRow
-      title={gt("Memory link check")}
-      description={gt(
-        "Checks the memory links earlier versions left wrong. Statements and sound vectors are kept, and corrections stay as they are.",
-      )}
+      title={gt`Memory link check`}
+      description={gt`Checks the memory links earlier versions left wrong. Statements and sound vectors are kept, and corrections stay as they are.`}
       status={status}
     />
   );
@@ -396,13 +363,14 @@ function FailedInterpretationsRow(props: { readonly failed: number; readonly con
   const gt = useGT();
   return (
     <SettingsRow
-      title={gt(
-        "{count, plural, one {{count} statement not interpreted} other {{count} statements not interpreted}}",
+      title={gt`${plural(
         { count: props.failed },
-      )}
-      description={gt(
-        "The model could not give these statements topics and corrections, so memory search may show what was already corrected. Trying again interprets a few after each answer.",
-      )}
+        {
+          one: part`${{ count: props.failed }} statement not interpreted`,
+          other: part`${{ count: props.failed }} statements not interpreted`,
+        },
+      )}`}
+      description={gt`The model could not give these statements topics and corrections, so memory search may show what was already corrected. Trying again interprets a few after each answer.`}
       control={
         <Button
           size="xs"
@@ -411,11 +379,11 @@ function FailedInterpretationsRow(props: { readonly failed: number; readonly con
           onClick={() =>
             void props.controls.run(
               { _tag: "RetryInterpretation" },
-              gt("Could not interpret the statements again"),
+              gt`Could not interpret the statements again`,
             )
           }
         >
-          {gt("Try again")}
+          {gt`Try again`}
         </Button>
       }
     />
@@ -432,68 +400,61 @@ const activityText = (
 ) => {
   if (activity === null) return null;
   if (activity._tag === "Crashed")
-    return gt("The import stopped partway at {time}. {reason}", {
-      time: time(activity.finishedAt),
+    return gt`The import stopped partway at ${{ time: time(activity.finishedAt) }}. ${{
       reason: {
-        start: gt("It could not start."),
-        count: gt("It could not count the conversations."),
-        pass: gt("It failed while reading conversations."),
-        lost: gt("It was cut off."),
+        start: gt`It could not start.`,
+        count: gt`It could not count the conversations.`,
+        pass: gt`It failed while reading conversations.`,
+        lost: gt`It was cut off.`,
       }[activity.reason],
-    });
+    }}`;
   const failed =
     activity.failed > 0
-      ? gt("{count, plural, one {{count} could not be read.} other {{count} could not be read.}}", {
-          count: activity.failed,
-        })
+      ? gt`${plural(
+          { count: activity.failed },
+          {
+            one: part`${{ count: activity.failed }} could not be read.`,
+            other: part`${{ count: activity.failed }} could not be read.`,
+          },
+        )}`
       : null;
   const progress =
     activity._tag === "Running"
-      ? gt("Reading conversations: {checked} of {total} checked, {written} memory nodes added.", {
-          checked: activity.checked.toLocaleString(),
-          total: activity.total.toLocaleString(),
-          written: activity.written.toLocaleString(),
-        })
-      : gt("At {time}, checked {checked} conversations and added {written} memory nodes.", {
-          time: time(activity.finishedAt),
-          checked: activity.checked.toLocaleString(),
-          written: activity.written.toLocaleString(),
-        });
+      ? gt`Reading conversations: ${{ checked: activity.checked.toLocaleString() }} of ${{ total: activity.total.toLocaleString() }} checked, ${{ written: activity.written.toLocaleString() }} memory nodes added.`
+      : gt`At ${{ time: time(activity.finishedAt) }}, checked ${{ checked: activity.checked.toLocaleString() }} conversations and added ${{ written: activity.written.toLocaleString() }} memory nodes.`;
   return failed === null ? progress : `${progress} ${failed}`;
 };
 
 const watchText = (watch: ContextAgentImportWatch, gt: Translate) =>
   watch._tag === "Healthy"
-    ? gt("Watching.")
+    ? gt`Watching.`
     : watch._tag === "Retrying"
-      ? gt("Retrying, {attempt} of {of}.", { attempt: watch.attempt, of: watch.of })
+      ? gt`Retrying, ${{ attempt: watch.attempt }} of ${{ of: watch.of }}.`
       : watch._tag === "Exhausted"
-        ? gt(
-            "Stopped retrying after the same failure kept coming. Find the cause, then restart it.",
-          )
-        : gt("Stopped by a fault.");
+        ? gt`Stopped retrying after the same failure kept coming. Find the cause, then restart it.`
+        : gt`Stopped by a fault.`;
 
 const unplacedText = (reason: ContextAgentUnplacedReason, gt: Translate) =>
   ({
-    missing: gt("The folder is gone."),
-    notFolder: gt("It is not a folder."),
-    overlapsAppStorage: gt("This app's storage folder is inside it, or it is inside that folder."),
-    unknownConversation: gt("Which conversation it holds is unknown."),
-    noProject: gt("No project was found for it."),
-    other: gt("It cannot be a project."),
+    missing: gt`The folder is gone.`,
+    notFolder: gt`It is not a folder.`,
+    overlapsAppStorage: gt`This app's storage folder is inside it, or it is inside that folder.`,
+    unknownConversation: gt`Which conversation it holds is unknown.`,
+    noProject: gt`No project was found for it.`,
+    other: gt`It cannot be a project.`,
   })[reason];
 
 const importFailureText = (reason: ContextAgentImportFailureReason, gt: Translate) =>
   ({
-    unreadable: gt("The file could not be read."),
-    notFound: gt("The file was not found."),
-    permissionDenied: gt("There is no permission to read the file."),
-    badFormat: gt("The conversation's format could not be read."),
-    decompressFailed: gt("The compressed conversation could not be unpacked."),
-    storeFailed: gt("Memory storage could not be written."),
-    unexpected: gt("An unexpected error happened."),
-    interrupted: gt("The import was interrupted."),
-    other: gt("It could not be imported."),
+    unreadable: gt`The file could not be read.`,
+    notFound: gt`The file was not found.`,
+    permissionDenied: gt`There is no permission to read the file.`,
+    badFormat: gt`The conversation's format could not be read.`,
+    decompressFailed: gt`The compressed conversation could not be unpacked.`,
+    storeFailed: gt`Memory storage could not be written.`,
+    unexpected: gt`An unexpected error happened.`,
+    interrupted: gt`The import was interrupted.`,
+    other: gt`It could not be imported.`,
   })[reason];
 
 function ImportsSection(props: {
@@ -512,39 +473,36 @@ function ImportsSection(props: {
   const importStatus = [
     activityText(imports.activity, gt, time),
     imports.unindexed > 0
-      ? gt(
-          "{count, plural, one {{count} imported statement is still being indexed.} other {{count} imported statements are still being indexed.}} Recent conversations go first, and text search finds them meanwhile.",
+      ? gt`${plural(
           { count: imports.unindexed },
-        )
+          {
+            one: part`${{ count: imports.unindexed }} imported statement is still being indexed.`,
+            other: part`${{ count: imports.unindexed }} imported statements are still being indexed.`,
+          },
+        )} Recent conversations go first, and text search finds them meanwhile.`
       : null,
   ].filter((line) => line !== null);
   return (
-    <SettingsSection title={gt("Conversation imports")}>
+    <SettingsSection title={gt`Conversation imports`}>
       <SettingsRow
         {...searchable("context-agent-imports")}
-        description={gt(
-          "Brings the conversations Claude Code and Codex CLI left on this computer into memory, tool calls and results included, so old conversations keep their evidence. The files are only read. The folder a conversation happened in becomes a project, so agents can read and change its files; archive the projects you do not need from the sidebar.",
-        )}
+        description={gt`Brings the conversations Claude Code and Codex CLI left on this computer into memory, tool calls and results included, so old conversations keep their evidence. The files are only read. The folder a conversation happened in becomes a project, so agents can read and change its files; archive the projects you do not need from the sidebar.`}
         status={importStatus.length === 0 ? undefined : importStatus.join(" ")}
         control={
           <Button
             size="xs"
             variant="outline"
             disabled={controls.disabled || reading}
-            onClick={() =>
-              void controls.run({ _tag: "RunImport" }, gt("Could not start the import"))
-            }
+            onClick={() => void controls.run({ _tag: "RunImport" }, gt`Could not start the import`)}
           >
             {reading ? <Spinner size="sm" /> : null}
-            {reading ? gt("Importing") : gt("Import now")}
+            {reading ? gt`Importing` : gt`Import now`}
           </Button>
         }
       />
       <SettingsRow
         {...watchRow}
-        description={gt(
-          "Reads new conversations every five minutes. Turning it on also reads what is there now.",
-        )}
+        description={gt`Reads new conversations every five minutes. Turning it on also reads what is there now.`}
         status={
           imports.watching && imports.watch !== null ? watchText(imports.watch, gt) : undefined
         }
@@ -558,11 +516,11 @@ function ImportsSection(props: {
                 onClick={() =>
                   void controls.run(
                     { _tag: "RestartImportWatch" },
-                    gt("Could not restart the import"),
+                    gt`Could not restart the import`,
                   )
                 }
               >
-                {gt("Restart", { $context: "restart the import that runs every five minutes" })}
+                {gt({ context: "restart the import that runs every five minutes" })`Restart`}
               </Button>
             ) : null}
             <Switch
@@ -572,7 +530,7 @@ function ImportsSection(props: {
               onCheckedChange={(checked) =>
                 void controls.run(
                   { _tag: "SetImportWatch", enabled: Boolean(checked) },
-                  gt("Could not change the import"),
+                  gt`Could not change the import`,
                 )
               }
             />
@@ -581,9 +539,7 @@ function ImportsSection(props: {
       />
       <SettingsRow
         {...interpretRow}
-        description={gt(
-          "Gives them topics and sorts out corrections and retractions. It uses the model, a little after each answer.",
-        )}
+        description={gt`Gives them topics and sorts out corrections and retractions. It uses the model, a little after each answer.`}
         control={
           <Switch
             checked={imports.interpret}
@@ -592,7 +548,7 @@ function ImportsSection(props: {
             onCheckedChange={(checked) =>
               void controls.run(
                 { _tag: "SetImportInterpret", interpret: Boolean(checked) },
-                gt("Could not change the import"),
+                gt`Could not change the import`,
               )
             }
           />
@@ -604,19 +560,15 @@ function ImportsSection(props: {
           title={sourceName(source.source)}
           description={[
             // Two counts, not "x of y": conversations read before stay counted after their files go.
-            gt(
-              "Found {transcripts} conversations on this computer. Read {migrated} into {nodes} memory nodes.",
-              {
-                transcripts: source.transcripts.toLocaleString(),
-                migrated: source.migrated.toLocaleString(),
-                nodes: source.nodes.toLocaleString(),
-              },
-            ),
+            gt`Found ${{ transcripts: source.transcripts.toLocaleString() }} conversations on this computer. Read ${{ migrated: source.migrated.toLocaleString() }} into ${{ nodes: source.nodes.toLocaleString() }} memory nodes.`,
             source.failed > 0
-              ? gt(
-                  "{count, plural, one {{count} could not be read.} other {{count} could not be read.}}",
+              ? gt`${plural(
                   { count: source.failed },
-                )
+                  {
+                    one: part`${{ count: source.failed }} could not be read.`,
+                    other: part`${{ count: source.failed }} could not be read.`,
+                  },
+                )}`
               : null,
           ]
             .filter((line) => line !== null)
@@ -626,10 +578,8 @@ function ImportsSection(props: {
       ))}
       {imports.unplaced.length > 0 ? (
         <SettingsRow
-          title={gt("Folders not imported")}
-          description={gt(
-            "These folders cannot be projects, so their conversations were not imported.",
-          )}
+          title={gt`Folders not imported`}
+          description={gt`These folders cannot be projects, so their conversations were not imported.`}
         >
           <ul className="flex flex-col gap-1 pb-2 text-xs">
             {imports.unplaced.map((folder) => (
@@ -637,10 +587,13 @@ function ImportsSection(props: {
                 <span className="font-mono">{folder.folder}</span>
                 <span className="text-muted-foreground">
                   {" · "}
-                  {gt(
-                    "{count, plural, one {{count} conversation} other {{count} conversations}}. {reason}",
-                    { count: folder.transcripts, reason: unplacedText(folder.reason, gt) },
-                  )}
+                  {gt`${plural(
+                    { count: folder.transcripts },
+                    {
+                      one: part`${{ count: folder.transcripts }} conversation`,
+                      other: part`${{ count: folder.transcripts }} conversations`,
+                    },
+                  )}. ${{ reason: unplacedText(folder.reason, gt) }}`}
                 </span>
               </li>
             ))}
@@ -649,8 +602,8 @@ function ImportsSection(props: {
       ) : null}
       {imports.failures.length > 0 ? (
         <SettingsRow
-          title={gt("Conversations not read")}
-          description={gt("The next import tries these again.")}
+          title={gt`Conversations not read`}
+          description={gt`The next import tries these again.`}
         >
           <ul className="flex flex-col gap-1 pb-2 text-xs">
             {imports.failures.map((failure) => (

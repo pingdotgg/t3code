@@ -107,7 +107,7 @@ export function DecisionPrompt(props: WaitContext & { readonly decision: Context
       <p className="font-medium text-foreground/85">{m(DECISION_TITLES[kind])}</p>
       <DecisionDetail decision={decision} />
       {decision.factsChanged ? (
-        <p className="text-warning-foreground">{gt("The facts changed since it first asked.")}</p>
+        <p className="text-warning-foreground">{gt`The facts changed since it first asked.`}</p>
       ) : null}
       {props.canOperate ? (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -149,13 +149,13 @@ export function CardApprovalPrompt(props: WaitContext & { readonly card: Context
   return (
     <div data-card-approval className="flex flex-col gap-1.5">
       <p className="font-medium text-foreground/85">
-        {gt("The planner added this card while the board ran; it waits for your approval.")}
+        {gt`The planner added this card while the board ran; it waits for your approval.`}
       </p>
       {review === null ? null : (
         <p className="whitespace-pre-wrap wrap-anywhere text-muted-foreground">
           {review.decision === "block"
-            ? gt("The reviewer would block it: {reason}", { reason: review.reason })
-            : gt("The reviewer asks you to decide: {reason}", { reason: review.reason })}
+            ? gt`The reviewer would block it: ${{ reason: review.reason }}`
+            : gt`The reviewer asks you to decide: ${{ reason: review.reason }}`}
         </p>
       )}
       {props.canOperate ? (
@@ -165,7 +165,7 @@ export function CardApprovalPrompt(props: WaitContext & { readonly card: Context
             disabled={command.busy}
             onClick={() => void command.run({ _tag: "ApproveCard", cardId: card.id })}
           >
-            {gt("Approve", { $context: "lets a context-agent card the planner added run" })}
+            {gt({ context: "lets a context-agent card the planner added run" })`Approve`}
           </Button>
           <Button
             size="xs"
@@ -173,7 +173,7 @@ export function CardApprovalPrompt(props: WaitContext & { readonly card: Context
             disabled={command.busy}
             onClick={() => void command.run({ _tag: "CancelCard", cardId: card.id })}
           >
-            {gt("Cancel card", { $context: "refuses a context-agent card the planner added" })}
+            {gt({ context: "refuses a context-agent card the planner added" })`Cancel card`}
           </Button>
           {command.busy ? <Spinner size="xs" /> : null}
         </div>
@@ -208,8 +208,8 @@ function ToolApprovalRow(
         <p className="font-mono break-all text-muted-foreground">{approval.detail}</p>
         <p className="whitespace-pre-wrap wrap-anywhere text-muted-foreground">
           {approval.askedBy === "every_call"
-            ? gt("This tool asks on every call.")
-            : gt("The review was unsure: {reason}", { reason: approval.reason })}
+            ? gt`This tool asks on every call.`
+            : gt`The review was unsure: ${{ reason: approval.reason }}`}
         </p>
         {props.canOperate ? (
           <div className="flex flex-wrap items-center gap-1.5">
@@ -224,7 +224,7 @@ function ToolApprovalRow(
                 })
               }
             >
-              {gt("Allow", { $context: "lets a context-agent agent's tool call run" })}
+              {gt({ context: "lets a context-agent agent's tool call run" })`Allow`}
             </Button>
             <Button
               size="xs"
@@ -238,7 +238,7 @@ function ToolApprovalRow(
                 })
               }
             >
-              {gt("Deny", { $context: "refuses a context-agent agent's tool call" })}
+              {gt({ context: "refuses a context-agent agent's tool call" })`Deny`}
             </Button>
             {command.busy ? <Spinner size="xs" /> : null}
           </div>
@@ -272,7 +272,7 @@ export function WaitingSection(
         id="context-agent-board-waiting"
         className="text-2xs font-medium text-muted-foreground select-none"
       >
-        {gt("Waiting for you", { $context: "heading of what a context-agent Goal asks a person" })}
+        {gt({ context: "heading of what a context-agent Goal asks a person" })`Waiting for you`}
       </h3>
       {props.decisions.map((decision) => (
         <div key={decision.requestId} className="text-xs">
@@ -306,7 +306,7 @@ export function RestartLoopAction(props: WaitContext) {
         disabled={command.busy}
         onClick={() => void command.run({ _tag: "RestartLoop" })}
       >
-        {gt("Restart", { $context: "restarts a context-agent board's stopped loop" })}
+        {gt({ context: "restarts a context-agent board's stopped loop" })`Restart`}
       </InlineButton>
       {command.status}
     </span>

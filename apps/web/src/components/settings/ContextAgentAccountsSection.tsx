@@ -122,7 +122,7 @@ export function ContextAgentAccountsSection(props: {
   if (body === null) return null;
   return (
     <SettingsSection
-      title={gt("Accounts", { $context: "context-agent app accounts" })}
+      title={gt({ context: "context-agent app accounts" })`Accounts`}
       headerAction={
         <Button
           size="xs"
@@ -200,14 +200,12 @@ function DefaultModelRow(props: {
         model: choice.model,
         reasoningEffort,
       },
-      gt("Could not change the default model"),
+      gt`Could not change the default model`,
     );
   return (
     <SettingsRow
-      title={gt("Default model")}
-      description={gt(
-        "The model the context-agent app runs when a client names none, such as Zed or the command line.",
-      )}
+      title={gt`Default model`}
+      description={gt`The model the context-agent app runs when a client names none, such as Zed or the command line.`}
       control={
         <div className="flex w-full flex-col gap-2 @min-[32rem]/settings-row:w-64">
           <Select
@@ -222,11 +220,11 @@ function DefaultModelRow(props: {
                 select(choice, choice.defaultReasoningEffort);
             }}
           >
-            <SelectTrigger aria-label={gt("Default model")} className="w-full" size="sm">
+            <SelectTrigger aria-label={gt`Default model`} className="w-full" size="sm">
               <SelectValue>
                 {current !== undefined
                   ? choiceLabel(current)
-                  : (defaultModel?.model ?? gt("Not chosen"))}
+                  : (defaultModel?.model ?? gt`Not chosen`)}
               </SelectValue>
             </SelectTrigger>
             <SelectPopup>
@@ -247,7 +245,7 @@ function DefaultModelRow(props: {
               }}
             >
               <SelectTrigger
-                aria-label={gt("Default model's reasoning effort")}
+                aria-label={gt`Default model's reasoning effort`}
                 className="w-full"
                 size="sm"
               >
@@ -298,7 +296,7 @@ function RenameForm(props: {
         onValueChange={setLabel}
       />
       <Button type="submit" size="xs" disabled={props.disabled || label.trim() === ""}>
-        {gt("Save", { $context: "verb" })}
+        {gt({ context: "verb" })`Save`}
       </Button>
       <Button type="button" size="xs" variant="ghost-muted" onClick={props.onClose}>
         <T>Cancel</T>
@@ -320,13 +318,13 @@ function AccountActions(props: {
   const gt = useGT();
   const remove = async () => {
     const confirmed = await ensureLocalApi().dialogs.confirm(
-      gt('Remove "{label}" from the context-agent app?', { label: props.label }),
+      gt`Remove "${{ label: props.label }}" from the context-agent app?`,
       { variant: "destructive" },
     );
     if (!confirmed) return;
     await props.controls.run(
       { _tag: "RemoveAccount", provider: props.provider, accountId: props.accountId },
-      gt("Could not remove the account"),
+      gt`Could not remove the account`,
     );
   };
   return (
@@ -340,11 +338,11 @@ function AccountActions(props: {
           onClick={() =>
             void props.controls.run(
               { _tag: "SelectAccount", provider: props.provider, accountId: props.accountId },
-              gt("Could not switch accounts"),
+              gt`Could not switch accounts`,
             )
           }
         >
-          {gt("Use", { $context: "verb, makes this account the one in use" })}
+          {gt({ context: "verb, makes this account the one in use" })`Use`}
         </Button>
       )}
       {props.children}
@@ -355,7 +353,7 @@ function AccountActions(props: {
         disabled={props.controls.disabled}
         onClick={props.onRename}
       >
-        {gt("Rename")}
+        {gt`Rename`}
       </Button>
       <Button
         type="button"
@@ -364,7 +362,7 @@ function AccountActions(props: {
         disabled={props.controls.disabled}
         onClick={() => void remove()}
       >
-        {gt("Remove")}
+        {gt`Remove`}
       </Button>
     </div>
   );
@@ -391,22 +389,22 @@ function SubscriptionAccounts(props: {
   const name = SUBSCRIPTION_NAMES[provider];
   return (
     <SettingsRow
-      title={gt("{name} accounts", { name })}
+      title={gt`${{ name }} accounts`}
       description={
         props.subscription.accounts.length === 0
-          ? gt("None yet. Add one to sign in to {name} in your browser.", { name })
-          : gt("{name} runs use the account marked In use.", { name })
+          ? gt`None yet. Add one to sign in to ${{ name }} in your browser.`
+          : gt`${{ name }} runs use the account marked In use.`
       }
       control={
         <Button
           type="button"
           size="xs"
           variant="outline"
-          aria-label={gt("Add a {name} account", { name })}
+          aria-label={gt`Add a ${{ name }} account`}
           disabled={props.controls.disabled || props.signIn.busy || props.signIn.active}
           onClick={() => void props.signIn.start(provider)}
         >
-          {gt("Add account", { $context: "add a subscription account to the context-agent app" })}
+          {gt({ context: "add a subscription account to the context-agent app" })`Add account`}
         </Button>
       }
     >
@@ -429,7 +427,7 @@ function SubscriptionAccounts(props: {
               {renaming === account.id ? (
                 <RenameForm
                   label={account.label}
-                  ariaLabel={gt("New name for {label}", { label: account.label })}
+                  ariaLabel={gt`New name for ${{ label: account.label }}`}
                   disabled={props.controls.disabled}
                   onSave={async (label) =>
                     (await props.controls.run(
@@ -439,7 +437,7 @@ function SubscriptionAccounts(props: {
                         accountId: account.id,
                         label,
                       },
-                      gt("Could not rename the account"),
+                      gt`Could not rename the account`,
                     )) !== null
                   }
                   onClose={() => setRenaming(null)}
@@ -476,11 +474,11 @@ function EndpointList(props: {
   const [adding, setAdding] = useState(false);
   return (
     <SettingsRow
-      title={gt("OpenAI-compatible endpoints")}
+      title={gt`OpenAI-compatible endpoints`}
       description={
         props.endpoints.length === 0
-          ? gt("None yet. Add one by its address and key.")
-          : gt("OpenAI-compatible runs use the endpoint marked In use.")
+          ? gt`None yet. Add one by its address and key.`
+          : gt`OpenAI-compatible runs use the endpoint marked In use.`
       }
       control={
         <Button
@@ -534,7 +532,7 @@ function EndpointItem(props: {
         {panel._tag === "Rename" ? (
           <RenameForm
             label={endpoint.label}
-            ariaLabel={gt("New name for {label}", { label: endpoint.label })}
+            ariaLabel={gt`New name for ${{ label: endpoint.label }}`}
             disabled={props.controls.disabled}
             onSave={async (label) =>
               (await props.controls.run(
@@ -544,7 +542,7 @@ function EndpointItem(props: {
                   accountId: endpoint.id,
                   label,
                 },
-                gt("Could not rename the endpoint"),
+                gt`Could not rename the endpoint`,
               )) !== null
             }
             onClose={close}
@@ -558,7 +556,7 @@ function EndpointItem(props: {
               </div>
               <p className="truncate text-3xs text-muted-foreground">
                 {endpoint.baseUrl} ·{" "}
-                {endpoint.hasApiKey ? gt("Key saved") : gt("No key", { $context: "API key" })}
+                {endpoint.hasApiKey ? gt`Key saved` : gt({ context: "API key" })`No key`}
               </p>
             </div>
             <AccountActions
@@ -576,7 +574,7 @@ function EndpointItem(props: {
                 disabled={props.controls.disabled}
                 onClick={() => setPanel({ _tag: "Connection" })}
               >
-                {gt("Connection", { $context: "an endpoint's address and key" })}
+                {gt({ context: "an endpoint's address and key" })`Connection`}
               </Button>
             </AccountActions>
           </>
@@ -643,7 +641,7 @@ function AddEndpointForm(props: { readonly controls: Controls; readonly onClose:
         baseUrl: baseUrl.trim(),
         apiKey: apiKey === "" ? null : apiKey,
       },
-      gt("Could not add the endpoint"),
+      gt`Could not add the endpoint`,
     );
     if (result !== null) props.onClose();
   };
@@ -657,8 +655,8 @@ function AddEndpointForm(props: { readonly controls: Controls; readonly onClose:
     >
       <Input
         size="sm"
-        aria-label={gt("New endpoint's name")}
-        placeholder={gt("Name (the app names it when left empty)")}
+        aria-label={gt`New endpoint's name`}
+        placeholder={gt`Name (the app names it when left empty)`}
         value={label}
         autoFocus
         disabled={props.controls.disabled}
@@ -667,7 +665,7 @@ function AddEndpointForm(props: { readonly controls: Controls; readonly onClose:
       <Input
         size="sm"
         type="url"
-        aria-label={gt("New endpoint's base URL")}
+        aria-label={gt`New endpoint's base URL`}
         placeholder="http://localhost:8080/v1"
         value={baseUrl}
         disabled={props.controls.disabled}
@@ -677,8 +675,8 @@ function AddEndpointForm(props: { readonly controls: Controls; readonly onClose:
         size="sm"
         type="password"
         autoComplete="off"
-        aria-label={gt("New endpoint's key")}
-        placeholder={gt("Leave empty if the endpoint needs no key")}
+        aria-label={gt`New endpoint's key`}
+        placeholder={gt`Leave empty if the endpoint needs no key`}
         value={apiKey}
         disabled={props.controls.disabled}
         onValueChange={setApiKey}
@@ -688,7 +686,7 @@ function AddEndpointForm(props: { readonly controls: Controls; readonly onClose:
       </p>
       <div className="flex items-center gap-1">
         <Button type="submit" size="xs" disabled={props.controls.disabled || baseUrl.trim() === ""}>
-          {gt("Add", { $context: "verb, registers the endpoint" })}
+          {gt({ context: "verb, registers the endpoint" })`Add`}
         </Button>
         <Button type="button" size="xs" variant="ghost-muted" onClick={props.onClose}>
           <T>Cancel</T>
@@ -716,7 +714,7 @@ function ConnectionForm(props: {
         // Left empty, the saved key stays.
         ...(removeKey ? { apiKey: null } : apiKey === "" ? {} : { apiKey }),
       },
-      gt("Could not save the connection"),
+      gt`Could not save the connection`,
     );
     if (result !== null) props.onClose();
   };
@@ -731,7 +729,7 @@ function ConnectionForm(props: {
       <Input
         size="sm"
         type="url"
-        aria-label={gt("Base URL of {label}", { label: props.endpoint.label })}
+        aria-label={gt`Base URL of ${{ label: props.endpoint.label }}`}
         value={baseUrl}
         disabled={props.controls.disabled}
         onValueChange={setBaseUrl}
@@ -740,11 +738,11 @@ function ConnectionForm(props: {
         size="sm"
         type="password"
         autoComplete="off"
-        aria-label={gt("New key for {label}", { label: props.endpoint.label })}
+        aria-label={gt`New key for ${{ label: props.endpoint.label }}`}
         placeholder={
           props.endpoint.hasApiKey
-            ? gt("Leave empty to keep the saved key")
-            : gt("Leave empty if the endpoint needs no key")
+            ? gt`Leave empty to keep the saved key`
+            : gt`Leave empty if the endpoint needs no key`
         }
         value={apiKey}
         disabled={props.controls.disabled || removeKey}
@@ -766,7 +764,7 @@ function ConnectionForm(props: {
       </p>
       <div className="flex items-center gap-1">
         <Button type="submit" size="xs" disabled={props.controls.disabled || baseUrl.trim() === ""}>
-          {gt("Save", { $context: "verb" })}
+          {gt({ context: "verb" })`Save`}
         </Button>
         <Button type="button" size="xs" variant="ghost-muted" onClick={props.onClose}>
           <T>Cancel</T>
@@ -789,28 +787,28 @@ function ModelItem(props: {
   const { model } = props;
   const efforts = effortsOf(model);
   const details = [
-    gt("{tokens} token context", { tokens: model.contextWindow.toLocaleString() }),
-    model.toolCalling ? gt("tools") : gt("no tools"),
-    ...(model.imageInput === true ? [gt("images")] : []),
+    gt`${{ tokens: model.contextWindow.toLocaleString() }} token context`,
+    model.toolCalling ? gt`tools` : gt`no tools`,
+    ...(model.imageInput === true ? [gt`images`] : []),
     ...(efforts === undefined ? [] : [efforts.options.join("/")]),
   ];
   const remove = async () => {
     const confirmed = await ensureLocalApi().dialogs.confirm(
-      gt('Remove the model "{model}" from this endpoint?', { model: model.id }),
+      gt`Remove the model "${{ model: model.id }}" from this endpoint?`,
       { variant: "destructive" },
     );
     if (!confirmed) return;
     await props.controls.run(
       { _tag: "RemoveEndpointModel", endpointId: props.endpointId, modelId: model.id },
-      gt("Could not remove the model"),
+      gt`Could not remove the model`,
     );
   };
   const test = async () => {
     const result = await props.controls.run(
       { _tag: "TestEndpointModel", endpointId: props.endpointId, modelId: model.id },
-      gt("The model did not answer"),
+      gt`The model did not answer`,
     );
-    if (result !== null) toastManager.add({ type: "success", title: gt("The model answered") });
+    if (result !== null) toastManager.add({ type: "success", title: gt`The model answered` });
   };
   return (
     <div
@@ -830,7 +828,7 @@ function ModelItem(props: {
           disabled={props.controls.disabled}
           onClick={() => void test()}
         >
-          {gt("Test", { $context: "verb, sends the model one small request" })}
+          {gt({ context: "verb, sends the model one small request" })`Test`}
         </Button>
         <Button
           type="button"
@@ -839,7 +837,7 @@ function ModelItem(props: {
           disabled={props.controls.disabled}
           onClick={props.onEdit}
         >
-          {gt("Edit")}
+          {gt`Edit`}
         </Button>
         <Button
           type="button"
@@ -848,7 +846,7 @@ function ModelItem(props: {
           disabled={props.controls.disabled}
           onClick={() => void remove()}
         >
-          {gt("Remove")}
+          {gt`Remove`}
         </Button>
       </div>
     </div>
@@ -942,7 +940,7 @@ function ModelForm(props: {
   const discover = async () => {
     const result = await props.controls.run(
       { _tag: "DiscoverEndpointModels", endpointId: props.endpointId },
-      gt("Could not read the endpoint's models"),
+      gt`Could not read the endpoint's models`,
     );
     if (result?._tag === "Discovered") setFound(result.models);
   };
@@ -955,19 +953,19 @@ function ModelForm(props: {
   const save = async () => {
     const input = modelInput(draft, props.model);
     if (!input.ok) {
-      toastManager.add({ type: "error", title: gt("Check the model"), description: input.error });
+      toastManager.add({ type: "error", title: gt`Check the model`, description: input.error });
       return;
     }
     const result = await props.controls.run(
       { _tag: "SaveEndpointModel", endpointId: props.endpointId, model: input.model },
-      gt("Could not save the model"),
+      gt`Could not save the model`,
     );
     if (result !== null) props.onClose();
   };
   const imageLabels: Record<ImageInput, string> = {
-    unset: gt("Images: as the endpoint lists"),
-    yes: gt("Images: accepted"),
-    no: gt("Images: not accepted"),
+    unset: gt`Images: as the endpoint lists`,
+    yes: gt`Images: accepted`,
+    no: gt`Images: not accepted`,
   };
   return (
     <form
@@ -1014,8 +1012,8 @@ function ModelForm(props: {
       ) : null}
       <Input
         size="sm"
-        aria-label={gt("Model id")}
-        placeholder={gt("Model id")}
+        aria-label={gt`Model id`}
+        placeholder={gt`Model id`}
         value={draft.id}
         disabled={props.controls.disabled || props.model !== null}
         onValueChange={(id) => change({ id })}
@@ -1024,8 +1022,8 @@ function ModelForm(props: {
         <Input
           size="sm"
           inputMode="numeric"
-          aria-label={gt("Context window in tokens")}
-          placeholder={gt("Context window in tokens")}
+          aria-label={gt`Context window in tokens`}
+          placeholder={gt`Context window in tokens`}
           value={draft.contextWindow}
           disabled={props.controls.disabled}
           onValueChange={(contextWindow) => change({ contextWindow })}
@@ -1033,8 +1031,8 @@ function ModelForm(props: {
         <Input
           size="sm"
           inputMode="numeric"
-          aria-label={gt("Output budget in tokens")}
-          placeholder={gt("Output budget in tokens, empty for none")}
+          aria-label={gt`Output budget in tokens`}
+          placeholder={gt`Output budget in tokens, empty for none`}
           value={draft.outputBudget}
           disabled={props.controls.disabled}
           onValueChange={(outputBudget) => change({ outputBudget })}
@@ -1057,7 +1055,7 @@ function ModelForm(props: {
             if (value !== null) change({ imageInput: value as ImageInput });
           }}
         >
-          <SelectTrigger aria-label={gt("Image input")} size="sm">
+          <SelectTrigger aria-label={gt`Image input`} size="sm">
             <SelectValue>{imageLabels[draft.imageInput]}</SelectValue>
           </SelectTrigger>
           <SelectPopup>
@@ -1072,13 +1070,11 @@ function ModelForm(props: {
       <div className="grid gap-2 sm:grid-cols-2">
         <Input
           size="sm"
-          aria-label={gt("Reasoning efforts")}
+          aria-label={gt`Reasoning efforts`}
           placeholder={
             props.model?.publishedReasoning === undefined
-              ? gt("Reasoning efforts, such as low, medium, high")
-              : gt("Empty uses the endpoint's: {efforts}", {
-                  efforts: props.model.publishedReasoning.options.join(", "),
-                })
+              ? gt`Reasoning efforts, such as low, medium, high`
+              : gt`Empty uses the endpoint's: ${{ efforts: props.model.publishedReasoning.options.join(", ") }}`
           }
           value={draft.efforts}
           disabled={props.controls.disabled}
@@ -1086,8 +1082,8 @@ function ModelForm(props: {
         />
         <Input
           size="sm"
-          aria-label={gt("Default reasoning effort")}
-          placeholder={gt("Default effort")}
+          aria-label={gt`Default reasoning effort`}
+          placeholder={gt`Default effort`}
           value={draft.defaultEffort}
           disabled={props.controls.disabled || draft.efforts.trim() === ""}
           onValueChange={(defaultEffort) => change({ defaultEffort })}
@@ -1095,7 +1091,7 @@ function ModelForm(props: {
       </div>
       <div className="flex items-center gap-1">
         <Button type="submit" size="xs" disabled={props.controls.disabled}>
-          {gt("Save", { $context: "verb" })}
+          {gt({ context: "verb" })`Save`}
         </Button>
         <Button type="button" size="xs" variant="ghost-muted" onClick={props.onClose}>
           <T>Cancel</T>

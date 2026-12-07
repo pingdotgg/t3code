@@ -87,10 +87,10 @@ export function ContextAgentSettingsPanel(props: {
   return (
     <SettingsPageContainer>
       {canManage && instances.length > 1 && instance !== null ? (
-        <SettingsSection title={gt("Provider", { $context: "context-agent provider instance" })}>
+        <SettingsSection title={gt({ context: "context-agent provider instance" })`Provider`}>
           <SettingsRow
-            title={gt("context-agent provider")}
-            description={gt("Each context-agent provider runs on its own app.")}
+            title={gt`context-agent provider`}
+            description={gt`Each context-agent provider runs on its own app.`}
             control={
               <Select
                 value={instance.instanceId}
@@ -98,7 +98,7 @@ export function ContextAgentSettingsPanel(props: {
                   if (value !== null) setChosen(value);
                 }}
               >
-                <SelectTrigger aria-label={gt("context-agent provider")} size="sm">
+                <SelectTrigger aria-label={gt`context-agent provider`} size="sm">
                   <SelectValue>{instance.displayName ?? instance.instanceId}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
@@ -216,14 +216,12 @@ export function ContextAgentToolsPage() {
     <AppSettingsPage>
       {({ settings, accounts, controls }) => (
         <>
-          <SettingsSection title={gt("Skills")}>
+          <SettingsSection title={gt`Skills`}>
             <ModelRow
               searchId="context-agent-skill-router"
-              title={gt("Skill picker model")}
-              description={gt(
-                "When a model searches skills, this model keeps only the results that fit the task. It is called once per search, for every project.",
-              )}
-              unsetLabel={gt("Off", { $context: "skill picker model" })}
+              title={gt`Skill picker model`}
+              description={gt`When a model searches skills, this model keeps only the results that fit the task. It is called once per search, for every project.`}
+              unsetLabel={gt({ context: "skill picker model" })`Off`}
               selection={settings.goals.skillRouterModel}
               accounts={accounts}
               controls={controls}
@@ -243,12 +241,12 @@ export function ContextAgentImprovementsPage() {
   return (
     <AppSettingsPage>
       {({ target, settings, accounts, controls }) => (
-        <SettingsSection title={gt("Improvements")}>
+        <SettingsSection title={gt`Improvements`}>
           <ModelRow
             searchId="context-agent-improvement-model"
-            title={gt("Improvement scan model")}
-            description={gt("The model that reads a project and proposes improvements to it.")}
-            unsetLabel={gt("Default model", { $context: "the context-agent app's default model" })}
+            title={gt`Improvement scan model`}
+            description={gt`The model that reads a project and proposes improvements to it.`}
+            unsetLabel={gt({ context: "the context-agent app's default model" })`Default model`}
             selection={settings.goals.improvementModel}
             accounts={accounts}
             controls={controls}
@@ -274,26 +272,22 @@ function GoalsSection(props: {
   }> = [
     {
       role: "planner",
-      title: gt("Planner model"),
-      description: gt("The model of the thread that holds a Goal and writes its next Plan."),
+      title: gt`Planner model`,
+      description: gt`The model of the thread that holds a Goal and writes its next Plan.`,
     },
     {
       role: "executor",
-      title: gt("Executor model"),
-      description: gt(
-        "The model of the card agent that works on one card in that card's worktree.",
-      ),
+      title: gt`Executor model`,
+      description: gt`The model of the card agent that works on one card in that card's worktree.`,
     },
     {
       role: "verifier",
-      title: gt("Verifier model"),
-      description: gt(
-        "The model that judges finished cards and a Goal's branch before merging, changing nothing.",
-      ),
+      title: gt`Verifier model`,
+      description: gt`The model that judges finished cards and a Goal's branch before merging, changing nothing.`,
     },
   ];
   return (
-    <SettingsSection title={gt("Goals")}>
+    <SettingsSection title={gt`Goals`}>
       <ConcurrencyRow goals={props.goals} controls={props.controls} />
       <ProjectOrderRow goals={props.goals} controls={props.controls} />
       {roles.map(({ role, title, description }, index) => (
@@ -302,7 +296,7 @@ function GoalsSection(props: {
           {...(index === 0 ? { searchId: "context-agent-role-models" as const } : {})}
           title={title}
           description={description}
-          unsetLabel={gt("Default model", { $context: "the context-agent app's default model" })}
+          unsetLabel={gt({ context: "the context-agent app's default model" })`Default model`}
           selection={props.goals.roleModels[role]}
           accounts={props.accounts}
           controls={props.controls}
@@ -329,7 +323,7 @@ function ConcurrencyRow(props: {
     if (
       await props.controls.run(
         { _tag: "SetConcurrency", concurrency: value },
-        gt("Could not change how many cards run at once"),
+        gt`Could not change how many cards run at once`,
       )
     )
       setDraft(null);
@@ -337,15 +331,11 @@ function ConcurrencyRow(props: {
   return (
     <SettingsRow
       {...searchable("context-agent-concurrency")}
-      description={gt(
-        "Cards from every Goal together run at most this many at once. Saving applies at once, and running cards keep going. Free slots go by the project order below, then by each board's thread order.",
-      )}
+      description={gt`Cards from every Goal together run at most this many at once. Saving applies at once, and running cards keep going. Free slots go by the project order below, then by each board's thread order.`}
       status={
         concurrency === null
-          ? gt("Now {count}, this device's default: half its CPU cores, 1 to 4.", {
-              count: effectiveConcurrency,
-            })
-          : gt("Now {count}.", { count: effectiveConcurrency })
+          ? gt`Now ${{ count: effectiveConcurrency }}, this device's default: half its CPU cores, 1 to 4.`
+          : gt`Now ${{ count: effectiveConcurrency }}.`
       }
       control={
         <form
@@ -361,7 +351,7 @@ function ConcurrencyRow(props: {
             className="w-20"
             min={1}
             max={concurrencyLimit}
-            aria-label={gt("Cards at once")}
+            aria-label={gt`Cards at once`}
             value={shown}
             disabled={props.controls.disabled}
             onValueChange={setDraft}
@@ -371,7 +361,7 @@ function ConcurrencyRow(props: {
             size="xs"
             disabled={props.controls.disabled || !valid || typed === concurrency}
           >
-            {gt("Save", { $context: "verb" })}
+            {gt({ context: "verb" })`Save`}
           </Button>
           <Button
             type="button"
@@ -398,14 +388,12 @@ function ProjectOrderRow(props: {
   const move = (projectId: string, before: string | null) =>
     void props.controls.run(
       { _tag: "MoveProject", projectId, before },
-      gt("Could not move the project"),
+      gt`Could not move the project`,
     );
   return (
     <SettingsRow
       {...searchable("context-agent-project-order")}
-      description={gt(
-        "Cards of a project higher up run first. Within a project, the board's thread order decides.",
-      )}
+      description={gt`Cards of a project higher up run first. Within a project, the board's thread order decides.`}
     >
       {ordered.length === 0 ? (
         <p className="pb-2 text-xs text-muted-foreground">
@@ -429,7 +417,7 @@ function ProjectOrderRow(props: {
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Move {project} up", { project: project.name })}
+                aria-label={gt`Move ${{ project: project.name }} up`}
                 disabled={props.controls.disabled || index === 0}
                 onClick={() => move(project.id, ordered[index - 1]?.id ?? null)}
               >
@@ -438,7 +426,7 @@ function ProjectOrderRow(props: {
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Move {project} down", { project: project.name })}
+                aria-label={gt`Move ${{ project: project.name }} down`}
                 disabled={props.controls.disabled || index === ordered.length - 1}
                 onClick={() => move(project.id, ordered[index + 2]?.id ?? null)}
               >
@@ -498,8 +486,7 @@ function ModelRow(props: {
   const missingLabel =
     selection === null || current !== undefined
       ? null
-      : gt("{model} · {source} (not available now)", {
-          model: selection.model,
+      : gt`${{ model: selection.model }} · ${{
           source: modelSourceName(
             {
               provider: selection.provider,
@@ -507,9 +494,9 @@ function ModelRow(props: {
             },
             endpoints,
           ),
-        });
+        }} (not available now)`;
   const change = (next: ContextAgentModelSelection | null) =>
-    void props.controls.run(props.onChange(next), gt("Could not change the model"));
+    void props.controls.run(props.onChange(next), gt`Could not change the model`);
   const label = current !== undefined ? modelChoiceLabel(current, endpoints) : missingLabel;
   return (
     <SettingsRow
@@ -565,17 +552,17 @@ function ModelRow(props: {
               }}
             >
               <SelectTrigger
-                aria-label={gt("{title}'s account", { title: props.title })}
+                aria-label={gt`${{ title: props.title }}'s account`}
                 className="w-full"
                 size="sm"
               >
                 <SelectValue>
                   {subscription.accounts.find(({ id }) => id === selection.account)?.label ??
-                    gt("The account in use")}
+                    gt`The account in use`}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                <SelectItem value={SELECTED_ACCOUNT}>{gt("The account in use")}</SelectItem>
+                <SelectItem value={SELECTED_ACCOUNT}>{gt`The account in use`}</SelectItem>
                 {subscription.accounts.map((account) => (
                   <SelectItem key={account.id} value={account.id}>
                     {account.label}
@@ -594,7 +581,7 @@ function ModelRow(props: {
               }}
             >
               <SelectTrigger
-                aria-label={gt("{title}'s reasoning effort", { title: props.title })}
+                aria-label={gt`${{ title: props.title }}'s reasoning effort`}
                 className="w-full"
                 size="sm"
               >

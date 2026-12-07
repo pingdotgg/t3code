@@ -62,14 +62,14 @@ function TranscriptMessage({ message }: { readonly message: ContextAgentTranscri
     >
       <p className="text-xs font-medium text-muted-foreground">
         {fromAgent
-          ? gt("Agent", { $context: "heading of a context-agent board agent's own message" })
-          : gt("To the agent", {
-              $context: "heading of a message a context-agent board agent was sent",
-            })}
+          ? gt({ context: "heading of a context-agent board agent's own message" })`Agent`
+          : gt({
+              context: "heading of a message a context-agent board agent was sent",
+            })`To the agent`}
       </p>
       {message.text.trim() === "" ? null : <ChatMarkdown text={message.text} cwd={undefined} />}
       {message.tools.length === 0 ? null : (
-        <ul aria-label={gt("Tools it called")} className="flex flex-col gap-0.5">
+        <ul aria-label={gt`Tools it called`} className="flex flex-col gap-0.5">
           {message.tools.map((tool) => {
             const Icon = TOOL_STATE_ICONS[tool.state];
             return (
@@ -172,8 +172,8 @@ function CardAgentComposer(props: {
       <Textarea
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
-        aria-label={gt("Message to this agent")}
-        placeholder={gt("Write to this agent")}
+        aria-label={gt`Message to this agent`}
+        placeholder={gt`Write to this agent`}
         disabled={closed}
         // Sending clears the draft once the message is accepted, so it waits for the answer.
         readOnly={sending}
@@ -195,14 +195,14 @@ function CardAgentComposer(props: {
           )}
         >
           {closed
-            ? gt("Checks and merges take no messages after they end.")
+            ? gt`Checks and merges take no messages after they end.`
             : outcome === null
               ? null
               : cardAgentSendOutcomeText(outcome, m)}
         </p>
         <Button type="submit" size="xs" disabled={sending || closed || text === ""}>
           {sending ? <Spinner size="xs" /> : <SendIcon aria-hidden />}
-          {gt("Send", { $context: "verb, sends a message to a context-agent board agent" })}
+          {gt({ context: "verb, sends a message to a context-agent board agent" })`Send`}
         </Button>
       </div>
     </form>

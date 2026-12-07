@@ -143,7 +143,7 @@ function GoalHeader({ board }: { readonly board: ContextAgentGoalBoard }) {
       <View className="flex-row items-center gap-2">
         <SymbolView name="target" size={14} tintColorClassName="accent-foreground-muted" />
         <Text accessibilityRole="header" className="flex-1 font-t3-bold text-sm text-foreground">
-          {gt("Goal", { $context: "heading of a context-agent Goal's board" })}
+          {gt({ context: "heading of a context-agent Goal's board" })`Goal`}
         </Text>
         <Text
           className={cn(
@@ -167,7 +167,7 @@ function GoalHeader({ board }: { readonly board: ContextAgentGoalBoard }) {
             <Button
               size="compact"
               tone="text"
-              label={open ? gt("Show less") : gt("Show more")}
+              label={open ? gt`Show less` : gt`Show more`}
               onPress={() => setOpen(!open)}
             />
           ) : null}
@@ -175,7 +175,7 @@ function GoalHeader({ board }: { readonly board: ContextAgentGoalBoard }) {
       )}
       {board.targetBranch === null ? null : (
         <Text numberOfLines={1} className="text-xs text-foreground-muted">
-          {gt("Merges into {branch}", { branch: board.targetBranch })}
+          {gt`Merges into ${{ branch: board.targetBranch }}`}
         </Text>
       )}
     </View>
@@ -213,7 +213,7 @@ function BoardNotices(props: BoardContext) {
       {board.paused ? (
         <Notice icon="pause">
           <Text className="text-xs text-foreground-muted">
-            {gt("Paused: no new card starts; cards already running finish.")}
+            {gt`Paused: no new card starts; cards already running finish.`}
           </Text>
         </Notice>
       ) : null}
@@ -221,8 +221,8 @@ function BoardNotices(props: BoardContext) {
         <Notice icon="exclamationmark.triangle" warning>
           <Text className="text-xs text-foreground-muted">
             {board.loop === "retrying"
-              ? gt("The board hit errors and is trying again.")
-              : gt("The board stopped after repeated errors and waits for a restart.")}
+              ? gt`The board hit errors and is trying again.`
+              : gt`The board stopped after repeated errors and waits for a restart.`}
           </Text>
           {board.loop === "stopped" ? <RestartLoopAction {...props} /> : null}
         </Notice>
@@ -230,9 +230,7 @@ function BoardNotices(props: BoardContext) {
       {board.plannerStalled ? (
         <Notice icon="exclamationmark.triangle" warning>
           <Text className="text-xs text-foreground-muted">
-            {gt(
-              "The planner stopped: several tries met no new outcome. A message in this thread wakes it.",
-            )}
+            {gt`The planner stopped: several tries met no new outcome. A message in this thread wakes it.`}
           </Text>
         </Notice>
       ) : null}
@@ -251,7 +249,7 @@ function BoardNotices(props: BoardContext) {
               size="compact"
               tone="text"
               icon="arrow.up.right"
-              label={gt("Open the pull request")}
+              label={gt`Open the pull request`}
               onPress={() => void tryOpenWebLink(merge.url ?? "", "pull-request")}
             />
           )}
@@ -273,7 +271,7 @@ function CardAgentRow(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityHint={gt("Opens this agent's conversation")}
+      accessibilityHint={gt`Opens this agent's conversation`}
       onPress={() => props.onOpen(agent, title)}
       className="min-h-11 flex-row items-center gap-2.5 py-2 active:opacity-70"
     >
@@ -316,13 +314,13 @@ function CardAgentsSection(props: {
     <View className="gap-1">
       <SectionHeading>
         {running.length > 0
-          ? gt("Card agents · {runningCount} running", { runningCount: running.length })
-          : gt("Card agents", {
-              $context: "thread details section: agents a context-agent Goal runs",
-            })}
+          ? gt`Card agents · ${{ runningCount: running.length }} running`
+          : gt({
+              context: "thread details section: agents a context-agent Goal runs",
+            })`Card agents`}
       </SectionHeading>
       {props.agents.length === 0 ? (
-        <Text className="py-2 text-sm text-foreground-muted">{gt("No card agents yet.")}</Text>
+        <Text className="py-2 text-sm text-foreground-muted">{gt`No card agents yet.`}</Text>
       ) : null}
       {running.map((agent) => (
         <CardAgentRow key={agent.id} agent={agent} onOpen={props.onOpenAgent} />
@@ -330,7 +328,7 @@ function CardAgentsSection(props: {
       {finished.length === 0 ? null : (
         <>
           <FoldHeader
-            label={gt("Finished card agents")}
+            label={gt`Finished card agents`}
             count={finished.length}
             open={finishedOpen}
             onToggle={() => setFinishedOpen(!finishedOpen)}
@@ -409,9 +407,7 @@ function CardTask(props: BoardContext & { readonly cardId: string }) {
       )}
       {details.acceptanceCriteria.length === 0 ? null : (
         <View className="gap-0.5">
-          <Text className="font-t3-medium text-xs text-foreground-secondary">
-            {gt("Done when")}
-          </Text>
+          <Text className="font-t3-medium text-xs text-foreground-secondary">{gt`Done when`}</Text>
           {details.acceptanceCriteria.map((criterion, index) => (
             // oxlint-disable-next-line react/no-array-index-key -- criteria have no identity besides position
             <Text key={index} selectable className="text-xs leading-normal text-foreground">
@@ -423,11 +419,11 @@ function CardTask(props: BoardContext & { readonly cardId: string }) {
       {details.folder === null ? null : (
         <View className="gap-0.5">
           <Text selectable className="text-xs text-foreground-muted">
-            {gt("Folder")}: <Text className="font-mono">{details.folder.path}</Text>
+            {gt`Folder`}: <Text className="font-mono">{details.folder.path}</Text>
           </Text>
           {details.folder.branch === null ? null : (
             <Text selectable className="text-xs text-foreground-muted">
-              {gt("Branch")}: <Text className="font-mono">{details.folder.branch}</Text>
+              {gt`Branch`}: <Text className="font-mono">{details.folder.branch}</Text>
             </Text>
           )}
         </View>
@@ -462,7 +458,7 @@ function CardDetails(props: BoardContext & { readonly card: ContextAgentBoardCar
       )}
       {card.failures === 0 ? null : (
         <Text className="text-xs text-foreground-muted">
-          {gt("Failed attempts: {count}", { count: card.failures })}
+          {gt`Failed attempts: ${{ count: card.failures }}`}
         </Text>
       )}
       {agent === null ? null : (
@@ -473,23 +469,19 @@ function CardDetails(props: BoardContext & { readonly card: ContextAgentBoardCar
           <Button
             size="compact"
             tone="text"
-            label={gt("Open agent", {
-              $context: "opens a context-agent card agent's conversation",
-            })}
+            label={gt({ context: "opens a context-agent card agent's conversation" })`Open agent`}
             onPress={() => props.onOpenAgent(agent, cardAgentTitle(agent, m))}
           />
         </View>
       )}
       {card.outcomes.length === 0 ? null : (
         <Text className="text-xs text-foreground-muted">
-          {gt("Serves {outcomes}", { outcomes: card.outcomes.join(", ") })}
+          {gt`Serves ${{ outcomes: card.outcomes.join(", ") }}`}
         </Text>
       )}
       {card.dependsOn.length === 0 ? null : (
         <Text className="text-xs text-foreground-muted">
-          {gt("After {cards}", {
-            cards: card.dependsOn.map((id) => numbers.get(id) ?? id).join(", "),
-          })}
+          {gt`After ${{ cards: card.dependsOn.map((id) => numbers.get(id) ?? id).join(", ") }}`}
         </Text>
       )}
       <CardTask {...props} cardId={card.id} />
@@ -545,7 +537,7 @@ function CardRow(props: BoardContext & { readonly card: ContextAgentBoardCard })
         </Text>
         {card.held ? (
           <Text className="text-2xs text-foreground-muted">
-            {gt("On hold", { $context: "a context-agent card put on hold" })}
+            {gt({ context: "a context-agent card put on hold" })`On hold`}
           </Text>
         ) : null}
         {card.stop === null ? null : (
@@ -683,7 +675,7 @@ export function ContextAgentBoardSheet({ route }: StaticScreenProps<GoalBoardTar
     );
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt("Goal board")} onClose={() => navigation.goBack()} />
+      <SheetHeader title={gt`Goal board`} onClose={() => navigation.goBack()} />
       <ScreenContent>
         <ScrollView
           nestedScrollEnabled
