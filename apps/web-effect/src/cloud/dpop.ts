@@ -2,7 +2,10 @@ import { DpopProof } from "@t3tools/client-runtime/relay";
 import { computeDpopJwkThumbprint, DpopPublicJwk } from "@t3tools/shared/dpop";
 import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+
+import { readAppsWebIndexedDbValue } from "../lib/appsWebIndexedDb.ts";
 
 // Port of apps/web/src/cloud/dpop.ts: the relay DPoP proof key, kept in IndexedDB so the
 // relay binds tokens to this browser profile across reloads.
@@ -22,12 +25,26 @@ export class BrowserDpopError extends Schema.TaggedError<BrowserDpopError>()("Br
   }
 }
 
-// Its own database: apps/web keeps its key in "t3code:cloud-auth", and the two apps must not share one.
+// Its own database, which only this app writes. apps/web keeps its key in "t3code:cloud-auth"
+// (same store and id): relay tokens carried over with the connection catalog are bound to that
+// key, so it is adopted before a new one is made.
 const DPOP_DATABASE_NAME = "t3code:web-effect:cloud-auth";
+const APPS_WEB_DPOP_DATABASE_NAME = "t3code:cloud-auth";
 const DPOP_DATABASE_VERSION = 1;
 const DPOP_KEY_STORE_NAME = "keys";
 const DPOP_KEY_ID = "relay-dpop-proof-key";
 const decodeDpopPublicJwk = Schema.decodeUnknownEffect(DpopPublicJwk);
+
+const StoredDpopKey = Schema.Struct({
+  privateKey: Schema.instanceOf(CryptoKey),
+  publicJwk: DpopPublicJwk,
+  thumbprint: Schema.String,
+});
+const decodeStoredDpopKey = Schema.decodeUnknownOption(StoredDpopKey);
+
+/** apps/web's stored proof key as this app keeps it; null when it is missing or malformed. */
+export const dpopKeyFromAppsWeb = (stored: unknown): BrowserDpopKey | null =>
+  Option.getOrNull(decodeStoredDpopKey(stored));
 
 const openDatabase = Effect.callback<IDBDatabase, BrowserDpopError>((resume) => {
   const request = indexedDB.open(DPOP_DATABASE_NAME, DPOP_DATABASE_VERSION);
@@ -110,12 +127,21 @@ const generateKey = Effect.gen(function* () {
   return { privateKey, publicJwk, thumbprint: computeDpopJwkThumbprint(publicJwk) };
 });
 
-/** The stored key, or a new one persisted on first use, as a DPoP proof key. */
+/** The stored key, else apps/web's, else a new one, persisted on first use, as a DPoP proof key. */
 export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
   const signature = yield* Signature.Signature;
-  const stored = yield* readStoredKey;
-  const browserKey = stored ?? (yield* generateKey);
-  if (stored === null) yield* writeStoredKey(browserKey);
+  const own = yield* readStoredKey;
+  const browserKey =
+    own ??
+    dpopKeyFromAppsWeb(
+      yield* readAppsWebIndexedDbValue(
+        APPS_WEB_DPOP_DATABASE_NAME,
+        DPOP_KEY_STORE_NAME,
+        DPOP_KEY_ID,
+      ),
+    ) ??
+    (yield* generateKey);
+  if (own === null) yield* writeStoredKey(browserKey);
   const privateKey = yield* Signature.privateKeyFromCryptoKey(
     Signature.ecdsaP256,
     browserKey.privateKey,
