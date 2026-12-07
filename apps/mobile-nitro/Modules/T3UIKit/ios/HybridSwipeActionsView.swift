@@ -133,7 +133,8 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
 
   private var actionsWidth: CGFloat { Metrics.slotWidth * CGFloat(actions.count) }
   private var fullSwipeThreshold: CGFloat {
-    max(actionsWidth + 44, bounds.width * 0.58)
+    // A one-handed thumb swipe on a large phone stops short of the screen's centre.
+    max(actionsWidth + 44, min(bounds.width * 0.58, 180))
   }
   private var contentViews: [UIView] {
     subviews.filter { $0 !== actionsView && $0 !== cover }

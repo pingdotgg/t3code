@@ -153,7 +153,9 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
 
   private val slotWidthPx get() = 64f * density
   private val actionsWidthPx get() = slotWidthPx * resolvedActions.size
-  private val fullSwipeThresholdPx get() = max(actionsWidthPx + 44f * density, width * 0.58f)
+  // A one-handed thumb swipe on a large phone stops short of the screen's centre.
+  private val fullSwipeThresholdPx get() =
+    max(actionsWidthPx + 44f * density, min(width * 0.58f, 180f * density))
   private val swipeEnabled get() = hasActions || resolvedActions.isNotEmpty() || actionProvider != null
 
   fun setStaticActions(next: Array<SwipeAction>) {
