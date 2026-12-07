@@ -39,7 +39,7 @@ import {
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
-import { LiveThreadSnapshot } from "../../queries/LiveThreadSnapshot.ts";
+import { LiveThreadSnapshot, liveThreadSnapshotArgs } from "../../queries/LiveThreadSnapshot.ts";
 import { UnlistedThread, unlistedThreadStates } from "../app/appRouting.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as T3Server from "../../services/T3Server.ts";
@@ -449,9 +449,10 @@ const SideChatPaneBase = Html.component({
   events: SideChatPaneEvents,
   reads: { i18n: I18n },
   queries: {
+    client: { query: LiveClientSettings, args: () => ({}), restore: false },
     thread: {
       query: LiveThreadSnapshot,
-      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      args: ({ props, queries }) => liveThreadSnapshotArgs(props, queries.client),
       restore: false,
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? SideChatPaneMessage.ReceivedSnapshot() : undefined,
@@ -461,7 +462,6 @@ const SideChatPaneBase = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId }),
       restore: false,
     },
-    client: { query: LiveClientSettings, args: () => ({}), restore: false },
     // apps/web SideThreadPane decides a deleted side chat from the environment's thread list. The
     // query cache is app-wide, so this shares App's entry and stream.
     shells: {

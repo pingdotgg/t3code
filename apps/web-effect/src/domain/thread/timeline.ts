@@ -63,9 +63,11 @@ import {
   workEntriesViewedImages,
   workEntryDisplayIndicatesToolFailure,
   workEntryIndicatesToolFailure,
+  workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
   type WorkLogPresentationEntry,
 } from "@t3tools/client-runtime/work-log/presentation";
+import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import {
   idleCompactionOf,
@@ -1677,6 +1679,11 @@ interface AttemptFolds {
   readonly failedWork: ReadonlySet<string> | undefined;
   /** A pending approval keeps the running turn's last group from reading as live. */
   readonly awaitingApproval: boolean;
+  /**
+   * apps/web isHiddenDeferredTurnAnchor: anchors whose tool calls the setting hides. They stay so
+   * their turn's fold still loads them, but draw no row of their own.
+   */
+  readonly hiddenAnchors: ReadonlySet<Entry>;
 }
 
 const NO_ATTEMPT_FOLDS: AttemptFolds = {
@@ -1684,6 +1691,7 @@ const NO_ATTEMPT_FOLDS: AttemptFolds = {
   anchors: new Map(),
   failedWork: undefined,
   awaitingApproval: false,
+  hiddenAnchors: new Set(),
 };
 
 /** apps/web session-logic resolveAttempt: an item's attempt, from its execution node's root. */
@@ -1969,6 +1977,10 @@ function appendSegment(
       );
     }
     const attemptFold = folds.idOf.get(entry);
+    if (entry.kind === "work" && folds.hiddenAnchors.has(entry)) {
+      flush(index === entries.length - 1);
+      return;
+    }
     if (entry.kind === "work") {
       // As apps/web: notices, task lists and errors stand alone, and a group stays in one run
       // and one attempt.
@@ -2318,6 +2330,7 @@ const readByThreadView = (item: OrchestrationV2TurnItem) =>
 export function projectThreadSnapshot(
   projection: OrchestrationV2ThreadProjection,
   { failedWork, gaps = [], ...history }: ThreadHistoryState = NO_HISTORY,
+  toolCallVisibility: ToolCallVisibility = "showAll",
 ): ThreadSnapshot {
   let attemptFolds = NO_ATTEMPT_FOLDS;
   const foldWork = (hidden: ReadonlyArray<Entry>) => {
@@ -2970,8 +2983,24 @@ export function projectThreadSnapshot(
           (entry.runId === compactingOnReturn && entry.row.active))
       ),
   );
+  // apps/web timelineRowEntries: the tool calls the setting hides, except a deferred turn's
+  // anchor, which keeps its fold reachable.
+  const hidesTools = toolCallVisibility === "hideSuccessful" || toolCallVisibility === "hideAll";
+  const hiddenAnchors = new Set<Entry>();
+  const kept = withoutSupersededBlankReplies(shown).filter((entry) => {
+    if (
+      !hidesTools ||
+      entry.kind !== "work" ||
+      !workEntryHiddenByToolCallVisibility(entry.presentation, toolCallVisibility)
+    ) {
+      return true;
+    }
+    if (entry.item.deferredWork?.deferredTurn !== true) return false;
+    hiddenAnchors.add(entry);
+    return true;
+  });
   entries.length = 0;
-  entries.push(...groupSubagents(withoutSupersededBlankReplies(shown)));
+  entries.push(...groupSubagents(kept));
 
   // Split into run segments and fold settled turns behind "Worked for", as apps/web
   // MessagesTimeline.logic deriveTurnFolds.
@@ -2986,6 +3015,7 @@ export function projectThreadSnapshot(
     ...supersededAttemptFolds(entries, itemized, retained),
     failedWork,
     awaitingApproval: pendingRequests.size > 0,
+    hiddenAnchors,
   };
   const rows: Array<ThreadRow> = [];
   let index = 0;

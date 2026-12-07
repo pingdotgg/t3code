@@ -191,7 +191,8 @@ import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThreadInputs.ts";
 import { LiveThreadSubagents } from "../queries/LiveThreadSubagents.ts";
 import { resolveWorkflowOpening } from "../domain/thread/workflowOpening.ts";
-import { LiveThreadSnapshot } from "../queries/LiveThreadSnapshot.ts";
+import { LiveThreadSnapshot, liveThreadSnapshotArgs } from "../queries/LiveThreadSnapshot.ts";
+import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { LiveWorktreeSetup } from "../queries/LiveWorktreeSetup.ts";
 import { LiveVcsStatus } from "../queries/LiveVcsStatus.ts";
 import { accessOf, GetGitAccess } from "./thread/gitAccess.ts";
@@ -1404,7 +1405,11 @@ class LoadFoldWork extends Command.Service<LoadFoldWork>()("t3/thread/LoadFoldWo
 export class RetryThreadStream extends Command.Service<RetryThreadStream>()(
   "t3/thread/RetryThreadStream",
   {
-    args: { environmentId: EnvironmentId, threadId: ThreadId },
+    args: {
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      toolCallVisibility: Schema.optional(ToolCallVisibility),
+    },
     success: Component.Noop,
   },
 ) {
@@ -1658,11 +1663,12 @@ const ThreadViewBase = Html.component({
     },
   },
   queries: {
+    settings: { query: LiveClientSettings, args: () => ({}), restore: false },
     // The snapshot is the whole timeline; Back reads it again from the open stream instead of
     // encoding megabytes into history on every switch.
     thread: {
       query: LiveThreadSnapshot,
-      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      args: ({ props, queries }) => liveThreadSnapshotArgs(props, queries.settings),
       restore: false,
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? ThreadViewMessage.ReceivedSnapshot() : undefined,
@@ -1672,7 +1678,6 @@ const ThreadViewBase = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId }),
       restore: false,
     },
-    settings: { query: LiveClientSettings, args: () => ({}), restore: false },
     worktreeSetup: {
       query: LiveWorktreeSetup,
       args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
@@ -1911,12 +1916,7 @@ const ThreadViewBase = Html.component({
         return anchorStep(landed === null ? step : step.evolve(landed), snapshot);
       },
       PressedRetryStream: ($) =>
-        $.run(
-          RetryThreadStream.make({
-            environmentId: $.props.environmentId,
-            threadId: $.props.threadId,
-          }),
-        ),
+        $.run(RetryThreadStream.make(liveThreadSnapshotArgs($.props, $.queries.settings))),
       ForwardedLaunchThread: ($, { project, prompt }) =>
         $.emit(ThreadViewEvents.RequestedLaunchThread({ project, prompt })),
       ForwardedOpenThread: ($, { thread }) =>

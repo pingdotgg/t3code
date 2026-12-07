@@ -1,4 +1,8 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ClientSettings } from "@t3tools/contracts";
+import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { Query } from "effect/ui";
@@ -15,7 +19,12 @@ import { environmentRouter } from "./environment.ts";
 export class LiveThreadSnapshot extends Query.StreamService<LiveThreadSnapshot>()(
   "thread/LiveThreadSnapshot",
   {
-    args: { environmentId: EnvironmentId, threadId: ThreadId },
+    args: {
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      /** The client's "Tool calls in chat" setting, which the rows are projected for. */
+      toolCallVisibility: Schema.optional(ToolCallVisibility),
+    },
     success: ThreadSnapshot,
     error: T3ServerRequestError,
   },
@@ -23,7 +32,7 @@ export class LiveThreadSnapshot extends Query.StreamService<LiveThreadSnapshot>(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const route = yield* environmentRouter<ThreadApi | T3Server>();
-      return ({ environmentId, threadId }) =>
+      return ({ environmentId, threadId, toolCallVisibility }) =>
         route.stream(
           environmentId,
           Stream.unwrap(
@@ -31,11 +40,26 @@ export class LiveThreadSnapshot extends Query.StreamService<LiveThreadSnapshot>(
               const api = yield* ThreadApi;
               const server = yield* T3Server;
               return api.snapshots
-                ? api.snapshots(threadId)
+                ? api.snapshots(threadId, toolCallVisibility)
                 : server.threadStream(threadId).pipe(Stream.map(snapshotFromDetail));
             }),
           ),
         );
     }),
   );
+}
+
+/** A view's snapshot args: the rows follow the client's "Tool calls in chat" setting. */
+export function liveThreadSnapshotArgs(
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  settings: AsyncResult.AsyncResult<ClientSettings, unknown>,
+) {
+  const visibility = Option.getOrUndefined(AsyncResult.value(settings))?.toolCallVisibility;
+  return {
+    environmentId: ref.environmentId,
+    threadId: ref.threadId,
+    ...(visibility === undefined || visibility === "showAll"
+      ? {}
+      : { toolCallVisibility: visibility }),
+  };
 }

@@ -813,3 +813,56 @@ it("marks a provider workflow thread's script message for the opening block", ()
     script,
   });
 });
+
+it("hides the tool calls the setting names, keeping a deferred turn's anchor for its fold (#48522)", () => {
+  const turn = {
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, {
+        id: "cmd-anchor",
+        type: "command_execution",
+        input: "vp test run",
+        output: "",
+        exitCode: 0,
+        deferredWork: { cursor: "cursor-1", itemCount: 160, lastOrdinal: 161, deferredTurn: true },
+      }),
+      item(2, { id: "cmd-ok", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      item(3, {
+        id: "cmd-failed",
+        type: "command_execution",
+        status: "failed",
+        input: "cat missing",
+        output: "",
+        exitCode: 1,
+      }),
+      item(162, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "Done.",
+        streaming: false,
+      }),
+    ],
+  };
+  const shown = (visibility: "showAll" | "hideSuccessful" | "hideAll") => {
+    const rows = projectThreadSnapshot(turn, undefined, visibility).rows;
+    const fold = rows.find((row) => row._tag === "TurnFold");
+    return {
+      deferred: fold?._tag === "TurnFold" ? fold.deferredWork.map(String) : [],
+      work: rows.flatMap((row) =>
+        row._tag === "WorkGroup" ? row.entries.map((entry) => entry.id) : [],
+      ),
+    };
+  };
+  assert.deepStrictEqual(shown("showAll"), {
+    deferred: ["cmd-anchor"],
+    work: ["cmd-anchor", "cmd-ok", "cmd-failed"],
+  });
+  assert.deepStrictEqual(shown("hideSuccessful"), {
+    deferred: ["cmd-anchor"],
+    work: ["cmd-failed"],
+  });
+  assert.deepStrictEqual(shown("hideAll"), { deferred: ["cmd-anchor"], work: [] });
+});

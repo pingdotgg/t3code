@@ -63,6 +63,7 @@ import {
   type EnvironmentId,
   type VcsStatusResult,
 } from "@t3tools/contracts";
+import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -339,7 +340,12 @@ export class ThreadApi extends Context.Service<
   ThreadApi,
   {
     /** Rich timeline snapshots; null means the caller falls back to `T3Server.threadStream`. */
-    readonly snapshots: ((threadId: ThreadId) => Stream.Stream<ThreadSnapshot>) | null;
+    readonly snapshots:
+      | ((
+          threadId: ThreadId,
+          toolCallVisibility?: ToolCallVisibility,
+        ) => Stream.Stream<ThreadSnapshot>)
+      | null;
     /** Forks the thread at a run and returns the new thread's id. */
     readonly forkFromRun: (input: {
       readonly sourceThreadId: ThreadId;
@@ -697,19 +703,21 @@ const make = Effect.gen(function* () {
       return new Map(all).set(threadId, next);
     });
 
-  // One projection per (projection, history, failures): socket ticks that change only the
-  // status or sequence reuse the rows.
+  // One projection per (projection, history, failures, visibility): socket ticks that change only
+  // the status or sequence reuse the rows.
   const projected = new WeakMap<
     object,
     {
       readonly history: EnvironmentThreadState["history"];
       readonly failed: ReadonlySet<string> | undefined;
+      readonly visibility: ToolCallVisibility;
       readonly snapshot: ThreadSnapshot;
     }
   >();
   const snapshotOf = (
     state: EnvironmentThreadState,
     failed: ReadonlySet<string> | undefined,
+    visibility: ToolCallVisibility,
   ): ThreadSnapshot | null => {
     if (Option.isNone(state.data)) return null;
     const projection = state.data.value;
@@ -718,26 +726,34 @@ const make = Effect.gen(function* () {
     if (
       hit !== undefined &&
       hit.failed === failed &&
+      hit.visibility === visibility &&
       hit.history.hasMoreHistory === state.history.hasMoreHistory &&
       hit.history.loading === state.history.loading &&
       hit.history.error === state.history.error &&
       hit.history.gaps === state.history.gaps
     )
       return hit.snapshot;
-    const snapshot = projectThreadSnapshot(projection, {
-      hasEarlier: state.history.hasMoreHistory,
-      loadingEarlier: state.history.loading,
-      earlierError: state.history.error,
-      gaps: state.history.gaps,
-      ...(failed === undefined ? {} : { failedWork: failed }),
-    });
-    projected.set(projection, { history: state.history, failed, snapshot });
+    const snapshot = projectThreadSnapshot(
+      projection,
+      {
+        hasEarlier: state.history.hasMoreHistory,
+        loadingEarlier: state.history.loading,
+        earlierError: state.history.error,
+        gaps: state.history.gaps,
+        ...(failed === undefined ? {} : { failedWork: failed }),
+      },
+      visibility,
+    );
+    projected.set(projection, { history: state.history, failed, visibility, snapshot });
     return snapshot;
   };
 
   // The service's current state comes first, in this tick: a thread still in the shared cache
   // (kept, prefetched or resumed) paints without waiting on the socket.
-  const snapshots = (threadId: ThreadId): Stream.Stream<ThreadSnapshot> =>
+  const snapshots = (
+    threadId: ThreadId,
+    visibility: ToolCallVisibility = "showAll",
+  ): Stream.Stream<ThreadSnapshot> =>
     Stream.unwrap(
       Effect.map(refOf(threadId), (ref) =>
         Stream.zipLatest(
@@ -748,7 +764,7 @@ const make = Effect.gen(function* () {
           ),
         ).pipe(
           Stream.filterMap(([state, failed]) =>
-            Result.fromNullishOr(snapshotOf(state, failed), () => undefined),
+            Result.fromNullishOr(snapshotOf(state, failed, visibility), () => undefined),
           ),
           Stream.changes,
         ),
