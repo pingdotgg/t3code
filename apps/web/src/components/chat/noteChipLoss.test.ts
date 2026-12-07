@@ -36,8 +36,8 @@ const noteOnB: NoteChipRef = {
 };
 const reference = formatInlineContextReference(noteContextReference(noteOnB));
 
-// Stands in for useComposerContextImport.importContextFragment: line 359 there skips every record
-// asKnownContextRecord refuses, and the switch below it has no `note` case.
+// Stands in for useComposerContextImport.importContextFragment, which skips every record
+// asKnownContextRecord refuses; notes are among them, so a paste never imports one.
 const importAsComposerDoes = (fragment: ComposerContextClipboardFragment) =>
   new Map(
     fragment.records.flatMap((record) =>
@@ -66,7 +66,7 @@ describe("a pasted note chip", () => {
       source: "a sent message (copy carries the note's payload record)",
       fragment: sentMessageFragment,
     },
-  ])("never leaves a reference without a chip: $source", ({ fragment }) => {
+  ])("flattens a note reference that has no chip behind it: $source", ({ fragment }) => {
     const pasted = importPastedComposerText(
       readPastedComposerClipboard({
         getData: (type) =>
