@@ -14,11 +14,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AtomRegistry } from "effect/reactivity";
+import { msg } from "gt-i18n";
 
+import { messagesFor } from "../../i18n/messages.ts";
 import { desktopBridge } from "../../lib/desktop.ts";
 import { shortcutsForCommand } from "../../lib/keybindings.ts";
 import { storedJson } from "../../lib/storage.ts";
 import * as Environments from "../../services/Environments.ts";
+import { Toaster } from "../../ui/Toaster.ts";
 import {
   ClosedView,
   closedViewsAtom,
@@ -118,18 +121,15 @@ const listedIn = (
  * apps/web's right-panel store holds it; the app then shows the panel.
  */
 export class ReopenClosedView extends Command.Service<ReopenClosedView>()("t3/ReopenClosedView", {
-  args: { context: ReopenContext },
-  success: Schema.Struct({
-    view: Schema.NullOr(ClosedView),
-    /** A family that was needed did not arrive, so nothing could be reopened. */
-    failed: Schema.Boolean,
-  }),
+  args: { context: ReopenContext, locale: Schema.String },
+  success: Schema.Struct({ view: Schema.NullOr(ClosedView) }),
   mode: "queue",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const registry = yield* AtomRegistry.AtomRegistry;
       const environments = yield* Environments.Environments;
+      const toaster = yield* Toaster;
       // apps/web's readThreadFamily: the family has rows the shell leaves out.
       const readFamily = (environmentId: EnvironmentId, threadId: ThreadId) =>
         environments.rpc(environmentId).client.pipe(
@@ -142,7 +142,7 @@ export class ReopenClosedView extends Command.Service<ReopenClosedView>()("t3/Re
           Effect.timeout("5 seconds"),
           Effect.orElseSucceed(() => null),
         );
-      return ({ context }) =>
+      return ({ context, locale }) =>
         Effect.gen(function* () {
           const drafts = new Set((yield* listDraftSessions).map((row) => row.draftId));
           const families = new Map<string, ReadonlyArray<ThreadId> | null>();
@@ -176,10 +176,15 @@ export class ReopenClosedView extends Command.Service<ReopenClosedView>()("t3/Re
               restore,
             ]);
           }
-          return {
-            view: restore,
-            failed: restore === null && [...families.values()].includes(null),
-          };
+          // apps/web's error toast when a family it needed did not arrive.
+          if (restore === null && [...families.values()].includes(null)) {
+            yield* toaster.add({
+              id: "reopen-closed-view",
+              type: "error",
+              title: messagesFor(locale)(msg("Could not reopen view")),
+            });
+          }
+          return { view: restore };
         });
     }),
   );

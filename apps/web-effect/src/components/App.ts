@@ -439,6 +439,7 @@ const reopenClosed = (
   state: AppState,
   shells: Component.KeyedResults<typeof LiveShells>,
   rightPanelStore: Readonly<Record<string, unknown>>,
+  locale: string,
 ) =>
   ReopenClosedView.make({
     context: {
@@ -455,7 +456,8 @@ const reopenClosed = (
       })),
       openPanels: openRightPanelKeys(rightPanelStore),
     },
-  }).pipe(Command.map(({ view, failed }) => AppMessage.ReopenedClosedView({ view, failed })));
+    locale,
+  }).pipe(Command.map(({ view }) => AppMessage.ReopenedClosedView({ view })));
 
 /** The app without its domain services, for whole-app tests that provide fakes. */
 export const AppNoDeps = Html.component({
@@ -1281,6 +1283,7 @@ export const AppNoDeps = Html.component({
                     stateOf($.model, $.queries),
                     $.queries.shells,
                     $.reads.rightPanelStore,
+                    $.model.locale,
                   ),
                 );
           case "chat.find": {
@@ -1451,13 +1454,8 @@ export const AppNoDeps = Html.component({
       // apps/web's reopen: the panel shows the tab it took back, on its own page; a global page's
       // pull request or issue opens there. A navigation an unsaved draft stops is just not made:
       // the tab is already back in its panel, as apps/web's store holds it.
-      ReopenedClosedView: ($, { view, failed }) => {
-        if (view === null) {
-          // apps/web's error toast when a family it needed did not arrive.
-          return failed
-            ? $.evolve({ error: messagesFor($.model.locale)(msg("Could not reopen view")) })
-            : $;
-        }
+      ReopenedClosedView: ($, { view }) => {
+        if (view === null) return $;
         const key = restoreKey(view);
         const step =
           key === null

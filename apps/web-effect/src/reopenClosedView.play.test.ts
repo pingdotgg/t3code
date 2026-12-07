@@ -4,9 +4,11 @@ import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
 
 import { AppNoDeps } from "./components/App.ts";
 import { AppMessage } from "./components/app/appSchema.ts";
+import { writeClosedViews } from "./components/panel/closedViews.ts";
 import { AppRoute } from "./routes.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
@@ -94,5 +96,29 @@ it.effect("a reopen an unsaved workflow file stops leaves nothing waiting, as ap
     yield* play.expect(leaving).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Leave" }));
     yield* play.expect(readme).toExist();
+  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
+);
+
+it.effect("a reopen whose thread could not be read toasts, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const registry = yield* AtomRegistry.AtomRegistry;
+    yield* play.click(HtmlLocator.role("button", { name: /^Try Effect UI/ }));
+    // A tab of a thread the list leaves out: its family is read first, and the read fails here.
+    writeClosedViews(registry, () => [
+      {
+        _tag: "PanelTab",
+        id: "unlisted-readme",
+        owner: {
+          _tag: "Thread",
+          environmentId: EnvironmentId.make("local"),
+          threadId: ThreadId.make("thread-unlisted"),
+        },
+        surface: { id: "file:README.md", kind: "file", path: "README.md", revealLine: 1 },
+      },
+    ]);
+
+    yield* play.press("t", { meta: true, shift: true });
+    yield* play.expect(HtmlLocator.role("dialog", { name: "Could not reopen view" })).toExist();
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
 );
