@@ -6,6 +6,11 @@ import {
   KanbanMoveCardInput,
 } from "./kanban.ts";
 import {
+  ManagedMcpImportError,
+  ManagedMcpImportInput,
+  ManagedMcpImportResult,
+} from "./managedMcp.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -609,6 +614,7 @@ export const WS_METHODS = {
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
+  providerImportMcpServers: "provider.importMcpServers",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerAuthComplete: "provider.auth.complete",
@@ -1936,6 +1942,12 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
   payload: ProviderMcpSignInCompleteInput,
   success: ProviderMcpSignInCompleteResult,
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
+});
+
+const WsProviderImportMcpServersRpc = Rpc.make(WS_METHODS.providerImportMcpServers, {
+  payload: ManagedMcpImportInput,
+  success: ManagedMcpImportResult,
+  error: Schema.Union([ManagedMcpImportError, EnvironmentAuthorizationError]),
 });
 
 const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
@@ -3354,6 +3366,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,
+  WsProviderImportMcpServersRpc,
   WsSubscribeVcsStatusRpc,
   WsSubscribeVcsBranchRpc,
   WsVcsRefreshBranchRpc,
