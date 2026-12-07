@@ -242,12 +242,25 @@ const RUNTIME_MODES_WITHOUT_AUTO = [
   "full-access",
 ] as const;
 
+function hasExplicitModeState(
+  sessionSetupResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
+): boolean {
+  return (
+    sessionSetupResult.modes != null ||
+    sessionSetupResult.configOptions?.some(
+      (option) => option.category === "mode" && option.type === "select",
+    ) === true
+  );
+}
+
 /** Auto is offered only where the session advertises agy's own Auto; omitted mode state leaves the last answer intact. */
 function antigravityRuntimeModes(
   sessionSetupResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
 ): ReadonlyArray<RuntimeMode> | undefined {
   const modeState = parseSessionModeState(sessionSetupResult);
-  if (modeState === undefined) return undefined;
+  if (modeState === undefined) {
+    return hasExplicitModeState(sessionSetupResult) ? RUNTIME_MODES_WITHOUT_AUTO : undefined;
+  }
   return modeState.availableModes.some((mode) => mode.id === "auto")
     ? ["approval-required", "auto-accept-edits", "auto", "full-access"]
     : RUNTIME_MODES_WITHOUT_AUTO;

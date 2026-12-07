@@ -398,11 +398,28 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         supportedRuntimeModes: withAuto,
       });
       expect(yield* Ref.get(restarted.savedRuntimeModes)).toEqual([]);
-      yield* restarted.provider.onSessionStarted(started);
+      // An explicit empty mode list still removes Auto and persists the list without it.
+      yield* restarted.provider.onSessionStarted({
+        ...started,
+        sessionSetupResult: {
+          ...sessionSetupResult,
+          modes: { currentModeId: "default", availableModes: [] },
+        },
+      });
       expect(yield* restarted.provider.snapshot.getSnapshot).toMatchObject({
         supportedRuntimeModes: withoutAuto,
       });
       expect(yield* Ref.get(restarted.savedRuntimeModes)).toEqual([withoutAuto]);
+      yield* restarted.provider.onSessionStarted(startedWithAuto);
+      yield* restarted.provider.onSessionStarted(started);
+      expect(yield* restarted.provider.snapshot.getSnapshot).toMatchObject({
+        supportedRuntimeModes: withoutAuto,
+      });
+      expect(yield* Ref.get(restarted.savedRuntimeModes)).toEqual([
+        withoutAuto,
+        withAuto,
+        withoutAuto,
+      ]);
     }),
   );
 
