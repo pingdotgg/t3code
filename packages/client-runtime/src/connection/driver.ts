@@ -107,8 +107,6 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   let firstTransient: ConnectionAttemptError | undefined;
   let blocked: ConnectionAttemptError | undefined;
   let relayRefused: ConnectionAttemptError | undefined;
-  // Two installs can share an identity, so another route may still reach a compatible one.
-  let unsupported: ConnectionAttemptError | undefined;
   const refusedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
   const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
@@ -122,7 +120,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       if (result.failure._tag === "ConnectionTransientError") {
         transient ??= result.failure;
         firstTransient ??= result.failure;
-      } else if (result.failure.reason === "unsupported") unsupported ??= result.failure;
+      }
       // A T3 Connect refusal cannot explain why a direct route failed.
       else if (result.failure.hop === "relay" || result.failure.hop === "tunnel")
         relayRefused ??= result.failure;
@@ -184,7 +182,6 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     if ((blocked ?? relayRefused) !== undefined) transient = undefined;
   }
   return yield* (
-    unsupported ??
     transient ??
     blocked ??
     firstTransient ??
