@@ -24,7 +24,7 @@ import {
   codexMcpListLaunchArgs,
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
-import { codexAppServerEnvironment } from "../provider/CodexProvider.ts";
+import { codexAppServerEnvironment, probeCodexCliVersion } from "../provider/CodexProvider.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
@@ -336,13 +336,21 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       });
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
-      const version =
+      const strictConfig = execLaunchArgs.includes("--strict-config");
+      const snapshotVersion =
         snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
+      const version =
+        strictConfig && (snapshotVersion == null || parseSemver(snapshotVersion) === null)
+          ? yield* probeCodexCliVersion({ binaryPath: binary, cwd, environment: env })
+          : snapshotVersion;
+      if (strictConfig && (version == null || parseSemver(version) === null)) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: "Could not determine Codex CLI version for strict-config text generation.",
+        });
+      }
       const disableDaybreak =
-        !execLaunchArgs.includes("--strict-config") ||
-        (version != null &&
-          parseSemver(version) !== null &&
-          compareSemverVersions(version, "0.161.0") >= 0);
+        !strictConfig || (version != null && compareSemverVersions(version, "0.161.0") >= 0);
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
       const spawnCommand = yield* resolveSpawnCommand(

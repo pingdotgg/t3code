@@ -62,6 +62,7 @@ interface FakeCodexInput {
   requireMcpServersOff?: ReadonlyArray<string>;
   requireOriginator?: string;
   requireDaybreakOff?: boolean;
+  cliProbeVersion?: string | null | undefined;
 }
 
 function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
@@ -80,6 +81,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requireMcpServersOff: input.requireMcpServersOff ?? [],
     requireOriginator: input.requireOriginator ?? null,
     requireDaybreakOff: input.requireDaybreakOff ?? false,
+    cliProbeVersion: input.cliProbeVersion === undefined ? "0.174.0" : input.cliProbeVersion,
     stderr: input.stderr ?? null,
     output: input.output,
     exitCode: input.exitCode ?? 0,
@@ -93,6 +95,10 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         'import * as NodeFS from "node:fs";',
         `const check = ${check};`,
         "const args = process.argv.slice(2);",
+        'if (args.includes("--version")) {',
+        '  console.log(check.cliProbeVersion === null ? "unknown" : `codex-cli ${check.cliProbeVersion}`);',
+        "  process.exit(0);",
+        "}",
         'const isMcpList = args.includes("mcp") && args.includes("list");',
         ...(input.lifecycle === undefined
           ? []
@@ -416,19 +422,33 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     { cliVersion: null, strict: false, expected: true },
     { cliVersion: "0.160.0", strict: true, expected: false },
     { cliVersion: "0.161.0", strict: true, expected: true },
-    { cliVersion: null, strict: true, expected: false },
-    { cliVersion: "invalid", strict: true, expected: false },
+    { cliVersion: null, strict: true, expected: true },
+    { cliVersion: null, cliProbeVersion: "0.160.0", strict: true, expected: false },
+    { cliVersion: null, cliProbeVersion: null, strict: true, expected: null },
+    { cliVersion: "invalid", strict: true, expected: true },
   ])("disables inherited Daybreak when supported ($cliVersion, strict=$strict)", (row) =>
     withFakeCodexEnv(
       {
         output: JSON.stringify({ title: "Background title" }),
         cliVersion: row.cliVersion,
+        cliProbeVersion: "cliProbeVersion" in row ? row.cliProbeVersion : undefined,
         launchArgs: `${row.strict ? "--strict-config " : ""}${row.expected ? "--config daybreak=true" : ""}`,
-        requireDaybreakOff: row.expected,
+        requireDaybreakOff: row.expected === true,
         ...(row.expected ? {} : { forbidArg: "--config daybreak=false" }),
       },
       (textGeneration) =>
         Effect.gen(function* () {
+          if (row.expected === null) {
+            const error = yield* textGeneration
+              .generateThreadTitle({
+                cwd: process.cwd(),
+                message: "Describe this change",
+                modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+              })
+              .pipe(Effect.flip);
+            expect(error.detail).toContain("Could not determine Codex CLI version");
+            return;
+          }
           const result = yield* textGeneration.generateThreadTitle({
             cwd: process.cwd(),
             message: "Describe this change",
