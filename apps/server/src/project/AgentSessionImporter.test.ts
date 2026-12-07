@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  type AgentSessionImportInput,
   type AgentSessionSource,
   type ServerSettingsError,
   EventId,
@@ -92,6 +93,8 @@ function candidate(
       createdAt: timestamp,
       updatedAt: timestamp,
       omittedMessageCount: 0,
+      typedMessageCount: 1,
+      firstTypedMessage: "Fix it" as string | null,
       messages: [
         { role: "user" as const, text: "Fix it", createdAt: timestamp },
         { role: "assistant" as const, text: "Fixed", createdAt: timestamp },
@@ -186,7 +189,9 @@ const seedOwner = Effect.fn(function* (
 });
 
 const makeImporter = Effect.fn(function* (
-  candidates: ReadonlyArray<AgentSessionScanner.AgentSessionRecentThread>,
+  candidates:
+    | ReadonlyArray<AgentSessionScanner.AgentSessionRecentThread>
+    | ((folder: string) => ReadonlyArray<AgentSessionScanner.AgentSessionRecentThread>),
   beforeTransaction: Effect.Effect<void> = Effect.void,
   getAdapter?: ProviderAdapterRegistry.ProviderAdapterRegistryV2Shape["get"],
   threadCommands?: ThreadCommandExecutor.ThreadCommandExecutor["Service"],
@@ -246,7 +251,10 @@ const makeImporter = Effect.fn(function* (
           ),
           realScan === undefined
             ? Layer.mock(AgentSessionScanner.AgentSessionScanner)({
-                recentThreads: () => Stream.fromIterable(candidates),
+                recentThreads: (folder) =>
+                  Stream.fromIterable(
+                    typeof candidates === "function" ? candidates(folder) : candidates,
+                  ),
               })
             : Layer.succeed(AgentSessionScanner.AgentSessionScanner, realScan.scanner),
           Layer.mock(ProjectService.ProjectService)({
@@ -286,6 +294,8 @@ const makeImporter = Effect.fn(function* (
   const importer = Context.get(context, AgentSessionImporter.AgentSessionImporter);
   return {
     run: importer.importRecentAgentThreads({ projectId }),
+    runWith: (input: Omit<AgentSessionImportInput, "projectId">) =>
+      importer.importRecentAgentThreads({ projectId, ...input }),
     importNativeHistory: importer.importNativeHistory,
     published,
   };
@@ -478,6 +488,90 @@ it.effect("counts only new threads when re-importing cached and recovered transc
     ).toMatchObject({
       runtimePayload: { importedTranscripts: [recovered.source, duplicate] },
     });
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect(
+  "--top imports the conversations the person typed most in, the more recent on a tie",
+  () =>
+    Effect.gen(function* () {
+      const conversation = (id: string, typedMessageCount: number, updatedAt: string) => {
+        const scanned = candidate(CODEX_MODEL_SELECTION, id);
+        scanned.thread.typedMessageCount = typedMessageCount;
+        scanned.thread.firstTypedMessage = `Request ${id}`;
+        scanned.thread.updatedAt = updatedAt;
+        return scanned;
+      };
+      const few = conversation("few", 2, "2026-09-03T10:00:00.000Z");
+      const older = conversation("older", 7, "2026-08-01T10:00:00.000Z");
+      const most = conversation("most", 7, "2026-08-20T10:00:00.000Z");
+      const importer = yield* makeImporter([few, older, most]);
+
+      expect(yield* importer.runWith({ top: 2, dryRun: true })).toEqual({
+        importedCount: 2,
+        skippedCount: 0,
+        ranked: [
+          {
+            folder: "/workspace/project",
+            typedMessageCount: 7,
+            lastActiveAt: "2026-08-20T10:00:00.000Z",
+            firstTypedMessage: "Request most",
+          },
+          {
+            folder: "/workspace/project",
+            typedMessageCount: 7,
+            lastActiveAt: "2026-08-01T10:00:00.000Z",
+            firstTypedMessage: "Request older",
+          },
+        ],
+      });
+      expect(yield* importer.runWith({ top: 1 })).toMatchObject({ importedCount: 1 });
+      expect(
+        new Set(
+          importer.published.flatMap((stored) =>
+            "event" in stored ? [stored.event.threadId] : [],
+          ),
+        ),
+      ).toEqual(new Set([importId(most)]));
+
+      // The project holds its one conversation, so asking again imports none.
+      const again = yield* makeImporter([
+        few,
+        older,
+        { _tag: "AlreadyImported", source: most.source },
+      ]);
+      expect(yield* again.runWith({ top: 1 })).toEqual({
+        importedCount: 0,
+        skippedCount: 0,
+        ranked: [],
+      });
+    }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("a checkout of the project's repository imports into it, working in that checkout", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+    const own = candidate(CODEX_MODEL_SELECTION, "own");
+    const fromClone = candidate(CODEX_MODEL_SELECTION, "from-clone");
+    const importer = yield* makeImporter((folder) =>
+      folder === "/workspace/project" ? [own] : folder === "/work/clone" ? [fromClone] : [],
+    );
+
+    expect(yield* importer.runWith({ folders: ["/workspace/project", "/work/clone"] })).toEqual({
+      importedCount: 2,
+      skippedCount: 0,
+    });
+    for (const [scanned, checkout] of [
+      [own, null],
+      [fromClone, "/work/clone"],
+    ] as const) {
+      const { thread } = yield* projections.getThreadRecords(importId(scanned), []);
+      expect(thread).toMatchObject({ projectId, worktreePath: checkout });
+      expect(
+        Option.getOrThrow(yield* runtimes.getByThreadId({ threadId: importId(scanned) })),
+      ).toMatchObject({ runtimePayload: { cwd: checkout ?? "/workspace/project" } });
+    }
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 

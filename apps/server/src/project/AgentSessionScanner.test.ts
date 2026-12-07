@@ -775,6 +775,53 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("names the project of the same repository for a folder that is no project", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        // The project has no sessions of its own; its repository alone ties the clone to it.
+        const project = yield* makeTempDir("t3code-workspace-project-");
+        const clone = yield* makeTempDir("t3code-workspace-clone-");
+        const other = yield* makeTempDir("t3code-workspace-other-");
+        for (const [directory, url] of [
+          [project, "git@github.com:acme/app.git"],
+          [clone, "https://github.com/acme/app.git"],
+          [other, "git@github.com:acme/other.git"],
+        ] as const) {
+          yield* fileSystem.makeDirectory(path.join(directory, ".git"));
+          yield* fileSystem.writeFileString(
+            path.join(directory, ".git", "config"),
+            `[remote "origin"]\n\turl = ${url}\n`,
+          );
+        }
+        for (const [index, cwd] of [clone, other].entries()) {
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", `-slug-${index}`, "a.jsonl"),
+            contents: claudeSessionLine(cwd),
+            mtimeMs: Date.parse(`2026-01-0${index + 1}T00:00:00.000Z`),
+          });
+        }
+
+        const result = yield* runScan({
+          claudeHomePath,
+          codexHomePath,
+          importedWorkspaceRoots: [project],
+        });
+
+        expect(
+          result.candidates.map((candidate) => ({
+            path: candidate.path,
+            repositoryProjectId: candidate.repositoryProjectId,
+          })),
+        ).toEqual([
+          { path: other, repositoryProjectId: undefined },
+          { path: clone, repositoryProjectId: "project-1" },
+        ]);
+      }),
+    );
+
     it.effect("imports a checkout's sessions from the linked worktrees the scan counts", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -1712,6 +1759,76 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
         expect(threads).toHaveLength(sessionIds.length);
       }),
+    );
+
+    it.effect(
+      "a bulk import counts only messages the person typed and leaves out T3's own sessions",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("t3code-typed-claude-");
+          const codexHomePath = yield* makeTempDir("t3code-typed-codex-");
+          const workspace = yield* makeTempDir("t3code-typed-workspace-");
+          const session = (sessionId: string, prompts: ReadonlyArray<string>, entrypoint = "cli") =>
+            writeTranscript({
+              filePath: path.join(claudeHomePath, "projects", "p", `${sessionId}.jsonl`),
+              contents: prompts
+                .flatMap((text) =>
+                  [
+                    { role: "user", content: text },
+                    {
+                      role: "assistant",
+                      model: "claude-opus",
+                      content: [{ type: "text", text: "Done" }],
+                    },
+                  ].map((message) =>
+                    encodeTranscriptRecord({
+                      type: message.role,
+                      cwd: workspace,
+                      sessionId,
+                      entrypoint,
+                      timestamp: "2025-01-01T12:00:00.000Z",
+                      message,
+                    }),
+                  ),
+                )
+                .join("\n"),
+              mtimeMs: nowMs - 60 * 24 * 60 * 60 * 1000,
+            });
+          const held = "00000000-0000-4000-8000-000000000001";
+          yield* session(held, ["Fix the login", "/compact", "Now the logout too"]);
+          // One typed request; the rest an agent, T3 or a command wrote in the person's turn.
+          yield* session("00000000-0000-4000-8000-000000000002", [
+            "Fix the login",
+            "Automatic message: the tests passed",
+            "[T3 Code] Context from another thread",
+            '<wake reason="schedule">check the build</wake>',
+            "/review",
+          ]);
+          // A thread T3 ran itself, or context it handed to one.
+          yield* session(
+            "00000000-0000-4000-8000-000000000003",
+            ["Fix the login", "Now the logout too"],
+            "t3-code",
+          );
+
+          const threads = yield* runRecentThreads({
+            claudeHomePath,
+            codexHomePath,
+            workspaceRoot: workspace,
+            includeOlder: true,
+          });
+
+          expect(
+            threads.map((thread) => [
+              thread.providerSessionId,
+              thread.typedMessageCount,
+              thread.firstTypedMessage,
+            ]),
+          ).toEqual([[held, 2, "Fix the login"]]);
+        }),
     );
 
     it.effect("checks file identity and provider before skipping completed history", () =>

@@ -4,6 +4,7 @@ import {
   AgentSessionScanResult,
   clampedPositiveInt,
   NonNegativeInt,
+  PositiveInt,
   ModelSelection,
   TrimmedNonEmptyString,
   ThreadId,
@@ -138,13 +139,15 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 const ProjectImportSessionsTool = Tool.make("t3_project_import_sessions", {
   ...shared,
   description:
-    "Import this machine's recent provider sessions (Claude Code, Codex and others) whose folder is the project's into threads, as the app's import does. Already imported sessions are skipped. `includeOlder` takes sessions of any age; each call imports one bounded batch, so call again until it imports none. With `dryRun`, `workspaceRoot` instead of `projectId` counts a folder that has no project.",
+    "Import this machine's recent provider sessions (Claude Code, Codex and others) whose folder is the project's into threads, as the app's import does. Already imported sessions are skipped. `includeOlder` takes sessions of any age; each call imports one bounded batch, so call again until it imports none. With `dryRun`, `workspaceRoot` instead of `projectId` counts a folder that has no project. `top` takes, in one call, only the conversations with the most messages the person typed, until the project holds that many imported sessions. `folders` imports sessions from other checkouts of the project's repository instead of its own folder, each thread working in its checkout.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
     workspaceRoot: Schema.optional(TrimmedNonEmptyString),
     includeOlder: Schema.optional(Schema.Boolean),
     dryRun: Schema.optional(Schema.Boolean),
+    top: Schema.optional(PositiveInt),
+    folders: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   }),
   success: AgentSessionImportResult,
   dependencies: [...shared.dependencies, AgentSessionImporter.AgentSessionImporter],

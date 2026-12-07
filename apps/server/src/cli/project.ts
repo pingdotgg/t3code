@@ -2,6 +2,7 @@ import {
   AuthStandardClientScopes,
   CommandId,
   EnvironmentHttpCommonError,
+  PositiveInt,
   PROJECT_TRACKED_FOLDERS_MAX,
   type ProjectMutation,
   type ProjectSnapshot,
@@ -660,16 +661,23 @@ const projectImportSessionsCommand = Command.make("import-sessions", {
       "Every conversation of any age (tool, hook and test runs left out), in batches until none is left; without a project, for every project and every folder with sessions, which becomes a project.",
     ),
   ),
+  top: Flag.Int("top").pipe(
+    Flag.withSchema(PositiveInt),
+    Flag.withDescription(
+      "With --all, only the conversations with the most messages you typed, this many per project and per new folder, the more recent first on a tie; with --dry-run, lists them.",
+    ),
+    Flag.optional,
+  ),
   dryRun: Flag.Boolean("dry-run").pipe(
     Flag.withDescription(
-      "Print how many sessions each project, and with --all each folder that becomes one, would import, importing nothing.",
+      "Print how many sessions each project, and with --all each folder that becomes one, would import, importing nothing; a checkout of a project's repository imports into that project.",
     ),
   ),
 }).pipe(
   Command.withDescription(
     "Import this machine's recent provider sessions (Claude Code, Codex and others) from a project's folder into threads, as the app's import does. Needs the server running; already imported sessions are skipped.",
   ),
-  Command.withHandler(({ baseDir, project, all, dryRun }) =>
+  Command.withHandler(({ baseDir, project, all, top, dryRun }) =>
     withThreadTools(
       { baseDir, json: true },
       Effect.fn("cli.project.importSessions")(function* (tools) {
@@ -694,12 +702,16 @@ const projectImportSessionsCommand = Command.make("import-sessions", {
         } else if (!all) {
           return yield* new ThreadUsageError({ detail: "Name a project, or pass --all." });
         }
+        if (Option.isSome(top) && !all) {
+          return yield* new ThreadUsageError({ detail: "--top ranks with --all." });
+        }
         yield* importSessions({
           tools,
           targets,
           // With no project named, --all also takes folders that are no project yet.
           scanFolders: all && Option.isNone(project),
           all,
+          top: Option.getOrUndefined(top),
           dryRun,
           log: (line) => Console.log(line),
         });

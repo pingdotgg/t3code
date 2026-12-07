@@ -1,5 +1,11 @@
 import * as Schema from "effect/Schema";
-import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 export const AgentSessionSource = Schema.Literals(["claudeAgent", "codex", "pi"]);
@@ -38,6 +44,8 @@ export const AgentSessionProjectCandidate = Schema.Struct({
   lastActiveAt: Schema.NullOr(IsoDateTime),
   alreadyImported: Schema.Boolean,
   git: Schema.optionalKey(Schema.NullOr(AgentSessionProjectGit)),
+  /** For a folder that is no project, a project of the same repository (its origin remote). */
+  repositoryProjectId: Schema.optional(ProjectId),
 });
 export type AgentSessionProjectCandidate = typeof AgentSessionProjectCandidate.Type;
 
@@ -55,6 +63,16 @@ export const AgentSessionImportInput = Schema.Struct({
   includeOlder: Schema.optional(Schema.Boolean),
   /** Count what would be imported, importing nothing; `importedCount` is that count. */
   dryRun: Schema.optional(Schema.Boolean),
+  /**
+   * The folders whose sessions to import, by default the project's own. Another checkout of the
+   * project's repository keeps its threads working in that checkout.
+   */
+  folders: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /**
+   * Of the sessions of any age, only the conversations with the most typed messages, in one
+   * pass, until the project holds this many imported sessions.
+   */
+  top: Schema.optional(PositiveInt),
 });
 export type AgentSessionImportInput = typeof AgentSessionImportInput.Type;
 
@@ -76,9 +94,19 @@ export class AgentSessionImportProjectChangedError extends Schema.TaggedError<Ag
   }
 }
 
+export const AgentSessionRankedConversation = Schema.Struct({
+  folder: TrimmedNonEmptyString,
+  typedMessageCount: NonNegativeInt,
+  lastActiveAt: IsoDateTime,
+  firstTypedMessage: Schema.String,
+});
+export type AgentSessionRankedConversation = typeof AgentSessionRankedConversation.Type;
+
 export const AgentSessionImportResult = Schema.Struct({
   importedCount: NonNegativeInt,
   skippedCount: NonNegativeInt,
+  /** With `top`, the conversations taken, most important first. */
+  ranked: Schema.optional(Schema.Array(AgentSessionRankedConversation)),
 });
 export type AgentSessionImportResult = typeof AgentSessionImportResult.Type;
 

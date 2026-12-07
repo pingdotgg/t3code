@@ -14,6 +14,7 @@ import {
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
   type AgentSessionScanResult,
+  type ProjectId,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -133,6 +134,8 @@ const TranscriptRecord = Schema.Struct({
   sessionId: Schema.optional(Schema.String),
   aiTitle: Schema.optional(Schema.String),
   customTitle: Schema.optional(Schema.String),
+  // How Claude Code was started; "t3-code" marks a session T3 ran itself.
+  entrypoint: Schema.optional(Schema.String),
   isSidechain: Schema.optional(Schema.Boolean),
   isMeta: Schema.optional(Schema.Boolean),
   isCompactSummary: Schema.optional(Schema.Boolean),
@@ -219,18 +222,6 @@ export interface AgentSessionThreadMessage {
   readonly createdAt: string;
 }
 
-/**
- * A session a person held: at least two messages they typed, slash commands aside. One prompt
- * alone is how tools, hooks, schedules and tests run an agent (`claude -p`, `codex exec`).
- */
-function isConversation(thread: Pick<AgentSessionThread, "messages">): boolean {
-  return (
-    thread.messages.filter(
-      (message) => message.role === "user" && !message.text.trimStart().startsWith("/"),
-    ).length >= 2
-  );
-}
-
 export interface AgentSessionThread {
   readonly source: AgentSessionSource;
   readonly providerInstanceId: ProviderInstanceId;
@@ -241,6 +232,9 @@ export interface AgentSessionThread {
   readonly updatedAt: string;
   readonly messages: ReadonlyArray<AgentSessionThreadMessage>;
   readonly omittedMessageCount: number;
+  /** User messages the person typed, over the whole transcript; see `typedText`. */
+  readonly typedMessageCount: number;
+  readonly firstTypedMessage: string | null;
 }
 
 export type AgentSessionRecentThread =
@@ -384,6 +378,11 @@ interface ClaudeFields {
   readonly title: string | undefined;
   readonly customTitle: string | null;
   readonly model: string | undefined;
+  /** The first record's, so a session T3 resumed after another client started it stays theirs. */
+  readonly entrypoint: string | undefined;
+  // Counted here because the history window holds only part of a long session.
+  readonly typedMessageCount: number;
+  readonly firstTypedMessage: string | undefined;
 }
 
 const emptyClaudeFields: ClaudeFields = {
@@ -391,15 +390,31 @@ const emptyClaudeFields: ClaudeFields = {
   title: undefined,
   customTitle: null,
   model: undefined,
+  entrypoint: undefined,
+  typedMessageCount: 0,
+  firstTypedMessage: undefined,
 };
+
+/** Claude Code's entrypoint for the sessions T3 runs: its threads and their context handoffs. */
+const T3_CLAUDE_ENTRYPOINT = "t3-code";
 
 // Claude Code's model name for its own local errors, such as "Invalid API key".
 const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
 
 function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord): ClaudeFields {
-  if (isHiddenClaudeRecord(record)) return fields;
+  const entrypoint = fields.entrypoint ?? record.entrypoint;
+  if (isHiddenClaudeRecord(record)) {
+    return entrypoint === fields.entrypoint ? fields : { ...fields, entrypoint };
+  }
   const model = record.message?.model?.trim();
+  const typed =
+    record.type === "user"
+      ? typedText("claudeAgent", claudeUserText(extractText(record.message?.content)).text)
+      : null;
   return {
+    entrypoint,
+    typedMessageCount: fields.typedMessageCount + (typed === null ? 0 : 1),
+    firstTypedMessage: fields.firstTypedMessage ?? typed ?? undefined,
     sessionId: record.sessionId?.trim() || fields.sessionId,
     title: claudeTitle(record.aiTitle) ?? fields.title,
     // Claude flushes the AI title after the user's rename; an empty rename clears it.
@@ -416,6 +431,23 @@ function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord)
 // these leading blocks when deriving a title; imported messages keep them.
 const CODEX_TITLE_PREAMBLE =
   /^(?:\s*(?:<(recommended_plugins|environment_context|user_instructions|INSTRUCTIONS|in-app-browser-context|external_codex_apps_open_page)(?:\s[^>]*)?>[\s\S]*?<\/\1>|# AGENTS\.md instructions\b[^\n]*|## My request for Codex:))+/;
+
+/**
+ * A user message as the person typed it, or null for one written in their turn by something
+ * else: slash commands, automatic messages, T3's own wrapper messages and agents' markup.
+ * A session a person held has at least two; one prompt alone is how tools, hooks, schedules
+ * and tests run an agent (`claude -p`, `codex exec`).
+ */
+function typedText(source: AgentSessionSource, text: string): string | null {
+  const request = (source === "codex" ? text.replace(CODEX_TITLE_PREAMBLE, "") : text).trim();
+  return request === "" ||
+    request.startsWith("/") ||
+    request.startsWith("<") ||
+    request.startsWith("Automatic message") ||
+    request.startsWith("[T3 Code")
+    ? null
+    : request;
+}
 
 // Codex appends an entry per rename; like Codex, the newest nonempty name wins.
 function parseCodexThreadNames(contents: string): ReadonlyMap<string, string> {
@@ -679,12 +711,21 @@ function parseAgentSessionRecords(
   }
 
   let conversationMessageCount = 0;
+  let typedMessageCount = 0;
+  let firstTypedMessage: string | null = null;
+  const typedMessage = (message: AgentSessionThreadMessage) =>
+    message.role === "user" ? typedText(input.source, message.text) : null;
   const retainMessage = (
     message: AgentSessionThreadMessage & { readonly codexResponseUser: boolean },
     titleText = message.text,
   ) => {
     if (firstUserMessage === undefined && message.role === "user") {
       firstUserMessage = message;
+    }
+    const typed = typedMessage(message);
+    if (typed !== null) {
+      typedMessageCount += 1;
+      firstTypedMessage ??= typed;
     }
     if (derivedTitle === undefined && message.role === "user") {
       derivedTitle = deriveTitle(input.source, titleText);
@@ -772,6 +813,7 @@ function parseAgentSessionRecords(
           if (firstUserMessage === message) firstUserMessage = undefined;
           messages.splice(index, 1);
           conversationMessageCount -= 1;
+          if (typedMessage(message) !== null) typedMessageCount -= 1;
           break;
         }
       }
@@ -841,6 +883,12 @@ function parseAgentSessionRecords(
     updatedAt: fallbackTimestamp,
     messages: retainedMessages,
     omittedMessageCount: conversationMessageCount + droppedMessageCount - retainedMessages.length,
+    ...(input.source === "claudeAgent"
+      ? {
+          typedMessageCount: claudeFields.typedMessageCount,
+          firstTypedMessage: claudeFields.firstTypedMessage ?? null,
+        }
+      : { typedMessageCount, firstTypedMessage }),
   };
 }
 
@@ -2186,6 +2234,18 @@ export const make = Effect.gen(function* () {
       importedProjectsByRoot.set(normalizeProjectPathForComparison(projectRoot), project);
       importedProjectsByRoot.set(yield* directoryIdentity(projectRoot), project);
     }
+    // Another clone of a project's repository holds that project's work, under its origin remote.
+    const projectRoots = importedProjects.map((project) =>
+      path.resolve(expandHomePath(project.workspaceRoot, homeDir)),
+    );
+    const projectRepositories = yield* resolveDirectoryProjects(projectRoots);
+    const projectIdsByRemote = new Map<string, ProjectId>();
+    importedProjects.forEach((project, index) => {
+      const remoteKey = projectRepositories.get(projectRoots[index] ?? "")?.git?.remoteKey;
+      if (remoteKey != null && !projectIdsByRemote.has(remoteKey)) {
+        projectIdsByRemote.set(remoteKey, project.id);
+      }
+    });
 
     const candidates: Array<AgentSessionProjectCandidate> = [];
     for (const [key, entry] of merged.entries()) {
@@ -2193,6 +2253,10 @@ export const make = Effect.gen(function* () {
         importedProjectsByRoot.get(normalizeProjectPathForComparison(entry.path)) ??
         importedProjectsByRoot.get(key);
       const candidatePath = importedProject?.workspaceRoot ?? entry.path;
+      const repositoryProjectId =
+        importedProject === undefined && entry.git?.remoteKey != null
+          ? projectIdsByRemote.get(entry.git.remoteKey)
+          : undefined;
       candidates.push({
         path: candidatePath,
         title: path.basename(candidatePath) || candidatePath,
@@ -2205,6 +2269,7 @@ export const make = Effect.gen(function* () {
             : DateTime.formatIso(DateTime.makeUnsafe(entry.lastActiveAtMs)),
         alreadyImported: importedProject !== undefined,
         git: entry.git,
+        ...(repositoryProjectId === undefined ? {} : { repositoryProjectId }),
       });
     }
 
@@ -2484,6 +2549,10 @@ export const make = Effect.gen(function* () {
           if (Option.isNone(snapshot.cwd)) {
             return reject(skipped);
           }
+          // T3's own sessions are its threads already, or context handed to one.
+          if (includeOlder && snapshot.claudeFields.entrypoint === T3_CLAUDE_ENTRYPOINT) {
+            return reject(Option.none());
+          }
           const recordedCwd = yield* projectCwd(snapshot.cwd.value, transcript.projectRoots);
           const expandedCwd = localCwd(recordedCwd);
           if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {
@@ -2529,7 +2598,7 @@ export const make = Effect.gen(function* () {
             return reject(skipped);
           }
           // The bulk import of older sessions takes only conversations, never tool runs.
-          if (includeOlder && !isConversation(parsedThread)) {
+          if (includeOlder && parsedThread.typedMessageCount < 2) {
             return reject(Option.none());
           }
           // Outside the bulk import unusable transcripts still cost bytes, but charging a slot
