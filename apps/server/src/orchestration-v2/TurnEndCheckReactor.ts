@@ -66,12 +66,36 @@ export function turnCheckOf(
 /** The run's commands and file edits in order, as a Stop hook reads them for any provider. */
 type HookToolCall =
   | { readonly type: "command_execution"; readonly command: string }
-  | { readonly type: "file_change"; readonly file: string };
+  | { readonly type: "file_change"; readonly file: string }
+  | {
+      readonly type: "mcp_tool_call";
+      readonly server: string;
+      readonly tool: string;
+      readonly input: string;
+    };
 
-function toolCallsOf(items: ReadonlyArray<OrchestrationV2TurnItem>): Array<HookToolCall> {
+// Hooks read calls the way `t3 export turns` clips them.
+const HOOK_INPUT_LIMIT = 20_000;
+
+/** Server and tool of an MCP tool name in any provider's form: `mcp__s__t`, `mcp.s.t` or `s.t`. */
+export function mcpToolOf(name: string): { server: string; tool: string } | null {
+  const claude = /^mcp__(.+?)__(.+)$/.exec(name);
+  if (claude) return { server: claude[1]!, tool: claude[2]! };
+  const dotted = /^(?:mcp\.)?([^.\s]+)\.([^.\s]+)$/.exec(name);
+  return dotted ? { server: dotted[1]!, tool: dotted[2]! } : null;
+}
+
+const inputText = (value: unknown) =>
+  (typeof value === "string" ? value : (JSON.stringify(value) ?? "")).slice(0, HOOK_INPUT_LIMIT);
+
+export function toolCallsOf(items: ReadonlyArray<OrchestrationV2TurnItem>): Array<HookToolCall> {
   return items.flatMap((item): Array<HookToolCall> => {
     if (item.type === "command_execution") return [{ type: item.type, command: item.input }];
     if (item.type === "file_change") return [{ type: item.type, file: item.fileName }];
+    if (item.type === "dynamic_tool" && item.toolName !== null) {
+      const mcp = mcpToolOf(item.toolName);
+      if (mcp) return [{ type: "mcp_tool_call", ...mcp, input: inputText(item.input) }];
+    }
     return [];
   });
 }

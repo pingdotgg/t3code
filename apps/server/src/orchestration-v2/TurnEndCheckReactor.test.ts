@@ -3,8 +3,10 @@ import { assert, it } from "@effect/vitest";
 import {
   hookLabel,
   hookRefusal,
+  mcpToolOf,
   parseHooks,
   pushDepth,
+  toolCallsOf,
   turnCheckOf,
 } from "./TurnEndCheckReactor.ts";
 
@@ -53,4 +55,36 @@ it("names each hook with its build and reads the checks back from a push id", ()
   });
   assert.isNull(turnCheckOf("message:user:1"));
   assert.strictEqual(pushDepth("message:turn-end-check:2:c=calques@0123:t:r"), 2);
+});
+
+it("hands MCP tool calls to the hooks in every provider's naming", () => {
+  assert.deepStrictEqual(mcpToolOf("mcp__t3-code__t3_thread_send"), {
+    server: "t3-code",
+    tool: "t3_thread_send",
+  });
+  assert.deepStrictEqual(mcpToolOf("mcp.t3-code.open_item_create"), {
+    server: "t3-code",
+    tool: "open_item_create",
+  });
+  assert.deepStrictEqual(mcpToolOf("t3-code.open_item_list"), {
+    server: "t3-code",
+    tool: "open_item_list",
+  });
+  assert.strictEqual(mcpToolOf("Read"), null);
+  const calls = toolCallsOf([
+    {
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__t3_thread_send",
+      input: { threadId: "t", message: "order it again" },
+    },
+    { type: "dynamic_tool", toolName: "Read", input: {} },
+  ] as unknown as Parameters<typeof toolCallsOf>[0]);
+  assert.deepStrictEqual(calls, [
+    {
+      type: "mcp_tool_call",
+      server: "t3-code",
+      tool: "t3_thread_send",
+      input: '{"threadId":"t","message":"order it again"}',
+    },
+  ]);
 });
