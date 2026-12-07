@@ -271,6 +271,11 @@ describe("sidebar numbered jumps", () => {
   });
 
   it("uses Working order while the section is collapsed and keeps Cmd jumps global", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
     const previousSettings = getClientSettings();
     using _settings = {
       [Symbol.dispose]: () => __setClientSettingsForTests(previousSettings),
@@ -294,8 +299,9 @@ describe("sidebar numbered jumps", () => {
     });
     const older = working(1, "2026-01-01T00:00:00.000Z");
     const newer = working(2, "2026-01-02T00:00:00.000Z");
+    const overflowThreads = [3, 4, 5, 6].map((index) => working(index, "2025-12-31T00:00:00.000Z"));
     vi.mocked(useProjects).mockReturnValue([web]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([older, inbox, newer]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([older, inbox, newer, ...overflowThreads]);
     const threadRef = scopeThreadRef(web.environmentId, inbox.id);
     vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
     vi.mocked(useHandleNewThread).mockReturnValue({
@@ -314,12 +320,29 @@ describe("sidebar numbered jumps", () => {
       </SidebarProvider>,
     );
     await expect
-      .element(screen.getByRole("button", { name: /^Working\s*2$/ }))
+      .element(screen.getByRole("button", { name: /^Working\s*6$/ }))
       .toHaveAttribute("aria-expanded", "false");
 
-    const workingIcons = screen.getByRole("group", { name: "Working" }).getByRole("button");
+    const strip = screen.getByRole("group", { name: "Working" });
+    const workingIcons = strip.getByRole("button");
+    const search = screen.getByRole("combobox", { name: "Search threads" });
+    const projects = screen.getByRole("combobox", { name: "Projects" });
     await expect.element(workingIcons.nth(0)).toHaveAccessibleName("Thread 2, web");
     await expect.element(workingIcons.nth(1)).toHaveAccessibleName("Thread 1, web");
+    await expect.element(projects).not.toBeInTheDocument();
+    const stripElement = strip.element();
+    const stripBounds = stripElement.getBoundingClientRect();
+    const searchBounds = search.element().getBoundingClientRect();
+    const pencilBounds = screen
+      .getByRole("button", { name: "New thread" })
+      .element()
+      .getBoundingClientRect();
+    expect(stripBounds.top).toBeGreaterThanOrEqual(pencilBounds.top - 2);
+    expect(stripBounds.bottom).toBeLessThanOrEqual(pencilBounds.bottom + 2);
+    expect(stripBounds.left).toBeGreaterThan(searchBounds.right);
+    expect(stripBounds.right).toBeLessThanOrEqual(pencilBounds.left);
+    expect(stripElement.scrollWidth).toBeGreaterThan(stripElement.clientWidth);
+
     await workingIcons.nth(1).click();
     await vi.waitFor(() =>
       expect(screen.router!.state.location.pathname).toBe(`/${web.environmentId}/${older.id}`),
@@ -335,6 +358,9 @@ describe("sidebar numbered jumps", () => {
         expect(screen.router!.state.location.pathname).toBe(`/${web.environmentId}/${target.id}`),
       );
     }
+    await userEvent.fill(search, "Thread");
+    await expect.element(strip).not.toBeInTheDocument();
+    await expect.element(projects).toBeVisible();
   });
 });
 
