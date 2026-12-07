@@ -90,7 +90,7 @@ export function WorkflowRunsAbout(props: {
                 {node.run.title}
               </Text>
               {question === undefined ? null : (
-                <Text fontSize={11} color={theme.muted} numberOfLines={1}>
+                <Text fontSize={11} color={theme.muted} numberOfLines={1} iosRenderer="core-text">
                   {readWorkflowQuestion(question).title}
                 </Text>
               )}
