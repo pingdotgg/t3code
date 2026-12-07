@@ -19,7 +19,7 @@ export interface PageMessageRequest {
 }
 
 /** The held context as a fenced block the message carries, labelled with the app. */
-export function pageMessagePrompt(text: string, appId: string, context: string | null) {
+function pageMessagePrompt(text: string, appId: string, context: string | null) {
   if (context === null) return text;
   const longestRun = Math.max(0, ...(context.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(Math.max(3, longestRun + 1));
