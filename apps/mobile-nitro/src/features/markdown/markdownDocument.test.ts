@@ -142,6 +142,41 @@ describe("inline markdown image extraction and rewriting", () => {
     ]);
     expect(extractInlineMarkdownImageUrls(markdown)).toEqual(["./shot.png"]);
   });
+
+  it("does not open a fence on a line-start triple-backtick code span", () => {
+    const markdown = [
+      "```npm test``` runs the suite.",
+      "![shot](./shot.png)",
+      "- ![listed](./listed.png)",
+      "Open `/Users/me/Mobile",
+      "Documents/spec.md` next.",
+    ].join("\n");
+    expect(markdownParts(markdown)).toEqual([
+      { kind: "markdown", line: 0, text: "```npm test``` runs the suite." },
+      { kind: "image", line: 1, image: { alt: "shot", url: "./shot.png" } },
+      {
+        kind: "markdown",
+        line: 2,
+        text: "- ![listed](./listed.png)\nOpen `/Users/me/Mobile\nDocuments/spec.md` next.",
+      },
+    ]);
+    expect(extractInlineMarkdownImageUrls(markdown)).toEqual(["./shot.png", "./listed.png"]);
+    expect(
+      rewriteInlineMarkdownImageUrls(markdown, new Map([["./listed.png", "https://signed"]])),
+    ).toContain("- ![listed](<https://signed>)");
+    expect(markdownWithMultilineFileLinks(markdown)).toContain(
+      "[/Users/me/Mobile Documents/spec.md](</Users/me/Mobile Documents/spec.md>)",
+    );
+  });
+
+  it("still opens a tilde fence whose info string contains a backtick", () => {
+    const markdown = ["~~~ a`b", "![code](./code.png)", "~~~", "![shot](./shot.png)"].join("\n");
+    expect(markdownParts(markdown)).toEqual([
+      { kind: "markdown", line: 0, text: "~~~ a`b\n![code](./code.png)\n~~~" },
+      { kind: "image", line: 3, image: { alt: "shot", url: "./shot.png" } },
+    ]);
+    expect(extractInlineMarkdownImageUrls(markdown)).toEqual(["./shot.png"]);
+  });
 });
 
 describe("markdownLinksJson", () => {

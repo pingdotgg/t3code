@@ -224,7 +224,8 @@ export type MarkdownPart =
       readonly image: MarkdownImage;
     };
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+// CommonMark: a backtick fence's info string may not contain a backtick, so "```ls``` ..." is a code span.
+const FENCE = /^ {0,3}(`{3,}(?![^`]*`)|~{3,})/;
 const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
 const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
