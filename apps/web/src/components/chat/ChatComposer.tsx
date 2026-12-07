@@ -223,7 +223,7 @@ import {
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
-import { readThreadShell, useServerConfigs } from "~/state/entities";
+import { readThreadShell, useQuietThreadProjection, useServerConfigs } from "~/state/entities";
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { useLinkedEnvironments } from "~/state/peerLinks";
@@ -1351,6 +1351,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const threadProjection = useQuietThreadProjection(
+    routeKind === "server" && activeThread ? routeThreadRef : null,
+  )?.projection;
+  const handoffAvailable =
+    runSteering === null &&
+    activePendingApproval === null &&
+    pendingUserInputs.length === 0 &&
+    !isEditingQueuedMessage &&
+    threadProjection !== undefined &&
+    (threadProjection.messages.length > 0 ||
+      threadProjection.visibleTurnItems.some(({ item }) => item.type === "user_message")) &&
+    composerTrigger?.kind === "slash-command" &&
+    prompt.slice(0, composerTrigger.rangeStart).trim() === "";
   const {
     items: composerMenuItems,
     isLoading: isComposerMenuLoading,
@@ -1368,6 +1381,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatAvailable: props.sideChatAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
+    handoffAvailable,
     compactSlashCommandAvailable,
     selectedProvider,
     selectedProviderSkills,
@@ -2314,8 +2328,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
-      if (item.command === "side" || item.command === "btw") {
-        if (props.sideChatDisabledReason) return;
+      if (item.command === "side" || item.command === "btw" || item.command === "handoff") {
+        if (item.command !== "handoff" && props.sideChatDisabledReason) return;
         const applied = applyPromptReplacement(
           trigger.rangeStart,
           trigger.rangeEnd,

@@ -1,4 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   IssueOperationError,
   IssueTrackerKind,
@@ -8,10 +9,12 @@ import {
   type IssueListInput,
   type IssueListResult,
   type ProjectSearchEntriesInput,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -26,12 +29,14 @@ import {
   PROJECT_ID,
   answerRpc,
   dispatchedCommands,
+  fakeDriver,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../../test/render";
 import { ComposerCommandMenu, type ComposerCommandItem } from "./ComposerCommandMenu";
+import { armFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import { useComposerMenuItems } from "./useComposerMenuItems";
 
 vi.mock(
@@ -214,9 +219,14 @@ it("omits the Notes label when there are only file suggestions", async () => {
   await expect.element(screen.getByText("Notes", { exact: true })).not.toBeInTheDocument();
 });
 
-function installMentionEnvironment(name: string, supportsIssues = true, acceptCommands = false) {
+function installMentionEnvironment(
+  name: string,
+  supportsIssues = true,
+  acceptCommands = false,
+  turns = 1,
+) {
   appAtomRegistry.reset();
-  const thread = threadWithHistory(name, 1);
+  const thread = threadWithHistory(name, turns);
   const capabilityFixture = {
     ...threadWithHistory(`${name}-linked`, 0),
     issues: [
@@ -245,6 +255,7 @@ function installMentionEnvironment(name: string, supportsIssues = true, acceptCo
   };
   return {
     editor,
+    threadId: thread.id,
     load,
     router,
     [Symbol.dispose]: () => {
@@ -451,6 +462,7 @@ function ProjectlessMenu() {
     sideChatAvailable: false,
     sideChatDisabledReason: null,
     freshSessionAvailable: false,
+    handoffAvailable: false,
     compactSlashCommandAvailable: false,
     selectedProvider: ProviderDriverKind.make("codex"),
     selectedProviderSkills: [],
@@ -591,5 +603,167 @@ it("closes the @ menu on a space after a query no note matched, so Enter sends",
   );
   expect(dispatchedCommands().map((command) => command.type)).not.toContain(
     "thread.model-selection.set",
+  );
+});
+
+it("sends /handoff literally when the user attaches an image", async () => {
+  using environment = installMentionEnvironment("handoff-image", false, true);
+  using _mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
+    Effect.succeed({ attachmentId: "handoff-upload", relativeUrl: "/upload", expiresAt: 0 }),
+  );
+  using _verify = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+    Effect.succeed({ relativeUrl: "/handoff-upload", expiresAt: 0 }),
+  );
+  await environment.load();
+  // AppRoot owns the application router.
+  await using _screen = await render(<AppRoot router={environment.router} />, { router: false });
+  using _status = vi.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
+  using _send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
+    this: XMLHttpRequest,
+  ) {
+    queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
+  });
+  const bytes = Uint8Array.from(
+    atob(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    ),
+    (character) => character.charCodeAt(0),
+  );
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([bytes], "handoff.png", { type: "image/png" }));
+  await userEvent.click(environment.editor);
+  environment.editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await expect.element(page.getByRole("img", { name: "handoff.png" })).toBeVisible();
+  await insertText("/handoff keep this image");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([
+      expect.objectContaining({
+        threadId: environment.threadId,
+        text: "/handoff keep this image",
+        attachments: [expect.objectContaining({ name: "handoff.png" })],
+      }),
+    ]),
+  );
+});
+
+const handoffOption = () => page.getByRole("option", { name: /^\/handoff(?:\s|$)/ });
+
+it("completes /handoff and dispatches its note even on a server without fresh sessions", async () => {
+  using environment = installMentionEnvironment("handoff-note", false, true);
+  const withoutFreshSessions = (config: ServerConfig): ServerConfig => ({
+    ...config,
+    environment: {
+      ...config.environment,
+      capabilities: { ...config.environment.capabilities, freshContext: false },
+    },
+  });
+  const connect = fakeDriver.connect;
+  using _driver = vi.spyOn(fakeDriver, "connect").mockImplementation((entry) =>
+    connect(entry).pipe(
+      Effect.map((lease) => ({
+        ...lease,
+        session: {
+          ...lease.session,
+          initialConfig: Effect.map(lease.session.initialConfig, withoutFreshSessions),
+          subscribeServerConfig: () =>
+            lease.session
+              .subscribeServerConfig()
+              .pipe(
+                Stream.map((event) =>
+                  event.type === "snapshot"
+                    ? { ...event, config: withoutFreshSessions(event.config) }
+                    : event,
+                ),
+              ),
+        },
+      })),
+    ),
+  );
+  await environment.load();
+  // AppRoot owns the application router.
+  await using _screen = await render(<AppRoot router={environment.router} />, { router: false });
+  await userEvent.click(environment.editor);
+  await insertText("/");
+  await expect.element(handoffOption()).toBeVisible();
+  await expect
+    .element(page.getByRole("option", { name: /^\/clear(?:\s|$)/ }))
+    .not.toBeInTheDocument();
+  await insertText("hand");
+  await expect.element(handoffOption()).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(handoffOption()).not.toBeInTheDocument();
+  await expect.element(environment.editor).toHaveFocus();
+  expect(environment.editor.element().textContent).toBe("/handoff ");
+  expect(
+    dispatchedCommands().filter(
+      (command) => command.type === "message.dispatch" || command.type === "thread.fork",
+    ),
+  ).toEqual([]);
+
+  await insertText("Finish the release.\nInclude the test results.");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => {
+    const messages = dispatchedCommands().filter((command) => command.type === "message.dispatch");
+    expect(messages).toEqual([
+      expect.objectContaining({
+        threadId: environment.threadId,
+        attachments: [],
+        text: expect.stringContaining("t3_thread_fresh_handoff"),
+      }),
+    ]);
+    expect(messages[0]!.text).toMatch(
+      /\n\nNote from the user: Finish the release\.\nInclude the test results\.$/,
+    );
+  });
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.fork");
+});
+
+it("sends bare /handoff with no note and keeps an armed fresh session for the next message", async () => {
+  using environment = installMentionEnvironment("handoff-bare", false, true);
+  await environment.load();
+  // AppRoot owns the application router.
+  await using _screen = await render(<AppRoot router={environment.router} />, { router: false });
+  const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, environment.threadId));
+  await act(() => armFreshSession(threadKey));
+  const armed = readFreshSessionArm(threadKey);
+  await userEvent.click(environment.editor);
+  await insertText("/handoff ");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => {
+    const messages = dispatchedCommands().filter((command) => command.type === "message.dispatch");
+    expect(messages).toEqual([
+      expect.objectContaining({
+        threadId: environment.threadId,
+        attachments: [],
+        text: expect.stringMatching(
+          /^Hand this work off to a fresh thread.*\n[\s\S]*Do not continue the work here\.$/,
+        ),
+      }),
+    ]);
+    expect(messages[0]).not.toHaveProperty("freshContext");
+  });
+  expect(readFreshSessionArm(threadKey)).toBe(armed);
+});
+
+it.each([
+  { name: "no-history", turns: 0, text: "/handoff" },
+  { name: "inline", turns: 1, text: "Mention /handoff" },
+  { name: "different-command", turns: 1, text: "/handoff-later" },
+])("sends $name text literally", async ({ name, turns, text }) => {
+  using environment = installMentionEnvironment(`handoff-${name}`, false, true, turns);
+  await environment.load();
+  // AppRoot owns the application router.
+  await using _screen = await render(<AppRoot router={environment.router} />, { router: false });
+  await userEvent.click(environment.editor);
+  await insertText(text);
+  await expect.element(handoffOption()).not.toBeInTheDocument();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([
+      expect.objectContaining({ threadId: environment.threadId, text }),
+    ]),
   );
 });

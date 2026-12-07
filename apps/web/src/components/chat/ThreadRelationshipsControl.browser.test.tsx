@@ -6,6 +6,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
@@ -21,7 +22,7 @@ const state = vi.hoisted(() => ({
   projection: null as unknown,
   commandSucceeds: false,
   relatedShells: [] as unknown[],
-  remoteShells: new Map<string, { title: string }>(),
+  remoteShells: new Map<string, { title: string; source?: OrchestrationV2ThreadShell }>(),
   connectedEnvironment: null as EnvironmentId | null,
   family: null as OrchestrationV2ThreadFamily | null,
   familyQuery: {},
@@ -841,6 +842,88 @@ const renderLineage = () =>
       showSideChats={false}
     />,
   );
+
+it.each([
+  ["handedOffFrom", "Handed off from"],
+  ["handedOffTo", "Handed off to"],
+] as const)("shows and opens a same-environment %s thread", async (field, label) => {
+  setup();
+  const linkedId = ThreadId.make("handoff-peer");
+  const linked = {
+    id: linkedId,
+    title: "Current handoff title",
+    lineage: { parentThreadId: null, sideChat: field === "handedOffFrom" },
+    status: "completed",
+  } as OrchestrationV2ThreadShell;
+  state.remoteShells.set(`${environmentId}/${linkedId}`, { title: linked.title, source: linked });
+  state.threadTitles[linkedId] = linked.title;
+  state.projection = {
+    ...(state.projection as Record<string, unknown>),
+    thread: {
+      id: threadId,
+      title: "Current thread",
+      lineage: { parentThreadId: null },
+      [field]: {
+        environmentId,
+        threadId: linkedId,
+        title: "Stored handoff title",
+        ...(field === "handedOffFrom" ? { file: "/handoffs/task.md" } : {}),
+      },
+    },
+  };
+  await using screen = await renderLineage();
+  const row = screen.getByRole("button", { name: /Current handoff title/ });
+  await expect.element(row.getByText(label, { exact: true })).toBeVisible();
+  await row.click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe(`/${environmentId}/${linkedId}`),
+  );
+});
+
+it.each([
+  ["handedOffFrom", "Handed off from"],
+  ["handedOffTo", "Handed off to"],
+] as const)("shows the stored %s title when its environment cannot load", async (field, label) => {
+  setup();
+  state.projection = {
+    ...(state.projection as Record<string, unknown>),
+    thread: {
+      id: threadId,
+      title: "Current thread",
+      lineage: { parentThreadId: null },
+      [field]: {
+        environmentId: EnvironmentId.make("unavailable"),
+        threadId: ThreadId.make("remote-thread"),
+        title: "Stored remote title",
+        ...(field === "handedOffFrom" ? { file: "/handoffs/task.md" } : {}),
+      },
+    },
+  };
+  await using screen = await renderLineage();
+  const row = screen.getByRole("button", { name: /Stored remote title/ });
+  await expect.element(row.getByText(label, { exact: true })).toBeVisible();
+  await expect.element(row).toHaveAttribute("aria-disabled", "true");
+});
+
+it("shows the stored destination title when a local handoff is omitted from the shell", async () => {
+  setup();
+  state.projection = {
+    ...(state.projection as Record<string, unknown>),
+    thread: {
+      id: threadId,
+      title: "Current thread",
+      lineage: { parentThreadId: null },
+      handedOffTo: {
+        environmentId,
+        threadId: ThreadId.make("omitted-handoff"),
+        title: "Omitted destination",
+      },
+    },
+  };
+  await using screen = await renderLineage();
+  const row = screen.getByRole("button", { name: /Omitted destination/ });
+  await expect.element(row.getByText("Handed off to", { exact: true })).toBeVisible();
+});
 
 it("leaves a planner's Driver and Supervisor out of Lineage and keeps its other subagents", async () => {
   setupPlanner("planner", [driverThreadId, supervisorThreadId]);

@@ -97,6 +97,7 @@ export function withCreationProvenance(
       const {
         linkOrigin: _linkOrigin,
         delegatedFrom: _delegatedFrom,
+        handedOffFrom: _handedOffFrom,
         initialMessage: _initialMessage,
         workflowRun: _workflowRun,
         ...rest

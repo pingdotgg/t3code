@@ -1272,6 +1272,8 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     OrchestrationV2ThreadShell,
     | "projectId"
     | "creationSource"
+    | "handedOffFrom"
+    | "handedOffTo"
     | "latestRunCompletedAt"
     | "archivedAt"
     | "snoozedUntil"
@@ -2015,6 +2017,12 @@ export function threadShellFromProjection(
     ...(projection.thread.delegatedFrom === undefined
       ? {}
       : { delegatedFrom: projection.thread.delegatedFrom }),
+    ...(projection.thread.handedOffFrom === undefined
+      ? {}
+      : { handedOffFrom: projection.thread.handedOffFrom }),
+    ...(projection.thread.handedOffTo === undefined
+      ? {}
+      : { handedOffTo: projection.thread.handedOffTo }),
     ...(projection.thread.workflowRun === undefined
       ? {}
       : { workflowRun: projection.thread.workflowRun }),
@@ -2343,6 +2351,12 @@ function shellFromState(input: {
     ...(input.state.thread.delegatedFrom === undefined
       ? {}
       : { delegatedFrom: input.state.thread.delegatedFrom }),
+    ...(input.state.thread.handedOffFrom === undefined
+      ? {}
+      : { handedOffFrom: input.state.thread.handedOffFrom }),
+    ...(input.state.thread.handedOffTo === undefined
+      ? {}
+      : { handedOffTo: input.state.thread.handedOffTo }),
     ...(input.state.thread.workflowRun === undefined
       ? {}
       : { workflowRun: input.state.thread.workflowRun }),
@@ -9823,6 +9837,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ...(state.thread.delegatedFrom == null
                 ? {}
                 : { delegatedFrom: state.thread.delegatedFrom }),
+              ...(state.thread.handedOffFrom === undefined
+                ? {}
+                : { handedOffFrom: state.thread.handedOffFrom }),
+              ...(state.thread.handedOffTo === undefined
+                ? {}
+                : { handedOffTo: state.thread.handedOffTo }),
               modelSelection: state.thread.modelSelection,
               settledOverride: state.thread.settledOverride,
               updatedAt: state.updatedAt,

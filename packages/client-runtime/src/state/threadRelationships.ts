@@ -1,5 +1,6 @@
 import {
   isOrchestrationV2WorkActive,
+  type EnvironmentId,
   type OrchestrationV2ThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -7,7 +8,13 @@ import * as DateTime from "effect/DateTime";
 
 import type { ThreadStructure } from "./models.ts";
 
-export type ThreadRelationshipKind = "parent" | "fork" | "subagent" | "spawned" | "transfer";
+export type ThreadRelationshipKind =
+  | "parent"
+  | "fork"
+  | "subagent"
+  | "spawned"
+  | "transfer"
+  | "handoff";
 
 /** A session another session started on its own, rather than a fork, subagent or side chat. */
 export function isSpawnedChildLineage(lineage: OrchestrationV2ThreadShell["lineage"]): boolean {
@@ -67,6 +74,7 @@ function edgeKey(edge: ThreadRelationshipEdge): string {
 export function deriveThreadRelationshipGraph(input: {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly projection: ThreadStructure | null;
+  readonly environmentId?: EnvironmentId;
 }): ThreadRelationshipGraph {
   const threadsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
   for (const thread of input.threads) {
@@ -115,6 +123,37 @@ export function deriveThreadRelationshipGraph(input: {
       kind: lineageEdgeKind(thread),
       status: thread.activityRunStatus ?? thread.status,
     });
+  }
+
+  for (const thread of lineageThreads) {
+    const from = thread.handedOffFrom;
+    if (
+      from !== undefined &&
+      (input.environmentId === undefined
+        ? threadsById.has(from.threadId)
+        : from.environmentId === input.environmentId)
+    ) {
+      addEdge({
+        sourceThreadId: from.threadId,
+        targetThreadId: thread.id,
+        kind: "handoff",
+        status: thread.activityRunStatus ?? thread.status,
+      });
+    }
+    const to = thread.handedOffTo;
+    if (
+      to !== undefined &&
+      (input.environmentId === undefined || to.environmentId === input.environmentId)
+    ) {
+      const target = threadsById.get(to.threadId);
+      if (target === undefined) continue;
+      addEdge({
+        sourceThreadId: thread.id,
+        targetThreadId: target.id,
+        kind: "handoff",
+        status: target.activityRunStatus ?? target.status,
+      });
+    }
   }
 
   if (input.projection !== null) {
@@ -173,7 +212,9 @@ export function isParentThreadRelationship(
   edge: ThreadRelationshipEdge,
   currentThreadId: ThreadId,
 ): boolean {
-  return edge.kind !== "transfer" && edge.targetThreadId === currentThreadId;
+  return (
+    edge.kind !== "transfer" && edge.kind !== "handoff" && edge.targetThreadId === currentThreadId
+  );
 }
 
 export function threadRelationshipRowStatus(
