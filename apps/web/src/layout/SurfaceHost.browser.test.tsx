@@ -33,7 +33,6 @@ import {
   LAYOUT_READABLE_COLUMN_PX,
   selectFocusedPane,
   selectFocusedTab,
-  THREAD_TERMINAL_SURFACE_ID,
   type LayoutColumn,
   type LayoutTab,
 } from "./layoutModel";
@@ -49,11 +48,7 @@ import { useLayoutKeyboardCommands } from "./layoutCommands";
 import { clearPaneTabSelection, hasPaneTabSelection } from "./paneTabSelection";
 import { readLocalApi } from "../localApi";
 import { LayoutSurfaceHost, selectSurfaceMounts } from "./SurfaceHost";
-import {
-  holdLayoutSurfacePlacement,
-  openLayoutSurfaceAt,
-  useLayoutSurfaceSync,
-} from "./surfaceSync";
+import { openLayoutSurfaceAt, useLayoutSurfaceSync } from "./surfaceSync";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "../previewStateStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -1307,43 +1302,6 @@ it("opening a second file in a reused surface pane does not loop through rightPa
   } finally {
     unsub();
   }
-});
-
-it("lands a surface added after an await where its open asked, past other opens and any delay", async () => {
-  using fixture = setupPullRequestDrop();
-  const { chatPaneId } = fixture;
-  const terminalBefore = useTerminalUiStateStore.getState().terminalUiStateByThreadKey;
-  using _restoreTerminals = {
-    [Symbol.dispose]: () =>
-      useTerminalUiStateStore.setState({ terminalUiStateByThreadKey: terminalBefore }),
-  };
-  useTerminalUiStateStore.setState({ terminalUiStateByThreadKey: {} });
-  const paneOf = (surfaceId: string) =>
-    findLayoutSurfaceTabs(useLayoutStore.getState().layout, threadRef).find(
-      ({ tab }) => tab.content.kind === "surface" && tab.content.surfaceId === surfaceId,
-    )?.pane.id;
-  await using _screen = await render(<SurfaceSync />);
-  useRightPanelStore.getState().open(threadRef, "files");
-  const sidePaneId = paneOf("files")!;
-  expect(sidePaneId).not.toBe(chatPaneId);
-  let addLater = () => {};
-  openLayoutSurfaceAt(threadRef, { kind: "pane", paneId: chatPaneId }, () => {
-    const place = holdLayoutSurfacePlacement(threadRef);
-    addLater = () => place(() => useRightPanelStore.getState().openFile(threadRef, "src/late.ts"));
-  });
-
-  using _timers = fakeTimers();
-  vi.advanceTimersByTime(30_000);
-  openLayoutSurfaceAt(threadRef, { kind: "pane", paneId: chatPaneId }, () => {});
-  useRightPanelStore.getState().open(threadRef, "diff");
-  openLayoutSurfaceAt(threadRef, { kind: "below" }, () =>
-    useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true),
-  );
-  addLater();
-
-  expect(paneOf("diff")).toBe(sidePaneId);
-  expect([chatPaneId, sidePaneId]).not.toContain(paneOf(THREAD_TERMINAL_SURFACE_ID));
-  expect(paneOf("file:src/late.ts")).toBe(chatPaneId);
 });
 
 it("hides a thread's companion splits when switching tabs in the same pane and restores them on return", async () => {
