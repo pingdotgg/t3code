@@ -7,11 +7,14 @@ import { normalizeMarkdownFragmentId } from "~/components/chat/markdownFragments
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
-import { FileMarkdownPreview } from "./FileMarkdownPreview";
+import { normalizeMarkdownLinkHrefKey, resolveMarkdownFileLinkMeta } from "~/markdown-links";
+import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
+import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
+import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import {
   buildMarkdownFootnotesSection,
@@ -34,11 +37,33 @@ const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
 
 const NO_EXTENSIONS: MarkdownExtensions = {};
 
+const NO_PARENT_SUFFIXES: ReadonlyMap<string, string> = new Map();
+
+/** The label of the chip ChatMarkdown shows for a link to a file, without its folder. */
+function fileLinkChipText(href: string, baseDir: { cwd: string; dir: string }): string | null {
+  const meta = resolveMarkdownFileLinkMeta(href, baseDir.cwd, baseDir.dir);
+  if (!meta) return null;
+  return fileLinkLabel(
+    {
+      path: meta.filePath,
+      ...(meta.line !== undefined ? { line: meta.line } : {}),
+      ...(meta.column !== undefined ? { column: meta.column } : {}),
+      ...(meta.endLine !== undefined ? { endLine: meta.endLine } : {}),
+    },
+    NO_PARENT_SUFFIXES,
+  );
+}
+
 /**
  * The text ChatMarkdown shows for `markdown`, one line per block, as find reads it from the DOM.
- * Chips and labels that components add are missing; a mounted piece's own count corrects that.
+ * Other chips and labels that components add are missing; a mounted piece's own count corrects that.
  */
-function renderedMarkdownText(markdown: string, math: boolean, extensions = NO_EXTENSIONS): string {
+function renderedMarkdownText(
+  markdown: string,
+  math: boolean,
+  baseDir: { cwd: string; dir: string },
+  extensions = NO_EXTENSIONS,
+): string {
   const blocks: string[] = [];
   let text = "";
   const flush = () => {
@@ -53,6 +78,19 @@ function renderedMarkdownText(markdown: string, math: boolean, extensions = NO_E
     if (node.type !== "element" && node.type !== "root") return;
     const tag = node.type === "element" ? node.tagName : "";
     if (tag === "svg") return;
+    const href =
+      tag === "a" && node.type === "element" && typeof node.properties.href === "string"
+        ? normalizeMarkdownLinkHrefKey(node.properties.href)
+        : "";
+    const chip = href ? fileLinkChipText(href, baseDir) : null;
+    if (chip !== null) {
+      const start = text.length;
+      for (const child of node.children) visit(child, inPre);
+      const label = text.slice(start);
+      // A link labelled with its own path shows only the chip; any other label precedes it.
+      text = isMarkdownFileLinkLabel(label, href) ? text.slice(0, start) + chip : `${text} ${chip}`;
+      return;
+    }
     const block = THREAD_FIND_BLOCK_TAGS.has(tag);
     if (block) flush();
     for (const child of node.children) visit(child, inPre || tag === "pre");
@@ -148,7 +186,8 @@ export function ChunkedMarkdown(props: {
   );
   if (awaitingSaved) return spinner;
 
-  // Mirrors what renderItem shows for the piece.
+  // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
+  const linkBase = { cwd: props.cwd, dir: fileMarkdownBaseDir(props.cwd, props.relativePath) };
   const findText = (row: number) => {
     const item = items[row];
     const piece = item?.kind === "footnotes" ? props.footnotes : item?.chunk;
@@ -156,7 +195,7 @@ export function ChunkedMarkdown(props: {
     let text = findTextByPiece.get(piece);
     if (text !== undefined) return text;
     if (item.kind === "footnotes") {
-      text = renderedMarkdownText(item.section.text, math, CHUNK_FOOTNOTES_ONLY);
+      text = renderedMarkdownText(item.section.text, math, linkBase, CHUNK_FOOTNOTES_ONLY);
     } else if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
       text = item.chunk.text;
     } else {
@@ -169,6 +208,7 @@ export function ChunkedMarkdown(props: {
       text = renderedMarkdownText(
         maskMarkdownFrontmatter(prepared.text),
         math,
+        linkBase,
         prepared.footnotesMode === "omit-seeded"
           ? CHUNK_FOOTNOTES_OMIT_SEEDED
           : prepared.footnotesMode === "omit"
