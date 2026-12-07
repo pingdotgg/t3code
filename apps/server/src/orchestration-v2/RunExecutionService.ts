@@ -2237,6 +2237,8 @@ export const layer: Layer.Layer<
                         }),
                         latestItemOrdinal + 1,
                       ),
+                      // Lands on the root turn's failure row, where a provider retry in flight waits.
+                      providerTurnId: routing.rootProviderTurnId ?? failedProviderTurnId,
                       ...(droppedPrompt ? { promptDropped: true as const } : {}),
                     },
                     failureItemPersisted: false,
