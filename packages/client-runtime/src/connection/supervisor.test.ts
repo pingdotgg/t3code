@@ -54,7 +54,13 @@ import * as RpcSession from "../rpc/session.ts";
 import { presentConnectionState } from "./presentation.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
-import { connectionRouteId, entryWithRoutes, isLearned, mergeLearnedRoutes } from "./routes.ts";
+import {
+  connectionRouteId,
+  entryWithRoutes,
+  isLearned,
+  mergeLearnedRoutes,
+  routeHttpBaseUrl,
+} from "./routes.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -2229,6 +2235,56 @@ describe("EnvironmentSupervisor routes", () => {
           Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
         ),
       ).toBe("bearer:tailnet-ip");
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("recovers a lost HTTP origin through the saved T3 Connect route", () =>
+    Effect.gen(function* () {
+      const directAnswers = yield* Ref.make(true);
+      const directUrl = routeHttpBaseUrl(LAN_ROUTE)!;
+      const relayUrl = "https://host.relay.example.test/";
+      const checkRoute = (route: ConnectionRoute) =>
+        routeHttpBaseUrl(route) === null
+          ? Effect.succeed<ConnectionDriver.RouteCheck>("unchecked")
+          : Ref.get(directAnswers).pipe(
+              Effect.map((answers): ConnectionDriver.RouteCheck =>
+                answers ? "answered" : "silent",
+              ),
+            );
+      const harness = yield* makeHarness({
+        checkRoute,
+        checkHost: () => checkRoute(LAN_ROUTE),
+        preflight: (route) =>
+          ConnectionDriver.preflightRoute(
+            checkRoute(route),
+            Effect.succeed(preparedFor(route.target)),
+          ),
+        prepare: (_attempt, target) =>
+          Effect.succeed({
+            ...preparedFor(target),
+            httpBaseUrl: target._tag === "RelayConnectionTarget" ? relayUrl : directUrl,
+          }),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).httpBaseUrl).toBe(
+        directUrl,
+      );
+
+      const recovered = yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      ).pipe(Effect.timeoutOption("1 second"), Effect.forkChild);
+      yield* Ref.set(directAnswers, false);
+      yield* supervisor.checkHttpOrigin ?? Effect.fail("missing checkHttpOrigin");
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(recovered);
+
+      expect(
+        Option.getOrUndefined(yield* SubscriptionRef.get(supervisor.prepared))?.httpBaseUrl,
+      ).toBe(relayUrl);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
