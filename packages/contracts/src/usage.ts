@@ -9,7 +9,10 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 /** Bump for incompatible UsageSummary changes; skipped unknown array variants need no bump. */
-export const USAGE_CONTRACT_VERSION = 6 as const;
+export const USAGE_CONTRACT_VERSION = 7 as const;
+
+/** Summaries with no pending `accessRequests` keep this version so clients that cannot ask still read them. */
+export const USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS = 6 as const;
 
 export const USAGE_MERGE_COMPATIBLE_SINCE = 4 as const;
 

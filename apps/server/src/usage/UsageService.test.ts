@@ -12,13 +12,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
-import { mergeUsage } from "@t3tools/shared/usageMerge";
+import { isCompatibleUsageContractVersion, mergeUsage } from "@t3tools/shared/usageMerge";
 import {
   EnvironmentId,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceId,
   SecretProviderId,
+  USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS,
   UsageDay,
   type UsageSource,
   type UsageSummary,
@@ -1685,11 +1686,19 @@ describe("UsageService", () => {
             paths: [NodePath.join(home, "claude", "projects")],
           },
         ]);
+        // Clients that cannot ask would show the omitted history as $0, so they must reject this summary.
+        assert.isFalse(
+          isCompatibleUsageContractVersion(
+            asked.contractVersion,
+            USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS,
+          ),
+        );
 
         yield* setClaude({ ...claude, enabled: true, usageAccess: "allowed" });
         const allowed = yield* service.readSummary(WINDOW);
         assert.strictEqual(totalOutputTokens(allowed), 5);
         assert.deepStrictEqual(allowed.accessRequests, []);
+        assert.strictEqual(allowed.contractVersion, USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS);
 
         // Denying stops counting history already scanned, and a denied agent is not asked again.
         yield* setClaude({ ...claude, enabled: true, usageAccess: "denied" });

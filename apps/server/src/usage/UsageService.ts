@@ -8,6 +8,7 @@ import {
   resolveProviderInstanceEnabled,
   type UsageAccessRequest,
   USAGE_CONTRACT_VERSION,
+  USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS,
   type ServerSettings as ServerSettingsValue,
   type UsageProviderKind,
   type UsageSource,
@@ -2271,7 +2272,11 @@ export const make = Effect.gen(function* () {
     const revision = computeUsageSummaryRevision(input, aggregated.buckets);
 
     const summary = {
-      contractVersion: USAGE_CONTRACT_VERSION,
+      // Clients without the access question would show omitted providers as empty history.
+      contractVersion:
+        pendingAccessRequests.length > 0
+          ? USAGE_CONTRACT_VERSION
+          : USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS,
       readAt: DateTime.formatIso(readAt),
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
