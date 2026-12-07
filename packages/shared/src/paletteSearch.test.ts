@@ -263,6 +263,13 @@ describe("scoreThreadSearch", () => {
     expect(rankTitles("the", [thread("Fix sidebar lag")])).toEqual([]);
     // A typed straight apostrophe finds a curly one.
     expect(rankTitles("don't", [thread("Don’t merge yet")])).toEqual(["Don’t merge yet"]);
+    // An omitted apostrophe still finds the word, and a joined query may still skip past one.
+    expect(rankTitles("dont", [thread("Don’t merge yet")])).toEqual(["Don’t merge yet"]);
+    expect(rankTitles("vscodesettings", [thread("VS Code's settings")])).toEqual([
+      "VS Code's settings",
+    ]);
+    // Both paths at every apostrophe meet again, so a failing query must not try each combination.
+    expect(rankTitles(`${"a".repeat(4500)}b`, [thread(`${"a'a ".repeat(3000)}end`)])).toEqual([]);
     // Typos count across camelCase joins.
     expect(rankTitles("githbu", [thread("GitHub API usage"), thread("Other")])).toEqual([
       "GitHub API usage",
@@ -366,6 +373,33 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
   it("treats each Chinese or Japanese character as a word start", () => {
     expect(scoreThreadSearch("搜索", thread("实现全文搜索"), NOW)).not.toBeNull();
     expect(scoreThreadSearch("検索", thread("新しい検索機能"), NOW)).not.toBeNull();
+  });
+
+  it("matches NFD decomposed titles and project names the same as NFC", () => {
+    const nfdResume = "Re\u0301sume\u0301";
+    const search = (query: string, subject = thread(nfdResume)) =>
+      scoreThreadSearch(foldSearchQuery(query), subject, NOW);
+    for (const query of ["resume", "résumé", nfdResume]) {
+      const match = search(query);
+      expect(match?.quality).toBe(1.5);
+      expect(match?.ranges).toEqual([{ start: 0, end: nfdResume.length }]);
+    }
+    expect(scoreSearchTerms(foldSearchQuery("deploy"), ["De\u0301ploy"])?.ranges).toEqual([
+      { start: 0, end: "De\u0301ploy".length },
+    ]);
+    const nfcPrefix = search("cafe", thread("Caféteria"));
+    expect(search("cafe", thread("Cafe\u0301teria"))).toMatchObject({
+      wholeWords: false,
+      quality: nfcPrefix?.quality,
+      ranges: [{ start: 0, end: 5 }],
+    });
+    expect(search("cafe", thread("Cafe\u0301"))).toMatchObject({
+      quality: 1.5,
+      ranges: [{ start: 0, end: 5 }],
+    });
+    expect(search("resume layout", thread(`Fix ${nfdResume} layout`))?.quality).toBe(1.25);
+    expect(search("my cafe", thread("My cafe\u0301"))?.quality).toBe(1.5);
+    expect(search("pi docs", thread("Add API docs", { projectTitle: "pi" }))?.quality).toBe(0.875);
   });
 });
 
@@ -589,6 +623,8 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("We trust the build", "rust")).toEqual({ quality: 0.3, offset: 4 });
     expect(scoreMessageMatch("Rust and trust", "rust")).toEqual({ quality: 1, offset: 0 });
     expect(scoreMessageMatch("Use the sidebar", '"sidebar"')).toEqual({ quality: 1, offset: 8 });
+    expect(scoreMessageMatch("Open Cafe\u0301Tools", "tools")).toEqual({ quality: 1, offset: 10 });
+    expect(findSearchTokenRanges("Cafe\u0301Tools", "tools")).toEqual([{ start: 5, end: 10 }]);
     for (const [text, query, expected] of [
       ["model mode mode", "mode", { quality: 1, offset: 6 }],
       ["xmode model models", "mode", { quality: 0.8, offset: 6 }],
