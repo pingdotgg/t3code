@@ -9,7 +9,7 @@ import * as Dialog from "./ui/Dialog";
 import type { ComposerContextRecord, EnvironmentId } from "@t3tools/contracts";
 import { Pressable, View } from "react-native";
 import { Image } from "expo-image";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { composerAttachmentInlineUri, isFileBackedComposerAttachment } from "../lib/composerImages";
 import {
@@ -47,6 +47,9 @@ export function ComposerContextAttachment(props: {
   const error = localPreview.error ? gt`The local file is unavailable. Attach it again.` : null;
   const [sharing, setSharing] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const shareRequest = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight share when the sheet unmounts
+  useEffect(() => () => shareRequest.current?.abort(), []);
   const uri = local
     ? localPreview.uri
     : (inlineUri ?? (asset._tag === "Success" ? asset.url : null));
@@ -54,6 +57,7 @@ export function ComposerContextAttachment(props: {
     if (sharing) return;
     setSharing(true);
     const controller = new AbortController();
+    shareRequest.current = controller;
     const result = await settlePromise(async () => {
       if (local) {
         const preview = await loadLocalAttachmentPreview(local, controller.signal);
@@ -74,6 +78,8 @@ export function ComposerContextAttachment(props: {
         sourceIdentifier: shareSourceIdentifier,
       });
     });
+    if (controller.signal.aborted) return;
+    shareRequest.current = null;
     setSharing(false);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
