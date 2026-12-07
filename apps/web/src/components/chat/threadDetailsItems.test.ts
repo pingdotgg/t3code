@@ -27,6 +27,8 @@ describe("thread details items", () => {
       }),
     ).toEqual([
       "relationships",
+      "subagents",
+      "backgroundTasks",
       "tasks",
       "usage",
       "context",
