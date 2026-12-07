@@ -32,6 +32,7 @@ export const SettingsSectionId = Schema.Literals([
   "access",
   "devices",
   "secrets",
+  "tools",
   "source-control",
   "browser",
   "snap-shot",

@@ -65,6 +65,7 @@ export const makeMemory = (
     typeof EnvironmentServicesFixtures.makeMemory
   >[1] = SidebarApiFixtures.layerMemory,
   connectionStates?: Parameters<typeof EnvironmentsFixtures.makeMemory>[1],
+  serverConfigs: Parameters<typeof EnvironmentServicesFixtures.makeMemory>[3] = {},
 ) =>
   Layer.mergeAll(
     ThreadApiFixtures.layerMemory,
@@ -112,7 +113,7 @@ export const makeMemory = (
     // The app's one registry: services and components share it.
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(
-      EnvironmentServicesFixtures.makeMemory(seeds, sidebarApi).pipe(
+      EnvironmentServicesFixtures.makeMemory(seeds, sidebarApi, {}, serverConfigs).pipe(
         Layer.provideMerge(EnvironmentsFixtures.makeMemory(environments, connectionStates)),
       ),
     ),
@@ -128,6 +129,8 @@ export interface AppTestOptions {
   readonly sidebarApi?: Parameters<typeof makeMemory>[2];
   /** Supervisor states for environments that are not connected. */
   readonly connectionStates?: Parameters<typeof makeMemory>[3];
+  /** Each non-primary environment's server config, by environment id. */
+  readonly serverConfigs?: Parameters<typeof makeMemory>[4];
   /** Where `Router.memory` starts; `/` when omitted. */
   readonly url?: string;
   /** The memory Router's history, for a Play that checks its entries. */
@@ -143,6 +146,7 @@ const appServices = (options: AppTestOptions) =>
     options.seeds,
     options.sidebarApi,
     options.connectionStates,
+    options.serverConfigs,
   ).pipe(
     Layer.provideMerge(T3ServerFixtures.makeMemory(options.server)),
     Layer.merge(

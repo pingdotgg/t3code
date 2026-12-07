@@ -713,6 +713,12 @@ const SettingsDef = Html.component({
           ? connectedEnvironmentsOf(props).map((env) => ({ environmentId: env.environmentId }))
           : [],
     },
+    // Every connected environment's config: Secrets and Tools show when any one offers them.
+    connectedConfigs: {
+      queryMany: LiveServerConfig,
+      args: ({ props }) =>
+        connectedEnvironmentsOf(props).map((env) => ({ environmentId: env.environmentId })),
+    },
     // T3 Connect rows that need the primary's tunnel; older servers imply it from `linked`.
     tunnel: {
       query: GetManagedTunnel,
@@ -730,11 +736,25 @@ const loaded = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
 /** What the server offers, plus T3 Connect and the primary's managed tunnel. */
 function availabilityOf(
   model: SettingsModel,
-  tunnel: AsyncResult.AsyncResult<EnvironmentCloudLinkStateResult | null, unknown>,
+  queries: {
+    readonly tunnel: AsyncResult.AsyncResult<EnvironmentCloudLinkStateResult | null, unknown>;
+    readonly connectedConfigs: Component.KeyedResults<typeof LiveServerConfig>;
+  },
 ) {
-  const state = loaded(tunnel);
+  const state = loaded(queries.tunnel);
+  const configs = queries.connectedConfigs.flatMap((entry) => {
+    const config = loaded(entry.result);
+    return config === null ? [] : [config];
+  });
   return {
     ...model.availability,
+    // apps/web's useHasSecretProvidersEnvironment and useHasMcpGatewayEnvironment: any environment.
+    secretProviders:
+      model.availability.secretProviders ||
+      configs.some((config) => config.featureFlags?.secretProviders === true),
+    mcpGateway:
+      model.availability.mcpGateway ||
+      configs.some((config) => config.settings.mcpGatewayEnabled === true),
     cloud: hasCloudPublicConfig(),
     wsl: model.wslVisible,
     managedTunnel:
@@ -854,7 +874,7 @@ const SettingsViewBase = SettingsDef.make({
     PressedKeyInSearch: ($, { key }) => {
       const results = searchSettings(
         $.model.search,
-        availableSettingsSearchItems(availabilityOf($.model, $.queries.tunnel)),
+        availableSettingsSearchItems(availabilityOf($.model, $.queries)),
         messagesFor($.reads.i18n.locale),
       );
       if (key === "Escape") return $.evolve({ search: "", searchResultIndex: 0 });
@@ -909,7 +929,7 @@ const SettingsViewBase = SettingsDef.make({
     HoveredSearchResult: ($, { index }) => {
       const result = searchSettings(
         $.model.search,
-        availableSettingsSearchItems(availabilityOf($.model, $.queries.tunnel)),
+        availableSettingsSearchItems(availabilityOf($.model, $.queries)),
         messagesFor($.reads.i18n.locale),
       )[index];
       const step = $.evolve({ searchResultIndex: index });
@@ -919,7 +939,7 @@ const SettingsViewBase = SettingsDef.make({
     PickedSearchResult: ($, { id }) => {
       const picked = searchSettings(
         $.model.search,
-        availableSettingsSearchItems(availabilityOf($.model, $.queries.tunnel)),
+        availableSettingsSearchItems(availabilityOf($.model, $.queries)),
         messagesFor($.reads.i18n.locale),
       ).find((item) => item.id === id);
       return picked ? $.combine(jumpToSearchResult(picked)) : $;
@@ -945,12 +965,14 @@ const SettingsViewBase = SettingsDef.make({
           }).emit(SettingsEvents.SelectedSection({ section })),
     ReceivedAvailability: ($, { availability }) => {
       const next = $.evolve({ availability });
-      // apps/web's secrets route sends a server without secret providers to General once it
-      // has reported, and Tools does the same without the Labs MCP gateway.
-      const section = resolveActiveSection($.props.section);
+      // apps/web's secrets route sends to General once every environment has reported and none
+      // enables secret providers. Its Tools route never redirects.
+      const configs = $.queries.connectedConfigs;
+      const allReported = configs.every((entry) => !AsyncResult.isInitial(entry.result));
       return availability.hasEnvironment &&
-        ((!availability.secretProviders && section === "secrets") ||
-          (!availability.mcpGateway && section === "tools"))
+        resolveActiveSection($.props.section) === "secrets" &&
+        allReported &&
+        !availabilityOf({ ...$.model, availability }, $.queries).secretProviders
         ? next.run(
             Router.replace(
               AppRoute,
@@ -1075,7 +1097,7 @@ const SettingsViewBase = SettingsDef.make({
   ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
-    const availability = availabilityOf(model, h.queries.tunnel);
+    const availability = availabilityOf(model, h.queries);
     const activeSection = resolveActiveSection(h.props.section);
     const navSection =
       SETTINGS_DETAIL_PAGE_PARENTS[activeSection] ??

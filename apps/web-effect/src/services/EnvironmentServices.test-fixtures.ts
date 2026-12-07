@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ServerConfig as ServerConfigValue } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as LayerMap from "effect/LayerMap";
@@ -28,6 +28,8 @@ export const makeMemory = (
   sidebarApi: Layer.Layer<SidebarApi.SidebarApi> = SidebarApiFixtures.layerMemory,
   /** Each environment's server settings, by environment id. */
   serverSeeds: Readonly<Record<string, Partial<CoreServerState>>> = {},
+  /** Each environment's server config, by environment id; others never report one. */
+  serverConfigs: Readonly<Record<string, ServerConfigValue>> = {},
 ) =>
   Layer.effect(
     EnvironmentServices,
@@ -55,7 +57,7 @@ export const makeMemory = (
           ),
           DeviceApiFixtures.layerMemory,
           PreviewApiFixtures.layerMemory,
-          ServerConfigFixtures.layerMemory,
+          ServerConfigFixtures.makeMemory(serverConfigs[environmentId]),
           T3RpcFixtures.layerUnavailable,
         ),
       );

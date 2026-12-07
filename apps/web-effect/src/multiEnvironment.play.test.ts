@@ -11,6 +11,7 @@ import type { ShellState } from "./model.ts";
 import { AppRoute, threadRoute } from "./routes.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 
 // One repository, cloned on this machine and on the build box.
 const repository = {
@@ -367,6 +368,44 @@ it.effect("the settings scope offers an offline environment, whose pages ask to 
     );
     yield* play.expect(Locator.text("Reconnect Build box to change its settings.")).toBeAbsent();
   }).pipe(Effect.provide(offlineMachine)),
+);
+
+// Only the build box has the Labs MCP gateway on; apps/web shows Tools for any environment.
+const gatewayOnBuildBox = LayersFixtures.makeTest({
+  url: "/",
+  environments: [
+    LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+    {
+      environmentId: EnvironmentId.make("remote-env"),
+      label: "Build box",
+      primary: false,
+      phase: "connected",
+      error: null,
+      address: "https://build-box.example",
+    },
+  ],
+  serverConfigs: {
+    "remote-env": ServerConfigFixtures.serverConfig({ settings: { mcpGatewayEnabled: true } }),
+  },
+  server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
+});
+
+it.effect(
+  "settings shows Tools in the nav and search when any environment has the MCP gateway",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+
+      yield* router.push(AppRoute.SettingsSection({ params: { section: "general" } }));
+      const tools = HtmlLocator.role("button", { name: "Tools" });
+      yield* play.click(tools);
+      yield* play.expect(tools).toHaveAttribute("aria-current", "page");
+      assert.strictEqual(router.location().url, "/settings/tools");
+
+      yield* play.type(HtmlLocator.label("Search settings"), "mcp servers");
+      yield* play.expect(Locator.text("MCP servers")).toExist();
+    }).pipe(Effect.provide(gatewayOnBuildBox)),
 );
 
 // Two servers on one host, both called Build box: only their full addresses tell them apart.
