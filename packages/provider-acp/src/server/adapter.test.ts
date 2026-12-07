@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, McpServerName, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 
 import { acpMcpContext, acpUnnamedTextEndsInsideCode } from "./adapter.ts";
+import { withForkMeta } from "./AcpSessionRuntime.ts";
 
 describe("acpMcpContext", () => {
   it("reaches gateway-routed servers over the stdio bridge when the agent takes no HTTP", () => {
@@ -49,6 +50,54 @@ describe("acpMcpContext", () => {
       type: "http",
       url: `${endpoint}/up/notes`,
     });
+  });
+});
+
+describe("the thread's skill switches", () => {
+  const session = (disabledSkills?: ReadonlyArray<string>) => ({
+    environmentId: EnvironmentId.make("environment"),
+    threadId: ThreadId.make("thread"),
+    providerSessionId: "session",
+    providerInstanceId: ProviderInstanceId.make("context-agent"),
+    endpoint: "http://127.0.0.1:3773/mcp",
+    authorizationHeader: "Bearer session",
+    browserToolsAvailable: false,
+    ...(disabledSkills === undefined
+      ? {}
+      : { tools: { servers: [], disabledSkills, fingerprint: "" } }),
+  });
+  const contextOf = (config: ReturnType<typeof session> | undefined) =>
+    acpMcpContext(
+      config,
+      { command: "/usr/bin/t3", entrypoint: undefined },
+      true,
+      undefined,
+      undefined,
+    );
+
+  it("carries the skills turned off for the thread, and none when T3 resolved no tools", () => {
+    expect(contextOf(session(["deploy"])).disabledSkills).toEqual(["deploy"]);
+    expect(contextOf(session()).disabledSkills).toEqual([]);
+    // Without a thread there is nothing to say, so the agent keeps what it has.
+    expect(contextOf(undefined).disabledSkills).toBeUndefined();
+  });
+
+  it("a fork keeps the session's own meta and adds its own within each namespace", () => {
+    expect(
+      withForkMeta(
+        { "context-agent": { permissionMode: "ask", disabledSkills: ["deploy"] }, other: 1 },
+        { "context-agent": { throughMessageId: "message-1" } },
+      ),
+    ).toEqual({
+      "context-agent": {
+        permissionMode: "ask",
+        disabledSkills: ["deploy"],
+        throughMessageId: "message-1",
+      },
+      other: 1,
+    });
+    expect(withForkMeta(undefined, { kiro: { turn: "t" } })).toEqual({ kiro: { turn: "t" } });
+    expect(withForkMeta({ kiro: "old" }, { kiro: { turn: "t" } })).toEqual({ kiro: { turn: "t" } });
   });
 });
 
