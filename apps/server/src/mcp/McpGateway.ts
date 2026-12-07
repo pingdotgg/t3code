@@ -92,8 +92,9 @@ export class McpGateway extends Context.Service<
     /** Whether the thread's routed server waits on a T3 sign-in. */
     readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     /**
-     * Servers the thread's route left with the agent that ask for an OAuth sign-in T3 holds no
-     * grant for. Each is reported once per route, for agents that can't sign in themselves.
+     * Servers the thread's route left with the agent, with no configured headers, that ask for an
+     * OAuth sign-in T3 holds no grant for. Each is reported once per route, for agents that can't
+     * sign in themselves.
      */
     readonly unsignedServers: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
     /** Whether the thread's current route sends this server through the gateway. */
@@ -271,6 +272,8 @@ const make = Effect.gen(function* () {
       unchecked,
       (candidate) =>
         Effect.gen(function* () {
+          // Configured headers may already authenticate it; `status` only reads OAuth metadata.
+          if (candidate.transport.headers.length > 0) return [];
           // Signed in since the route was made: the session reopens through the gateway.
           if (yield* oauth.holdsToken(candidate)) return [];
           const status = yield* oauth

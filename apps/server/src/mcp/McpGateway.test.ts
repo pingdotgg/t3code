@@ -408,7 +408,7 @@ const openHeldStream = Effect.fn("openHeldStream")(function* (
 
 it.live("reports each unrouted server that asks for a sign-in once per route", () =>
   Effect.gen(function* () {
-    const { route, gateway } = yield* setup;
+    const { route, gateway, upstream } = yield* setup;
     // Before any route, there is nothing to report.
     assert.deepStrictEqual(yield* gateway.unsignedServers(threadA), []);
     yield* route();
@@ -418,6 +418,29 @@ it.live("reports each unrouted server that asks for a sign-in once per route", (
     // An unchanged route keeps what it already reported.
     yield* route();
     assert.deepStrictEqual(yield* gateway.unsignedServers(threadA), []);
+    // A server that authenticates with a configured header works without T3's sign-in.
+    yield* gateway.route({
+      enabled: true,
+      providerInstanceId: claude,
+      threadId: threadB,
+      credentialId: "credential-b",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-b",
+      tools: agentTools(
+        [
+          {
+            name: "keyed",
+            transport: {
+              type: "http",
+              url: `${upstream.base}/mcp`,
+              headers: [{ name: "Authorization", value: "Bearer static", sensitive: true }],
+            },
+          },
+        ],
+        [],
+      ),
+    });
+    assert.deepStrictEqual(yield* gateway.unsignedServers(threadB), []);
   }).pipe(Effect.scoped),
 );
 
