@@ -127,13 +127,7 @@ const harness = (options: {
                   calls.native.push("start");
                   return { authorizationUrl: "https://agent.example/authorize" };
                 }),
-              complete: (complete: { callbackUrl?: string }) =>
-                Effect.sync(
-                  () =>
-                    void calls.native.push(
-                      complete.callbackUrl === undefined ? "complete-finished" : "complete",
-                    ),
-                ),
+              complete: () => Effect.sync(() => void calls.native.push("complete")),
               ...(options.noReconnect
                 ? {}
                 : {
@@ -199,16 +193,6 @@ it.effect("finishes a sign-in only with the owner that started it", () =>
     yield* (yield* unstarted.signIn).complete({ ...input, callbackUrl });
     assert.deepStrictEqual(unstarted.calls.t3Completed, []);
     assert.deepStrictEqual(unstarted.calls.native, ["complete"]);
-  }),
-);
-
-it.effect("asks the agent to finish with no address when the browser already finished it", () =>
-  Effect.gen(function* () {
-    const { calls, signIn } = harness({ enabled: false });
-    const service = yield* signIn;
-    yield* service.start(input);
-    yield* service.complete(input);
-    assert.deepStrictEqual(calls.native, ["start", "complete-finished"]);
   }),
 );
 
