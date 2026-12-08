@@ -1387,9 +1387,14 @@ function BrowserTabsSetting({
           onRefresh={refresh}
           onFinish={async () => {
             const result = await runAction({ environmentId, input: { action: "install-tool" } });
-            if (result._tag === "Failure") return false;
-            if (enabled) return true;
-            return (await updateSettings({ enableAgentBrowserTabs: true })).saved;
+            if (result._tag === "Failure") {
+              throw new Error(gt`Chrome DevTools MCP did not install. Try again.`);
+            }
+            if (enabled) return;
+            const saved = await updateSettings({ enableAgentBrowserTabs: true });
+            if (!saved.saved) {
+              throw new Error(saved.message ?? gt`Could not save the setting. Try again.`);
+            }
           }}
           onClose={() => {
             setSetupOpen(false);

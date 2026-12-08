@@ -32,8 +32,8 @@ the same version into T3 Code's home the first time an agent session needs it.
 To use your own build instead, set `T3CODE_CUA_DRIVER_PATH` to its executable
 before starting the server.
 
-If you already configured a `cua-driver` MCP server for Codex yourself, Codex
-keeps yours and T3 Code does not add a second one.
+If you already configured a `cua-driver` MCP server for Codex or Cursor
+yourself, that agent keeps yours and T3 Code does not add a second one.
 
 ## Watch the agent work
 
@@ -58,3 +58,9 @@ it finds on the host. Open the browser's page it shows, such as
 `chrome://inspect/#remote-debugging`, and turn on remote debugging. Choosing
 **Done** installs Chrome DevTools MCP on the host. The browser asks to allow
 each connection, so someone at the host has to approve it.
+
+Turning it on or off applies to running agent sessions from their next
+message, once they have no background work running.
+
+If you already configured a `chrome-devtools` MCP server for Codex or Cursor
+yourself, that agent keeps yours and T3 Code does not add a second one.

@@ -357,8 +357,8 @@ interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** null marks an unknown catalog; undefined means MCP refresh is not configured. */
-  readonly openedWithLinkedEnvironments: boolean | null | undefined;
-  readonly linkedEnvironmentsByThread: ReadonlyMap<ThreadId, boolean | null>;
+  readonly openedWithLinkedEnvironments: string | null | undefined;
+  readonly linkedEnvironmentsByThread: ReadonlyMap<ThreadId, string | null>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
@@ -685,10 +685,15 @@ export const layerWithOptions = (
           );
         },
       );
+      // Browser tab access is fixed when a runtime loads a thread, like Linked environments' tools,
+      // so a change to either reloads idle threads the same way.
       const readLinkedEnvironments = Effect.gen(function* () {
         if (options.configureMcp === false || Option.isNone(serverSettings)) return undefined;
         return yield* serverSettings.value.getSettings.pipe(
-          Effect.map((settings) => settings.linkedEnvironmentsEnabled),
+          Effect.map(
+            (settings) =>
+              `${settings.linkedEnvironmentsEnabled}:${settings.enableAgentBrowserTabs}`,
+          ),
           Effect.orElseSucceed(() => null),
         );
       });
@@ -922,6 +927,18 @@ export const layerWithOptions = (
                 return { mcpCredentialId: credential.config.providerSessionId, issued: true };
               }),
             );
+      /** Attached threads skip prepare, so a reload re-reads browser tabs and Cua Driver. */
+      const refreshLocalMcpServers = (threadId: ThreadId) =>
+        mcpPrepareLock.withLock(
+          threadId,
+          mcpSessions
+            .read(threadId)
+            .pipe(
+              Effect.flatMap((existing) =>
+                existing === undefined ? Effect.void : setMcpSession(existing),
+              ),
+            ),
+        );
       const clearMcpSession = (threadId: ThreadId, mcpCredentialId?: string) =>
         mcpCredentialId === undefined
           ? mcpSessionRegistry.revokeThread(threadId).pipe(
@@ -2173,7 +2190,7 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerThreadKey: string;
-        readonly linkedEnvironments: boolean | null | undefined;
+        readonly linkedEnvironments: string | null | undefined;
       }) =>
         Ref.update(sessions, (current) => {
           const key = sessionKey(input.providerSessionId);
@@ -2757,7 +2774,7 @@ export const layerWithOptions = (
           return;
         }
         const linkedEnvironments = yield* readLinkedEnvironments;
-        if (typeof linkedEnvironments !== "boolean" || linkedEnvironments === loadedWith) return;
+        if (typeof linkedEnvironments !== "string" || linkedEnvironments === loadedWith) return;
         yield* threadAttachment.withLock(
           threadAttachmentKey(input),
           Effect.gen(function* () {
@@ -2804,6 +2821,7 @@ export const layerWithOptions = (
                   return new Map(current).set(key, { ...latest, linkedEnvironmentsByThread });
                 }),
               ),
+              Effect.tap(() => refreshLocalMcpServers(input.threadId)),
               Effect.catchCause((cause) =>
                 Effect.logWarning("orchestration-v2.driver-session.links-unload-failed", {
                   providerSessionId: input.providerSessionId,
@@ -2830,7 +2848,7 @@ export const layerWithOptions = (
         }
         const linkedEnvironments = yield* readLinkedEnvironments;
         if (
-          typeof linkedEnvironments !== "boolean" ||
+          typeof linkedEnvironments !== "string" ||
           linkedEnvironments === entry.openedWithLinkedEnvironments
         ) {
           return;
@@ -2871,7 +2889,8 @@ export const layerWithOptions = (
         yield* releaseEntry({
           providerSessionId,
           reason: "idle_timeout",
-          detail: "Linked environments changed; reopening the provider session.",
+          detail:
+            "Linked environments or browser tab access changed; reopening the provider session.",
           onlyIfIdleGeneration: generation,
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));

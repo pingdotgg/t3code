@@ -36,7 +36,7 @@ export function BrowserTabsSetupDialog({
   hostLabel: string;
   status: BrowserTabsStatus | null;
   onRefresh: () => void;
-  onFinish: () => Promise<boolean>;
+  onFinish: () => Promise<void>;
   onClose: () => void;
 }) {
   const gt = useGT();
@@ -49,10 +49,16 @@ export function BrowserTabsSetupDialog({
   const finish = async () => {
     setInstalling(true);
     setError(null);
-    const installed = await onFinish().catch(() => false);
+    const failure = await onFinish().then(
+      () => null,
+      (cause: unknown) =>
+        cause instanceof Error
+          ? cause.message
+          : gt`Chrome DevTools MCP did not install. Try again.`,
+    );
     setInstalling(false);
-    if (installed) onClose();
-    else setError(gt`Chrome DevTools MCP did not install. Try again.`);
+    if (failure === null) onClose();
+    else setError(failure);
   };
 
   return (
