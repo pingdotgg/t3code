@@ -58,6 +58,29 @@ describe("mergeLegacyLocalStorage", () => {
     assert.equal(merged.state.draftsByThreadKey["env:old"].prompt, "v1 only");
   });
 
+  it("adds the old profile's board cards and keeps the current board's placements", () => {
+    const board = (ids: string[], overrides: Record<string, unknown>) =>
+      JSON.stringify({ version: 1, state: { cards: ids.map((id) => ({ id })), overrides } });
+    const storage = memoryStorage({
+      "noeharness:kanban:v1": board(["new"], { "card:shared": { column: "done" } }),
+    });
+    mergeLegacyLocalStorage(storage, {
+      "noeharness:kanban:v1": board(["old", "new"], {
+        "card:shared": { column: "backlog" },
+        "card:old": { column: "waiting" },
+      }),
+    });
+    const merged = JSON.parse(storage.getItem("noeharness:kanban:v1")!);
+    assert.deepEqual(
+      merged.state.cards.map((card: { id: string }) => card.id),
+      ["new", "old"],
+    );
+    assert.deepEqual(merged.state.overrides, {
+      "card:shared": { column: "done" },
+      "card:old": { column: "waiting" },
+    });
+  });
+
   it("leaves V2 drafts alone when the stored shapes differ in version", () => {
     const current = drafts(10, "env:a", "v2");
     const storage = memoryStorage({ "t3code:composer-drafts:v1": current });

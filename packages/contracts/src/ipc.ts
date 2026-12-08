@@ -1133,6 +1133,12 @@ export interface DesktopVaultBridge {
   remove: (name: string) => Promise<void>;
 }
 
+/** Client state the desktop app keeps as files in its data folder, apart from the Chromium profile. */
+export interface DesktopClientStateBridge {
+  get: (key: "noeharness:kanban:v1") => Promise<string | null>;
+  set: (key: "noeharness:kanban:v1", value: string) => Promise<void>;
+}
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1173,6 +1179,7 @@ export interface DesktopBridge {
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
   /** Secrets kept on this computer, each encrypted by the OS keychain through Electron safe storage. */
   vault?: DesktopVaultBridge;
+  clientState?: DesktopClientStateBridge;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;

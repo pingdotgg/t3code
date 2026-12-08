@@ -199,6 +199,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     reveal: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_VAULT_SECRET_CHANNEL, name),
     remove: (name) => ipcRenderer.invoke(IpcChannels.REMOVE_VAULT_SECRET_CHANNEL, name),
   },
+  clientState: {
+    get: (key) => ipcRenderer.invoke(IpcChannels.GET_CLIENT_STATE_CHANNEL, key),
+    set: (key, value) => ipcRenderer.invoke(IpcChannels.SET_CLIENT_STATE_CHANNEL, { key, value }),
+  },
   setConnectionCatalog: (catalog, sshTunnelClaim) =>
     ipcRenderer.invoke(
       IpcChannels.SET_CONNECTION_CATALOG_CHANNEL,

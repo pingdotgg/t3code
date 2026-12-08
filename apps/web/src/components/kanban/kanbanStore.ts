@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import { resolveStorage } from "../../lib/storage";
+import { resolveStorage, type StateStorage } from "../../lib/storage";
 import { randomUUID } from "../../lib/utils";
 import { isKanbanColumnId, type KanbanColumnId } from "./kanbanBoard.logic";
 import { isKanbanCardKind, type KanbanCardKind } from "./kanbanCardTemplates";
@@ -278,6 +278,36 @@ function decodeOverrides(value: unknown): Record<string, KanbanCardOverride> {
   return result;
 }
 
+const KANBAN_STORAGE_KEY = "noeharness:kanban:v1";
+
+/**
+ * The desktop app keeps the board as a file in its data folder, so a new Chromium profile or a
+ * reinstall keeps it; the first read there falls back to what Local Storage held. The web keeps
+ * Local Storage.
+ */
+function kanbanStorage(): StateStorage {
+  const local = resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined);
+  const files = typeof window !== "undefined" ? window.desktopBridge?.clientState : undefined;
+  if (files === undefined) return local;
+  let pendingWrite = Promise.resolve();
+  return {
+    getItem: (name) =>
+      files
+        .get(KANBAN_STORAGE_KEY)
+        .then((value) => value ?? local.getItem(name))
+        .catch(() => local.getItem(name)),
+    setItem: (name, value) => {
+      // One write at a time, so an older board never lands after a newer one.
+      pendingWrite = pendingWrite
+        .then(() => files.set(KANBAN_STORAGE_KEY, value))
+        .catch(() => {
+          local.setItem(name, value);
+        });
+    },
+    removeItem: (name) => local.removeItem(name),
+  };
+}
+
 export const useKanbanStore = create<KanbanStoreState>()(
   persist(
     (set) => ({
@@ -390,9 +420,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
     }),
     {
       name: "noeharness:kanban:v1",
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
-      ),
+      storage: createJSONStorage(kanbanStorage),
       version: 1,
       migrate: (persisted) => {
         const value = (persisted ?? {}) as Record<string, unknown>;

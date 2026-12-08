@@ -5,6 +5,7 @@ interface MergeStorage {
 
 const PROMPT_STASH_KEY = "t3code:prompt-stash:v2";
 const COMPOSER_DRAFTS_KEY = "t3code:composer-drafts:v1";
+const KANBAN_KEY = "noeharness:kanban:v1";
 const NOT_IMPORTED_KEYS = new Set([
   // Identifies one running install to the server; two apps must not share it.
   "t3.backgroundActivity.clientId",
@@ -59,7 +60,28 @@ function mergeComposerDrafts(current: JsonObject, legacy: JsonObject): JsonObjec
   return { ...current, state };
 }
 
-const isMergedKey = (key: string) => key === PROMPT_STASH_KEY || key === COMPOSER_DRAFTS_KEY;
+/** Both boards' cards; where both moved or archived one card, the current board wins. */
+function mergeKanban(current: JsonObject, legacy: JsonObject): JsonObject | null {
+  if (!isObject(current.state) || !isObject(legacy.state)) return null;
+  const currentCards = current.state.cards;
+  const legacyCards = legacy.state.cards;
+  if (!Array.isArray(currentCards) || !Array.isArray(legacyCards)) return null;
+  const ids = new Set(currentCards.map((card) => (isObject(card) ? card.id : undefined)));
+  const added = legacyCards.filter((card) => isObject(card) && !ids.has(card.id));
+  const currentOverrides = isObject(current.state.overrides) ? current.state.overrides : {};
+  const legacyOverrides = isObject(legacy.state.overrides) ? legacy.state.overrides : {};
+  return {
+    ...current,
+    state: {
+      ...current.state,
+      cards: [...currentCards, ...added],
+      overrides: { ...legacyOverrides, ...currentOverrides },
+    },
+  };
+}
+
+const isMergedKey = (key: string) =>
+  key === PROMPT_STASH_KEY || key === COMPOSER_DRAFTS_KEY || key === KANBAN_KEY;
 
 function mergeValue(key: string, current: string, legacy: string): string | null {
   const merge =
@@ -67,7 +89,9 @@ function mergeValue(key: string, current: string, legacy: string): string | null
       ? mergePromptStash
       : key === COMPOSER_DRAFTS_KEY
         ? mergeComposerDrafts
-        : null;
+        : key === KANBAN_KEY
+          ? mergeKanban
+          : null;
   if (merge === null) return null;
   const currentObject = parseObject(current);
   const legacyObject = parseObject(legacy);

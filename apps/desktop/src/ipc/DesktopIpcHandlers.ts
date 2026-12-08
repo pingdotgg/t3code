@@ -17,6 +17,7 @@ import {
   revealVaultSecret,
   setVaultSecret,
 } from "./methods/vault.ts";
+import { getClientState, setClientState } from "./methods/clientState.ts";
 import {
   getHostEnvironmentId,
   getLocalEnvironmentEnabled,
@@ -134,6 +135,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setVaultSecret);
   yield* ipc.handle(revealVaultSecret);
   yield* ipc.handle(removeVaultSecret);
+  yield* ipc.handle(getClientState);
+  yield* ipc.handle(setClientState);
   yield* ipc.handle(getSnapShotState);
   yield* ipc.handle(setupSnapShot);
   yield* ipc.handle(previewSnapShotConfig);

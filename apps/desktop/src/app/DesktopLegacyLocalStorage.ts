@@ -20,8 +20,12 @@ export class DesktopLegacyLocalStorage extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopLegacyLocalStorage") {}
 
-const MARKER_FILE_NAME = "v1-local-storage-imported";
-const V1_PROFILE_NAMES = ["T3 Code (Alpha)", "t3code"];
+/**
+ * NoeHarness: its own profile replaced `t3code-v2`, where builds before the split kept the board,
+ * so that profile is read too, once more under a new marker.
+ */
+const MARKER_FILE_NAME = "noeharness-local-storage-imported";
+const V1_PROFILE_NAMES = ["t3code-v2", "T3 Code (Alpha)", "t3code"];
 
 const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;

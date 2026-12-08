@@ -149,7 +149,17 @@ export function startKanbanHistory() {
   if (started || typeof indexedDB === "undefined") return;
   started = true;
   const cutoff = new Date(Date.now() - RETENTION_MS).toISOString();
-  void run<StoredEntry[]>("readonly", (store) => store.getAll())
+  // The desktop app reads the board from a file, so the store may still be empty here.
+  const hydrated = useKanbanStore.persist.hasHydrated()
+    ? Promise.resolve()
+    : new Promise<void>((resolve) => {
+        const stop = useKanbanStore.persist.onFinishHydration(() => {
+          stop();
+          resolve();
+        });
+      });
+  void hydrated
+    .then(() => run<StoredEntry[]>("readonly", (store) => store.getAll()))
     .then(async (all) => {
       const expired = all.filter((entry) => entry.at < cutoff);
       await Promise.all(
@@ -165,9 +175,11 @@ export function startKanbanHistory() {
       else if (JSON.stringify(last.state) !== JSON.stringify(boardOf())) schedule("change", null);
     })
     .catch(() => useKanbanHistory.setState({ ready: false }));
-  useKanbanStore.subscribe((state, previous) => {
-    if (applying) return;
-    if (state.cards === previous.cards && state.overrides === previous.overrides) return;
-    schedule("change", null);
-  });
+  void hydrated.then(() =>
+    useKanbanStore.subscribe((state, previous) => {
+      if (applying) return;
+      if (state.cards === previous.cards && state.overrides === previous.overrides) return;
+      schedule("change", null);
+    }),
+  );
 }
