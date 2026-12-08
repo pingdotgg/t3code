@@ -1,14 +1,13 @@
 name: Fork sync resolve
 
-# pull_request_target is the only PR event that still fires for a PR that conflicts with main, and
-# it runs this file from main, so a sync branch cannot rewrite the logic that judges it.
-# workflow_run catches the end of each Fork checks run.
+# Both triggers run this file from main, so a sync branch cannot rewrite the logic that judges it.
+# workflow_run catches the end of each Fork checks run. Fork checks never run on a PR that conflicts
+# with main, so Fork sync dispatches this workflow after it opens or updates a sync PR.
+# (pull_request_target would cover that, but GitHub blocks it on public repos by default.)
 # FORK_SYNC_TOKEN lives only in `publish` and `merge`, which run no project code and are bound to
 # the main-only fork-release environment. `resolve` runs
 # the agent and the project's scripts, so it never sees that token.
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, labeled]
   workflow_run:
     workflows: [Fork checks]
     types: [completed]
@@ -18,6 +17,10 @@ on:
         description: Sync PR number to evaluate now.
         type: number
         required: true
+      from_sync:
+        description: Set by Fork sync. Keeps the attempt cap that a manual run skips.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,10 +32,6 @@ concurrency:
     ${{ (github.repository == 'MichaelCWarren/t3code'
     && (vars.FORK_PAUSE != 'true' || github.event_name == 'workflow_dispatch')
     && (github.event_name == 'workflow_dispatch'
-    || (github.event_name == 'pull_request_target'
-    && github.event.pull_request.head.repo.full_name == github.repository
-    && startsWith(github.event.pull_request.head.ref, 'fork-sync/')
-    && (github.event.action != 'labeled' || github.event.label.name == 'fork-sync'))
     || (github.event_name == 'workflow_run'
     && github.event.workflow_run.event == 'pull_request'
     && startsWith(github.event.workflow_run.head_branch, 'fork-sync/'))))
@@ -47,10 +46,6 @@ jobs:
       ${{ github.repository == 'MichaelCWarren/t3code'
       && (vars.FORK_PAUSE != 'true' || github.event_name == 'workflow_dispatch')
       && (github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'pull_request_target'
-      && github.event.pull_request.head.repo.full_name == github.repository
-      && startsWith(github.event.pull_request.head.ref, 'fork-sync/')
-      && (github.event.action != 'labeled' || github.event.label.name == 'fork-sync'))
       || (github.event_name == 'workflow_run'
       && github.event.workflow_run.event == 'pull_request'
       && startsWith(github.event.workflow_run.head_branch, 'fork-sync/'))) }}
@@ -151,6 +146,7 @@ jobs:
         env:
           PR: ${{ steps.locate.outputs.pr }}
           TAG: ${{ steps.tag.outputs.tag }}
+          FROM_SYNC: ${{ inputs.from_sync }}
         with:
           retries: 3
           script: |
@@ -161,7 +157,7 @@ jobs:
               core,
               pr: Number(process.env.PR),
               tag: process.env.TAG,
-              manual: context.eventName === 'workflow_dispatch',
+              manual: context.eventName === 'workflow_dispatch' && process.env.FROM_SYNC !== 'true',
             });
 
   resolve:

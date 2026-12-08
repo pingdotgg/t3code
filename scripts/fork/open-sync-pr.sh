@@ -59,5 +59,10 @@ esac
 
 gh label create fork-sync --force --description "Upstream sync pull request" >/dev/null
 
-gh pr create --base main --head "$branch" --title "Sync upstream $tag" \
-  ${labels[@]+"${labels[@]}"} --body-file "$body_file"
+url="$(gh pr create --base main --head "$branch" --title "Sync upstream $tag" \
+  ${labels[@]+"${labels[@]}"} --body-file "$body_file")"
+echo "$url"
+
+if [ "${#labels[@]}" -gt 0 ]; then
+  "$(dirname "$0")/dispatch-resolver.sh" "$url"
+fi

@@ -290,11 +290,7 @@ describe("findSyncPull", () => {
     expect(await find(f, runContext(f, { event: "push" }))).toBeUndefined();
   });
 
-  it("reads the PR directly for a pull_request_target payload or a dispatched number", async () => {
-    const target = fake();
-    const context = { ...target.context, payload: { pull_request: { number: 7 } } };
-    expect((await find(target, context as never))?.number).toBe(7);
-
+  it("reads the PR directly for a dispatched number", async () => {
     const manual = fake({ pulls: [basePull({ number: 9 })] });
     const found = await findSyncPull({
       github: manual.github as never,

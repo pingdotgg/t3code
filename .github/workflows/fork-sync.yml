@@ -183,6 +183,9 @@ jobs:
               fi
             } > "$RUNNER_TEMP/pr-comment.md"
             gh pr comment "$pr_head" --body-file "$RUNNER_TEMP/pr-comment.md"
+            if [ -z "$human" ]; then
+              "$RUNNER_TEMP/fork-scripts/dispatch-resolver.sh" "$pr_head"
+            fi
             echo "outcome=pr-updated" >> "$GITHUB_OUTPUT"
             exit 0
           fi

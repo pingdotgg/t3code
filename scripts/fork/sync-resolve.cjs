@@ -54,9 +54,8 @@ async function findSyncPull({ github, context, prNumber }) {
     return matching.length === 1 ? toSyncPull(matching[0]) : undefined;
   }
 
-  const number = prNumber ?? context.payload.pull_request?.number;
-  if (number === undefined) return undefined;
-  const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+  if (prNumber === undefined) return undefined;
+  const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
   return isSyncPull(pull, repository) ? toSyncPull(pull) : undefined;
 }
 

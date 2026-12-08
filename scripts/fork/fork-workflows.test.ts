@@ -53,12 +53,22 @@ describe("sync conflict routing", () => {
     ]);
   });
 
-  it("opens a held PR without the label the resolver requires", () => {
+  it("opens a held PR without the label the resolver requires, and dispatches the resolver for a labelled one", () => {
     const dir = tempDir();
     const log = NodePath.join(dir, "gh.log");
-    NodeFS.writeFileSync(NodePath.join(dir, "gh"), `#!/usr/bin/env bash\necho "$*" >> "${log}"\n`, {
-      mode: 0o755,
-    });
+    NodeFS.writeFileSync(
+      NodePath.join(dir, "gh"),
+      [
+        "#!/usr/bin/env bash",
+        `echo "$*" >> "${log}"`,
+        'case "$1 $2" in',
+        '  "pr create") echo https://github.com/owner/fork/pull/12 ;;',
+        '  "pr view") echo 12 ;;',
+        "esac",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
     const run = (reason: string) =>
       NodeChildProcess.execFileSync(
         "bash",
@@ -83,6 +93,12 @@ describe("sync conflict routing", () => {
     expect(creates).toHaveLength(2);
     expect(creates[0]).not.toContain("--label");
     expect(creates[1]).toContain("--label fork-sync");
+    const dispatches = NodeFS.readFileSync(log, "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith("workflow run"));
+    expect(dispatches).toEqual([
+      "workflow run fork-sync-resolve.yml --ref main -f pr=12 -f from_sync=true",
+    ]);
   });
 });
 
