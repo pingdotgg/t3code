@@ -100,6 +100,15 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBe(program);
   });
 
+  it.each([
+    ["! git diff --quiet", "git"],
+    ["bash -c '! grep -q x f && npm test'", "grep"],
+    // negation flips which branch runs, so a later branch must not supply the label
+    ["! true || npm test", null],
+  ])("labels a pipeline negated with `!` by its own program: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
   it.each(["command -v git", "command -v rg || exit 1"])(
     "does not treat shell lookup and commandless wrapper forms as executions: %s",
     (command) => {

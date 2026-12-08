@@ -1676,6 +1676,12 @@ function parseCommandProgramName(
   // separators. Keep the label conservative instead of scanning the test body.
   if (commandWithoutComments.startsWith("[[")) return null;
   const commandSplit = splitFirstShellCommand(commandWithoutComments);
+  // An unquoted leading `!` negates the pipeline, flipping which `&&`/`||` branch runs next,
+  // so label only the negated command and never a later one.
+  const negatedCommand = /^\s*!\s+(\S[\s\S]*)$/u.exec(commandSplit.firstCommand)?.[1];
+  if (context === "shell" && negatedCommand) {
+    return commandProgramNameInternal(negatedCommand, depth + 1, "shell", 1);
+  }
   if (/^@["'](?:\r?\n)/u.test(commandSplit.firstCommand.trimStart())) {
     return commandSplit.remainingCommand
       ? commandProgramNameInternal(
