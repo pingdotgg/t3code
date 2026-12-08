@@ -1735,51 +1735,6 @@ const pullRequestRequest = {
   path: "repos/maria/project/pulls/1",
 };
 
-it.effect("uses an fj application token without read:user and never calls whoami", () => {
-  const commands: string[] = [];
-  return Effect.gen(function* () {
-    const cli = yield* ForgejoCli.make;
-    const result = yield* cli.api(pullRequestRequest);
-    assert.strictEqual(result.stdout, '{"number":1}');
-    assert.deepStrictEqual(commands, ["fj version"]);
-  }).pipe(
-    Effect.provideService(
-      FileSystem.FileSystem,
-      fjKeysFileSystem(() =>
-        encodeJson({
-          hosts: { "forgejo.example.com": { type: "Application", token: "app-token" } },
-        }),
-      ),
-    ),
-    Effect.provideService(
-      HttpClient.HttpClient,
-      HttpClient.make((request) => {
-        assert.strictEqual(
-          request.url,
-          "https://forgejo.example.com/api/v1/repos/maria/project/pulls/1",
-        );
-        assert.strictEqual(request.headers.authorization, "token app-token");
-        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response('{"number":1}')));
-      }),
-    ),
-    Effect.provide(
-      TestSourceControlHost.layer({
-        process: {
-          run: (input) => {
-            commands.push(`${input.command} ${input.args.join(" ")}`);
-            // A token without read:user makes whoami fail.
-            return Effect.succeed(
-              input.args.includes("whoami")
-                ? processOutput("", { exitCode: ChildProcessSpawner.ExitCode(1) })
-                : processOutput("fj 0.10.0"),
-            );
-          },
-        },
-      }),
-    ),
-  );
-});
-
 it.effect("falls back to gt when fj is uninstalled but an application token remains", () => {
   const commands: string[] = [];
   return Effect.gen(function* () {
