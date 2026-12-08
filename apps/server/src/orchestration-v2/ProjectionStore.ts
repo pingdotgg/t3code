@@ -767,6 +767,13 @@ export interface ProjectionStoreV2Shape {
   readonly listActiveThreads: (
     projectId?: ProjectId,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ProjectionStoreV2Error>;
+  /** Completed runs of non-archived threads that finished after `completedAfter`, newest first. */
+  readonly listRunsCompletedAfter: (
+    completedAfter: DateTime.Utc,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+    ProjectionStoreV2Error
+  >;
   /** Older settled thread ids below a cursor, newest settle first, and per-project counts. */
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
@@ -12018,6 +12025,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       }));
     }, Effect.mapError(shellSnapshotReadError));
 
+    const listRunsCompletedAfter = Effect.fn("ProjectionStore.listRunsCompletedAfter")(function* (
+      completedAfter: DateTime.Utc,
+    ) {
+      const rows = yield* sql<{ readonly thread_id: string; readonly run_id: string }>`
+        SELECT r.thread_id, r.run_id
+        FROM orchestration_v2_projection_runs r
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
+        WHERE r.status = 'completed'
+          AND r.completed_at > ${DateTime.formatIso(completedAfter)}
+          AND t.deleted_at IS NULL
+          AND t.archived_at IS NULL
+        ORDER BY r.completed_at DESC
+      `;
+      return rows.map((row) => ({
+        threadId: ThreadId.make(row.thread_id),
+        runId: RunId.make(row.run_id),
+      }));
+    }, Effect.mapError(shellSnapshotReadError));
+
     const getThreadLinkMetadata = Effect.fn("ProjectionStore.getThreadLinkMetadata")(function* (
       threadIds: ReadonlyArray<ThreadId>,
     ) {
@@ -12212,6 +12238,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
       readShellSnapshot: readOnReader(readShellSnapshot),
+      listRunsCompletedAfter: readOnReader(listRunsCompletedAfter),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
       getThreadShell: readOnReader(getThreadShell),
       hasProviderThread: readOnReader(hasProviderThread),

@@ -408,4 +408,61 @@ describe("IdleCompactionService", () => {
       expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-2"]);
     }),
   );
+
+  it.effect("re-arms the compaction of a run that completed before a restart", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const base = records({ cacheExpiresInMs: 10 * MINUTE_MS });
+      const data: OrchestrationV2ThreadProjection = {
+        ...base,
+        attempts: [],
+        nodes: [],
+        subagents: [],
+        providerSessions: [],
+        plans: [],
+        checkpointScopes: [],
+        checkpoints: [],
+        contextHandoffs: [],
+        visibleTurnItems: [],
+        updatedAt: at(),
+      };
+      const cutoffs: Array<string> = [];
+      const dispatched: Array<string> = [];
+      const listed = yield* Deferred.make<void>();
+      const dependencies = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          // The run completed before this start, so no completion event arrives.
+          streamDomainEvents: Stream.empty,
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command.commandId);
+              return { sequence: 1, storedEvents: [] };
+            }),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          listRunsCompletedAfter: (completedAfter) =>
+            Effect.sync(() => {
+              cutoffs.push(DateTime.formatIso(completedAfter));
+              return [{ threadId, runId }];
+            }).pipe(Effect.ensuring(Deferred.succeed(listed, undefined))),
+          getThread: () => Effect.succeed(data.thread),
+          getThreadRecords: () => Effect.succeed(data),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            idleCompaction: "beforeCacheExpires",
+          }),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Deferred.await(listed);
+        yield* TestClock.adjust(9 * MINUTE_MS);
+      }).pipe(Effect.provide(dependencies));
+      expect(cutoffs).toEqual([DateTime.formatIso(at(-60 * MINUTE_MS))]);
+      expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-1"]);
+    }),
+  );
 });
