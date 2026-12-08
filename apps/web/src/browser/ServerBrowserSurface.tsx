@@ -246,13 +246,15 @@ export function ServerBrowserSurface(props: {
   const answerFileChooser = (files: ReadonlyArray<File>) => {
     const chooser = fileChooser;
     if (!chooser) return;
-    setFileChooser(null);
-    void uploadPreviewStreamFiles(chooser, files).catch((cause: unknown) =>
-      toastManager.add({
-        type: "error",
-        title: gt`Could not send the files to the page`,
-        description: thrownErrorMessage(cause, m) ?? undefined,
-      }),
+    // A rejected upload leaves the page's chooser open, so keep offering it until one succeeds.
+    void uploadPreviewStreamFiles(chooser, files).then(
+      () => setFileChooser((current) => (current === chooser ? null : current)),
+      (cause: unknown) =>
+        toastManager.add({
+          type: "error",
+          title: gt`Could not send the files to the page`,
+          description: thrownErrorMessage(cause, m) ?? undefined,
+        }),
     );
   };
   const unauthorizedRef = useRef(0);
