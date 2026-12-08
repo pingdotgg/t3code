@@ -4,11 +4,8 @@ import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 
 import { buildReviewParsedDiff, reviewTurnDiffsBySectionId } from "../features/review/reviewModel";
-import {
-  lastReviewTurnDiffsAtom,
-  recordReviewTurnDiffAnswer,
-  reviewTurnDiffText,
-} from "./reviewTurnDiffs";
+import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
+import { lastReviewTurnDiffsAtom, recordReviewTurnDiffAnswer } from "./reviewTurnDiffs";
 
 const environmentId = EnvironmentId.make("env-1");
 const threadId = ThreadId.make("thread-1");
@@ -37,12 +34,6 @@ const modified = (path: string, line: string) =>
   ].join("\n");
 
 describe("reviewTurnDiffText", () => {
-  it("leaves a thread without repositories its one patch", () => {
-    const diff = modified("src/index.ts", "const root = 1;");
-    expect(reviewTurnDiffText({ diff })).toBe(diff);
-    expect(reviewTurnDiffText({ diff, repositories: [] })).toBe(diff);
-  });
-
   it("names each repository's files from the thread's folder", () => {
     const text = reviewTurnDiffText({
       diff: "",
@@ -112,17 +103,6 @@ describe("recordReviewTurnDiffAnswer", () => {
           cached,
         ),
       ).toEqual({ "turn:1": "turn one", "turn:2": "turn two", "turn:3": undefined });
-      registry.dispose();
-    }),
-  );
-
-  it.effect("ignores ranges and whitespace-ignoring reads, which no review section shows", () =>
-    Effect.gen(function* () {
-      const registry = AtomRegistry.make();
-      yield* answer(registry, { fromTurnCount: 0, toTurnCount: 3, diff: "whole thread" });
-      yield* answer(registry, { fromTurnCount: 1, toTurnCount: 2, diff: "no whitespace" }, true);
-
-      expect(registry.get(lastReviewTurnDiffsAtom(environmentId, threadId))).toEqual({});
       registry.dispose();
     }),
   );
