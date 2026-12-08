@@ -3,6 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle";
 import * as Planetscale from "@alchemy.run/planetscale";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import type { EffectPgDatabase } from "drizzle-orm/effect-postgres";
 import * as Context from "effect/Context";
@@ -73,11 +74,23 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
   return { branch, database, runtimeRole };
 });
 
+// Created in the PlanetScale dashboard on prod's main branch; Alchemy has no resource for it.
+// A dedicated bouncer runs off the primary node, so pooling no longer competes with Postgres for CPU.
+const RELAY_DEDICATED_PGBOUNCER = "relay";
+
 export const RelayHyperdrive = Effect.gen(function* () {
+  const { stage } = yield* Alchemy.Stack;
   const { runtimeRole } = yield* PlanetscaleDatabase;
   return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
     // Through PgBouncer: direct connections cap Hyperdrive at Postgres's max_connections (100).
-    origin: runtimeRole.pooledOrigin,
+    // PlanetScale routes `user|bouncer` on port 6432 to that dedicated bouncer.
+    origin:
+      relayDatabaseMode(stage) === "shared-database"
+        ? Output.map(runtimeRole.pooledOrigin, (origin) => ({
+            ...origin,
+            user: `${origin.user}|${RELAY_DEDICATED_PGBOUNCER}`,
+          }))
+        : runtimeRole.pooledOrigin,
     caching: {
       disabled: true,
     },
