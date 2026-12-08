@@ -1143,13 +1143,9 @@ export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | 
   return typeof output === "string" && output.trim() ? boundText(output.trim()) : undefined;
 }
 
-/**
- * Antigravity ends each model reply with `usage_update`. When a prompt-steer arrives while a
- * reply is in flight, `agy acp` can finish that reply first and then handle the steer in a
- * follow-up reply within the same turn.
- */
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
+// `agy acp` refuses a prompt-steer this way while its running prompt awaits an answer.
 export function isAntigravityPromptBlockedError(error: unknown): boolean {
   return (
     isAcpRequestError(error) &&
@@ -1157,6 +1153,11 @@ export function isAntigravityPromptBlockedError(error: unknown): boolean {
   );
 }
 
+/**
+ * Antigravity ends each model reply with `usage_update`. When a prompt-steer arrives while a
+ * reply is in flight, `agy acp` can finish that reply first and then handle the steer in a
+ * follow-up reply within the same turn.
+ */
 export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
   let replyOpen = false;
   return {
