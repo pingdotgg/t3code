@@ -1163,9 +1163,12 @@ export const select = async (
     return option && { value: option.value, label: option.label };
   });
   const resolved = choices.filter((choice) => choice !== undefined);
+  // Playwright takes all strings or all objects, so an option not loaded yet sends resolved ones as values.
   return {
     selected: await locator.selectOption(
-      resolved.length === choices.length ? resolved : input.values,
+      resolved.length === choices.length
+        ? resolved
+        : choices.map((choice, index) => choice?.value ?? input.values[index]!),
       { timeout },
     ),
   };
