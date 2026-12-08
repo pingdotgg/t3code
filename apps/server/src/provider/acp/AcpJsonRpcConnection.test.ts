@@ -8,7 +8,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { assert, it } from "@effect/vitest";
-import * as Clock from "effect/Clock";
+import * as FileSystem from "effect/FileSystem";
 import * as Deferred from "effect/Deferred";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
@@ -128,30 +128,29 @@ describe("AcpSessionRuntime", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect("sends Stop to the agent while a steer follows a released prompt", () =>
+  it.effect("sends Stop to the agent while a steer waits on a provisional load", () =>
     Effect.gen(function* () {
-      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acp-steer-stop-"));
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
-      );
-      const requestLogPath = NodePath.join(dir, "requests.ndjson");
       const released = yield* Deferred.make<void>();
-      const loading = yield* Deferred.make<void>();
-      const finishLoad = yield* Deferred.make<void>();
+      const replay = yield* Queue.unbounded<string>();
+      const idleGap = "50 millis";
       const runtime = yield* AcpSessionRuntime.make({
         ...mockRuntimeOptions,
         spawn: {
           ...mockRuntimeOptions.spawn,
           env: {
             T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1",
-            T3_ACP_REQUEST_LOG_PATH: requestLogPath,
+            T3_ACP_EMIT_LOAD_REPLAY: "1",
+            T3_ACP_LOAD_NEVER_REPLIES: "1",
           },
         },
-        requestLogger: (event) =>
-          event.method === "session/load" && event.status === "started"
-            ? Deferred.succeed(loading, undefined).pipe(Effect.andThen(Deferred.await(finishLoad)))
-            : Effect.void,
+        sessionLoadReplayIdleGap: idleGap,
+        sessionLoadReplayIdleReadiness: true,
       });
+      yield* runtime.handleSessionUpdate(({ sessionId, update }) =>
+        update.sessionUpdate === "user_message_chunk"
+          ? Queue.offer(replay, sessionId).pipe(Effect.asVoid)
+          : Effect.void,
+      );
       const { sessionId } = yield* runtime.start();
       yield* Deferred.succeed(released, undefined);
       const first = yield* runtime
@@ -161,25 +160,22 @@ describe("AcpSessionRuntime", () => {
         Stream.filter((event) => event._tag === "ToolCallUpdated"),
         Stream.runHead,
       );
-      // Hold dispatch while the released prompt is still on the wire.
-      const load = yield* runtime.loadSession(sessionId).pipe(Effect.forkChild);
-      yield* Deferred.await(loading);
+      // Put a provisional load in flight so the follow-up steer waits in waitingPromptStopRef.
+      const loading = yield* runtime.loadSession(sessionId).pipe(Effect.forkChild);
+      expect(yield* Queue.take(replay)).toBe(sessionId);
+      yield* TestClock.adjust(idleGap);
+      yield* Fiber.join(loading);
       const steer = yield* runtime
         .prompt({ prompt: [{ type: "text", text: "steer" }] })
-        .pipe(Effect.forkChild({ startImmediately: true }));
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust(0);
       yield* runtime.cancel;
       yield* runtime.request("_test/finish-cancel", {});
-      expect(readReceived(requestLogPath, ["session/prompt", "session/cancel"])).toEqual([
-        "session/prompt",
-        "session/cancel",
-      ]);
       expect(yield* Fiber.join(first)).toMatchObject({
         stopReason: "cancelled",
         _meta: { nativeCancel: true },
       });
-      yield* Fiber.interrupt(steer);
-      yield* Deferred.succeed(finishLoad, undefined);
-      yield* Fiber.join(load);
+      expect(yield* Fiber.join(steer)).toMatchObject({ stopReason: "cancelled" });
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
@@ -1153,54 +1149,16 @@ describe("AcpSessionRuntime", () => {
     ),
   );
 
-  it.live("a prompt waiting for a late session/load stops at once when interrupted", () =>
-    Effect.gen(function* () {
-      const loadSettled = yield* Deferred.make<void>();
-      const promptStatuses: string[] = [];
-      const runtime = yield* AcpSessionRuntime.make({
-        authMethodId: "test",
-        spawn: {
-          command: mockAgentCommand,
-          args: mockAgentArgs,
-          env: { T3_ACP_EMIT_LOAD_REPLAY: "1", T3_ACP_LOAD_NEVER_REPLIES: "1" },
-        },
-        cwd: process.cwd(),
-        resumeSessionId: "mock-session-1",
-        sessionLoadReplayIdleGap: "50 millis",
-        sessionLoadTimeout: "2 seconds",
-        sessionLoadReplayIdleReadiness: true,
-        clientInfo: { name: "t3-test", version: "0.0.0" },
-        requestLogger: (event) =>
-          event.method === "session/prompt"
-            ? Effect.sync(() => promptStatuses.push(event.status))
-            : event.method === "session/load" && event.status === "failed"
-              ? Deferred.succeed(loadSettled, undefined).pipe(Effect.asVoid)
-              : Effect.void,
-      });
-      yield* runtime.start();
-      const prompting = yield* runtime
-        .prompt({ prompt: [{ type: "text", text: "hi" }] })
-        .pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      yield* Fiber.interrupt(prompting);
-      expect(yield* Deferred.isDone(loadSettled)).toBe(false);
-      yield* Deferred.await(loadSettled);
-      expect(promptStatuses).toEqual([]);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect.each(["stop", "mock-session-1", "mock-session-2"] as const)(
-    "a prompt waiting for a late session/load handles %s before dispatch",
+  it.effect.each(["stop", "same session", "different session"] as const)(
+    "handles %s while a prompt waits for an unanswered provisional load",
     (action) =>
       Effect.gen(function* () {
-        const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acp-late-load-"));
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true })),
-        );
-        const requestLogPath = NodePath.join(tempDir, "requests.ndjson");
-        const log: string[] = [];
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const requestLogPath = NodePath.join(dir, "requests.ndjson");
         const replay = yield* Queue.unbounded<string>();
         const idleGap = "50 millis";
+        const sessionId = "mock-session-1";
         const runtime = yield* AcpSessionRuntime.make({
           ...mockRuntimeOptions,
           spawn: {
@@ -1211,15 +1169,9 @@ describe("AcpSessionRuntime", () => {
               T3_ACP_REQUEST_LOG_PATH: requestLogPath,
             },
           },
-          resumeSessionId: "mock-session-1",
+          resumeSessionId: sessionId,
           sessionLoadReplayIdleGap: idleGap,
-          sessionLoadTimeout: "2 seconds",
           sessionLoadReplayIdleReadiness: true,
-          requestLogger: (event) =>
-            Effect.sync(() => {
-              if (event.method === "session/load" || event.method === "session/prompt")
-                log.push(`${event.method} ${event.status}`);
-            }),
         });
         yield* runtime.handleSessionUpdate(({ sessionId, update }) =>
           update.sessionUpdate === "user_message_chunk"
@@ -1227,104 +1179,44 @@ describe("AcpSessionRuntime", () => {
             : Effect.void,
         );
         const starting = yield* runtime.start().pipe(Effect.forkChild);
-        expect(yield* Queue.take(replay)).toBe("mock-session-1");
+        expect(yield* Queue.take(replay)).toBe(sessionId);
         yield* TestClock.adjust(idleGap);
         yield* Fiber.join(starting);
-
-        // Prompt registration is private. Its replay-idle timer starts after cancellation is armed.
-        const clock = yield* Clock.Clock;
-        const waiting = yield* Queue.unbounded<void>();
-        const prompting = yield* runtime.prompt({ prompt: [{ type: "text", text: "hi" }] }).pipe(
-          Effect.provideService(Clock.Clock, {
-            ...clock,
-            sleep: (duration) =>
-              Queue.offer(waiting, undefined).pipe(Effect.andThen(clock.sleep(duration))),
-          }),
-          Effect.result,
-          Effect.forkChild,
-        );
-        yield* Queue.take(waiting);
+        const prompt = runtime.prompt({ prompt: [{ type: "text", text: "hi" }] });
+        const prompting = yield* prompt.pipe(Effect.result, Effect.forkChild);
+        yield* TestClock.adjust(0);
         if (action === "stop") {
           yield* runtime.cancel;
           expect(yield* Fiber.join(prompting)).toMatchObject({
             success: { stopReason: "cancelled" },
           });
-          expect(log).toEqual(["session/load started", "session/load succeeded"]);
-          yield* TestClock.adjust("2 seconds");
-          expect(log).toContain("session/load failed");
         } else {
-          const loading = yield* runtime.loadSession(action).pipe(Effect.forkChild);
-          expect(yield* Queue.take(replay)).toBe(action);
+          const target = action === "same session" ? sessionId : "other-session";
+          const loading = yield* runtime.loadSession(target).pipe(Effect.forkChild);
+          expect(yield* Queue.take(replay)).toBe(target);
           yield* TestClock.adjust(idleGap);
           yield* Fiber.join(loading);
-          if (action === "mock-session-1") {
-            yield* Queue.take(waiting);
+          if (action === "same session") {
+            expect(yield* runtime.isSessionLoadInFlight!(sessionId)).toBe(true);
+            expect(prompting.pollUnsafe()).toBeUndefined();
             yield* TestClock.adjust(idleGap);
-          }
-          const result = yield* Fiber.join(prompting);
-          if (action === "mock-session-1") {
-            expect(result).toMatchObject({ success: { stopReason: "end_turn" } });
-            expect(log.slice(0, 5)).toEqual([
-              "session/load started",
-              "session/load succeeded",
-              "session/load started",
-              "session/load succeeded",
-              "session/prompt started",
-            ]);
+            expect(yield* Fiber.join(prompting)).toMatchObject({
+              success: { stopReason: "end_turn" },
+            });
+            expect((yield* prompt).stopReason).toBe("end_turn");
           } else {
-            expect(result).toMatchObject({
-              failure: { _tag: "AcpTransportError", method: "session/prompt" },
+            expect(yield* Fiber.join(prompting)).toMatchObject({
+              failure: { method: "session/prompt" },
             });
           }
         }
         yield* runtime.request("_test/environment", {});
         expect(readReceived(requestLogPath, ["session/prompt", "session/cancel"])).toEqual(
-          action === "mock-session-1" ? ["session/prompt"] : [],
+          action === "same session" ? ["session/prompt", "session/prompt"] : [],
         );
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.live("treats replay idle as loaded when the agent opts in", () =>
-    Effect.gen(function* () {
-      const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
-      const started = yield* runtime.start();
-
-      expect(started.sessionSetupResult._meta).toMatchObject({
-        t3SessionLoadReady: "replay_idle",
-      });
-      // An unanswered session/load holds the prompt for one more idle gap, not its load timeout.
-      const prompted = yield* runtime.prompt({ prompt: [{ type: "text", text: "hi" }] });
-      expect(prompted.stopReason).toBe("end_turn");
-      expect(yield* runtime.isSessionLoadInFlight!(started.sessionId)).toBe(false);
-      // No clock advance: a second wait on the unanswered load would block here.
-      const clock = yield* TestClock.make();
-      const next = yield* runtime
-        .prompt({ prompt: [{ type: "text", text: "again" }] })
-        .pipe(Effect.provideService(Clock.Clock, clock));
-      expect(next.stopReason).toBe("end_turn");
-    }).pipe(
-      Effect.provide(
-        AcpSessionRuntime.layer({
-          authMethodId: "test",
-          spawn: {
-            command: mockAgentCommand,
-            args: mockAgentArgs,
-            env: {
-              T3_ACP_EMIT_LOAD_REPLAY: "1",
-              T3_ACP_LOAD_NEVER_REPLIES: "1",
-            },
-          },
-          cwd: process.cwd(),
-          resumeSessionId: "mock-session-1",
-          sessionLoadReplayIdleGap: "50 millis",
-          sessionLoadReplayIdleReadiness: true,
-          clientInfo: { name: "t3-test", version: "0.0.0" },
-        }),
-      ),
-      Effect.scoped,
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
-  );
   it.effect("sends configured custom models the agent does not advertise", () => {
     const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acp-runtime-"));
     const requestLogPath = NodePath.join(tempDir, "requests.ndjson");

@@ -1328,25 +1328,23 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const sessionLoadSemaphore = yield* Semaphore.make(1);
   const promptDispatchSemaphore = yield* Semaphore.make(1);
   const activePromptRef = yield* Ref.make<Option.Option<AcpActivePrompt>>(Option.none());
+  let wirePrompts = 0;
   const assistantUpdatesOpenRef = yield* Ref.make(true);
   const sessionLoadGateRef = yield* Ref.make<Option.Option<SessionLoadGate>>(Option.none());
   // When replay idle makes a loaded session usable first, the agent's real
   // session/load response is still pending; it is adopted once it arrives.
-  const lateSessionLoadRef = yield* Ref.make<
-    Option.Option<{
-      readonly payload: EffectAcpSchema.LoadSessionRequest;
-      readonly provisional: EffectAcpSchema.LoadSessionResponse;
-      readonly adopted: Deferred.Deferred<void>;
-      readonly response: Fiber.Fiber<
-        Option.Option<EffectAcpSchema.LoadSessionResponse>,
-        EffectAcpErrors.AcpError
-      >;
-    }>
-  >(Option.none());
-  const isLateLoad = (sessionId: string) =>
-    Ref.get(lateSessionLoadRef).pipe(
-      Effect.map(Option.exists((late) => late.payload.sessionId === sessionId)),
-    );
+  let lateSessionLoad:
+    | {
+        readonly payload: EffectAcpSchema.LoadSessionRequest;
+        readonly provisional: EffectAcpSchema.LoadSessionResponse;
+        readonly adopted: Deferred.Deferred<void>;
+        readonly response: Fiber.Fiber<
+          Option.Option<EffectAcpSchema.LoadSessionResponse>,
+          EffectAcpErrors.AcpError
+        >;
+      }
+    | undefined;
+  const replayIdleGap = options.sessionLoadReplayIdleGap ?? defaultSessionLoadReplayIdleGap;
   const waitingPromptStopRef = yield* Ref.make<Option.Option<Deferred.Deferred<void>>>(
     Option.none(),
   );
@@ -1890,7 +1888,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           return;
         }
         if (
-          (yield* isLateLoad(notification.sessionId)) &&
+          lateSessionLoad?.payload.sessionId === notification.sessionId &&
           notification.update.sessionUpdate !== "config_option_update" &&
           notification.update.sessionUpdate !== "current_mode_update"
         )
@@ -2079,54 +2077,36 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     return nextState;
   });
 
-  const cancelLateSessionLoad = Ref.getAndSet(lateSessionLoadRef, Option.none()).pipe(
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.void,
-        onSome: (late) =>
-          Deferred.succeed(late.adopted, undefined).pipe(
-            Effect.andThen(Fiber.interrupt(late.response)),
-          ),
-      }),
-    ),
-    Effect.asVoid,
-  );
+  const cancelLateSessionLoad = Effect.gen(function* () {
+    const late = lateSessionLoad;
+    if (!late) return;
+    lateSessionLoad = undefined;
+    yield* Deferred.succeed(late.adopted, undefined);
+    yield* Fiber.interrupt(late.response);
+  });
 
-  // Replay idle does not prove history is over, so a prompt gives the pending session/load
-  // one more idle gap to answer; past that the agent may never answer (Grok), and the prompt
-  // goes out and ends the quarantine. A load that replaces it meanwhile is waited out too.
-  // A stop during the wait has no prompt to cancel yet, so it resolves the wait instead.
+  // Grok can leave a load unanswered. Give each replacement load one idle gap before dispatch.
   const awaitLateSessionLoad = Effect.fnUntraced(function* (
     dispatch: Effect.Effect<AcpActivePrompt | null, EffectAcpErrors.AcpError>,
-    stop: Deferred.Deferred<void>,
     sessionId?: string,
   ) {
     let expired: Deferred.Deferred<void> | undefined;
     while (true) {
       const result = yield* sessionLoadSemaphore.withPermit(
         Effect.gen(function* () {
-          const late = yield* Ref.get(lateSessionLoadRef);
+          const late = lateSessionLoad;
           if (
-            Option.isSome(late) &&
-            late.value.adopted !== expired &&
-            (sessionId === undefined || late.value.payload.sessionId === sessionId)
+            late !== undefined &&
+            late.adopted !== expired &&
+            (sessionId === undefined || late.payload.sessionId === sessionId)
           ) {
-            return { wait: late.value.adopted };
+            return { wait: late.adopted };
           }
           return { active: yield* dispatch };
         }),
       );
       if ("active" in result) return result.active;
-      const settled = yield* Effect.acquireUseRelease(
-        Ref.set(waitingPromptStopRef, Option.some(stop)),
-        () =>
-          Deferred.await(result.wait).pipe(
-            Effect.timeoutOption(
-              options.sessionLoadReplayIdleGap ?? defaultSessionLoadReplayIdleGap,
-            ),
-          ),
-        () => Ref.set(waitingPromptStopRef, Option.none()),
-      );
+      const settled = yield* Deferred.await(result.wait).pipe(Effect.timeoutOption(replayIdleGap));
       if (Option.isNone(settled)) expired = result.wait;
     }
   });
@@ -2139,22 +2119,20 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     // Notifications counted after this baseline are newer than the response.
     provisionalChangeCount?: number,
   ) {
-    const late = yield* Ref.get(lateSessionLoadRef);
-    if (Option.isNone(late) || late.value.provisional !== started.sessionSetupResult) {
+    const late = lateSessionLoad;
+    if (!late || late.provisional !== started.sessionSetupResult) {
       return;
     }
-    const { payload, response: lateFiber } = late.value;
+    const { payload, response: lateFiber } = late;
     const provisionalConfigOptions = yield* SubscriptionRef.get(configOptionsRef);
     const provisionalModeState = yield* Ref.get(modeStateRef);
     const baselineChangeCount = provisionalChangeCount ?? (yield* Ref.get(sessionChangeCountRef));
     const adoptLateResponse = Effect.fn("AcpSessionRuntime.adoptLateSessionLoad")(function* (
       response: EffectAcpSchema.LoadSessionResponse,
     ) {
-      const current = yield* Ref.get(lateSessionLoadRef);
       const startState = yield* Ref.get(startStateRef);
       if (
-        Option.isNone(current) ||
-        current.value.response !== lateFiber ||
+        lateSessionLoad !== late ||
         startState._tag !== "Started" ||
         startState.result !== started ||
         (yield* Ref.get(stoppingRef)) ||
@@ -2188,11 +2166,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       yield* Queue.offer(eventQueue, { _tag: "SessionSetupAdopted", result });
     });
     const clearMatchingLoad = Effect.gen(function* () {
-      const current = yield* Ref.get(lateSessionLoadRef);
-      if (Option.isSome(current) && current.value.response === lateFiber) {
-        yield* Ref.set(lateSessionLoadRef, Option.none());
-      }
-      yield* Deferred.succeed(late.value.adopted, undefined);
+      if (lateSessionLoad === late) lateSessionLoad = undefined;
+      yield* Deferred.succeed(late.adopted, undefined);
     });
     yield* Fiber.join(lateFiber).pipe(
       Effect.flatMap((response) =>
@@ -2240,9 +2215,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         active: true,
         sessionId,
         lastActivityAtMillis: undefined,
-        idleGap: Duration.fromInputUnsafe(
-          options.sessionLoadReplayIdleGap ?? defaultSessionLoadReplayIdleGap,
-        ),
+        idleGap: Duration.fromInputUnsafe(replayIdleGap),
         initializeResult,
       }),
     ).pipe(
@@ -2296,23 +2269,17 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         );
         const loadOrReplayIdle =
           options.sessionLoadReplayIdleReadiness === true
-            ? Effect.gen(function* () {
-                const idleFiber = yield* waitForSessionLoadReplayIdle({
-                  gateRef: sessionLoadGateRef,
-                }).pipe(Effect.forkIn(runtimeScope));
-                return yield* Effect.raceFirst(
-                  awaitResponse,
-                  Fiber.join(idleFiber).pipe(
-                    Effect.map((response) => Option.some({ response, provisional: true })),
-                  ),
-                ).pipe(Effect.ensuring(Fiber.interrupt(idleFiber).pipe(Effect.ignore)));
-              })
+            ? Effect.raceFirst(
+                awaitResponse,
+                waitForSessionLoadReplayIdle({ gateRef: sessionLoadGateRef }).pipe(
+                  Effect.map((response) => Option.some({ response, provisional: true })),
+                ),
+              )
             : awaitResponse;
         const loaded = yield* loadOrReplayIdle.pipe(
-          Effect.timeoutOption(sessionLoadTimeout),
           Effect.flatMap((result) =>
             Effect.fromOption(
-              Option.flatten(result),
+              result,
               () =>
                 new EffectAcpErrors.AcpTransportError({
                   operation: "call-rpc",
@@ -2347,16 +2314,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
         const response = yield* mergeGateConfigOptions(loaded.response);
         if (loaded.provisional) {
-          const adopted = yield* Deferred.make<void>();
-          yield* Ref.set(
-            lateSessionLoadRef,
-            Option.some({
-              adopted,
-              payload: loadPayload,
-              provisional: response,
-              response: responseFiber,
-            }),
-          );
+          lateSessionLoad = {
+            adopted: yield* Deferred.make<void>(),
+            payload: loadPayload,
+            provisional: response,
+            response: responseFiber,
+          };
         }
         return response;
       }),
@@ -2365,14 +2328,15 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const runResumeSession = (
     resumePayload: EffectAcpSchema.ResumeSessionRequest,
     initializeResult: EffectAcpSchema.InitializeResponse,
-    request: Effect.Effect<EffectAcpSchema.ResumeSessionResponse, EffectAcpErrors.AcpError>,
-  ): Effect.Effect<EffectAcpSchema.ResumeSessionResponse, EffectAcpErrors.AcpError> =>
+  ) =>
     withSessionLoadGate(
       resumePayload.sessionId,
       initializeResult,
-      runLoggedRequest("session/resume", resumePayload, request).pipe(
-        Effect.flatMap(mergeGateConfigOptions),
-      ),
+      runLoggedRequest(
+        "session/resume",
+        resumePayload,
+        withStartupTimeout("session/resume", acp.agent.resumeSession(resumePayload)),
+      ).pipe(Effect.flatMap(mergeGateConfigOptions)),
     );
 
   const setConfigOption = (
@@ -2597,11 +2561,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...additionalDirectories,
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.ResumeSessionRequest;
-          sessionSetupResult = yield* runResumeSession(
-            resumePayload,
-            initializeResult,
-            withStartupTimeout("session/resume", acp.agent.resumeSession(resumePayload)),
-          );
+          sessionSetupResult = yield* runResumeSession(resumePayload, initializeResult);
         } else {
           return yield* new EffectAcpErrors.AcpRequestError({
             code: -32601,
@@ -2690,6 +2650,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                   }),
                 ),
               ),
+              Effect.onError(() => cancelLateSessionLoad),
               sessionLoadSemaphore.withPermit,
               Effect.onError((cause) =>
                 Deferred.failCause(deferred, cause).pipe(
@@ -2830,7 +2791,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       const gate = yield* Ref.get(sessionLoadGateRef);
       return (
         (Option.isSome(gate) && gate.value.active && gate.value.sessionId === sessionId) ||
-        (yield* isLateLoad(sessionId))
+        lateSessionLoad?.payload.sessionId === sessionId
       );
     }),
     getModeState: Ref.get(modeStateRef),
@@ -2848,6 +2809,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           return runLoadSessionWithReplayIdle(requestPayload, started.initializeResult).pipe(
             Effect.flatMap((response) => adoptSession(sessionId, response)),
             Effect.tap((started) => followLateSessionLoad(started)),
+            Effect.onError(() => cancelLateSessionLoad),
             sessionLoadSemaphore.withPermit,
           );
         }),
@@ -2861,11 +2823,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...sessionSetupFields(started.initializeResult),
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
           } satisfies EffectAcpSchema.ResumeSessionRequest;
-          return runResumeSession(
-            requestPayload,
-            started.initializeResult,
-            withStartupTimeout("session/resume", acp.agent.resumeSession(requestPayload)),
-          ).pipe(
+          return runResumeSession(requestPayload, started.initializeResult).pipe(
             Effect.flatMap((response) => adoptSession(sessionId, response)),
             sessionLoadSemaphore.withPermit,
           );
@@ -3028,10 +2986,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
               assistantSegmentRef,
             });
             yield* Ref.set(assistantUpdatesOpenRef, true);
-            if (Option.isSome(yield* Ref.get(lateSessionLoadRef))) {
-              yield* Ref.update(sessionChangeCountRef, (count) => count + 1);
-              yield* cancelLateSessionLoad;
-            }
+            yield* cancelLateSessionLoad;
             const requestPayload = {
               sessionId: started.sessionId,
               ...payload,
@@ -3048,8 +3003,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                   Effect.ensuring(Deferred.succeed(queued, undefined)),
                 ),
             ).pipe(Effect.forkIn(runtimeScope));
+            wirePrompts += 1;
+            fiber.addObserver(() => {
+              wirePrompts = Math.max(0, wirePrompts - 1);
+            });
             const active = { fiber, completed, queued } satisfies AcpActivePrompt;
             yield* Ref.set(activePromptRef, Option.some(active));
+            yield* Ref.set(waitingPromptStopRef, Option.none());
             if (promptOptions?.dispatched) {
               yield* Deferred.succeed(promptOptions.dispatched, undefined);
             }
@@ -3059,10 +3019,22 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             notificationSemaphore.withPermit,
             promptDispatchSemaphore.withPermit,
           );
-          const activePrompt = yield* Effect.raceFirst(
-            awaitLateSessionLoad(dispatch, stop, sessionId),
-            Deferred.await(stop).pipe(Effect.as(null)),
-          );
+          const activePrompt =
+            (yield* Effect.acquireUseRelease(
+              notificationSemaphore.withPermit(Ref.set(waitingPromptStopRef, Option.some(stop))),
+              () =>
+                Effect.raceFirst(
+                  awaitLateSessionLoad(dispatch, sessionId),
+                  Deferred.await(stop).pipe(Effect.as(null)),
+                ),
+              () =>
+                notificationSemaphore.withPermit(
+                  Ref.update(
+                    waitingPromptStopRef,
+                    Option.filter((current) => current !== stop),
+                  ),
+                ),
+            )) ?? Option.getOrNull(yield* Ref.get(activePromptRef));
           if (activePrompt == null)
             return {
               _tag: "Settled" as const,
@@ -3088,11 +3060,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
               const active = yield* Ref.get(activePromptRef);
               if (Option.isNone(active)) return;
               const activePrompt = active.value;
-              if (Exit.isSuccess(result) && result.value._tag === "Released") {
-                yield* Ref.set(activePromptRef, Option.none());
-                yield* Deferred.succeed(activePrompt.completed, undefined);
-                return;
-              }
               if (
                 options.cancelBehavior === "wait-for-prompt" &&
                 Exit.isFailure(result) &&
@@ -3106,7 +3073,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                   }),
                 );
               }
-              yield* Fiber.interrupt(activePrompt.fiber).pipe(Effect.ignore);
+              if (Exit.isFailure(result) || result.value._tag !== "Released") {
+                yield* Fiber.interrupt(activePrompt.fiber);
+              }
               yield* Ref.set(activePromptRef, Option.none());
               yield* Deferred.succeed(activePrompt.completed, undefined);
             }),
@@ -3131,7 +3100,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           const waiting = yield* Ref.get(waitingPromptStopRef);
           if (Option.isNone(waiting)) return false;
           yield* Deferred.succeed(waiting.value, undefined);
-          return Option.isNone(yield* Ref.get(activePromptRef));
+          return wirePrompts === 0;
         }),
       );
       if (stoppedBeforeDispatch) return;

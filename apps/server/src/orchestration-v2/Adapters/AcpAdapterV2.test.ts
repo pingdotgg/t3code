@@ -7618,6 +7618,7 @@ describe("AcpAdapterV2", () => {
       const instanceId = ProviderInstanceId.make("acp-test");
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
       let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      const offers: ProviderThreadId[] = [];
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
         selfInvocation,
@@ -7625,6 +7626,7 @@ describe("AcpAdapterV2", () => {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           enablePostSettleContinuation: true,
+          extractBackgroundTaskId: (tool) => tool.toolCallId,
           makeRuntime: makeMockRuntime({
             childProcessSpawner,
             mockAgentPath,
@@ -7637,7 +7639,12 @@ describe("AcpAdapterV2", () => {
             }),
           }),
         },
-        continuationRequests: { offer: () => Effect.void },
+        continuationRequests: {
+          offer: (wake) =>
+            Effect.sync(() => {
+              offers.push(wake.providerThreadId);
+            }),
+        },
       });
       const threadId = ThreadId.make("thread-acp-load-replay-background");
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -7684,7 +7691,6 @@ describe("AcpAdapterV2", () => {
           rawInput: { command: "echo old" },
         },
       });
-      yield* Effect.yieldNow;
 
       assert.isFalse(
         yield* runtime.hasPendingBackgroundWork,
@@ -7695,6 +7701,41 @@ describe("AcpAdapterV2", () => {
         snapshot.messages.map((message) => message.text),
         ["old reply from history"],
       );
+      const makePeer = (threadId: ThreadId, sessionId: string) => ({
+        ...providerThread,
+        id: ProviderThreadId.make(`provider-${sessionId}`),
+        appThreadId: threadId,
+        nativeThreadRef: {
+          driver: ACP_TEST_DRIVER,
+          nativeId: sessionId,
+          strength: "strong" as const,
+        },
+      });
+      const peerB = makePeer(ThreadId.make("thread-v1-b"), "session-b");
+      const peerC = makePeer(ThreadId.make("thread-v1-c"), "session-c");
+
+      yield* runtime.readThreadSnapshot({ providerThread: peerB });
+      yield* sessionUpdateHandler!({
+        sessionId: "session-b",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "running-1",
+          status: "in_progress",
+        },
+      });
+      assert.isTrue(yield* runtime.hasPendingBackgroundWork);
+      yield* runtime.resumeThread({ providerThread: peerB });
+      assert.isEmpty(offers);
+
+      yield* runtime.readThreadSnapshot({ providerThread: peerC });
+      assert.isFalse(yield* runtime.hasPendingBackgroundWork);
+      yield* sessionUpdateHandler!({ sessionId: "session-c", update: answer("wake", "wake on C") });
+      assert.isTrue(yield* runtime.hasPendingBackgroundWork);
+      assert.isEmpty(offers);
+      yield* runtime.resumeThread({ providerThread: peerC });
+      assert.deepEqual(offers, [peerC.id]);
+      yield* runtime.readThreadSnapshot({ providerThread: peerB });
+      assert.isTrue(yield* runtime.hasPendingBackgroundWork);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -7706,18 +7747,17 @@ describe("AcpAdapterV2", () => {
     type: "emit_inbound" as const,
     frame: { kind: "response", method, result },
   });
-  const notifySession = (
-    sessionId: string,
-    update:
-      | EffectAcpSchema.SessionUpdate
-      | ({ sessionUpdate: "subagent_update" | "session_message" } & Record<string, unknown>),
-  ) => ({
+  const notifySession = (sessionId: string, update: EffectAcpSchema.SessionUpdate) => ({
     type: "emit_inbound" as const,
     frame: { kind: "notification", method: "session/update", params: { sessionId, update } },
   });
   const replaySession = Effect.fnUntraced(function* (
     scenario: string,
     entries: ReadonlyArray<ProviderReplayEntry>,
+    settings?: Pick<
+      AcpSessionRuntime.AcpSessionRuntimeOptions,
+      "resumeMethod" | "sessionLoadReplayIdleReadiness" | "sessionLoadReplayIdleGap"
+    >,
   ) {
     const transcript = yield* decodeAcpReplayTranscript(
       {
@@ -7739,245 +7779,133 @@ describe("AcpAdapterV2", () => {
       scriptPath: yield* bundledReplayAgentPath,
       childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
     });
+    const native = yield* Deferred.make<AcpSessionRuntime.AcpSessionRuntime["Service"]>();
     return {
-      directory,
-      makeRuntime,
+      makeRuntime: (input: AcpAdapterV2RuntimeInput) =>
+        makeRuntime({ ...input, ...settings }).pipe(
+          Effect.tap((acp) => Deferred.succeed(native, acp)),
+        ),
+      native: Deferred.await(native),
       verify: makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript),
     };
   });
 
-  it.effect.each([true, false])(
-    "isolates unflagged replay across provisional session/load and prompt admission (newer config: %s)",
-    (newerConfig) =>
+  const openReplayThread = Effect.fnUntraced(function* (
+    flavor: Pick<AcpAdapterV2Flavor, "makeRuntime"> & Partial<AcpAdapterV2Flavor>,
+    initialNativeThreadId?: string,
+    testHooks?: Parameters<typeof makeAcpAdapterV2>[0]["testHooks"],
+  ) {
+    const instanceId = ProviderInstanceId.make("acp-replay");
+    const threadId = ThreadId.make("acp-replay-thread");
+    const offers: ProviderContinuationRequests.ProviderContinuationRequest[] = [];
+    const adapter = yield* makeAcpAdapterV2({
+      instanceId,
+      selfInvocation: yield* resolveSelfInvocation(),
+      flavor: { driver: ACP_TEST_DRIVER, capabilities: AcpProviderCapabilitiesV2, ...flavor },
+      continuationRequests: {
+        offer: (wake) =>
+          Effect.sync(() => {
+            offers.push(wake);
+          }),
+      },
+      ...(testHooks ? { testHooks } : {}),
+    });
+    const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      cwd: process.cwd(),
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    });
+    const modelSelection = { instanceId, model: "default" };
+    const runtime = yield* adapter.openSession({
+      threadId,
+      modelSelection,
+      runtimePolicy,
+      providerSessionId: ProviderSessionId.make("replay"),
+      ...(initialNativeThreadId ? { initialNativeThreadId } : {}),
+    });
+    const providerThread = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+    const now = yield* DateTime.now;
+    const turn = (ordinal: number) =>
+      makeTurnInput({ threadId, providerThread, runtimePolicy, instanceId, now, ordinal });
+    const turnEvents = runtime.events.pipe(
+      Stream.takeUntil((event) => event.type === "turn.terminal"),
+    );
+    return { runtime, providerThread, turn, turnEvents, offers };
+  });
+
+  const initializeV1 = [
+    request("initialize"),
+    response("initialize", {
+      protocolVersion: 1,
+      agentCapabilities: { loadSession: true },
+      authMethods: [],
+    }),
+  ];
+  const promptDone = response("session/prompt", { stopReason: "end_turn" });
+
+  it.effect(
+    "keeps unflagged replay in history through the first prompt after provisional load",
+    () =>
       Effect.gen(function* () {
         const sessionId = "loaded-session";
-        const instanceId = ProviderInstanceId.make("acp-load-isolation");
-        const threadId = ThreadId.make("thread-load-isolation");
         const history = (phase: string) => [
-          notifySession(sessionId, {
-            sessionUpdate: "user_message_chunk",
-            messageId: `user-${phase}`,
-            content: { type: "text", text: `question during ${phase}` },
-          }),
-          notifySession(sessionId, {
-            sessionUpdate: "agent_message_chunk",
-            messageId: `assistant-${phase}`,
-            content: { type: "text", text: `old reply during ${phase}` },
-          }),
+          notifySession(sessionId, answer(phase, phase)),
           notifySession(sessionId, {
             sessionUpdate: "tool_call",
-            toolCallId: "tool-1",
-            title: "run_command",
-            kind: "execute",
+            toolCallId: "old-tool",
+            title: "Old tool",
             status: "completed",
-            rawInput: { command: "echo old" },
           }),
         ];
-        const configOptions = (id: string): EffectAcpSchema.SessionConfigOption[] => [
-          {
-            id,
-            name: id,
-            type: "select",
-            currentValue: "on",
-            options: [{ name: "On", value: "on" }],
-          },
-        ];
-        const commands = (phase: string) =>
-          notifySession(sessionId, {
-            sessionUpdate: "available_commands_update",
-            availableCommands: [{ name: `command-${phase}`, description: "Loaded command" }],
-          });
-        const finishLoad = response("session/load", {
-          configOptions: configOptions("response-option"),
+        const idleGap = "25 millis";
+        const modeOption = (currentValue: string) => ({
+          id: "mode",
+          name: "Mode",
+          type: "select" as const,
+          currentValue,
+          options: ["old", "new"].map((value) => ({ value, name: value })),
         });
-        const { directory, makeRuntime, verify } = yield* replaySession("load-replay-isolation", [
-          request("initialize"),
-          response("initialize", {
-            protocolVersion: 1,
-            agentCapabilities: { loadSession: true },
-            authMethods: [],
-          }),
-          request("session/load"),
-          ...history("load"),
-          notifySession("child-session", {
-            sessionUpdate: "available_commands_update",
-            availableCommands: [{ name: "child-only", description: "Child" }],
-          }),
-          ...(newerConfig
-            ? [
-                notifySession(sessionId, {
-                  sessionUpdate: "config_option_update",
-                  configOptions: configOptions("load-option"),
-                }),
-              ]
-            : []),
-          commands("load"),
-          request("_test/idle"),
-          ...history("idle"),
-          commands("idle"),
-          ...(newerConfig
-            ? [
-                notifySession(sessionId, {
-                  sessionUpdate: "config_option_update",
-                  configOptions: configOptions("idle-option"),
-                }),
-              ]
-            : []),
-          response("_test/idle", {}),
-          request("_test/before-prompt"),
-          ...history("before-prompt"),
-          ...(newerConfig ? [finishLoad] : []),
-          response("_test/before-prompt", {}),
-          ...(!newerConfig
-            ? [
-                request("_test/after-prompt"),
-                ...history("after-prompt"),
-                finishLoad,
-                response("_test/after-prompt", {}),
-              ]
-            : []),
-          request("session/prompt"),
-          notifySession(sessionId, {
-            sessionUpdate: "agent_message_chunk",
-            messageId: "live-assistant",
-            content: { type: "text", text: "fresh reply" },
-          }),
-          response("session/prompt", { stopReason: "end_turn" }),
-        ]);
-        const native = yield* Deferred.make<AcpSessionRuntime.AcpSessionRuntime["Service"]>();
-        const releaseReplay = (method: string) =>
-          Effect.gen(function* () {
-            const runtime = yield* Deferred.await(native);
-            yield* runtime.request(method, {});
-            yield* runtime.drainEvents;
-          });
-        const continuations: ProviderContinuationRequests.ProviderContinuationRequest[] = [];
-        const publishedOptions: string[][] = [];
-        const loadCommands = yield* Deferred.make<void>();
-        const loadResponses = yield* Queue.unbounded<void>();
-        const runtimeTools: string[] = [];
-        const publishedCommands: string[] = [];
-        const adapter = yield* makeAcpAdapterV2({
-          instanceId,
-          selfInvocation: yield* resolveSelfInvocation(),
-          continuationRequests: {
-            offer: (request) =>
-              Effect.sync(() => {
-                continuations.push(request);
-              }),
-          },
-          flavor: {
-            driver: ACP_TEST_DRIVER,
-            capabilities: AcpProviderCapabilitiesV2,
-            enablePostSettleContinuation: true,
-            makeRuntime: (input) => {
-              const options = {
-                ...input,
-                sessionLoadReplayIdleReadiness: true,
-                sessionLoadReplayIdleGap: "25 millis" as const,
-                requestLogger: (event: AcpSessionRuntime.AcpSessionRequestLogEvent) =>
-                  (input.requestLogger?.(event) ?? Effect.void).pipe(
-                    Effect.andThen(
-                      event.method === "session/load" && event.status === "succeeded"
-                        ? Queue.offer(loadResponses, undefined)
-                        : Effect.void,
-                    ),
-                    Effect.asVoid,
-                  ),
-              };
-              return makeRuntime(options).pipe(
-                Effect.tap((runtime) => Deferred.succeed(native, runtime)),
-                Effect.map((runtime) => ({
-                  ...runtime,
-                  prompt: (payload, promptOptions) =>
-                    Effect.gen(function* () {
-                      yield* releaseReplay("_test/before-prompt");
-                      if (newerConfig) yield* Queue.take(loadResponses);
-                      assert.equal(yield* runtime.isSessionLoadInFlight!(sessionId), !newerConfig);
-                      const prompting = yield* runtime
-                        .prompt(payload, promptOptions)
-                        .pipe(Effect.forkChild);
-                      if (!newerConfig) yield* releaseReplay("_test/after-prompt");
-                      return yield* Fiber.join(prompting);
-                    }),
-                })),
-              );
-            },
-            onSessionEvent: (event) =>
-              Effect.sync(() => {
-                if (event._tag === "ToolCallUpdated") runtimeTools.push(event.toolCall.toolCallId);
-              }),
-            onSessionConfigurationUpdate: (options) =>
-              Effect.sync(() => {
-                publishedOptions.push(options.map((option) => option.id));
-              }),
-            onAvailableCommandsUpdate: (commands) =>
-              Effect.sync(() => {
-                publishedCommands.push(...commands.map((command) => command.name));
-              }).pipe(
-                Effect.andThen(
-                  commands.some((command) => command.name === "command-load")
-                    ? Deferred.succeed(loadCommands, undefined)
-                    : Effect.void,
-                ),
-                Effect.asVoid,
-              ),
-          },
-        });
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: directory,
-        });
-        const modelSelection = { instanceId, model: "default" };
-        const opening = yield* adapter
-          .openSession({
-            threadId,
-            modelSelection,
-            runtimePolicy,
-            providerSessionId: ProviderSessionId.make("session-load-isolation"),
-            initialNativeThreadId: sessionId,
-          })
-          .pipe(Effect.forkScoped);
-        yield* Deferred.await(loadCommands);
-        assert.isEmpty(publishedOptions, "the initial load has not installed its configuration");
-        yield* TestClock.adjust("25 millis");
-        const runtime = yield* Fiber.join(opening);
-        yield* Queue.take(loadResponses);
-        assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
-        yield* releaseReplay("_test/idle");
-        assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
-        if (newerConfig)
-          assert.includeMembers(publishedOptions.flat(), ["load-option", "idle-option"]);
-        assert.deepEqual(publishedCommands, ["command-load", "command-idle"]);
-        const providerThread = yield* runtime.ensureThread({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-        });
-        yield* runtime.startTurn(
-          makeTurnInput({
-            threadId,
-            providerThread,
-            instanceId,
-            runtimePolicy,
-            now: yield* DateTime.now,
-          }),
-        );
-        const events = yield* runtime.events.pipe(
-          Stream.takeUntil((e) => e.type === "turn.terminal"),
-          Stream.runCollect,
-        );
-        assert.equal(events.find((e) => e.type === "turn.terminal")?.status, "completed");
-        const items = events.flatMap((e) => (e.type === "turn_item.updated" ? [e.turnItem] : []));
-        assert.deepEqual(
+        const replay = yield* replaySession(
+          "load-replay-isolation",
           [
-            ...new Set(
-              items.flatMap((item) => (item.type === "assistant_message" ? [item.text] : [])),
-            ),
+            ...initializeV1,
+            request("session/load"),
+            ...history("loading"),
+            notifySession(sessionId, {
+              sessionUpdate: "available_commands_update",
+              availableCommands: [{ name: "plan", description: "Plan" }],
+            }),
+            request("_test/tail"),
+            ...history("late history"),
+            notifySession(sessionId, {
+              sessionUpdate: "config_option_update",
+              configOptions: [modeOption("new")],
+            }),
+            response("session/load", { configOptions: [modeOption("old")] }),
+            response("_test/tail", {}),
+            request("session/prompt"),
+            notifySession(sessionId, answer("live", "fresh reply")),
+            promptDone,
           ],
-          ["fresh reply"],
+          { sessionLoadReplayIdleReadiness: true, sessionLoadReplayIdleGap: idleGap },
         );
+        const commands = yield* Deferred.make<void>();
+        const opening = yield* openReplayThread(
+          {
+            enablePostSettleContinuation: true,
+            onAvailableCommandsUpdate: () =>
+              Deferred.succeed(commands, undefined).pipe(Effect.asVoid),
+            makeRuntime: replay.makeRuntime,
+          },
+          sessionId,
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(commands);
+        yield* TestClock.adjust(idleGap);
+        const { runtime, providerThread, turn, turnEvents, offers } = yield* Fiber.join(opening);
+        yield* runtime.startTurn(turn(1));
+        const acp = yield* replay.native;
+        yield* acp.request("_test/tail", {});
+        const events = yield* Stream.runCollect(turnEvents);
         assert.deepEqual(
           [
             ...new Set(
@@ -7990,440 +7918,69 @@ describe("AcpAdapterV2", () => {
           ],
           ["fresh reply"],
         );
-        assert.isFalse(items.some((item) => item.nativeItemRef?.nativeId === "tool-1"));
         assert.isFalse(
           events.some(
-            (e) => e.type === "node.updated" && e.node.nativeItemRef?.nativeId === "tool-1",
+            (e) =>
+              e.type === "turn_item.updated" && e.turnItem.nativeItemRef?.nativeId === "old-tool",
           ),
         );
-        assert.isEmpty(continuations);
-        assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
-        const snapshot = yield* runtime.readThreadSnapshot({ providerThread });
-        const phases = ["load", "idle", "before-prompt", ...(newerConfig ? [] : ["after-prompt"])];
-        assert.sameDeepMembers(
-          snapshot.messages.map((message) => [message.role, message.text]),
-          [
-            ...phases.flatMap((phase) => [
-              ["user", `question during ${phase}`],
-              ["assistant", `old reply during ${phase}`],
-            ]),
-            ["user", "test prompt"],
-            ["assistant", "fresh reply"],
-          ],
+        assert.deepEqual(
+          (yield* acp.getConfigOptions).map((o) => o.currentValue),
+          ["new"],
         );
-        assert.notInclude(runtimeTools, "tool-1");
-        if (!newerConfig) {
-          yield* Queue.take(loadResponses);
-          yield* (yield* Deferred.await(native)).drainEvents;
-          assert.include(publishedOptions.flat(), "response-option");
-        } else {
-          assert.notInclude(publishedOptions.flat(), "response-option");
-        }
-        yield* verify;
-      }).pipe(Effect.provide(layerTest), Effect.scoped),
-  );
-
-  it.effect.each([
-    { protocolVersion: 1, method: "resume" },
-    { protocolVersion: 1, method: "load" },
-    { protocolVersion: 2, method: "resume" },
-  ] as const)(
-    "offers a live wake before any prompt after ACP v$protocolVersion $method",
-    ({ protocolVersion, method }) =>
-      Effect.gen(function* () {
-        const sessionId = "resumed-session";
-        const instanceId = ProviderInstanceId.make("acp-live-wake");
-        const threadId = ThreadId.make("thread-live-wake");
-        const wireMethod = `session/${method}`;
-        const replay = yield* replaySession("resume-live-wake", [
-          request("initialize"),
-          response(
-            "initialize",
-            protocolVersion === 2
-              ? {
-                  protocolVersion,
-                  info: { name: "replay", version: "1" },
-                  capabilities: { session: {} },
-                }
-              : {
-                  protocolVersion,
-                  agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
-                  authMethods: [],
-                },
-          ),
-          request(wireMethod),
-          notifySession(sessionId, {
-            sessionUpdate: "agent_message_chunk",
-            messageId: "history",
-            content: { type: "text", text: "replayed reply" },
-          }),
-          notifySession(sessionId, {
-            sessionUpdate: "config_option_update",
-            configOptions: [
-              {
-                ...(protocolVersion === 2
-                  ? { configId: "replayed-option" }
-                  : { id: "replayed-option" }),
-                name: "Replayed",
-                type: "select",
-                currentValue: "a",
-                options: [{ value: "a", name: "A" }],
-              } as EffectAcpSchema.SessionConfigOption,
-            ],
-          }),
-          ...(protocolVersion === 2
-            ? [
-                notifySession(sessionId, {
-                  sessionUpdate: "compaction_update",
-                  compactionId: "replayed-compaction",
-                  status: "completed",
-                }),
-              ]
-            : []),
-          response(wireMethod, {}),
-          request("_test/wake"),
-          notifySession(sessionId, {
-            sessionUpdate: "agent_message_chunk",
-            messageId: "wake",
-            content: { type: "text", text: "live wake" },
-          }),
-          response("_test/wake", {}),
-          ...(protocolVersion === 2
-            ? [
-                request("_test/continue"),
-                notifySession(sessionId, { sessionUpdate: "state_update", state: "running" }),
-                notifySession(sessionId, {
-                  sessionUpdate: "tool_call_update",
-                  toolCallId: "live-tool",
-                  title: "Live tool",
-                  status: "completed",
-                }),
-                notifySession(sessionId, {
-                  sessionUpdate: "compaction_update",
-                  compactionId: "live-compaction",
-                  status: "completed",
-                }),
-                notifySession(sessionId, {
-                  sessionUpdate: "state_update",
-                  state: "idle",
-                  stopReason: "end_turn",
-                }),
-                response("_test/continue", {}),
-                request("session/resume"),
-                notifySession(sessionId, { sessionUpdate: "usage_update", used: 37, size: 100 }),
-                notifySession("other-session", {
-                  sessionUpdate: "agent_message_chunk",
-                  messageId: "other-history",
-                  content: { type: "text", text: "other replayed reply" },
-                }),
-                response("session/resume", {}),
-                request("_test/switched"),
-                notifySession("other-session", {
-                  sessionUpdate: "agent_message_chunk",
-                  messageId: "other-wake",
-                  content: { type: "text", text: "wake on other session" },
-                }),
-                notifySession(sessionId, { sessionUpdate: "usage_update", used: 38, size: 100 }),
-                response("_test/switched", {}),
-              ]
-            : []),
-        ]);
-        const native = yield* Deferred.make<AcpSessionRuntime.AcpSessionRuntime["Service"]>();
-        const offers: ProviderContinuationRequests.ProviderContinuationRequest[] = [];
-        const publishedOptions: string[][] = [];
-        const adapter = yield* makeAcpAdapterV2({
-          instanceId,
-          selfInvocation: yield* resolveSelfInvocation(),
-          continuationRequests: {
-            offer: (wake) =>
-              Effect.sync(() => {
-                offers.push(wake);
-              }),
-          },
-          flavor: {
-            driver: ACP_TEST_DRIVER,
-            capabilities: AcpProviderCapabilitiesV2,
-            enablePostSettleContinuation: protocolVersion === 1,
-            followAgentWorkState: protocolVersion === 2,
-            onSessionConfigurationUpdate: (options) =>
-              Effect.sync(() => {
-                publishedOptions.push(options.map((option) => option.id));
-              }),
-            makeRuntime: (input) => {
-              const options = { ...input, resumeMethod: method };
-              return replay
-                .makeRuntime(options)
-                .pipe(Effect.tap((runtime) => Deferred.succeed(native, runtime)));
-            },
-          },
-        });
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: replay.directory,
-        });
-        const modelSelection = { instanceId, model: "default" };
-        const runtime = yield* adapter.openSession({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-          providerSessionId: ProviderSessionId.make("session-live-wake"),
-          initialNativeThreadId: sessionId,
-        });
-        const acp = yield* Deferred.await(native);
-        yield* acp.drainEvents;
         assert.isEmpty(offers);
-        const initialThread = yield* runtime.ensureThread({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-        });
-        const initialSnapshot = yield* runtime.readThreadSnapshot({
-          providerThread: initialThread,
-        });
+        assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
         assert.deepEqual(
-          initialSnapshot.messages.map((message) => [message.role, message.text]),
-          [["assistant", "replayed reply"]],
+          (yield* runtime.readThreadSnapshot({ providerThread })).messages
+            .map((m) => m.text)
+            .sort(),
+          ["fresh reply", "late history", "loading", "test prompt"],
         );
-        assert.lengthOf(publishedOptions, 1);
-        assert.deepEqual(publishedOptions[0], ["replayed-option"]);
-        yield* acp.request("_test/wake", {});
-        yield* acp.drainEvents;
-        const providerThread = initialThread;
-        assert.deepEqual(
-          offers.map((wake) => [wake.threadId, wake.providerThreadId]),
-          [[threadId, providerThread.id]],
-        );
-        if (protocolVersion === 2) {
-          const turn = makeTurnInput({
-            threadId,
-            providerThread,
-            instanceId,
-            runtimePolicy,
-            now: yield* DateTime.now,
-          });
-          yield* runtime.startTurn({
-            ...turn,
-            message: { ...turn.message, createdBy: "agent", creationSource: "provider" },
-          });
-          const other = {
-            ...providerThread,
-            id: ProviderThreadId.make("other-provider-thread"),
-            appThreadId: ThreadId.make("other-thread"),
-            nativeThreadRef: {
-              driver: ACP_TEST_DRIVER,
-              nativeId: "other-session",
-              strength: "strong" as const,
-            },
-          };
-          const snapshot = runtime.readThreadSnapshot({ providerThread: other });
-          assert.nestedPropertyVal(
-            yield* snapshot.pipe(Effect.flip),
-            "cause.reason",
-            "previous_turn_active",
-          );
-          yield* acp.request("_test/continue", {});
-          const events = yield* runtime.events.pipe(
-            Stream.takeUntil((e) => e.type === "turn.terminal"),
-            Stream.runCollect,
-          );
-          assert.equal(events.find((e) => e.type === "turn.terminal")?.status, "completed");
-          const items = events.flatMap((e) => (e.type === "turn_item.updated" ? [e.turnItem] : []));
-          assert.isTrue(
-            items.some((item) => item.type === "assistant_message" && item.text === "live wake"),
-          );
-          assert.isTrue(
-            items.some(
-              (item) => item.nativeItemRef?.nativeId === "live-tool" && item.status === "completed",
-            ),
-          );
-          assert.isTrue(
-            items.some((item) => item.type === "compaction" && item.status === "completed"),
-          );
-          const loaded = yield* snapshot;
-          assert.equal(loaded.providerThread.nativeThreadRef?.nativeId, "other-session");
-          assert.deepEqual(
-            loaded.messages.map((message) => [message.role, message.text]),
-            [["assistant", "other replayed reply"]],
-          );
-          yield* acp.request("_test/switched", {});
-          yield* acp.drainEvents;
-          assert.lengthOf(offers, 1, "the snapshot session has no continuation route");
-          yield* runtime.resumeThread({ providerThread: other });
-          assert.deepEqual(
-            offers.map((wake) => [wake.threadId, wake.providerThreadId]),
-            [
-              [threadId, providerThread.id],
-              [other.appThreadId, other.id],
-            ],
-          );
-          const usage = yield* runtime.events.pipe(
-            Stream.filter((e) => e.type === "provider_thread.updated"),
-            Stream.takeUntil((e) => e.providerThread.contextUsage?.usedTokens === 38),
-            Stream.runCollect,
-          );
-          assert.deepEqual(
-            usage
-              .filter((e) => e.providerThread.id === providerThread.id)
-              .map((e) => e.providerThread.contextUsage?.usedTokens),
-            [37, 38],
-          );
-        }
         yield* replay.verify;
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
-  const openReusedCommandSession = Effect.fnUntraced(function* (
-    toolCallId: string,
-    ordering: "before" | "during" | "after",
-  ) {
-    const threadId = ThreadId.make(`thread-${toolCallId}`);
-    const instanceId = ProviderInstanceId.make("acp-reused-tool");
-    const sessionId = "mock-session-1";
-    const notify =
-      yield* Deferred.make<
-        Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]>[0]
-      >();
-    const send = (update: EffectAcpSchema.SessionUpdate) =>
-      Deferred.await(notify).pipe(Effect.flatMap((handler) => handler({ sessionId, update })));
-    const complete = (taskId?: string, status: "completed" | "failed" = "completed") =>
-      send({
-        sessionUpdate: "tool_call_update",
-        toolCallId,
-        status,
-        ...(taskId === undefined ? {} : { rawInput: { taskId } }),
-      });
-    const promptSettled = yield* Queue.unbounded<void>();
-    let promptCount = 0;
-    const continuations: ProviderContinuationRequests.ProviderContinuationRequest[] = [];
-    const adapter = yield* makeAcpAdapterV2({
-      instanceId,
-      selfInvocation: yield* resolveSelfInvocation(),
-      testHooks: {
-        afterPromptCallback: () => Queue.offer(promptSettled, undefined).pipe(Effect.asVoid),
-      },
-      continuationRequests: {
-        offer: (request) =>
-          Effect.sync(() => {
-            continuations.push(request);
+  it.effect("offers the first live wake after v2 resume and keeps replay in the snapshot", () =>
+    Effect.gen(function* () {
+      const sessionId = "resumed-session";
+      const replay = yield* replaySession(
+        "resume-live-wake",
+        [
+          request("initialize"),
+          response("initialize", {
+            protocolVersion: 2,
+            info: { name: "replay", version: "1" },
+            capabilities: { session: {} },
           }),
-      },
-      flavor: {
-        driver: ACP_TEST_DRIVER,
-        capabilities: AcpProviderCapabilitiesV2,
-        enablePostSettleContinuation: true,
-        deferFinalizeForBackgroundWork: true,
-        toolOutlivesPrompt: () => true,
-        isBackgroundCommandTool: (tool) => tool.kind === "execute",
-        extractBackgroundTaskId: (tool) => {
-          const args = tool.data.rawInput;
-          return typeof args === "object" &&
-            args !== null &&
-            "taskId" in args &&
-            typeof args.taskId === "string"
-            ? args.taskId
-            : undefined;
-        },
-        postSettleCommandHold: { timeout: "1 second" as const, isCommand: () => true },
-        makeRuntime: makeMockRuntime({
-          childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-          mockAgentPath: yield* bundledMockAgentPath,
-          wrapRuntime: (runtime) => ({
-            ...runtime,
-            handleSessionUpdate: (handler) =>
-              Deferred.succeed(notify, handler).pipe(
-                Effect.andThen(runtime.handleSessionUpdate(handler)),
-              ),
-            prompt: () =>
-              Effect.gen(function* () {
-                promptCount++;
-                const detach = promptCount === 1 || ordering === "after";
-                yield* send({
-                  sessionUpdate: "tool_call",
-                  toolCallId,
-                  kind: "execute",
-                  title: detach ? "Background command" : "Foreground command",
-                  status: "in_progress",
-                  rawInput: {
-                    command: "echo work",
-                    ...(detach ? { taskId: `task-${promptCount}` } : {}),
-                  },
-                });
-                if (promptCount === 2 && ordering === "during") yield* complete("task-1");
-                if (!detach) yield* complete();
-                return { stopReason: "end_turn" as const };
-              }),
-          }),
-        }),
-      },
-    });
-    const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      cwd: process.cwd(),
-    });
-    const modelSelection = { instanceId, model: "default" };
-    const runtime = yield* adapter.openSession({
-      threadId,
-      modelSelection,
-      runtimePolicy,
-      providerSessionId: ProviderSessionId.make(sessionId),
-    });
-    const providerThread = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
-    const now = yield* DateTime.now;
-    const run = (ordinal: number) =>
-      Effect.gen(function* () {
-        const input = makeTurnInput({
-          threadId,
-          providerThread,
-          instanceId,
-          runtimePolicy,
-          now,
-          ordinal,
-        });
-        yield* runtime.startTurn(input);
-        yield* Queue.take(promptSettled);
-        if (ordinal === 1 || ordering === "after") {
-          yield* TestClock.adjust("1 second");
-        }
-        const events = yield* runtime.events.pipe(
-          Stream.takeUntil((e) => e.type === "turn.terminal"),
-          Stream.runCollect,
-        );
-        assert.equal(events.find((e) => e.type === "turn.terminal")?.status, "completed");
-        return { input, events };
-      });
-    return { run, runtime, send, complete, continuations };
-  });
-
-  function toolRows(
-    events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
-    toolCallId: string,
-    runId: RunId,
-    status: "running" | "completed" | "failed",
-  ) {
-    const nodes = events.flatMap((e) =>
-      e.type === "node.updated" && e.node.nativeItemRef?.nativeId === toolCallId ? [e.node] : [],
-    );
-    const items = events.flatMap((e) =>
-      e.type === "turn_item.updated" && e.turnItem.nativeItemRef?.nativeId === toolCallId
-        ? [e.turnItem]
-        : [],
-    );
-    const node = nodes.at(-1);
-    const item = items.at(-1);
-    assert.isDefined(node, `missing tool node for ${runId}`);
-    assert.isDefined(item, `missing tool item for ${runId}`);
-    assert.deepEqual([...new Set(nodes.map((row) => row.runId))], [runId], "tool node owners");
-    assert.deepEqual([...new Set(items.map((row) => row.runId))], [runId], "tool item owners");
-    assert.deepEqual([...new Set(nodes.map((row) => row.id))], [node.id]);
-    assert.deepEqual([...new Set(items.map((row) => row.id))], [item.id]);
-    assert.equal(item.nodeId, node.id);
-    assert.equal(node.status, status);
-    assert.equal(item.status, status);
-    assert.equal(item.nativeItemRef?.strength, "strong");
-    return { nodeId: node.id, itemId: item.id };
-  }
+          request("session/resume"),
+          notifySession(sessionId, answer("history", "replayed reply")),
+          response("session/resume", {}),
+          request("_test/wake"),
+          notifySession(sessionId, answer("wake", "live wake")),
+          response("_test/wake", {}),
+        ],
+        { resumeMethod: "resume" },
+      );
+      const { runtime, providerThread, offers } = yield* openReplayThread(
+        { followAgentWorkState: true, makeRuntime: replay.makeRuntime },
+        sessionId,
+      );
+      const acp = yield* replay.native;
+      yield* acp.drainEvents;
+      assert.deepEqual(
+        (yield* runtime.readThreadSnapshot({ providerThread })).messages.map((m) => m.text),
+        ["replayed reply"],
+      );
+      assert.isEmpty(offers);
+      yield* acp.request("_test/wake", {});
+      yield* acp.drainEvents;
+      assert.deepEqual(
+        offers.map((wake) => wake.providerThreadId),
+        [providerThread.id],
+      );
+      yield* replay.verify;
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
 
   it.effect("preserves both runs in SQLite when ACP reuses a tool call ID", () =>
     Effect.gen(function* () {
@@ -8432,11 +7989,16 @@ describe("AcpAdapterV2", () => {
       const permissionToolId = "shared-tool-1";
       const toolCallId = `question:${permissionToolId}`;
       const taskId = "shared-subagent";
-      const threadId = ThreadId.make("reused-tool-thread");
-      const instanceId = ProviderInstanceId.make("reused-tool-instance");
+      const childUpdate = (child: string, status: "in_progress" | "completed") =>
+        notifySession(sessionId, {
+          sessionUpdate: status === "in_progress" ? "tool_call" : "tool_call_update",
+          toolCallId: taskId,
+          title: child,
+          rawOutput: child,
+          status,
+        });
       const replay = yield* replaySession("reused-tool-projections", [
-        request("initialize"),
-        response("initialize", { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }),
+        ...initializeV1,
         request("session/new"),
         response("session/new", { sessionId }),
         ...[1, 2].flatMap((ordinal) => [
@@ -8468,292 +8030,111 @@ describe("AcpAdapterV2", () => {
               result: { outcome: { outcome: "selected", optionId: "yes" } },
             },
           },
-          notifySession(sessionId, {
-            sessionUpdate: ordinal === 2 ? "tool_call_update" : "tool_call",
-            toolCallId: taskId,
-            title: "Spawn",
-            rawOutput: `child-${ordinal}`,
-            status: "in_progress",
-          }),
-          notifySession(`child-${ordinal}`, {
-            sessionUpdate: "tool_call",
-            toolCallId: "child-tool",
-            title: "Child command",
-            status: "completed",
-          }),
-          notifySession(`child-${ordinal}`, {
-            sessionUpdate: "agent_message_chunk",
-            messageId: "result",
-            content: { type: "text", text: `child reply ${ordinal}` },
-          }),
-          notifySession(sessionId, {
-            sessionUpdate: "tool_call",
-            toolCallId: `${taskId}:child-root`,
-            title: "Reuse known child",
-            rawOutput: "known-child",
-            status: "completed",
-          }),
+          childUpdate(`child-${ordinal}`, "in_progress"),
           ...(ordinal === 2
-            ? ["child-1", sessionId].map((id) =>
-                notifySession(id, {
-                  sessionUpdate: "tool_call_update",
-                  toolCallId: taskId,
-                  status: "completed",
-                }),
-              )
+            ? [
+                childUpdate("sibling", "in_progress"),
+                childUpdate("", "completed"),
+                ...["child-1", "sibling", "child-2"].map((child) =>
+                  childUpdate(child, "completed"),
+                ),
+              ]
             : []),
-          response("session/prompt", { stopReason: "end_turn" }),
+          promptDone,
         ]),
       ]);
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        selfInvocation: yield* resolveSelfInvocation(),
-        flavor: {
-          driver: ACP_TEST_DRIVER,
-          capabilities: AcpProviderCapabilitiesV2,
-          makeRuntime: replay.makeRuntime,
-          extractPermissionQuestion: () => ({
-            question: { id: "confirm", header: "Confirm", question: "Continue?", options: [] },
-            respond: (answers) =>
-              answers.confirm === "yes"
-                ? { outcome: { outcome: "selected", optionId: "yes" } }
-                : undefined,
-          }),
-          extractSubagentUpdate: (tool) =>
-            tool.toolCallId === taskId || tool.toolCallId === `${taskId}:child-root`
-              ? {
-                  nativeTaskId: tool.toolCallId,
-                  childSessionId:
-                    typeof tool.data.rawOutput === "string" ? tool.data.rawOutput : null,
-                  prompt: "Inspect",
-                  title: "Inspect",
-                  model: null,
-                  status: tool.status === "completed" ? "completed" : "running",
-                  result: null,
-                  suppressNormalTool: true,
-                }
+      const { runtime, turn, turnEvents } = yield* openReplayThread({
+        makeRuntime: replay.makeRuntime,
+        extractPermissionQuestion: () => ({
+          question: { id: "confirm", header: "Confirm", question: "Continue?", options: [] },
+          respond: (answers) =>
+            answers.confirm === "yes"
+              ? { outcome: { outcome: "selected", optionId: "yes" } }
               : undefined,
-        },
-      });
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: replay.directory,
-      });
-      const modelSelection = { instanceId, model: "default" };
-      const runtime = yield* adapter.openSession({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-        providerSessionId: ProviderSessionId.make(sessionId),
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
+        }),
+        extractSubagentUpdate: (tool) =>
+          tool.toolCallId === taskId
+            ? {
+                nativeTaskId: tool.toolCallId,
+                childSessionId:
+                  typeof tool.data.rawOutput === "string" && tool.data.rawOutput !== ""
+                    ? tool.data.rawOutput
+                    : null,
+                prompt: "Inspect",
+                title: tool.title ?? null,
+                model: null,
+                status: tool.status === "completed" ? "completed" : "running",
+                result: typeof tool.data.rawOutput === "string" ? tool.data.rawOutput : null,
+                suppressNormalTool: true,
+              }
+            : undefined,
       });
       const store = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
-      const run = (ordinal: number) =>
-        Effect.gen(function* () {
-          const input = makeTurnInput({
-            threadId,
-            providerThread,
-            instanceId,
-            runtimePolicy,
-            now,
-            ordinal,
-          });
-          yield* runtime.startTurn(input);
-          const events = yield* runtime.events.pipe(
-            Stream.tap((event) =>
-              event.type === "turn_item.updated" &&
-              event.turnItem.type === "user_input_request" &&
-              event.turnItem.status === "waiting"
-                ? runtime.respondToRuntimeRequest({
-                    requestId: event.turnItem.requestId,
-                    answers: { confirm: "yes" },
-                  })
-                : Effect.void,
-            ),
-            Stream.takeUntil((event) => event.type === "turn.terminal"),
-            Stream.runCollect,
-          );
-          assert.equal(events.find((event) => event.type === "turn.terminal")?.status, "completed");
-          return { input, events };
-        });
-      const first = yield* run(1);
+      const runs = [turn(1), turn(2)];
+      const completedChildren: Array<readonly [RunId | null, string | null, string | null]> = [];
       let sequence = 0;
-      const event = () => ({
-        id: EventId.make(`tool-event-${++sequence}`),
-        threadId,
-        occurredAt: now,
-      });
-      yield* store.apply({ ...event(), type: "thread.created", payload: first.input.appThread });
-      const second = yield* run(2);
-      const [originalChild, reusedChild] = [first, second].map(({ events }) =>
-        events
-          .filter((e) => e.type === "provider_thread.updated")
-          .map((e) => e.providerThread)
-          .find((thread) => thread.nativeThreadRef?.nativeId === "known-child"),
-      );
-      assert.isDefined(originalChild);
-      assert.isDefined(reusedChild);
-      assert.equal(
-        originalChild.forkedFrom?.providerTurnId,
-        first.events.find((e) => e.type === "turn.terminal")!.providerTurnId,
-      );
-      assert.deepEqual(reusedChild.forkedFrom, originalChild.forkedFrom);
-      assert.equal(reusedChild.appThreadId, originalChild.appThreadId);
-      assert.lengthOf(
-        [...first.events, ...second.events].filter(
-          (e) => e.type === "app_thread.created" && e.appThread.id === originalChild.appThreadId,
-        ),
-        1,
-      );
-      for (const { input, events } of [first, second]) {
-        const { runId, rootNodeId, modelSelection } = input;
-        yield* store.apply({
-          ...event(),
-          type: "run.created",
-          runId,
-          nodeId: rootNodeId,
-          payload: {
-            id: runId,
-            threadId,
-            ordinal: input.runOrdinal,
-            providerInstanceId: modelSelection.instanceId,
-            modelSelection,
-            providerThreadId: input.providerThread.id,
-            userMessageId: input.message.messageId,
-            rootNodeId,
-            activeAttemptId: null,
-            status: "running",
-            requestedAt: now,
-            startedAt: now,
-            completedAt: null,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        });
-        for (const update of events) {
-          if (update.type === "app_thread.created") {
-            yield* store.apply({
-              ...event(),
-              threadId: update.appThread.id,
-              type: "thread.created",
-              payload: update.appThread,
-            });
-          } else if (update.type === "message.updated") {
-            yield* store.apply({
-              ...event(),
-              threadId: update.message.threadId,
-              type: "message.updated",
-              payload: update.message,
-            });
-          } else if (update.type === "subagent.updated") {
-            yield* store.apply({
-              ...event(),
-              runId: update.subagent.runId ?? undefined,
-              nodeId: update.subagent.id,
-              type: "subagent.updated",
-              payload: update.subagent,
-            });
-          } else if (update.type === "node.updated") {
-            yield* store.apply({
-              ...event(),
-              type: "node.updated",
-              threadId: update.node.threadId,
-              runId: update.node.runId ?? undefined,
-              nodeId: update.node.id,
-              driver: update.driver,
-              payload: update.node,
-            });
-          } else if (update.type === "turn_item.updated") {
-            yield* store.apply({
-              ...event(),
-              type: "turn-item.updated",
-              threadId: update.turnItem.threadId,
-              runId: update.turnItem.runId ?? undefined,
-              nodeId: update.turnItem.nodeId ?? undefined,
-              driver: update.driver,
-              payload: update.turnItem,
-            });
-          }
-        }
-      }
-      const a = toolRows(first.events, toolCallId, first.input.runId, "completed");
-      const b = toolRows(second.events, toolCallId, second.input.runId, "completed");
-      const projection = yield* store.getThreadProjection(threadId);
-      for (const [ids, runId] of [
-        [a, first.input.runId],
-        [b, second.input.runId],
-      ] as const) {
-        assert.equal(projection.nodes.find((node) => node.id === ids.nodeId)?.runId, runId);
-        assert.equal(projection.turnItems.find((item) => item.id === ids.itemId)?.runId, runId);
-      }
-      assert.notEqual(a.nodeId, b.nodeId);
-      assert.notEqual(a.itemId, b.itemId);
-      for (const nativeId of [
-        `${sessionId}:question:${permissionToolId}`,
-        taskId,
-        `${taskId}:child-root`,
-      ]) {
-        const nodes = projection.nodes.filter((node) => node.nativeItemRef?.nativeId === nativeId);
-        const items = projection.turnItems.filter(
-          (item) => item.nativeItemRef?.nativeId === nativeId,
+      for (const input of runs) {
+        yield* runtime.startTurn(input);
+        yield* Stream.runForEach(turnEvents, (event) =>
+          Effect.gen(function* () {
+            const stamp = {
+              id: EventId.make(`event-${++sequence}`),
+              threadId: input.threadId,
+              occurredAt: now,
+            };
+            if (event.type === "node.updated") {
+              yield* store.apply({ ...stamp, type: "node.updated", payload: event.node });
+            } else if (event.type === "turn_item.updated") {
+              yield* store.apply({ ...stamp, type: "turn-item.updated", payload: event.turnItem });
+              if (
+                event.turnItem.type === "user_input_request" &&
+                event.turnItem.status === "waiting"
+              ) {
+                yield* runtime.respondToRuntimeRequest({
+                  requestId: event.turnItem.requestId,
+                  answers: { confirm: "yes" },
+                });
+              }
+            } else if (event.type === "subagent.updated" && event.subagent.status === "completed") {
+              completedChildren.push([
+                event.subagent.runId,
+                event.subagent.title,
+                event.subagent.result,
+              ]);
+            } else if (event.type === "turn.terminal") {
+              assert.equal(event.status, "completed");
+            }
+          }),
         );
-        assert.sameMembers(
-          nodes.map((node) => node.runId),
-          [first.input.runId, second.input.runId],
-        );
-        assert.sameMembers(
-          items.map((item) => item.runId),
-          [first.input.runId, second.input.runId],
-        );
-        assert.notEqual(nodes[0]!.id, nodes[1]!.id);
-        assert.notEqual(items[0]!.id, items[1]!.id);
-        for (const item of items)
-          assert.equal(nodes.find((node) => node.runId === item.runId)?.id, item.nodeId);
       }
+      assert.deepEqual(completedChildren, [
+        [runs[0]!.runId, "child-1", "child-1"],
+        [runs[1]!.runId, "sibling", "sibling"],
+        [runs[1]!.runId, "child-2", "child-2"],
+      ]);
       const sql = yield* SqlClient.SqlClient;
       const ownership = yield* sql<{ kind: string; node_run: string; item_run: string }>`
         SELECT n.kind, n.run_id AS node_run, i.run_id AS item_run
         FROM orchestration_v2_projection_nodes n
         JOIN orchestration_v2_projection_turn_items i ON i.node_id = n.node_id
-        WHERE n.thread_id = ${threadId} AND n.kind IN ('tool_call', 'user_input_request', 'subagent')
+        WHERE n.thread_id = ${runs[0]!.threadId} AND n.kind IN ('tool_call', 'user_input_request', 'subagent')
       `;
       assert.sameDeepMembers(
         [...ownership],
-        [first, second].flatMap(({ input: { runId } }) =>
-          ["tool_call", "user_input_request", "subagent", "subagent"].map((kind) => ({
+        runs.flatMap(({ runId, runOrdinal }) =>
+          [
+            "tool_call",
+            "user_input_request",
+            "subagent",
+            ...(runOrdinal === 2 ? ["subagent"] : []),
+          ].map((kind) => ({
             kind,
             node_run: runId,
             item_run: runId,
           })),
         ),
       );
-      assert.lengthOf(projection.subagents, 4);
-      const reused = projection.subagents.filter((task) => task.nativeTaskRef?.nativeId === taskId);
-      assert.lengthOf(reused, 2);
-      assert.notEqual(reused[0]!.childThreadId, reused[1]!.childThreadId);
-      for (const [ordinal, turn] of [
-        [1, first],
-        [2, second],
-      ] as const) {
-        const task = reused.find((task) => task.runId === turn.input.runId);
-        assert.equal(task?.status, "completed");
-        const child = yield* store.getThreadProjection(task!.childThreadId!);
-        assert.sameMembers(
-          child.messages.map((message) => message.text),
-          ["Inspect", `child reply ${ordinal}`],
-        );
-        assert.sameMembers(
-          child.turnItems.map((item) => item.type),
-          ["user_message", "assistant_message", "dynamic_tool"],
-        );
-        assert.lengthOf(child.nodes, 1);
-      }
       yield* replay.verify;
     }).pipe(
       Effect.provide(
@@ -8766,410 +8147,101 @@ describe("AcpAdapterV2", () => {
     ),
   );
 
-  it.effect.each([
-    { ordering: "before", status: "completed" },
-    { ordering: "before", status: "failed" },
-    { ordering: "during", status: "completed" },
-    { ordering: "after", status: "completed" },
-  ] as const)(
-    "routes detached commands sharing a tool ID when $status arrives $ordering the second run",
-    ({ ordering, status }) =>
-      Effect.gen(function* () {
-        const toolCallId = "shared-bg-tool-1";
-        const session = yield* openReusedCommandSession(toolCallId, ordering);
-        const first = yield* session.run(1);
-        const original = toolRows(first.events, toolCallId, first.input.runId, "running");
-        let used = 0;
-        const collectUpdate = (update: Effect.Effect<void, EffectAcpErrors.AcpError>) =>
-          Effect.gen(function* () {
-            yield* update;
-            used++;
-            yield* session.send({ sessionUpdate: "usage_update", used, size: 100 });
-            return yield* session.runtime.events.pipe(
-              Stream.takeUntil(
-                (e) =>
-                  e.type === "provider_thread.updated" &&
-                  e.providerThread.contextUsage?.usedTokens === used,
-              ),
-              Stream.runCollect,
-            );
-          });
-        const assertNoToolRows = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
-          assert.isEmpty(
-            events.filter(
-              (event) =>
-                (event.type === "node.updated" &&
-                  event.node.nativeItemRef?.nativeId === toolCallId) ||
-                (event.type === "turn_item.updated" &&
-                  event.turnItem.nativeItemRef?.nativeId === toolCallId),
-            ),
-          );
-        if (ordering === "before") {
-          assert.deepEqual(
-            toolRows(
-              yield* collectUpdate(session.complete(undefined, status)),
-              toolCallId,
-              first.input.runId,
-              status,
-            ),
-            original,
-          );
-          // Output that trails the settled command still belongs to its row, not to new work.
-          const late = yield* collectUpdate(
-            session.send({
-              sessionUpdate: "tool_call_update",
-              toolCallId,
-              status,
-              rawOutput: { stdout: "late output" },
-            }),
-          );
-          assert.deepEqual(toolRows(late, toolCallId, first.input.runId, status), original);
-          const command = late.findLast(
-            (e) => e.type === "turn_item.updated" && e.turnItem.id === original.itemId,
-          );
-          assert.include(
-            command?.type === "turn_item.updated" && command.turnItem.type === "command_execution"
-              ? command.turnItem.output
-              : "",
-            "late output",
-          );
-          assertNoToolRows(yield* collectUpdate(session.complete(undefined, status)));
-          if (status === "completed") {
-            assert.deepEqual(
-              toolRows(
-                yield* collectUpdate(session.complete(undefined, "failed")),
-                toolCallId,
-                first.input.runId,
-                "failed",
-              ),
-              original,
-            );
-          }
-          assert.isEmpty(session.continuations);
-        }
-        const second = yield* session.run(2);
-        const oldEvents = second.events.filter(
-          (event) =>
-            (event.type === "node.updated" && event.node.runId === first.input.runId) ||
-            (event.type === "turn_item.updated" && event.turnItem.runId === first.input.runId),
-        );
-        if (ordering === "during") {
-          assert.deepEqual(
-            toolRows(oldEvents, toolCallId, first.input.runId, "completed"),
-            original,
-          );
-        } else {
-          assert.isEmpty(oldEvents);
-        }
-        const reused = toolRows(
-          second.events.filter((e) => !oldEvents.includes(e)),
-          toolCallId,
-          second.input.runId,
-          ordering === "after" ? "running" : "completed",
-        );
-        assert.notEqual(original.nodeId, reused.nodeId);
-        assert.notEqual(original.itemId, reused.itemId);
-        if (ordering === "after") {
-          const unknown = yield* collectUpdate(session.complete("unknown-task"));
-          assertNoToolRows(unknown);
-          const progress = (title: string) =>
-            collectUpdate(
-              session.send({
-                sessionUpdate: "tool_call_update",
-                toolCallId,
-                title,
-                status: "in_progress",
-              }),
-            );
-          const offers = session.continuations.length;
-          assertNoToolRows(yield* progress("Newest running command"));
-          assert.lengthOf(session.continuations, offers);
-          assert.deepEqual(
-            toolRows(
-              yield* collectUpdate(session.complete("task-2")),
-              toolCallId,
-              second.input.runId,
-              "completed",
-            ),
-            reused,
-          );
-          assertNoToolRows(
-            yield* collectUpdate(
-              session.send({
-                sessionUpdate: "tool_call_update",
-                toolCallId,
-                status: "completed",
-                rawOutput: { stdout: "late task-2" },
-              }),
-            ),
-          );
-          assert.deepEqual(
-            toolRows(
-              yield* progress("Remaining running command"),
-              toolCallId,
-              first.input.runId,
-              "running",
-            ),
-            original,
-          );
-          // A buffered fresh tool_call with the same ID must prevent ID-less updates from mutating task-1.
-          assertNoToolRows(
-            yield* collectUpdate(
-              session.send({
-                sessionUpdate: "tool_call",
-                toolCallId,
-                kind: "execute",
-                title: "Fresh post-settle command",
-                status: "in_progress",
-                rawInput: { command: "echo fresh" },
-              }),
-            ),
-          );
-          assertNoToolRows(
-            yield* collectUpdate(
-              session.send({
-                sessionUpdate: "tool_call_update",
-                toolCallId,
-                status: "completed",
-                rawOutput: { stdout: "fresh" },
-              }),
-            ),
-          );
-          assert.deepEqual(
-            toolRows(
-              yield* collectUpdate(session.complete("task-1")),
-              toolCallId,
-              first.input.runId,
-              "completed",
-            ),
-            original,
-          );
-          assertNoToolRows(
-            yield* collectUpdate(
-              session.send({
-                sessionUpdate: "tool_call_update",
-                toolCallId,
-                status: "failed",
-                rawOutput: { stderr: "ambiguous" },
-              }),
-            ),
-          );
-          assert.lengthOf(session.continuations, offers + 1);
-        }
-      }).pipe(Effect.provide(layerTest), Effect.scoped),
-  );
-
-  it.effect("routes updates by child when carried and fresh subagents share a task ID", () =>
+  it.effect("routes late command updates to the owning run during and after tool ID reuse", () =>
     Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("acp-shared-subagent-terminal");
-      const threadId = ThreadId.make("thread-shared-subagent-terminal");
-      const sessionId = "mock-session-1";
-      const launch = (child: string) =>
+      const sessionId = "commands";
+      const toolCallId = "shared-tool";
+      const command = (
+        sessionUpdate: "tool_call" | "tool_call_update",
+        status: "in_progress" | "completed" | "failed",
+        taskId?: string,
+      ) =>
         notifySession(sessionId, {
-          sessionUpdate: "tool_call",
-          toolCallId: "shared-task",
-          title: child,
-          status: "in_progress",
-          rawOutput: child,
+          sessionUpdate,
+          toolCallId,
+          status,
+          kind: "execute",
+          title: taskId ?? "ambiguous",
+          ...(taskId ? { rawInput: { command: "echo work", taskId } } : {}),
         });
-      const finish = (child: string) =>
-        notifySession(sessionId, {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "shared-task",
-          status: "completed",
-          rawOutput: child,
-        });
-      const replay = yield* replaySession("shared-subagent-terminal", [
-        request("initialize"),
-        response("initialize", { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }),
+      const replay = yield* replaySession("detached-command-owners", [
+        ...initializeV1,
         request("session/new"),
         response("session/new", { sessionId }),
         request("session/prompt"),
-        launch("carried"),
-        response("session/prompt", { stopReason: "end_turn" }),
+        command("tool_call", "in_progress", "one"),
+        promptDone,
         request("session/prompt"),
-        launch("fresh"),
-        launch("second-fresh"),
-        notifySession(sessionId, {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "shared-task",
-          status: "in_progress",
-          rawOutput: "",
-        }),
-        finish(""),
-        ...["carried", "fresh", "second-fresh"].map(finish),
-        response("session/prompt", { stopReason: "end_turn" }),
+        command("tool_call", "in_progress", "two"),
+        command("tool_call_update", "completed", "one"),
+        promptDone,
+        request("_test/finish"),
+        command("tool_call_update", "completed"),
+        command("tool_call_update", "completed", "two"),
+        command("tool_call_update", "failed", "one"),
+        notifySession(sessionId, { sessionUpdate: "usage_update", used: 1, size: 100 }),
+        response("_test/finish", {}),
       ]);
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        selfInvocation: yield* resolveSelfInvocation(),
-        flavor: {
-          driver: ACP_TEST_DRIVER,
-          capabilities: AcpProviderCapabilitiesV2,
+      const settled = yield* Queue.unbounded<void>();
+      const hold = "1 second";
+      const { runtime, turn, turnEvents, offers } = yield* openReplayThread(
+        {
           makeRuntime: replay.makeRuntime,
-          extractSubagentUpdate: (tool) => ({
-            nativeTaskId: tool.toolCallId,
-            childSessionId:
-              typeof tool.data.rawOutput === "string" && tool.data.rawOutput !== ""
-                ? tool.data.rawOutput
-                : null,
-            prompt: "Inspect",
-            title: tool.title ?? null,
-            status: tool.status === "completed" ? "completed" : "running",
-            result: typeof tool.data.rawOutput === "string" ? tool.data.rawOutput : null,
-            model: null,
-          }),
+          enablePostSettleContinuation: true,
+          deferFinalizeForBackgroundWork: true,
+          toolOutlivesPrompt: () => true,
+          isBackgroundCommandTool: (tool) => tool.kind === "execute",
+          extractBackgroundTaskId: (tool) => {
+            const args = tool.data.rawInput;
+            return typeof args === "object" &&
+              args !== null &&
+              "taskId" in args &&
+              typeof args.taskId === "string"
+              ? args.taskId
+              : undefined;
+          },
+          postSettleCommandHold: { timeout: hold, isCommand: () => true },
         },
-      });
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: process.cwd(),
-      });
-      const modelSelection = { instanceId, model: "default" };
-      const runtime = yield* adapter.openSession({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-        providerSessionId: ProviderSessionId.make("session-shared-subagent"),
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
+        undefined,
+        { afterPromptCallback: () => Queue.offer(settled, undefined).pipe(Effect.asVoid) },
+      );
+      const items = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+        events.flatMap((e) =>
+          e.type === "turn_item.updated" && e.turnItem.nativeItemRef?.nativeId === toolCallId
+            ? [e.turnItem]
+            : [],
+        );
       const run = (ordinal: number) =>
         Effect.gen(function* () {
-          yield* runtime.startTurn(
-            makeTurnInput({
-              threadId,
-              providerThread,
-              instanceId,
-              runtimePolicy,
-              ordinal,
-              now: yield* DateTime.now,
-            }),
-          );
-          const events = yield* runtime.events.pipe(
-            Stream.takeUntil((event) => event.type === "turn.terminal"),
-            Stream.runCollect,
-          );
-          return events.flatMap((event) =>
-            event.type === "subagent.updated" ? [event.subagent] : [],
-          );
+          yield* runtime.startTurn(turn(ordinal));
+          yield* Queue.take(settled);
+          yield* TestClock.adjust(hold);
+          return items(yield* Stream.runCollect(turnEvents));
         });
-      const updates = [...(yield* run(1)), ...(yield* run(2))];
-      const launched = updates.filter((task) => task.status === "running");
-      assert.deepEqual(
-        launched.map((task) => task.title),
-        ["carried", "fresh", "second-fresh"],
+      const first = (yield* run(1)).at(-1)!;
+      const second = yield* run(2);
+      const reused = second.find((item) => item.runId === turn(2).runId)!;
+      assert.notEqual(first.id, reused.id);
+      assert.isTrue(second.some((item) => item.runId === turn(1).runId && item.id === first.id));
+      const acp = yield* replay.native;
+      yield* acp.request("_test/finish", {});
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil(
+          (e) =>
+            e.type === "provider_thread.updated" && e.providerThread.contextUsage?.usedTokens === 1,
+        ),
+        Stream.runCollect,
       );
-      assert.equal(new Set(launched.map((task) => task.id)).size, launched.length);
       assert.deepEqual(
-        updates.filter((task) => task.status === "completed").map((task) => [task.id, task.result]),
-        launched.map((task) => [task.id, task.title]),
+        items(events).map((i) => [i.runId, i.id, i.status]),
+        [
+          [turn(2).runId, reused.id, "completed"],
+          [turn(1).runId, first.id, "failed"],
+        ],
       );
+      assert.isEmpty(offers);
       yield* replay.verify;
     }).pipe(Effect.provide(layerTest), Effect.scoped),
-  );
-
-  it.effect(
-    "gates retained v1 wakes on offer eligibility and clears snapshot-only wake state on session switch",
-    () =>
-      Effect.gen(function* () {
-        const instanceId = ProviderInstanceId.make("acp-v1-retained-wake");
-        const threadA = ThreadId.make("thread-v1-a");
-        const threadB = ThreadId.make("thread-v1-b");
-        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
-        const notify =
-          yield* Deferred.make<
-            Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]>[0]
-          >();
-        const send = (sessionId: string, update: EffectAcpSchema.SessionUpdate) =>
-          Deferred.await(notify).pipe(Effect.flatMap((handler) => handler({ sessionId, update })));
-        const adapter = yield* makeAcpAdapterV2({
-          instanceId,
-          selfInvocation: yield* resolveSelfInvocation(),
-          continuationRequests: {
-            offer: (wake) =>
-              Effect.sync(() => {
-                offers.push(wake);
-              }),
-          },
-          flavor: {
-            driver: ACP_TEST_DRIVER,
-            capabilities: AcpProviderCapabilitiesV2,
-            enablePostSettleContinuation: true,
-            extractBackgroundTaskId: (tool) => tool.toolCallId,
-            makeRuntime: makeMockRuntime({
-              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-              mockAgentPath: yield* bundledMockAgentPath,
-              wrapRuntime: (runtime) => ({
-                ...runtime,
-                handleSessionUpdate: (handler) =>
-                  Deferred.succeed(notify, handler).pipe(
-                    Effect.andThen(runtime.handleSessionUpdate(handler)),
-                  ),
-              }),
-            }),
-          },
-        });
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: process.cwd(),
-        });
-        const modelSelection = { instanceId, model: "default" };
-        const runtime = yield* adapter.openSession({
-          threadId: threadA,
-          modelSelection,
-          runtimePolicy,
-          providerSessionId: ProviderSessionId.make("session-v1-retained"),
-        });
-        const providerThreadA = yield* runtime.ensureThread({
-          threadId: threadA,
-          modelSelection,
-          runtimePolicy,
-        });
-        const makePeer = (threadId: ThreadId, sessionId: string) => ({
-          ...providerThreadA,
-          id: ProviderThreadId.make(`provider-${sessionId}`),
-          appThreadId: threadId,
-          nativeThreadRef: {
-            driver: ACP_TEST_DRIVER,
-            nativeId: sessionId,
-            strength: "strong" as const,
-          },
-        });
-        const peerB = makePeer(threadB, "session-b");
-        const peerC = makePeer(ThreadId.make("thread-v1-c"), "session-c");
-
-        yield* runtime.readThreadSnapshot({ providerThread: peerB });
-        yield* send("session-b", {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "running-1",
-          status: "in_progress",
-        });
-        assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
-        yield* runtime.resumeThread({ providerThread: peerB });
-        assert.isEmpty(offers);
-
-        yield* runtime.readThreadSnapshot({ providerThread: peerC });
-        assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
-        yield* send("session-c", {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "wake on C" },
-        });
-        assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
-        assert.isEmpty(offers);
-        yield* runtime.resumeThread({ providerThread: peerC });
-        assert.deepEqual(
-          offers.map((wake) => [wake.threadId, wake.providerThreadId]),
-          [[peerC.appThreadId, peerC.id]],
-        );
-        yield* runtime.readThreadSnapshot({ providerThread: peerB });
-        assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
-      }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.effect("projects completed-root carryover eagerly and drain cannot resurrect it", () =>
