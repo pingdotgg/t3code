@@ -651,6 +651,11 @@ interface ComposerDraftStoreState {
       worktreeRepositories?: ReadonlyArray<string> | null;
     },
   ) => void;
+  /**
+   * Brings unsent drafts for the thread group `groupId` up to date with it: `group` is its
+   * current name, and null means its last thread left, so they become ordinary drafts.
+   */
+  followThreadGroup: (groupId: string, group: ThreadGroup | null) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
   clearProjectDraftThreadById: (
     projectRef: ScopedProjectRef,
@@ -3077,6 +3082,38 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               logicalProjectDraftThreadKeyByLogicalProjectKey:
                 nextLogicalProjectDraftThreadKeyByLogicalProjectKey,
             };
+          });
+        },
+        followThreadGroup: (groupId, group) => {
+          set((state) => {
+            const draftThreads = { ...state.draftThreadsByThreadKey };
+            const mappings = { ...state.logicalProjectDraftThreadKeyByLogicalProjectKey };
+            let changed = false;
+            for (const [draftId, draft] of Object.entries(state.draftThreadsByThreadKey)) {
+              if (draft.group?.id !== groupId || isDraftThreadPromoting(draft)) continue;
+              if (group) {
+                if (draft.group.name === group.name) continue;
+                draftThreads[draftId] = { ...draft, group };
+                changed = true;
+                continue;
+              }
+              const { group: _group, ...ordinary } = draft;
+              draftThreads[draftId] = ordinary;
+              changed = true;
+              for (const [key, mappedDraftId] of Object.entries(mappings)) {
+                if (mappedDraftId === draftId && key.includes(GROUP_DRAFT_KEY_SEPARATOR)) {
+                  delete mappings[key];
+                }
+              }
+              // The project's ordinary draft keeps its place: this one stays open beside it.
+              mappings[draftMappingKey(draft.logicalProjectKey, undefined)] ??= draftId;
+            }
+            return changed
+              ? {
+                  draftThreadsByThreadKey: draftThreads,
+                  logicalProjectDraftThreadKeyByLogicalProjectKey: mappings,
+                }
+              : state;
           });
         },
         setProjectDraftThreadId: (projectRef, draftId, options) => {

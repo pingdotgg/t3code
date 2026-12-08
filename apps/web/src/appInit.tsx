@@ -69,6 +69,8 @@ import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
+import { readEnvironmentThreadGroupsEnabled } from "./state/entities";
+import { subscribeDraftThreadGroups } from "./lib/draftThreadGroup";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
@@ -302,6 +304,11 @@ export function startAppServices(): AppRouter {
     registry: appAtomRegistry,
     threadShellAtom: environmentThreadShells.quietThreadShellAtom,
     threadRefsAtom: environmentThreadShells.threadRefsAtom,
+  });
+  subscribeDraftThreadGroups({
+    registry: appAtomRegistry,
+    threadShellsAtom: environmentThreadShells.threadShellsAtom,
+    threadGroupsEnabled: readEnvironmentThreadGroupsEnabled,
   });
   subscribeComposerDraftModelReconciliation({
     registry: appAtomRegistry,
