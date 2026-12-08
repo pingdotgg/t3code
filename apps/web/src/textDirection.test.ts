@@ -35,6 +35,11 @@ describe("markdownProseDirection", () => {
       "rtl",
     ],
     ["Hebrew around inline code", "לערוך את `apps/web/src/chat.tsx` או להשאיר `useMemo`?", "rtl"],
+    [
+      "Arabic wrapped in HTML tags",
+      '<div class="summary-note" data-kind="review">مرحبا بالعالم</div>',
+      "rtl",
+    ],
   ])("reads %s", (_, markdown, direction) => {
     expect(markdownProseDirection(markdown)).toBe(direction);
   });
