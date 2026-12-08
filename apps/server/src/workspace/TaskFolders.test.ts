@@ -391,7 +391,7 @@ it.live("adopts the checkouts a project's own layout command makes, and runs its
   ),
 );
 
-it.live("adopts and restores layout worktrees with relative gitdir backlinks", (ctx) =>
+it.live("adopts and restores symlinked layout worktrees with relative Git paths", (ctx) =>
   withState((state) =>
     Effect.gen(function* () {
       const { fileSystem, path, tmp, run, repository } = yield* fixture;
@@ -404,9 +404,16 @@ it.live("adopts and restores layout worktrees with relative gitdir backlinks", (
       const project = yield* repository("project");
       yield* run(project, "config", "worktree.useRelativePaths", "true");
       yield* run(project, "branch", "feature");
+      const checkout = path.join(tmp, "wt");
       yield* fileSystem.writeFileString(
         path.join(project, "layout.cjs"),
-        'require("node:child_process").execFileSync("git", ["worktree", "add", "-q", process.env.T3_WORKTREE_PROJECT_PATH, process.env.T3_WORKTREE_BRANCH]);',
+        `const { execFileSync } = require("node:child_process");
+const { rmdirSync, symlinkSync } = require("node:fs");
+const { T3_WORKTREE_PROJECT_PATH: folder, T3_WORKTREE_BRANCH: branch } = process.env;
+const checkout = ${JSON.stringify(checkout)};
+execFileSync("git", ["worktree", "add", "-q", checkout, branch]);
+rmdirSync(folder);
+symlinkSync(checkout, folder, process.platform === "win32" ? "junction" : "dir");`,
       );
       yield* fileSystem.writeFileString(
         path.join(project, "t3.json"),
@@ -421,8 +428,15 @@ it.live("adopts and restores layout worktrees with relative gitdir backlinks", (
       const backlink = (yield* fileSystem.readFileString(path.join(adminDir, "gitdir"))).trim();
       assert.isFalse(path.isAbsolute(backlink));
 
-      yield* run(project, "worktree", "remove", taskFolder.projectPath);
-      yield* (yield* TaskFolders.TaskFolders).restore({
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const { kept } = yield* taskFolders.remove({
+        root: taskFolder.root,
+        force: false,
+        forget: false,
+        projectCommands: "permitted",
+      });
+      assert.deepEqual(kept, []);
+      yield* taskFolders.restore({
         taskFolder,
         branch: "feature",
         projectCommands: "permitted",

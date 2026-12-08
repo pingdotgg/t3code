@@ -4,6 +4,11 @@ import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
+  leaveWorkspaceThreadPosition,
+  workspaceThreadKeepsPosition,
+  workspaceThreadReturnPosition,
+} from "../layout/workspace/workspace-selection-store";
+import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
@@ -77,6 +82,7 @@ import {
   type BackgroundWorkStopRequest,
   isBackgroundWorkStopPending,
   limitRecoveryOwnsSnooze,
+  compactBackgroundWorkLabels,
   presentPendingBackgroundWork,
   presentProviderGoal,
   providerGoalControls,
@@ -96,6 +102,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -149,6 +156,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
+import type { ComposerMediaSource } from "../../lib/composerImages";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
@@ -313,7 +321,7 @@ export interface ThreadDetailScreenProps {
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onOpenConnectionEditor: () => void;
   readonly onChangeDraftMessage: (value: string) => void;
-  readonly onPickDraftMedia: () => Promise<void>;
+  readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
   readonly onAttachPreviewFile?: AttachPreviewFile;
@@ -424,6 +432,8 @@ const threadVisitTracker = createThreadVisitTracker({
 
 // Past the composer's 180 ms height animation.
 const COMPOSER_HEIGHT_SETTLE_MS = 220;
+// Android's default long-press timeout, when a TextView starts its selection.
+const ANDROID_LONG_PRESS_MS = 400;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
@@ -568,7 +578,33 @@ function ThreadDetailBody(
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
-  const feedTouchStartRef = useRef<{ pageX: number; pageY: number } | null>(null);
+  // The workspace's own return to this chat, from another tab, opens it where it was read.
+  const [resumePosition] = useState(() =>
+    workspaceThreadReturnPosition(props.environmentId, props.selectedThread.id),
+  );
+  const leaveReadingPosition = useEffectEvent(() => {
+    const { environmentId, selectedThread } = props;
+    if (!workspaceThreadKeepsPosition(environmentId, selectedThread.id)) return;
+    const list = listRef.current;
+    const state = list?.getState();
+    const first =
+      !list || !state || state.isFollowingEnd || state.isAtEnd
+        ? undefined
+        : list.anchorVisibleContent({ hold: false });
+    leaveWorkspaceThreadPosition(
+      environmentId,
+      selectedThread.id,
+      first && state
+        ? { rowId: first.key, offsetWithinRow: first.offset, scrollOffset: state.scroll }
+        : undefined,
+    );
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the native list's scroll position when the screen closes; a layout cleanup runs while the list is still attached
+  useLayoutEffect(() => () => leaveReadingPosition(), []);
+  const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
+    null,
+  );
+  const feedLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Aborted when this thread's body unmounts, so async work started for it
   // stops touching a list or composer that now shows another thread.
   // Aborted when the screen hides or unmounts; a hidden Activity pane keeps its state but re-runs
@@ -801,7 +837,10 @@ function ThreadDetailBody(
       key: "background",
       icon: pendingBackgroundWork.waiting ? "person.2" : "terminal",
       label: pendingBackgroundWork.title,
-      accessibilityLabel: `${pendingBackgroundWork.title}: ${pendingBackgroundWork.items
+      accessibilityLabel: `${pendingBackgroundWork.title}: ${compactBackgroundWorkLabels(
+        pendingBackgroundWork.items,
+        messages,
+      )
         .map((item) => item.label)
         .join(", ")}`,
       onOpen: () => {
@@ -1539,11 +1578,34 @@ function ThreadDetailBody(
   const { themeAppearance } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
+  const clearFeedLongPress = () => {
+    if (feedLongPressTimerRef.current !== null) clearTimeout(feedLongPressTimerRef.current);
+    feedLongPressTimerRef.current = null;
+  };
+
+  // Android drops a text selection once its row scrolls away and is recycled, so a long press
+  // releases end following as a scroll would. cancelScroll alone re-arms following after a pause
+  // in output; the held anchor keeps the row still until a scroll or scroll to end releases it.
+  const releaseEndFollowForSelection = () => {
+    clearFeedLongPress();
+    const list = listRef.current;
+    list?.cancelScroll();
+    list?.anchorVisibleContent();
+  };
+
   const handleFeedTouchStart = (event: GestureResponderEvent) => {
     feedTouchStartRef.current = {
       pageX: event.nativeEvent.pageX,
       pageY: event.nativeEvent.pageY,
+      timestamp: event.nativeEvent.timestamp,
     };
+    clearFeedLongPress();
+    if (Platform.OS === "android") {
+      feedLongPressTimerRef.current = setTimeout(
+        releaseEndFollowForSelection,
+        ANDROID_LONG_PRESS_MS,
+      );
+    }
   };
 
   const handleFeedTouchMove = (event: GestureResponderEvent) => {
@@ -1555,17 +1617,29 @@ function ThreadDetailBody(
     const deltaY = event.nativeEvent.pageY - start.pageY;
     if (Math.hypot(deltaX, deltaY) > 8) {
       feedTouchStartRef.current = null;
+      clearFeedLongPress();
     }
   };
 
-  const handleFeedTouchEnd = () => {
-    if (feedTouchStartRef.current) {
+  const handleFeedTouchEnd = (event: GestureResponderEvent) => {
+    const start = feedTouchStartRef.current;
+    // A busy JS thread can deliver the release before the timer runs; native timestamps still tell.
+    if (
+      feedLongPressTimerRef.current !== null &&
+      start &&
+      event.nativeEvent.timestamp - start.timestamp >= ANDROID_LONG_PRESS_MS
+    ) {
+      releaseEndFollowForSelection();
+    }
+    clearFeedLongPress();
+    if (start) {
       collapseComposer();
     }
     feedTouchStartRef.current = null;
   };
 
   const handleFeedTouchCancel = () => {
+    clearFeedLongPress();
     feedTouchStartRef.current = null;
   };
 
@@ -1611,6 +1685,7 @@ function ThreadDetailBody(
                 <McpServerIconsProvider environmentId={props.environmentId}>
                   <ThreadFeed
                     toolCallVisibility={toolCallVisibility}
+                    windowsHost={props.serverConfig?.environment.platform.os === "windows"}
                     environmentId={props.environmentId}
                     threadId={props.selectedThread.id}
                     detailRef={props.selectedThreadDetailRef}
@@ -1649,6 +1724,7 @@ function ThreadDetailBody(
                     listRef={listRef}
                     freeze={freeze}
                     anchorMessageId={anchorMessageId}
+                    resumePosition={resumePosition}
                     jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
                     onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}

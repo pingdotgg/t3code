@@ -221,6 +221,8 @@ function layerFor(input: {
         Layer.succeed(LiveActivities.LiveActivities, {
           register: () => Effect.void,
           listTargets: () => Effect.succeed(input.currentTargets ?? [target]),
+          listDeliveryTargetsForEnvironment: () =>
+            Effect.die("unused listDeliveryTargetsForEnvironment"),
           listIdleArmedTargets: () => Effect.succeed([]),
           markDelivery: (delivery) =>
             Effect.sync(() => {
