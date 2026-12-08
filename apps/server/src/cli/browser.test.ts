@@ -152,47 +152,60 @@ it.effect.each([
 );
 
 const OAUTH_URL = "https://github.com/login/device?code=AB&next=/";
+const inThread = (url: string) =>
+  `Opened in T3 Code's browser. If the page does not load, use this URL: ${url}`;
+const onHost = (url: string) =>
+  `Opened in this host's default browser. If no page opens, use this URL: ${url}`;
+const nowhere = (url: string) => `No browser could open the page. Use this URL: ${url}`;
 
 it.effect.each([
   {
     label: "opens a web page in the terminal's thread",
     env: { T3CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser" },
     url: OAUTH_URL,
-    threadFails: false,
+    thread: "app" as const,
     hostFails: false,
-    expected: { thread: [OAUTH_URL], host: [], printed: [] },
+    expected: { thread: [OAUTH_URL], host: [], printed: [inThread(OAUTH_URL)] },
+  },
+  {
+    label: "opens on this host when the server says links open there",
+    env: { T3CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser" },
+    url: OAUTH_URL,
+    thread: "system" as const,
+    hostFails: false,
+    expected: { thread: [OAUTH_URL], host: [OAUTH_URL], printed: [onHost(OAUTH_URL)] },
   },
   {
     label: "opens on this host when T3 cannot",
     env: { T3CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser", Browser: "x" },
     url: OAUTH_URL,
-    threadFails: true,
+    thread: "fails" as const,
     hostFails: false,
-    expected: { thread: [OAUTH_URL], host: [OAUTH_URL], printed: [] },
+    expected: { thread: [OAUTH_URL], host: [OAUTH_URL], printed: [onHost(OAUTH_URL)] },
   },
   {
     label: "opens on this host outside a thread's terminal",
     env: { BROWSER: "/t3/bin/t3-browser" },
     url: OAUTH_URL,
-    threadFails: false,
+    thread: "app" as const,
     hostFails: false,
-    expected: { thread: [], host: [OAUTH_URL], printed: [] },
+    expected: { thread: [], host: [OAUTH_URL], printed: [onHost(OAUTH_URL)] },
   },
   ...["file:///tmp/report.html", "javascript:alert(1)", "example.com"].map((url) => ({
     label: `leaves ${url} to this host`,
     env: { T3CODE_THREAD_ID: "thread-1" },
     url,
-    threadFails: false,
+    thread: "app" as const,
     hostFails: false,
-    expected: { thread: [], host: [url], printed: [] },
+    expected: { thread: [], host: [url], printed: [onHost(url)] },
   })),
   {
     label: "prints the URL when no browser can open it",
     env: { T3CODE_THREAD_ID: "thread-1" },
     url: OAUTH_URL,
-    threadFails: true,
+    thread: "fails" as const,
     hostFails: true,
-    expected: { thread: [OAUTH_URL], host: [OAUTH_URL], printed: [OAUTH_URL] },
+    expected: { thread: [OAUTH_URL], host: [OAUTH_URL], printed: [nowhere(OAUTH_URL)] },
   },
 ])("t3 browser open $label", (input) =>
   Effect.gen(function* () {
@@ -201,10 +214,11 @@ it.effect.each([
     yield* openBrowserUrl({
       url: input.url,
       openInThread: (threadId: ThreadId, url) =>
-        Effect.suspend(() => {
+        Effect.gen(function* () {
           expect(threadId).toBe("thread-1");
           thread.push(url);
-          return input.threadFails ? Effect.fail("unreachable") : Effect.void;
+          if (input.thread === "fails") return yield* Effect.fail("unreachable");
+          return input.thread;
         }),
       openOnHost: (url) =>
         Effect.gen(function* () {
@@ -215,13 +229,6 @@ it.effect.each([
           if (input.hostFails) return yield* Effect.fail("no opener");
         }),
     }).pipe(Effect.provideService(HostProcess.Environment, input.env));
-    const errors = (yield* TestConsole.errorLines).join("\n");
-    expect({
-      thread,
-      host,
-      printed: [...errors.matchAll(/^Open this URL in a browser: (.*)$/gm)].map(
-        (match) => match[1],
-      ),
-    }).toEqual(input.expected);
+    expect({ thread, host, printed: yield* TestConsole.errorLines }).toEqual(input.expected);
   }).pipe(Effect.provide(Layer.fresh(TestConsole.layer))),
 );

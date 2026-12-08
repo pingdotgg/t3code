@@ -11,6 +11,7 @@ import {
   SpeechSynthesisTimings,
   SpeechSynthesisTimingsRequest,
 } from "./readAloud.ts";
+import { BrowserLinkTarget } from "./settings.ts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -900,15 +901,16 @@ export const EnvironmentPreviewOpenRequest = Schema.Struct({
 });
 export type EnvironmentPreviewOpenRequest = typeof EnvironmentPreviewOpenRequest.Type;
 
+/** `"app"`: the page opened as a tab in the thread. `"system"`: no tab, so open it on the host. */
+export const EnvironmentPreviewOpenResult = Schema.Struct({ target: BrowserLinkTarget });
+export type EnvironmentPreviewOpenResult = typeof EnvironmentPreviewOpenResult.Type;
+
 class EnvironmentPreviewHttpApi extends HttpApiGroup.make("preview").add(
   HttpApiEndpoint.post("open", "/api/preview/open", {
     headers: OptionalBearerHeaders,
     payload: EnvironmentPreviewOpenRequest,
-    error: [
-      EnvironmentScopeRequiredError,
-      EnvironmentResourceNotFoundError,
-      EnvironmentInternalError,
-    ],
+    success: EnvironmentPreviewOpenResult,
+    error: [EnvironmentScopeRequiredError, EnvironmentInternalError],
   }).middleware(EnvironmentAuthenticatedAuth),
 ) {}
 

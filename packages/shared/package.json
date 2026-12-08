@@ -172,6 +172,10 @@
       "types": "./src/schemaJson.ts",
       "import": "./src/schemaJson.ts"
     },
+    "./clientSettingsFile": {
+      "types": "./src/clientSettingsFile.ts",
+      "import": "./src/clientSettingsFile.ts"
+    },
     "./schemaYaml": {
       "types": "./src/schemaYaml.ts",
       "import": "./src/schemaYaml.ts"

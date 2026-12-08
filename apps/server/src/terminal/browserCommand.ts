@@ -10,13 +10,15 @@ const quoteShell = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /**
  * Writes the script integrated terminals get as BROWSER: it runs `t3 browser open` against this
- * server. None on Windows, where a `.cmd` script re-parses the `&` in the URLs it passes on, or
- * when the path has whitespace or quotes, since tools shell-split BROWSER.
+ * server. None on Windows, where a `.cmd` script re-parses the `&` in URLs; on macOS, where tools
+ * hand BROWSER to `open -a` as an app name; or when the path has whitespace or quotes, since
+ * tools shell-split BROWSER.
  */
 export const writeTerminalBrowserCommand = Effect.fn("terminal.writeBrowserCommand")(function* (
   config: Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "stateDir" | "devUrl">,
 ) {
-  if ((yield* HostProcess.Platform) === "win32") return undefined;
+  const platform = yield* HostProcess.Platform;
+  if (platform === "win32" || platform === "darwin") return undefined;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const scriptPath = path.join(config.stateDir, "bin", "t3-browser");

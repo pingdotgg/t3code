@@ -1,43 +1,57 @@
-import type { PreviewError, ThreadId } from "@t3tools/contracts";
+import {
+  type BrowserLinkTarget,
+  DEFAULT_BROWSER_LINK_TARGET,
+  type PreviewError,
+  type ThreadId,
+} from "@t3tools/contracts";
+import {
+  CLIENT_SETTINGS_FILE_NAME,
+  decodeClientSettingsJson,
+} from "@t3tools/shared/clientSettingsFile";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
+import * as Path from "effect/Path";
 
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as PreviewManager from "./Manager.ts";
-
-export class ThreadBrowserThreadNotFoundError extends Schema.TaggedError<ThreadBrowserThreadNotFoundError>()(
-  "ThreadBrowserThreadNotFoundError",
-  { threadId: Schema.String },
-) {
-  override get message(): string {
-    return `Thread ${this.threadId} does not exist, so it has no browser to open a page in.`;
-  }
-}
 
 export class ThreadBrowser extends Context.Service<
   ThreadBrowser,
   {
-    /** Opens `url` in a new, shown tab of the thread's browser, as the user opening it would. */
+    /**
+     * Opens `url` in a new, shown tab of the thread's browser, as the user opening it would, and
+     * returns `"app"`. A desktop app's server follows its "Open links in" setting instead, so it
+     * can return `"system"` with no tab, and the caller opens the page on the host. The thread
+     * need not be stored yet: drafts have terminals too.
+     */
     readonly open: (input: {
       readonly threadId: ThreadId;
       readonly url: string;
-    }) => Effect.Effect<
-      void,
-      ThreadBrowserThreadNotFoundError | ProjectionStore.ProjectionStoreV2Error | PreviewError
-    >;
+    }) => Effect.Effect<BrowserLinkTarget, PreviewError>;
   }
 >()("t3/preview/ThreadBrowser") {}
 
 const make = Effect.gen(function* () {
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const previews = yield* PreviewManager.PreviewManager;
+  const config = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  // Other servers have no "Open links in" setting, and their users may be on any device.
+  const linkTarget =
+    config.mode === "desktop"
+      ? fs.readFileString(path.join(config.stateDir, CLIENT_SETTINGS_FILE_NAME)).pipe(
+          Effect.flatMap(decodeClientSettingsJson),
+          Effect.map((settings) => settings.browserLinkTarget),
+          Effect.orElseSucceed(() => DEFAULT_BROWSER_LINK_TARGET),
+        )
+      : Effect.succeed<BrowserLinkTarget>("app");
 
   const open: ThreadBrowser["Service"]["open"] = Effect.fn("ThreadBrowser.open")(function* (input) {
-    if ((yield* projections.getThreadShell(input.threadId)) === null) {
-      return yield* new ThreadBrowserThreadNotFoundError({ threadId: input.threadId });
-    }
+    const target = yield* linkTarget;
+    if (target === "system") return target;
     // A server tab with no automation owner: every client can show it, and no agent holds it.
     yield* previews.open({
       threadId: input.threadId,
@@ -45,6 +59,7 @@ const make = Effect.gen(function* () {
       runtime: "server",
       reveal: true,
     });
+    return target;
   });
 
   return ThreadBrowser.of({ open });

@@ -2072,35 +2072,42 @@ it.layer(
     }),
   );
 
-  it.effect.each([
-    { platform: "linux", parentEnv: { BROWSER: "firefox" }, runtimeEnv: { BROWSER: "" } },
-    { platform: "win32", parentEnv: { Browser: "firefox" }, runtimeEnv: { browser: "" } },
-  ] as const)(
-    "opens pages in T3's browser unless BROWSER is already set on $platform",
-    ({ platform, parentEnv, runtimeEnv }) =>
-      Effect.gen(function* () {
-        const browserCommand = "/home/me/.t3/userdata/bin/t3-browser";
-        const browserValues = (env: NodeJS.ProcessEnv) =>
-          Object.entries(env)
-            .filter(([key]) => key.toUpperCase() === "BROWSER")
-            .map(([, value]) => value);
-        for (const [env, terminalEnv, expected] of [
-          [{}, undefined, [browserCommand]],
-          [parentEnv, undefined, ["firefox"]],
-          [{}, runtimeEnv, [""]],
-        ] as const) {
-          const { manager, ptyAdapter } = yield* createManager(5, { env, browserCommand }).pipe(
-            Effect.provide(layerWithHostPlatform(platform)),
-          );
-          yield* manager.open(openInput(terminalEnv === undefined ? {} : { env: terminalEnv }));
-          expect
-            .soft(
-              browserValues(ptyAdapter.spawnInputs[0]!.env),
-              JSON.stringify({ env, terminalEnv }),
-            )
-            .toEqual(expected);
-        }
-      }),
+  it.effect("opens pages in T3's browser unless BROWSER is already set", () =>
+    Effect.gen(function* () {
+      const browserCommand = "/home/me/.t3/userdata/bin/t3-browser";
+      const parentEnv = { BROWSER: "firefox" };
+      for (const [env, terminalEnv, providerUnset, expected] of [
+        [{}, undefined, undefined, browserCommand],
+        [parentEnv, undefined, undefined, "firefox"],
+        [{}, { BROWSER: "" }, undefined, ""],
+        [parentEnv, undefined, ["BROWSER"], undefined],
+      ] as const) {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          env,
+          browserCommand,
+          ...(providerUnset === undefined
+            ? {}
+            : {
+                resolveProviderInstanceEnvironment: () =>
+                  Effect.succeed({ env: {}, unset: providerUnset }),
+              }),
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        yield* manager.open(
+          openInput({
+            ...(terminalEnv === undefined ? {} : { env: terminalEnv }),
+            ...(providerUnset === undefined
+              ? {}
+              : { providerInstanceId: ProviderInstanceId.make("codex_work") }),
+          }),
+        );
+        expect
+          .soft(
+            ptyAdapter.spawnInputs[0]!.env.BROWSER,
+            JSON.stringify({ env, terminalEnv, providerUnset }),
+          )
+          .toBe(expected);
+      }
+    }),
   );
 
   it.effect("filters app runtime env variables from terminal sessions", () =>

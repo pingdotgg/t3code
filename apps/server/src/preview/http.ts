@@ -5,7 +5,6 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import {
   annotateEnvironmentRequest,
   failEnvironmentInternal,
-  failEnvironmentNotFound,
   requireEnvironmentScope,
 } from "../auth/http.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
@@ -22,15 +21,9 @@ export const layer = HttpApiBuilder.group(
         yield* annotateEnvironmentRequest(args.endpoint.name);
         yield* requireEnvironmentScope(AuthPreviewOperateScope);
         return yield* threadBrowser.open(args.payload).pipe(
+          Effect.map((target) => ({ target })),
           traceLocalHandlerWork,
-          Effect.catch(
-            Effect.fnUntraced(function* (cause) {
-              if (cause._tag === "ThreadBrowserThreadNotFoundError") {
-                return yield* failEnvironmentNotFound("thread_not_found");
-              }
-              return yield* failEnvironmentInternal("preview_open_failed", cause);
-            }),
-          ),
+          Effect.catch((cause) => failEnvironmentInternal("preview_open_failed", cause)),
         );
       }),
     );

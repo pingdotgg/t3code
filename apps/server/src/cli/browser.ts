@@ -1,4 +1,9 @@
-import { AuthPreviewOperateScope, EnvironmentPreviewOpenUrl, ThreadId } from "@t3tools/contracts";
+import {
+  AuthPreviewOperateScope,
+  type BrowserLinkTarget,
+  EnvironmentPreviewOpenUrl,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -281,21 +286,27 @@ const isPreviewOpenUrl = Schema.is(EnvironmentPreviewOpenUrl);
 const OPEN_IN_THREAD_TIMEOUT = "30 seconds";
 
 /**
- * Opens `url` in the browser of the thread whose terminal runs this command. Anything T3's
- * browser can't take, or a failure to reach it, goes to this host's browser, and failing that
- * the URL is printed, so callers waiting on the browser command still see success.
+ * Opens `url` in the browser of the thread whose terminal runs this command. A page T3's browser
+ * can't take, a server that answers `"system"`, or a failure to reach it goes to this host's
+ * browser. No path can confirm a page is shown, so it always prints the URL and succeeds.
  */
 export const openBrowserUrl = Effect.fn("cli.browser.open")(function* <E1, R1, E2, R2>(input: {
   readonly url: string;
-  readonly openInThread: (threadId: ThreadId, url: string) => Effect.Effect<void, E1, R1>;
+  readonly openInThread: (
+    threadId: ThreadId,
+    url: string,
+  ) => Effect.Effect<BrowserLinkTarget, E1, R1>;
   readonly openOnHost: (url: string) => Effect.Effect<void, E2, R2>;
 }) {
   const env = yield* HostProcess.Environment;
   const threadId = env[AGENT_THREAD_ENV]?.trim();
   if (threadId && isPreviewOpenUrl(input.url)) {
     const opened = yield* Effect.exit(input.openInThread(ThreadId.make(threadId), input.url));
-    if (Exit.isSuccess(opened)) return;
-    yield* Console.error("Could not open this in T3 Code's browser, so it opens on this device.");
+    if (Exit.isSuccess(opened) && opened.value === "app") {
+      return yield* Console.error(
+        `Opened in T3 Code's browser. If the page does not load, use this URL: ${input.url}`,
+      );
+    }
   }
   // xdg-open hands URLs to $BROWSER, which is this command.
   const hostEnv = Object.fromEntries(
@@ -304,9 +315,11 @@ export const openBrowserUrl = Effect.fn("cli.browser.open")(function* <E1, R1, E
   const launched = yield* Effect.exit(
     input.openOnHost(input.url).pipe(Effect.provideService(HostProcess.Environment, hostEnv)),
   );
-  if (Exit.isFailure(launched)) {
-    yield* Console.error(`Open this URL in a browser: ${input.url}`);
-  }
+  yield* Console.error(
+    Exit.isSuccess(launched)
+      ? `Opened in this host's default browser. If no page opens, use this URL: ${input.url}`
+      : `No browser could open the page. Use this URL: ${input.url}`,
+  );
 });
 
 const openInThread = Effect.fn("cli.browser.openInThread")(function* (
@@ -315,14 +328,21 @@ const openInThread = Effect.fn("cli.browser.openInThread")(function* (
   url: string,
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
-  const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: true });
+  const config = yield* resolveCliAuthConfig(flags, logLevel, {
+    quietLogs: true,
+    prepareDirectories: false,
+  });
+  // Checked before the auth layer starts: that layer creates state, and no server means no state to use.
+  const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath).pipe(
+    Effect.provideService(References.MinimumLogLevel, "Error"),
+  );
+  if (Option.isNone(runtimeState)) {
+    return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
+  }
   return yield* Effect.gen(function* () {
-    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-    if (Option.isNone(runtimeState)) {
-      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
-    }
     const client = yield* serverClient(runtimeState.value.origin, [AuthPreviewOperateScope]);
-    yield* client.preview.open({ headers: {}, payload: { threadId, url } });
+    const { target } = yield* client.preview.open({ headers: {}, payload: { threadId, url } });
+    return target;
   }).pipe(
     Effect.timeout(OPEN_IN_THREAD_TIMEOUT),
     Effect.scoped,

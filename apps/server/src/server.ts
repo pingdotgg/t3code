@@ -937,11 +937,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(CloudHttp.layer),
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(PullRequestHttp.layer),
-      Layer.provide(
-        PreviewHttp.layer.pipe(
-          Layer.provide(ThreadBrowser.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
-        ),
-      ),
+      Layer.provide(PreviewHttp.layer.pipe(Layer.provide(ThreadBrowser.layer))),
       Layer.provide(ProjectHttp.layer),
       Layer.provide(speechHttpApiLayer),
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),

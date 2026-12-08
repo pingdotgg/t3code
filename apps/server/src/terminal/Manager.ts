@@ -1918,12 +1918,12 @@ function createTerminalSpawnEnv(
     }
   }
   spawnEnv[PortScanner.AGENT_THREAD_ENV] = threadId;
-  // A BROWSER the user or provider set, even an empty one, wins over T3's browser.
+  // A BROWSER the user or provider set, even an empty one, wins over T3's browser,
+  // and so does a provider instance that removes BROWSER.
   if (
     browserCommand !== undefined &&
-    !Object.keys(spawnEnv).some((key) =>
-      platform === "win32" ? key.toUpperCase() === "BROWSER" : key === "BROWSER",
-    )
+    !unset.has("BROWSER") &&
+    !Object.hasOwn(spawnEnv, "BROWSER")
   ) {
     spawnEnv.BROWSER = browserCommand;
   }

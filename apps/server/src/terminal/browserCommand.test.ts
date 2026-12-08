@@ -40,7 +40,9 @@ it.effect("writes a BROWSER script that reaches this server's own state", () =>
     const dev = yield* write({ stateDir: "dev", devUrl: new URL("http://localhost:5733") });
     expect(yield* script(dev)).toContain(`'open' '--dev-url' 'http://localhost:5733/' "$@"`);
 
-    expect(yield* write({ stateDir: "userdata", platform: "win32" })).toBeUndefined();
+    for (const platform of ["win32", "darwin"] as const) {
+      expect(yield* write({ stateDir: "userdata", platform }), platform).toBeUndefined();
+    }
     expect(yield* write({ stateDir: "user data" })).toBeUndefined();
     expect(yield* write({ stateDir: "o'connor" })).toBeUndefined();
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
