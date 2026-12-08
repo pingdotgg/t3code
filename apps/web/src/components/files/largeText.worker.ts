@@ -23,7 +23,7 @@ let complete = false;
 let columns = 1;
 // Row and field boundary bytes (\n, \r, \t, ",", ";", '"') never occur inside a GB18030 or
 // CP949 character (trail bytes are 0x30-0x39 or 0x40-0xFE), so each page decodes alone.
-let encoding: "utf-8" | LegacyTextEncoding = "utf-8";
+let encoding: "utf-8" | "utf-16le" | "utf-16be" | LegacyTextEncoding = "utf-8";
 // Sent or asked for so far; they are sent again when more bytes change the encoding.
 const wantedPages = new Set<number>();
 const MAX_RECORD_BYTES = 1024 * 1024;
@@ -123,7 +123,11 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   let first = false;
   const utf8 = new TextDecoder("utf-8", { fatal: true });
   let legacy: ReturnType<typeof createLegacyTextEncodingDetector> | undefined;
+  // A UTF-16 BOM fixes the encoding; rows are then scanned by 16-bit code unit.
+  let wide: "utf-16le" | "utf-16be" | null = null;
+  let lead = 0;
   const checkEncoding = async (value?: Uint8Array) => {
+    if (wide) return;
     if (legacy) {
       if (value) legacy.push(value);
     } else {
@@ -168,11 +172,25 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       if (done) break;
       if (size + value.length > limit) throw new PreviewError({ code: "document-too-large" });
       chunks.push({ start: size, blob: new Blob([value]) });
+      if (size === 0 && value.length >= 2) {
+        if (value[0] === 0xff && value[1] === 0xfe) wide = "utf-16le";
+        if (value[0] === 0xfe && value[1] === 0xff) wide = "utf-16be";
+        if (wide) encoding = wide;
+      }
       await checkEncoding(value);
       for (let i = 0; i < value.length; i++) {
-        const byte = value[i]!;
+        let byte = value[i]!;
         const pos = size + i;
-        if (pos === bom && byte === [239, 187, 191][pos]) {
+        if (wide) {
+          if (pos < 2) continue;
+          if (pos % 2 === 0) {
+            lead = byte;
+            continue;
+          }
+          const unit = wide === "utf-16le" ? lead | (byte << 8) : (lead << 8) | byte;
+          // Only ASCII units matter to row and field boundaries.
+          byte = unit < 0x80 ? unit : 0x80;
+        } else if (pos === bom && byte === [239, 187, 191][pos]) {
           bom++;
           continue;
         }
