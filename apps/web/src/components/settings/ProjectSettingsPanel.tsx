@@ -19,7 +19,7 @@ import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
@@ -411,15 +411,20 @@ function ProjectDetail({
         projectRef,
         memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
       );
-      const projectDraftThread = draftStore.getDraftThreadByProjectRef(projectRef);
-      if (projectDraftThread && remainingMember) {
-        draftStore.setDraftThreadContext(projectDraftThread.draftId, {
-          projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
-          environmentSelection: "manual",
-          loadBalancedEnvironmentId: null,
-        });
-      } else if (projectDraftThread) {
-        draftStore.clearDraftThread(projectDraftThread.draftId);
+      // A checkout holds its ordinary draft plus one draft per thread group; move them all.
+      if (remainingMember) {
+        const drafts = Object.entries(useComposerDraftStore.getState().draftThreadsByThreadKey);
+        for (const [draftId, draft] of drafts) {
+          if (draft.environmentId !== member.environmentId || draft.projectId !== member.id) {
+            continue;
+          }
+          if (draft.promotedTo) continue;
+          draftStore.setDraftThreadContext(DraftId.make(draftId), {
+            projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
+            environmentSelection: "manual",
+            loadBalancedEnvironmentId: null,
+          });
+        }
       }
       draftStore.clearProjectDraftThreadId(projectRef);
     }
