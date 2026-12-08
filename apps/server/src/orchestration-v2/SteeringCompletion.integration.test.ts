@@ -3326,7 +3326,7 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
   }),
 );
 
-it.effect("replays an accepted steer after its target turn completes", () =>
+it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (mode) =>
   Effect.gen(function* () {
     const name = "steer-retry-after-completion";
     const { events, started, steered, layer, startFirstTurn } =
@@ -3343,19 +3343,29 @@ it.effect("replays an accepted steer after its target turn completes", () =>
         messageId: MessageId.make("message:steer"),
         text: "Please report the test result",
         attachments: [],
-        mode: "steer",
+        mode,
         createdBy: "agent",
         creationSource: "mcp",
       } as const;
       const accepted = yield* threadManagement.sendToThread(input);
-      assert.equal(accepted.delivery, "steered");
+      assert.equal(accepted.delivery, mode === "queue" ? "queued" : "steered");
+      const active = started[0]!;
+      if (mode === "queue") {
+        yield* orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("promote"),
+          threadId,
+          queuedRunId: accepted.run.id,
+          targetRunId: active.runId,
+        });
+      }
       yield* worker.drain();
 
       const waiting = yield* orchestrator.streamDomainEvents.pipe(
         Stream.filter(
           (event) =>
             event.type === "run.updated" &&
-            event.payload.id === accepted.run.id &&
+            event.payload.id === active.runId &&
             event.payload.status === "completed",
         ),
         Stream.take(1),
@@ -3373,13 +3383,28 @@ it.effect("replays an accepted steer after its target turn completes", () =>
         driver,
         providerThreadId: turn.providerThreadId,
         providerTurnId: turn.id,
-        runOrdinal: accepted.run.ordinal,
+        runOrdinal: active.runOrdinal,
         status: "completed",
         failure: null,
         threadDisposition: "reusable",
       });
       yield* Fiber.join(waiting);
       yield* worker.drain();
+
+      if (mode === "queue") {
+        assert.lengthOf(started, 1);
+        assert.lengthOf(steered, 1);
+        const waited = yield* threadManagement.waitForThread({
+          projectId: input.projectId,
+          threadId,
+          runId: accepted.run.id,
+          timeoutMs: 1_000,
+          untilDelegatedWorkSettled: true,
+        });
+        assert.equal(waited.run?.id, active.runId);
+        assert.equal(waited.resultRun?.id, active.runId);
+        return;
+      }
 
       const replayed = yield* threadManagement.sendToThread(input);
       assert.equal(replayed.dispatch.replayed, true);
