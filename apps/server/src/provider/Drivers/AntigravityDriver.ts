@@ -69,6 +69,7 @@ import {
   legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
   OPEN_MODEL_ACCESS_RELEASE,
+  readAntigravityProfileMcpNames,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -602,7 +603,10 @@ export const AntigravityDriver: ProviderDriver<
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
-      options?: { readonly isolateProfile?: boolean },
+      options?: {
+        readonly profileMcpLogFile?: string | undefined;
+        readonly isolateProfile?: boolean | undefined;
+      },
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -667,6 +671,22 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
+      const profileMcpLogFile = options?.profileMcpLogFile;
+      const logFile =
+        profileMcpLogFile === undefined
+          ? undefined
+          : yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.flatMap((names) =>
+                names.length === 0
+                  ? Effect.undefined
+                  : fileSystem
+                      .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
+                      .pipe(Effect.as(profileMcpLogFile)),
+              ),
+              Effect.orElseSucceed(() => undefined),
+            );
       return {
         executable,
         spawn: buildAntigravityAcpSpawnInput({
@@ -675,6 +695,7 @@ export const AntigravityDriver: ProviderDriver<
           cwd,
           baseEnv,
           auth,
+          logFile,
         }),
       };
     });
@@ -740,13 +761,13 @@ export const AntigravityDriver: ProviderDriver<
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, ...runtimeInput } = input;
+      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
       const { executable, spawn } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
-        options,
+        { ...options, profileMcpLogFile },
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
