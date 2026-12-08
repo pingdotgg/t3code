@@ -120,6 +120,8 @@ import {
   environmentProjects,
   environmentThreadShells,
   steadyNavigationThreadShellsAtom,
+  staleThreadRowEnvironmentIdsAtom,
+  syncingThreadsEnvironmentIdsAtom,
   useThreadListOnScreen,
 } from "../../state/threads.ts";
 import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
@@ -403,7 +405,13 @@ const STATUS_SHOW_DELAY_MS = 800;
  */
 function useConnectionStatus() {
   const m = useMessages();
-  const presentation = workspaceConnectionStatusPresentation(useAtomValue(workspaceStateAtom), m);
+  // The syncing set is already delayed, so it shows without the delay below.
+  const syncingRows = useAtomValue(syncingThreadsEnvironmentIdsAtom).size > 0;
+  const presentation = workspaceConnectionStatusPresentation(
+    useAtomValue(workspaceStateAtom),
+    m,
+    syncingRows,
+  );
   const hasStatus = presentation !== null;
   const [since, setSince] = useState(() => (hasStatus ? Date.now() : null));
   // oxlint-disable-next-line react/purity -- reads the clock only in the render-phase adjustment that runs when the status appears
@@ -412,7 +420,7 @@ function useConnectionStatus() {
   const shown = useDeadlinePassed(
     effectiveSince === null ? null : effectiveSince + STATUS_SHOW_DELAY_MS,
   );
-  return shown ? presentation : null;
+  return shown || presentation?.syncing === true ? presentation : null;
 }
 
 export function HomeScreen() {
@@ -993,6 +1001,7 @@ function ChatsContent() {
       ),
     [preferences.threadRowLayout],
   );
+  const syncingEnvironmentIds = useAtomValue(staleThreadRowEnvironmentIdsAtom);
   const contextFor = useCallback(
     (item: ThreadListV2ThreadListItem): ThreadRowContext => {
       const { thread, pinned } = item.item;
@@ -1034,6 +1043,7 @@ function ChatsContent() {
         onStartMultiSelect: startMultiSelect,
         onToggleMultiSelect: toggleMultiSelect,
         sidebarPane: inSidebar,
+        syncing: syncingEnvironmentIds.has(environmentId),
       };
     },
     [
@@ -1059,6 +1069,7 @@ function ChatsContent() {
       startMultiSelect,
       toggleMultiSelect,
       inSidebar,
+      syncingEnvironmentIds,
     ],
   );
   const toggleShelf = useCallback((kind: ShelfKind) => {
@@ -1492,6 +1503,7 @@ function ChatsContent() {
                 status: {
                   label: connectionStatus.label,
                   progress: connectionStatus.showsProgress,
+                  syncing: connectionStatus.syncing,
                   onPress: openEnvironments,
                 },
               }),
