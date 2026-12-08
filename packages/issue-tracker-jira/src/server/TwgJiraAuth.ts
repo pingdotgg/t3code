@@ -198,9 +198,13 @@ export const make = Effect.gen(function* () {
           Effect.fail(JiraApi.fail("authenticate", "failed", "Atlassian could not be reached.")),
       }),
     );
-    const matches = resources.filter((resource) => JiraApi.siteOrigin(resource.url) === origin);
-    const cloud = matches.length === 1 ? matches[0]!.id : undefined;
-    if (cloud === undefined || !CLOUD_ID.test(cloud)) {
+    const cloudIds = new Set(
+      resources
+        .filter((resource) => JiraApi.siteOrigin(resource.url) === origin)
+        .map((resource) => resource.id.toLowerCase()),
+    );
+    const [cloud] = cloudIds;
+    if (cloudIds.size !== 1 || cloud === undefined || !CLOUD_ID.test(cloud)) {
       return yield* refuse("TWG's session does not reach this Jira site.");
     }
     return {

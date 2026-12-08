@@ -180,10 +180,17 @@ describe("TwgJiraAuth", () => {
   );
 
   it.effect(
-    "sends OAuth requests through the gateway and reuses one export across operations",
+    "sends OAuth requests through the gateway for duplicate grants and reuses one export",
     () =>
       Effect.gen(function* () {
         const mock = setup();
+        mock.state.respond = (seen) =>
+          seen.url === RESOURCES
+            ? [
+                { id: CLOUD, url: SITE },
+                { id: CLOUD, url: `${SITE}/` },
+              ]
+            : SAM;
         const driver = yield* mock.driver;
         expect(yield* driver.getViewer(target)).toBe("Sam Rivera");
         expect(yield* driver.getViewer(target)).toBe("Sam Rivera");
@@ -327,10 +334,19 @@ describe("TwgJiraAuth", () => {
     }),
   );
 
-  it.effect("sends the token nowhere but Atlassian when the site does not match exactly", () =>
+  it.effect.each([
+    { name: "the site does not match exactly", grants: [{ id: CLOUD, url: `${SITE}.evil.test` }] },
+    {
+      name: "two cloud IDs match the site",
+      grants: [
+        { id: CLOUD, url: SITE },
+        { id: "00000000-0000-4000-8000-000000000043", url: SITE },
+      ],
+    },
+  ])("sends the token nowhere but Atlassian when $name", ({ grants }) =>
     Effect.gen(function* () {
       const mock = setup();
-      mock.state.respond = () => [{ id: CLOUD, url: `${SITE}.evil.test` }];
+      mock.state.respond = () => grants;
       const driver = yield* mock.driver;
       expect((yield* driver.getViewer(target).pipe(Effect.flip)).reason).toBe("unauthenticated");
       expect(mock.requests.map((seen) => seen.url)).toEqual([RESOURCES]);
