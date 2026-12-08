@@ -239,6 +239,12 @@ export type Wire32 =
       readonly projectId?: Wire9;
       readonly continuationPrompt?: Wire33;
       readonly confirmingImport?: true;
+      readonly sentBundle?: {
+        readonly attachmentId: string;
+        readonly branch: string | null;
+        readonly tip: string;
+        readonly snapshot: string;
+      };
     }
   | {
       readonly state: "departed";
@@ -701,6 +707,7 @@ export type Wire74 =
 export type Wire73 =
   | {
       readonly source: Wire74;
+      readonly sourceRunId?: Wire9;
       readonly outcome: Wire76;
       readonly summary: string;
       readonly detail?: Wire33;
@@ -830,6 +837,7 @@ export type Wire84 = {
   readonly updatedAt: string;
   readonly type: "notification";
   readonly source: Wire74;
+  readonly sourceRunId?: Wire9;
   readonly outcome: Wire76;
   readonly summary: string;
   readonly detail?: Wire33;
@@ -2049,6 +2057,7 @@ export type ThreadSnapshot = {
       readonly delegatedFrom?: Wire30;
       readonly workflowRun?: Wire31;
       readonly handoff?: Wire32;
+      readonly movedSubagentBranches?: globalThis.ReadonlyArray<string> | undefined;
       readonly lineage: Wire25;
       readonly forkedFrom: Wire26;
       readonly createdAt: string;
