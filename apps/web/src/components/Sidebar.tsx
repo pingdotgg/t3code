@@ -1792,7 +1792,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threadKey: string,
     coParkingKeys?: ReadonlySet<string>,
     wrap = true,
-  ): (() => void) | null => {
+  ): ((skip?: ReadonlySet<string>) => void) | null => {
     if (readRouteThreadKey(router) !== threadKey) return null;
     const shell = threadByKeyRef.current.get(threadKey);
     const orderedKeys = orderedThreadKeysRef.current;
@@ -1815,10 +1815,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ? [scopeThreadRef(thread.environmentId, thread.id)]
               : [];
           });
-    return () => {
+    return (skip) => {
       // Another client can delete, settle or snooze a candidate while the park is pending.
       const now = new Date().toISOString();
       const nextRef = nextCardRefs.find((ref) => {
+        if (skip?.has(scopedThreadKey(ref))) return false;
         const thread = readThreadShell(ref);
         return (
           thread !== null &&
@@ -2642,14 +2643,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : pinnedKeysById,
       assignedKeys,
     };
-    // Snapshot navigation before the drop changes the list.
-    const parking = new Set(moves.map(({ key }) => key));
+    // Snapshot navigation before the drop changes the list. Only the threads that settle are
+    // skipped: one that fails stays a candidate.
     const routeKey = readRouteThreadKey(router);
     const routeSettles =
       target.section === "settled" &&
       moves.some(({ key, source }) => key === routeKey && source !== "settled");
     const navigateAfterSettle =
-      routeSettles && routeKey !== null ? planForwardNavigation(routeKey, parking) : null;
+      routeSettles && routeKey !== null ? planForwardNavigation(routeKey) : null;
     if (navigateAfterSettle && routeKey !== null) departRouteThread(routeKey);
     setOptimisticDrop(drop);
     const run = (operation: Promise<AtomCommandResult<unknown, unknown>>, title: string) =>
@@ -2744,7 +2745,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           thread: readThreadShell(scopeThreadRef(routeShell.environmentId, routeShell.id)),
         })
       )
-        navigateAfterSettle?.();
+        navigateAfterSettle?.(settled);
       else stayOnRouteThread(routeKey);
     })();
   };
