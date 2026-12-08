@@ -1035,6 +1035,8 @@ function splitMarkdownBlocks(
   let afterQuote = false;
   // A quoted heading, break or fence leaves no paragraph for the next line to continue.
   let afterClosedQuoteLeaf = false;
+  // The quote depth of the previous line when it was quoted paragraph text a setext underline can end.
+  let afterQuotedTextDepth = 0;
   // A `$$` inside a quoted fence is code; a shallower quote line ends the fence with its quote.
   let quotedFence: { marker: string; depth: number } | undefined;
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
@@ -1230,6 +1232,7 @@ function splitMarkdownBlocks(
     let closedBlock = false;
     let plainProse = false;
     let closedQuoteLeaf = false;
+    let quotedTextDepth = 0;
     let setextHeading = false;
 
     // A block at the margin after a blank line closes every quote and list.
@@ -1687,7 +1690,8 @@ function splitMarkdownBlocks(
           const quoted = QUOTE_MARKERS.exec(line)?.[0];
           const quotedContent = quoted === undefined ? "" : line.slice(quoted.length);
           const depth = quoted?.split(">").length ?? 0;
-          if (quotedFence?.depth === depth) {
+          const inQuotedFence = quotedFence?.depth === depth;
+          if (inQuotedFence) {
             const closer = QUOTED_FENCE_CLOSE.exec(quotedContent)?.[1];
             if (
               closer !== undefined &&
@@ -1704,12 +1708,25 @@ function splitMarkdownBlocks(
             quotedFence = marker === undefined ? undefined : { marker, depth };
             quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
           }
+          const quotedProse =
+            quoted !== undefined && !inQuotedFence && !quotedMath && !BLANK_LINE.test(quotedContent);
           closedQuoteLeaf =
             quoted !== undefined &&
             !quotedMath &&
             (ATX_HEADING.test(quotedContent) ||
               THEMATIC_BREAK.test(quotedContent) ||
-              FENCE_OPEN.test(quotedContent));
+              FENCE_OPEN.test(quotedContent) ||
+              (quotedProse &&
+                depth === afterQuotedTextDepth &&
+                SETEXT_UNDERLINE.test(quotedContent)));
+          if (
+            quotedProse &&
+            !closedQuoteLeaf &&
+            !LIST_ITEM.test(quotedContent) &&
+            !opensNonParagraph(quotedContent, math)
+          ) {
+            quotedTextDepth = depth;
+          }
           const containedFootnote =
             listContentIndent !== Infinity &&
             indent >= listContentIndent &&
@@ -1761,6 +1778,7 @@ function splitMarkdownBlocks(
       resetFlow(lineIndex + 1, false);
     }
     afterClosedQuoteLeaf = closedQuoteLeaf;
+    afterQuotedTextDepth = quotedTextDepth;
     afterHeading =
       !handledAsFootnote &&
       closes === null &&
