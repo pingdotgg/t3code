@@ -270,6 +270,7 @@ import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl"
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
 import { draftModelSelectionApplies, threadHasStarted } from "../lib/chatThreadActions";
+import { getOnboardingProviderState } from "../onboarding/providerReadiness.logic";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
@@ -989,7 +990,32 @@ export default function ChatView(props: ChatViewProps) {
       )
     : undefined;
   const isServerThread = serverThread !== null;
-  const activeThread = isServerThread ? serverThread : localDraftThread;
+  // An unstarted thread's model is only a seed, such as the Codex default of the thread the
+  // server makes at startup. A seed whose agent is known not to be installed (not one still being
+  // checked) gives way to the project's default installed agent.
+  const serverThreadProviders = serverThread
+    ? (providersByEnvironment.get(serverThread.environmentId) ?? [])
+    : [];
+  const unstartedSeedMissing =
+    serverThread !== null &&
+    !threadHasStarted(serverThread) &&
+    serverThreadProviders.some(
+      (provider) =>
+        provider.instanceId === serverThread.modelSelection.instanceId &&
+        getOnboardingProviderState(provider) === "install",
+    );
+  const reseededSelection = unstartedSeedMissing
+    ? resolveProjectDefaultProviderModelSelection(
+        serverThreadProviders.filter((provider) => provider.installed),
+        settings,
+        serverThread.projectId,
+      )
+    : null;
+  const activeThread = isServerThread
+    ? reseededSelection
+      ? { ...serverThread, modelSelection: reseededSelection }
+      : serverThread
+    : localDraftThread;
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
