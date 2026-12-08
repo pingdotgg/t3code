@@ -18,6 +18,7 @@ const COMBINING_MARKS = /\p{M}/gu;
 const COMBINING_ACCENTS = /[\u0300-\u036f]/g;
 // A decomposed accent ("e\u0301") stays in folded text; a query is folded composed, without it.
 const COMBINING_ACCENT = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/;
+const COMBINING_ACCENT_ALL = new RegExp(COMBINING_ACCENT.source, "g");
 // Emoji and other symbols can be searched for, so they start words too.
 const SYMBOL = /\p{So}/u;
 const JOIN_CONTROL = /[\u200C\u200D]/;
@@ -239,9 +240,9 @@ function exactPhrase(normalizedQuery: string): string | null {
 }
 
 function wordEnd(field: SearchField, index: number): number {
-  let end = index + 1;
+  let end = field.accented ? skipAccents(field.text, index + 1) : index + 1;
   while (end < field.text.length && !field.wordStarts[end] && ALPHANUMERIC.test(field.text[end]!)) {
-    end++;
+    end = field.accented ? skipAccents(field.text, end + 1) : end + 1;
   }
   return end;
 }
@@ -343,6 +344,7 @@ function matchToken(
   if ((best !== null && best.score > MID_WORD) || !typos || token.length < 3) return best;
   // Numbers skip typos to keep pull requests distinct. Words with digits ("t3code") do not.
   if (LETTER.test(token)) {
+    const next = (at: number) => (field.accented ? skipAccents(field.text, at + 1) : at + 1);
     for (let index = 0; index < field.text.length; index++) {
       if (!field.wordStarts[index]) continue;
       // People rarely mistype the first letter, so a typo keeps it, unless it
@@ -350,12 +352,17 @@ function matchToken(
       const first = field.text[index];
       const firstLetterKept =
         first === token[0] ||
-        (token.length > 3 && first === token[1] && field.text[index + 1] === token[0]);
+        (token.length > 3 && first === token[1] && field.text[next(index)] === token[0]);
       if (!firstLetterKept) continue;
-      // The whole run, across camelCase joins: "githbu" is "GitHub".
-      let runEnd = index + 1;
-      while (runEnd < field.text.length && ALPHANUMERIC.test(field.text[runEnd]!)) runEnd++;
-      const word = field.text.slice(index, runEnd);
+      // The whole run, across camelCase joins: "githbu" is "GitHub". `ends`
+      // maps each letter to its source end, after any decomposed accent.
+      let word = first!;
+      const ends = [next(index)];
+      for (let at = ends[0]!; at < field.text.length && ALPHANUMERIC.test(field.text[at]!);) {
+        word += field.text[at];
+        at = next(at);
+        ends.push(at);
+      }
       // Short tokens forgive a swapped pair or one missing letter ("srv" for
       // "serv…"); any other edit of a three- or four-letter word matches too
       // much ("cron" would find every "con…").
@@ -368,7 +375,7 @@ function matchToken(
         if (length > word.length) continue;
         const prefix = word.slice(0, length);
         if (withinOneEdit(token, prefix, short && length === token.length)) {
-          return { score: TYPO, start: index, end: index + length };
+          return { score: TYPO, start: index, end: ends[length - 1]! };
         }
       }
     }
@@ -381,6 +388,17 @@ function matchToken(
  * Allow them at its start ("t3co"), before three letters ("gomod"), or a whole word ("vscode").
  */
 function matchJoinedWords(field: SearchField, token: string): TokenMatch | null {
+  const prefixEnd = (at: number, end: number, text: string) => {
+    if (!field.accented) {
+      return text.length <= end - at && field.text.startsWith(text, at) ? at + text.length : -1;
+    }
+    const matchEnd = wordEndAt(field.text, text, at);
+    return matchEnd !== -1 && matchEnd <= end ? matchEnd : -1;
+  };
+  const plainWord = (start: number, end: number) => {
+    const slice = field.text.slice(start, end);
+    return field.accented ? slice.replace(COMBINING_ACCENT_ALL, "") : slice;
+  };
   for (
     let start = field.text.indexOf(token[0]!);
     start !== -1;
@@ -392,19 +410,21 @@ function matchJoinedWords(field: SearchField, token: string): TokenMatch | null 
     let rest = token;
     while (rest.length > 0 && at < field.text.length) {
       const end = wordEnd(field, at);
-      if (rest.length <= end - at && field.text.startsWith(rest, at)) {
-        runs.push({ start: at, end: at + rest.length });
+      const matchEnd = prefixEnd(at, end, rest);
+      const word = matchEnd === -1 ? plainWord(at, end) : "";
+      if (matchEnd !== -1) {
+        runs.push({ start: at, end: matchEnd });
         rest = "";
-      } else if (rest.startsWith(field.text.slice(at, end))) {
+      } else if (rest.startsWith(word)) {
         runs.push({ start: at, end });
-        rest = rest.slice(end - at);
+        rest = rest.slice(word.length);
         at = end;
         // "dont" ends in the letters after the apostrophe of "Don't"; a longer query
         // ("vscodesettings" for "VS Code's settings") goes on at the next word.
         const endsAfterApostrophe =
           field.text[at] === "'" &&
-          rest.length <= wordEnd(field, at + 1) - at - 1 &&
-          field.text.startsWith(rest, at + 1);
+          at + 1 < field.text.length &&
+          prefixEnd(at + 1, wordEnd(field, at + 1), rest) !== -1;
         if (endsAfterApostrophe) at++;
         else while (at < field.text.length && !field.wordStarts[at]) at++;
       } else {
@@ -415,9 +435,9 @@ function matchJoinedWords(field: SearchField, token: string): TokenMatch | null 
     if (rest.length > 0 || last === undefined || runs.length < 2) continue;
     if (
       last.end === wordEnd(field, last.start) ||
-      last.end - last.start >= 3 ||
+      plainWord(last.start, last.end).length >= 3 ||
       start === field.wordStarts.indexOf(1) ||
-      runs.slice(0, -1).every((run) => run.end - run.start >= 3)
+      runs.slice(0, -1).every((run) => plainWord(run.start, run.end).length >= 3)
     ) {
       return { score: JOINED_WORDS, start, end: last.end, letters: runs };
     }
@@ -744,14 +764,41 @@ function wordsTogether(words: ReadonlyArray<string>, exact: boolean): RegExp | n
 }
 
 /**
- * Matches the query's words side by side as whole words, as typed, whatever
- * whitespace is between them and ignoring case; null for a single word.
- * An exact query allows EXACT_PHRASE_GAP of whitespace between two words, and
- * its pattern also matches inside longer words.
+ * Finds the query's words side by side as whole words, whatever whitespace is
+ * between them, ignoring case and accents; null for a single word. An exact
+ * query allows EXACT_PHRASE_GAP of whitespace between two words.
  */
-export function messagePhrase(query: string): RegExp | null {
+function messagePhraseFinder(query: string) {
   const { words, exact } = messageSearchTokens(query);
-  return wordsTogether(words, exact);
+  const phrase = wordsTogether(words, exact);
+  // Accents typed or left out still read as written together: "cafe open"
+  // in "Café open".
+  const foldedPhrase = wordsTogether(
+    words.map((word) => stripCombiningAccents(foldInPlace(word))),
+    exact,
+  );
+  const queryNonAscii = NON_ASCII.test(query);
+  // Apostrophes are straight in the query, and straightening keeps offsets.
+  const straight = (value: string) => value.replace(CURLY_APOSTROPHES, "'");
+  return (text: string, plain: string, folded: () => string): SearchRange | null =>
+    (phrase && findPhrase(text, straight(plain), phrase)) ??
+    (foldedPhrase && (queryNonAscii || NON_ASCII.test(text))
+      ? findPhrase(text, straight(folded()), foldedPhrase)
+      : null);
+}
+
+// "İ" lowercases to two units, which would shift every offset after it.
+function lowerInPlace(text: string): string {
+  const lower = text.toLowerCase();
+  return lower.length === text.length ? lower : foldInPlace(text);
+}
+
+/**
+ * Where the query's words are written together in `text`, as message search
+ * reads them: whole words, ignoring case and accents; null for a single word.
+ */
+export function findMessagePhrase(text: string, query: string): SearchRange | null {
+  return messagePhraseFinder(query)(text, lowerInPlace(text), () => foldInPlace(text));
 }
 
 // Words written together, as typed, rank above the same words apart, as in
@@ -940,18 +987,9 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
       grades: long.includes(token),
     };
   });
-  const phrase = messagePhrase(query);
-  // Accents typed or left out still read as written together: "cafe open"
-  // in "Café open".
-  const foldedPhrase = wordsTogether(
-    words.map((word) => stripCombiningAccents(foldInPlace(word))),
-    exact,
-  );
-  const queryNonAscii = NON_ASCII.test(query);
+  const findTogether = messagePhraseFinder(query);
   return (text) => {
-    const lower = text.toLowerCase();
-    // "İ" lowercases to two units, which would shift every offset after it.
-    const plain = lower.length === text.length ? lower : foldInPlace(text);
+    const plain = lowerInPlace(text);
     let folded: string | null = null;
     let quality = 1;
     const positions: Array<ReadonlyArray<number>> = [];
@@ -982,17 +1020,11 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
       if (grades) quality = Math.min(quality, found.quality);
       positions.push(found.at);
     }
-    // Written together as typed: the snippet starts there. Apostrophes are
-    // straight in the query, and straightening keeps offsets.
-    const straight = (value: string) => value.replace(CURLY_APOSTROPHES, "'");
-    const phraseAt = (pattern: RegExp | null, searched: string) =>
-      pattern === null ? null : (findPhrase(text, searched, pattern)?.start ?? null);
-    const together =
-      phraseAt(phrase, straight(plain)) ??
-      (queryNonAscii || NON_ASCII.test(text)
-        ? phraseAt(foldedPhrase, straight((folded ??= foldInPlace(text))))
-        : null);
-    if (together !== null) return { quality: quality + MESSAGE_PHRASE_BONUS, offset: together };
+    // Written together as typed: the snippet starts there.
+    const together = findTogether(text, plain, () => (folded ??= foldInPlace(text)));
+    if (together !== null) {
+      return { quality: quality + MESSAGE_PHRASE_BONUS, offset: together.start };
+    }
     // An exact query matches only written together; a single word must be whole.
     if (exact && (words.length > 1 || quality < 1)) return null;
     // Else the shortest stretch that holds every word: the snippet starts
