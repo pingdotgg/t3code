@@ -37,6 +37,38 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["/Users/jane/My App", "/Users/jane/My App/src/index.ts:12:7"],
+    ["/Users/jane/My App/", "/Users/jane/My App/src/index.ts"],
+    [String.raw`C:\Users\Jane Doe\app`, String.raw`C:\Users\Jane Doe\app\src\index.ts:12`],
+    ["/Users/jane/My App", "/Users/jane/My App"],
+  ])(
+    "finds an unquoted path under the terminal's folder %s, whose name has a space",
+    (folder, text) => {
+      for (const line of [text, `    at run (${text})`, `error at ${text}: failed`]) {
+        const start = line.indexOf(text);
+        expect(extractTerminalLinks(line, folder)).toEqual([
+          { kind: "path", text, start, end: start + text.length },
+        ]);
+      }
+    },
+  );
+
+  it("reads only the terminal's own folder across a space", () => {
+    const folder = "/Users/jane/My App";
+    for (const sibling of ["My Apps", "My App.bak"]) {
+      expect(
+        extractTerminalLinks(`/Users/jane/${sibling}/a.ts`, folder).map((link) => link.text),
+      ).toEqual(["/Users/jane/My", `${sibling.slice(3)}/a.ts`]);
+    }
+    expect(
+      extractTerminalLinks(`saved in ${folder}. Done`, folder).map((link) => link.text),
+    ).toEqual([folder]);
+    expect(
+      extractTerminalLinks(`cp ${folder}/a.ts ${folder}/b.ts`, folder).map((link) => link.text),
+    ).toEqual([`${folder}/a.ts`, `${folder}/b.ts`]);
+  });
+
   it.each(["see README.md, Node.js v22 on 127.0.0.1:3000"])(
     "does not treat prose or unsupported locations as a path: %s",
     (line) => {
