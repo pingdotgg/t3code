@@ -3,6 +3,18 @@ import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import type { PreviewFailure } from "./previewFailure";
 
 export const OFFICE_PREVIEW_MAX_BYTES = 50 * 1024 * 1024;
+
+export function officePreviewDownloadLimit(kind: OfficePreviewKind): number {
+  return kind === "ipynb" || kind === "rtf" ? 8 * 1024 * 1024 : OFFICE_PREVIEW_MAX_BYTES;
+}
+
+export interface OfficeFileSource {
+  readonly src: string;
+  readonly name: string;
+  readonly sizeBytes?: number;
+  readonly allowLargeFile: boolean;
+  readonly onLoadAnyway: () => void;
+}
 export const OFFICE_PREVIEW_MAX_ROWS = 250_000;
 export const OFFICE_PREVIEW_MAX_COLUMNS = 1024;
 
@@ -18,7 +30,8 @@ export type OfficeWorkerRequest =
   | PreviewUnlock
   | { readonly type: "open"; readonly kind: OfficePreviewKind; readonly bytes: ArrayBuffer }
   | { readonly type: "epub-page"; readonly index: number }
-  | { readonly type: "sheet-page"; readonly sheet: number; readonly index: number };
+  | { readonly type: "sheet-page"; readonly sheet: number; readonly index: number }
+  | { readonly type: "sheet-copy"; readonly sheet: number };
 
 export type NotebookCell = {
   readonly kind: "markdown" | "code" | "raw";
@@ -80,6 +93,9 @@ export type OfficeWorkerResult =
         truncated: boolean;
         rowCount: number;
         columns: number;
+        /** Zero-based sheet positions of the rows and columns shown, when some are hidden. */
+        rowIndexes: number[] | undefined;
+        columnIndexes: number[] | undefined;
       }[];
     }
   | {
@@ -87,4 +103,5 @@ export type OfficeWorkerResult =
       readonly sheet: number;
       readonly index: number;
       readonly rows: string[][];
-    };
+    }
+  | { readonly type: "sheet-copy"; readonly sheet: number; readonly text: string };

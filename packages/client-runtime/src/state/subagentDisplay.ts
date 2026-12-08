@@ -7,14 +7,15 @@ import type {
 } from "@t3tools/contracts";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { fileDisplayName } from "@t3tools/shared/path";
+import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { resolveModelShortName } from "../providerClients.ts";
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 export function subagentGroupSummary(
   members: ReadonlyArray<{ readonly status: OrchestrationV2TurnItemStatus }>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) {
   const active = members.some(
     ({ status }) => status === "pending" || status === "running" || status === "waiting",
@@ -22,17 +23,22 @@ export function subagentGroupSummary(
   return {
     label: active
       ? resolve(
-          msg(
-            "{count, plural, one {Kicked off {count} subagent} other {Kicked off {count} subagents}}",
+          msg`${plural(
+            { count: members.length },
             {
-              count: members.length,
+              one: part`Kicked off ${{ count: members.length }} subagent`,
+              other: part`Kicked off ${{ count: members.length }} subagents`,
             },
-          ),
+          )}`,
         )
       : resolve(
-          msg("{count, plural, one {Ran {count} subagent} other {Ran {count} subagents}}", {
-            count: members.length,
-          }),
+          msg`${plural(
+            { count: members.length },
+            {
+              one: part`Ran ${{ count: members.length }} subagent`,
+              other: part`Ran ${{ count: members.length }} subagents`,
+            },
+          )}`,
         ),
     active,
     failed: members.some(({ status }) => status === "failed"),
@@ -40,16 +46,16 @@ export function subagentGroupSummary(
 }
 
 const SUBAGENT_STATUS_COUNTS = {
-  working: msg("{count} working"),
-  done: msg("{count} done"),
-  failed: msg("{count} failed"),
-  stopped: msg("{count} stopped"),
-  idle: msg("{count} idle"),
+  working: ({ count }: { count: number }) => msg`${{ count }} working`,
+  done: ({ count }: { count: number }) => msg`${{ count }} done`,
+  failed: ({ count }: { count: number }) => msg`${{ count }} failed`,
+  stopped: ({ count }: { count: number }) => msg`${{ count }} stopped`,
+  idle: ({ count }: { count: number }) => msg`${{ count }} idle`,
 };
 
 export function summarizeSubagentStatuses(
   statuses: ReadonlyArray<OrchestrationV2TurnItemStatus>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const counts = { working: 0, done: 0, failed: 0, stopped: 0, idle: 0 };
   for (const status of statuses) {
@@ -61,7 +67,7 @@ export function summarizeSubagentStatuses(
   }
   return (Object.keys(counts) as Array<keyof typeof counts>)
     .filter((key) => counts[key] > 0)
-    .map((key) => resolve(SUBAGENT_STATUS_COUNTS[key], { count: counts[key] }))
+    .map((key) => resolve(SUBAGENT_STATUS_COUNTS[key]({ count: counts[key] })))
     .join(" · ");
 }
 
@@ -93,7 +99,7 @@ export function resolveSubagentMetadata(
       | null
       | undefined;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) {
   const model = input.model?.trim() || input.modelSelection?.model.trim();
   const slug = input.provider
@@ -125,7 +131,7 @@ export function resolveSubagentMetadata(
     input.childProject.id !== input.parentThread.projectId
       ? [
           {
-            label: resolve(msg("Project", { $context: "field label" })),
+            label: resolve(msg({ context: "field label" })`Project`),
             value: input.childProject.title,
           },
         ]
@@ -134,10 +140,10 @@ export function resolveSubagentMetadata(
       ? [
           {
             label: input.childThread?.branch
-              ? resolve(msg("Branch", { $context: "field label" }))
+              ? resolve(msg({ context: "field label" })`Branch`)
               : input.childThread?.worktreePath
-                ? resolve(msg("Worktree", { $context: "field label" }))
-                : resolve(msg("Workspace", { $context: "field label" })),
+                ? resolve(msg({ context: "field label" })`Worktree`)
+                : resolve(msg({ context: "field label" })`Workspace`),
             value: input.childThread?.branch ?? fileDisplayName(childWorkspace),
           },
         ]
@@ -157,27 +163,34 @@ export function subagentDetailPreview(input: {
   const detail = preferred?.trimStart() || fallback?.trimStart() || "";
   if (detail.length <= 280) return detail.trimEnd().replace(/\s+/gu, " ") || null;
   const whitespace = /\s+/uy;
-  let compact = "";
-  for (let index = 0; index < detail.length; index += 1) {
+  const characters: string[] = [];
+  let units = 0;
+  for (let index = 0; index < detail.length;) {
     whitespace.lastIndex = index;
     const gap = whitespace.exec(detail);
     if (gap) {
       index += gap[0].length;
       if (index === detail.length) break;
-      if (compact.length > 0) compact += " ";
-    }
-    compact += detail[index];
-    if (compact.length > 280) {
-      let end = 280;
-      const previous = compact.charCodeAt(end - 1);
-      const next = compact.charCodeAt(end);
-      if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-        end -= 1;
+      if (characters.length > 0) {
+        if (units + 1 > 280) {
+          return `${trimCutPrefix(characters.join(""), " ")}…`;
+        }
+        characters.push(" ");
+        units += 1;
       }
-      return `${compact.slice(0, end).trimEnd()}…`;
     }
+    const character = String.fromCodePoint(detail.codePointAt(index) ?? 0);
+    index += character.length;
+    if (units + character.length > 280) {
+      const end = characters.length;
+      characters.push(character);
+      const cut = graphemeCutIndex(characters, end);
+      return `${trimCutPrefix(characters.slice(0, cut).join(""), characters[cut] ?? "")}…`;
+    }
+    characters.push(character);
+    units += character.length;
   }
-  return compact || null;
+  return characters.join("") || null;
 }
 
 export function subagentCardDetail(detail: string | null | undefined): string | null {

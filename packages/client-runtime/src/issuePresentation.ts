@@ -2,7 +2,7 @@ import type { IssueDetail, IssueEvent } from "@t3tools/contracts";
 import { stripLinearFileSignatures } from "@t3tools/issue-tracker-linear/shared/fileUrls";
 import { LINEAR_KIND } from "@t3tools/issue-tracker-linear/shared/issueUrl";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export function issueDescriptionResetKey({ tracker, body }: Pick<IssueDetail, "tracker" | "body">) {
   return tracker === LINEAR_KIND ? stripLinearFileSignatures(body) : body;
@@ -14,45 +14,43 @@ function issueCloseReasonLabel(reason: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-export function issueEventSentence(event: IssueEvent, resolve: MFunctionType = mFallback): string {
+export function issueEventSentence(event: IssueEvent, resolve: M = mFallback): string {
   switch (event.kind) {
     case "closed":
       return event.detail
         ? resolve(
-            msg("closed this as {reason}", {
-              reason: issueCloseReasonLabel(event.detail).toLowerCase(),
-            }),
+            msg`closed this as ${{ reason: issueCloseReasonLabel(event.detail).toLowerCase() }}`,
           )
         : resolve(msg("closed this"));
     case "reopened":
       return resolve(msg("reopened this"));
     case "labeled":
       return event.detail
-        ? resolve(msg("added the {label} label", { label: event.detail }))
+        ? resolve(msg`added the ${{ label: event.detail }} label`)
         : resolve(msg("added a label"));
     case "unlabeled":
       return event.detail
-        ? resolve(msg("removed the {label} label", { label: event.detail }))
+        ? resolve(msg`removed the ${{ label: event.detail }} label`)
         : resolve(msg("removed a label"));
     case "assigned":
       return event.detail
-        ? resolve(msg("assigned {person}", { person: event.detail }))
+        ? resolve(msg`assigned ${{ person: event.detail }}`)
         : resolve(msg("assigned someone"));
     case "unassigned":
       return event.detail
-        ? resolve(msg("unassigned {person}", { person: event.detail }))
+        ? resolve(msg`unassigned ${{ person: event.detail }}`)
         : resolve(msg("unassigned someone"));
     case "renamed":
       return event.detail
-        ? resolve(msg("renamed this to “{title}”", { title: event.detail }))
+        ? resolve(msg`renamed this to “${{ title: event.detail }}”`)
         : resolve(msg("renamed this"));
     case "referenced":
       return event.detail
-        ? resolve(msg("referenced this from {source}", { source: event.detail }))
+        ? resolve(msg`referenced this from ${{ source: event.detail }}`)
         : resolve(msg("referenced this"));
     case "state-changed":
       return event.detail
-        ? resolve(msg("moved this to {state}", { state: event.detail }))
+        ? resolve(msg`moved this to ${{ state: event.detail }}`)
         : resolve(msg("changed the state"));
   }
 }
@@ -61,11 +59,7 @@ export function issueEventSentence(event: IssueEvent, resolve: MFunctionType = m
  * What the viewer may do to an issue here: the client's write scope, the issue being inside a
  * project's scope, what the tracker can do at all, and what it grants this account.
  */
-export function issueWriteAccess(
-  detail: IssueDetail,
-  canWrite: boolean,
-  resolve: MFunctionType = mFallback,
-) {
+export function issueWriteAccess(detail: IssueDetail, canWrite: boolean, resolve: M = mFallback) {
   const blocked = !canWrite
     ? resolve(msg("Writing to this tracker needs the source-control write scope."))
     : !detail.writable
