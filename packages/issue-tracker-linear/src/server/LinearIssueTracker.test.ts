@@ -57,10 +57,9 @@ const issue = (
   creator: JULIUS,
   botActor: null,
   assignee: THEO,
-  labels: {
-    nodes: [{ id: "lbl_bug", name: "Bug", color: "#f00" }],
-    pageInfo: { hasNextPage: false, endCursor: null },
-  },
+  labels: { nodes: [{ id: "lbl_bug", name: "Bug", color: "#f00" }] },
+  // The detail query's own read of every label; a listing ignores it.
+  allLabels: { nodes: [{ id: "lbl_bug", name: "Bug", color: "#f00" }] },
   ...overrides,
 });
 
@@ -387,16 +386,10 @@ describe("LinearIssueTracker", () => {
         T3Issue: () => ({
           issue: {
             ...bareDetail("ENG-7"),
-            labels: {
-              nodes: labels.slice(0, 50),
-              pageInfo: { hasNextPage: true, endCursor: "label_49" },
-            },
+            labels: { nodes: labels.slice(0, 50) },
+            allLabels: { nodes: labels },
           },
         }),
-        T3IssueLabels: (variables) => {
-          expect(variables).toEqual({ id: "iss_ENG-7", first: 250, after: "label_49" });
-          return { issue: { labels: { nodes: labels.slice(50), pageInfo } } };
-        },
         T3Team: () => ({
           teams: {
             nodes: [

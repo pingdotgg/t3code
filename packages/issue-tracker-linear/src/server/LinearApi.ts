@@ -78,7 +78,7 @@ export interface LinearTemplate extends Omit<Template, "templateData"> {
 }
 
 type LinearTeamDetail = T3Team.Result["teams"]["nodes"][number];
-type LinearIssueDetail = NonNullable<T3Issue.Result["issue"]>;
+type LinearIssueDetail = Omit<NonNullable<T3Issue.Result["issue"]>, "allLabels">;
 
 /** The team with the workspace-wide labels that any of its issues may also carry. */
 export interface LinearTeamScope {
@@ -318,33 +318,16 @@ export const make = Effect.gen(function* () {
       })),
     );
 
-  const getIssue: LinearApi["Service"]["getIssue"] = Effect.fn("LinearApi.getIssue")(
-    function* (identifier, comments) {
-      const issue = yield* call("getIssue", (linear) =>
-        linear.T3Issue({ id: identifier, comments }),
-      ).pipe(
-        Effect.map((data) => data.issue),
-        // Linear answers an unknown identifier with an error and no data, not with null.
-        Effect.catchIf(
-          (error) => error.reason === "failed" && /not found/i.test(error.detail),
-          () => Effect.succeed(null),
-        ),
-      );
-      if (issue === null) return null;
-
-      // Label edits replace the full set, so a detail must never expose just the first page.
-      const labels = [...issue.labels.nodes];
-      let after = nextCursor(issue.labels.pageInfo);
-      while (after !== null) {
-        const data = yield* call("getIssue", (linear) =>
-          linear.T3IssueLabels({ id: issue.id, first: 250, after }),
-        );
-        labels.push(...data.issue.labels.nodes);
-        after = nextCursor(data.issue.labels.pageInfo);
-      }
-      return { ...issue, labels: { ...issue.labels, nodes: labels } };
-    },
-  );
+  const getIssue: LinearApi["Service"]["getIssue"] = (identifier, comments) =>
+    call("getIssue", (linear) => linear.T3Issue({ id: identifier, comments })).pipe(
+      // Label edits replace the whole set, so the detail carries every label, not the first 50.
+      Effect.map(({ issue: { allLabels, ...issue } }) => ({ ...issue, labels: allLabels })),
+      // Linear answers an unknown identifier with an error and no data, not with null.
+      Effect.catchIf(
+        (error) => error.reason === "failed" && /not found/i.test(error.detail),
+        () => Effect.succeed(null),
+      ),
+    );
 
   const getComments: LinearApi["Service"]["getComments"] = (input) =>
     call("getComments", (linear) =>
