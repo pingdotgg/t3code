@@ -2257,8 +2257,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     );
   };
 
-  // The form names no session, so on a server other clients use it may be theirs to answer.
-  it.effect("leaves a global MCP elicitation on an external server alone while a tool runs", () =>
+  // The form names no session, so while another client's session runs it may be theirs to answer.
+  it.effect("leaves a global MCP elicitation alone while another client's session runs", () =>
     Effect.gen(function* () {
       const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-shell" };
       const { runtime, thread } = yield* resumed(
@@ -2274,6 +2274,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             executed: false,
           }),
           event("form.created", { form: elicitation }),
+          out("session.active"),
+          replyData("session.active", {
+            [SESSION]: { type: "running" },
+            ses_f148ca2deffeOtherClient0000: { type: "running" },
+          }),
           event("session.execution.succeeded", { sessionID: SESSION }),
         ],
         { external: true },
@@ -2281,6 +2286,38 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       const requests = yield* requestsUntil(runtime, 1);
       yield* runtime.startTurn(turnInput(thread));
       assert.deepEqual(yield* Fiber.join(requests), []);
+    }),
+  );
+
+  it.effect("asks a global MCP elicitation on an external server running only T3 sessions", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("form.created", { form: elicitation }),
+          out("session.active"),
+          replyData("session.active", { [SESSION]: { type: "running" } }),
+          out("session.form.reply", {
+            sessionID: "global",
+            formID: elicitation.id,
+            answer: { approval_choice: "ALLOW_ONCE" },
+          }),
+          reply("session.form.reply", null),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { external: true },
+      );
+      const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      const request = yield* Fiber.join(requested);
+      assert.equal(request?.nativeRequestRef?.nativeId, elicitation.id);
+      yield* runtime.respondToRuntimeRequest({
+        requestId: request!.id,
+        answers: { approval_choice: "ALLOW_ONCE" },
+      });
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
     }),
   );
 

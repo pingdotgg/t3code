@@ -2887,10 +2887,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return [...sessions.values()];
     };
 
-    // A global form names no session. Only a server T3 spawned has no other client that could
-    // own it, and only a sole running turn can have asked; any other form there has nobody to answer it.
+    // A global form names no session, but only a running tool call asks one. A server T3 spawned
+    // has no other client; on any other, the form is T3's only while every running session is.
+    // Then a sole running turn asked it, and any other form has nobody to answer it.
     const onGlobalForm = Effect.fnUntraced(function* (form: NativeForm) {
-      if (connection.external) return;
+      if (connection.external) {
+        const active = yield* client.session
+          .active()
+          .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
+        const running = active._tag === "None" ? [] : Object.keys(active.value);
+        const ours = running.every(
+          (sessionId) => ownerOf(sessionId) !== undefined || strays.has(sessionId),
+        );
+        if (running.length === 0 || !ours) return;
+      }
       const [sessionId, ...others] = runningTurns();
       const mapped = formQuestions(form);
       if (sessionId !== undefined && others.length === 0 && "questions" in mapped) {
@@ -4026,7 +4036,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : [],
         );
       const executing = Object.keys(active).some((sessionId) => ownerOf(sessionId) !== undefined);
-      if (!connection.external && (globalShown().length > 0 || executing)) {
+      if (globalShown().length > 0 || executing) {
         const known = new Set(globalShown());
         // Not a session read: a server that refuses it must not fail the reconnect.
         const forms = yield* client.session.form
