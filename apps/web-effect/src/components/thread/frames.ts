@@ -1,5 +1,6 @@
 import { HtmlFiles } from "effect/ui/html";
-import { ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { Mount, UiSchema } from "effect/ui";
 import {
   makeMcpAppHost,
@@ -244,6 +245,8 @@ export const MountMcpApp = Mount.makeStream(
   "MountMcpApp",
   {
     args: {
+      /** The environment the thread runs on; its own thread links open in T3. */
+      environmentId: Schema.optional(EnvironmentId),
       threadId: ThreadId,
       conversationThreadId: ThreadId,
       itemId: TurnItemId,
@@ -600,6 +603,20 @@ export const MountMcpApp = Mount.makeStream(
                 throw new McpAppHostRefusal({
                   message: "Links open only from a click in the app.",
                 });
+              }
+              // apps/web: a link to a thread on this environment opens it here, not in a browser tab.
+              const environmentId = initial.environmentId;
+              const thread = parseThreadLinkHref(link);
+              if (
+                environmentId !== undefined &&
+                thread !== null &&
+                (thread.environmentId ?? environmentId) === environmentId
+              ) {
+                const here = encodeURIComponent(environmentId);
+                const path = `/linked/${here}/${here}/${encodeURIComponent(thread.threadId)}`;
+                window.history.pushState(null, "", path);
+                window.dispatchEvent(new PopStateEvent("popstate"));
+                return;
               }
               window.open(link, "_blank", "noopener,noreferrer");
             },

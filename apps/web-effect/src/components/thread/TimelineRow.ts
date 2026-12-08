@@ -4384,6 +4384,7 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
           // The mount sizes and, when the app asks, frames this box; it carries no class of its own.
           h.div.onMount(
             MountMcpApp({
+              ...(props.environmentId === undefined ? {} : { environmentId: props.environmentId }),
               threadId: row.threadId,
               conversationThreadId: props.threadId,
               itemId: row.itemId,
