@@ -1,3 +1,5 @@
+import { formatModelSlugName } from "@t3tools/shared/model";
+import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -17,7 +19,7 @@ import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { Progress } from "../../components/ui/Progress";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { threadEnvironment } from "../../state/threads";
+import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
@@ -206,6 +208,8 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     iconTintClassName: "accent-warning-foreground",
   },
 };
+/** A row whose environment is checking in, so its content can be out of date. */
+const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
 const DONE_STATUS_LABEL: StatusLabel = {
   label: msg({ context: "thread status, turn finished" })`Done`,
   icon: "checkmark.circle",
@@ -1074,6 +1078,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
 });
 
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+  readonly outline?: ThreadGroupRow | undefined;
   readonly thread: EnvironmentThreadShell;
   readonly variant: ThreadListV2Variant;
   readonly hasQueuedMessages?: boolean;
@@ -1214,9 +1219,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const status = resolveThreadListV2RowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
+  const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>
+    ids.has(thread.environmentId),
+  );
+  const syncing = !props.preview && liveSyncing;
   const statusEntry = threadRowStatusLabel(status, {
     goalActive: thread.goal?.status === "active",
-    unread: isUnread,
+    // A completion read from rows that are still checking in can be old news.
+    unread: isUnread && !syncing,
   });
   const statusLabel = statusEntry && {
     ...statusEntry,
@@ -1235,6 +1245,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     (threads) => threads.has(thread.id),
   );
   const pendingSync = !props.preview && livePendingSync;
+  // Busy rows already fade, and rows that ask for something or wait to send stay clear.
+  const syncDimmed = syncing && status === "ready" && !pendingSync;
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const pendingLabel = gt({ context: "thread waiting to sync with its environment" })`Pending`;
   const timeLabel = pendingSync ? pendingLabel : props.timeLabel;
@@ -1289,7 +1301,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     m,
   );
-  const rowAccessibilityLabel = [
+  const threadAccessibilityLabel = [
     baseAccessibilityLabel,
     hostPressure?.title,
     command?.commandLabel,
@@ -1298,6 +1310,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   ]
     .filter(Boolean)
     .join(", ");
+  // The group heading is drawn inside its first row, so that row announces it.
+  const rowAccessibilityLabel = props.outline?.heading
+    ? `${props.outline.heading}, ${threadAccessibilityLabel}`
+    : threadAccessibilityLabel;
+
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
   const handleAcknowledgeWoke = useCallback(() => {
@@ -1908,8 +1925,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? {
           instance: providerInstance,
           iconUrl: providerIconUrl,
-          nameLabel: providerNameLabel,
-          earlier: providerStack.slice(0, -1),
+          nameLabel: props.outline?.differences.model
+            ? formatModelSlugName(thread.modelSelection.model)
+            : providerNameLabel,
+          earlier: props.outline ? [] : providerStack.slice(0, -1),
         }
       : null,
     subagents: thread.runningSubagentCount ?? 0,
@@ -1959,7 +1978,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
-      layout={rowLayout}
+      layout={props.outline?.differences.layout ?? rowLayout}
       error={
         showsError
           ? {
@@ -2018,8 +2037,38 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     />
   );
 
-  const fadedCardContent = fadeCard ? (
+  const fadedCardContent = props.outline ? (
+    <View>
+      {props.outline.heading ? (
+        <Text
+          className={cn(
+            "mb-2 font-t3-medium text-sm",
+            selected
+              ? selectedThreadRowColors.foregroundClassName
+              : rowAppearance.foregroundClassName,
+          )}
+          numberOfLines={1}
+        >
+          {props.outline.heading}
+        </Text>
+      ) : null}
+      <View className="ml-1 border-l border-border-subtle pl-3">
+        {fadeCard ? (
+          <View style={{ opacity: 0.55 }}>{cardContent}</View>
+        ) : syncDimmed ? (
+          <View style={SYNC_DIMMED_STYLE}>{cardContent}</View>
+        ) : (
+          cardContent
+        )}
+        {snoozedRow && snoozeWakeLabelText ? (
+          <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
+        ) : null}
+      </View>
+    </View>
+  ) : fadeCard ? (
     <View style={{ opacity: 0.55 }}>{cardContent}</View>
+  ) : syncDimmed ? (
+    <View style={SYNC_DIMMED_STYLE}>{cardContent}</View>
   ) : (
     cardContent
   );
@@ -2101,7 +2150,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       : rowAppearance.style;
 
   const rowContent = (close: () => void) =>
-    variant === "card" ? (
+    variant === "card" || props.outline ? (
       <RowPressable
         key={`${thread.environmentId}:${thread.id}`}
         interactionClassName={rowAppearance.interactionClassName}
@@ -2176,6 +2225,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         style={slimStyle}
       >
         <View
+          style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
           className={cn(
             "flex-row items-center gap-2",
             inFolder
