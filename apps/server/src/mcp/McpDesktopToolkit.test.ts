@@ -8,6 +8,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -99,6 +100,7 @@ function makeHarness(options?: {
     readonly status: "running" | "completed";
     readonly rootNodeId: NodeId | null;
     readonly providerInstanceId: ProviderInstanceId;
+    readonly startedAt?: DateTime.Utc | null;
   }>;
   readonly includeToolSearch?: boolean;
   readonly disableDesktopDuringAuthorize?: boolean;
@@ -865,44 +867,85 @@ describe("McpDesktopToolkit", () => {
     }),
   );
 
-  it.effect("a call already under way when stopAll lands fails stopped and runs nothing", () =>
-    Effect.gen(function* () {
-      const recordsEntered = yield* Deferred.make<void>();
-      const releaseRecords = yield* Deferred.make<void>();
-      const gate = yield* Ref.make(true);
-      const harness = yield* makeHarness({
-        threadRecordsGate: Ref.get(gate).pipe(
-          Effect.flatMap((gated) =>
-            gated
-              ? Deferred.succeed(recordsEntered, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseRecords)),
-                )
-              : Effect.void,
+  it.effect(
+    "a call already under way when stopAll lands fails stopped; a run started after the stop resumes",
+    () =>
+      Effect.gen(function* () {
+        const recordsEntered = yield* Deferred.make<void>();
+        const releaseRecords = yield* Deferred.make<void>();
+        const hooks = yield* Ref.make<
+          Option.Option<{
+            readonly entered: Deferred.Deferred<void>;
+            readonly release: Deferred.Deferred<void>;
+          }>
+        >(Option.some({ entered: recordsEntered, release: releaseRecords }));
+        const harness = yield* makeHarness({
+          activeRuns: [
+            {
+              id: RUN_ID,
+              status: "running",
+              rootNodeId: NODE_ID,
+              providerInstanceId: PROVIDER_ID,
+              startedAt: DateTime.makeUnsafe(0),
+            },
+          ],
+          threadRecordsGate: Ref.get(hooks).pipe(
+            Effect.flatMap((hook) =>
+              Option.isSome(hook)
+                ? Deferred.succeed(hook.value.entered, undefined).pipe(
+                    Effect.andThen(Deferred.await(hook.value.release)),
+                  )
+                : Effect.void,
+            ),
           ),
-        ),
-      });
+        });
 
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const actions = yield* DesktopActions.DesktopActions;
-          const parked = yield* actions
-            .run(invocation(), "Click", { loc: [10, 20] })
-            .pipe(Effect.flip, Effect.forkChild);
-          yield* Deferred.await(recordsEntered);
-          yield* Ref.set(gate, false);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const actions = yield* DesktopActions.DesktopActions;
+            const parked = yield* actions
+              .run(invocation(), "Click", { loc: [10, 20] })
+              .pipe(Effect.flip, Effect.forkChild);
+            yield* Deferred.await(recordsEntered);
+            yield* Ref.set(hooks, Option.none());
 
-          yield* actions.stopAll();
-          yield* Deferred.succeed(releaseRecords, undefined);
+            yield* actions.stopAll();
+            yield* Deferred.succeed(releaseRecords, undefined);
 
-          expect((yield* Fiber.join(parked)).code).toBe("stopped");
-          expect(yield* Ref.get(harness.runtimeCalls)).toEqual([]);
-          const later = yield* actions
-            .run(invocation(), "Click", { loc: [10, 20] })
-            .pipe(Effect.flip);
-          expect(later.code).toBe("stopped");
-        }),
-      ).pipe(Effect.provide(harness.fullLayer));
-    }),
+            expect((yield* Fiber.join(parked)).code).toBe("stopped");
+            expect(yield* Ref.get(harness.runtimeCalls)).toEqual([]);
+            const later = yield* actions
+              .run(invocation(), "Click", { loc: [10, 20] })
+              .pipe(Effect.flip);
+            expect(later.code).toBe("stopped");
+
+            // The turn ends and the next one starts while a call from before a stop is still parked.
+            const reEntered = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            yield* Ref.set(hooks, Option.some({ entered: reEntered, release }));
+            const parkedAgain = yield* actions
+              .run(invocation(), "Click", { loc: [10, 20] })
+              .pipe(Effect.flip, Effect.forkChild);
+            yield* Deferred.await(reEntered);
+            yield* Ref.set(hooks, Option.none());
+            yield* actions.stopAll();
+            yield* Ref.set(harness.runsRef, [
+              {
+                id: RunId.make("run-desktop-after-stop"),
+                status: "running",
+                rootNodeId: NODE_ID,
+                providerInstanceId: PROVIDER_ID,
+                startedAt: DateTime.makeUnsafe(1_000),
+              },
+            ]);
+            yield* Deferred.succeed(release, undefined);
+            expect((yield* Fiber.join(parkedAgain)).code).toBe("stopped");
+
+            const resumed = yield* actions.run(invocation(), "Click", { loc: [10, 20] });
+            expect(resumed.text).toContain("Executed Click");
+          }),
+        ).pipe(Effect.provide(harness.fullLayer));
+      }),
   );
 
   it.effect("desktop_stop blocks the caller's active run without stopping the shared runtime", () =>
