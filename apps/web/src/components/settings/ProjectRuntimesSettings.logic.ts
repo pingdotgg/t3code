@@ -66,6 +66,7 @@ export interface RuntimePanelDraft {
   readonly args: string;
   readonly runIn: "host" | "runtime";
   readonly refreshSeconds: string;
+  readonly showInThreadDetails: boolean;
   readonly actions: ReadonlyArray<RuntimePanelActionDraft>;
 }
 
@@ -130,6 +131,7 @@ export const newPanelDraft = (): RuntimePanelDraft => ({
   args: "",
   runIn: "runtime",
   refreshSeconds: "",
+  showInThreadDetails: false,
   actions: [],
 });
 
@@ -193,6 +195,7 @@ export function draftFromRuntime(config: ProjectRuntimeConfig): ProjectRuntimeDr
       args: linesToText(panel.args),
       runIn: panel.runIn,
       refreshSeconds: panel.refreshSeconds?.toString() ?? "",
+      showInThreadDetails: panel.showInThreadDetails ?? false,
       actions: Object.entries(panel.actions ?? {}).map(([id, action]) => ({
         key: `action-${id}`,
         id,
@@ -405,6 +408,7 @@ export function runtimeFromDraft(
       runIn: panel.runIn,
       ...(refreshSeconds === undefined ? {} : { refreshSeconds }),
       ...(panel.actions.length === 0 ? {} : { actions }),
+      ...(panel.showInThreadDetails ? { showInThreadDetails: true } : {}),
     };
   });
 

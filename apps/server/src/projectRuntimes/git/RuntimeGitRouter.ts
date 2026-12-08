@@ -55,7 +55,7 @@ export class RuntimeGitUnavailableError extends Schema.TaggedError<RuntimeGitUna
       case "start-failed":
         return `Git can't run in ${this.runtimeName} because it could not be started. Check it in ${settingsPath}, then try again.${detail}`;
       case "start-not-approved":
-        return `Git can't run in ${this.runtimeName} because it is stopped. Start it from the header or the Runtime tab, then try again.`;
+        return `Git can't run in ${this.runtimeName} because it is stopped. Start it from thread details or the Runtime tab, then try again.`;
     }
   }
 }

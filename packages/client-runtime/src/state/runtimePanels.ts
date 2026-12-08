@@ -17,6 +17,11 @@ export function createRuntimePanelEnvironmentAtoms<R, E>(
       // The server runs a panel's command only while someone listens.
       idleTtlMs: 0,
     }),
+    panelCounts: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:runtime-panels:panel-counts",
+      tag: WS_METHODS.subscribeRuntimePanelCounts,
+      idleTtlMs: 0,
+    }),
     runAction: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:runtime-panels:run-action",
       tag: WS_METHODS.runtimePanelRunAction,

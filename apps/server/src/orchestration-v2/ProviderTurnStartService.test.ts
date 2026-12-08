@@ -2886,7 +2886,9 @@ effectIt.effect("fails the turn until a person starts its runtime, then starts t
         title: "Runtime is stopped",
         failure: {
           code: "t3_runtime_start_not_approved",
-          message: expect.stringContaining(`${displayName} is stopped. Start it from the header`),
+          message: expect.stringContaining(
+            `${displayName} is stopped. Start it from thread details`,
+          ),
         },
       },
     ]);

@@ -5,6 +5,7 @@ import { msg } from "gt-react";
 // Ids are stored in client settings, so never rename one.
 export const THREAD_DETAILS_ITEMS = [
   { id: "environment", label: msg("Environment and worktree"), defaultVisible: true },
+  { id: "runtime", label: msg("Runtime"), defaultVisible: true },
   { id: "openIn", label: msg("Open in editor"), defaultVisible: true },
   { id: "scripts", label: msg("Project scripts"), defaultVisible: true },
   { id: "branch", label: msg("Branch and pull request"), defaultVisible: true },
@@ -81,6 +82,7 @@ export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibi
 // Ids are stored in client settings, so never rename one.
 export const THREAD_DETAILS_BLOCKS = [
   { id: "environment", group: "workspace", label: msg("Environment and worktree") },
+  { id: "runtime", group: "workspace", label: msg("Runtime") },
   { id: "openIn", group: "workspace", label: msg("Open in editor") },
   { id: "scripts", group: "workspace", label: msg("Project scripts") },
   { id: "branch", group: "versionControl", label: msg("Branch and pull request") },

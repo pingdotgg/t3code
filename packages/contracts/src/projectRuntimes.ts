@@ -104,6 +104,8 @@ export const ProjectRuntimePanel = Schema.Struct({
   runIn: PanelRunIn,
   refreshSeconds: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   actions: Schema.optionalKey(Schema.Record(slugSchema, ProjectRuntimePanelAction)),
+  /** Counts the panel's running and queued rows on the runtime's thread details row. */
+  showInThreadDetails: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectRuntimePanel = typeof ProjectRuntimePanel.Type;
 

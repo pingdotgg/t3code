@@ -139,7 +139,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   hostPressure: Schema.optionalKey(Schema.Boolean),
   /** Sends `runtimeStatesUpdated` to config subscribers that ask for it. */
   runtimeStates: Schema.optionalKey(Schema.Boolean),
-  /** Serves `subscribeRuntimePanel` and `runtimePanel.runAction`. */
+  /** Serves `subscribeRuntimePanel`, `subscribeRuntimePanelCounts` and `runtimePanel.runAction`. */
   runtimePanels: Schema.optionalKey(Schema.Boolean),
   /** Every protocol-2 server sends this; older mobile builds still read it. */
   environmentThemes: Schema.optionalKey(Schema.Boolean),

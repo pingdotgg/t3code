@@ -1,5 +1,5 @@
 import type { RuntimeRunState } from "@t3tools/contracts";
-import { Container } from "lucide-react";
+import { Box } from "lucide-react";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -17,7 +17,7 @@ export function RuntimeIcon(props: {
   readonly state: RuntimeRunState;
   readonly className?: string;
 }) {
-  return <Container aria-hidden className={cn(STATE_TINT[props.state], props.className)} />;
+  return <Box aria-hidden className={cn(STATE_TINT[props.state], props.className)} />;
 }
 
 export function runtimeStateLabel(state: RuntimeRunState, resolve: MessageResolver = m): string {

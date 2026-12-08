@@ -31,6 +31,8 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
+import { RuntimeDetailsControl } from "../runtime/RuntimeDetailsControl";
+import { useProjectRuntime } from "../runtime/useProjectRuntime";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
@@ -109,7 +111,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
-  const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
+  const projectRef = scopeProjectRef(props.environmentId, props.projectId);
+  const project = useProject(projectRef);
+  const runtime = useProjectRuntime(projectRef);
   const serverConfig = useServerConfigs().get(props.environmentId);
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   // A worktree thread reaches tracked repositories only through its own task folder.
@@ -219,6 +223,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               showGitControls={props.offersWorkspaceModes}
             />
           ) : null,
+          runtime:
+            visible.runtime && density !== "essential" && runtime !== null ? (
+              <RuntimeDetailsControl
+                projectRef={projectRef}
+                threadId={props.threadId}
+                runtime={runtime}
+              />
+            ) : null,
           openIn: show.openIn ? (
             <OpenInPicker
               keybindings={props.keybindings}

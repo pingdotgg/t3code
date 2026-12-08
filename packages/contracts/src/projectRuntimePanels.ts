@@ -58,6 +58,13 @@ export const RuntimePanelSubscriptionInput = Schema.Struct({
 });
 export type RuntimePanelSubscriptionInput = typeof RuntimePanelSubscriptionInput.Type;
 
+/** What thread details shows for a panel: its rows counted by state, never the rows. */
+export const RuntimePanelCounts = Schema.Struct({
+  running: Schema.Number,
+  queued: Schema.Number,
+});
+export type RuntimePanelCounts = typeof RuntimePanelCounts.Type;
+
 /** Always the whole snapshot, never a diff. */
 export const RuntimePanelUpdate = Schema.Struct({
   panelId: Schema.String,
@@ -105,6 +112,7 @@ export class RuntimePanelError extends Schema.TaggedError<RuntimePanelError>()(
 
 export const RUNTIME_PANEL_WS_METHODS = {
   subscribeRuntimePanel: "subscribeRuntimePanel",
+  subscribeRuntimePanelCounts: "subscribeRuntimePanelCounts",
   runtimePanelRunAction: "runtimePanel.runAction",
 } as const;
 
@@ -116,6 +124,16 @@ export const WsSubscribeRuntimePanelRpc = Rpc.make(RUNTIME_PANEL_WS_METHODS.subs
   error: RuntimePanelRpcError,
   stream: true,
 });
+
+export const WsSubscribeRuntimePanelCountsRpc = Rpc.make(
+  RUNTIME_PANEL_WS_METHODS.subscribeRuntimePanelCounts,
+  {
+    payload: RuntimePanelSubscriptionInput,
+    success: RuntimePanelCounts,
+    error: RuntimePanelRpcError,
+    stream: true,
+  },
+);
 
 export const WsRuntimePanelRunActionRpc = Rpc.make(RUNTIME_PANEL_WS_METHODS.runtimePanelRunAction, {
   payload: RuntimePanelActionInput,

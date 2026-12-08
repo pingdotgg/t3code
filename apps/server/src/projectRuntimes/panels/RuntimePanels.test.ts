@@ -4,6 +4,7 @@ import {
   ProjectId,
   type ProjectRuntimeConfig,
   type ProjectRuntimeId,
+  type RuntimePanelCounts,
   type RuntimePanelSubscriptionInput,
   type RuntimePanelUpdate,
 } from "@t3tools/contracts";
@@ -226,6 +227,31 @@ it.effect("identical output on two runs publishes once", () =>
       assert.equal(updates.length, 1);
       yield* Fiber.interrupt(fiber);
     }),
+  ),
+);
+
+it.effect("counts publish only when the number of running or queued rows changes", () =>
+  scenario(
+    {
+      script: (call) =>
+        output({ stdout: panelJson(call === 0 ? ["job-1"] : call === 1 ? ["job-2"] : ["a", "b"]) }),
+    },
+    ({ panels, calls }) =>
+      Effect.gen(function* () {
+        const counts: Array<RuntimePanelCounts> = [];
+        const fiber = yield* panels.streamCounts(subscription).pipe(
+          Stream.runForEach((update) => Effect.sync(() => void counts.push(update))),
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust(`${REFRESH_SECONDS * 2} seconds`);
+        assert.equal(calls.length, 3);
+        assert.deepEqual(counts, [
+          { running: 0, queued: 1 },
+          { running: 0, queued: 2 },
+        ]);
+        yield* Fiber.interrupt(fiber);
+      }),
   ),
 );
 

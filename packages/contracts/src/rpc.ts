@@ -530,6 +530,7 @@ import {
 import {
   RUNTIME_PANEL_WS_METHODS,
   WsRuntimePanelRunActionRpc,
+  WsSubscribeRuntimePanelCountsRpc,
   WsSubscribeRuntimePanelRpc,
 } from "./projectRuntimePanels.ts";
 
@@ -2987,6 +2988,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsRuntimesStopRpc,
   WsRuntimesCheckRpc,
   WsSubscribeRuntimePanelRpc,
+  WsSubscribeRuntimePanelCountsRpc,
   WsRuntimePanelRunActionRpc,
   WsOrchestrationV2DispatchCommandRpc,
   WsOrchestrationV2GetWorkflowScriptRpc,

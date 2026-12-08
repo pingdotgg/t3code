@@ -17,7 +17,7 @@ You can also set `runIn` in the project's [`t3.json`](./t3-json.md).
 
 ## Starting a runtime
 
-The first start of a runtime for a project has to come from you: choose **Start** in the thread header or the **Runtime** tab. Until then, anything that needs the stopped runtime, such as a new turn, fails and asks you to start it; choose **Retry** once it runs. After that first start, T3 Code starts the runtime for that project on its own whenever it is needed. It does not ask again when the runtime's definition files, such as `devcontainer.json` or the compose file, change later. Removing the runtime from Settings withdraws this, so adding it back asks again.
+The first start of a runtime for a project has to come from you: choose **Start runtime** from the **Runtime** row in thread details, or **Start** in the **Runtime** tab. Until then, anything that needs the stopped runtime, such as a new turn, fails and asks you to start it; choose **Retry** once it runs. After that first start, T3 Code starts the runtime for that project on its own whenever it is needed. It does not ask again when the runtime's definition files, such as `devcontainer.json` or the compose file, change later. Removing the runtime from Settings withdraws this, so adding it back asks again.
 
 ## Same paths inside the runtime
 
@@ -33,9 +33,9 @@ T3 Code also forwards its own `CLAUDE_`, `T3CODE_` and `MCP_` variables, such as
 
 ## Runtime tab
 
-A project that runs in a runtime shows a container icon in the sidebar and a button in the thread header. The color is the state: green is running, grey is stopped, amber is starting, and red is an error. The header button lets you change **Run in** and start a stopped runtime.
+A project that runs in a runtime shows a box icon in the sidebar and a **Runtime** row in thread details. The color is the state: green is running, grey is stopped, amber is starting, and red is an error. Open the row to change **Run in** or start a stopped runtime.
 
-Open the **Runtime** tab in the right panel to see the runtime's state, start, stop, or retry it, and read the last path check. The tab also shows each panel set up for the runtime, such as the job queue in the Devcontainer preset. A panel's command runs only while the tab is open, so nothing polls in the background. A panel can offer row actions, such as cancelling a job. They always ask before they run, and they run the command from your runtime settings.
+Open the **Runtime** tab in the right panel to see the runtime's state, start, stop, or retry it, and read the last path check. The tab also shows each panel set up for the runtime, such as the job queue in the Devcontainer preset. A panel's command runs only while the tab is open, so nothing polls in the background. Turn on **Show running and queued counts in thread details** for a panel to count its running and queued rows on the **Runtime** row. Its command then also runs while that row is on screen and the runtime is running. The Devcontainer preset turns this on for its job queue. A panel can offer row actions, such as cancelling a job. They always ask before they run, and they run the command from your runtime settings.
 
 ## If a runtime is removed
 

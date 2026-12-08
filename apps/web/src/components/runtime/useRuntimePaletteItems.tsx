@@ -1,7 +1,7 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { ContainerIcon, PlayIcon, SquareIcon } from "lucide-react";
+import { BoxIcon, PlayIcon, SquareIcon } from "lucide-react";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useQuietThreadShell } from "../../state/entities";
@@ -29,7 +29,7 @@ export function useRuntimePaletteItems(
       value: "action:open-runtime-tab",
       searchTerms: ["runtime", "container", "panels", "path check"],
       title: gt`Show runtime`,
-      icon: <ContainerIcon className={ITEM_ICON_CLASS} />,
+      icon: <BoxIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "runtime");
       },

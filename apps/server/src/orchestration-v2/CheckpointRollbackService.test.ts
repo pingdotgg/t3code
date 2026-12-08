@@ -724,7 +724,7 @@ it.effect("fails a rollback until a person starts the project's runtime, then st
       const error = yield* rollback.pipe(Effect.flip);
       assert.include(
         CheckpointRollbackService.rollbackFailureClientMessage(error),
-        `${displayName} is stopped. Start it from the header`,
+        `${displayName} is stopped. Start it from thread details`,
       );
       assert.equal(open.mock.calls.length, 0);
 

@@ -11,7 +11,6 @@ import type {
   ProjectRuntimePanel,
   ProjectRuntimePanelAction,
   RuntimePanelRow,
-  RuntimePanelSubscriptionInput,
   RuntimePanelUpdate,
   ThreadId,
 } from "@t3tools/contracts";
@@ -19,15 +18,13 @@ import { expandProjectRuntimeArgs } from "@t3tools/shared/projectRuntimes";
 import { Cause } from "effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT } from "gt-react";
-import { use, useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 
 import { m } from "../../i18n/messages";
-import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
 import { cn } from "../../lib/utils";
 import { runtimePanelEnvironment } from "../../state/runtimePanels";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
-import { HiddenThreadContext } from "../chat/backgroundThread";
 import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
 import { UsageRow } from "../chat/ThreadDetailsUsage";
 import { Button } from "../ui/button";
@@ -38,20 +35,20 @@ import {
   filterResultForThread,
   formatSummaryValue,
   hasThreadRows,
-  panelUsesThreadId,
   rowTimeSource,
   summaryFill,
   summaryTone,
   type RowTimeSource,
 } from "./runtimePanel.logic";
 import { confirmRuntimeAction } from "./useRuntimeControls";
+import {
+  runtimePanelSubscriptionInput,
+  useRuntimePanelOnScreen,
+} from "./useRuntimePanelSubscription";
 
 const IDLE_PANEL_ATOM = Atom.make(AsyncResult.initial<RuntimePanelUpdate, never>()).pipe(
   Atom.withLabel("runtime-panel:idle"),
 );
-
-const readDocumentVisible = () => getDocumentActivity().visible;
-const readServerDocumentVisible = () => true;
 
 function RowTime(props: { readonly source: Exclude<RowTimeSource, null> }) {
   const { source } = props;
@@ -141,20 +138,8 @@ export function RuntimePanelSection(props: {
 }) {
   const { environmentId, projectId, runtimeId, threadId, panel } = props;
   const gt = useGT();
-  const hiddenThread = use(HiddenThreadContext);
-  const documentVisible = useSyncExternalStore(
-    subscribeDocumentActivity,
-    readDocumentVisible,
-    readServerDocumentVisible,
-  );
-  const active = props.visible && !hiddenThread && documentVisible;
-  const usesThread = panelUsesThreadId(panel);
-  const input: RuntimePanelSubscriptionInput = {
-    projectId,
-    runtimeId,
-    panelId: panel.id,
-    ...(usesThread ? { threadId } : {}),
-  };
+  const active = useRuntimePanelOnScreen(props.visible);
+  const input = runtimePanelSubscriptionInput({ projectId, runtimeId, threadId, panel });
   const result = useAtomValue(
     active ? runtimePanelEnvironment.panel({ environmentId, input }) : IDLE_PANEL_ATOM,
   );
@@ -195,10 +180,7 @@ export function RuntimePanelSection(props: {
     const outcome = await runAction({
       environmentId,
       input: {
-        projectId,
-        runtimeId,
-        panelId: panel.id,
-        ...(usesThread ? { threadId } : {}),
+        ...input,
         sectionId,
         rowId: row.id,
         actionId,

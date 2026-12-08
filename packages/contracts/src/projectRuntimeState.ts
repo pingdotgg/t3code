@@ -109,7 +109,7 @@ export class RuntimeStartNotApprovedError extends Schema.TaggedError<RuntimeStar
   }
 
   override get message(): string {
-    return `${this.displayName} is stopped. Start it from the header or the Runtime tab, then try again. T3 Code starts a runtime on its own only after you have started it once for this project.`;
+    return `${this.displayName} is stopped. Start it from thread details or the Runtime tab, then try again. T3 Code starts a runtime on its own only after you have started it once for this project.`;
   }
 }
 

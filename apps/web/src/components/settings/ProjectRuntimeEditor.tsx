@@ -696,6 +696,20 @@ export function ProjectRuntimeEditor({
                 value={panel.refreshSeconds}
                 onChange={(refreshSeconds) => setPanel(panelIndex, { refreshSeconds })}
               />
+              <div className="flex items-center gap-2">
+                <Switch
+                  id={`${context.idPrefix}-${prefix}-show-in-thread-details`}
+                  size="sm"
+                  checked={panel.showInThreadDetails}
+                  disabled={context.disabled}
+                  onCheckedChange={(showInThreadDetails) =>
+                    setPanel(panelIndex, { showInThreadDetails })
+                  }
+                />
+                <Label htmlFor={`${context.idPrefix}-${prefix}-show-in-thread-details`}>
+                  <T>Show running and queued counts in thread details</T>
+                </Label>
+              </div>
               <div className="space-y-3">
                 <ListHeader
                   title={gt`Actions`}

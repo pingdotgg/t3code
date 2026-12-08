@@ -56,7 +56,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Container,
+  Box,
   FileDiff,
   Files,
   Globe2,
@@ -470,7 +470,7 @@ function RightPanelEmptyState(props: {
           {
             label: msg("Runtime"),
             description: msg("See the runtime this project runs in, and its panels."),
-            icon: Container,
+            icon: Box,
             shortcut: "R",
             available: true,
             disabledReason: "",
@@ -772,7 +772,7 @@ function SurfaceIcon({
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
     case "runtime":
-      return <Container className="size-3 shrink-0" />;
+      return <Box className="size-3 shrink-0" />;
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -1402,7 +1402,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       ? [
           {
             label: msg("Runtime"),
-            icon: Container,
+            icon: Box,
             shortcut: "R",
             available: true,
             disabledReason: "",

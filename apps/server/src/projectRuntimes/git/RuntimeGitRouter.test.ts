@@ -421,7 +421,7 @@ describe("RuntimeGitRouter stopped runtime", () => {
       assert.instanceOf(error, RuntimeGitUnavailableError);
       assert.equal(
         error.message,
-        "Git can't run in Devcontainer (dev) because it is stopped. Start it from the header or the Runtime tab, then try again.",
+        "Git can't run in Devcontainer (dev) because it is stopped. Start it from thread details or the Runtime tab, then try again.",
       );
       approved.current = true;
       assert.equal(tagOf(yield* planFor(harness, ["commit", "-m", "x"])), "routed");

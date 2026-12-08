@@ -7,6 +7,7 @@ import {
   type ProjectRuntimePanel,
   type RuntimePanelActionInput,
   type RuntimePanelActionResult,
+  type RuntimePanelCounts,
   type RuntimePanelResult,
   type RuntimePanelSubscriptionInput,
   type RuntimePanelUpdate,
@@ -63,6 +64,10 @@ export class RuntimePanels extends Context.Service<
     readonly stream: (
       input: RuntimePanelSubscriptionInput,
     ) => Stream.Stream<RuntimePanelUpdate, RuntimePanelError>;
+    /** Shares the panel's poller with `stream`, and sends only a new count. */
+    readonly streamCounts: (
+      input: RuntimePanelSubscriptionInput,
+    ) => Stream.Stream<RuntimePanelCounts, RuntimePanelError>;
     readonly runAction: (
       input: RuntimePanelActionInput,
     ) => Effect.Effect<RuntimePanelActionResult, RuntimePanelError>;
@@ -124,6 +129,14 @@ const pollInputOf = (input: PollInput, panel: ProjectRuntimePanel): PollInput =>
   panelId: input.panelId,
   ...(panelUsesThreadId(panel) && input.threadId !== undefined ? { threadId: input.threadId } : {}),
 });
+
+const countPanelRows = (result: RuntimePanelResult): RuntimePanelCounts => {
+  const rows = result.sections.flatMap((section) => section.rows);
+  return {
+    running: rows.filter((row) => row.state === "running").length,
+    queued: rows.filter((row) => row.state === "queued").length,
+  };
+};
 
 const keyOf = (input: PollInput) =>
   JSON.stringify([input.runtimeId, input.projectId, input.panelId, input.threadId ?? null]);
@@ -533,7 +546,16 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return RuntimePanels.of({ stream, runAction });
+  const streamCounts: RuntimePanels["Service"]["streamCounts"] = (input) =>
+    stream(input).pipe(
+      Stream.filter((update) => update.result !== null),
+      Stream.map((update) => countPanelRows(update.result!)),
+      Stream.changesWith(
+        (previous, next) => previous.running === next.running && previous.queued === next.queued,
+      ),
+    );
+
+  return RuntimePanels.of({ stream, streamCounts, runAction });
 });
 
 export const layer = Layer.effect(RuntimePanels, make);

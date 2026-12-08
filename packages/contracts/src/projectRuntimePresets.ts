@@ -43,6 +43,7 @@ export const PROJECT_RUNTIME_PRESETS: ReadonlyArray<ProjectRuntimePreset> = [
           args: ["usherd", "status", "--format", "t3-panel"],
           runIn: "host",
           refreshSeconds: 3,
+          showInThreadDetails: true,
           actions: {
             cancel: {
               label: "Cancel",
