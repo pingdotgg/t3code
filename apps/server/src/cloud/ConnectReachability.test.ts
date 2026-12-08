@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -77,6 +78,7 @@ const reachabilityLayer = (
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly resolveExecutable?: SpawnExecutableResolver;
     readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
+    readonly runtimeConfig?: () => Option.Option<Uint8Array>;
   } = {},
 ) =>
   ConnectReachability.layer.pipe(
@@ -88,7 +90,7 @@ const reachabilityLayer = (
           restartConnector,
         }),
         Layer.mock(ServerSecretStore.ServerSecretStore)({
-          get: () => Effect.succeedSome(new Uint8Array()),
+          get: () => Effect.sync(options.runtimeConfig ?? (() => Option.some(new Uint8Array()))),
           set: () => Effect.void,
         }),
         options.httpClient ??
@@ -171,6 +173,31 @@ describe("ConnectReachability stale connector recovery", () => {
         yield* reachability.check;
         yield* TestClock.adjust(Duration.minutes(2));
         expect(yield* Queue.take(restarts)).toBe(connected.pid);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+});
+
+describe("ConnectReachability latest result", () => {
+  it.effect("hides a result checked against a tunnel config that has since been replaced", () =>
+    Effect.gen(function* () {
+      using _connect = mockEdgeConnect();
+      let config = Option.some(new TextEncoder().encode("old tunnel"));
+      const layer = reachabilityLayer(
+        Effect.succeed({ status: 200, body: "" }),
+        () => Effect.succeed(false),
+        { runtimeConfig: () => config },
+      );
+      yield* Effect.gen(function* () {
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        yield* reachability.check;
+        expect(Option.isSome(yield* reachability.latest)).toBe(true);
+
+        config = Option.some(new TextEncoder().encode("new tunnel"));
+        expect(Option.isNone(yield* reachability.latest)).toBe(true);
+
+        yield* reachability.check;
+        expect(Option.isSome(yield* reachability.latest)).toBe(true);
       }).pipe(Effect.provide(layer));
     }),
   );
