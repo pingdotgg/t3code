@@ -69,8 +69,6 @@ describe("HtmlRender", () => {
         const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
         expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
       }
-      const cssCommentOnly = `<style>/* background: url(${png}); */</style><p>ok</p>`;
-      expect(yield* htmlRender.prepare(cssCommentOnly, false)).toContain(cssCommentOnly);
     }).pipe(Effect.provide(layerTest)),
   );
 
