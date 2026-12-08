@@ -75,6 +75,8 @@ interface CacheEntry {
   readonly refused: JiraApi.JiraSession | null;
 }
 
+type TwgLogin = Omit<JiraApi.JiraSession, "apiOrigin">;
+
 // A fresh probe can wrap the same token in a different session.
 function sameAuthorization(left: JiraApi.JiraSession, right: JiraApi.JiraSession): boolean {
   return (
@@ -122,22 +124,14 @@ export const make = Effect.gen(function* () {
     return result.stdout;
   });
 
-  const load = Effect.fn("TwgJiraAuth.load")(function* (
+  const readLogin = Effect.fn("TwgJiraAuth.readLogin")(function* (
     origin: string,
-    refused: JiraApi.JiraSession | null,
+    profile: string | null,
   ) {
     const site = new URL(origin).hostname;
-    const profile = refused?.profile ? ["--profile", refused.profile] : [];
-    // TWG refreshes only when it thinks the token is due; Jira just said it is.
-    if (refused?.oauth) {
-      yield* run([
-        "auth",
-        "refresh",
-        ...(profile.length > 0 ? profile : ["--site", site]),
-        "--force",
-      ]);
-    }
-    const exported = readExport(yield* run(["env", "--site", site, ...profile, "--export"]));
+    const exported = readExport(
+      yield* run(["env", "--site", site, ...(profile ? ["--profile", profile] : []), "--export"]),
+    );
     const selected = exported?.["TWG_SITE"];
     // TWG names no profile when it exports its default login.
     const exportedProfile = exported?.["TWG_PROFILE"] || null;
@@ -153,13 +147,12 @@ export const make = Effect.gen(function* () {
       if (!token || !user) return yield* refuse("TWG did not provide usable Jira credentials.");
       return {
         origin,
-        apiOrigin: origin,
         profile: exportedProfile,
         oauth: false,
         identity: user.toLowerCase(),
         authorization: Redacted.make(`Basic ${Base64.encode(`${user}:${token}`)}`),
         expiresAt: now + SESSION_TTL,
-      } satisfies JiraApi.JiraSession;
+      } satisfies TwgLogin;
     }
     if (!/^[A-Za-z0-9._~+/-]+=*$/u.test(oauth)) {
       return yield* refuse("TWG provided an invalid OAuth session.");
@@ -170,12 +163,43 @@ export const make = Effect.gen(function* () {
     if (!identity || !Number.isFinite(expiresAt) || expiresAt <= now + 5_000) {
       return yield* refuse("TWG's session has expired. Run twg login on this environment.");
     }
+    return {
+      origin,
+      profile: exportedProfile,
+      oauth: true,
+      identity,
+      authorization: Redacted.make(`Bearer ${oauth}`),
+      expiresAt,
+    } satisfies TwgLogin;
+  });
+
+  const refreshLogin = Effect.fn("TwgJiraAuth.refreshLogin")(function* (previous: TwgLogin) {
+    yield* run([
+      "auth",
+      "refresh",
+      ...(previous.profile
+        ? ["--profile", previous.profile]
+        : ["--site", new URL(previous.origin).hostname]),
+      "--force",
+    ]);
+    const login = yield* readLogin(previous.origin, previous.profile);
+    if (
+      !login.oauth ||
+      login.identity !== previous.identity ||
+      login.profile !== previous.profile
+    ) {
+      return yield* refuse("The TWG account changed during this operation. Try again.");
+    }
+    return login;
+  });
+
+  const findCloud = Effect.fn("TwgJiraAuth.findCloud")(function* (login: TwgLogin) {
     // The gateway addresses a site by its cloud id; the token's grants list the ids it reaches.
     const resources = yield* Effect.gen(function* () {
       const response = yield* http
         .execute(
           HttpClientRequest.get(`${GATEWAY}/oauth/token/accessible-resources`).pipe(
-            HttpClientRequest.bearerToken(Redacted.make(oauth)),
+            HttpClientRequest.setHeader("authorization", Redacted.value(login.authorization)),
             HttpClientRequest.acceptJson,
           ),
         )
@@ -187,6 +211,7 @@ export const make = Effect.gen(function* () {
         );
       if (response.status === 429) {
         const delay = Number(response.headers["retry-after"]);
+        const now = yield* Clock.currentTimeMillis;
         return yield* JiraApi.fail(
           "authenticate",
           "rate-limited",
@@ -194,6 +219,7 @@ export const make = Effect.gen(function* () {
           Number.isFinite(delay) && delay >= 0 ? { retryAt: now + delay * 1_000 } : {},
         );
       }
+      if (response.status === 401) return null;
       if (response.status !== 200) {
         return yield* refuse("TWG's session cannot reach Jira. Check its login and permissions.");
       }
@@ -207,24 +233,38 @@ export const make = Effect.gen(function* () {
           Effect.fail(JiraApi.fail("authenticate", "failed", "Atlassian could not be reached.")),
       }),
     );
+    if (resources === null) return null;
     const cloudIds = new Set(
       resources
-        .filter((resource) => JiraApi.siteOrigin(resource.url) === origin)
+        .filter((resource) => JiraApi.siteOrigin(resource.url) === login.origin)
         .map((resource) => resource.id.toLowerCase()),
     );
     const [cloud] = cloudIds;
     if (cloudIds.size !== 1 || cloud === undefined || !CLOUD_ID.test(cloud)) {
       return yield* refuse("TWG's session does not reach this Jira site.");
     }
-    return {
-      origin,
-      apiOrigin: `${GATEWAY}/ex/jira/${cloud}`,
-      profile: exportedProfile,
-      oauth: true,
-      identity,
-      authorization: Redacted.make(`Bearer ${oauth}`),
-      expiresAt,
-    } satisfies JiraApi.JiraSession;
+    return cloud;
+  });
+
+  const load = Effect.fn("TwgJiraAuth.load")(function* (
+    origin: string,
+    refused: JiraApi.JiraSession | null,
+  ) {
+    let login = refused?.oauth
+      ? yield* refreshLogin(refused)
+      : yield* readLogin(origin, refused?.profile ?? null);
+    if (!login.oauth) return { ...login, apiOrigin: origin } satisfies JiraApi.JiraSession;
+
+    // Site discovery can reject a token before any Jira session exists.
+    let cloud = yield* findCloud(login);
+    if (cloud === null && !refused?.oauth) {
+      login = yield* refreshLogin(login);
+      cloud = yield* findCloud(login);
+    }
+    if (cloud === null) {
+      return yield* refuse("TWG's session cannot reach Jira. Check its login and permissions.");
+    }
+    return { ...login, apiOrigin: `${GATEWAY}/ex/jira/${cloud}` } satisfies JiraApi.JiraSession;
   });
 
   /** One load at a time; concurrent operations share its result. */

@@ -230,6 +230,57 @@ describe("TwgJiraAuth", () => {
     }),
   );
 
+  it.effect.each([
+    { name: "same account", profile: "work", subject: "account", retryStatus: 200 },
+    { name: "still refused", profile: null, subject: "account", retryStatus: 401 },
+    { name: "changed account", profile: "work", subject: "someone-else", retryStatus: 200 },
+  ])("refreshes a token refused by site discovery ($name)", ({ profile, subject, retryStatus }) =>
+    Effect.gen(function* () {
+      const mock = setup();
+      mock.state.profile = profile;
+      const replacement = jwt(subject, 4_102_444_900);
+      mock.state.onRefresh = () => {
+        mock.state.token = replacement;
+      };
+      mock.state.respond = (seen) => {
+        if (seen.url !== RESOURCES) return SAM;
+        if (seen.authorization === `Bearer ${replacement}` && retryStatus === 200) {
+          return resources(seen);
+        }
+        return new Response(null, { status: 401 });
+      };
+
+      const driver = yield* mock.driver;
+      if (subject !== "account" || retryStatus === 401) {
+        const error = yield* driver.getViewer(target).pipe(Effect.flip);
+        expect(error.reason).toBe("unauthenticated");
+        expect(mock.requests.every((seen) => seen.url === RESOURCES)).toBe(true);
+      } else {
+        expect(yield* driver.getViewer(target)).toBe("Sam Rivera");
+        expect(mock.requests.at(-1)?.authorization).toBe(`Bearer ${replacement}`);
+      }
+      expect(mock.processes.map((call) => call.args)).toEqual([
+        ["env", "--site", "acme.atlassian.net", "--export"],
+        [
+          "auth",
+          "refresh",
+          ...(profile === null ? ["--site", "acme.atlassian.net"] : ["--profile", profile]),
+          "--force",
+        ],
+        [
+          "env",
+          "--site",
+          "acme.atlassian.net",
+          ...(profile === null ? [] : ["--profile", profile]),
+          "--export",
+        ],
+      ]);
+      expect(mock.requests.filter((seen) => seen.url === RESOURCES)).toHaveLength(
+        subject === "account" ? 2 : 1,
+      );
+    }),
+  );
+
   it.effect.each(PROFILES)(
     "refreshes once for refused reads, which share the replacement ($name profile)",
     ({ profile }) =>
