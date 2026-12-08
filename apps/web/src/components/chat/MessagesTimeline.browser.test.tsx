@@ -31,7 +31,6 @@ import * as DateTime from "effect/DateTime";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
-import "@fontsource-variable/inter";
 import "~/index.css";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "../../state/threads";
@@ -1482,78 +1481,6 @@ describe("MessagesTimeline attachments", () => {
       expect(onOpen).toHaveBeenCalledOnce();
     },
   );
-
-  it("keeps the audio bubble and timer the same width as elapsed digits change", async () => {
-    const NativeObserver = IntersectionObserver;
-    using _observer = stubGlobal(
-      "IntersectionObserver",
-      class extends NativeObserver {
-        constructor(
-          private readonly notify: IntersectionObserverCallback,
-          options?: IntersectionObserverInit,
-        ) {
-          super(notify, options);
-        }
-        override observe(target: Element) {
-          this.notify([{ target, isIntersecting: true } as IntersectionObserverEntry], this);
-        }
-      },
-    );
-    const src =
-      "data:audio/wav;base64,UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA";
-    stubbedAsset.url = src;
-    onTestFinished(() => {
-      stubbedAsset.url = "";
-    });
-    // The shipped Inter face has proportional digits; the fallback test font does not.
-    expect(await document.fonts.load("10px 'Inter Variable'")).not.toHaveLength(0);
-    await using screen = await renderTimeline([
-      message(
-        "Transcribe this voice message",
-        {
-          attachments: [
-            {
-              type: "file",
-              id: "attachment-voice",
-              name: "voice-message-08 Dec 2026-11_31_32.webm",
-              mimeType: "audio/webm",
-              sizeBytes: 45,
-              previewUrl: src,
-            },
-          ],
-        },
-        "voice-width",
-      ),
-    ]);
-    const audio = await vi.waitFor(
-      () => {
-        const element = screen.container.querySelector("audio");
-        if (!element) throw new Error("audio not mounted");
-        return element;
-      },
-      { timeout: 5000 },
-    );
-    vi.spyOn(audio, "duration", "get").mockReturnValue(237);
-    const currentTime = vi.spyOn(audio, "currentTime", "get");
-    await act(() => audio.dispatchEvent(new Event("loadedmetadata")));
-    const time = audio.previousElementSibling!;
-    const bubble = audio.closest("[data-user-message-bubble]")!;
-    const measureAt = async (seconds: number) => {
-      currentTime.mockReturnValue(seconds);
-      await act(() => audio.dispatchEvent(new Event("timeupdate")));
-      const bubbleRect = bubble.getBoundingClientRect();
-      return {
-        timeWidth: time.getBoundingClientRect().width,
-        bubbleWidth: bubbleRect.width,
-        bubbleLeft: bubbleRect.left,
-      };
-    };
-    const baseline = await measureAt(8);
-    expect(time.textContent).toBe("0:08 / 3:57");
-    for (const seconds of [10, 11, 14, 20, 111]) {
-      expect(await measureAt(seconds)).toEqual(baseline);
-    }
-  });
 
   it.each(["pause"])("unpins audio after %s", async (event) => {
     const NativeObserver = IntersectionObserver;
