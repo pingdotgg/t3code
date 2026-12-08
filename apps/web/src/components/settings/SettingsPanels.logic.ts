@@ -14,7 +14,6 @@ import {
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
 } from "@t3tools/contracts/settings";
 import {
-  getBackgroundActivityBaseProfile,
   normalizeBackgroundActivitySettings,
   normalizeServerBackgroundActivitySettings,
   resolveServerBackgroundActivitySettings,
@@ -283,7 +282,7 @@ export function backgroundActivityOverrideSettings(
     backgroundActivity: {
       schemaVersion: 1 as const,
       profile: "custom" as const,
-      baseProfile: getBackgroundActivityBaseProfile(current),
+      baseProfile: resolved.profile,
       overrides: nextOverrides as BackgroundActivitySettings["overrides"],
     },
   };
