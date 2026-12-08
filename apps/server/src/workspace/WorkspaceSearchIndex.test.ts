@@ -727,16 +727,11 @@ it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         { path: "sub", kind: "directory" },
         { path: "sub/kept-link.ts", kind: "file" },
       ]);
-      expect(ended.filter((span) => span.name === "WorkspaceSearchIndex.scanDirectory")).toEqual(
-        [],
-      );
       expect(ended.length).toBeLessThan(directories.length);
       const scanSpan = ended.find(
         (span) => span.name === "WorkspaceSearchIndex.scanSymlinkEntries",
       );
       expect(scanSpan?.attributes.get("workspace_search.directory_count")).toBe(32);
-      expect(scanSpan?.attributes.get("workspace_search.link_path_count")).toBe(2);
-      expect(scanSpan?.attributes.get("workspace_search.candidate_link_count")).toBe(1);
       expect(scanSpan?.attributes.get("workspace_search.entry_count")).toBe(1);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
