@@ -1686,19 +1686,18 @@ describe("subagent worktree ownership", () => {
         yield* command(repo, ["commit", "-m", "squash pull request"]);
         yield* command(repo, ["push", "origin", "main"]);
         yield* command(repo, ["branch", "-D", "feature"]);
-        fixture.setBranchPullRequests({
-          feature: {
+        const mergedPullRequest = (headSha: string) =>
+          ({
             number: 7,
             title: "Feature work",
             url: "https://github.com/example/repo/pull/7",
             baseRef: "main",
             headRef: "feature",
-            headSha: prHead,
+            headSha,
             state: "merged",
             repositoryKey: null,
             updatedAt: "2026-06-08T12:00:00.000Z",
-          } as GitManager.GitBranchPullRequest,
-        });
+          }) as GitManager.GitBranchPullRequest;
         const parent = shell({
           branch: "main",
           status: "completed",
@@ -1722,6 +1721,15 @@ describe("subagent worktree ownership", () => {
         });
         fixture.setThreads([review, parent]);
 
+        // A merged pull request whose head is another commit did not ship this one.
+        const base = (yield* command(repo, ["rev-parse", "HEAD~1"])).stdout.trim();
+        fixture.setBranchPullRequests({ feature: mergedPullRequest(base) });
+        const stale = yield* fixture.service.runNow;
+        expect(stale.entries.find((entry) => entry.threadId === review.id)).toMatchObject({
+          outcome: "kept",
+          reason: "Repository or branch changed",
+        });
+        fixture.setBranchPullRequests({ feature: mergedPullRequest(prHead) });
         const report = yield* fixture.service.runNow;
         expect(report.entries.find((entry) => entry.threadId === review.id)).toMatchObject({
           outcome: "removed",
