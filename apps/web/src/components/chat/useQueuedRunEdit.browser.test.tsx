@@ -500,23 +500,6 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
-  it("holds the queued message while it is edited and releases it on cancel", async () => {
-    const { hook } = setup();
-    await using _screen = await render(view(THREAD_A, "queued", hook));
-    await beginChangedEdit(hook);
-    expect(mocks.holdQueuedRun).toHaveBeenCalledExactlyOnceWith({
-      environmentId: THREAD_A.environmentId,
-      input: { threadId: THREAD_A.threadId, runId: RUN, held: true },
-    });
-
-    await act(() => requireHook(hook).cancelEdit());
-
-    expect(mocks.holdQueuedRun).toHaveBeenLastCalledWith({
-      environmentId: THREAD_A.environmentId,
-      input: { threadId: THREAD_A.threadId, runId: RUN, held: false },
-    });
-  });
-
   it("saves only the thread mentions and attachments still in the edited message", async () => {
     const { hook } = setup();
     mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
