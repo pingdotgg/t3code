@@ -122,7 +122,7 @@ export function ProjectFolderHeader(props: {
           fontWeight="medium"
           color={titleColor}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
           layout={{ flex: 1 }}
         >
           {props.scope.title}
