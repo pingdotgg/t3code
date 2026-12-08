@@ -232,7 +232,7 @@ function SortableRouteRow({
           ) : null}
         </p>
         {address !== null ? (
-          <div className="flex min-w-0 items-baseline gap-1 text-meta text-muted-foreground">
+          <div className="flex min-w-0 items-baseline gap-2 text-meta text-muted-foreground">
             <SharedTooltipTrigger
               render={<p tabIndex={0} className="min-w-0 truncate" />}
               label={isLearned(route) ? gt`Found automatically` : address}
@@ -240,15 +240,12 @@ function SortableRouteRow({
               {address}
             </SharedTooltipTrigger>
             {isPairedOverConnect(route) ? (
-              <span className="shrink-0">
-                {"· "}
-                <SharedTooltipTrigger
-                  render={<span />}
-                  label={<T>Removed when you sign out of T3 Connect or switch accounts.</T>}
-                >
-                  {gt`paired directly`}
-                </SharedTooltipTrigger>
-              </span>
+              <SharedTooltipTrigger
+                render={<span tabIndex={0} className="shrink-0 text-caption text-dim-foreground" />}
+                label={<T>Removed when you sign out of T3 Connect or switch accounts.</T>}
+              >
+                {gt`paired directly`}
+              </SharedTooltipTrigger>
             ) : null}
           </div>
         ) : null}
