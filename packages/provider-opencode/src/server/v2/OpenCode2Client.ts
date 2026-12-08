@@ -342,10 +342,23 @@ export const make = Effect.gen(function* () {
                   urlParams: { "location[directory]": location },
                 })
                 .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
-              const bytes = yield* response.arrayBuffer;
-              if (bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES)
-                return yield* new OpenCode2ImageError({ cause: "Image exceeds preview limit" });
-              return { uri: `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`, mime };
+              const chunks: Uint8Array[] = [];
+              let byteLength = 0;
+              yield* response.stream.pipe(
+                Stream.runForEach((chunk) => {
+                  byteLength += chunk.byteLength;
+                  if (byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES)
+                    return Effect.fail(
+                      new OpenCode2ImageError({ cause: "Image exceeds preview limit" }),
+                    );
+                  chunks.push(chunk);
+                  return Effect.void;
+                }),
+              );
+              return {
+                uri: `data:${mime};base64,${Buffer.concat(chunks, byteLength).toString("base64")}`,
+                mime,
+              };
             },
             Effect.timeout("10 seconds"),
             Effect.mapError((cause) => new OpenCode2ImageError({ cause })),
