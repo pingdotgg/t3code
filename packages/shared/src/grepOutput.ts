@@ -31,20 +31,21 @@ const RIPGREP_NUMBERED_LINE = /^\d+:/;
 export function parseGrepOutput(
   output: string,
   root: string,
+  options?: { readonly searchedFile?: boolean },
 ): ReadonlyArray<GrepOutputResult> | undefined {
   const matches: Array<{ fileName: string; line: number; text: string }> = [];
   const notes: string[] = [];
   let file: string | undefined;
   let ripgrepFormat: "heading" | "inline" | undefined;
   const lines = output.split(/\r?\n/);
-  const nonBlankLines = lines.filter((line) => line.trim().length > 0);
-  // Single-file ripgrep omits the filename and prints only `N:text` lines. Any filename it does
-  // print is the searched path or starts with it, so a row naming `root` keeps the filename forms.
-  const namesRoot = (line: string) =>
-    line === root || [":", "/", "\\"].some((separator) => line.startsWith(root + separator));
+  // `searchedFile`: `root` is one file, which ripgrep prints no name for unless `-H` repeats `root`.
   if (
-    nonBlankLines.length > 0 &&
-    nonBlankLines.every((line) => RIPGREP_NUMBERED_LINE.test(line) && !namesRoot(line))
+    options?.searchedFile === true &&
+    lines.every(
+      (line) =>
+        !line.trim() ||
+        (RIPGREP_NUMBERED_LINE.test(line) && line !== root && !line.startsWith(`${root}:`)),
+    )
   ) {
     file = root;
   }
