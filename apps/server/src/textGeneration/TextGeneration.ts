@@ -1,3 +1,4 @@
+import { cheapModelStatus } from "../mtalk/workstreams/cheapModels.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,7 +12,11 @@ import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import type * as Schema from "effect/Schema";
+import type {
+  ProviderTextGeneration,
+  WorkstreamJsonGenerationInput,
+} from "@t3tools/provider-core/server/textGeneration";
 import { TextGenerationError } from "@t3tools/contracts";
 
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -42,6 +47,7 @@ export class TextGeneration extends Context.Service<TextGeneration, ProviderText
 ) {}
 
 type TextGenerationOp =
+  | "generateWorkstreamJson"
   | "generateCommitMessage"
   | "generatePrContent"
   | "generateBranchName"
@@ -174,6 +180,45 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    generateWorkstreamJson: Effect.fn("TextGeneration.generateWorkstreamJson")(function* <
+      S extends Schema.Top,
+    >(input: WorkstreamJsonGenerationInput<S>) {
+      const providers = yield* registry.listInstances.pipe(
+        Effect.flatMap((instances) =>
+          Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot),
+        ),
+      );
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(
+          (cause) =>
+            new TextGenerationError({
+              operation: "generateWorkstreamJson",
+              detail: "Could not read provider settings.",
+              cause,
+            }),
+        ),
+      );
+      const choice = cheapModelStatus(
+        providers,
+        settings,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      );
+      if (
+        choice.state !== "ready" ||
+        choice.selection?.instanceId !== input.modelSelection.instanceId ||
+        choice.selection.model !== input.modelSelection.model
+      )
+        return yield* new TextGenerationError({
+          operation: "generateWorkstreamJson",
+          detail: "No usable cheap workstream model is available.",
+        });
+      return yield* installationGate.execute(
+        input.modelSelection.instanceId,
+        resolveInstance(registry, "generateWorkstreamJson", input.modelSelection.instanceId).pipe(
+          Effect.flatMap((service) => service.generateWorkstreamJson(input)),
+        ),
+      );
+    }),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
         "generateCommitMessage",

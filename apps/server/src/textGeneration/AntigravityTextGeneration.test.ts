@@ -1,3 +1,4 @@
+import { PLACEMENT_INSTRUCTIONS, BRIEF_INSTRUCTIONS } from "../mtalk/workstreams/prompts.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import {
@@ -714,3 +715,29 @@ it.effect("retains filesystem services supplied only during construction", () =>
     yield* fixture.assertCleaned;
   }),
 );
+
+it.layer(NodeServices.layer)("Antigravity workstream JSON", (it) => {
+  it.effect.each([PLACEMENT_INSTRUCTIONS, BRIEF_INSTRUCTIONS])(
+    "sends the exact object shape in the prompt",
+    (instructions) =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture({ outputs: ["{}"] });
+        yield* fixture.textGeneration.generateWorkstreamJson({
+          cwd: fixture.projectDirectory,
+          modelSelection,
+          prompt: instructions,
+          outputSchema: Schema.Struct({}),
+        });
+        const request = fixture.state.prompts[0]!;
+        const sent = request.prompt
+          .filter((p) => p.type === "text")
+          .map((p) => (p.type === "text" ? p.text : ""))
+          .join("\n");
+        const expected = instructions.startsWith("Group")
+          ? '{"workstreams":[{"name":"Existing or new name","goal":"One-line goal","keys":['
+          : '{"goal":"One-line goal","where":"One sentence","nextStep":"Next step","replies":[{"key":';
+        expect(sent).toContain(expected);
+        expect(sent).toContain(instructions);
+      }),
+  );
+});

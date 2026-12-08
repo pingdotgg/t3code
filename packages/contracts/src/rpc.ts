@@ -1,3 +1,5 @@
+import { workstreamRpcs } from "./mtalk/workstreamRpc.ts";
+import { MTALK_WORKSTREAM_WS_METHODS } from "./mtalk/workstreams.ts";
 import { UsageHostChoice, UsageHostSetInput } from "./mtalk/usage/host.ts";
 import {
   MTALK_USAGE_WS_METHODS,
@@ -811,6 +813,7 @@ export const WS_METHODS = {
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
 
   ...MTALK_FLEET_WS_METHODS,
+  ...MTALK_WORKSTREAM_WS_METHODS,
   ...MTALK_USAGE_WS_METHODS,
   ...MTALK_REMOTE_WS_METHODS,
 } as const;
@@ -3063,6 +3066,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMtalkUsageHostClearRpc,
   WsMtalkUsageDetectRpc,
   WsMtalkUsageAddDetectedRpc,
+  ...workstreamRpcs,
   WsMtalkFleetSearchRpc,
   WsMtalkFleetStatusRpc,
   WsMtalkFleetUpdateConfigRpc,

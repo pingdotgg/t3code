@@ -1,3 +1,5 @@
+import * as WorkstreamOrganizer from "./mtalk/workstreams/WorkstreamOrganizer.ts";
+import * as WorkstreamRpc from "./mtalk/workstreams/rpc.ts";
 import { readAboutBuildInfo } from "./mtalk/remote/MtalkUpdateService.ts";
 import { usageHostConfigUpdates } from "./mtalk/usage/hostConfigStream.ts";
 import { makeUsageDetection } from "./mtalk/usage/usageDetection.ts";
@@ -1644,6 +1646,7 @@ export const layerWsRpc = (
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
+      const workstreamHandlers = yield* WorkstreamRpc.handlers;
       const fleetServiceOption = yield* Effect.serviceOption(FleetService.FleetService);
       const withFleet = <A>(
         fn: (fleet: FleetService.FleetServiceShape) => Effect.Effect<A, FleetError>,
@@ -3009,6 +3012,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.mtalkUsageDetect]: (input) => usageDetection.detect(input),
         [WS_METHODS.mtalkUsageAddDetected]: (input) => usageDetection.addDetected(input),
+        ...workstreamHandlers,
         [WS_METHODS.mtalkFleetSearch]: (input) => withFleet((fleet) => fleet.search(input)),
         [WS_METHODS.mtalkFleetStatus]: () => withFleet((fleet) => fleet.status()),
         [WS_METHODS.mtalkFleetUpdateConfig]: (input) =>
@@ -4166,7 +4170,11 @@ export const layer = Layer.unwrap(
       FleetProfileService.FleetProfileService,
     );
     const updateServiceOption = yield* Effect.serviceOption(MtalkUpdateService.MtalkUpdateService);
+    const workstreamOption = yield* Effect.serviceOption(WorkstreamOrganizer.WorkstreamOrganizer);
     const mtalkServicesLayer = Layer.mergeAll(
+      Option.isSome(workstreamOption)
+        ? Layer.succeed(WorkstreamOrganizer.WorkstreamOrganizer, workstreamOption.value)
+        : Layer.empty,
       Option.isSome(fleetServiceOption)
         ? Layer.succeed(FleetService.FleetService, fleetServiceOption.value)
         : Layer.empty,

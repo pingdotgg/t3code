@@ -6,6 +6,7 @@ import type {
   PullRequestReviewGuide,
   TextGenerationError,
 } from "@t3tools/contracts";
+import type * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
@@ -118,7 +119,18 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface WorkstreamJsonGenerationInput<S extends Schema.Top> {
+  cwd: string;
+  prompt: string;
+  outputSchema: S;
+  modelSelection: ModelSelection;
+}
+
 export interface ProviderTextGeneration {
+  readonly generateWorkstreamJson: <S extends Schema.Top>(
+    input: WorkstreamJsonGenerationInput<S>,
+  ) => Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

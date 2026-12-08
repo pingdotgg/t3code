@@ -181,6 +181,7 @@ vi.mock("@t3tools/contracts", () => ({
   DEFAULT_RUNTIME_MODE: "default",
   DEFAULT_SERVER_SETTINGS: {},
 }));
+vi.mock("../mtalk/workstreams/actionState", () => ({ clearWorkstreamDraftAssignment: vi.fn() }));
 vi.mock("@t3tools/shared/projectSettings", () => ({
   resolveProjectSettings: (
     settings: Record<string, unknown>,

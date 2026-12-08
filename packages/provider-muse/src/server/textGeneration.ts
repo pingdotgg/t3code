@@ -399,6 +399,13 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generatePrContent,
     generateBranchName,
     generateThreadTitle,
+    generateWorkstreamJson: () =>
+      Effect.fail(
+        new TextGenerationError({
+          operation: "generateWorkstreamJson",
+          detail: "Muse Code does not support workstream generation.",
+        }),
+      ),
     generateReviewGuide,
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;
