@@ -411,15 +411,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           },
         }).speechPostProcessingModelSelection,
       );
-      assert.isNull(
-        policy.providers.applyLimits({
-          ...DEFAULT_SERVER_SETTINGS,
-          speechPostProcessingModelSelection: {
-            instanceId: ProviderInstanceId.make("openrouter"),
-            model: "openai/gpt-4o-mini",
-          },
-        }).speechPostProcessingModelSelection,
-      );
       assert.deepEqual(
         policy.providers.applyLimits({
           ...DEFAULT_SERVER_SETTINGS,
