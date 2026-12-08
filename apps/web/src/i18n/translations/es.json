@@ -9360,6 +9360,7 @@
   "9e1e62e0dcb6c4a6": "Citar la selección en el cuadro de mensaje",
   "3f14c9a413fb5094": "Acortar selección",
   "66181bbbc33b88fc": "Citar",
+  "b6b373dd217d8ca9": "Preguntar en chat lateral",
   "b4e94c16db1d9373": "subagente",
   "a296bc3c238859b9": "comando",
   "b6ef047cb7b6c0dd": "monitor",
@@ -12477,6 +12478,7 @@
   ],
   "8b66f7a0e87bdd36": "Ajustar al ancho",
   "7a7a8dede71dc0db": "Buscar en el PDF",
+  "00599d4c3d46849e": "Buscar en el archivo",
   "c1c52ebba3cc943a": "Siguiente página con coincidencias",
   "b2c0f3e7631946a4": "Cargando la imagen…",
   "d97b3b273277772c": "Ajustar imagen",
@@ -23026,5 +23028,7 @@
   "15cf1e5f6faf65ee": "Ninguna voz coincide.",
   "466fedece1f482ae": "Modelo",
   "b04d07a7e53f477b": "El modelo de OpenRouter que transcribe tu dictado.",
-  "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs",
+  "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
+  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno."
 }

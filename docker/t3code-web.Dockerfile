@@ -10,7 +10,7 @@ ENV VITE_HOSTED_APP_CHANNEL=latest
 ENV T3CODE_WEB_SOURCEMAP=false
 
 # Install pnpm and Vite+ CLI matching package.json / pnpm-workspace.yaml
-RUN npm install -g pnpm@12.14.0 vite-plus@1.8.0
+RUN npm install -g pnpm@12.26.0 vite-plus@1.9.0
 
 # Copy root manifests, patches, license configs, and workspace packages needed for @t3tools/web
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .pnpmfile.cjs tsconfig.base.json tsconfig.effect.json vite.config.ts third-party-licenses.config.json ./
