@@ -385,9 +385,9 @@ export function ChunkedMarkdown(props: {
         drawDistance={800}
         recycleItems={false}
         // Keyboard scrolling only moves the focused element, and clicks keep Select All inside
-        // the preview.
-        tabIndex={-1}
-        className="h-full scrollbar-gutter-both outline-none"
+        // the preview. 0, not -1, keeps the Tab stop Chromium gives a scroller by default.
+        tabIndex={0}
+        className="h-full scrollbar-gutter-both outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         contentContainerClassName="py-5"
         ListFooterComponent={props.loading ? spinner : null}
         renderItem={({ item }) => {
