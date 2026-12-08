@@ -34,6 +34,7 @@ import { createTerminalOutputWriter } from "./terminalOutputWriter";
 
 interface TerminalInputEvent {
   readonly data: string;
+  readonly reply?: boolean;
 }
 
 interface TerminalResizeEvent {
@@ -63,6 +64,7 @@ interface TerminalSurfaceProps extends ViewProps {
   readonly onCapture?: (text: string) => void;
   readonly theme?: TerminalTheme;
   readonly onInput: (data: string) => void;
+  readonly onReply: (data: string) => void;
   readonly onPaste?: (text: string) => void;
   readonly onResize: (size: { readonly cols: number; readonly rows: number }) => void;
 }
@@ -222,7 +224,7 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
   const fontSize = props.fontSize ?? MOBILE_TYPOGRAPHY.label.fontSize;
   const { themeAppearance, themeId, monoFontFamily } = useAppearancePreferences();
   const theme = props.theme ?? getMobileTerminalTheme(themeId, themeAppearance);
-  const { onInput, onResize } = props;
+  const { onInput, onReply, onResize } = props;
   const NativeTerminalSurfaceView = resolveNativeTerminalSurfaceView();
   const gridCols = grid?.cols;
   const gridRows = grid?.rows;
@@ -269,7 +271,8 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
     if (!props.isRunning || props.readOnly) {
       return;
     }
-    onInput(event.nativeEvent.data);
+    if (event.nativeEvent.reply) onReply(event.nativeEvent.data);
+    else onInput(event.nativeEvent.data);
   };
   const handleNativeResize = (event: NativeSyntheticEvent<TerminalResizeEvent>) => {
     // The first grid event comes from the mounted native surface, after registration.

@@ -303,6 +303,8 @@ export const TerminalWriteInput = Schema.Struct({
   reply: Schema.optionalKey(Schema.Boolean),
   // Reject the write if the process that owns the paste has gone.
   expectedPid: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  // A project action's command, which leaves the shell reusable by later actions.
+  projectScript: Schema.optionalKey(Schema.Boolean),
 }).check(
   Schema.makeFilter(({ data, plainWrite }) => (plainWrite === "abort") === (data.length === 0)),
 );
@@ -389,6 +391,10 @@ export const TerminalSummary = Schema.Struct({
   exitCode: Schema.NullOr(Schema.Int),
   exitSignal: Schema.NullOr(Schema.Int),
   hasRunningSubprocess: Schema.Boolean,
+  // Someone typed into the shell since it started, so its prompt or cwd may differ from launch.
+  hasUserInput: Schema.optional(Schema.Boolean),
+  // The shell left the directory it started in. Only Linux servers report it.
+  cwdChanged: Schema.optional(Schema.Boolean),
   label: Schema.String.check(Schema.isMaxLength(128)),
   updatedAt: Schema.String,
 });

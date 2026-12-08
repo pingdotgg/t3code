@@ -371,6 +371,10 @@ interface TerminalSessionState {
   unsubscribeData: (() => void) | null;
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
+  hasUserInput: boolean;
+  // Only a project action's own command can move a shell without counting as user input.
+  ranProjectScript: boolean;
+  cwdChanged: boolean;
   childCommandLabel: string | null;
   runtimeEnv: Record<string, string> | null;
   /** Inherited variables the shell must not see, such as an instance secret that did not resolve. */
@@ -595,6 +599,8 @@ function summary(session: TerminalSessionState): TerminalSummary {
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
     hasRunningSubprocess: session.hasRunningSubprocess,
+    hasUserInput: session.hasUserInput,
+    cwdChanged: session.cwdChanged,
     label: terminalWireLabel(session),
     updatedAt: session.updatedAt,
   };
@@ -2020,6 +2026,8 @@ interface TerminalManagerOptions {
     TerminalSubprocessCheckError
   >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
+  /** The shell's canonical current directory, or null where the platform does not expose it. */
+  shellCwd?: (terminalPid: number) => Effect.Effect<string | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
@@ -2234,6 +2242,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             snapshotSucceeded: Result.isSuccess(fallback.snapshot),
           })),
         );
+  const shellCwd =
+    options.shellCwd ??
+    ((terminalPid: number) =>
+      platform === "linux"
+        ? fileSystem.readLink(`/proc/${terminalPid}/cwd`).pipe(Effect.orElseSucceed(() => null))
+        : Effect.succeed(null));
   const foregroundProcessGroup =
     options.foregroundProcessGroup ??
     ((terminalPid: number) =>
@@ -3536,6 +3550,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             };
             yield* modifyManagerState((state) => {
               session.process = ptyProcess;
+              session.hasUserInput = false;
+              session.ranProjectScript = false;
+              session.cwdChanged = false;
               session.shell = spawnResult.shell;
               session.pid = processPid;
               session.status = "running";
@@ -3692,6 +3709,32 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       : STEADY_SUBPROCESS_SNAPSHOT_EVERY_TICKS;
   };
 
+  const checkShellCwd = Effect.fn("terminal.checkShellCwd")(function* (
+    session: TerminalSessionState & { pid: number },
+  ) {
+    const { process } = session;
+    const current = yield* shellCwd(session.pid);
+    if (current === null) return;
+    // Linux reports a deleted directory with a suffix, so it never matches the launch path.
+    const changed = yield* fileSystem.realPath(session.cwd).pipe(
+      Effect.map((launch) => current !== launch),
+      Effect.orElseSucceed(() => session.cwdChanged),
+    );
+    if (
+      changed === session.cwdChanged ||
+      session.process !== process ||
+      session.status !== "running"
+    ) {
+      return;
+    }
+    session.cwdChanged = changed;
+    enqueueMetadataChange({
+      type: "changed",
+      threadId: session.threadId,
+      terminalId: session.terminalId,
+    });
+  });
+
   const pollSubprocessActivity = Effect.fn("terminal.pollSubprocessActivity")(function* () {
     const state = yield* readManagerState;
     const runningSessions = [...state.sessions.values()]
@@ -3715,6 +3758,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return { snapshotSucceeded: true, queryElapsedMs: 0 };
     }
     skippedQuietTicks = 0;
+    const scriptSessions = runningSessions.filter(({ session }) => session.ranProjectScript);
+    yield* Effect.forEach(scriptSessions, ({ session }) => checkShellCwd(session), {
+      concurrency: "unbounded",
+      discard: true,
+    });
 
     const { inspector, snapshotSucceeded, queryElapsedMs } = yield* acquireSubprocessInspector(
       PROCESS_TABLE_QUERY_TIMEOUT,
@@ -3959,6 +4007,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         unsubscribeData: null,
         unsubscribeExit: null,
         hasRunningSubprocess: false,
+        hasUserInput: false,
+        ranProjectScript: false,
+        cwdChanged: false,
         childCommandLabel: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
         runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
@@ -4595,6 +4646,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         try: () => {
           session.inputCount += 1;
           process.write(PtyAdapter.ptyInput(data, binary));
+          // Renderers send DEC 1004 focus reports on their own; ConPTY turns that mode on.
+          const focusReport = data === "\x1b[I" || data === "\x1b[O";
+          if (input.projectScript) session.ranProjectScript = true;
+          if (!input.reply && !input.projectScript && !focusReport && !session.hasUserInput) {
+            session.hasUserInput = true;
+            enqueueMetadataChange({ type: "changed", threadId: input.threadId, terminalId });
+          }
         },
         catch: writeError,
       });

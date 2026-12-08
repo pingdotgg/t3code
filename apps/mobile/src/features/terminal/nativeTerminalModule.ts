@@ -14,6 +14,8 @@ interface ExpoGlobalWithViewConfig {
 
 interface TerminalInputEvent {
   readonly data: string;
+  /** The terminal answering a shell query, such as a cursor position report. */
+  readonly reply?: boolean;
 }
 
 interface TerminalPasteEvent {

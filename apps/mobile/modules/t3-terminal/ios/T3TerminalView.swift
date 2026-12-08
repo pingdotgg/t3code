@@ -318,7 +318,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
     terminalViewport.onReply = { [weak self] reply in
-      self?.emitInput(reply, fromUser: false)
+      self?.emitInput(reply, reply: true)
     }
 
     applyTheme()
@@ -742,11 +742,15 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     inputField.becomeFirstResponder()
   }
 
-  private func emitInput(_ data: String, fromUser: Bool = true) {
+  private func emitInput(_ data: String, reply: Bool = false) {
     guard !readOnly, !data.isEmpty else { return }
+    if reply {
+      onInput(["data": data, "reply": true])
+      return
+    }
     // Ghostty's scroll-to-bottom = keystroke. A viewport left in scrollback stays pinned, so a
     // later clear (ED 3) would leave it below the top of the screen.
-    if fromUser { terminalViewport.scrollToBottom() }
+    terminalViewport.scrollToBottom()
     onInput(["data": data])
   }
 

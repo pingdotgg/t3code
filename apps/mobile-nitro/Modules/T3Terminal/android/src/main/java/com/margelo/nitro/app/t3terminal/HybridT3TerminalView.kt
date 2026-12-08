@@ -125,6 +125,10 @@ private constructor(
     terminalView.onInput = listener?.let { cb -> { data -> cb.callAndForget(data) } }
   }
 
+  override fun setOnReply(listener: Callback<(data: String) -> Unit>?) {
+    terminalView.onReply = listener?.let { cb -> { data -> cb.callAndForget(data) } }
+  }
+
   override fun setOnPaste(listener: Callback<(text: String) -> Unit>?) {
     terminalView.onPaste = listener?.let { cb -> { text -> cb.callAndForget(text) } }
   }

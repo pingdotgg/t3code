@@ -61,13 +61,32 @@ describe("findReusableProjectScriptTerminal", () => {
       runningTerminalIds: [],
       expected: "term-2",
     },
-  ])("$name", ({ panelTerminalIds, closingTerminalIds = [], expected, ...input }) => {
-    expect(
-      findReusableProjectScriptTerminal({
-        ...input,
-        panelTerminalIds: new Set(panelTerminalIds),
-        closingTerminalIds,
-      }),
-    ).toBe(expected);
-  });
+    {
+      name: "skips a changed terminal: someone typed into it, or it left its starting directory",
+      drawerTerminalIds: ["term-1", "term-2"],
+      activeTerminalId: "term-1",
+      panelTerminalIds: [],
+      runningTerminalIds: [],
+      changedTerminalIds: ["term-1"],
+      expected: "term-2",
+    },
+  ])(
+    "$name",
+    ({
+      panelTerminalIds,
+      closingTerminalIds = [],
+      changedTerminalIds = [],
+      expected,
+      ...input
+    }) => {
+      expect(
+        findReusableProjectScriptTerminal({
+          ...input,
+          panelTerminalIds: new Set(panelTerminalIds),
+          closingTerminalIds,
+          changedTerminalIds,
+        }),
+      ).toBe(expected);
+    },
+  );
 });

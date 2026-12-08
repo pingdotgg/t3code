@@ -89,6 +89,7 @@ export interface TerminalSurfaceHandle {
 
 interface TerminalEvents {
   readonly onInput: (data: string) => void;
+  readonly onReply: (data: string) => void;
   readonly onPaste: (text: string) => void;
   readonly onResize: (size: { readonly cols: number; readonly rows: number }) => void;
   readonly onCapture: (text: string) => void;
@@ -129,6 +130,7 @@ export function TerminalSurface(
     if (native === null) return;
     setView(native);
     native.setOnInput((data) => events.current.onInput(data));
+    native.setOnReply((data) => events.current.onReply(data));
     native.setOnPaste((text) => events.current.onPaste(text));
     native.setOnResize((cols, rows) => events.current.onResize({ cols, rows }));
     native.setOnCapture((text) => events.current.onCapture(text));
@@ -136,6 +138,7 @@ export function TerminalSurface(
     return () => {
       setView(null);
       native.setOnInput(undefined);
+      native.setOnReply(undefined);
       native.setOnPaste(undefined);
       native.setOnResize(undefined);
       native.setOnCapture(undefined);

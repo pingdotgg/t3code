@@ -728,6 +728,13 @@ function ThreadTerminal(props: {
         onInput={(data) => {
           if (isRunning && canOperate && data.length > 0) writeModifiedInput(data);
         }}
+        onReply={(data) => {
+          if (!isRunning || !canOperate) return;
+          void runAtomCommand(appAtomRegistry, terminalEnvironment.write, {
+            environmentId,
+            input: { threadId, terminalId, data, reply: true },
+          });
+        }}
         onPaste={(text) => {
           if (!isRunning || !canOperate) return;
           surface.current?.resetInput();

@@ -479,7 +479,7 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
 
   private fun emitResponse(response: ByteArray) {
     if (!readOnly && response.isNotEmpty()) {
-      onInput(mapOf("data" to String(response, Charsets.UTF_8)))
+      onInput(mapOf("data" to String(response, Charsets.UTF_8), "reply" to true))
     }
   }
 

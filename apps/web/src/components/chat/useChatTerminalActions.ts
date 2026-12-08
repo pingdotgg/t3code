@@ -75,6 +75,7 @@ interface ChatTerminalActionsInput {
   readonly activeProject: EnvironmentProject | null;
   readonly activeRightPanelSurface: RightPanelSurface | null;
   readonly runningTerminalIds: ReadonlyArray<string>;
+  readonly changedTerminalIds: ReadonlyArray<string>;
   readonly activeServerOrderedTerminalIds: ReadonlyArray<string>;
   readonly activeTerminalLabelsById: ReadonlyMap<string, string>;
   readonly panelTerminalIds: ReadonlySet<string>;
@@ -99,6 +100,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     activeProject,
     activeRightPanelSurface,
     runningTerminalIds,
+    changedTerminalIds,
     activeServerOrderedTerminalIds,
     activeTerminalLabelsById,
     panelTerminalIds,
@@ -240,6 +242,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
             panelTerminalIds,
             runningTerminalIds,
             closingTerminalIds: activeThreadRef ? closingTerminalIds(activeThreadRef) : [],
+            changedTerminalIds,
           });
     const targetWorktreePath = options?.worktreePath ?? activeThread.worktreePath ?? null;
 
@@ -281,7 +284,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       return;
     }
 
-    const writeResult = await terminalActions.writeToTerminal(
+    const writeResult = await terminalActions.writeProjectScript(
       targetTerminalId,
       options?.shellHistory === "preserve"
         ? `${script.command}\r`
