@@ -270,7 +270,13 @@ describe("IssueDetailPanel", () => {
       else await expect.element(field).toBeEmptyDOMElement();
     };
 
-    await userEvent.fill(field, body);
+    if (richText) {
+      await field.click();
+      await screen.getByRole("button", { name: "Strikethrough" }).click();
+      await userEvent.keyboard(body);
+    } else {
+      await userEvent.fill(field, body);
+    }
     await userEvent.keyboard("{Control>}{Alt>}{Enter}{/Alt}{/Control}");
     expect(state.comment).not.toHaveBeenCalled();
     await internal.click();
@@ -282,6 +288,7 @@ describe("IssueDetailPanel", () => {
 
     await screen.rerender(panel(key));
     await expectDraft(body);
+    if (richText) expect(field.element().querySelector("s")?.textContent).toBe(body);
     await expect.element(reply).toBeInTheDocument();
     await send.click();
     await expect.element(send).toBeEnabled();
@@ -292,7 +299,12 @@ describe("IssueDetailPanel", () => {
     await expect.element(field).toHaveFocus();
     await expect.element(internal).toBeInTheDocument();
     expect(state.comment).toHaveBeenLastCalledWith(
-      expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
+      expect.objectContaining({
+        input: expect.objectContaining({
+          body: richText ? `<s>${body}</s>` : body,
+          audience: "public",
+        }),
+      }),
     );
   });
 

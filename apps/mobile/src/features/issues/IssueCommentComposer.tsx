@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { appendIssueEditorTranscript } from "@t3tools/client-runtime/issue-editor";
 import {
   beginIssueCommentPost,
   editIssueCommentDraft,
@@ -102,7 +103,15 @@ export function IssueCommentComposer(props: {
     selection,
     disabled: props.blocked !== null,
     hidden: props.blocked !== null,
-    onChangeDraftMessage: props.richText ? (text) => richEditor.current?.insert(text) : changeDraft,
+    onChangeDraftMessage: props.richText
+      ? (text) => {
+          if (richEditor.current) {
+            richEditor.current.insert(text);
+          } else {
+            changeDraft(appendIssueEditorTranscript(registry.get(draftAtom).body, text));
+          }
+        }
+      : changeDraft,
     onChangeSelection: setSelection,
   });
   const voicePresentation = resolveVoiceComposerPresentation(

@@ -210,7 +210,15 @@ function inline(node: HtmlNode, marks: ReadonlyArray<Mark>): AdfNode[] {
   if (!("tagName" in node) || ignored.has(node.tagName)) return [];
   if (node.tagName === "br") return [{ type: "hardBreak" }];
   const href = node.tagName === "a" ? safeHref(htmlAttr(node, "href")) : undefined;
-  const kind = Object.hasOwn(htmlMark, node.tagName) ? htmlMark[node.tagName] : undefined;
+  const kind =
+    node.tagName === "span" &&
+    /(?:^|;)\s*text-decoration(?:-line)?\s*:[^;]*\bline-through\b/i.test(
+      htmlAttr(node, "style") ?? "",
+    )
+      ? "strike"
+      : Object.hasOwn(htmlMark, node.tagName)
+        ? htmlMark[node.tagName]
+        : undefined;
   const mark =
     href === undefined ? (kind ? { type: kind } : null) : { type: "link", attrs: { href } };
   return node.childNodes.flatMap((child) => inline(child, mark ? [...marks, mark] : marks));

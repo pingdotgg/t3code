@@ -91,7 +91,7 @@ describe("Jira visual editing", () => {
   it("saves visual formatting and restricts pasted HTML to Jira document nodes", () => {
     expect(
       editorDocument(
-        '<div><b>Bold</b> <i>italic</i></div><ul><li>Item</li></ul><div><a href="javascript:alert(1)">link</a><script>alert(1)</script></div>',
+        '<div><b>Bold</b> <i>italic</i> <span style="text-decoration: line-through">Old text</span></div><ul><li>Item</li></ul><div><a href="javascript:alert(1)">link</a><script>alert(1)</script></div>',
       ),
     ).toEqual({
       type: "doc",
@@ -103,6 +103,8 @@ describe("Jira visual editing", () => {
             { type: "text", text: "Bold", marks: [{ type: "strong" }] },
             { type: "text", text: " " },
             { type: "text", text: "italic", marks: [{ type: "em" }] },
+            { type: "text", text: " " },
+            { type: "text", text: "Old text", marks: [{ type: "strike" }] },
           ],
         },
         {

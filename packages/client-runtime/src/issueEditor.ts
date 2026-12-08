@@ -56,23 +56,45 @@ function allowedAttribute(tag: string, name: string, value: string): boolean {
 export function sanitizeIssueEditorHtml(html: string): string {
   const document = parseFragment(html);
   function sanitize(parent: DefaultTreeAdapterTypes.ParentNode): void {
-    parent.childNodes = parent.childNodes.filter((node) => {
-      if ("value" in node) return true;
-      if (!("tagName" in node) || !allowedTags.has(node.tagName)) return false;
+    parent.childNodes = parent.childNodes.flatMap<DefaultTreeAdapterTypes.ChildNode>((node) => {
+      if ("value" in node) return [node];
+      if (!("tagName" in node)) return [];
+      const isSpan = node.tagName === "span";
+      const style = isSpan ? node.attrs.find(({ name }) => name === "style")?.value : undefined;
+      const strikethrough =
+        node.tagName === "strike" ||
+        node.tagName === "del" ||
+        (style !== undefined &&
+          /(?:^|;)\s*text-decoration(?:-line)?\s*:[^;]*\bline-through\b/i.test(style));
+      if (strikethrough) {
+        node.nodeName = node.tagName = "s";
+      } else if (isSpan) {
+        sanitize(node);
+        for (const child of node.childNodes) child.parentNode = parent;
+        return node.childNodes;
+      } else if (!allowedTags.has(node.tagName)) {
+        return [];
+      }
       node.attrs = node.attrs.filter(({ name, value }) =>
         allowedAttribute(node.tagName, name, value),
       );
       sanitize(node);
-      return true;
+      return [node];
     });
   }
   sanitize(document);
   return serialize(document);
 }
 
+const escapeEditorText = (text: string) =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+export const appendIssueEditorTranscript = (html: string, text: string) =>
+  `${html}<p>${escapeEditorText(text).replace(/\r\n?|\n/g, "<br>")}</p>`;
+
 export const ISSUE_EDITOR_TABLE =
   "<table><tbody><tr><th><br></th><th><br></th></tr><tr><td><br></td><td><br></td></tr></tbody></table><p><br></p>";
 
 // Chromium moves editable summary text out of details during insertHTML. Editors unlock it after insertion.
 export const issueEditorExpand = (title: string) =>
-  `<details open><summary contenteditable="false">${title.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</summary><p><br></p></details><p><br></p>`;
+  `<details open><summary contenteditable="false">${escapeEditorText(title)}</summary><p><br></p></details><p><br></p>`;
