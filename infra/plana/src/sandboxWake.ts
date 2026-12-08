@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
 import { orgPolicyPath } from "./api.ts";
+import { SandboxBackupApi } from "./sandboxBackup.ts";
 import { PlanaSandboxImage } from "./sandboxImage.ts";
 
 /** Set in a new sandbox's env when set here. Values are never logged. */
@@ -60,6 +61,8 @@ const makeProvisionerLayer = Effect.fn(function* (
   const policyApiUrl = yield* (yield* Cloudflare.Worker.ref("PlanaPolicyApi", {
     stack: "PlanaPolicy",
   })).url;
+  const backupKey = yield* Config.option(Config.Redacted("PLANA_SANDBOX_BACKUP_KEY"));
+  const backupApiUrl = yield* (yield* Cloudflare.Worker.ref(SandboxBackupApi)).url;
   const env: Record<string, string> = {
     T3CODE_POLICY_TOKEN: Redacted.value(policyToken.value),
   };
@@ -77,6 +80,12 @@ const makeProvisionerLayer = Effect.fn(function* (
           "The PlanaPolicy Worker of this stage has no URL; deploy PlanaPolicy first",
         );
       }
+      const credentialsUrl = yield* backupApiUrl;
+      if (Option.isNone(backupKey) || credentialsUrl === undefined) {
+        yield* Effect.logWarning(
+          "PLANA_SANDBOX_BACKUP_KEY is not set, so new sandboxes are not backed up",
+        );
+      }
       return DaytonaSandboxProvisioner.layerProvisioner({
         sandboxes,
         orgId: orgId.value,
@@ -85,6 +94,9 @@ const makeProvisionerLayer = Effect.fn(function* (
           ...env,
           T3CODE_POLICY_URL: new URL(orgPolicyPath(orgId.value), baseUrl).href,
         },
+        ...(Option.isSome(backupKey) && credentialsUrl !== undefined
+          ? { backup: { credentialsUrl, key: backupKey.value } }
+          : {}),
       });
     }),
   );

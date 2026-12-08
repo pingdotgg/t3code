@@ -7,6 +7,10 @@
       "types": "./src/bootstrap/sandboxBlueprint.ts",
       "import": "./src/bootstrap/sandboxBlueprint.ts"
     },
+    "./bootstrap/sandboxBackup": {
+      "types": "./src/bootstrap/sandboxBackup.ts",
+      "import": "./src/bootstrap/sandboxBackup.ts"
+    },
     "./bootstrap/sandboxImage": {
       "types": "./src/bootstrap/sandboxImage.ts",
       "import": "./src/bootstrap/sandboxImage.ts"

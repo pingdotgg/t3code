@@ -4,8 +4,10 @@ import * as Alchemy from "alchemy";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
+import { signSandboxBackupToken } from "../bootstrap/sandboxBackup.ts";
 import {
   buildServerAnswersProbeArgv,
   buildT3ConnectGrantArgv,
@@ -97,12 +99,25 @@ export const layerProvisioner = (options: {
   readonly orgId: string;
   readonly relayUrl: string;
   readonly env?: Readonly<Record<string, string>>;
+  /** Backs every new sandbox up through the credentials Worker at `credentialsUrl`. */
+  readonly backup?: { readonly credentialsUrl: string; readonly key: Redacted.Redacted<string> };
 }) => {
   const { client, runtimeContext } = options.sandboxes;
+  const { backup } = options;
   const provide = <A, E>(effect: Effect.Effect<A, E, Alchemy.RuntimeContext>) =>
     Effect.provideService(effect, Alchemy.RuntimeContext, runtimeContext);
-  const getOrCreate = (input: { readonly userId: string; readonly environmentId: EnvironmentId }) =>
-    provide(
+  const getOrCreate = Effect.fn("DaytonaSandboxProvisioner.getOrCreate")(function* (input: {
+    readonly userId: string;
+    readonly environmentId: EnvironmentId;
+  }) {
+    const backupEnv =
+      backup === undefined
+        ? undefined
+        : {
+            credentialsUrl: backup.credentialsUrl,
+            token: yield* signSandboxBackupToken(backup.key, input.environmentId),
+          };
+    return yield* provide(
       client.getOrCreate(
         input.environmentId,
         planaSandboxInput({
@@ -111,9 +126,11 @@ export const layerProvisioner = (options: {
           orgId: options.orgId,
           relayUrl: options.relayUrl,
           ...(options.env === undefined ? {} : { extraEnv: options.env }),
+          ...(backupEnv === undefined ? {} : { backup: backupEnv }),
         }),
       ),
     );
+  });
 
   return Layer.succeed(
     SandboxProvisioner,

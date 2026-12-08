@@ -21,6 +21,8 @@ export interface SandboxContainerEnvInput {
   readonly port?: number;
   readonly localStateRoot?: string;
   readonly cloudflaredPath?: string;
+  /** Where `start-t3` gets the R2 credentials, bucket and prefix of this account's backups. */
+  readonly backup?: { readonly credentialsUrl: string; readonly token: string };
   readonly extraEnv?: Readonly<Record<string, string>>;
 }
 
@@ -31,8 +33,7 @@ export interface PlanaSandboxInput extends SandboxContainerEnvInput {
 
 /**
  * Derives the per-sandbox state directory on local persistent sandbox disk
- * (`<baseDir>/userdata/statev2.sqlite`).
- * Litestream -> R2 replication is tracked separately in Plana-Solutions/t3-plana#2.
+ * (`<baseDir>/userdata/statev2.sqlite`). The image's `start-t3` backs it up to R2.
  */
 export function sandboxStateBaseDir(
   environmentId: EnvironmentId,
@@ -63,6 +64,12 @@ export function buildSandboxContainerEnv(
     T3CODE_CLOUDFLARED_PATH: input.cloudflaredPath ?? SANDBOX_CLOUDFLARED_PATH,
     T3CODE_ENVIRONMENT_ID: input.environmentId,
     PLANA_ORG_ID: input.orgId,
+    ...(input.backup === undefined
+      ? {}
+      : {
+          PLANA_BACKUP_CREDENTIALS_URL: input.backup.credentialsUrl,
+          PLANA_BACKUP_TOKEN: input.backup.token,
+        }),
   };
 }
 

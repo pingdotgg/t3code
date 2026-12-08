@@ -41,6 +41,18 @@ describe("sandbox blueprint", () => {
       T3CODE_ENVIRONMENT_ID: "env-user-sandbox-1",
       PLANA_ORG_ID: "org_123",
     });
+    expect(
+      buildSandboxContainerEnv({
+        environmentId,
+        orgId: "org_123",
+        relayUrl: "https://relay.planasolutions.ai",
+        backup: { credentialsUrl: "https://backup.example", token: "env-user-sandbox-1.mac" },
+      }),
+    ).toEqual({
+      ...env,
+      PLANA_BACKUP_CREDENTIALS_URL: "https://backup.example",
+      PLANA_BACKUP_TOKEN: "env-user-sandbox-1.mac",
+    });
 
     expect(buildT3ConnectGrantArgv({ environmentId, linkGrant: "grant-1" })).toEqual([
       "t3",

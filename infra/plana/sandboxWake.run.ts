@@ -9,6 +9,7 @@ import * as Secrets from "alchemy/Secrets";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as SandboxBackup from "./src/sandboxBackup.ts";
 import { PlanaSandboxImage } from "./src/sandboxImage.ts";
 import * as SandboxWake from "./src/sandboxWake.ts";
 
@@ -30,7 +31,15 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     // Superseded images are kept, since Daytona refuses to delete an image a sandbox boots from.
     const image = yield* PlanaSandboxImage.pipe(RemovalPolicy.retain());
+    // Holds every account's history; a stack teardown must never take it.
+    const backups = yield* SandboxBackup.PlanaSandboxBackups.pipe(RemovalPolicy.retain());
+    const backupApi = yield* SandboxBackup.SandboxBackupApi;
     const worker = yield* SandboxWakeWorker;
-    return { workerName: worker.workerName, imageName: image.name };
-  }).pipe(Effect.provide(SandboxWake.layer)),
+    return {
+      workerName: worker.workerName,
+      imageName: image.name,
+      backupBucket: backups.bucketName,
+      backupApiUrl: backupApi.url,
+    };
+  }).pipe(Effect.provide(Layer.mergeAll(SandboxWake.layer, SandboxBackup.layer))),
 );
