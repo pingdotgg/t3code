@@ -4566,22 +4566,22 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         terminalId,
       });
     }
-    if (input.reply) {
-      const sessionKey = toSessionKey(input.threadId, terminalId);
-      if (!acceptsQueryReply(sessionKey, viewerId)) return;
-      // Another viewer that missed these queries must not answer them again after a resync.
-      const delivered =
-        viewerId === undefined
-          ? undefined
-          : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
-      if (
-        delivered !== undefined &&
-        (delivered.generation === null || delivered.generation === session.sessionGeneration)
-      ) {
-        session.omittedQueries = session.omittedQueries.filter(
-          (query) => query.sequence > delivered.sequence,
-        );
-      }
+    const sessionKey = toSessionKey(input.threadId, terminalId);
+    if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
+    // Every viewer's emulator answers the queries it was handed, and native mobile replies are
+    // unmarked writes, so any write retires them; a viewer that missed them must not answer again.
+    const delivered =
+      viewerId === undefined
+        ? undefined
+        : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
+    if (
+      delivered !== undefined &&
+      session.omittedQueries.length > 0 &&
+      (delivered.generation === null || delivered.generation === session.sessionGeneration)
+    ) {
+      session.omittedQueries = session.omittedQueries.filter(
+        (query) => query.sequence > delivered.sequence,
+      );
     }
     const writeError = (cause: unknown) =>
       new TerminalWriteError({
