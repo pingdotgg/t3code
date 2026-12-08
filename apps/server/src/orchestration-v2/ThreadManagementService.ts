@@ -22,6 +22,8 @@ import {
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2SetGroupRuleInput,
+  type OrchestrationV2AddRelatedThreadsInput,
+  type OrchestrationV2AddRelatedThreadsResult,
   type ModelSelection,
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
@@ -84,7 +86,8 @@ import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
-import { handPlaced, ThreadGroupLocks } from "./threadGroups.ts";
+import { threadMatchesGroupRule } from "@t3tools/shared/threadGroupRule";
+import { handPlaced, listedOnItsOwn, ThreadGroupLocks } from "./threadGroups.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
@@ -384,6 +387,15 @@ export class ThreadManagementProviderInstanceDisabledError extends Schema.Tagged
   }
 }
 
+export class ThreadManagementGroupRuleMissingError extends Schema.TaggedError<ThreadManagementGroupRuleMissingError>()(
+  "ThreadManagementGroupRuleMissingError",
+  { groupId: Schema.String },
+) {
+  override get message(): string {
+    return "This group has no branch or worktree rule on this machine.";
+  }
+}
+
 export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<ThreadManagementBackgroundWaitError>()(
   "ThreadManagementBackgroundWaitError",
   {
@@ -568,6 +580,18 @@ export interface ThreadManagementServiceShape {
   ) => Effect.Effect<
     { readonly sequence: number },
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
+  >;
+  /**
+   * Files this machine's ungrouped, active threads listed on their own whose branch or worktree
+   * matches the group's rule, as read under the group's lock. A topic rule files none.
+   */
+  readonly addRelatedThreads: (
+    input: OrchestrationV2AddRelatedThreadsInput,
+  ) => Effect.Effect<
+    OrchestrationV2AddRelatedThreadsResult,
+    | Orchestrator.OrchestratorV2Error
+    | ThreadManagementProviderInstanceDisabledError
+    | ThreadManagementGroupRuleMissingError
   >;
   readonly awaitBackgroundTasks: (input: {
     readonly threadId: ThreadId;
@@ -1674,6 +1698,79 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const addRelatedThreads: ThreadManagementServiceShape["addRelatedThreads"] = Effect.fn(
+    "ThreadManagementService.addRelatedThreads",
+  )(function* (input) {
+    // Under the group's lock, so a rule cleared or changed just before is the rule read here.
+    return yield* groupLocks.withLock(
+      input.groupId,
+      Effect.gen(function* () {
+        const call = `${yield* Clock.currentTimeMillis}:${yield* Random.nextInt}`;
+        // Every dispatch would be refused, and the loop below skips refusals.
+        if (!(yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled) {
+          return yield* new Orchestrator.OrchestratorDispatchError({
+            commandId: CommandId.make(`server:group-related:${call}`),
+            commandType: "thread.group.set",
+            cause: "Thread groups is off on this machine. Turn it on in its Settings → Labs.",
+          });
+        }
+        const { threads, archivedThreads } = yield* orchestrator.getShellSnapshot();
+        // The rule the filer uses: the most recently active copy's, archived members included.
+        const group = [...threads, ...archivedThreads]
+          .filter((member) => member.group?.id === input.groupId && member.group.rule)
+          .toSorted(
+            (a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt),
+          )[0]?.group;
+        const rule = group?.rule;
+        if (!group || !(rule?.branches?.length || rule?.worktrees?.length)) {
+          return yield* new ThreadManagementGroupRuleMissingError({ groupId: input.groupId });
+        }
+        let sequence = 0;
+        let filed = 0;
+        for (const candidate of threads) {
+          if (
+            candidate.group ||
+            candidate.createdBy === "agent" ||
+            !listedOnItsOwn(candidate) ||
+            !threadMatchesGroupRule(rule, candidate)
+          ) {
+            continue;
+          }
+          const result = yield* dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make(`server:group-related:${call}:${candidate.id}`),
+            threadId: candidate.id,
+            group: handPlaced(group),
+            expectedGroup: null,
+            byRule: true,
+            rule,
+          }).pipe(
+            // A thread grouped, archived or moved off the rule since the read keeps its new state.
+            Effect.catchTags({
+              OrchestratorDispatchError: (error) =>
+                orchestrator
+                  .getThreadShell(candidate.id)
+                  .pipe(
+                    Effect.flatMap((current) =>
+                      current === null ||
+                      current.group ||
+                      current.archivedAt !== null ||
+                      !threadMatchesGroupRule(rule, current)
+                        ? Effect.succeed(null)
+                        : Effect.fail(error),
+                    ),
+                  ),
+            }),
+          );
+          if (result === null) continue;
+          sequence = Math.max(sequence, result.sequence);
+          filed += 1;
+        }
+        return { sequence, filed };
+      }),
+    );
+  });
+
   const forceStopThread: ThreadManagementServiceShape["forceStopThread"] = Effect.fn(
     "ThreadManagementService.forceStopThread",
   )(
@@ -2281,6 +2378,7 @@ const make = Effect.gen(function* () {
     stopWorkflow,
     forceStopThread,
     setGroupRule,
+    addRelatedThreads,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,

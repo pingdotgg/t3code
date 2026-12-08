@@ -4098,6 +4098,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           worktreePath: "/work/lifecycle-worktree",
         });
       yield* rename("temporary", "t3/abcd1234");
+      // Created before the filer starts, so only adding related threads files it.
+      const relatedId = ThreadId.make("lifecycle-rule-related");
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("lifecycle-rule-related-create"),
+        threadId: relatedId,
+        branch: "feature/related",
+      });
       // Started after the temporary branch, so the real name is the only event it reacts to.
       yield* rules.start();
       // A tag on an ungrouped thread is not taking it out of a group.
@@ -4152,11 +4160,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         filedBy: "rule",
         filedByTopic: true,
       });
+      const management = yield* ThreadManagementService.ThreadManagementService;
+      assert.isNull((yield* orchestrator.getThreadProjection(relatedId)).thread.group ?? null);
+      assert.equal((yield* management.addRelatedThreads({ groupId: group.id })).filed, 1);
+      assert.deepEqual((yield* orchestrator.getThreadProjection(relatedId)).thread.group, {
+        ...ruled,
+        filedBy: "rule",
+      });
+      // A cleared rule is read under the group's lock, so adding related threads cannot restore it.
+      yield* management.setGroupRule({ groupId: group.id, rule: null });
+      assert.equal(
+        (yield* management.addRelatedThreads({ groupId: group.id }).pipe(Effect.flip))._tag,
+        "ThreadManagementGroupRuleMissingError",
+      );
       yield* settings.updateSettings({ threadGroupsEnabled: false });
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
       yield* (yield* ThreadManagementService.ThreadManagementService)
         .setGroupRule({ groupId: group.id, rule: null })
         .pipe(Effect.flip);
+      assert.instanceOf(
+        yield* management.addRelatedThreads({ groupId: group.id }).pipe(Effect.flip),
+        Orchestrator.OrchestratorDispatchError,
+      );
 
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
       const staleAutoSettle = yield* orchestrator

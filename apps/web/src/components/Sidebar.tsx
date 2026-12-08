@@ -292,7 +292,9 @@ import {
   groupRuleMachines,
   joinableGroups,
   openThreadGroupDialog,
+  relatedThreadMachines,
   ungrouped,
+  useAddRelatedThreads,
   useSetThreadGroups,
 } from "./ThreadGroupDialog";
 import {
@@ -1499,6 +1501,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
 
   const setThreadGroups = useSetThreadGroups();
+  const addRelatedThreads = useAddRelatedThreads();
   const logicalProjectKeys = new Map(
     projectGroups.flatMap((project) =>
       project.memberProjectRefs.map(
@@ -4153,6 +4156,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
+                    const canWriteGroupRules = (environmentIds: readonly EnvironmentId[]) =>
+                      environmentIds.every(
+                        (environmentId) =>
+                          readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) &&
+                          readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+                      );
                     for (const item of sidebarListItems) {
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
@@ -4169,15 +4178,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 outline.group.id,
                                 readThreadShells(),
                               );
-                              return (
-                                ruleSource ? [ruleSource.environmentId] : memberEnvironmentIds
-                              ).every(
-                                (environmentId) =>
-                                  readEnvironmentScope(
-                                    environmentId,
-                                    AuthOrchestrationOperateScope,
-                                  ) && readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+                              return canWriteGroupRules(
+                                ruleSource ? [ruleSource.environmentId] : memberEnvironmentIds,
                               );
+                            }}
+                            canAddRelated={() => {
+                              // Hidden members count: their copy's rule is the one the server files by.
+                              const environmentIds = relatedThreadMachines(outline.group.id);
+                              return environmentIds.length === 0
+                                ? null
+                                : canWriteGroupRules(environmentIds);
                             }}
                             canSettle={canOperateThreads(outline.members, true)}
                             canPin={
@@ -4251,6 +4261,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   threads: members,
                                 });
                             }}
+                            onAddRelated={() =>
+                              void addRelatedThreads(
+                                outline.group.id,
+                                relatedThreadMachines(outline.group.id),
+                              )
+                            }
                           />,
                         );
                         continue;

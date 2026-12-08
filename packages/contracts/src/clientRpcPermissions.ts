@@ -101,6 +101,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   // A group's rule files threads machine-wide, so setting or clearing one is a settings change.
   [ORCHESTRATION_V2_WS_METHODS.setGroupRule]: AuthSettingsWriteScope,
+  [ORCHESTRATION_V2_WS_METHODS.addRelatedThreads]: AuthSettingsWriteScope,
   // A guest link hands thread access to someone outside, like a pairing link.
   [WS_METHODS.guestShareCreate]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksLink]: AuthAccessWriteScope,

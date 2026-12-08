@@ -2424,6 +2424,15 @@ const WsOrchestrationV2SetGroupRuleRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.se
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsOrchestrationV2AddRelatedThreadsRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.addRelatedThreads,
+  {
+    payload: OrchestrationV2RpcSchemas.addRelatedThreads.input,
+    success: OrchestrationV2RpcSchemas.addRelatedThreads.output,
+    error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2GetWorkflowScriptRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getWorkflowScript,
   {
@@ -2959,6 +2968,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2StopWorkflowRpc,
   WsOrchestrationV2ForceStopThreadRpc,
   WsOrchestrationV2SetGroupRuleRpc,
+  WsOrchestrationV2AddRelatedThreadsRpc,
   WsOrchestrationV2GetTurnItemRpc,
   WsOrchestrationV2GetTurnDiffRpc,
   WsOrchestrationV2GetFullThreadDiffRpc,

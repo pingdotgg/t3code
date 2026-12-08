@@ -672,6 +672,11 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         failureCode(yield* call(limited, "t3_thread_group", setRule)),
         "capability_denied",
       );
+      const addRelated = { threadId: loose, action: "add_related" };
+      assert.equal(
+        failureCode(yield* call(limited, "t3_thread_group", addRelated)),
+        "capability_denied",
+      );
 
       // Off again: the threads keep their group, and no result shows it.
       assert.isFalse("group" in (yield* listed(agent(false))));

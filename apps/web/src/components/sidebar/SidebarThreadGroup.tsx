@@ -27,6 +27,7 @@ import {
   ChevronDownIcon,
   CircleCheckIcon,
   EllipsisIcon,
+  FolderInputIcon,
   ListFilterIcon,
   PencilIcon,
   PinIcon,
@@ -209,6 +210,10 @@ export function SidebarThreadGroup(props: {
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
   onWake: () => void;
   onEdit: (action: "rename" | "dissolve" | "rule") => void;
+  /** Read when the menu opens: null when no copy has a branch or worktree rule. */
+  canAddRelated: () => boolean | null;
+  /** Files the ungrouped threads that match the group's rule. */
+  onAddRelated: () => void;
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
@@ -223,6 +228,7 @@ export function SidebarThreadGroup(props: {
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
   const [canSetRule, setCanSetRule] = useState(false);
+  const [canAddRelated, setCanAddRelated] = useState<boolean | null>(null);
   const { environmentId } = members[0]!;
   const [menuOpen, setMenuOpen] = useState(false);
   // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
@@ -230,6 +236,7 @@ export function SidebarThreadGroup(props: {
   const prepareMenu = () => {
     setDestinations(props.newThreadDestinations());
     setCanSetRule(props.canSetRule());
+    setCanAddRelated(props.canAddRelated());
     if (!snoozed)
       setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
   };
@@ -459,6 +466,12 @@ export function SidebarThreadGroup(props: {
             <ListFilterIcon />
             <T>Collect new threads…</T>
           </MenuItem>
+          {canAddRelated !== null ? (
+            <MenuItem disabled={!canAddRelated} onClick={props.onAddRelated}>
+              <FolderInputIcon />
+              <T>Add related threads</T>
+            </MenuItem>
+          ) : null}
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("dissolve")}>
             <UngroupIcon />
             <T>Ungroup threads</T>

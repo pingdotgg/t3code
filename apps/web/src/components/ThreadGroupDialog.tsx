@@ -152,6 +152,54 @@ export function useSetThreadGroups() {
   };
 }
 
+/** The machines whose member copy carries a branch or worktree rule, hidden members included. */
+export function relatedThreadMachines(groupId: string) {
+  return [
+    ...new Set(
+      readThreadShells()
+        .filter(
+          (thread) =>
+            thread.group?.id === groupId &&
+            (thread.group.rule?.branches?.length || thread.group.rule?.worktrees?.length),
+        )
+        .map((thread) => thread.environmentId),
+    ),
+  ];
+}
+
+/**
+ * Files the ungrouped threads that match a group's branch or worktree rule, on each machine given.
+ * Each server reads its own copy's rule. Toasts when none joined.
+ */
+export function useAddRelatedThreads() {
+  const gt = useGT();
+  const m = useMessages();
+  const addRelated = useOrchestrationCommand(orchestrationEnvironment.addRelatedThreads, {
+    reportFailure: false,
+  });
+  return async (groupId: string, environmentIds: readonly Thread["environmentId"][]) => {
+    const results = await Promise.all(
+      environmentIds.map((environmentId) => addRelated({ environmentId, input: { groupId } })),
+    );
+    const failed = results.find((result) => result._tag === "Failure");
+    if (failed?._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Some threads could not be updated`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(failed), m) ??
+          gt`Check the connection and try again.`,
+      });
+      return;
+    }
+    const filed = results.reduce(
+      (total, result) => total + (result._tag === "Success" ? result.value.filed : 0),
+      0,
+    );
+    if (filed === 0) toastManager.add({ type: "info", title: gt`No related threads found` });
+  };
+}
+
 /** The rule a group shows: its own, or the worktree folder or branch that all its members share. */
 function groupRuleDraft(rule: ThreadGroupRule | undefined, members: readonly Thread[]) {
   if (rule) return rule;

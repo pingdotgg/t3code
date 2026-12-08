@@ -212,6 +212,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:set-group-rule",
       tag: ORCHESTRATION_V2_WS_METHODS.setGroupRule,
     }),
+    addRelatedThreads: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:add-related-threads",
+      tag: ORCHESTRATION_V2_WS_METHODS.addRelatedThreads,
+    }),
     turnItem: (target: {
       readonly environmentId: EnvironmentId;
       readonly input: OrchestrationV2GetTurnItemInput;

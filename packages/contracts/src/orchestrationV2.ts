@@ -4573,6 +4573,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   setGroupRule: "orchestration.setGroupRule",
+  addRelatedThreads: "orchestration.addRelatedThreads",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
@@ -5144,6 +5145,20 @@ export const OrchestrationV2SetGroupRuleInput = Schema.Struct({
 });
 export type OrchestrationV2SetGroupRuleInput = typeof OrchestrationV2SetGroupRuleInput.Type;
 
+/** Files this machine's ungrouped threads that match the group's branch or worktree rule. */
+export const OrchestrationV2AddRelatedThreadsInput = Schema.Struct({
+  groupId: ThreadGroup.fields.id,
+});
+export type OrchestrationV2AddRelatedThreadsInput =
+  typeof OrchestrationV2AddRelatedThreadsInput.Type;
+
+export const OrchestrationV2AddRelatedThreadsResult = Schema.Struct({
+  sequence: NonNegativeInt,
+  filed: NonNegativeInt,
+});
+export type OrchestrationV2AddRelatedThreadsResult =
+  typeof OrchestrationV2AddRelatedThreadsResult.Type;
+
 export class OrchestrationV2ForceStopThreadError extends Schema.TaggedError<OrchestrationV2ForceStopThreadError>()(
   "OrchestrationV2ForceStopThreadError",
   {
@@ -5411,6 +5426,10 @@ export const OrchestrationV2RpcSchemas = {
   setGroupRule: {
     input: OrchestrationV2SetGroupRuleInput,
     output: OrchestrationV2DispatchCommandResult,
+  },
+  addRelatedThreads: {
+    input: OrchestrationV2AddRelatedThreadsInput,
+    output: OrchestrationV2AddRelatedThreadsResult,
   },
   getWorkflowScript: {
     input: OrchestrationV2GetWorkflowScriptInput,

@@ -932,9 +932,11 @@ it.effect("requires settings write to set a group's rule", () =>
           keyof typeof RPC_REQUIRED_SCOPES,
           | typeof ORCHESTRATION_V2_WS_METHODS.dispatchCommand
           | typeof ORCHESTRATION_V2_WS_METHODS.setGroupRule
+          | typeof ORCHESTRATION_V2_WS_METHODS.addRelatedThreads
         > =>
           tag !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
-          tag !== ORCHESTRATION_V2_WS_METHODS.setGroupRule,
+          tag !== ORCHESTRATION_V2_WS_METHODS.setGroupRule &&
+          tag !== ORCHESTRATION_V2_WS_METHODS.addRelatedThreads,
       ),
     );
     const handled: string[] = [];
@@ -948,6 +950,11 @@ it.effect("requires settings write to set a group's rule", () =>
         Effect.sync(() => {
           handled.push("set-rule");
           return { sequence: 1 };
+        }),
+      [ORCHESTRATION_V2_WS_METHODS.addRelatedThreads]: () =>
+        Effect.sync(() => {
+          handled.push("add-related");
+          return { sequence: 1, filed: 0 };
         }),
     });
     const setGroup = (commandId: string, rule?: null) => ({
@@ -976,12 +983,18 @@ it.effect("requires settings write to set a group's rule", () =>
     );
     yield* owner[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](setGroup("owner-clear", null));
     yield* owner[ORCHESTRATION_V2_WS_METHODS.setGroupRule]({ groupId: "group", rule: null });
-    expect(handled).toEqual(["rename", "owner-clear", "set-rule"]);
+    yield* owner[ORCHESTRATION_V2_WS_METHODS.addRelatedThreads]({ groupId: "group" });
+    expect(handled).toEqual(["rename", "owner-clear", "set-rule", "add-related"]);
     expect(
       yield* operator[ORCHESTRATION_V2_WS_METHODS.setGroupRule]({
         groupId: "group",
         rule: null,
       }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+    expect(
+      yield* operator[ORCHESTRATION_V2_WS_METHODS.addRelatedThreads]({ groupId: "group" }).pipe(
+        Effect.flip,
+      ),
     ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
   }).pipe(Effect.scoped),
 );

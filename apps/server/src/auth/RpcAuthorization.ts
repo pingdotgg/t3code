@@ -370,7 +370,10 @@ const requiredScopesForRpcCall = (
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));
   }
   // A group's rule files threads machine-wide, so setting or clearing one is a settings change.
-  if (method === ORCHESTRATION_V2_WS_METHODS.setGroupRule) {
+  if (
+    method === ORCHESTRATION_V2_WS_METHODS.setGroupRule ||
+    method === ORCHESTRATION_V2_WS_METHODS.addRelatedThreads
+  ) {
     return [AuthOrchestrationOperateScope, AuthSettingsWriteScope];
   }
   if (method === ORCHESTRATION_V2_WS_METHODS.dispatchCommand) {

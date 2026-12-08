@@ -257,6 +257,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     stopWorkflow: () => Effect.die("unused stopWorkflow"),
     forceStopThread: () => Effect.die("unused forceStopThread"),
     setGroupRule: () => Effect.die("unused setGroupRule"),
+    addRelatedThreads: () => Effect.die("unused addRelatedThreads"),
     awaitBackgroundTasks: unused,
     stopDelegatedTasks: unused,
     getThreadEventSequence: unused,

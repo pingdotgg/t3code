@@ -504,6 +504,24 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
         });
       }
+      if (input.action === "add_related") {
+        yield* ownerOnly("add other threads to a group");
+        const missingRule = new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "add_related needs a thread in a group with a branch or worktree rule.",
+        });
+        if (current === null) return yield* missingRule;
+        const { sequence } = yield* threads
+          .addRelatedThreads({ groupId: current.id })
+          .pipe(
+            Effect.mapError((error) =>
+              error._tag === "ThreadManagementGroupRuleMissingError"
+                ? missingRule
+                : dispatchFailure(error),
+            ),
+          );
+        return { sequence };
+      }
       if (input.action === "set_rule") {
         yield* ownerOnly("change a group's rule");
         if (current === null) {
