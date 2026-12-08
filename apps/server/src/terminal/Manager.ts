@@ -2312,12 +2312,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   // Shells that received input no project action wrote. Without shell integration the prompt
   // cannot be read, so such a shell may hold an unsubmitted line or have changed directory.
   const typedIntoShells = new WeakSet<PtyAdapter.PtyProcess>();
-  const hasLeftLaunchDirectory = Effect.fn("terminal.hasLeftLaunchDirectory")(function* (
+  // Shells a project action wrote to: its command may have changed directory.
+  const scriptedShells = new WeakSet<PtyAdapter.PtyProcess>();
+  const mayHaveLeftLaunchDirectory = Effect.fn("terminal.mayHaveLeftLaunchDirectory")(function* (
     session: TerminalSessionState,
     process: PtyAdapter.PtyProcess,
   ) {
     const current = yield* shellCwd(process.pid);
-    if (current === null) return false;
+    if (current === null) return scriptedShells.has(process);
     const launch = yield* fileSystem
       .realPath(session.cwd)
       .pipe(Effect.orElseSucceed(() => session.cwd));
@@ -4052,7 +4054,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (input.projectScript && liveSession.process && liveSession.status === "running") {
       if (
         typedIntoShells.has(liveSession.process) ||
-        (!launchContextChanged && (yield* hasLeftLaunchDirectory(liveSession, liveSession.process)))
+        (!launchContextChanged &&
+          (yield* mayHaveLeftLaunchDirectory(liveSession, liveSession.process)))
       ) {
         return yield* new TerminalNotReusableError({ threadId: input.threadId, terminalId });
       }
@@ -4620,7 +4623,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const sessionKey = toSessionKey(input.threadId, terminalId);
     if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
     // Focus reports arrive as input whenever a viewer's focus changes (ConPTY always asks for them).
-    if (!input.reply && !input.projectScript && !/^(?:\x1b\[[IO])*$/.test(input.data)) {
+    if (input.projectScript) {
+      scriptedShells.add(process);
+    } else if (!input.reply && !/^(?:\x1b\[[IO])*$/.test(input.data)) {
       typedIntoShells.add(process);
     }
     // Every viewer's emulator answers the queries it was handed, and native mobile replies are

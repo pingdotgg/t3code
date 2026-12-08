@@ -67,6 +67,17 @@ it.layer(services, { excludeTestServices: true })("project action terminal reuse
     }),
   );
 
+  it.effect("leaves a shell a project action ran in running when its directory is unreadable", () =>
+    Effect.gen(function* () {
+      const { manager, target, reuse, shell } = yield* createManager;
+      shell.cwd = null;
+      expect(yield* reuse).toBe(9000);
+      yield* manager.write({ ...target, data: " cd sub\r", projectScript: true });
+      expect(yield* reuse).toBe("refused");
+      expect(shell.spawned).toBe(1);
+    }),
+  );
+
   it.effect("leaves a shell a project action moved running until it is back", () =>
     Effect.gen(function* () {
       const { manager, target, reuse, shell, sub } = yield* createManager;
