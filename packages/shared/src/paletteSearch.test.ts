@@ -119,6 +119,23 @@ describe("scoreThreadSearch", () => {
     ).toEqual(["Goldbug notes", "Goldbug processes"]);
   });
 
+  it("orders equal matches by use even when both reach the use cap", () => {
+    const settledOld = thread("Verification rules: pre-merge fresh base", {
+      activityAt: NOW - 2 * DAY,
+      settled: true,
+      opens: { openedAt: NOW - 2 * DAY, score: 4, picks: [] },
+    });
+    const pinnedBusy = thread("Merge queue", {
+      activityAt: NOW - DAY / 12,
+      pinned: true,
+      opens: { openedAt: NOW, score: 53, picks: [] },
+    });
+    expect(rankTitles("merge", [settledOld, pinnedBusy])).toEqual([
+      "Merge queue",
+      "Verification rules: pre-merge fresh base",
+    ]);
+  });
+
   it("puts the thread picked for a query first when that query is typed again", () => {
     const threads = [
       thread("Release checklist", {
