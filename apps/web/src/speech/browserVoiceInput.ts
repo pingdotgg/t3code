@@ -44,7 +44,7 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly onText: (text: SpeechStreamText) => void;
   readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
 }) {
-  return createBrowserPcmCapture(input, async (options, canStream) => {
+  return createBrowserPcmCapture(input, async (options, canStream, loseStream) => {
     const onStatus = input.getStatusListener?.();
     const recordingOptions = input.getTranscriptionOptions();
     const streamingEnabled = input.getStreamingEnabled();
@@ -148,7 +148,7 @@ export function createBrowserVoiceInputPlatform(input: {
         options: recordingOptions,
         signal: options.signal,
         onText: input.onText,
-        onError: (error) => input.onError(error.message),
+        onError: loseStream,
       }),
     };
   });

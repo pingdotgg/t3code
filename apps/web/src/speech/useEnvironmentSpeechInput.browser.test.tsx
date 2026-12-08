@@ -276,6 +276,8 @@ function Probe(props: {
   readonly showWizard?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
+  readonly disabled?: boolean;
+  readonly environmentUnavailable?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
@@ -283,6 +285,8 @@ function Probe(props: {
     projectName: props.projectName,
     cleanup: props.cleanup,
     ownerKey: props.ownerKey ?? "draft",
+    disabled: props.disabled,
+    environmentUnavailable: props.environmentUnavailable,
     persistentDraft: props.persistent
       ? {
           readStoredText: () => mocks.storedDraft,
@@ -403,7 +407,8 @@ it("keeps recording across a reconnect and sends the take on the new connection"
   expect(mocks.voice.state.phase).toBe("recording");
   mocks.connected.delete("env-a");
   mocks.prepared.delete("env-a");
-  await screen.rerender(<Probe />);
+  // The thread composer reports its environment unavailable while the connection is down.
+  await screen.rerender(<Probe environmentUnavailable />);
   expect(mocks.voice.state.phase).toBe("recording");
   mocks.connected.add("env-a");
   await screen.rerender(<Probe />);
@@ -412,6 +417,16 @@ it("keeps recording across a reconnect and sends the take on the new connection"
   expect(mocks.platforms).toEqual(["env-a"]);
   expect(mocks.sentOn).toEqual([mocks.prepared.get("env-a")]);
   expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
+});
+
+it("abandons a take when its editor becomes disabled", async () => {
+  setup({ destination: "env-a" });
+  await using screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  await screen.rerender(<Probe disabled />);
+  expect(mocks.voice.state.phase).toBe("idle");
+  expect(mocks.transcribeCalls).toEqual([]);
 });
 
 it.each([true])(

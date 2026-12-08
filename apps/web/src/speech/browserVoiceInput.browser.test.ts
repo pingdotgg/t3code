@@ -290,3 +290,77 @@ it.each([
     );
   },
 );
+
+it("keeps a streamed take when the speech socket drops and sends it as a recording", async () => {
+  using microphone = capture();
+  const sockets: EventTarget[] = [];
+  const streamed: unknown[] = [];
+  using _socket = stubGlobal(
+    "WebSocket",
+    class extends EventTarget {
+      constructor() {
+        super();
+        sockets.push(this);
+        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+      }
+      send(data: unknown) {
+        if (typeof data !== "string") streamed.push(data);
+        else if (JSON.parse(data).type === "start")
+          this.dispatchEvent(new MessageEvent("message", { data: '{"type":"ready"}' }));
+      }
+      close() {}
+    },
+  );
+  const requests: Uint8Array[] = [];
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url.endsWith("/api/voice/status")) return Response.json(status);
+    if (request.url.includes("/api/auth/websocket-ticket/"))
+      return Response.json({ ticket: "stream-ticket", expiresAt: "2030-01-01T00:00:00.000Z" });
+    if (request.url.endsWith("/api/voice/transcribe")) {
+      requests.push(decodeSpeechPcmRequest(new Uint8Array(await request.arrayBuffer())).pcm);
+      return Response.json({ text: "kept" });
+    }
+    return fetch(input, init);
+  });
+  const onError = vi.fn();
+  const platform = createBrowserVoiceInputPlatform({
+    getPrepared: () => prepared,
+    hasAudioConsent: () => true,
+    getStreamingEnabled: () => true,
+    getTranscriptionOptions: () => DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+    getMicrophoneId: () => "",
+    onLevel() {},
+    onDurationLimit() {},
+    onText() {},
+    onError,
+  });
+  const commitDraft = vi.fn();
+  const controller = new VoiceInputController({
+    recorder: platform.recorder,
+    retryFailedRecording: true,
+    getTranscriber: () => platform.transcriber,
+    requestPermission: async () => ({ granted: true, canAskAgain: true }),
+    configureRecording: async () => {},
+    releaseRecording: async () => platform.cancelRecording(),
+    deleteRecording: platform.deleteRecording,
+    readDraft: () => ({ ownerKey: "draft", text: "", selection: { start: 0, end: 0 } }),
+    commitDraft,
+    onStateChange() {},
+  });
+  using _controller = { [Symbol.dispose]: () => controller.dispose() };
+  await controller.start();
+  await vi.waitFor(() => expect(sockets).toHaveLength(1));
+  microphone.feed(new Float32Array([0.1]));
+  await vi.waitFor(() => expect(streamed).toHaveLength(1));
+  sockets[0]!.dispatchEvent(new Event("close"));
+  microphone.feed(new Float32Array([0.2]));
+  expect(controller.currentState.phase).toBe("recording");
+  await controller.stop();
+  expect(onError).not.toHaveBeenCalled();
+  expect(requests.map((pcm) => [...new Float32Array(pcm.slice().buffer)])).toEqual([
+    [Math.fround(0.1), Math.fround(0.2)],
+  ]);
+  expect(commitDraft).toHaveBeenCalledWith("kept", { start: 4, end: 4 });
+});

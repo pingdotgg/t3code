@@ -85,6 +85,8 @@ type HookInput = {
   readonly projectName?: string | null | undefined;
   readonly ownerKey: string;
   readonly disabled?: boolean | undefined;
+  /** Blocks starting like `disabled`, but a take in progress keeps going through a reconnect. */
+  readonly environmentUnavailable?: boolean | undefined;
   /**
    * Until a destination is chosen, voice input is offered and its first gesture opens Voice
    * settings. False hides it instead, for editors whose draft would not survive the navigation.
@@ -295,7 +297,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   }, [input.ownerKey, input.disabled, session]);
 
   const submitAfterDictation = useStableCallback((submit: (text: string) => void) => {
-    if (latestRef.current.input.disabled || state.phase === "preparing") return;
+    const { disabled, environmentUnavailable } = latestRef.current.input;
+    if (disabled || environmentUnavailable || state.phase === "preparing") return;
     if (!session || !voiceInputBlocksSubmission(state)) {
       submit(latestRef.current.input.readDraft().text);
       return;
@@ -385,7 +388,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   );
 
   const start = useStableCallback(async () => {
-    if (latestRef.current.input.disabled || (setup.open && setup.downloading)) return;
+    const { disabled, environmentUnavailable } = latestRef.current.input;
+    if (disabled || environmentUnavailable || (setup.open && setup.downloading)) return;
     if (!grantId) {
       if (destination.offerFirstRunSetup && latestRef.current.input.offerSetup !== false)
         await navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
@@ -408,7 +412,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       request === startRequestRef.current &&
       latestRef.current.session === session &&
       latestRef.current.input.ownerKey === owner &&
-      !latestRef.current.input.disabled;
+      !latestRef.current.input.disabled &&
+      !latestRef.current.input.environmentUnavailable;
     const handleStatus = async (latestStatus: EnvironmentSpeechStatus) => {
       if (!stillCurrent()) return;
       setStatus({ prepared, value: latestStatus });
