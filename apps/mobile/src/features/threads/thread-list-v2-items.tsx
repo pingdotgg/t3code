@@ -535,14 +535,17 @@ export function ThreadListV2ThreadGroupHeader(props: {
   readonly onToggle: (groupId: string) => void;
 }) {
   const { item, onToggle } = props;
+  const countLabel = item.hasMore ? `${item.count}+` : String(item.count);
   const sidebar = props.pane === "sidebar";
   const tone = sidebar ? "text-drawer-foreground-muted" : "text-foreground-muted";
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={item.name}
+      accessibilityValue={{ text: countLabel }}
       accessibilityState={{ expanded: !item.collapsed, disabled: item.disabled }}
       className={cn(
-        "min-h-11 flex-row items-center gap-2 active:opacity-60",
+        "min-h-[44px] flex-row items-center gap-2 active:opacity-60",
         sidebar ? "px-3" : "px-5",
       )}
       disabled={item.disabled}
@@ -560,9 +563,7 @@ export function ThreadListV2ThreadGroupHeader(props: {
       {item.dot ? (
         <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[item.dot])} />
       ) : null}
-      <Text className={cn("shrink-0 text-xs tabular-nums", tone)}>
-        {item.hasMore ? `${item.count}+` : item.count}
-      </Text>
+      <Text className={cn("shrink-0 text-xs tabular-nums", tone)}>{countLabel}</Text>
     </Pressable>
   );
 }
