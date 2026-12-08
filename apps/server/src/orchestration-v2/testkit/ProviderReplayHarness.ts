@@ -653,6 +653,7 @@ export function layerWithRegistry<Error>(
               layerStores,
               layerEventSinkProvided,
               IdAllocator.layer,
+              ThreadCommandExecutor.layer,
               layerServerSettings,
             ),
           ),

@@ -37,8 +37,9 @@ backend.
 ## Recovering interrupted threads
 
 - On startup, retire effects tied to the lost process before admitting new work.
-- Persist restart-continuation intent and its queue holds before stopping provider sessions;
-  shutdown reconciliation can no longer infer ownership from session liveness. Wait for activation
+- Persist restart-continuation intent and its queue holds under the thread command lock before
+  stopping provider sessions. Include promoted prompts the provider never accepted, since shutdown
+  reconciliation can no longer infer their owner from session liveness. Wait for activation
   before running continuations so slow providers never delay readiness or the launcher's commit
   boundary.
 - Cap consecutive crash recoveries per unfinished turn so a crashing turn cannot loop forever.

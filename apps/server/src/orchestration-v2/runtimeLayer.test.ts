@@ -9573,6 +9573,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { trigger: "startup", started: true, resume: "completed", background: true },
     { trigger: "startup", started: true, resume: "completed", wakeBeforeSettlement: true },
     { trigger: "shutdown", started: true, resume: "completed", background: true },
+    {
+      trigger: "shutdown",
+      started: true,
+      resume: "completed",
+      background: true,
+      promoted: "before-prepare",
+    },
     { trigger: "startup", started: true, resume: "stopped" },
     { trigger: "startup", started: true, resume: "failed" },
   ] as const)(
@@ -9582,10 +9589,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const { trigger, started, resume: outcome } = scenario;
         const background = "background" in scenario;
         const wakeBeforeSettlement = "wakeBeforeSettlement" in scenario;
+        const promoted = "promoted" in scenario ? scenario.promoted : undefined;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
         const threadId = ThreadId.make(
-          `queue-hold-${trigger}-${started}-${outcome}-${background}-${wakeBeforeSettlement}`,
+          `queue-hold-${trigger}-${started}-${outcome}-${background}-${wakeBeforeSettlement}-${promoted}`,
         );
         yield* orchestrator.dispatch({
           type: "thread.create",
@@ -9720,13 +9728,41 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             ],
           });
         }
+        const promote = Effect.gen(function* () {
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:promoted`),
+                type: "run.updated",
+                threadId,
+                occurredAt: yield* DateTime.now,
+                payload: { ...queued[0]!, status: "starting", queuePosition: null },
+              },
+            ],
+          });
+        });
         if (background && trigger === "shutdown") {
+          if (promoted === "before-prepare") yield* promote;
           yield* recovery.prepareForShutdown;
           const prepared = yield* orchestrator.getThreadProjection(threadId);
           assert.equal(
             prepared.runs.find((run) => run.id === queued[0]!.id)?.queueHoldRecoveryOfRunId,
             source.id,
           );
+          assert.isTrue(prepared.runs.find((run) => run.id === queued[0]!.id)?.queueHeld);
+          assert.equal(
+            prepared.runs.find((run) => run.id === queued[0]!.id)?.status,
+            promoted === "before-prepare" ? "starting" : "queued",
+          );
+          const intent = yield* (yield* EffectOutbox.EffectOutboxV2).get(
+            `effect:restart-continuation:${source.id}`,
+          );
+          assert.equal(Option.getOrUndefined(intent)?.status, "pending");
+          assert.equal(
+            Option.getOrUndefined(intent)?.commandId,
+            `command:restart-prepare:${source.id}`,
+          );
+          if (promoted === undefined) assert.equal(yield* orchestrator.resumeQueuedRuns, 0);
           const session = prepared.providerSessions[0]!;
           yield* (yield* EventSink.EventSinkV2).write({
             events: [

@@ -7909,8 +7909,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           run.queueHoldRecoveryOfRunId !== undefined,
       )
     ) {
-      yield* settleQueueHolds(command.threadId, completedBeforeSend.id);
-      yield* startNextQueuedRun(command.threadId, { endedRunId: completedBeforeSend.id });
+      yield* mapDispatchError(command)(
+        settleQueueHolds(command.threadId, completedBeforeSend.id).pipe(
+          Effect.andThen(
+            startNextQueuedRun(command.threadId, { endedRunId: completedBeforeSend.id }),
+          ),
+        ),
+      );
       projection = yield* getProjectionWithPendingEvents(command.threadId, events, {
         keepRunIds,
         keepMessageId: command.messageId,
