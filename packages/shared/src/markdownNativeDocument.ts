@@ -16,8 +16,25 @@ import {
 import { isWindowsAbsolutePath } from "./path.ts";
 import { hasRightToLeftLetter, textDirection } from "./textDirection.ts";
 
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
+const imageTitleRanges = new WeakMap<MarkdownNode, readonly [number, number]>();
+const parser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkKeepWindowsProsePaths)
+  .use(function (this: Processor) {
+    (this.data().fromMarkdownExtensions ??= []).push({
+      exit: {
+        resourceTitleString(token) {
+          const title = this.resume();
+          const node = this.stack.at(-1);
+          if (node?.type === "image" || node?.type === "link") node.title = title;
+          if (node?.type === "image")
+            imageTitleRanges.set(node, [token.start.offset, token.end.offset]);
+        },
+      },
+    });
+  });
 
 // A message usually reaches native unchanged by the HTML pass, so the file link pass after it
 // would parse the same text again (~20 ms for a long reply on Android). These passes only read
@@ -780,6 +797,9 @@ export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [nu
         bom.length + node.position.end.offset!,
       ]);
       node.children.forEach(visit);
+    } else if (node.type === "image") {
+      const title = imageTitleRanges.get(node);
+      if (title) ranges.push([bom.length + title[0], bom.length + title[1]]);
     } else if (node.type === "definition" && node.position) {
       ranges.push([
         bom.length + node.position.start.offset!,

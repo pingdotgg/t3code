@@ -572,6 +572,25 @@ private constructor(
       return null
     }
 
+    private fun decodeDataImagePayload(payload: String): ByteArray? {
+      val encoded = payload.toByteArray(Charsets.UTF_8)
+      val decoded = ByteArray(encoded.size)
+      var read = 0
+      var written = 0
+      while (read < encoded.size) {
+        if (encoded[read] == '%'.code.toByte()) {
+          if (read + 2 >= encoded.size) return null
+          val high = encoded[read + 1].toInt().toChar().digitToIntOrNull(16) ?: return null
+          val low = encoded[read + 2].toInt().toChar().digitToIntOrNull(16) ?: return null
+          decoded[written++] = ((high shl 4) or low).toByte()
+          read += 3
+        } else {
+          decoded[written++] = encoded[read++]
+        }
+      }
+      return decoded.copyOf(written)
+    }
+
     private fun decodeImageFromUrl(url: String): Bitmap? {
       return try {
         val bytes = when {
@@ -585,7 +604,7 @@ private constructor(
               if (meta.contains(";base64", ignoreCase = true)) {
                 Base64.decode(Uri.decode(payload), Base64.DEFAULT)
               } else {
-                Uri.decode(payload).toByteArray(Charsets.UTF_8)
+                decodeDataImagePayload(payload)
               }
             }
           }
@@ -1189,7 +1208,8 @@ private constructor(
             },
           )
           i += 2
-          while (i < lines.size && lines[i].isNotBlank() && lines[i].contains("|")) {
+          while (i < lines.size && lines[i].isNotBlank() && lines[i].contains("|") &&
+            !UL_RE.matches(lines[i]) && !OL_RE.matches(lines[i])) {
             rows.add(
               splitTableRow(lines[i].trim()).map { cell ->
                 val text = SpannableStringBuilder()

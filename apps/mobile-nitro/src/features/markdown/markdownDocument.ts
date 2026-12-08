@@ -843,8 +843,9 @@ function rewriteImageUrls(
       if (ch === "!" && line[pos + 1] === "[") {
         const parsed = parseMarkdownImageAt(line, pos, definitions);
         if (parsed !== null) {
-          const nativeUrl =
+          const decodedUrl =
             parsed.destStart < 0 ? parsed.image.url : decodeMarkdownDestination(parsed.image.url);
+          const nativeUrl = decodedUrl.startsWith("//") ? `https:${decodedUrl}` : decodedUrl;
           if (normalizeForNative && mediaMimeType(nativeUrl)?.startsWith("video/")) {
             const label = (parsed.image.alt || "▶").replace(/[\\[\]|]/g, "\\$&");
             out += line.slice(cursor, parsed.start);
@@ -858,7 +859,8 @@ function rewriteImageUrls(
           }
           const replacement = imageDestination(
             replacements.get(parsed.image.url) ??
-              (normalizeForNative && (parsed.destStart < 0 || nativeUrl !== parsed.image.url)
+              (normalizeForNative &&
+              (parsed.destStart < 0 || nativeUrl !== parsed.image.url || /[()]/.test(nativeUrl))
                 ? nativeUrl.replaceAll("\\", "\\\\")
                 : undefined),
           );

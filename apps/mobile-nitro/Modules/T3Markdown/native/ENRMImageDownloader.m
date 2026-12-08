@@ -12,6 +12,36 @@ static BOOL T3MarkdownIsLocalImageURL(NSString *url)
   return T3MarkdownIsDataImageURL(url) || ENRMIsLocalImageURL(url);
 }
 
+static int T3MarkdownHexDigit(unsigned char byte)
+{
+  if (byte >= '0' && byte <= '9') return byte - '0';
+  byte |= 32;
+  return byte >= 'a' && byte <= 'f' ? byte - 'a' + 10 : -1;
+}
+
+static NSData *T3MarkdownDataImagePayload(NSString *payload)
+{
+  NSData *encoded = [payload dataUsingEncoding:NSUTF8StringEncoding];
+  const unsigned char *bytes = (const unsigned char *)encoded.bytes;
+  NSMutableData *decoded = [NSMutableData dataWithLength:encoded.length];
+  unsigned char *output = (unsigned char *)decoded.mutableBytes;
+  NSUInteger written = 0;
+  for (NSUInteger read = 0; read < encoded.length; read++) {
+    if (bytes[read] == '%') {
+      if (read + 2 >= encoded.length) return nil;
+      int high = T3MarkdownHexDigit(bytes[read + 1]);
+      int low = T3MarkdownHexDigit(bytes[read + 2]);
+      if (high < 0 || low < 0) return nil;
+      output[written++] = (high << 4) | low;
+      read += 2;
+    } else {
+      output[written++] = bytes[read];
+    }
+  }
+  decoded.length = written;
+  return decoded;
+}
+
 static UIImage *T3MarkdownLoadLocalImage(NSString *url)
 {
   if (!T3MarkdownIsDataImageURL(url)) {
@@ -24,11 +54,11 @@ static UIImage *T3MarkdownLoadLocalImage(NSString *url)
   if (comma.location == NSNotFound) return nil;
   NSString *meta = [[url substringToIndex:comma.location] lowercaseString];
   NSString *payload = [[[url substringFromIndex:comma.location + 1] componentsSeparatedByString:@"#"] firstObject];
-  payload = [payload stringByRemovingPercentEncoding];
-  if (payload == nil) return nil;
+  NSData *bytes = T3MarkdownDataImagePayload(payload);
+  if (bytes == nil) return nil;
   NSData *data = [[meta componentsSeparatedByString:@";"] containsObject:@"base64"]
-    ? [[NSData alloc] initWithBase64EncodedString:payload options:0]
-    : [payload dataUsingEncoding:NSUTF8StringEncoding];
+    ? [[NSData alloc] initWithBase64EncodedData:bytes options:0]
+    : bytes;
   return T3MarkdownDecodeImage(data);
 }
 

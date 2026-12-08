@@ -528,9 +528,9 @@ function openImageInPreview(
     return;
   }
   if (fallback.uri !== undefined) {
-    openImagePreview(navigation, { environmentId, title: fallback.title, url: fallback.uri }, [
-      thumbnail,
-    ]);
+    const item = index === undefined ? undefined : gallery.items[index];
+    const uri = item && "url" in item ? item.url : fallback.uri;
+    openImagePreview(navigation, { environmentId, title: fallback.title, url: uri }, [thumbnail]);
   }
 }
 

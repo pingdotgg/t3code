@@ -12,6 +12,37 @@ import {
 } from "./markdownDocument.ts";
 
 describe("markdownParts", () => {
+  it("normalizes retained parenthesized and protocol-relative image destinations", () => {
+    for (const [href, expected] of [
+      ["https://example.com/plot(1).png", "https://example.com/plot(1).png"],
+      ["//cdn.example.com/plot.png", "https://cdn.example.com/plot.png"],
+    ]) {
+      for (const title of ["", ' "Plot title"']) {
+        const source = `- Results\n  Plot\n  | --- |\n  ![Plot](${href}${title})`;
+        const document = nativeMarkdownDocument(source);
+        expect(document.text).toContain(`![Plot](<${expected}>${title})`);
+        expect(document.imageHrefByUrl.get(expected!)).toBe(href);
+        expect(markdownForNativeRendering(document.text)).toBe(document.text);
+      }
+    }
+  });
+
+  it("leaves HTML images inside multiline image titles literal", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const image = [
+        '![Cover](https://example.com/cover.png "Caption',
+        "<img src='https://example.com/other.png' alt='Nested'>",
+        'end")',
+      ].join(ending);
+      const source = `${image}${ending}${ending}<img src='https://example.com/real.png' alt='Real'>`;
+      expect(markdownForNativeRendering(source)).toContain(image.replace(/\r\n|\r/g, "\n"));
+      expect(markdownForNativeRendering(source)).toContain(
+        "![Real](<https://example.com/real.png>)",
+      );
+      expect(extractInlineMarkdownImageUrls(source)).not.toContain("https://example.com/other.png");
+    }
+  });
+
   it("keeps HTML-contained fenced examples literal across blank lines", () => {
     expect(extractInlineMarkdownImageUrls("<span>![Visible](./visible.png)</span>")).toEqual([
       "./visible.png",
