@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  appendPullRequestAgentPrompt,
   pullRequestAgentThread,
   pullRequestComposerContext,
   type PullRequestAgentTask,
@@ -22,15 +21,16 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { beginNewChatFromPullRequest } from "../../state/newChat.ts";
 import { addPullRequestContext } from "../../state/reviewComments.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
 import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.ts";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
+import { queuePullRequestAgentPrompt } from "./pullRequestAgentDraft.ts";
 import { usePullRequestConnected } from "./pullRequestPermissions.ts";
 
 export type LinkedThread = PullRequestLinkedThreadsResult["threads"][number];
@@ -137,8 +137,9 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
         )?.title ?? mNow(msg("Project")),
     });
 
-  const ask = (thread: LinkedThread | undefined, task: PullRequestAgentTask) => {
+  const ask = async (thread: LinkedThread | undefined, task: PullRequestAgentTask) => {
     if (pr === null || !canAsk) return;
+    await waitForComposerDraftsLoaded();
     const terminology = sourceControlClients.get(pr.provider).changeRequest;
     if (connected && thread === undefined && !canCheckout) {
       alert(
@@ -179,8 +180,7 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
       );
       return;
     }
-    const prompt = appendPullRequestAgentPrompt("", task, terminology);
-    if (prompt !== "") queueComposerDraft(ref, prompt);
+    queuePullRequestAgentPrompt(ref, task, terminology);
     if (thread === undefined) navigation.push("NewChat");
     else openThread(thread);
   };
@@ -195,7 +195,7 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
       return;
     }
     if (!canAsk || actions.find((action) => action.task === task)?.disabled) return;
-    ask(thread?.archivedAt ? undefined : thread, task);
+    void ask(thread?.archivedAt ? undefined : thread, task);
   };
 
   const chooseThread =
