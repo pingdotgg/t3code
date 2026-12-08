@@ -4,6 +4,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 const savedRowPositions = createPositionMemory<{
@@ -18,7 +19,10 @@ export default function VirtualTablePreview(props: {
   readonly getRows: (page: number) => readonly (readonly string[])[] | undefined;
   readonly loadPage?: (page: number) => void;
   readonly indexing?: boolean;
+  readonly onCopyAll?: (clipboard: DataTransfer) => void;
   readonly header?: readonly string[] | undefined;
+  readonly rowIndexes?: readonly number[] | undefined;
+  readonly columnIndexes?: readonly number[] | undefined;
   readonly source?: boolean;
   readonly wrap?: boolean;
   readonly revealLine?: number | null;
@@ -139,6 +143,26 @@ export default function VirtualTablePreview(props: {
           aria-colcount={props.source ? undefined : props.columns}
           className="flex h-full min-h-0 flex-col text-xs"
           style={{ width: tableWidth }}
+          onKeyDown={selectRenderedContentOnSelectAll}
+          onCopy={
+            props.onCopyAll
+              ? (event) => {
+                  const table = event.currentTarget;
+                  const selection = table.ownerDocument.getSelection();
+                  if (selection?.rangeCount !== 1 || selection.isCollapsed) return;
+                  const range = selection.getRangeAt(0);
+                  if (
+                    range.startContainer !== table ||
+                    range.startOffset !== 0 ||
+                    range.endContainer !== table ||
+                    range.endOffset !== table.childNodes.length
+                  )
+                    return;
+                  event.preventDefault();
+                  props.onCopyAll?.(event.clipboardData);
+                }
+              : undefined
+          }
         >
           {!props.source ? (
             <div
@@ -157,10 +181,13 @@ export default function VirtualTablePreview(props: {
                       className="shrink-0 overflow-hidden border-r border-border/40 px-3 py-1.5 text-ellipsis whitespace-pre"
                       style={{ width: sizes[column] }}
                     >
-                      {props.header?.[column] ?? columnLabel(column)}
+                      {props.header?.[column] ??
+                        columnLabel(props.columnIndexes?.[column] ?? column)}
                     </div>
                   }
-                  label={props.header?.[column] ?? columnLabel(column)}
+                  label={
+                    props.header?.[column] ?? columnLabel(props.columnIndexes?.[column] ?? column)
+                  }
                 />
               ))}
             </div>
@@ -235,7 +262,9 @@ function RowPage(
                 transform: props.source ? undefined : "translateX(var(--preview-scroll-left, 0px))",
               }}
             >
-              <span className="sticky top-0 block">{index + (props.header ? 0 : 1)}</span>
+              <span className="sticky top-0 block">
+                {(props.rowIndexes?.[index] ?? index - (props.header ? 1 : 0)) + 1}
+              </span>
             </div>
             {!props.source ? (
               <div
@@ -303,6 +332,15 @@ function pendingRevealAt(node: HTMLElement, pending: PendingReveal | null): Pend
   const clampedTop = Math.min(pending.expectedTop, node.scrollHeight - node.clientHeight);
   return Math.abs(node.scrollTop - clampedTop) > 1 ? null : pending;
 }
+
+// Other modified keys belong to the browser, OS, and app shortcuts.
+const MODIFIED_SCROLL_KEYS = new Set([
+  "Shift+ ",
+  "Alt+ArrowDown",
+  "Alt+ArrowUp",
+  "Control+Home",
+  "Control+End",
+]);
 
 function ScaledRows(
   props: Omit<Parameters<typeof RowPage>[0], "page" | "rowHeights"> & {
@@ -625,8 +663,19 @@ function ScaledRows(
     <div
       ref={ref}
       tabIndex={0}
+      aria-keyshortcuts="Space Shift+Space"
       className="min-h-0 flex-1 overflow-auto"
       onKeyDown={(event) => {
+        const modifiers =
+          (event.altKey ? "Alt+" : "") +
+          (event.ctrlKey ? "Control+" : "") +
+          (event.metaKey ? "Meta+" : "") +
+          (event.shiftKey ? "Shift+" : "");
+        if (
+          event.defaultPrevented ||
+          (modifiers && !MODIFIED_SCROLL_KEYS.has(modifiers + event.key))
+        )
+          return;
         const node = event.currentTarget;
         const delta =
           event.key === "ArrowDown"
@@ -637,7 +686,9 @@ function ScaledRows(
                 ? node.clientHeight
                 : event.key === "PageUp"
                   ? -node.clientHeight
-                  : null;
+                  : event.key === " " && event.target === node
+                    ? (event.shiftKey ? -1 : 1) * node.clientHeight
+                    : null;
         if (delta !== null) {
           pendingEnd.current = null;
           if (pendingReveal.current?.expectedTop !== undefined) pendingReveal.current = null;
