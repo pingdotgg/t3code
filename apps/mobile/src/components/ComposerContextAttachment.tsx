@@ -54,7 +54,7 @@ export function ComposerContextAttachment(props: {
     ? localPreview.uri
     : (inlineUri ?? (asset._tag === "Success" ? asset.url : null));
   const share = async () => {
-    if (sharing || shareRequest.current) return;
+    if (shareRequest.current) return;
     setSharing(true);
     const controller = new AbortController();
     shareRequest.current = controller;
