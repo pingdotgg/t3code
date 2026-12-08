@@ -285,6 +285,7 @@ async function odfHtml(
           .join(" ")
       : "";
   let children = "";
+  let lifted = "";
   const runs: [string, boolean][] = [];
   const paragraph = node.name === "text:p" || node.name === "text:h";
   const childHidden =
@@ -346,6 +347,15 @@ async function odfHtml(
       childScript,
       childDecorations,
     );
+    // A <p> inside a heading takes its size and weight, so a drawing's paragraphs go before the heading.
+    if (
+      node.name === "text:h" &&
+      child.name.startsWith("draw:") &&
+      (find(child, "text:p").length || find(child, "text:h").length)
+    ) {
+      lifted += html;
+      continue;
+    }
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
     // it around them, so frames sit outside the marks of the paragraph or span they are anchored in.
@@ -381,11 +391,8 @@ async function odfHtml(
     marks
       .filter((mark) => mark === "em" || (mark === "strong" && node.name !== "text:h"))
       .reduceRight((value, mark) => `<${mark}>${value}</${mark}>`, inner);
-  // A <p> stays inside a heading and takes its size and weight, so a frame's paragraphs go before it.
-  const heading = node.name === "text:h";
-  const lifted = heading ? runs.flatMap(([html, frame]) => (frame ? [html] : [])).join("") : "";
   const content = runs.length
-    ? runs.map(([html, frame]) => (frame ? (heading ? "" : html) : wrap(html))).join("")
+    ? runs.map(([html, frame]) => (frame ? html : wrap(html))).join("")
     : wrap(children);
   if (!tag) {
     reserveMarkup(content.length - children.length);
@@ -430,7 +437,7 @@ async function odfHtml(
         attributes += ` ${name}="${Math.min(span, max)}"`;
     }
   const markup = `${lifted}<${tag}${attributes}>${content}</${tag}>`;
-  reserveMarkup(count * markup.length - children.length);
+  reserveMarkup(count * markup.length - children.length - lifted.length);
   return markup.repeat(count);
 }
 // A drawing can contain paragraphs of its own, even when anchored inside cell text.
