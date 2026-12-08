@@ -13,7 +13,7 @@ import {
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
 } from "~/markdown-links";
-import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
+import { FILE_MARKDOWN, FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
@@ -36,11 +36,12 @@ const ESTIMATED_LINE_PX = 24;
 const FOOTNOTE_TARGET_ID = /^fn-\d+$/;
 const FOOTNOTE_REF_ID = /^fnref-(\d+)(?:-(\d+))?$/;
 
-const CHUNK_FOOTNOTES_OMIT: MarkdownExtensions = { footnotes: "omit" };
-const CHUNK_FOOTNOTES_OMIT_SEEDED: MarkdownExtensions = { footnotes: "omit-seeded" };
-const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
-
-const NO_EXTENSIONS: MarkdownExtensions = {};
+const CHUNK_FOOTNOTES_OMIT: MarkdownExtensions = { ...FILE_MARKDOWN, footnotes: "omit" };
+const CHUNK_FOOTNOTES_OMIT_SEEDED: MarkdownExtensions = {
+  ...FILE_MARKDOWN,
+  footnotes: "omit-seeded",
+};
+const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { ...FILE_MARKDOWN, footnotes: "only" };
 
 interface LinkBase {
   readonly cwd: string;
@@ -75,7 +76,7 @@ function renderedMarkdownText(
   markdown: string,
   math: boolean,
   base: LinkBase,
-  extensions = NO_EXTENSIONS,
+  extensions = FILE_MARKDOWN,
 ): string {
   const root = wordsHast(markdown, {
     math,

@@ -45,7 +45,7 @@ export interface MarkdownExtensions {
   };
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
-  /** Markdown written for a forge: a pair of single `~` strikes through, as GitHub renders it. */
+  /** Markdown written for GitHub, as forge text or a file: a pair of single `~` strikes through. */
   readonly singleTilde?: boolean;
   /**
    * Chunked Markdown footnote rendering mode:
