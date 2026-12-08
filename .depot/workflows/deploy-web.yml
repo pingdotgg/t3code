@@ -95,7 +95,8 @@ jobs:
           for name in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_CLERK_CLI_OAUTH_CLIENT_ID \
             T3CODE_RELAY_URL CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN; do
             value=$(jq -r --arg k "$name" '.secrets[] | select(.secretKey == $k) | .secretValue' <<<"$secrets")
-            if [[ -z "$value" || "$value" == *$'\n'* ]]; then
+            # An unresolved Infisical reference comes back as literal `${...}` text.
+            if [[ -z "$value" || "$value" == *$'\n'* || "$value" == *'${'* ]]; then
               echo "Infisical prod / has no usable $name." >&2
               exit 1
             fi
