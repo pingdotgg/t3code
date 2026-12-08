@@ -31,6 +31,9 @@ describe("commandProgramName", () => {
     ["zsh script.sh -c 'git status'", "zsh"],
     ["my\\tool --version", "mytool"],
     ["a\\b\\c --version", "abc"],
+    // PowerShell's call operator needs no space before a quoted executable
+    ['&"C:\\Program Files\\Git\\cmd\\git.exe" status', "git.exe"],
+    ["&'C:\\tools\\run.exe' -Release", "run.exe"],
   ])("preserves ordinary programs and actual shell launches: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
