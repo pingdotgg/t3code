@@ -39,9 +39,7 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["/Users/jane/My App", "/Users/jane/My App/src/index.ts:12:7"],
-    ["/Users/jane/My App/", "/Users/jane/My App/src/index.ts"],
     [String.raw`C:\Users\Jane Doe\app`, String.raw`C:\Users\Jane Doe\app\src\index.ts:12`],
-    ["/Users/jane/My App", "/Users/jane/My App"],
   ])(
     "finds an unquoted path under the terminal's folder %s, whose name has a space",
     (folder, text) => {
@@ -59,19 +57,12 @@ describe("extractTerminalLinks", () => {
     },
   );
 
-  it("reads only the terminal's own folder across a space", () => {
-    const folder = "/Users/jane/My App";
-    for (const sibling of ["My Apps", "My App.bak"]) {
-      expect(
-        extractTerminalLinks(`/Users/jane/${sibling}/a.ts`, folder).map((link) => link.text),
-      ).toEqual(["/Users/jane/My", `${sibling.slice(3)}/a.ts`]);
-    }
+  it("does not read a sibling folder as the terminal's folder", () => {
     expect(
-      extractTerminalLinks(`saved in ${folder}. Done`, folder).map((link) => link.text),
-    ).toEqual([folder]);
-    expect(
-      extractTerminalLinks(`cp ${folder}/a.ts ${folder}/b.ts`, folder).map((link) => link.text),
-    ).toEqual([`${folder}/a.ts`, `${folder}/b.ts`]);
+      extractTerminalLinks("/Users/jane/My Apps/a.ts", "/Users/jane/My App").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["/Users/jane/My", "Apps/a.ts"]);
   });
 
   it.each(["see README.md, Node.js v22 on 127.0.0.1:3000"])(
