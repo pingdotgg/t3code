@@ -14,7 +14,12 @@ import { useMemo } from "react";
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
-import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
+import {
+  canStartWorktree,
+  defaultWorkspaceMode,
+  type NewChatDraft,
+  projectSettingsOf,
+} from "../../state/newChat.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -168,11 +173,10 @@ export function useNewChatContext(draft: NewChatDraft) {
   // The default may only exist as origin/<default>, so remote refs count too.
   const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
-  // Offline, unread refs may still be a repository; startNewChat settles it on delivery.
   const refsUnreadOffline = branchList === null && target?.connected !== true;
-  // A non-Git project folder can still start a worktree of each tracked repository.
   const canWorktree =
-    !isScratchDraft && (refsUnreadOffline || isGitRepo || repositories.tracksGitRepositories);
+    !isScratchDraft &&
+    canStartWorktree(refsUnreadOffline ? null : isGitRepo, repositories.tracksGitRepositories);
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
     : "local";

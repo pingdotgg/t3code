@@ -176,6 +176,14 @@ export function defaultNewThreadRuntimeMode(
   return projectSettingsOf(config, project).defaultRuntimeMode;
 }
 
+/** isGitRepo is null while the project's refs are unread, as when its environment is offline. */
+export function canStartWorktree(
+  isGitRepo: boolean | null,
+  tracksGitRepositories: boolean,
+): boolean {
+  return isGitRepo !== false || tracksGitRepositories;
+}
+
 export function defaultWorkspaceMode(
   config: ServerConfig | null,
   project: EnvironmentProject | null,
@@ -224,7 +232,7 @@ export async function startNewChat(input: {
     managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined
       ? settings.runtimeMode
       : defaultNewThreadRuntimeMode(config, project);
-  const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
+  const canWorktree = canStartWorktree(input.isGitRepo, input.tracksGitRepositories);
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
     : "local";
