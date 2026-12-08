@@ -3,8 +3,10 @@ import {
   type RelayClientInstallProgressEvent,
   type ServerConfig,
   type ServerLifecycleStreamEvent,
+  ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
+import type { AgentActivityFeedEvent, RelayAgentActivityState } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -29,7 +31,7 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { runStream, subscribe, refreshVcsBranch } from "./client.ts";
+import { runStream, subscribe, subscribeAgentActivity, refreshVcsBranch } from "./client.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -507,4 +509,57 @@ it.effect.each([true, false])(
       ).toBeUndefined();
       expect(inputs).toEqual(supported ? [{ cwd: "/repo" }] : []);
     }),
+);
+
+it.effect("folds agent activity into rows and restarts from each new session's snapshot", () =>
+  Effect.gen(function* () {
+    const { activeSession, supervisor } = yield* makeHarness();
+    const activity = (threadId: string): RelayAgentActivityState => ({
+      environmentId: TARGET.environmentId,
+      threadId: ThreadId.make(threadId),
+      projectTitle: "Project",
+      threadTitle: threadId,
+      modelTitle: "Model",
+      headline: "Working",
+      phase: "running",
+      updatedAt: "2026-09-04T12:00:00.000Z",
+      deepLink: `/threads/${threadId}`,
+    });
+    const first = activity("first");
+    const second = activity("second");
+    const connect = (events: ReadonlyArray<AgentActivityFeedEvent>) =>
+      SubscriptionRef.set(
+        activeSession,
+        Option.some({
+          ...session({
+            [WS_METHODS.subscribeAgentActivity]: () =>
+              Stream.concat(Stream.fromIterable(events), Stream.never),
+          } as unknown as WsRpcProtocolClient),
+          initialConfig: Effect.succeed({
+            environment: { capabilities: { agentActivityFeed: true } },
+          } as ServerConfig),
+        }),
+      );
+    const rows = yield* Queue.unbounded<ReadonlyArray<string>>();
+    yield* subscribeAgentActivity().pipe(
+      Stream.runForEach((current) =>
+        Queue.offer(
+          rows,
+          current.map((row) => row.threadId),
+        ),
+      ),
+      Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      Effect.forkChild,
+    );
+
+    yield* connect([
+      { _tag: "snapshot", states: [first] },
+      { _tag: "updated", threadId: second.threadId, state: second },
+      { _tag: "updated", threadId: first.threadId, state: null },
+    ]);
+    expect(yield* Queue.takeN(rows, 3)).toEqual([["first"], ["first", "second"], ["second"]]);
+
+    yield* connect([{ _tag: "snapshot", states: [first] }]);
+    expect(yield* Queue.take(rows)).toEqual(["first"]);
+  }),
 );

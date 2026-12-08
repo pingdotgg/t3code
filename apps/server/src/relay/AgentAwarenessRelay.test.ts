@@ -13,7 +13,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import { type AgentActivityFeedEvent, RelayAgentActivityState } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -671,6 +671,53 @@ describe("AgentAwarenessRelay", () => {
       );
       yield* relay.publishThread(THREAD_ID);
       assert.equal(publications.length, 2);
+    }),
+  );
+
+  it.effect("feeds local subscribers without T3 Connect, and only while subscribed", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, shellReads, publications } = yield* makeTestRelay({
+        linked: false,
+        catchUpThreads: [shell()],
+      });
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(shellReads.length, 0);
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { states, updates } = yield* relay.subscribeAgentActivity;
+          assert.deepEqual(
+            states.map((state) => [state.threadId, state.phase]),
+            [[THREAD_ID, "running"]],
+          );
+          const received = yield* Queue.unbounded<AgentActivityFeedEvent>();
+          yield* Stream.runForEach(updates, (event) => Queue.offer(received, event)).pipe(
+            Effect.forkScoped,
+          );
+
+          yield* relay.publishThread(THREAD_ID);
+          yield* Ref.set(currentShell, shell({ title: "Renamed thread" }));
+          yield* relay.publishThread(THREAD_ID);
+          const renamed = yield* Queue.take(received);
+          assert.equal(renamed._tag === "updated" && renamed.state?.threadTitle, "Renamed thread");
+
+          yield* Ref.set(currentShell, null);
+          yield* relay.publishThread(THREAD_ID);
+          yield* TestClock.adjust("5 seconds");
+          yield* relay.drain;
+          assert.deepEqual(yield* Queue.take(received), {
+            _tag: "updated",
+            threadId: THREAD_ID,
+            state: null,
+          });
+          assert.equal(yield* Queue.size(received), 0);
+        }),
+      );
+
+      const readsWhileSubscribed = shellReads.length;
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(shellReads.length, readsWhileSubscribed);
+      assert.equal(publications.length, 0);
     }),
   );
 });

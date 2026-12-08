@@ -14989,5 +14989,9 @@
   "b3e9819921187846": "Nie udało się otworzyć aparatu.",
   "ee904ce2d9eb12e8": "Nie udało się wczytać tego obrazu.",
   "3b4425712658dc07": "Zezwól aplikacji T3 Code na dodawanie zdjęć w Ustawieniach.",
-  "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]]
+  "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
+  "56c83941776937dd": "Obserwowanie aktywności agentów",
+  "5e59366ea6bcfdb6": "Połączenie w tle",
+  "1e04fef3a3407154": ["Otrzymuj powiadomienia prosto ze swoich maszyn, bez ", ["product"]],
+  "6cc8b857f366f620": "Zezwól na działanie w tle"
 }

@@ -13940,5 +13940,9 @@
   "b3e9819921187846": "Die Kamera konnte nicht geöffnet werden.",
   "ee904ce2d9eb12e8": "Dieses Bild konnte nicht geladen werden.",
   "3b4425712658dc07": "Erlaube T3 Code in den Einstellungen, Fotos hinzuzufügen.",
-  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"]
+  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
+  "56c83941776937dd": "Agentenaktivität wird beobachtet",
+  "5e59366ea6bcfdb6": "Hintergrundverbindung",
+  "1e04fef3a3407154": ["Benachrichtigungen direkt von deinen Rechnern, ohne ", ["product"]],
+  "6cc8b857f366f620": "Hintergrundnutzung erlauben"
 }

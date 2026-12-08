@@ -17,7 +17,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import type { ApnsCredentials } from "../Config.ts";
 import * as ApnsClient from "./ApnsClient.ts";
-import { sanitizeAgentActivityAggregateState } from "./agentActivityPayloads.ts";
+import { sanitizeAgentActivityAggregateState } from "@t3tools/shared/agentActivity";
 import * as ApnsProviderTokens from "./ApnsProviderTokens.ts";
 
 const layerTest = ApnsClient.layer.pipe(

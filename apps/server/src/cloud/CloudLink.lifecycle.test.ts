@@ -68,6 +68,7 @@ const idleAwarenessRelay = AgentAwarenessRelay.AgentAwarenessRelay.of({
   drain: Effect.void,
   requestCatchUp: () => Effect.void,
   start: () => Effect.void,
+  subscribeAgentActivity: Effect.die("unused agent activity feed"),
 });
 
 const idleHttpServer = HttpServer.HttpServer.of({

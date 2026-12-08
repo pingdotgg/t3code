@@ -15,8 +15,10 @@ import {
   type EnvironmentId,
   type ClientGuardedRpcTag,
   ORCHESTRATION_V2_WS_METHODS,
+  type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
+import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -82,6 +84,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeDiscoveredLocalServers
   | typeof WS_METHODS.subscribeDeviceState
   | typeof WS_METHODS.subscribeResourceTelemetry
+  | typeof WS_METHODS.subscribeAgentActivity
   | typeof WS_METHODS.pullRequestsSubscribeRefreshes
   | typeof WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes
   | typeof WS_METHODS.subscribeVcsStatus
@@ -586,6 +589,19 @@ export function subscribe<TTag extends EnvironmentSubscriptionRpcTag>(
   return subscribeDynamic(tag, () => Effect.succeed(input), options);
 }
 
+const initialConfigOrDefect = (session: RpcSession) =>
+  session.initialConfig.pipe(
+    Effect.mapError(
+      (error) =>
+        new RpcClientError.RpcClientError({
+          reason: new RpcClientError.RpcClientDefect({
+            message: error.message,
+            cause: error,
+          }),
+        }),
+    ),
+  );
+
 export const subscribeVcsBranch = (
   input: EnvironmentRpcInput<typeof WS_METHODS.subscribeVcsBranch>,
 ) =>
@@ -594,16 +610,7 @@ export const subscribeVcsBranch = (
     () => Effect.succeed(input),
     (session, _input, stream) =>
       Stream.unwrap(
-        session.initialConfig.pipe(
-          Effect.mapError(
-            (error) =>
-              new RpcClientError.RpcClientError({
-                reason: new RpcClientError.RpcClientDefect({
-                  message: error.message,
-                  cause: error,
-                }),
-              }),
-          ),
+        initialConfigOrDefect(session).pipe(
           Effect.map((config) =>
             config.environment.capabilities.vcsBranchStatus === true
               ? stream
@@ -614,6 +621,41 @@ export const subscribeVcsBranch = (
                   Stream.filter((event) => event._tag !== "remoteUpdated"),
                   Stream.map(({ local }) => ({ refName: local.refName, isRepo: local.isRepo })),
                 ),
+          ),
+        ),
+      ),
+  );
+
+/**
+ * The environment's current agent activity rows, emitted after its snapshot and after each
+ * change. Each new session starts from a fresh snapshot. Hosts without the feed emit nothing.
+ */
+export const subscribeAgentActivity = () =>
+  subscribeDynamicMapped(
+    WS_METHODS.subscribeAgentActivity,
+    () => Effect.succeed({}),
+    (session, _input, stream) =>
+      Stream.unwrap(
+        initialConfigOrDefect(session).pipe(
+          Effect.map((config) =>
+            config.environment.capabilities.agentActivityFeed === true
+              ? stream.pipe(
+                  Stream.mapAccum(
+                    () => new Map<ThreadId, RelayAgentActivityState>(),
+                    (current, event) => {
+                      const rows =
+                        event._tag === "snapshot"
+                          ? new Map(event.states.map((state) => [state.threadId, state] as const))
+                          : current;
+                      if (event._tag === "updated") {
+                        if (event.state === null) rows.delete(event.threadId);
+                        else rows.set(event.threadId, event.state);
+                      }
+                      return [rows, [[...rows.values()]]] as const;
+                    },
+                  ),
+                )
+              : Stream.empty,
           ),
         ),
       ),

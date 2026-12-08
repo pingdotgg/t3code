@@ -13947,5 +13947,9 @@
   "b3e9819921187846": "Impossible d’ouvrir l’appareil photo.",
   "ee904ce2d9eb12e8": "Impossible de charger cette image.",
   "3b4425712658dc07": "Autorisez T3 Code à ajouter des photos dans Réglages.",
-  "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]]
+  "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
+  "56c83941776937dd": "Surveillance de l’activité des agents",
+  "5e59366ea6bcfdb6": "Connexion en arrière-plan",
+  "1e04fef3a3407154": ["Recevez les notifications directement de vos machines, sans ", ["product"]],
+  "6cc8b857f366f620": "Autoriser l’utilisation en arrière-plan"
 }

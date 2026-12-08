@@ -35,8 +35,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
+import { androidBackgroundConnectionEnabled } from "../agent-awareness/androidBackgroundConnection";
 import {
+  isAndroidIgnoringBatteryOptimizations,
   openAndroidLiveUpdateSettings,
+  requestAndroidIgnoreBatteryOptimizations,
+  supportsAndroidBackgroundConnection,
   supportsAndroidLiveUpdateSettings,
 } from "../agent-awareness/androidNotifications";
 import {
@@ -61,6 +65,7 @@ import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/pu
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import { runtime } from "../../lib/runtime";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
@@ -150,6 +155,12 @@ const notificationStatusAtom = makePermissionStatusAtom<NotificationStatus>({
     }
     return result.value.granted ? "enabled" : "disabled";
   },
+});
+
+const batteryOptimizationExemptAtom = makePermissionStatusAtom<boolean | null>({
+  label: "mobile:battery-optimization-exempt",
+  initial: null,
+  read: async () => isAndroidIgnoringBatteryOptimizations(),
 });
 
 type LiveActivityBasis = {
@@ -248,11 +259,18 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const canClearLiveActivitiesPreference =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.liveActivitiesEnabled !== false;
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const batteryOptimizationExempt = useAtomValue(batteryOptimizationExemptAtom);
+  // Local delivery needs neither T3 Connect sign-in nor relay registration.
+  const backgroundConnectionEnabled =
+    AsyncResult.isSuccess(preferencesResult) &&
+    androidBackgroundConnectionEnabled(preferencesResult.value);
 
   const connections = Object.values(savedConnectionsById);
   const environmentCount = connections.length;
 
-  const requestNotifications = async () => {
+  /** Resolves true once notification permission is granted. */
+  const requestNotifications = async (deliveredLocally: boolean): Promise<boolean> => {
     const result = await settleAsyncResult(() =>
       runtime.runPromiseExit(
         requestAgentNotificationPermission.pipe(
@@ -272,17 +290,17 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             : gt`Could not request notification permission.`,
         );
       }
-      return;
+      return false;
     }
     if (result.value.type === "granted") {
       setNotificationStatus("enabled");
-      if (!agentAwarenessNotificationsReady()) {
+      if (!deliveredLocally && !agentAwarenessNotificationsReady()) {
         Dialog.alert(
           gt`Couldn't finish enabling notifications`,
           gt`Notification access was granted, but this device could not be registered with ${{ product: "T3 Connect" }}. Notifications will start once registration succeeds.`,
         );
       }
-      return;
+      return true;
     }
     if (result.value.type === "unsupported") {
       setNotificationStatus("unsupported");
@@ -290,12 +308,12 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         gt`Notifications unavailable`,
         gt`Agent notifications are unavailable on this platform.`,
       );
-      return;
+      return false;
     }
     setNotificationStatus("disabled");
     if (result.value.canAskAgain) {
       Dialog.alert(gt`Notifications disabled`, gt`Notifications were not enabled.`);
-      return;
+      return false;
     }
     Dialog.alert(
       gt`Notifications disabled`,
@@ -305,6 +323,20 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
       ],
     );
+    return false;
+  };
+
+  // The app-lifetime install starts and stops the service and listener from the saved preference.
+  const handleBackgroundConnectionChange = async (enabled: boolean) => {
+    if (!enabled) {
+      await savePreferences({ androidBackgroundConnectionEnabled: false });
+      return;
+    }
+    if (!(await requestNotifications(true))) return;
+    const saved = await savePreferences({ androidBackgroundConnectionEnabled: true });
+    if (AsyncResult.isSuccess(saved) && !isAndroidIgnoringBatteryOptimizations()) {
+      requestAndroidIgnoreBatteryOptimizations();
+    }
   };
 
   const promptSignIn = () => {
@@ -436,11 +468,11 @@ function ConfiguredSettingsNotificationsRouteScreen() {
 
   const handleDeviceNotificationsChange = (enabled: boolean) => {
     if (enabled) {
-      if (!isSignedIn) {
+      if (!isSignedIn && !backgroundConnectionEnabled) {
         promptSignIn();
         return;
       }
-      void requestNotifications();
+      void requestNotifications(backgroundConnectionEnabled);
       return;
     }
 
@@ -526,7 +558,11 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     }
 
     if (!isSignedIn) {
-      promptSignIn();
+      if (backgroundConnectionEnabled) {
+        await savePreferences({ liveActivitiesEnabled: true });
+      } else {
+        promptSignIn();
+      }
       return;
     }
 
@@ -558,10 +594,33 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             }
             subtitle={agentAwarenessSubtitle}
             value={
-              agentAwarenessPushAvailable && notificationStatus === "enabled" && notificationsReady
+              agentAwarenessPushAvailable &&
+              notificationStatus === "enabled" &&
+              (notificationsReady || backgroundConnectionEnabled)
             }
             onValueChange={handleDeviceNotificationsChange}
           />
+          {supportsAndroidBackgroundConnection() ? (
+            <SettingsSwitchRow
+              icon="wifi"
+              label={gt`Background connection`}
+              subtitle={gt`Get notifications straight from your machines, without ${{ product: "T3 Connect" }}`}
+              disabled={
+                !AsyncResult.isSuccess(preferencesResult) || notificationStatus === "checking"
+              }
+              value={backgroundConnectionEnabled && notificationStatus === "enabled"}
+              onValueChange={(enabled) => void handleBackgroundConnectionChange(enabled)}
+            />
+          ) : null}
+          {backgroundConnectionEnabled && batteryOptimizationExempt === false ? (
+            <SettingsRow
+              icon="bolt.circle"
+              label={gt`Allow background use`}
+              onPress={() => {
+                requestAndroidIgnoreBatteryOptimizations();
+              }}
+            />
+          ) : null}
           <SettingsSwitchRow
             disabled={
               !agentAwarenessPlatform.supported ||
@@ -581,12 +640,15 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             subtitle={agentAwarenessSubtitle}
             value={
               agentAwarenessPushAvailable &&
-              (liveActivityStatus === "enabled" || liveActivityStatus === "linking") &&
-              deviceRegistered
+              (((liveActivityStatus === "enabled" || liveActivityStatus === "linking") &&
+                deviceRegistered) ||
+                (backgroundConnectionEnabled && liveActivitiesPreferenceEnabled))
             }
             onValueChange={(enabled) => void handleLiveActivitiesChange(enabled)}
           />
-          {liveActivityStatus === "signed-out" && canClearLiveActivitiesPreference ? (
+          {liveActivityStatus === "signed-out" &&
+          canClearLiveActivitiesPreference &&
+          !backgroundConnectionEnabled ? (
             <SettingsRow
               icon="bolt.circle"
               label={gt`Turn off Live Activity preference`}

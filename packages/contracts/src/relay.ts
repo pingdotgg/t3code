@@ -166,6 +166,19 @@ export const RelayAgentActivityAggregateState = Schema.Struct({
 });
 export type RelayAgentActivityAggregateState = typeof RelayAgentActivityAggregateState.Type;
 
+/**
+ * The states this server would publish to T3 Connect, read directly from it. `snapshot` replaces
+ * every row; `updated` with a null state removes one.
+ */
+export const AgentActivityFeedEvent = Schema.Union([
+  Schema.TaggedStruct("snapshot", { states: Schema.Array(RelayAgentActivityState) }),
+  Schema.TaggedStruct("updated", {
+    threadId: ThreadId,
+    state: Schema.NullOr(RelayAgentActivityState),
+  }),
+]);
+export type AgentActivityFeedEvent = typeof AgentActivityFeedEvent.Type;
+
 export const RelayManagedEndpointProviderKind = Schema.Literals([
   "manual",
   "cloudflare_tunnel",

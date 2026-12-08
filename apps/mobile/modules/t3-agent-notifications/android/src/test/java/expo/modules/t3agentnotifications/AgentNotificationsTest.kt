@@ -82,6 +82,24 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   }
 
   @Test
+  fun localActivityNeedsNoRelayRegistrationAndOutlivesSignOut() {
+    AgentNotifications.configureLocal(context, "t3code-local", true)
+    AgentNotifications.clear(context)
+
+    AgentNotifications.receive(context, update("relay", true))
+    assertTrue(manager.activeNotifications.isEmpty())
+
+    AgentNotifications.presentLocal(context, update("local", true))
+    val byTag = manager.activeNotifications.associateBy { it.tag }
+    assertTrue(byTag.containsKey("t3-agent-activity"))
+    val alert = byTag.getValue("t3-agent-alert-thread:environment/thread").notification
+    assertEquals(
+      "t3code-local://threads/environment/thread",
+      shadowOf(alert.contentIntent).savedIntent.dataString
+    )
+  }
+
+  @Test
   fun alertsStackByThreadGroup() {
     AgentNotifications.receive(context, update("grouped", false))
     assertEquals("environment/thread", manager.activeNotifications.single().notification.group)

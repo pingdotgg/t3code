@@ -13687,5 +13687,9 @@
   "b3e9819921187846": "Could not open the camera.",
   "ee904ce2d9eb12e8": "This image could not be loaded.",
   "3b4425712658dc07": "Allow T3 Code to add photos in Settings.",
-  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]]
+  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
+  "56c83941776937dd": "Watching for agent activity",
+  "5e59366ea6bcfdb6": "Background connection",
+  "1e04fef3a3407154": ["Get notifications straight from your machines, without ", ["product"]],
+  "6cc8b857f366f620": "Allow background use"
 }
