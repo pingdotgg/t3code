@@ -66,7 +66,8 @@ export function buildFileReviewComment(input: {
 }): ReviewCommentContext {
   const startLine = Math.max(1, Math.min(input.startLine, input.endLine));
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
-  const selectedLines = input.contents.split("\n").slice(startLine - 1, endLine);
+  // Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`.
+  const selectedLines = input.contents.split(/\r\n|\r|\n/).slice(startLine - 1, endLine);
   return {
     id: input.id,
     sectionId: `file:${input.filePath}`,
@@ -499,8 +500,42 @@ export function buildDiffReviewComment(input: {
   };
 }
 
+/** Moves a diff comment to the rows it quotes in a refreshed diff, or null when they are gone. */
+export function relocateDiffReviewComment(
+  fileDiff: FileDiffMetadata,
+  comment: ReviewCommentContext,
+): ReviewCommentContext | null {
+  const quoted = comment.diff.split("\n").filter((line) => !line.startsWith("@@"));
+  const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial).map((row) => ({
+    row,
+    text: `${diffChangeMarker(row.change)}${row.content}`,
+  }));
+  let match = -1;
+  for (let index = 0; index + quoted.length <= rows.length; index += 1) {
+    if (quoted.some((line, offset) => rows[index + offset]!.text !== line)) continue;
+    // Repeated lines match more than once; keep the one nearest the old position.
+    if (match < 0 || Math.abs(index - comment.startIndex) < Math.abs(match - comment.startIndex)) {
+      match = index;
+    }
+  }
+  if (match < 0 || quoted.length === 0) return null;
+  const start = getDiffReviewSelectionPoint(rows[match]!.row);
+  const end = getDiffReviewSelectionPoint(rows[match + quoted.length - 1]!.row);
+  if (!start || !end) return null;
+  return buildDiffReviewComment({
+    id: comment.id,
+    sectionId: comment.sectionId,
+    sectionTitle: comment.sectionTitle,
+    filePath: comment.filePath,
+    text: comment.text,
+    fileDiff,
+    range: { start: start.lineNumber, side: start.side, end: end.lineNumber, endSide: end.side },
+  });
+}
+
 export function buildReviewCommentRenderablePatch(comment: ReviewCommentContext): string {
-  if ((comment.fenceLanguage ?? "diff") !== "diff") {
+  // A Files panel comment quotes file lines, not hunks, even when the file is a `.diff`.
+  if ((comment.fenceLanguage ?? "diff") !== "diff" || comment.sectionId.startsWith("file:")) {
     return "";
   }
   if (comment.diff.trim().length === 0) {
