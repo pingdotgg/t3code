@@ -89,6 +89,12 @@ describe("parseGrepOutput", () => {
     expect(parseGrepOutput("\n12:const foo = 1;\n", "src/a.ts")).toEqual([
       { fileName: "src/a.ts", line: 12, preview: "const foo = 1;" },
     ]);
+    expect(parseGrepOutput("2026:notes.md\n3:needle", "2026:notes.md")).toEqual([
+      { fileName: "2026:notes.md", line: 3, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("2026:3:needle", "2026")).toEqual([
+      { fileName: "2026", line: 3, preview: "needle" },
+    ]);
   });
 
   it("reads Gemini's File and L-numbered form", () => {

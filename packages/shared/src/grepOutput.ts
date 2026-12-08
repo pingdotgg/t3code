@@ -38,8 +38,14 @@ export function parseGrepOutput(
   let ripgrepFormat: "heading" | "inline" | undefined;
   const lines = output.split(/\r?\n/);
   const nonBlankLines = lines.filter((line) => line.trim().length > 0);
-  // Single-file ripgrep omits the filename and prints only `N:text` lines.
-  if (nonBlankLines.length > 0 && nonBlankLines.every((line) => RIPGREP_NUMBERED_LINE.test(line))) {
+  // Single-file ripgrep omits the filename and prints only `N:text` lines. Any filename it does
+  // print is the searched path or starts with it, so a row naming `root` keeps the filename forms.
+  const namesRoot = (line: string) =>
+    line === root || [":", "/", "\\"].some((separator) => line.startsWith(root + separator));
+  if (
+    nonBlankLines.length > 0 &&
+    nonBlankLines.every((line) => RIPGREP_NUMBERED_LINE.test(line) && !namesRoot(line))
+  ) {
     file = root;
   }
   for (const [index, line] of lines.entries()) {
