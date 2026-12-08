@@ -1213,16 +1213,11 @@ final class ComposeTab: UIView, UITabBarDelegate {
         measured = isDuoPortrait ? 350 : 336
       }
       let columnWidth = max(280, min(maxReasonable, measured))
-      if isDuoPortrait {
-        // Matches apps/mobile's WorkspaceTabDock on Duo portrait (maxWidth: 280 centered in sidebar).
-        let barWidth = min(280, columnWidth)
-        return (leading: max(0, floor((columnWidth - barWidth) / 2)), width: barWidth)
-      }
-      return (leading: 0, width: columnWidth)
+      // apps/mobile's WorkspaceTabDock on Duo portrait: 280 wide from the sidebar's leading edge.
+      return (leading: 0, width: isDuoPortrait ? min(280, columnWidth) : columnWidth)
     }
-    // Keep the floating dock anchored at bottom-left on regular widths even on full-width tabs like Usage.
-    let fallbackWidth: CGFloat = isDuoPortrait ? 280 : min(maxReasonable, 336)
-    return (leading: isDuoPortrait ? 8 : 0, width: fallbackWidth)
+    // Full-width tabs like Usage keep the dock where the sidebar tabs have it.
+    return (leading: 0, width: isDuoPortrait ? 280 : min(maxReasonable, 336))
   }
 
   /// The selected tab's sidebar column, which holds the bar on iPad and Duo unfolded portrait so
