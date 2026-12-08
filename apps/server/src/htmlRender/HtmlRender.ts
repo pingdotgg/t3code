@@ -263,42 +263,30 @@ const HTML_COMMENT_CONTEXT = new RegExp(
   String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|(<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END})[\s\S]*?(?:</\2(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
   "gi",
 );
-const HTML_TAG_ATTR = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/dg;
+const isStartTag = (source: string) => /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source);
+const HTML_TAG_ATTR = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/g;
 const PLAIN_TEXT_ATTR = /^(?:title|alt|placeholder|aria-label|aria-description)$/i;
-const makePlainTextAttrMatcher = (tag: string, offset: number) => {
-  const nameEnd = /^<[a-z][^\s/>]*/i.exec(tag)?.[0].length ?? 0;
-  const attrs = tag.slice(nameEnd).matchAll(HTML_TAG_ATTR);
-  let attr = attrs.next().value;
-  return (match: RegExpExecArray) => {
-    const mStart = match.index - offset - nameEnd;
-    const mEnd = mStart + match[0].length;
-    while (attr && (!attr.indices?.[2] || attr.indices[2][1] <= mStart)) {
-      attr = attrs.next().value;
-    }
-    if (!attr) return false;
-    const span = attr.indices?.[2];
-    if (!span || span[0] > mStart) return false;
-    return mEnd > span[1] || PLAIN_TEXT_ATTR.test(attr[1] ?? "");
-  };
-};
+const blank = (source: string) => source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length));
+const blankPlainTextAttrs = (tag: string) =>
+  tag.replace(HTML_TAG_ATTR, (attr, name: string, value: string | undefined) =>
+    value && PLAIN_TEXT_ATTR.test(name) ? attr.slice(0, -value.length) + blank(value) : attr,
+  );
 
-// A path in text content between tags is visible text, never an image reference.
+// A path in text content or a text attribute like `title` is visible text, never an image reference.
 const findLocalImages = (html: string) => {
   const contexts = html.matchAll(HTML_COMMENT_CONTEXT);
   let context = contexts.next().value;
-  let tagMatcher:
-    | {
-        readonly context: RegExpExecArray;
-        readonly isPlainText: (match: RegExpExecArray) => boolean;
-      }
-    | undefined;
   return Array.from(
-    // Preserve raw text and quoted attributes; blank only comments without shifting offsets.
+    // Blank comments and text attribute values without shifting offsets; keep everything else.
     html
-      .replace(HTML_COMMENT_CONTEXT, (source) =>
+      .replace(HTML_COMMENT_CONTEXT, (source, openTag: string | undefined) =>
         source.startsWith("<!--")
-          ? source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length))
-          : source,
+          ? blank(source)
+          : openTag
+            ? blankPlainTextAttrs(openTag) + source.slice(openTag.length)
+            : isStartTag(source)
+              ? blankPlainTextAttrs(source)
+              : source,
       )
       .matchAll(LOCAL_IMAGE_PATTERN),
   ).flatMap((match) => {
@@ -308,17 +296,9 @@ const findLocalImages = (html: string) => {
     const rawPath = html.slice(start, end);
     while (context && context.index + context[0].length <= start) context = contexts.next().value;
     if (!context || start < context.index) return [];
-    const [source, rawOpenTag, rawText] = context;
-    const isStartTag = !rawText && /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source);
-    const tag = rawOpenTag ?? (isStartTag ? source : undefined);
-    if (tag && match.index < context.index + tag.length) {
-      if (tagMatcher?.context !== context) {
-        tagMatcher = { context, isPlainText: makePlainTextAttrMatcher(tag, context.index) };
-      }
-      if (tagMatcher.isPlainText(match)) return [];
-    }
+    const [source, , rawText] = context;
     const path =
-      isStartTag && end <= context.index + source.length
+      !rawText && isStartTag(source) && end <= context.index + source.length
         ? decodeHtmlAttribute(rawPath, true)
         : rawPath;
     return path !== rawPath && isNetworkPath(path) ? [] : [{ start, end, path }];

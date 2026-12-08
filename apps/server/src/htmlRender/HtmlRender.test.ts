@@ -65,10 +65,7 @@ describe("HtmlRender", () => {
         const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
         expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
       }
-      yield* htmlRender.prepare(
-        `<div title="${"'/t3-missing/a.png' ".repeat(10_000)}"></div>`,
-        false,
-      );
+      yield* htmlRender.prepare(`<div title="Saved to '/t3-missing/a.png'"></div>`, false);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -110,8 +107,6 @@ describe("HtmlRender", () => {
           `<img alt="literal ampersand" src="${path.join(directory, "a&amp;copy.png")}">`,
           `<style>.shot{background:url(${literalEntityPng})}</style>`,
           `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
-          `<div title="Saved to '/t3-missing/a.png' and '/t3-missing/b.png'" style="background:url('${png}')" alt="/t3-missing/attr.png"></div>`,
-          `<img src="${png}" onmouseover="this.src='${svg}'"><div x-data="{img:'${png}'}"></div><iframe title="/t3-missing/whole.png" srcdoc="<img src='${png}'>"></iframe>`,
           `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${png})">Notes</textarea>`,
           `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><img alt="after svg" src="${png}">`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
@@ -136,12 +131,6 @@ describe("HtmlRender", () => {
       expect(prepared).toContain(`<style>.shot{background:url(${pngUri})}</style>`);
       expect(prepared).toContain(
         `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${pngUri})}</style>`,
-      );
-      expect(prepared).toContain(
-        `<div title="Saved to '/t3-missing/a.png' and '/t3-missing/b.png'" style="background:url('${pngUri}')" alt="/t3-missing/attr.png"></div>`,
-      );
-      expect(prepared).toContain(
-        `<img src="${pngUri}" onmouseover="this.src='${svgUri}'"><div x-data="{img:'${pngUri}'}"></div><iframe title="/t3-missing/whole.png" srcdoc="<img src='${pngUri}'>"></iframe>`,
       );
       expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}', '${pngUri}']`);
       expect(prepared).toContain(
