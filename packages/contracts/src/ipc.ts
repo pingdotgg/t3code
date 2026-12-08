@@ -358,6 +358,68 @@ export const DesktopCliCommandStateSchema = Schema.Struct({
 });
 export type DesktopCliCommandState = typeof DesktopCliCommandStateSchema.Type;
 
+/** The profile kept in the app's original T3 home. It always exists and cannot be deleted. */
+export const DESKTOP_DEFAULT_PROFILE_ID = "default";
+
+export const DesktopProfileIdSchema = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,47}$/),
+);
+export const DesktopProfileColorSchema = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/));
+export const DesktopProfileNameSchema = TrimmedNonEmptyString.check(Schema.isMaxLength(40));
+
+export const DesktopProfileSchema = Schema.Struct({
+  id: DesktopProfileIdSchema,
+  name: DesktopProfileNameSchema,
+  color: DesktopProfileColorSchema,
+  isDefault: Schema.Boolean,
+  isCurrent: Schema.Boolean,
+  /** Another app process already serves this profile. */
+  isRunning: Schema.Boolean,
+  /** The profile's T3 home, shown so users can find its files. */
+  homePath: Schema.String,
+});
+export type DesktopProfile = typeof DesktopProfileSchema.Type;
+
+export const DesktopProfilesStateSchema = Schema.Struct({
+  profiles: Schema.Array(DesktopProfileSchema),
+  currentProfileId: DesktopProfileIdSchema,
+  /** The only profile T3 Mobile and other remote clients can reach. */
+  mobileProfileId: DesktopProfileIdSchema,
+});
+export type DesktopProfilesState = typeof DesktopProfilesStateSchema.Type;
+
+export const DesktopProfileCopySectionSchema = Schema.Literals([
+  "rules",
+  "models",
+  "mcp",
+  "keybindings",
+  "appearance",
+]);
+export type DesktopProfileCopySection = typeof DesktopProfileCopySectionSchema.Type;
+
+export const DesktopProfileCreateInputSchema = Schema.Struct({
+  name: DesktopProfileNameSchema,
+  color: DesktopProfileColorSchema,
+  /** `null` starts from defaults; provider accounts are carried over either way. */
+  copyFromProfileId: Schema.NullOr(DesktopProfileIdSchema),
+  copy: Schema.Array(DesktopProfileCopySectionSchema).check(Schema.isMaxLength(5)),
+});
+export type DesktopProfileCreateInput = typeof DesktopProfileCreateInputSchema.Type;
+
+export const DesktopProfileUpdateInputSchema = Schema.Struct({
+  id: DesktopProfileIdSchema,
+  name: Schema.optionalKey(DesktopProfileNameSchema),
+  color: Schema.optionalKey(DesktopProfileColorSchema),
+});
+export type DesktopProfileUpdateInput = typeof DesktopProfileUpdateInputSchema.Type;
+
+export const DesktopProfileOpenInputSchema = Schema.Struct({
+  id: DesktopProfileIdSchema,
+  /** `switch` replaces this window's profile; `window` keeps it and opens another window. */
+  target: Schema.Literals(["switch", "window"]),
+});
+export type DesktopProfileOpenInput = typeof DesktopProfileOpenInputSchema.Type;
+
 export interface DesktopUpdateActionResult {
   accepted: boolean;
   completed: boolean;
@@ -1264,6 +1326,15 @@ export interface DesktopBridge {
     onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
   };
   preview: DesktopPreviewBridge;
+  /** Each profile is its own T3 home served by its own app process; absent in older desktop builds. */
+  profiles?: {
+    getState: () => Promise<DesktopProfilesState>;
+    create: (input: DesktopProfileCreateInput) => Promise<DesktopProfile>;
+    update: (input: DesktopProfileUpdateInput) => Promise<DesktopProfilesState>;
+    remove: (id: string) => Promise<DesktopProfilesState>;
+    setMobile: (id: string) => Promise<DesktopProfilesState>;
+    open: (input: DesktopProfileOpenInput) => Promise<void>;
+  };
   /** On-device dictation through macOS 26 SpeechAnalyzer; absent in older desktop builds. */
   appleSpeech?: {
     supportedLocales: () => Promise<readonly string[]>;

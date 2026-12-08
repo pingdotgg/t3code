@@ -23,6 +23,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
+import * as DesktopProfiles from "../app/DesktopProfiles.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopNetworkInterfaces from "./DesktopNetworkInterfaces.ts";
@@ -486,10 +487,13 @@ export const make = Effect.gen(function* () {
   // The server refuses to bind wider than the policy's clients allow, so network access or Serve
   // saved before the policy would keep the backend from starting. The backend runs without them;
   // the saved choice stays for when the policy allows it.
-  const remoteAllowed = yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
+  const policyAllowsRemote = yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
     Effect.map((found) => found?.document.limits?.clients?.includes("remote") ?? true),
     Effect.orElseSucceed(() => false),
   );
+  // Only the T3 Mobile profile is reachable remotely; the others stay on this machine.
+  const remoteAllowed =
+    policyAllowsRemote && (yield* DesktopProfiles.DesktopProfiles).startedAsMobile;
   const withinPolicy = (settings: DesktopAppSettings.DesktopSettings) =>
     remoteAllowed
       ? settings

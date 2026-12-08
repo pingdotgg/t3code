@@ -46,6 +46,11 @@ export class DesktopEnvironment extends Context.Service<
     readonly appDataDirectory: string;
     readonly baseDir: string;
     readonly stateDir: string;
+    /** None in the default profile, which keeps the app's original T3 home. */
+    readonly profileId: Option.Option<string>;
+    readonly profilesHome: string;
+    /** The default profile's T3CODE_HOME; None when it uses the built-in location. */
+    readonly profilesRootHome: Option.Option<string>;
     readonly desktopSettingsPath: string;
     readonly clientSettingsPath: string;
     readonly savedEnvironmentRegistryPath: string;
@@ -179,6 +184,18 @@ const make = Effect.fn("desktop.environment.make")(function* (
     joinPath: path.join,
     t3Home: config.t3Home,
   });
+  const profileId = config.profileId;
+  const profilesRootHome = Option.isSome(profileId)
+    ? Option.flatMap(config.profilesRootHome, (value) =>
+        value.trim().length > 0 ? Option.some(value.trim()) : Option.none(),
+      )
+    : config.t3Home;
+  const profilesHome = Option.isSome(profileId)
+    ? Option.getOrElse(config.profilesHome, () => path.dirname(baseDir))
+    : path.join(
+        baseDir,
+        isDevelopment && Option.isNone(config.t3Home) ? "dev-profiles" : "profiles",
+      );
   const linuxApplicationsDir = path.join(
     Option.getOrElse(config.xdgDataHome, () => path.join(homeDirectory, ".local", "share")),
     "applications",
@@ -199,6 +216,9 @@ const make = Effect.fn("desktop.environment.make")(function* (
     appDataDirectory,
     baseDir,
     stateDir,
+    profileId,
+    profilesHome,
+    profilesRootHome,
     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),
     clientSettingsPath: path.join(stateDir, "client-settings.json"),
     savedEnvironmentRegistryPath: path.join(stateDir, "saved-environments.json"),

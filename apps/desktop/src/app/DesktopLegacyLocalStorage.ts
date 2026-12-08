@@ -5,10 +5,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import { readChromiumLocalStorage } from "./chromiumLocalStorage.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import { PROFILE_LOCAL_STORAGE_SEED_FILE_NAME } from "./DesktopProfiles.ts";
 
 /** Reads the V1 profile without opening it in Chromium, even while V1 runs. */
 export class DesktopLegacyLocalStorage extends Context.Service<
@@ -71,7 +73,23 @@ const make = Effect.gen(function* () {
       );
   });
 
+  const seedPath = yield* Ref.make(Option.none<string>());
+  const decodeSeed = Schema.decodeUnknownOption(
+    Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
+  );
+
+  // A new profile gets the items its creator chose to copy, never the V1 profile's.
+  const loadProfileSeed = Effect.gen(function* () {
+    const filePath = path.join(environment.stateDir, PROFILE_LOCAL_STORAGE_SEED_FILE_NAME);
+    const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
+    if (Option.isNone(raw)) return;
+    yield* Ref.set(seedPath, Option.some(filePath));
+    const seed = decodeSeed(raw.value);
+    if (Option.isSome(seed)) yield* Ref.set(items, seed);
+  });
+
   const load = Effect.fn("desktop.legacyLocalStorage.load")(function* (userDataPath: string) {
+    if (Option.isSome(environment.profileId)) return yield* loadProfileSeed;
     if (environment.isDevelopment) return;
     const marker = path.join(userDataPath, MARKER_FILE_NAME);
     if (yield* fs.exists(marker).pipe(Effect.orElseSucceed(() => true))) return;
@@ -98,7 +116,15 @@ const make = Effect.gen(function* () {
   return DesktopLegacyLocalStorage.of({
     load,
     take: Ref.getAndSet(items, Option.none()),
-    complete: writeMarker,
+    complete: writeMarker.pipe(
+      Effect.andThen(Ref.getAndSet(seedPath, Option.none())),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.void,
+          onSome: (filePath) => fs.remove(filePath).pipe(Effect.ignore),
+        }),
+      ),
+    ),
   });
 });
 

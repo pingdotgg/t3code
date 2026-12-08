@@ -227,7 +227,8 @@ export const make = DesktopLifecycle.of({
       yield* Effect.yieldNow;
       yield* Ref.set(state.quitting, true);
       yield* requestDesktopShutdownAndWait();
-      if (environment.isDevelopment) {
+      // The dev runner restarts the default profile; a profile's process has no runner to do it.
+      if (environment.isDevelopment && Option.isNone(environment.profileId)) {
         yield* electronApp.exit(75);
         return;
       }
