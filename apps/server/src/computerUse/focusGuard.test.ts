@@ -29,6 +29,12 @@ it.each([
   ["keep", "the target was already in front", { previous: TARGET }, TARGET],
   ["keep", "the front app is unknown", {}, undefined],
   ["keep", "the launching app has no pid yet", { target: undefined }, TARGET],
+  [
+    "adopt",
+    "the user switched apps while the target launched",
+    { target: undefined, userSwitched: true },
+    OTHER,
+  ],
   ["adopt", "nothing was in front before", { previous: undefined }, TARGET],
   ["adopt", "the target keeps taking the front back", { restores: MAX_RESTORES }, TARGET],
 ] as const)("decides to %s when %s", (move, _, overrides, front) => {

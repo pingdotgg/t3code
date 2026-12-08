@@ -49,7 +49,10 @@ type FocusMove = "keep" | "adopt" | "restore";
  */
 export function focusMove(observed: FocusObservation): FocusMove {
   const { target, previous, front } = observed;
-  if (front === undefined || front === previous || target === undefined) return "keep";
+  if (front === undefined || front === previous) return "keep";
+  // Before a launching app has a pid, a front change may be that app; only the user's own
+  // switch is known not to be.
+  if (target === undefined) return observed.userSwitched ? "adopt" : "keep";
   if (front !== target || previous === undefined || observed.userSwitched) return "adopt";
   return observed.restores < MAX_RESTORES ? "restore" : "adopt";
 }

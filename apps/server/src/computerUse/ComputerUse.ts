@@ -167,7 +167,7 @@ export function planStep(
   if (!target) return "invalid_ref";
   switch (step.action) {
     case "scroll":
-      return step.deltaX === undefined && step.deltaY === undefined
+      return !step.deltaX && !step.deltaY
         ? "invalid_input"
         : plan({ kind: "scroll", dx: step.deltaX ?? 0, dy: step.deltaY ?? 0, ...foreground });
     case "perform":
@@ -351,10 +351,11 @@ const make = Effect.gen(function* () {
     options: SnapshotOptions,
     previous?: Receipt,
   ) {
-    for (const receipt of receipts.values())
-      if (receipt.caller === caller && receipt.snapshot.app === app) previous ??= receipt;
-    // A failed refresh must not leave an older observation usable.
-    for (const [id, receipt] of receipts) if (receipt.caller === caller) receipts.delete(id);
+    const mine = (receipt: Receipt) => receipt.caller === caller && receipt.snapshot.app === app;
+    for (const receipt of receipts.values()) if (mine(receipt)) previous ??= receipt;
+    // A failed refresh must not leave an older observation of this app usable.
+    // The caller's snapshots of other apps keep their refs and captures.
+    for (const [id, receipt] of receipts) if (mine(receipt)) receipts.delete(id);
     const result = yield* execute({ kind: "snapshot", app, includeImage, options });
     if (!result.snapshot) return yield* fail("failed");
     const { elements, nextRef } = carryRefs(
@@ -364,7 +365,7 @@ const make = Effect.gen(function* () {
     );
     const at = yield* Clock.currentTimeMillis;
     for (const [id, receipt] of receipts)
-      if (at - receipt.at > RECEIPT_TTL_MS || receipt.caller === caller) receipts.delete(id);
+      if (at - receipt.at > RECEIPT_TTL_MS || mine(receipt)) receipts.delete(id);
     const oldest = receipts.keys().next().value;
     if (receipts.size >= 32 && oldest !== undefined) receipts.delete(oldest);
     const snapshotId = yield* random.uuidV4();
@@ -450,11 +451,15 @@ const make = Effect.gen(function* () {
           input.includeImage ?? false,
           driver.withSession(
             Effect.gen(function* () {
-              // A failed/uncertain write is never replayed. An action also invalidates
-              // other threads' observations of this app; their snapshots of other
-              // apps stay usable, since steps re-find their element and stop on change.
+              // A failed/uncertain write is never replayed. An action invalidates every
+              // thread's observations of this app; snapshots of other apps stay usable,
+              // since steps re-find their element and stop on change.
               for (const [id, held] of receipts)
-                if (held.caller === caller || held.snapshot.pid === pid) receipts.delete(id);
+                if (
+                  held.snapshot.pid === pid ||
+                  (held.caller === caller && held.snapshot.app === app)
+                )
+                  receipts.delete(id);
               const completed: ActResult["completed"][number][] = [];
               let error: ComputerUseError | undefined;
               for (const step of steps) {
@@ -537,11 +542,16 @@ const make = Effect.gen(function* () {
         false,
         Effect.gen(function* () {
           yield* execute({ kind: "open", app: input.app, activate: input.activate });
-          const observation = yield* observe(caller, input.app, false, {
-            offset: 0,
-            limit: DEFAULT_LIMIT,
-            includeOffscreen: false,
-          });
+          // A launch can take seconds; access may have been turned off meanwhile.
+          const observation = yield* authorized(
+            input.app,
+            false,
+            observe(caller, input.app, false, {
+              offset: 0,
+              limit: DEFAULT_LIMIT,
+              includeOffscreen: false,
+            }),
+          );
           yield* cursor.look(caller, observation);
           return observation;
         }).pipe(reportingSentBack),

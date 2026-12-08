@@ -61,6 +61,7 @@ const MOUSE_TYPE = {
 const UTF8 = 0x0800_0100;
 /** kCGEventSourceStateHIDSystemState: hardware input only, never events posted to a process. */
 const HID_SYSTEM_STATE = 1;
+const CLOCK_UPTIME_RAW = 8;
 /** Left, right and other mouse-down event types. */
 const MOUSE_DOWN_TYPES = [1, 3, 25] as const;
 /** kCGWindowListOptionIncludingWindow, and kCGWindowImageBoundsIgnoreFraming: no shadow. */
@@ -197,13 +198,14 @@ export async function loadMacNative() {
     call("cg", "CGEventPostToPid", T.Void, [T.I32, Ref], [pid, event]);
     release(event);
   };
+  // Event timestamps are nanoseconds of uptime; mach_absolute_time ticks are 125/3 ns on Apple silicon.
   const timestamp = (event: bigint) =>
     call(
       "cg",
       "CGEventSetTimestamp",
       T.Void,
       [Ref, T.U64],
-      [event, call<bigint>("c", "mach_absolute_time", T.U64, [], [])],
+      [event, call<bigint>("c", "clock_gettime_nsec_np", T.U64, [T.U32], [CLOCK_UPTIME_RAW])],
     );
   const setField = (event: bigint, field: number, value: number) =>
     call("cg", "CGEventSetIntegerValueField", T.Void, [Ref, T.U32, T.I64], [event, field, value]);
@@ -344,6 +346,8 @@ export async function loadMacNative() {
   const onScreenWindows = (only?: number): NativeWindow[] => {
     // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements
     const list = call<bigint>("cg", "CGWindowListCopyWindowInfo", Ref, [T.U32, T.U32], [1 | 16, 0]);
+    // Null outside a GUI session; CFRelease(NULL) would crash the worker.
+    if (list === 0n) return [];
     const windows: NativeWindow[] = [];
     for (const entry of toArray(list)) {
       const pid = toNumber(field(entry, "kCGWindowOwnerPID"));
@@ -421,13 +425,14 @@ export async function loadMacNative() {
       point: Point,
       wheel: { vertical: number; horizontal: number },
     ) {
-      // kCGScrollEventUnitPixel, two wheels: vertical first.
+      // kCGScrollEventUnitPixel, two wheels: vertical first. CGEventCreateScrollWheelEvent is
+      // variadic, which arm64 passes on the stack, so its fixed-argument twin is called instead.
       const event = call<bigint>(
         "cg",
-        "CGEventCreateScrollWheelEvent",
+        "CGEventCreateScrollWheelEvent2",
         Ref,
-        [Ref, T.U32, T.U32, T.I32, T.I32],
-        [0n, 0, 2, wheel.vertical, wheel.horizontal],
+        [Ref, T.U32, T.U32, T.I32, T.I32, T.I32],
+        [0n, 0, 2, wheel.vertical, wheel.horizontal, 0],
       );
       call("cg", "CGEventSetLocation", T.Void, [Ref, CGPoint], [event, { x: point.x, y: point.y }]);
       address(event, window, point);

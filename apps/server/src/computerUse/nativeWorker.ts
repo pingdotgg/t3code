@@ -20,6 +20,7 @@ import {
 } from "./pointerEvents.ts";
 import { pointerTarget, sameWindowBounds } from "./pointerTarget.ts";
 import {
+  captureFileName,
   type ComputerAction,
   type NativeSnapshot,
   WorkerRequest,
@@ -78,18 +79,19 @@ const sameBounds = (a: Rect | null, b: Rect | null) =>
 
 type Identity = Pick<Element, "role" | "name" | "value" | "stableId" | "bounds">;
 /**
- * Whether a live element is the one a snapshot described. Text inputs keep
- * their identity while their value changes, so a batch can type and then
- * press Return in the same field.
+ * Whether a live element looks like the one a snapshot described, wherever it
+ * is now. Text inputs keep their identity while their value changes, so a
+ * batch can type and then press Return in the same field.
  */
+const sameIdentity = (element: Identity, target: ElementTarget) =>
+  element.role === target.role &&
+  element.name === target.name &&
+  (target.stableId === null || element.stableId === target.stableId) &&
+  (target.editable || clippedValue(element) === target.value);
+
+/** Whether a live element is the one a snapshot described, in the same place. */
 export function identityMatches(element: Identity, target: ElementTarget): boolean {
-  return (
-    element.role === target.role &&
-    element.name === target.name &&
-    (target.stableId === null || element.stableId === target.stableId) &&
-    sameBounds(element.bounds, target.bounds) &&
-    (target.editable || clippedValue(element) === target.value)
-  );
+  return sameIdentity(element, target) && sameBounds(element.bounds, target.bounds);
 }
 
 /**
@@ -99,13 +101,8 @@ export function identityMatches(element: Identity, target: ElementTarget): boole
  */
 export function relocationMatches(element: Identity, target: ElementTarget): boolean {
   return (
-    element.role === target.role &&
-    element.name === target.name &&
-    (target.stableId === null || element.stableId === target.stableId) &&
-    (target.name !== null ||
-      target.stableId !== null ||
-      sameBounds(element.bounds, target.bounds)) &&
-    (target.editable || clippedValue(element) === target.value)
+    sameIdentity(element, target) &&
+    (target.name !== null || target.stableId !== null || sameBounds(element.bounds, target.bounds))
   );
 }
 
@@ -236,21 +233,30 @@ async function appByName(App: Xa11y["App"], name: string): Promise<App | undefin
   return first;
 }
 
-type Resolved = { readonly element: Element; readonly window: Element | undefined };
-/** The element at `target`'s tree path as it is now, when it still has the same role and name. */
-async function reread(app: App, target: ElementTarget): Promise<Resolved | undefined> {
+type Resolved = {
+  readonly element: Element;
+  readonly window: Element | undefined;
+  /** Where the element is in the tree now. */
+  readonly path: readonly number[];
+};
+/** The element at `path` as it is now, when it still has the target's identity. */
+async function reread(
+  app: App,
+  target: ElementTarget,
+  path: readonly number[],
+): Promise<Resolved | undefined> {
   let element = app.asElement();
   let window: Element | undefined;
-  for (const index of target.path) {
+  for (const index of path) {
     const child = (await element.children())[index];
     if (!child) return undefined;
     element = child;
     if (element.role === "window") window ??= element;
   }
-  return element.role === target.role && element.name === target.name
-    ? { element, window }
-    : undefined;
+  return sameIdentity(element, target) ? { element, window, path } : undefined;
 }
+
+const RELOCATION_VISIT_LIMIT = 3_000;
 
 /** Finds a snapshot's element again: by tree path first, then by unique identity in its window. */
 async function resolve(app: App, target: ElementTarget): Promise<Resolved | undefined> {
@@ -267,20 +273,30 @@ async function resolve(app: App, target: ElementTarget): Promise<Resolved | unde
     element = child;
     if (element.role === "window") window ??= element;
   }
-  if (found && identityMatches(element, target)) return { element, window };
-  const windows = (await app.children()).filter((item) => item.role === "window");
-  const home = windows[target.path[0] ?? -1];
-  const scopes = home ? [home] : windows;
+  if (found && identityMatches(element, target)) return { element, window, path: target.path };
+  const children = await app.children();
+  const home = children[target.path[0] ?? -1];
+  const scopes =
+    home?.role === "window"
+      ? [{ element: home, path: [target.path[0]!] }]
+      : children.flatMap((child, index) =>
+          child.role === "window" ? [{ element: child, path: [index] }] : [],
+        );
   const matches: Resolved[] = [];
   let visited = 0;
   for (const scope of scopes) {
-    const queue: Element[] = [scope];
-    while (queue.length && visited < 3_000 && matches.length < 2) {
+    const queue = [scope];
+    while (queue.length && matches.length < 2) {
+      // An unfinished search cannot show that a single match is the only one.
+      if (visited >= RELOCATION_VISIT_LIMIT) return undefined;
       const next = queue.shift()!;
       visited++;
-      if (secure(next) || (next.pid !== null && next.pid !== app.pid)) continue;
-      if (relocationMatches(next, target)) matches.push({ element: next, window: scope });
-      queue.push(...(await next.children()));
+      if (secure(next.element) || (next.element.pid !== null && next.element.pid !== app.pid))
+        continue;
+      if (relocationMatches(next.element, target))
+        matches.push({ element: next.element, window: scope.element, path: next.path });
+      for (const [index, child] of (await next.element.children()).entries())
+        queue.push({ element: child, path: [...next.path, index] });
     }
   }
   return matches.length === 1 ? matches[0] : undefined;
@@ -341,14 +357,15 @@ async function takeSnapshot(
   let start = app.asElement();
   let startClip: Rect | null = null;
   let window: Element | undefined;
+  let startPath: number[] = [];
   if (options.root) {
     const resolved = await resolve(app, options.root);
     if (!resolved) return { ok: false, code: "target_changed" };
     start = resolved.element;
     window = resolved.window;
     startClip = window?.bounds ?? null;
+    startPath = [...resolved.path];
   }
-  const startPath = [...(options.root?.path ?? [])];
   const elements: ElementTarget[] = [];
   let textSize = 0;
   let visited = 0;
@@ -526,11 +543,15 @@ async function captureWindow(
         (item) =>
           Math.abs(item.bounds.x - target.x) < 2 &&
           Math.abs(item.bounds.y - target.y) < 2 &&
-          Math.abs(item.bounds.width - target.width) < 2,
+          Math.abs(item.bounds.width - target.width) < 2 &&
+          Math.abs(item.bounds.height - target.height) < 2,
       )) ||
-    windows.find((item) => item.bounds.width >= 100 && item.bounds.height >= 100);
+    // A rooted snapshot's pixels must show the root's own window, never another one.
+    (window
+      ? undefined
+      : windows.find((item) => item.bounds.width >= 100 && item.bounds.height >= 100));
   if (!match) return { ok: false, code: "capture_requires_foreground" };
-  const file = NodePath.join(NodeOS.tmpdir(), `t3-computer-${process.pid}-${match.id}.png`);
+  const file = NodePath.join(NodeOS.tmpdir(), captureFileName(process.pid, match.id));
   try {
     // Retina captures are twice the window's point size; models need far less.
     const written = await native
@@ -889,6 +910,7 @@ async function pointerGesture(
     ? asPoint(pointerTarget(source.element.bounds, source.window?.bounds ?? null))
     : screen?.from;
   let to = screen?.to;
+  let dropWindow: Element | undefined;
   if (request.drop) {
     const drop = await resolve(app, request.drop);
     if (
@@ -898,11 +920,18 @@ async function pointerGesture(
     )
       return { ok: false, code: "target_changed" };
     to = asPoint(pointerTarget(drop.element.bounds, drop.window?.bounds ?? null));
+    dropWindow = drop.window;
   }
   if (!from || !to) return { ok: false, code: "input_requires_foreground" };
   if (!action.foreground) {
-    const target = captured ?? windowFor(native.windows(app.pid), window?.bounds ?? null, from);
-    if (!target) return { ok: false, code: "input_requires_foreground" };
+    const windows = native.windows(app.pid);
+    const target = captured ?? windowFor(windows, window?.bounds ?? null, from);
+    // Posted events are all addressed to one window, so a drop in another needs real input.
+    if (
+      !target ||
+      (request.drop && windowFor(windows, dropWindow?.bounds ?? null, to)?.id !== target.id)
+    )
+      return { ok: false, code: "input_requires_foreground" };
     await postTransitions(native, app.pid, target, dragTransitions(from, to));
     return { ok: true, via: "pointer_event" };
   }
@@ -924,9 +953,10 @@ async function pointerGesture(
   });
 }
 
+/** Focuses `element` before keys are posted; a failure stops the step so keys never reach another field. */
 async function focusElement(element: Element): Promise<void> {
   if (element.focused) return;
-  await element.focus().catch(() => undefined);
+  await element.focus();
   await NodeTimersPromises.setTimeout(40);
 }
 
@@ -1101,7 +1131,10 @@ async function act(
   ) {
     await element.performAction("scroll_to_visible");
     await NodeTimersPromises.setTimeout(150);
-    shown = (await reread(app, request.target)) ?? resolved;
+    const live =
+      (await reread(app, request.target, resolved.path)) ?? (await resolve(app, request.target));
+    if (!live) return { ok: false, code: "target_changed" };
+    shown = live;
   }
   const point = pointerTarget(shown.element.bounds, shown.window?.bounds ?? null);
   if (!point) return { ok: false, code: "input_requires_foreground" };

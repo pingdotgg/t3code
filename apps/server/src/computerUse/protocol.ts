@@ -295,6 +295,12 @@ export const WorkerResponse = Schema.Union([
 ]);
 export type WorkerResponse = typeof WorkerResponse.Type;
 
+/** A window capture the worker writes in the temp directory and deletes once read. */
+export const captureFileName = (workerPid: number, windowId: number) =>
+  `t3-computer-${workerPid}-${windowId}.png`;
+/** Every capture name of one worker, so the driver can delete what a killed worker left. */
+export const captureFilePrefix = (workerPid: number) => `t3-computer-${workerPid}-`;
+
 export class ComputerUseError extends Schema.TaggedError<ComputerUseError>()("ComputerUseError", {
   code: Schema.Literals([
     "disabled",

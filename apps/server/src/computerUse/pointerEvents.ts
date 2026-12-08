@@ -42,7 +42,8 @@ export function windowFor(
       (window) =>
         Math.abs(window.bounds.x - axWindow.x) < 2 &&
         Math.abs(window.bounds.y - axWindow.y) < 2 &&
-        Math.abs(window.bounds.width - axWindow.width) < 2,
+        Math.abs(window.bounds.width - axWindow.width) < 2 &&
+        Math.abs(window.bounds.height - axWindow.height) < 2,
     );
   const window = matched || normal.find((candidate) => contains(candidate.bounds, point));
   return window && contains(window.bounds, point)

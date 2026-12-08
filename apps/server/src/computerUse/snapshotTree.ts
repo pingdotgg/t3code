@@ -80,7 +80,10 @@ export const isOffscreen = (bounds: Rect | null, clip: Rect | null) =>
 /** The clip for an element's children. Windows and scroll areas clip their content. */
 export function childClip(axRole: string, bounds: Rect | null, clip: Rect | null): Rect | null {
   if ((axRole !== "AXWindow" && axRole !== "AXScrollArea") || !hasArea(bounds)) return clip;
-  return clip ? (intersect(bounds, clip) ?? clip) : bounds;
+  // A scroll area wholly outside its clip shows none of its content.
+  return clip
+    ? (intersect(bounds, clip) ?? { x: bounds.x, y: bounds.y, width: 0, height: 0 })
+    : bounds;
 }
 
 /** Lowercased words of a query; an element matches when it contains all of them. */
@@ -289,14 +292,16 @@ export function formatChanges(
     const old = before.get(element.ref);
     before.delete(element.ref);
     const line = formatElement(element);
+    const parent = parentsAfter.get(element.ref);
+    const reparented = old !== undefined && parentsBefore.get(element.ref) !== parent;
     if (old === undefined) lines.push(`+ ${formatElement(element, shared)}`);
-    else if (formatElement(old) === line) continue;
-    else if (
-      formatElement({ ...old, bounds: element.bounds }) === line &&
-      parentsBefore.get(element.ref) === parentsAfter.get(element.ref)
-    )
+    else if (formatElement(old) === line && !reparented) continue;
+    else if (formatElement({ ...old, bounds: element.bounds }) === line && !reparented)
       moved.push(element.ref);
-    else lines.push(`~ ${formatElement(element, shared)}`);
+    else
+      lines.push(
+        `~ ${formatElement(element, shared)}${reparented ? (parent === undefined ? " (now top level)" : ` (now under [${parent}])`) : ""}`,
+      );
   }
   if (before.size) lines.push(`removed: ${refRanges([...before.keys()])}`);
   if (moved.length) lines.push(`moved: ${refRanges(moved)}`);

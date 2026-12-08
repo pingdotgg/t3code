@@ -172,7 +172,7 @@ it("reports only what each Calculator key changed and never reuses a ref", () =>
   expect(changes(sum.elements, equals.elements)).toEqual([
     "Changes since the snapshot you acted on (~ changed, + new, moved: only position or size changed; other refs are unchanged):",
     '+       [28] group "Last Expression" @4900,88 210x29',
-    '~         [27] static_text "7+8" @5072,89 38x26',
+    '~         [27] static_text "7+8" @5072,89 38x26 (now under [28])',
     '+         [29] static_text "15" @5077,119 33x36',
     '+       [30] button "All Clear" {press} @4954,163 48x48',
     "removed: 26",
@@ -333,6 +333,28 @@ it("clips children to scroll areas so rows scrolled out of view are skipped", ()
   expect(childClip("AXGroup", { x: 0, y: 0, width: 10, height: 10 }, list)).toBe(list);
   expect(isOffscreen(null, list)).toBe(false);
   expect(isOffscreen({ x: 0, y: 0, width: 0, height: 0 }, list)).toBe(false);
+  // A scroll area wholly outside the window shows none of its rows.
+  const away = childClip("AXScrollArea", { x: 900, y: 0, width: 200, height: 200 }, window);
+  expect(isOffscreen({ x: 900, y: 10, width: 200, height: 20 }, away)).toBe(true);
+});
+
+it("reports an element that changed parent without moving on screen", () => {
+  const today = element({ role: "group", name: "Today", path: [0], depth: 1 });
+  const yesterday = element({ role: "group", name: "Yesterday", path: [1], depth: 1 });
+  const report = (group: number) =>
+    element({
+      role: "button",
+      name: "Report",
+      path: [group, 0],
+      depth: 2,
+      actions: ["press"],
+      bounds: { x: 0, y: 40, width: 100, height: 20 },
+    });
+  const before = numbered([today, report(0), yesterday]);
+  const after = carryRefs(before, [today, yesterday, report(1)], before.length + 1);
+  expect(changes(before, after.elements).slice(1)).toEqual([
+    '~     [2] button "Report" {press} @0,40 100x20 (now under [3])',
+  ]);
 });
 
 it("matches every query word against name, value and description", () => {

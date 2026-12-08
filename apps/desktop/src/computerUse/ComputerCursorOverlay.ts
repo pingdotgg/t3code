@@ -45,6 +45,8 @@ type Cursor = {
   glide: { readonly path: Glide; readonly startedAt: number } | undefined;
   visible: boolean;
   home: number | undefined;
+  /** Displays the current glide crosses, until it arrives at `home`. */
+  gliding: readonly number[];
   idleFiber: Fiber.Fiber<void> | undefined;
   readonly name: string;
   readonly tag: string;
@@ -139,8 +141,11 @@ export const listen: Effect.Effect<
   /** Hide overlay windows that no visible cursor rests on. */
   const hideIdleWindows = () => {
     const needed = new Set<number>();
-    for (const cursor of cursors.values())
-      if (cursor.visible && cursor.home !== undefined) needed.add(cursor.home);
+    for (const cursor of cursors.values()) {
+      if (!cursor.visible) continue;
+      if (cursor.home !== undefined) needed.add(cursor.home);
+      for (const id of cursor.gliding) needed.add(id);
+    }
     for (const [id, overlay] of overlays)
       if (!needed.has(id) && !overlay.window.isDestroyed()) overlay.window.hide();
   };
@@ -157,6 +162,7 @@ export const listen: Effect.Effect<
       glide: existing?.glide,
       visible: existing?.visible ?? false,
       home: existing?.home,
+      gliding: existing?.gliding ?? [],
       idleFiber: existing?.idleFiber,
       name,
       tag: sameName === 0 ? name : `${name} ${sameName + 1}`,
@@ -203,8 +209,12 @@ export const listen: Effect.Effect<
     };
     const cueMessage = request.cue ? CUE_LABELS[request.cue] : undefined;
     const cueLabel = cueMessage ? quote(m(cueMessage)) : "null";
+    const displays = Electron.screen
+      .getAllDisplays()
+      .filter((display) => intersects(box, display.bounds));
+    cursor.gliding = displays.map((display) => display.id);
     yield* Effect.forEach(
-      Electron.screen.getAllDisplays().filter((display) => intersects(box, display.bounds)),
+      displays,
       (display) =>
         Effect.gen(function* () {
           const overlay = overlayFor(display);
@@ -237,6 +247,7 @@ export const listen: Effect.Effect<
     cursor.idleFiber = yield* Effect.gen(function* () {
       // Once arrived, drop overlays on displays cursors only passed through.
       yield* Effect.sleep(durationMs + 50);
+      cursor.gliding = [];
       cursor.home = Electron.screen.getDisplayNearestPoint({
         x: Math.round(target.x),
         y: Math.round(target.y),

@@ -1,12 +1,20 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Native addon isolation requires a killable child process.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { ComputerUseError, WorkerResponse, type WorkerRequest } from "./protocol.ts";
+import {
+  captureFilePrefix,
+  ComputerUseError,
+  WorkerResponse,
+  type WorkerRequest,
+} from "./protocol.ts";
 
 export class Driver extends Context.Service<
   Driver,
@@ -44,6 +52,20 @@ const SPARE_IDLE_MS = 120_000;
 const READER_REQUESTS = 48;
 const READER_AGE_MS = 300_000;
 
+const removeCaptures = (workerPid: number) => {
+  const directory = NodeOS.tmpdir();
+  const prefix = captureFilePrefix(workerPid);
+  return NodeFSP.readdir(directory)
+    .then((names) =>
+      Promise.all(
+        names
+          .filter((name) => name.startsWith(prefix))
+          .map((name) => NodeFSP.rm(NodePath.join(directory, name), { force: true })),
+      ),
+    )
+    .catch(() => undefined);
+};
+
 function start(execPath: string, args: string[], env: NodeJS.ProcessEnv): Session {
   // No prompt or user text enters argv, nor inherited --watch/--inspect flags.
   const child = NodeChildProcess.spawn(execPath, [...args, "--session"], {
@@ -67,7 +89,11 @@ function start(execPath: string, args: string[], env: NodeJS.ProcessEnv): Sessio
     }),
   );
   let lifetime: ReturnType<typeof setTimeout> | undefined;
-  void closed.then(() => clearTimeout(lifetime));
+  void closed.then(() => {
+    clearTimeout(lifetime);
+    // A killed worker cannot delete a window capture it was still reading.
+    if (child.pid !== undefined) void removeCaptures(child.pid);
+  });
   child.on("error", () => stop(failure("worker_start")));
   child.stdin.on("error", () => stop(failure("worker_exit")));
   // Native error messages can contain app text; never relay or log stderr.

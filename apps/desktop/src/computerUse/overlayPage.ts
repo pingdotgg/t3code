@@ -77,14 +77,15 @@ function highlight(cur,bounds,strength,duration){
 function cue(cur,kind,label,bounds){
   if(label){
     cur.pill.textContent=label;
-    cur.pill.animate([{opacity:0,transform:"translateX(-3px)"},{opacity:1,transform:"none",offset:.12},{opacity:1,offset:.8},{opacity:0}],{duration:1500,easing:"ease-out"});
+    cur.pill.animate(reduce?[{opacity:1},{opacity:1,offset:.8},{opacity:0}]:[{opacity:0,transform:"translateX(-3px)"},{opacity:1,transform:"none",offset:.12},{opacity:1,offset:.8},{opacity:0}],{duration:1500,easing:"ease-out"});
   }
+  if(kind==="menu"||kind==="type")highlight(cur,bounds,1,1300);
+  else if(kind==="look")highlight(cur,bounds,.55,1100);
+  // Labels and highlights only fade; reduced motion skips presses, ripples and scroll arrows.
+  if(reduce)return;
   if(kind==="click"){press(cur,0);ripple(cur.r1,0,"#c79ff7");}
   else if(kind==="doubleClick"){press(cur,0);press(cur,220);ripple(cur.r1,0,"#c79ff7");ripple(cur.r2,220,"#8ecdf0");}
-  else if(kind==="rightClick"){press(cur,0);ripple(cur.r1,0,"#8ecdf0");}
-  else if(kind==="menu"){press(cur,0);ripple(cur.r1,0,"#8ecdf0");highlight(cur,bounds,1,1300);}
-  else if(kind==="type"){highlight(cur,bounds,1,1300);}
-  else if(kind==="look"){highlight(cur,bounds,.55,1100);}
+  else if(kind==="rightClick"||kind==="menu"){press(cur,0);ripple(cur.r1,0,"#8ecdf0");}
   else if(kind in SCROLL_ROTATION){
     const r="rotate("+SCROLL_ROTATION[kind]+"deg) ";
     cur.scroll.animate([{opacity:0,transform:r+"translateY(5px)"},{opacity:1,transform:r+"translateY(0)",offset:.3},{opacity:0,transform:r+"translateY(-7px)"}],{duration:650,iterations:2,easing:"ease-in-out"});

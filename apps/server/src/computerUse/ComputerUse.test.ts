@@ -103,6 +103,13 @@ it("presses a clicked element that lists press, and clicks exactly at x, y", () 
   expect(plan({ action: "click", x: 800, y: 300 })).toBe("invalid_point");
 });
 
+it("rejects a scroll that moves nowhere rather than paging up", () => {
+  expect(plan({ action: "scroll", ref: 1, deltaX: 0, deltaY: 0 })).toBe("invalid_input");
+  expect(plan({ action: "scroll", ref: 1, deltaY: -300 })).toMatchObject({
+    action: { kind: "scroll", dx: 0, dy: -300 },
+  });
+});
+
 it("performs a custom action by the title the snapshot shows", () => {
   const unread = "name:_mark as _unread\n_target:0x0\n_selector:(null)";
   const row = { ...seven, ref: 4, role: "row", name: "lunch?", actions: ["press", unread] };
@@ -458,7 +465,7 @@ it.effect("checks live settings before an existing session can act", () => {
   }).pipe(Effect.provide(setup(calls)));
 });
 
-it.effect("stops a batch when computer use is turned off while it runs", () => {
+it.effect("stops a batch or an app launch when computer use is turned off while it runs", () => {
   const calls: WorkerRequest[] = [];
   // The user turns computer use off while the first step's native work runs.
   const layer = ComputerUse.layer.pipe(
@@ -501,6 +508,14 @@ it.effect("stops a batch when computer use is turned off while it runs", () => {
     expect(result.error?.code).toBe("disabled");
     expect(result.snapshotError?.code).toBe("disabled");
     expect(calls.filter((call) => call.kind === "action")).toHaveLength(1);
+    yield* (yield* ServerSettings.ServerSettingsService)
+      .updateSettings({ enableAgentComputerAccess: true })
+      .pipe(Effect.orDie);
+    expect(yield* code(computer.open("a", { app: "Calculator", activate: false }))).toBe(
+      "disabled",
+    );
+    // The launched app is never read once access is off.
+    expect(calls.at(-1)?.kind).toBe("open");
   }).pipe(Effect.provide(layer));
 });
 
@@ -675,13 +690,39 @@ it.effect("expires snapshots and drops the app's observations after an uncertain
     ).toBe("snapshot_expired");
     expect(calls.filter((call) => call.kind === "action")).toHaveLength(1);
     // The action never touched another app, so a snapshot of one stays usable.
+    yield* computer.act("c", {
+      snapshotId: elsewhere.snapshotId,
+      steps: [{ ref: 1, action: "click" }],
+    });
+    expect(calls.filter((call) => call.kind === "action").map((call) => call.app)).toEqual([
+      "Calculator",
+      "Notes",
+    ]);
+  }).pipe(Effect.provide(setup(calls, true, true)));
+});
+
+it.effect("keeps each app's latest snapshot while the agent looks at another app", () => {
+  const calls: WorkerRequest[] = [];
+  return Effect.gen(function* () {
+    const computer = yield* ComputerUse.ComputerUse;
+    const calculator = yield* computer.snapshot("a", { app: "Calculator", includeImage: false });
+    const notes = yield* computer.snapshot("a", { app: "Notes", includeImage: false });
+    yield* computer.snapshot("a", { app: "Calculator", includeImage: false, root: 1 });
+    yield* computer.act("a", {
+      snapshotId: notes.snapshotId,
+      steps: [{ ref: 1, action: "click" }],
+    });
+    // A newer snapshot of the same app still replaces the older one.
     expect(
       yield* code(
-        computer.act("c", {
-          snapshotId: elsewhere.snapshotId,
+        computer.act("a", {
+          snapshotId: calculator.snapshotId,
           steps: [{ ref: 1, action: "click" }],
         }),
       ),
-    ).toBe("success");
-  }).pipe(Effect.provide(setup(calls, true, true)));
+    ).toBe("snapshot_expired");
+    expect(calls.filter((call) => call.kind === "action").map((call) => call.app)).toEqual([
+      "Notes",
+    ]);
+  }).pipe(Effect.provide(setup(calls)));
 });

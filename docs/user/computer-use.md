@@ -6,11 +6,11 @@ Let agents read and operate native macOS apps on the machine running your T3 Cod
 
 1. On a macOS environment, open **Settings → Devices → Computer use** and enable **Agent computer access**. Agents get the tools when their session next starts.
 2. Choose which apps agents may use: enable **Allow all computer apps**, or list exact app names in **Allowed computer apps**. An empty list allows no apps.
-3. Grant the T3 Code app **Accessibility** permission in macOS **System Settings → Privacy & Security**. T3 Code never grants or bypasses it for you. If agents still report missing permission after a T3 Code update while System Settings shows it on, remove T3 Code from that list and add it again.
+3. Grant the T3 Code app **Accessibility** permission in macOS **System Settings → Privacy & Security**. T3 Code never grants or bypasses it for you. If you start the environment with the `t3` command in a terminal, grant it to that terminal app instead, since macOS counts the terminal as the app asking. If agents still report missing permission after a T3 Code update while System Settings shows it on, remove T3 Code from that list and add it again.
 
 ## What agents can do
 
-Agents can open an allowed app, read its controls and menu bar, and act on them: press buttons, type, choose menu commands, scroll, and press keys and shortcuts. An agent can send up to 20 steps in one call. Each step checks that its control is still the one the agent saw, and the batch stops at the first change it cannot account for.
+Agents can open an allowed app, read its controls and menu bar, and act on them: press buttons, type, choose menu commands, scroll, and press keys and shortcuts. An agent can send up to 20 steps in one call. Each step aimed at a control checks that it is still the one the agent saw, and the batch stops at the first change it cannot account for. Typing or a key press with no control named goes to whatever has focus in the app.
 
 Almost everything runs in the background. The app stays behind your windows, your pointer does not move, keys go only to the target app, and if an app brings itself to the front while opening, T3 Code puts your app back in front. A few things need the app in front:
 
