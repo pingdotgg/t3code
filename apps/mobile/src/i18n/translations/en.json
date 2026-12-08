@@ -13705,5 +13705,6 @@
   "7277ba8fdbec9bf4": "paired directly",
   "e5b172ccc7d67441": "Paired directly",
   "58e50732a57c3e94": "Removed when you sign out of T3 Connect or switch accounts.",
-  "5a6ecd53c23f1ef1": [["address"], " · paired directly"]
+  "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
+  "d26940b4c84bc412": "Could not pair directly"
 }

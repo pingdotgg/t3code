@@ -22782,5 +22782,6 @@
   "4d46008614db6682": "Connect to this environment through T3 Connect before pairing directly.",
   "392aee0f679754d8": "You signed out of T3 Connect while pairing.",
   "7277ba8fdbec9bf4": "paired directly",
-  "cae9a2562d292fb2": "Removed when you sign out of T3 Connect or switch accounts."
+  "cae9a2562d292fb2": "Removed when you sign out of T3 Connect or switch accounts.",
+  "d26940b4c84bc412": "Could not pair directly"
 }

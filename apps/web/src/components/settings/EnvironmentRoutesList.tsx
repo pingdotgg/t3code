@@ -31,6 +31,11 @@ import {
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -43,6 +48,7 @@ import { usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function EnvironmentRoutesList({
   environment,
@@ -82,6 +88,19 @@ export function EnvironmentRoutesList({
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
+
+  const pairRouteAndReport = async (routeId: string) => {
+    const result = await pairDirectly({ environmentId: environment.environmentId, routeId });
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const failure = squashAtomCommandFailure(result);
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: gt`Could not pair directly`,
+        description: errorDisplayMessage(failure, messages) ?? undefined,
+      }),
+    );
+  };
 
   const confirmRemove = async (route: ConnectionRoute) => {
     const address = connectionRouteAddress(route);
@@ -133,11 +152,7 @@ ${{ address }}`,
                 onRemove={() => void confirmRemove(route)}
                 onPairDirectly={
                   canMintDirectPairing && isRelayLearnedRoute(route)
-                    ? () =>
-                        void pairDirectly({
-                          environmentId: environment.environmentId,
-                          routeId: connectionRouteId(route.target),
-                        })
+                    ? () => void pairRouteAndReport(connectionRouteId(route.target))
                     : null
                 }
               />

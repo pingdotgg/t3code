@@ -19,6 +19,11 @@ import {
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   AUTH_SCOPE_OPTIONS,
   sessionPermissionsUnavailableMessage,
@@ -129,6 +134,14 @@ export function EnvironmentRoutesSection({
       to += step;
     }
     return to;
+  };
+  const pairRouteAndReport = async (routeId: string) => {
+    const result = await pairDirectly({ environmentId, routeId });
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    Dialog.alert(
+      gt`Could not pair directly`,
+      errorDisplayMessage(squashAtomCommandFailure(result), messages) ?? undefined,
+    );
   };
   const confirmRemove = (route: ConnectionRoute) =>
     Dialog.alert(
@@ -242,7 +255,7 @@ export function EnvironmentRoutesSection({
             onRemove={canRemoveRoute(routes, route) ? () => confirmRemove(route) : undefined}
             onPairDirectly={
               canMintDirectPairing && isRelayLearnedRoute(route)
-                ? () => void pairDirectly({ environmentId, routeId: id })
+                ? () => void pairRouteAndReport(id)
                 : undefined
             }
           />
