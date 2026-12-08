@@ -11,6 +11,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import {
   decide,
   hasSensitiveActionWording,
@@ -266,7 +267,25 @@ const make = Effect.gen(function* () {
   const checkpoint = yield* PolicyCheckpoint.PolicyCheckpoint;
   const store = yield* VanatorStore.VanatorStore;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const executionLock = yield* Semaphore.make(1);
+
+  // The MCP capability is fixed when a provider session opens; the setting is the live master
+  // switch, so turning it off stops desktop actions in sessions that are already running.
+  const requireDesktopEnabled = serverSettings.getSettings.pipe(
+    Effect.map((settings) => settings.enableAgentDesktopAccess),
+    Effect.orElseSucceed(() => false),
+    Effect.flatMap((enabled) =>
+      enabled
+        ? Effect.void
+        : Effect.fail(
+            new DesktopToolError({
+              code: "capability_denied",
+              reason: "Agent desktop control is turned off in Settings.",
+            }),
+          ),
+    ),
+  );
 
   const callResolveApp = (name: string) =>
     runtime.callTool({ name: "VanatorResolveApp", arguments: { name } }).pipe(
@@ -767,6 +786,7 @@ const make = Effect.gen(function* () {
     function* (rawScope, tool, rawArgs) {
       // 1. Require desktop capability and an active run owned by the caller's provider instance.
       const scope = yield* requireDesktopCapability(rawScope);
+      yield* requireDesktopEnabled;
       const threadId = scope.thread.threadId;
       const parent = yield* threadManagement.getThreadRecords(threadId, ["runs"]).pipe(
         Effect.mapError(
@@ -830,6 +850,7 @@ const make = Effect.gen(function* () {
       // 6. Execute under the per-environment execution lock after re-verifying target identity.
       const result = yield* executionLock.withPermits(1)(
         Effect.gen(function* () {
+          yield* requireDesktopEnabled;
           const unchanged = yield* verifyTargetUnchanged(resolved.verify);
           if (!unchanged) {
             const riskClass = decide({

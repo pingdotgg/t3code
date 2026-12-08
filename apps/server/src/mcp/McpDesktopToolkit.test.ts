@@ -1,5 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, NodeId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  NodeId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,6 +16,7 @@ import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as DesktopActions from "../vanator/desktop/DesktopActions.ts";
 import * as DesktopRuntime from "../vanator/desktop/DesktopRuntime.ts";
 import * as PolicyCheckpoint from "../vanator/policy/PolicyCheckpoint.ts";
@@ -82,6 +90,7 @@ function makeHarness(options?: {
     readonly providerInstanceId: ProviderInstanceId;
   }>;
   readonly includeToolSearch?: boolean;
+  readonly disableDesktopDuringAuthorize?: boolean;
 }) {
   return Effect.gen(function* () {
     const events = yield* Ref.make<Array<string>>([]);
@@ -91,6 +100,7 @@ function makeHarness(options?: {
     >([]);
     const auditedRows = yield* Ref.make<Array<VanatorStore.AppendDesktopActionInput>>([]);
     const targetCallCount = yield* Ref.make(0);
+    const desktopEnabled = yield* Ref.make(true);
 
     const defaultPoint = (loc: readonly [number, number] = [100, 200]) => ({
       loc: [loc[0], loc[1]],
@@ -191,6 +201,7 @@ function makeHarness(options?: {
         Effect.gen(function* () {
           yield* Ref.update(events, (list) => [...list, `authorize:${input.tool}`]);
           yield* Ref.update(authorizedInputs, (list) => [...list, input]);
+          if (options?.disableDesktopDuringAuthorize) yield* Ref.set(desktopEnabled, false);
           return options?.allowAuthorize
             ? options.allowAuthorize(input)
             : { allowed: true, reason: "Allowed in test." };
@@ -201,6 +212,15 @@ function makeHarness(options?: {
       getLevel: () => Effect.succeed("write" as const),
       appendAction: (row) =>
         Ref.update(auditedRows, (list) => [...list, row]).pipe(Effect.as({} as never)),
+    });
+
+    const settingsLayer = Layer.mock(ServerSettings.ServerSettingsService)({
+      getSettings: Ref.get(desktopEnabled).pipe(
+        Effect.map((enabled) => ({
+          ...DEFAULT_SERVER_SETTINGS,
+          enableAgentDesktopAccess: enabled,
+        })),
+      ),
     });
 
     const runs = options?.activeRuns ?? [
@@ -229,7 +249,7 @@ function makeHarness(options?: {
     const fullLayer = registration.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(threadsLayer),
-      Layer.provide(Layer.mergeAll(runtimeLayer, checkpointLayer, storeLayer)),
+      Layer.provide(Layer.mergeAll(runtimeLayer, checkpointLayer, storeLayer, settingsLayer)),
     );
 
     return { fullLayer, events, authorizedInputs, runtimeCalls, auditedRows };
@@ -502,6 +522,34 @@ describe("McpDesktopToolkit", () => {
           expect(authorized[0]?.target).toEqual({ processName: "notepad.exe" });
           expect(authorized[0]?.launchIdentity).toBe("C:\\Windows\\System32\\notepad.exe");
           expect(executed[0]?.arguments).toEqual(authorized[0]?.args);
+        }),
+      ).pipe(Effect.provide(harness.fullLayer));
+    }),
+  );
+
+  it.effect("does not execute an approved action once desktop control is turned off", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ disableDesktopDuringAuthorize: true });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const server = yield* McpServer.McpServer;
+          const call = server
+            .callTool({ name: "desktop_click", arguments: { loc: [100, 200] } })
+            .pipe(
+              Effect.provideService(McpInvocationContext.McpInvocationContext, invocation()),
+              Effect.provideService(McpSchema.McpServerClient, client),
+            );
+
+          const approvedThenDisabled = yield* call;
+          expect(approvedThenDisabled.isError).toBe(true);
+          expect(textOf(approvedThenDisabled)).toContain("turned off");
+          expect(yield* Ref.get(harness.runtimeCalls)).toEqual([]);
+
+          const disabled = yield* call;
+          expect(disabled.isError).toBe(true);
+          expect(yield* Ref.get(harness.authorizedInputs)).toHaveLength(1);
+          expect(yield* Ref.get(harness.runtimeCalls)).toEqual([]);
         }),
       ).pipe(Effect.provide(harness.fullLayer));
     }),
