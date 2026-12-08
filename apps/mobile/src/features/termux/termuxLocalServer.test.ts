@@ -1,5 +1,11 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
+vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
+vi.mock("../../state/use-remote-environment-registry", () => ({
+  pairEnvironment: vi.fn(async () => ({ ok: true, error: null })),
+}));
 
 import type { SavedRemoteConnection } from "../../lib/connection";
 import {
