@@ -6,6 +6,7 @@ import {
   type DesktopBrowserEvent as DesktopBrowserEventType,
   type PreviewAutomationLoadError,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -44,6 +45,8 @@ const CAPTURE_DRAW_WAIT = "1 second";
 const PAINT_NUDGE_FIRST_MS = 250;
 /** A long wait, such as a page awaiting a timer, is prodded less often as it goes on. */
 const PAINT_NUDGE_LONGEST_MS = 2_000;
+/** Match the longest preview action wait. Each native prod can reset macOS display sleep. */
+const COMMAND_PAINT_BUDGET_NS = 60_000_000_000n;
 /** Electron's capture has no deadline and a cold guest can stall one, so a second may follow. */
 const PAINT_NUDGE_IN_FLIGHT = 2;
 /** Well inside the server's 10 s DESKTOP_ATTACH_TIMEOUT, for a first page that never reports it is up. */
@@ -230,6 +233,7 @@ export const make = Effect.gen(function* () {
     readonly key: DesktopBrowserTabKey;
     readonly size: { readonly width: number; readonly height: number } | null;
   }>();
+  const clock = yield* Clock.Clock;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const tabs = new Map<string, AttachedTab>();
   /** Threads whose agent turn runs, by the server's account. */
@@ -438,8 +442,10 @@ export const make = Effect.gen(function* () {
     tab.focusUses += 1;
     setFocusEmulation(tab, true);
     releaseFocusWhenIdle(tab);
-    // Dropping the hold, at a turn's end or a new document, stops the prods too.
-    return nudgedUntilSettled(tab, () => tab.focusPending.has(pending), work).finally(() => {
+    const deadline = clock.monotonicTimeNanosUnsafe() + COMMAND_PAINT_BUDGET_NS;
+    const needsFrame = () =>
+      tab.focusPending.has(pending) && clock.monotonicTimeNanosUnsafe() < deadline;
+    return nudgedUntilSettled(tab, needsFrame, work).finally(() => {
       if (!tab.focusPending.delete(pending)) return;
       tab.focusUses += 1;
       releaseFocusWhenIdle(tab);

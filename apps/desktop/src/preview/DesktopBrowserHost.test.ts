@@ -529,6 +529,33 @@ describe("DesktopBrowserHost", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("an unanswered command cannot keep capturing an idle preview", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+
+      yield* command(host, 1, "Runtime.evaluate");
+      yield* settle;
+      yield* TestClock.adjust("65 seconds");
+      const captures = debuggee.nativeCaptures();
+      expect(captures).toBeGreaterThan(0);
+      yield* TestClock.adjust("1 minute");
+      expect(debuggee.nativeCaptures()).toBe(captures);
+
+      // New work gets its own prods even while the old command is still unanswered.
+      yield* command(host, 2, "Page.captureScreenshot");
+      yield* settle;
+      debuggee.releaseFirst();
+      expect(yield* Queue.take(replies)).toBe(1);
+      yield* TestClock.adjust("250 millis");
+      expect(debuggee.nativeCaptures()).toBe(captures + 1);
+      debuggee.releaseFirst();
+      expect(yield* Queue.take(replies)).toBe(2);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("stops waiting on a screenshot the page navigated away from", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
