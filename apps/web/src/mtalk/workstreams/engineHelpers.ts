@@ -1,4 +1,4 @@
-import { threadKey } from "@t3tools/client-runtime/mtalk/workstreams";
+import { readWorkstreamTag, threadKey } from "@t3tools/client-runtime/mtalk/workstreams";
 import { dictionary } from "./dictionary";
 import type {
   EnvironmentId,
@@ -223,4 +223,17 @@ export function failBriefReads(
 ) {
   for (const name of remainingNames) reads.delete(JSON.stringify([id, name]));
   retryAt.set(`b:${id}`, now + 300_000);
+}
+
+/**
+ * Threads sent to `place`. Placed threads stay as rule anchors and existing names even without a
+ * digest (moved-away sources, older machines); unplaced ones need a digest to be sorted.
+ */
+export function placementInputThreads<
+  T extends Pick<WorkstreamThread, "environmentId" | "threadId" | "tags">,
+>(threads: readonly T[], digests: readonly Pick<WorkstreamDigest, "environmentId" | "threadId">[]) {
+  const digested = new Set(digests.map(threadKey));
+  return threads.filter(
+    (t) => readWorkstreamTag(t.tags) !== undefined || digested.has(threadKey(t)),
+  );
 }

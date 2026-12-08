@@ -18,6 +18,7 @@ import {
   briefReadPlan,
   failBriefReads,
   briefDigestsReady,
+  placementInputThreads,
 } from "./engineHelpers";
 import { dictionary } from "./dictionary";
 const decodeDigest = Schema.decodeSync(WorkstreamDigest);
@@ -361,4 +362,25 @@ it("retries both failed and skipped names after another machine consumes their r
   expect(briefReadPlan(names, [a, b], [a, b], reads, retryAt, rechecks, 330_000).requests).toEqual([
     { id: a, names },
   ]);
+});
+
+describe("placementInputThreads", () => {
+  it("keeps placed anchors without a digest and drops unplaced threads without one", () => {
+    const env = EnvironmentId.make("a");
+    const t = (id: string, tags: readonly string[]) => ({
+      environmentId: env,
+      threadId: ThreadId.make(id),
+      tags,
+    });
+    const movedAwaySource = t("source", ["ws:Release"]);
+    const modelPlacedOld = t("old", ["ws~:Uber POC"]);
+    const removed = t("removed", ["ws:-"]);
+    const unplacedNoDigest = t("pending", []);
+    const unplacedWithDigest = t("ready", []);
+    const kept = placementInputThreads(
+      [movedAwaySource, modelPlacedOld, removed, unplacedNoDigest, unplacedWithDigest],
+      [{ environmentId: env, threadId: ThreadId.make("ready") }],
+    ).map((x) => x.threadId);
+    expect(kept).toEqual(["source", "old", "removed", "ready"]);
+  });
 });

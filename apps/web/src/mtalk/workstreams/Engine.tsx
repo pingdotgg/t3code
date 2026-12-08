@@ -32,6 +32,7 @@ import {
   briefReadPlan,
   failBriefReads,
   briefDigestsReady,
+  placementInputThreads,
 } from "./engineHelpers";
 
 export function WorkstreamEngine() {
@@ -297,13 +298,7 @@ export function WorkstreamEngine() {
             const result = await place({
               environmentId: organizer,
               input: {
-                // Placed threads stay as rule anchors and existing names even without a digest
-                // (moved-away sources, older machines); unplaced ones need one to be sorted.
-                threads: data.threads.filter(
-                  (t) =>
-                    readWorkstreamTag(t.tags) !== undefined ||
-                    data.digests.some((d) => threadKey(d) === threadKey(t)),
-                ),
+                threads: placementInputThreads(data.threads, data.digests),
                 accounts: data.accounts,
                 digests: data.digests.filter((d) => eligibleKeys.has(threadKey(d))),
               },
