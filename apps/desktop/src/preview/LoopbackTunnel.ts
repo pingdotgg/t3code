@@ -31,6 +31,7 @@ import * as Socket from "effect/socket/Socket";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL } from "../ipc/channels.ts";
+import * as BrowserSession from "./BrowserSession.ts";
 
 const ACCESS_TIMEOUT = "15 seconds";
 const PROBE_TIMEOUT = "3 seconds";
@@ -38,6 +39,7 @@ const MAX_FORWARD_CONNECTIONS = 64;
 const CONNECT_TIMEOUT = "10 seconds";
 const OWNER_LOOKUP_TIMEOUT = "5 seconds";
 const EPHEMERAL_BIND_ATTEMPTS = 8;
+const MAX_PROXY_HEADER_BYTES = 16 * 1024;
 
 const REPLY_SUCCEEDED = 0;
 const REPLY_FAILURE = 1;
@@ -47,19 +49,41 @@ const REPLY_ADDRESS_NOT_SUPPORTED = 8;
 
 const socksReply = (code: number) => Uint8Array.of(5, code, 0, 1, 0, 0, 0, 0, 0, 0);
 
+const isLoopbackIp = (ip: NetAddress.IpAddress): boolean =>
+  NetAddress.isLoopback(NetAddress.toCanonical(ip));
+
+const isUnspecifiedIp = (ip: NetAddress.IpAddress): boolean =>
+  NetAddress.isUnspecified(NetAddress.toCanonical(ip));
+
+const normalizeHostLiteral = (typed: string): string => {
+  const trimmed = typed.replace(/\.$/, "");
+  const bracketed = /^\[([^\]]+)\]$/.exec(trimmed);
+  if (!bracketed) return trimmed;
+  return Result.match(NetAddress.ipFromString(bracketed[1]!), {
+    onSuccess: (ip) => (ip._tag === "Ipv6Address" ? NetAddress.formatIp(ip) : trimmed),
+    onFailure: () => trimmed,
+  });
+};
+
 // Chromium names the host as typed, so IP literals also arrive as domain names, and a fully
 // qualified `localhost.` keeps its trailing dot.
-const isLoopbackName = (typed: string) => {
-  const name = typed.replace(/\.$/, "");
+const isLoopbackName = (typed: string): boolean => {
+  const name = normalizeHostLiteral(typed.toLowerCase());
   return (
     name === "localhost" ||
     name.endsWith(".localhost") ||
     Result.match(NetAddress.ipFromString(name), {
-      onSuccess: NetAddress.isLoopback,
+      onSuccess: isLoopbackIp,
       onFailure: () => false,
     })
   );
 };
+
+const isUnspecifiedName = (typed: string): boolean =>
+  Result.match(NetAddress.ipFromString(normalizeHostLiteral(typed.toLowerCase())), {
+    onSuccess: isUnspecifiedIp,
+    onFailure: () => false,
+  });
 
 // `*://` matches only http and https, so WebSocket schemes are listed separately.
 const UNSPECIFIED_ADDRESS_URLS = ["http", "https", "ws", "wss"].flatMap((scheme) => [
@@ -78,7 +102,17 @@ const sendUnspecifiedToLocalhost = (
   callback({ redirectURL: url.toString() });
 };
 
-type SocksRequest = { readonly port: number } | { readonly refusal: number };
+type ExternalTarget = {
+  readonly kind: "external";
+  readonly host: string;
+  readonly ip: NetAddress.IpAddress | null;
+  readonly port: number;
+};
+
+type SocksRequest =
+  | { readonly kind: "loopback"; readonly port: number }
+  | ExternalTarget
+  | { readonly refusal: number };
 
 /** Undefined until the whole request has arrived. */
 const parseConnect = (data: Buffer): SocksRequest | undefined => {
@@ -86,18 +120,326 @@ const parseConnect = (data: Buffer): SocksRequest | undefined => {
   const addressType = data[3];
   const hostLength =
     addressType === 1 ? 4 : addressType === 4 ? 16 : addressType === 3 ? 1 + data[4]! : -1;
-  if (hostLength < 0) return { refusal: REPLY_ADDRESS_NOT_SUPPORTED };
+  if (hostLength < 0 || (addressType === 3 && data[4] === 0)) {
+    return { refusal: REPLY_ADDRESS_NOT_SUPPORTED };
+  }
   if (data.length < 4 + hostLength + 2) return undefined;
   if (data[0] !== 5 || data[1] !== 1) return { refusal: REPLY_COMMAND_NOT_SUPPORTED };
-  const host = data.subarray(4, 4 + hostLength);
-  const loopback =
-    addressType === 1
-      ? NetAddress.isLoopback(NetAddress.ipv4FromBytesUnsafe(host))
-      : addressType === 4
-        ? NetAddress.isLoopback(NetAddress.ipv6FromBytesUnsafe(host))
-        : isLoopbackName(host.subarray(1).toString("latin1").toLowerCase());
-  return loopback ? { port: data.readUInt16BE(4 + hostLength) } : { refusal: REPLY_NOT_ALLOWED };
+  const rawHost = data.subarray(4, 4 + hostLength);
+  const port = data.readUInt16BE(4 + hostLength);
+  if (port === 0) return { refusal: REPLY_NOT_ALLOWED };
+  if (addressType === 1 || addressType === 4) {
+    const ip =
+      addressType === 1
+        ? NetAddress.ipv4FromBytesUnsafe(rawHost)
+        : NetAddress.ipv6FromBytesUnsafe(rawHost);
+    if (isUnspecifiedIp(ip)) return { refusal: REPLY_NOT_ALLOWED };
+    return isLoopbackIp(ip)
+      ? { kind: "loopback", port }
+      : { kind: "external", host: NetAddress.formatIp(ip), ip, port };
+  }
+  const domain = rawHost.subarray(1).toString("latin1");
+  // Reject non-ASCII, control characters, whitespace, and URL authority delimiters so ATYP=3
+  // domains cannot inject HTTP CONNECT headers, truncate SOCKS4a names, or alter resolveProxy URLs.
+  if (/[^\x21-\x7e]|[/?#@\\]/.test(domain)) return { refusal: REPLY_NOT_ALLOWED };
+  const normalized = normalizeHostLiteral(domain.toLowerCase());
+  if (normalized.length === 0) return { refusal: REPLY_NOT_ALLOWED };
+  const parsedIp = NetAddress.ipFromString(normalized);
+  if (
+    /[[\]:]/.test(domain) &&
+    (Result.isFailure(parsedIp) || parsedIp.success._tag !== "Ipv6Address")
+  ) {
+    return { refusal: REPLY_NOT_ALLOWED };
+  }
+  if (isLoopbackName(normalized)) return { kind: "loopback", port };
+  if (isUnspecifiedName(normalized)) return { refusal: REPLY_NOT_ALLOWED };
+  return Result.isSuccess(parsedIp)
+    ? { kind: "external", host: NetAddress.formatIp(parsedIp.success), ip: parsedIp.success, port }
+    : { kind: "external", host: domain, ip: null, port };
 };
+
+class LoopbackTunnelExternalDialError extends Schema.TaggedError<LoopbackTunnelExternalDialError>()(
+  "LoopbackTunnelExternalDialError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+type SystemProxyDirective =
+  | { readonly kind: "direct" }
+  | { readonly kind: "http" | "https"; readonly host: string; readonly port: number }
+  | { readonly kind: "socks5" | "socks4" | "socks"; readonly host: string; readonly port: number };
+
+const parseHostPort = (raw: string): { readonly host: string; readonly port: number } | null => {
+  const bracketed = /^\[([^\]]+)\]:(\d+)$/.exec(raw);
+  if (bracketed) {
+    const host = bracketed[1]!;
+    const port = Number(bracketed[2]);
+    if (
+      Result.isFailure(NetAddress.ipv6FromString(host)) ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65_535
+    ) {
+      return null;
+    }
+    return { host, port };
+  }
+  const plain = /^([^:\s[\]]+):(\d+)$/.exec(raw);
+  if (!plain) return null;
+  const host = plain[1]!;
+  const port = Number(plain[2]);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) return null;
+  return { host, port };
+};
+
+/** Parses Chromium's semicolon-separated `resolveProxy` response into ordered upstream hops. */
+const parseSystemProxyChain = (proxyList: string): ReadonlyArray<SystemProxyDirective> => {
+  const tokens = proxyList
+    .split(";")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  if (tokens.length === 0) return [{ kind: "direct" }];
+  const directives: Array<SystemProxyDirective> = [];
+  for (const token of tokens) {
+    const [schemeRaw = "", targetRaw = "", ...rest] = token.split(/\s+/);
+    const scheme = schemeRaw.toUpperCase();
+    if (scheme === "DIRECT" && targetRaw.length === 0 && rest.length === 0) {
+      directives.push({ kind: "direct" });
+      continue;
+    }
+    if (rest.length > 0 || targetRaw.length === 0) continue;
+    const endpoint = parseHostPort(targetRaw);
+    if (endpoint === null) continue;
+    if (scheme === "PROXY" || scheme === "HTTP") {
+      directives.push({ kind: "http", ...endpoint });
+    } else if (scheme === "HTTPS") {
+      directives.push({ kind: "https", ...endpoint });
+    } else if (scheme === "SOCKS5") {
+      directives.push({ kind: "socks5", ...endpoint });
+    } else if (scheme === "SOCKS4") {
+      directives.push({ kind: "socks4", ...endpoint });
+    } else if (scheme === "SOCKS") {
+      directives.push({ kind: "socks", ...endpoint });
+    }
+  }
+  return directives;
+};
+
+const resolveProxyUrl = (target: ExternalTarget): string => {
+  const urlHost = NetAddress.formatUrlHostString(target.host);
+  if (target.port === 443) return `https://${urlHost}/`;
+  if (target.port === 80) return `http://${urlHost}/`;
+  return `http://${urlHost}:${target.port}/`;
+};
+
+interface BufferedPullState {
+  readonly pull: Effect.Effect<NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>;
+  buffer: Buffer;
+}
+
+// Helpers below run per-chunk inside the enclosing proxy-dialer span.
+const pullIntoBuffer = Effect.fnUntraced(function* (state: BufferedPullState) {
+  const chunks = yield* state.pull;
+  state.buffer = Buffer.concat([state.buffer, ...chunks]);
+});
+
+const readExactBytes = Effect.fnUntraced(function* (state: BufferedPullState, count: number) {
+  while (state.buffer.length < count) {
+    yield* pullIntoBuffer(state);
+  }
+  const slice = state.buffer.subarray(0, count);
+  state.buffer = state.buffer.subarray(count);
+  return slice;
+});
+
+const readHttpConnectHeaders = Effect.fnUntraced(function* (state: BufferedPullState) {
+  while (true) {
+    const end = state.buffer.indexOf("\r\n\r\n");
+    if (
+      end > MAX_PROXY_HEADER_BYTES ||
+      (end === -1 && state.buffer.length > MAX_PROXY_HEADER_BYTES)
+    ) {
+      return yield* new LoopbackTunnelExternalDialError({
+        reason: "HTTP proxy response headers exceeded size limit.",
+      });
+    }
+    if (end !== -1) {
+      const headerBlock = state.buffer.subarray(0, end).toString("latin1");
+      state.buffer = state.buffer.subarray(end + 4);
+      return headerBlock;
+    }
+    yield* pullIntoBuffer(state);
+  }
+});
+
+const finishBufferedUpstream = (
+  state: BufferedPullState,
+  writer: Socket.Writer,
+): {
+  readonly pull: Effect.Effect<NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>;
+  readonly writer: Socket.Writer;
+} => ({
+  pull: Effect.suspend(() => {
+    if (state.buffer.length > 0) {
+      const leftover = state.buffer;
+      state.buffer = Buffer.alloc(0);
+      return Effect.succeed([leftover] as NonEmptyReadonlyArray<Uint8Array>);
+    }
+    return state.pull;
+  }),
+  writer,
+});
+
+const portBytes = (port: number) => {
+  const bytes = Buffer.alloc(2);
+  bytes.writeUInt16BE(port);
+  return bytes;
+};
+
+const dialHttpConnectProxy = Effect.fn("LoopbackTunnel.dialHttpConnectProxy")(function* (
+  directive: { readonly kind: "http" | "https"; readonly host: string; readonly port: number },
+  target: ExternalTarget,
+) {
+  const socket =
+    directive.kind === "https"
+      ? yield* NodeSocket.makeTls({
+          host: directive.host,
+          port: directive.port,
+          ...(Result.isFailure(NetAddress.ipFromString(directive.host))
+            ? { servername: directive.host }
+            : {}),
+          openTimeout: CONNECT_TIMEOUT,
+        })
+      : yield* NodeSocket.makeNet({
+          host: directive.host,
+          port: directive.port,
+          openTimeout: CONNECT_TIMEOUT,
+        });
+  const state: BufferedPullState = {
+    pull: yield* Socket.readerBytes(socket),
+    buffer: Buffer.alloc(0),
+  };
+  const writer = yield* socket.writer;
+  const authority = `${NetAddress.formatUrlHostString(target.host)}:${target.port}`;
+  yield* writer.write(
+    new TextEncoder().encode(
+      `CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\nProxy-Connection: keep-alive\r\n\r\n`,
+    ),
+  );
+  const headerBlock = yield* readHttpConnectHeaders(state);
+  const statusLine = headerBlock.split("\r\n", 1)[0] ?? "";
+  const statusMatch = /^HTTP\/\d+\.\d+\s+(\d{3})(?:\s|$)/i.exec(statusLine);
+  const statusCode = statusMatch ? Number(statusMatch[1]) : null;
+  if (statusCode === null || statusCode < 200 || statusCode >= 300) {
+    return yield* new LoopbackTunnelExternalDialError({
+      reason:
+        statusCode !== null
+          ? `HTTP proxy CONNECT rejected with status ${statusCode}.`
+          : "HTTP proxy CONNECT returned an invalid status line.",
+    });
+  }
+  return finishBufferedUpstream(state, writer);
+});
+
+const dialSocks5Proxy = Effect.fn("LoopbackTunnel.dialSocks5Proxy")(function* (
+  proxy: { readonly host: string; readonly port: number },
+  target: ExternalTarget,
+) {
+  const socket = yield* NodeSocket.makeNet({
+    host: proxy.host,
+    port: proxy.port,
+    openTimeout: CONNECT_TIMEOUT,
+  });
+  const state: BufferedPullState = {
+    pull: yield* Socket.readerBytes(socket),
+    buffer: Buffer.alloc(0),
+  };
+  const writer = yield* socket.writer;
+  yield* writer.write(Uint8Array.of(5, 1, 0));
+  const greeting = yield* readExactBytes(state, 2);
+  if (greeting[0] !== 5 || greeting[1] !== 0) {
+    return yield* new LoopbackTunnelExternalDialError({
+      reason: "SOCKS5 proxy rejected unauthenticated greeting.",
+    });
+  }
+  const targetAddress =
+    target.ip === null
+      ? Buffer.concat([Uint8Array.of(3, target.host.length), Buffer.from(target.host, "ascii")])
+      : target.ip._tag === "Ipv4Address"
+        ? Uint8Array.of(1, ...NetAddress.ipv4ToOctets(target.ip))
+        : Uint8Array.of(4, ...NetAddress.ipv6ToOctets(target.ip));
+  yield* writer.write(
+    Buffer.concat([Uint8Array.of(5, 1, 0), targetAddress, portBytes(target.port)]),
+  );
+  const replyHeader = yield* readExactBytes(state, 4);
+  if (replyHeader[0] !== 5 || replyHeader[1] !== 0) {
+    return yield* new LoopbackTunnelExternalDialError({
+      reason: `SOCKS5 proxy CONNECT failed (${replyHeader[1]}).`,
+    });
+  }
+  const atyp = replyHeader[3];
+  if (atyp === 1) {
+    yield* readExactBytes(state, 6);
+  } else if (atyp === 4) {
+    yield* readExactBytes(state, 18);
+  } else if (atyp === 3) {
+    const lengthByte = yield* readExactBytes(state, 1);
+    yield* readExactBytes(state, lengthByte[0]! + 2);
+  } else {
+    return yield* new LoopbackTunnelExternalDialError({
+      reason: `SOCKS5 proxy returned unsupported address type ${atyp}.`,
+    });
+  }
+  return finishBufferedUpstream(state, writer);
+});
+
+const dialSocks4Proxy = Effect.fn("LoopbackTunnel.dialSocks4Proxy")(function* (
+  proxy: { readonly host: string; readonly port: number },
+  target: ExternalTarget,
+) {
+  if (target.ip?._tag === "Ipv6Address") {
+    return yield* new LoopbackTunnelExternalDialError({
+      reason: "SOCKS4 does not support IPv6 targets.",
+    });
+  }
+  const socket = yield* NodeSocket.makeNet({
+    host: proxy.host,
+    port: proxy.port,
+    openTimeout: CONNECT_TIMEOUT,
+  });
+  const state: BufferedPullState = {
+    pull: yield* Socket.readerBytes(socket),
+    buffer: Buffer.alloc(0),
+  };
+  const writer = yield* socket.writer;
+  const portBuf = portBytes(target.port);
+  const packet =
+    target.ip !== null
+      ? Buffer.concat([
+          Uint8Array.of(4, 1),
+          portBuf,
+          Uint8Array.from(NetAddress.ipv4ToOctets(target.ip)),
+          Uint8Array.of(0),
+        ])
+      : Buffer.concat([
+          Uint8Array.of(4, 1),
+          portBuf,
+          Uint8Array.of(0, 0, 0, 1, 0),
+          Buffer.from(target.host, "ascii"),
+          Uint8Array.of(0),
+        ]);
+  yield* writer.write(packet);
+  const reply = yield* readExactBytes(state, 8);
+  if (reply[0] !== 0 || reply[1] !== 90) {
+    return yield* new LoopbackTunnelExternalDialError({
+      reason: `SOCKS4 proxy CONNECT failed (${reply[1]}).`,
+    });
+  }
+  return finishBufferedUpstream(state, writer);
+});
 
 /** Answers the greeting and reads the CONNECT; undefined when the client offers no usable auth. */
 const readSocksRequest = Effect.fn("LoopbackTunnel.readSocksRequest")(function* (
@@ -334,6 +676,7 @@ export class LoopbackTunnel extends Context.Service<
 >()("@t3tools/desktop/preview/LoopbackTunnel") {}
 
 const make = Effect.gen(function* () {
+  const browserSession = yield* BrowserSession.BrowserSession;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const fileSystem = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
@@ -428,7 +771,67 @@ const make = Effect.gen(function* () {
       : yield* isOwnMacConnection(client, listener);
   });
 
-  /** Serves one SOCKS connection; never falls back to a direct local connection. */
+  const isOwnListenerEndpoint = (host: string, port: number) => {
+    if (!isLoopbackName(host) && !isUnspecifiedName(host)) return false;
+    for (const listenerPort of listenerPorts.values()) {
+      if (listenerPort === port) return true;
+    }
+    return false;
+  };
+
+  const dialDirective = Effect.fn("LoopbackTunnel.dialDirective")(function* (
+    directive: Exclude<SystemProxyDirective, { readonly kind: "socks" }>,
+    target: ExternalTarget,
+  ) {
+    if (directive.kind === "direct") {
+      const socket = yield* NodeSocket.makeNet({
+        host: target.host,
+        port: target.port,
+        openTimeout: CONNECT_TIMEOUT,
+      });
+      return { pull: yield* Socket.readerBytes(socket), writer: yield* socket.writer };
+    }
+    if (isOwnListenerEndpoint(directive.host, directive.port)) {
+      return yield* new LoopbackTunnelExternalDialError({
+        reason: "System proxy resolves to loopback tunnel listener.",
+      });
+    }
+    if (directive.kind === "http" || directive.kind === "https") {
+      return yield* dialHttpConnectProxy(directive, target);
+    }
+    if (directive.kind === "socks5") {
+      return yield* dialSocks5Proxy(directive, target);
+    }
+    return yield* dialSocks4Proxy(directive, target);
+  });
+
+  const dialExternal = Effect.fn("LoopbackTunnel.dialExternal")(function* (target: ExternalTarget) {
+    const scope = yield* Effect.scope;
+    const proxyList = yield* browserSession.resolveSystemProxy(resolveProxyUrl(target));
+    const directives = parseSystemProxyChain(proxyList).flatMap((directive) =>
+      directive.kind === "socks"
+        ? ([
+            { kind: "socks5", host: directive.host, port: directive.port },
+            { kind: "socks4", host: directive.host, port: directive.port },
+          ] as const)
+        : ([directive] as const),
+    );
+    for (const directive of directives) {
+      const attemptScope = yield* Scope.fork(scope);
+      const outcome = yield* dialDirective(directive, target).pipe(
+        Effect.timeout(CONNECT_TIMEOUT),
+        Scope.provide(attemptScope),
+        Effect.result,
+      );
+      if (Result.isSuccess(outcome)) return outcome.success;
+      yield* Scope.close(attemptScope, Exit.void);
+    }
+    return yield* new LoopbackTunnelExternalDialError({
+      reason: "All resolved system proxy hops failed.",
+    });
+  });
+
+  /** Serves one SOCKS connection; loopback stays tunnelled while external traffic follows the OS proxy. */
   const serve = (environmentId: string) =>
     Effect.fn("LoopbackTunnel.serve")(
       function* (socket: Socket.Socket) {
@@ -439,9 +842,14 @@ const make = Effect.gen(function* () {
         const request = yield* readSocksRequest(pull, writer);
         if (request === undefined) return;
         if ("refusal" in request) return yield* writer.write(socksReply(request.refusal));
-        const tunnelUrl = yield* requestAccess(environmentId);
-        if (tunnelUrl === null) return yield* writer.write(socksReply(REPLY_FAILURE));
-        const destination = yield* dialDestination(tunnelUrl, request.port).pipe(Effect.option);
+        const destination =
+          request.kind === "external"
+            ? yield* dialExternal(request).pipe(Effect.option)
+            : yield* Effect.gen(function* () {
+                const tunnelUrl = yield* requestAccess(environmentId);
+                if (tunnelUrl === null) return Option.none();
+                return yield* dialDestination(tunnelUrl, request.port).pipe(Effect.option);
+              });
         if (Option.isNone(destination)) return yield* writer.write(socksReply(REPLY_FAILURE));
         yield* writer.write(socksReply(REPLY_SUCCEEDED));
         return yield* Effect.raceFirst(
@@ -667,14 +1075,14 @@ const make = Effect.gen(function* () {
             : {
                 mode: "fixed_servers",
                 proxyRules: `socks5://127.0.0.1:${port}`,
-                // Chromium never asks a PAC script about loopback hosts, so the split is done
-                // here: `*` sends everything direct, and the later `<-loopback>` takes loopback
-                // back out of that bypass, along with link-local, which the CIDRs return. The
-                // last matching rule wins. A fixed proxy has no direct retry.
-                proxyBypassRules: "*,<-loopback>,169.254.0.0/16,fe80::/10",
+                // Chromium ignores PAC scripts for loopback hosts, and fixed_servers bypasses go
+                // DIRECT instead of using the OS proxy. Bypass only link-local addresses so
+                // external traffic enters this listener and follows the resolved system proxy.
+                proxyBypassRules: "<-loopback>,169.254.0.0/16,fe80::/10",
               },
         );
-        // The bypass rules don't cover the unspecified address, so it would reach this machine.
+        // Redirect unspecified addresses to localhost so they route through the tunnel instead of
+        // being rejected by parseConnect.
         if (port === null) session.webRequest.onBeforeRequest(null);
         else {
           session.webRequest.onBeforeRequest(
