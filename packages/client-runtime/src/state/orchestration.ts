@@ -274,5 +274,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
+    // Read to learn whether a group is empty, so never served from cache.
+    threadGroupThreadIds: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:thread-group-thread-ids",
+      tag: ORCHESTRATION_V2_WS_METHODS.getThreadGroupThreadIds,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
   };
 }

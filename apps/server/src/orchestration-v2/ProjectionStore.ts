@@ -605,6 +605,8 @@ export interface ShellSnapshotOptions {
    */
   readonly familyOf?: ThreadId;
   readonly worktreePath?: string;
+  /** Only the threads in this thread group. */
+  readonly groupId?: string;
   readonly threadIds?: ReadonlyArray<ThreadId>;
 }
 
@@ -1444,6 +1446,7 @@ type ShellThreadRow = {
   readonly payload_json: string;
   readonly forked_from_run_source_thread_id: string | null;
   readonly worktree_path: string | null;
+  readonly group_id: string | null;
   readonly latest_run_id: string | null;
   readonly latest_run_status: string | null;
   readonly latest_run_requested_at: string | null;
@@ -10487,6 +10490,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ELSE NULL
               END AS forked_from_run_source_thread_id,
               json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
+              json_extract(t.payload_json, '$.group.id') AS group_id,
               presented.run_id AS latest_run_id,
               presented.status AS latest_run_status,
               presented.requested_at AS latest_run_requested_at,
@@ -11473,9 +11477,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           : normalizeProjectPathForComparison(options.worktreePath);
       const targetThreadRows = (yield* selectShellThreadRows(undefined, options)).filter(
         (row) =>
-          worktreeKey === undefined ||
-          (row.worktree_path !== null &&
-            normalizeProjectPathForComparison(row.worktree_path) === worktreeKey),
+          (worktreeKey === undefined ||
+            (row.worktree_path !== null &&
+              normalizeProjectPathForComparison(row.worktree_path) === worktreeKey)) &&
+          (options?.groupId === undefined || row.group_id === options.groupId),
       );
       const targetThreadIds = new Set(targetThreadRows.map((row) => ThreadId.make(row.thread_id)));
       const rowsByThreadId = new Map(

@@ -789,23 +789,24 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(hydrated.logicalProjectDraftThreadKeyByLogicalProjectKey[logicalKey]).toBe(draftId);
   });
 
-  it("follows a draft's group as its threads change, wherever the change came from", () => {
+  it("follows a draft's group as its threads change, wherever the change came from", async () => {
     const group = { id: "group-1", name: "Launch" };
     const logicalKey = scopedProjectKey(projectRef);
-    const member: { environmentId: EnvironmentId; id: ThreadId; group: ThreadGroup | null } = {
-      environmentId: projectRef.environmentId,
-      id: ThreadId.make("member"),
-      group,
-    };
     const registry = AtomRegistry.make();
     onTestFinished(() => registry.dispose());
-    const threadsAtom = Atom.make<ReadonlyArray<typeof member>>([member]);
-    let groupsEnabled = true;
+    const threadsAtom = Atom.make<ReadonlyArray<{ group: ThreadGroup | null }>>([{ group }]);
+    // What the machines answer: an older settled or archived member is in no shell.
+    let unloadedMember = true;
+    const answers: Array<Promise<boolean>> = [];
     onTestFinished(
       subscribeDraftThreadGroups({
         registry,
         threadShellsAtom: threadsAtom,
-        threadGroupsEnabled: () => groupsEnabled,
+        isEmpty: (groupId) => {
+          expect(groupId).toBe(group.id);
+          answers.push(Promise.resolve(!unloadedMember));
+          return answers.at(-1)!;
+        },
       }),
     );
     const store = useComposerDraftStore.getState();
@@ -816,19 +817,21 @@ describe("composerDraftStore project draft thread mapping", () => {
     });
     const draftGroup = () => useComposerDraftStore.getState().getDraftSession(otherDraftId)?.group;
 
-    registry.set(threadsAtom, [{ ...member, group: { ...group, name: "Ship" } }]);
+    registry.set(threadsAtom, [{ group: { ...group, name: "Ship" } }]);
     expect(draftGroup()).toEqual({ id: group.id, name: "Ship" });
+    registry.set(threadsAtom, [{ group }]);
 
-    // An unloaded member may still be in the group, and so may one whose machine hides groups.
-    registry.set(threadsAtom, []);
-    registry.set(threadsAtom, [member]);
-    groupsEnabled = false;
-    registry.set(threadsAtom, [{ ...member, group: null }]);
+    // The last loaded member leaves while an unloaded one is still in the group.
+    registry.set(threadsAtom, [{ group: null }]);
+    expect(answers).toHaveLength(1);
+    await answers[0];
     expect(draftGroup()).toEqual(group);
 
-    groupsEnabled = true;
-    registry.set(threadsAtom, [member]);
-    registry.set(threadsAtom, [{ ...member, group: null }]);
+    unloadedMember = false;
+    registry.set(threadsAtom, [{ group }]);
+    registry.set(threadsAtom, []);
+    expect(answers).toHaveLength(2);
+    await answers[1];
     const next = useComposerDraftStore.getState();
     expect(draftGroup()).toBeUndefined();
     expect(next.getDraftSessionByLogicalProjectKey(logicalKey, group.id)).toBeNull();

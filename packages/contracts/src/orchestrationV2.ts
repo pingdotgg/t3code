@@ -4542,6 +4542,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadTitles: "orchestration.getThreadTitles",
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
+  getThreadGroupThreadIds: "orchestration.getThreadGroupThreadIds",
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
@@ -4835,6 +4836,21 @@ export const OrchestrationV2WorktreeThreadIds = Schema.Struct({
   threadIds: Schema.Array(ThreadId),
 });
 export type OrchestrationV2WorktreeThreadIds = typeof OrchestrationV2WorktreeThreadIds.Type;
+
+export const OrchestrationV2GetThreadGroupThreadIdsInput = Schema.Struct({
+  groupId: TrimmedNonEmptyString,
+});
+export type OrchestrationV2GetThreadGroupThreadIdsInput =
+  typeof OrchestrationV2GetThreadGroupThreadIdsInput.Type;
+
+/**
+ * Every thread of this environment in a thread group, including the archived and older settled
+ * threads a shell leaves out. An older server has no such method, so a failed call says nothing.
+ */
+export const OrchestrationV2ThreadGroupThreadIds = Schema.Struct({
+  threadIds: Schema.Array(ThreadId),
+});
+export type OrchestrationV2ThreadGroupThreadIds = typeof OrchestrationV2ThreadGroupThreadIds.Type;
 
 export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   threadId: ThreadId,
@@ -5359,6 +5375,10 @@ export const OrchestrationV2RpcSchemas = {
   getWorktreeThreadIds: {
     input: OrchestrationV2GetWorktreeThreadIdsInput,
     output: OrchestrationV2WorktreeThreadIds,
+  },
+  getThreadGroupThreadIds: {
+    input: OrchestrationV2GetThreadGroupThreadIdsInput,
+    output: OrchestrationV2ThreadGroupThreadIds,
   },
   getOlderSettledThreads: {
     input: OrchestrationV2GetOlderSettledThreadsInput,

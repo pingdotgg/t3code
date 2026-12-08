@@ -28,6 +28,8 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ThreadFamily,
   OrchestrationV2WorktreeThreadIds,
+  OrchestrationV2ThreadGroupThreadIds,
+  type ThreadGroup,
   EnvironmentId,
   EventId,
   GitManagerError,
@@ -5041,6 +5043,7 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
 const omittableShellTags = [
   ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
   ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds,
+  ORCHESTRATION_V2_WS_METHODS.getThreadGroupThreadIds,
 ] as const;
 const omittableShellRpcs = WsRpcGroup.omit(
   ...[...WsRpcGroup.requests.keys()].filter(
@@ -5063,6 +5066,9 @@ const decodeWireThreadFamily = Schema.decodeUnknownEffect(
 const decodeWireWorktreeThreadIds = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2WorktreeThreadIds),
 );
+const decodeWireThreadGroupThreadIds = Schema.decodeUnknownEffect(
+  Schema.toCodecJson(OrchestrationV2ThreadGroupThreadIds),
+);
 
 const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(function* (input: {
   readonly id: ThreadId;
@@ -5071,6 +5077,7 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
   readonly parentThreadId?: ThreadId | null;
   readonly rootThreadId?: ThreadId;
   readonly worktreePath?: string | null;
+  readonly group?: ThreadGroup;
   readonly archived?: boolean;
   readonly deleted?: boolean;
 }) {
@@ -5089,6 +5096,7 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
     interactionMode: "default",
     branch: null,
     worktreePath: input.worktreePath ?? null,
+    ...(input.group ? { group: input.group } : {}),
     activeProviderThreadId: null,
     lineage: {
       parentThreadId,
@@ -5364,6 +5372,54 @@ it.effect("getWorktreeThreadIds returns both active and archived threads owning 
       }),
     );
     assert.deepEqual(archivedOnlyResult.threadIds, [archivedOnlyOwnerId]);
+  }).pipe(Effect.provide(Layer.fresh(layerOmittableShellTest)), Effect.scoped),
+);
+
+it.effect("getThreadGroupThreadIds returns a group's active and archived threads", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:group-members");
+    const instanceId = ProviderInstanceId.make("codex-group-instance");
+    const group = { id: "group-launch", name: "Launch" };
+    const activeMemberId = ThreadId.make("thread:group-active");
+    const archivedMemberId = ThreadId.make("thread:group-archived");
+
+    yield* seedOmittableShellThread({ id: activeMemberId, projectId, instanceId, group });
+    yield* seedOmittableShellThread({
+      id: archivedMemberId,
+      projectId,
+      instanceId,
+      group,
+      archived: true,
+    });
+    yield* seedOmittableShellThread({
+      id: ThreadId.make("thread:group-deleted"),
+      projectId,
+      instanceId,
+      group,
+      deleted: true,
+    });
+    yield* seedOmittableShellThread({
+      id: ThreadId.make("thread:group-other"),
+      projectId,
+      instanceId,
+      group: { id: "group-other", name: "Other" },
+    });
+    yield* seedOmittableShellThread({
+      id: ThreadId.make("thread:group-none"),
+      projectId,
+      instanceId,
+    });
+
+    const call = yield* makeOmittableShellWireCaller();
+    const members = yield* decodeWireThreadGroupThreadIds(
+      yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadGroupThreadIds, { groupId: group.id }),
+    );
+    assert.deepEqual(members.threadIds.toSorted(), [activeMemberId, archivedMemberId].toSorted());
+
+    const empty = yield* decodeWireThreadGroupThreadIds(
+      yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadGroupThreadIds, { groupId: "group-gone" }),
+    );
+    assert.deepEqual(empty.threadIds, []);
   }).pipe(Effect.provide(Layer.fresh(layerOmittableShellTest)), Effect.scoped),
 );
 
