@@ -130,6 +130,8 @@ private constructor(
       }
     }
 
+  // Android's status title draws no symbol, only the spinner.
+  override var statusSymbol: String = ""
   override var statusColor: String = ""
   override var statusIconColor: String = ""
 
