@@ -130,6 +130,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.on(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
   },
+  setNotchState: (state) => ipcRenderer.invoke(IpcChannels.SET_NOTCH_STATE_CHANNEL, state),
+  onNotchAction: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, action: unknown) => {
+      if (typeof action !== "object" || action === null) return;
+      listener(action as Parameters<typeof listener>[0]);
+    };
+    ipcRenderer.on(IpcChannels.NOTCH_ACTION_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.NOTCH_ACTION_CHANNEL, handler);
+  },
   onTrackpadScrollBegin: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.TRACKPAD_SCROLL_BEGIN_CHANNEL, handler);
