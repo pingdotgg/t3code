@@ -11639,6 +11639,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const PENDING_ITEMS_INDEX = sql.literal(
       "INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx",
     );
+    // Matches migration 098's partial index on provider threads with pending background tasks.
+    const providerThreadHasPendingTasksSql = sql`
+      CASE WHEN json_valid(provider_thread.payload_json)
+        THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
+        ELSE 0 END
+    `;
     const mayBeLiveSql = sql`
       t.thread_id IN (
         SELECT r.thread_id FROM orchestration_v2_projection_runs r
@@ -11670,9 +11676,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       OR t.thread_id IN (
         SELECT provider_thread.thread_id
         FROM orchestration_v2_projection_provider_threads provider_thread
-        WHERE CASE WHEN json_valid(provider_thread.payload_json)
-          THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
-          ELSE 0 END
+        WHERE ${providerThreadHasPendingTasksSql}
       )
       -- Only a thread with a pull request link reads its payload. CASE, not AND: SQLite
       -- 3.50 evaluates both AND operands here.
@@ -11741,7 +11745,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       json_each(CASE WHEN json_valid(provider_thread.payload_json)
                         THEN provider_thread.payload_json ELSE '{}' END,
                         '$.pendingBackgroundTasks') task
-                    WHERE json_extract(task.value, '$.needsUserAction') = 1
+                    WHERE ${providerThreadHasPendingTasksSql}
+                      AND json_extract(task.value, '$.needsUserAction') = 1
                   )
               `;
               if (candidates.length === 0) {
