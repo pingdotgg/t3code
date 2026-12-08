@@ -162,9 +162,9 @@ function AppPagesGroup(props: {
                         />
                       }
                     >
-                      <span className="flex-1 truncate">{row.title}</span>
+                      <span className="max-w-full shrink-0 truncate">{row.title}</span>
                       {row.subtitle === undefined ? null : (
-                        <span className="shrink-0 truncate text-muted-foreground text-xs">
+                        <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
                           {row.subtitle}
                         </span>
                       )}
