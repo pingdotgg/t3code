@@ -225,9 +225,9 @@ export const make = Effect.gen(function* () {
   // The loopback address Serve proxies to, as the server publishes it at startup.
   const serveTarget = {
     host:
-      config.host === undefined || config.host === "" || isWildcardHost(config.host)
-        ? "127.0.0.1"
-        : config.host.replace(/^\[|\]$/gu, ""),
+      config.host && !isWildcardHost(config.host)
+        ? config.host.replace(/^\[|\]$/gu, "")
+        : "127.0.0.1",
     port: config.port,
   };
   /**
