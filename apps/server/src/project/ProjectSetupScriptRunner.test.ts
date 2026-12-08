@@ -183,6 +183,8 @@ describe("ProjectSetupScriptRunner", () => {
     ["/bin/zsh", "printf '%s' done\\;", " printf '%s' done\\;\r"],
     ["/bin/zsh", "vp i # deps", " vp i # deps\r"],
     ["/bin/zsh", "echo a#b", " echo a#b && exit\r"],
+    ["/bin/zsh", 'echo "Build # 1"', ' echo "Build # 1" && exit\r'],
+    ["/bin/zsh", "echo 'it # x' # note", " echo 'it # x' # note\r"],
     ["/bin/zsh", "sleep 1 &", " sleep 1 &\r"],
     ["/opt/homebrew/bin/nu", "vp i", " vp i\r"],
     ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "vp i", " vp i && exit\r"],

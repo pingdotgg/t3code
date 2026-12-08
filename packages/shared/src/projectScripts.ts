@@ -72,15 +72,37 @@ export function projectScriptTerminalInput(
   return ` ${options?.closeOnSuccess ? closeOnSuccessCommand(command) : command}\r`;
 }
 
+/** True when the line has a `#` comment outside quotes, or a quote that never closes. */
+function hasCommentOrOpenQuote(line: string): boolean {
+  let quote: string | null = null;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (quote === "'") {
+      if (char === "'") quote = null;
+    } else if (char === "\\") {
+      index += 1;
+    } else if (quote === '"') {
+      if (char === '"') quote = null;
+    } else if (char === "'" || char === '"') {
+      quote = char;
+    } else if (char === "#" && (index === 0 || /\s/.test(line[index - 1] ?? ""))) {
+      return true;
+    }
+  }
+  return quote !== null;
+}
+
 /**
  * The shell exiting ends the session, and clients close a terminal whose shell exits.
- * A trailing `;` would leave `; && exit`, which shells reject. Commands that may hold a
- * comment (it would swallow the exit), span lines (a heredoc delimiter must stay alone),
- * or end in a backslash escape or a background `&` are left alone and stay open.
+ * A trailing `;` would leave `; && exit`, which shells reject. Commands with a comment
+ * (it would swallow the exit) or an open quote, multiline ones (a heredoc delimiter must
+ * stay alone), and ones ending in a backslash escape or a background `&` stay open.
  */
 function closeOnSuccessCommand(command: string): string {
   const trimmed = command.replace(/[\s;]+$/, "");
-  return /(^|\s)#|[\r\n]|[\\&]$/.test(trimmed) ? command : `${trimmed} && exit`;
+  return /[\r\n]|[\\&]$/.test(trimmed) || hasCommentOrOpenQuote(trimmed)
+    ? command
+    : `${trimmed} && exit`;
 }
 
 /** Applies {@link closeOnSuccessCommand} to one typed line that ends in Enter. */
