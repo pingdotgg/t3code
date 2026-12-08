@@ -71,10 +71,31 @@ const threadShell = vi.hoisted(() => ({
 }));
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
+const serverConfigLoaded = vi.hoisted(() => ({ current: true }));
+const sandboxMocks = vi.hoisted(() => ({
+  wakeable: null as {
+    readonly hostEnvironmentId: EnvironmentId;
+    readonly sandboxEnvironmentId: EnvironmentId;
+    readonly sandboxName: string;
+    readonly sleepState: "awake" | "asleep" | "waking" | "deleted" | null;
+    readonly connectionPhase: "connected" | "offline" | null;
+  } | null,
+  wakeExistingSandboxEnvironment: vi.fn(async (_input: unknown) => {}),
+  armSandboxAutoSleepForThread: vi.fn(),
+  cancelSandboxAutoSleepForThread: vi.fn(),
+  maybeSleepSandboxAfterSettlingThread: vi.fn(async () => false),
+}));
 const waitForThreadShell = vi.hoisted(() => vi.fn(async (_ref: unknown) => true));
+vi.mock("../state/sandbox", () => ({
+  armSandboxAutoSleepForThread: sandboxMocks.armSandboxAutoSleepForThread,
+  cancelSandboxAutoSleepForThread: sandboxMocks.cancelSandboxAutoSleepForThread,
+  maybeSleepSandboxAfterSettlingThread: sandboxMocks.maybeSleepSandboxAfterSettlingThread,
+  resolveWakeableSandboxForEnvironment: () => sandboxMocks.wakeable,
+  wakeExistingSandboxEnvironment: sandboxMocks.wakeExistingSandboxEnvironment,
+}));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
-  readEnvironmentServerConfigLoaded: () => true,
+  readEnvironmentServerConfigLoaded: () => serverConfigLoaded.current,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
   waitForThreadShell,
 }));
@@ -131,6 +152,12 @@ beforeEach(() => {
   threadShell.unsettledAt = null;
   threadShell.snoozedUntil = null;
   shellLoaded.current = true;
+  serverConfigLoaded.current = true;
+  sandboxMocks.wakeable = null;
+  sandboxMocks.wakeExistingSandboxEnvironment.mockReset().mockResolvedValue(undefined);
+  sandboxMocks.armSandboxAutoSleepForThread.mockReset();
+  sandboxMocks.cancelSandboxAutoSleepForThread.mockReset();
+  sandboxMocks.maybeSleepSandboxAfterSettlingThread.mockReset().mockResolvedValue(false);
 });
 afterEach(() => {
   vi.runAllTimers();
@@ -508,4 +535,48 @@ describe("archive and delete Undo expiry", () => {
       expect(commands.unarchive).not.toHaveBeenCalled();
     },
   );
+
+  it("wakes a sleeping sandbox automatically before unsettling a thread", async () => {
+    serverConfigLoaded.current = false;
+    sandboxMocks.wakeable = {
+      hostEnvironmentId: EnvironmentId.make("host-env"),
+      sandboxEnvironmentId: target.environmentId,
+      sandboxName: "sbx-sleepy",
+      sleepState: "asleep",
+      connectionPhase: "offline",
+    };
+    const actions = useThreadActions();
+    const result = await actions.unsettleThread(target);
+
+    expect(result._tag).toBe("Success");
+    expect(sandboxMocks.wakeExistingSandboxEnvironment).toHaveBeenCalledExactlyOnceWith({
+      hostEnvironmentId: EnvironmentId.make("host-env"),
+      sandboxName: "sbx-sleepy",
+      sandboxEnvironmentId: target.environmentId,
+    });
+    expect(commands.unsettle).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, reason: "user" },
+    });
+    expect(sandboxMocks.wakeExistingSandboxEnvironment.mock.invocationCallOrder[0]).toBeLessThan(
+      commands.unsettle.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("does not unsettle if waking the sleeping sandbox fails", async () => {
+    serverConfigLoaded.current = false;
+    sandboxMocks.wakeable = {
+      hostEnvironmentId: EnvironmentId.make("host-env"),
+      sandboxEnvironmentId: target.environmentId,
+      sandboxName: "sbx-sleepy",
+      sleepState: "asleep",
+      connectionPhase: "offline",
+    };
+    sandboxMocks.wakeExistingSandboxEnvironment.mockRejectedValueOnce(new Error("wake failed"));
+    const actions = useThreadActions();
+    const result = await actions.unsettleThread(target);
+
+    expect(result._tag).toBe("Failure");
+    expect(commands.unsettle).not.toHaveBeenCalled();
+  });
 });

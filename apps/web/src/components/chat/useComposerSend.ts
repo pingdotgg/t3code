@@ -96,7 +96,7 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
-import type { SandboxComposerSendPayload } from "./sandboxDispatchStore";
+import type { SandboxComposerSendPayload, SandboxWakeSendPayload } from "./sandboxDispatchStore";
 import { isSandboxEnvironmentId } from "../../state/sandbox";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import {
@@ -227,19 +227,6 @@ type DraftEnvironmentRouting = ReturnType<typeof useDraftEnvironmentRouting>;
 type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
 type TimelineFollow = ReturnType<typeof useTimelineFollow>;
 
-export interface WakeSandboxSendRequest {
-  readonly dispatchMode: ComposerDispatchMode;
-  readonly submissionIntent: ComposerSubmissionIntent;
-  readonly directAnnotation?: {
-    annotation: PreviewAnnotationPayload;
-    image: ComposerImageAttachment | null;
-  };
-  readonly detachedOverride?: {
-    readonly prompt: string;
-    readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
-  };
-}
-
 interface ComposerSendInput {
   readonly workspaceMissing?: boolean;
   readonly environmentId: EnvironmentId;
@@ -347,7 +334,9 @@ interface ComposerSendInput {
   readonly ensureProviderSignedIn?:
     | ((provider: ServerProvider) => Promise<ServerProvider | null>)
     | undefined;
-  readonly onWakeSandboxForSend?: ((request: WakeSandboxSendRequest) => void) | undefined;
+  readonly onWakeSandboxForSend?:
+    | ((payload: SandboxWakeSendPayload) => Promise<boolean>)
+    | undefined;
 }
 
 /**
@@ -562,37 +551,26 @@ export function useComposerSend(input: ComposerSendInput) {
       !isServerThread &&
       onSendToSandbox !== undefined &&
       (sandboxCanQueuePrompt || (liveSandboxTarget != null && liveSandboxTarget.mode !== "local"));
-    const targetEnvironmentId = sendingToSandboxTarget
-      ? (sandboxHostEnvironmentId ?? environmentId)
-      : environmentId;
-    const targetEnvironmentUnavailable = sendingToSandboxTarget
-      ? (sandboxHostUnavailable ?? activeEnvironmentUnavailable)
-      : activeEnvironmentUnavailable;
-
-    if (
+    const wakingSleepingSandbox =
       !sendingToSandboxTarget &&
-      onWakeSandboxForSend &&
+      onWakeSandboxForSend !== undefined &&
       (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
-        activeEnvironmentUnavailable) &&
-      activeThread &&
-      !isRevertingCheckpoint &&
-      !threadDetailLoading &&
-      readPendingEnvironmentChange() === null &&
-      !feedbackUploadsInFlightRef.current.has(routeThreadKey)
-    ) {
-      onWakeSandboxForSend({
-        dispatchMode,
-        submissionIntent,
-        ...(directAnnotation ? { directAnnotation } : {}),
-        ...(detachedOverride ? { detachedOverride } : {}),
-      });
-      return;
-    }
+        activeEnvironmentUnavailable);
+    const targetEnvironmentId =
+      sendingToSandboxTarget || wakingSleepingSandbox
+        ? (sandboxHostEnvironmentId ?? environmentId)
+        : environmentId;
+    const targetEnvironmentUnavailable =
+      sendingToSandboxTarget || wakingSleepingSandbox
+        ? (sandboxHostUnavailable ?? activeEnvironmentUnavailable)
+        : activeEnvironmentUnavailable;
+
     if (
       !readEnvironmentScope(targetEnvironmentId, AuthOrchestrationOperateScope) ||
       !activeThread ||
       // Saving a queued edit is fine; steering or restarting with it starts a turn.
-      (input.workspaceMissing &&
+      (!wakingSleepingSandbox &&
+        input.workspaceMissing &&
         (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")) ||
       isRevertingCheckpoint ||
       !clientSettingsHydrated ||
@@ -859,7 +837,10 @@ export function useComposerSend(input: ComposerSendInput) {
       onAdvanceActivePendingUserInput();
       return;
     }
-    if (!sendCtx || (!sendingToSandboxTarget && !sendCtx.providerAvailable)) {
+    if (
+      !sendCtx ||
+      (!sendingToSandboxTarget && !wakingSleepingSandbox && !sendCtx.providerAvailable)
+    ) {
       notifyDirectAnnotationAttached();
       return;
     }
@@ -1080,7 +1061,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
-    if (!activeProject) {
+    if (!activeProject && !wakingSleepingSandbox) {
       toastManager.add(
         stackedThreadToast({
           type: "warning",
@@ -1197,6 +1178,59 @@ export function useComposerSend(input: ComposerSendInput) {
       }).finally(() => {
         sendInFlightRef.current = false;
       });
+      return;
+    }
+    if (wakingSleepingSandbox && onWakeSandboxForSend) {
+      const restoreDraft = () => {
+        const restoredImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
+        if (currentRouteThreadKeyRef.current === routeThreadKey) {
+          promptRef.current = sendSnapshot.draftText;
+          composerImagesRef.current = restoredImages;
+          composerFilesRef.current = composerFilesSnapshot;
+          composerTerminalContextsRef.current = composerTerminalContextsSnapshot;
+          composerRef.current?.resetCursorState({
+            cursor: collapseExpandedComposerCursor(
+              sendSnapshot.draftText,
+              sendSnapshot.draftText.length,
+            ),
+            prompt: sendSnapshot.draftText,
+            detectTrigger: true,
+          });
+        }
+      };
+      sendInFlightRef.current = true;
+      await onWakeSandboxForSend({
+        threadId: threadIdForSend,
+        rawMessageText: rawMessageTextForSend,
+        outgoingMessageText,
+        title: deriveComposerSendTitle(sendSnapshot),
+        attachments: composerAttachmentsSnapshot,
+        files: composerFilesSnapshot,
+        queuedAttachmentCount: composerAttachmentsSnapshot.length,
+        threadContexts: composerThreadContextsSnapshot,
+        buildOutgoingMessageContext,
+        selectedModelSelection: ctxSelectedModelSelection,
+        selectedProviderDriverKind: ctxSelectedProvider,
+        runtimeMode,
+        interactionMode: DEFAULT_INTERACTION_MODE,
+        dispatchMode: dispatchMode === "queue" ? "queue" : "auto",
+        composerClearOnSuccess: () => {
+          clearComposerDraftContent(composerDraftTarget);
+          if (currentRouteThreadKeyRef.current === routeThreadKey) {
+            promptRef.current = "";
+            composerImagesRef.current = [];
+            composerFilesRef.current = [];
+            composerTerminalContextsRef.current = [];
+            composerRef.current?.resetCursorState();
+          }
+        },
+        restoreDraft,
+      }).finally(() => {
+        sendInFlightRef.current = false;
+      });
+      return;
+    }
+    if (!activeProject) {
       return;
     }
 

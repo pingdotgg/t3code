@@ -39,7 +39,8 @@ import { useTimelineRewind } from "./chat/useTimelineRewind";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
-import { useComposerSend, type WakeSandboxSendRequest } from "./chat/useComposerSend";
+import { useComposerSend } from "./chat/useComposerSend";
+import type { SandboxWakeSendPayload } from "./chat/sandboxDispatchStore";
 import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFind, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
@@ -2792,6 +2793,22 @@ export default function ChatView(props: ChatViewProps) {
     onDiffPanelOpen,
   });
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
+  const isActiveSandboxEnvironment =
+    activeThread != null && sandboxEnvironmentIds.has(activeThread.environmentId);
+  const activeSandboxSleepState =
+    isActiveSandboxEnvironment && activeThread != null
+      ? (sandboxSleepStates.byEnvironmentId.get(activeThread.environmentId) ?? null)
+      : null;
+  const activeSandboxName =
+    isActiveSandboxEnvironment && activeThread != null
+      ? (sandboxSleepStates.sandboxNameByEnvironmentId.get(activeThread.environmentId) ??
+        formatSandboxDisplayLabel(activeEnvironment?.label))
+      : null;
+  const canWakeActiveSandbox =
+    isActiveSandboxEnvironment &&
+    activeSandboxName !== null &&
+    sandboxHostEnvironmentId !== null &&
+    activeSandboxSleepState !== "deleted";
   const {
     acknowledgeActiveThreadWoke,
     activeBranchMismatchKey,
@@ -2813,6 +2830,7 @@ export default function ChatView(props: ChatViewProps) {
     routeThreadKey,
     currentRouteThreadKeyRef,
     canOperateThread,
+    canWakeActiveSandbox,
     clientSettingsHydrated,
     activeThread,
     activeThreadId,
@@ -2996,58 +3014,28 @@ export default function ChatView(props: ChatViewProps) {
     repoUrl: activeProjectRepoUrl,
     isCurrentRouteOwner: () => currentRouteThreadKeyRef.current === routeThreadKey,
   });
-  const isActiveSandboxEnvironment =
-    activeThread != null && sandboxEnvironmentIds.has(activeThread.environmentId);
-  const activeSandboxSleepState =
-    isActiveSandboxEnvironment && activeThread != null
-      ? (sandboxSleepStates.byEnvironmentId.get(activeThread.environmentId) ?? null)
-      : null;
-  const activeSandboxName =
-    isActiveSandboxEnvironment && activeThread != null
-      ? (sandboxSleepStates.sandboxNameByEnvironmentId.get(activeThread.environmentId) ??
-        formatSandboxDisplayLabel(activeEnvironment?.label))
-      : null;
-  const canWakeActiveSandbox =
-    isActiveSandboxEnvironment &&
-    activeSandboxName !== null &&
-    sandboxHostEnvironmentId !== null &&
-    activeSandboxSleepState !== "deleted";
   const allowSendWhileSleeping =
     canWakeActiveSandbox &&
-    (activeSandboxSleepState === "asleep" ||
-      (activeSandboxSleepState === "waking" && sandboxDispatch.canQueuePrompt)) &&
+    (activeSandboxSleepState === "asleep" || activeSandboxSleepState === "waking") &&
     !(sandboxDispatch.busy && !sandboxDispatch.canQueuePrompt);
-  const [pendingPostWakeSend, setPendingPostWakeSend] = useState<
-    (WakeSandboxSendRequest & { readonly threadKey: string }) | null
-  >(null);
   const handleWakeActiveSandbox = useStableCallback(() => {
     if (!canWakeActiveSandbox || !activeThread) return;
     void sandboxDispatch.wakeExistingSandbox({
       sandboxName: activeSandboxName,
       sandboxEnvironmentId: activeThread.environmentId,
-      hasQueuedPrompt: false,
     });
   });
-  const handleWakeSandboxForSend = useStableCallback((request: WakeSandboxSendRequest) => {
-    if (!canWakeActiveSandbox || !activeThread || activeThreadKey === null) return;
-    const wakeThreadKey = activeThreadKey;
-    setPendingPostWakeSend({ threadKey: wakeThreadKey, ...request });
-    void sandboxDispatch
-      .wakeExistingSandbox({
+  const handleWakeSandboxForSend = useStableCallback(
+    (payload: SandboxWakeSendPayload): Promise<boolean> => {
+      if (!canWakeActiveSandbox || !activeThread) return Promise.resolve(false);
+      return sandboxDispatch.wakeExistingSandbox({
         sandboxName: activeSandboxName,
         sandboxEnvironmentId: activeThread.environmentId,
-        hasQueuedPrompt: true,
-      })
-      .then((ok) => {
-        if (!ok) {
-          setPendingPostWakeSend((current) =>
-            current?.threadKey === wakeThreadKey ? null : current,
-          );
-        }
+        payload,
       });
-  });
+    },
+  );
   const handleCancelSandboxDispatch = useStableCallback(() => {
-    setPendingPostWakeSend(null);
     sandboxDispatch.cancel();
   });
   const systemComposerBannerItems = useSystemComposerBanners({
@@ -3656,10 +3644,14 @@ export default function ChatView(props: ChatViewProps) {
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
     ...(sandboxTarget ? { sandboxTarget } : {}),
-    ...(showSandboxContextControl
+    ...(showSandboxContextControl || allowSendWhileSleeping
       ? {
           sandboxHostEnvironmentId,
           sandboxHostUnavailable,
+        }
+      : {}),
+    ...(showSandboxContextControl
+      ? {
           sandboxCanQueuePrompt: sandboxDispatch.canQueuePrompt,
           onSendToSandbox: sandboxDispatch.dispatchPromptToSandbox,
         }
@@ -3678,29 +3670,6 @@ export default function ChatView(props: ChatViewProps) {
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
   const onComposerSendStable = useStableCallback(onSend);
-  const dispatchPostWakeSend = () => {
-    if (pendingPostWakeSend === null) return;
-    const queued = pendingPostWakeSend;
-    setPendingPostWakeSend(null);
-    if (queued.threadKey !== activeThreadKey) return;
-    void onComposerSendStable(
-      undefined,
-      queued.dispatchMode,
-      queued.submissionIntent,
-      queued.directAnnotation,
-      queued.detachedOverride,
-    );
-  };
-  const dispatchPostWakeSendStable = useStableCallback(dispatchPostWakeSend);
-  const postWakeSendReady =
-    pendingPostWakeSend !== null &&
-    (pendingPostWakeSend.threadKey !== activeThreadKey ||
-      (canOperateThread && !activeEnvironmentUnavailable && !sandboxDispatch.busy));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dispatches a queued prompt automatically once a sleeping sandbox finishes waking and reconnects
-  useEffect(() => {
-    if (!postWakeSendReady) return;
-    dispatchPostWakeSendStable();
-  }, [dispatchPostWakeSendStable, postWakeSendReady]);
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,

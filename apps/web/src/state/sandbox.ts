@@ -1,6 +1,7 @@
 import {
   EnvironmentSupervisor,
   type ConnectionCatalogEntry,
+  type EnvironmentConnectionPresentation,
 } from "@t3tools/client-runtime/connection";
 import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -1048,11 +1049,100 @@ export function useSandboxSleepStates(
   };
 }
 
+export interface WakeableSandboxTarget {
+  readonly hostEnvironmentId: EnvironmentId;
+  readonly sandboxEnvironmentId: EnvironmentId;
+  readonly sandboxName: string;
+  readonly sleepState: SandboxSleepState | null;
+  readonly connectionPhase: EnvironmentConnectionPresentation["phase"] | null;
+}
+
 /**
- * Wakes an existing sleeping sandbox via `sbx ensure` and reconnects its registered client
- * environment until the orchestration session is operable again.
+ * Resolves the wakeable sandbox metadata for a sandbox environment, or `null` if the
+ * environment is not a sandbox, has no host environment, or its sandbox was deleted.
  */
-export async function wakeExistingSandboxEnvironment(input: {
+export function resolveWakeableSandboxForEnvironment(
+  environmentId: EnvironmentId,
+): WakeableSandboxTarget | null {
+  const hostEnvironmentId = readSandboxHostEnvironmentIdSafe();
+  if (!hostEnvironmentId || hostEnvironmentId === environmentId) {
+    return null;
+  }
+  if (!isSandboxEnvironmentId(environmentId, hostEnvironmentId)) {
+    return null;
+  }
+
+  const catalogEntries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
+  const entry = catalogEntries.get(environmentId);
+  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+  const presentation = presentations.get(environmentId);
+  const wakingNames = appAtomRegistry.get(wakingSandboxNamesAtom);
+  const statusData = selectEnvironmentQueryData(
+    appAtomRegistry.get(
+      sandboxEnvironment.status({
+        environmentId: hostEnvironmentId,
+        input: EMPTY_SANDBOX_STATUS_INPUT,
+      }),
+    ),
+  );
+  const statusAuthoritative = statusData?.available === true && statusData.error === null;
+
+  let sandboxName = entry
+    ? (extractSandboxNameFromCatalogEntry(entry) ?? formatSandboxDisplayLabel(entry.target.label))
+    : null;
+  if (!sandboxName && statusData) {
+    for (const candidate of statusData.sandboxes) {
+      if (matchSandboxConnectedEnvironment(candidate, catalogEntries) === environmentId) {
+        sandboxName = candidate.name;
+        break;
+      }
+    }
+  }
+  if (!sandboxName) {
+    return null;
+  }
+
+  const sandboxStatus =
+    statusData?.sandboxes.find((candidate) => candidate.name === sandboxName)?.status ?? null;
+  const sleepState = resolveSandboxSleepState({
+    sandboxStatus,
+    connectionPhase: presentation?.connection.phase ?? null,
+    connectionError: presentation?.connection.error ?? null,
+    isWaking: wakingNames.has(sandboxName),
+    isDeleted: statusAuthoritative && sandboxStatus === null,
+  });
+  if (sleepState === "deleted") {
+    return null;
+  }
+
+  return {
+    hostEnvironmentId,
+    sandboxEnvironmentId: environmentId,
+    sandboxName,
+    sleepState,
+    connectionPhase: presentation?.connection.phase ?? null,
+  };
+}
+
+export function canWakeSandboxEnvironment(environmentId: EnvironmentId): boolean {
+  return resolveWakeableSandboxForEnvironment(environmentId) !== null;
+}
+
+interface SandboxWakeWaiter {
+  readonly onEvent?: ((event: SandboxEnsureEvent) => void) | undefined;
+  readonly onStage?: ((stage: "ensuring" | "connecting", label: string) => void) | undefined;
+}
+
+interface InFlightSandboxWake {
+  readonly controller: AbortController;
+  promise: Promise<void>;
+  readonly waiters: Set<SandboxWakeWaiter>;
+  lastStage: { readonly stage: "ensuring" | "connecting"; readonly label: string } | null;
+}
+
+const inFlightSandboxWakes = new Map<EnvironmentId, InFlightSandboxWake>();
+
+async function runWakeExistingSandboxEnvironment(input: {
   readonly hostEnvironmentId: EnvironmentId;
   readonly sandboxName: string;
   readonly sandboxEnvironmentId: EnvironmentId;
@@ -1191,6 +1281,76 @@ export async function wakeExistingSandboxEnvironment(input: {
     invalidateSandboxStatus(hostEnvironmentId, true);
   } finally {
     markSandboxWaking(sandboxName, false);
+  }
+}
+
+/**
+ * Wakes an existing sleeping sandbox via `sbx ensure` and reconnects its registered client
+ * environment until the orchestration session is operable again. Concurrent callers for the
+ * same sandbox environment share the in-flight wake.
+ */
+export async function wakeExistingSandboxEnvironment(input: {
+  readonly hostEnvironmentId: EnvironmentId;
+  readonly sandboxName: string;
+  readonly sandboxEnvironmentId: EnvironmentId;
+  readonly projectCwd?: string | null;
+  readonly onEvent?: (event: SandboxEnsureEvent) => void;
+  readonly onStage?: (stage: "ensuring" | "connecting", label: string) => void;
+  readonly signal?: AbortSignal;
+}): Promise<void> {
+  throwIfAborted(input.signal);
+  const waiter: SandboxWakeWaiter = {
+    onEvent: input.onEvent,
+    onStage: input.onStage,
+  };
+  let activeWake = inFlightSandboxWakes.get(input.sandboxEnvironmentId);
+  if (activeWake) {
+    activeWake.waiters.add(waiter);
+    if (activeWake.lastStage) {
+      waiter.onStage?.(activeWake.lastStage.stage, activeWake.lastStage.label);
+    }
+  } else {
+    const controller = new AbortController();
+    const waiters = new Set<SandboxWakeWaiter>([waiter]);
+    const record: InFlightSandboxWake = {
+      controller,
+      waiters,
+      lastStage: null,
+      promise: Promise.resolve(),
+    };
+    record.promise = runWakeExistingSandboxEnvironment({
+      hostEnvironmentId: input.hostEnvironmentId,
+      sandboxName: input.sandboxName,
+      sandboxEnvironmentId: input.sandboxEnvironmentId,
+      ...(input.projectCwd !== undefined ? { projectCwd: input.projectCwd } : {}),
+      signal: controller.signal,
+      onEvent: (event) => {
+        for (const listener of waiters) {
+          listener.onEvent?.(event);
+        }
+      },
+      onStage: (stage, label) => {
+        record.lastStage = { stage, label };
+        for (const listener of waiters) {
+          listener.onStage?.(stage, label);
+        }
+      },
+    }).finally(() => {
+      if (inFlightSandboxWakes.get(input.sandboxEnvironmentId) === record) {
+        inFlightSandboxWakes.delete(input.sandboxEnvironmentId);
+      }
+    });
+    activeWake = record;
+    inFlightSandboxWakes.set(input.sandboxEnvironmentId, activeWake);
+  }
+
+  try {
+    await raceWithAbort(activeWake.promise, input.signal);
+  } finally {
+    activeWake.waiters.delete(waiter);
+    if (activeWake.waiters.size === 0 && input.signal?.aborted) {
+      activeWake.controller.abort();
+    }
   }
 }
 

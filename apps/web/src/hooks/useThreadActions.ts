@@ -30,6 +30,8 @@ import {
   armSandboxAutoSleepForThread,
   cancelSandboxAutoSleepForThread,
   maybeSleepSandboxAfterSettlingThread,
+  resolveWakeableSandboxForEnvironment,
+  wakeExistingSandboxEnvironment,
 } from "../state/sandbox";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -760,7 +762,15 @@ export function useThreadActions() {
   };
 
   const unsettleThread = async (target: ScopedThreadRef, restoreUnsettledAt?: string | null) => {
-    if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
+    const wakeable = resolveWakeableSandboxForEnvironment(target.environmentId);
+    const configLoaded = readEnvironmentServerConfigLoaded(target.environmentId);
+    const needsWake =
+      wakeable !== null &&
+      (wakeable.sleepState === "asleep" ||
+        wakeable.sleepState === "waking" ||
+        wakeable.connectionPhase !== "connected" ||
+        !configLoaded);
+    if (!needsWake && !configLoaded) {
       return AsyncResult.failure(
         Cause.fail(
           new ThreadSettlementUnsupportedError({
@@ -772,6 +782,23 @@ export function useThreadActions() {
     }
     cancelSandboxAutoSleepForThread(target);
     ThreadUndo.invalidate("settle", scopedThreadKey(target));
+    if (needsWake) {
+      if (wakeable.sleepState !== "waking") {
+        toastManager.add({
+          type: "info",
+          title: m(msg`Waking sandbox ${{ sandbox: wakeable.sandboxName }}…`),
+        });
+      }
+      try {
+        await wakeExistingSandboxEnvironment({
+          hostEnvironmentId: wakeable.hostEnvironmentId,
+          sandboxName: wakeable.sandboxName,
+          sandboxEnvironmentId: wakeable.sandboxEnvironmentId,
+        });
+      } catch (error) {
+        return AsyncResult.failure(Cause.fail(error));
+      }
+    }
     // reason "user" pins active until real activity, suppressing auto-settle.
     return unsettleThreadMutation({
       environmentId: target.environmentId,

@@ -21,6 +21,9 @@ const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
+  configLoaded: true,
+  settledOverride: null as "settled" | "active" | null,
+  canWakeSandbox: false,
   completed: deferred<void>(),
   show: vi.fn<
     (
@@ -49,7 +52,7 @@ vi.mock("../state/session", () => ({
   readEnvironmentScopeDenied: (environmentId: string) => !state.granted.has(environmentId),
 }));
 vi.mock("../state/entities", () => ({
-  readEnvironmentServerConfigLoaded: () => true,
+  readEnvironmentServerConfigLoaded: () => state.configLoaded,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
   readThreadShell: () => ({
     id: "thread",
@@ -58,11 +61,15 @@ vi.mock("../state/entities", () => ({
     title: "Thread",
     branch: "main",
     worktreePath: null,
+    settledOverride: state.settledOverride,
     lineage: { relationshipToParent: null },
     runtime: null,
     latestRun: state.latestRun,
   }),
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
+}));
+vi.mock("../state/sandbox", () => ({
+  canWakeSandboxEnvironment: () => state.canWakeSandbox,
 }));
 vi.mock("../state/threadWorkspace", () => ({
   openThreadWorkspaceDialog: () => recordEffect("move-workspace"),
@@ -173,6 +180,9 @@ beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
   state.latestRun = null;
+  state.configLoaded = true;
+  state.settledOverride = null;
+  state.canWakeSandbox = false;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
@@ -223,5 +233,14 @@ describe("thread menu mark unread", () => {
     createMenu().openMenu(position);
     const items = state.show.mock.calls[0]![0];
     expect(items.some((item) => item.id === "mark-unread")).toBe(offered);
+  });
+
+  it("offers Un-settle thread for a settled thread on a sleeping wakeable sandbox without loaded config", () => {
+    state.configLoaded = false;
+    state.settledOverride = "settled";
+    state.canWakeSandbox = true;
+    createMenu().openMenu(position);
+    const items = state.show.mock.calls[0]![0];
+    expect(items.some((item) => item.id === "unsettle")).toBe(true);
   });
 });

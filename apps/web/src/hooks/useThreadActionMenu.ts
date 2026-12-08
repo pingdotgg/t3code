@@ -44,6 +44,7 @@ import {
   useProjects,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
+import { canWakeSandboxEnvironment } from "../state/sandbox";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import {
@@ -128,8 +129,12 @@ export function useThreadActionMenu(input: {
     if (!thread) return null;
     const now = new Date();
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
+    const canWakeToUnsettle =
+      !configLoaded &&
+      thread.settledOverride === "settled" &&
+      canWakeSandboxEnvironment(threadRef.environmentId);
     const supports = {
-      settlement: configLoaded,
+      settlement: configLoaded || canWakeToUnsettle,
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,

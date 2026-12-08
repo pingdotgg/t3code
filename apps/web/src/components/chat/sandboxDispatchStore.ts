@@ -52,11 +52,34 @@ export interface SandboxComposerSendPayload {
   readonly restoreDraft: () => void;
 }
 
+export interface SandboxWakeSendPayload {
+  readonly threadId: ThreadId;
+  readonly rawMessageText: string;
+  readonly outgoingMessageText: string;
+  readonly title: string;
+  readonly attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>;
+  readonly files: ReadonlyArray<ComposerFileAttachment>;
+  readonly queuedAttachmentCount: number;
+  readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
+  readonly buildOutgoingMessageContext: (
+    attachmentIds: ReadonlyArray<string>,
+    threadContextsOverride?: ReadonlyArray<ThreadContextRecord | UnknownContextRecord>,
+  ) => ReturnType<typeof buildMessageContext>;
+  readonly selectedModelSelection: ModelSelection;
+  readonly selectedProviderDriverKind: ProviderDriverKind;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly dispatchMode: "auto" | "queue";
+  readonly composerClearOnSuccess: () => void;
+  readonly restoreDraft: () => void;
+}
+
 export interface SandboxDispatchEntry {
   controller: AbortController | null;
   inFlight: boolean;
   launchInFlight: boolean;
   queuedPayload: SandboxComposerSendPayload | null;
+  queuedWakePayload: SandboxWakeSendPayload | null;
   readonly preparedByName: Map<string, PreparedSandboxWorkspace>;
   liveNavigate:
     | ((opts: {
@@ -103,6 +126,7 @@ export function getSandboxDispatchEntry(ownerKey: string): SandboxDispatchEntry 
       inFlight: false,
       launchInFlight: false,
       queuedPayload: null,
+      queuedWakePayload: null,
       preparedByName: new Map(),
       liveNavigate: null,
       isActiveOwner: () => false,

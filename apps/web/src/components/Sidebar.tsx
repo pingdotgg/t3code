@@ -165,7 +165,11 @@ import {
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { useSandboxEnvironmentIds, useSandboxSleepStates } from "../state/sandbox";
+import {
+  canWakeSandboxEnvironment,
+  useSandboxEnvironmentIds,
+  useSandboxSleepStates,
+} from "../state/sandbox";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
@@ -1966,7 +1970,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return (
           thread !== undefined &&
           sectionByThreadKeyRef.current.get(key) === originSection &&
-          serverConfigs.has(thread.environmentId)
+          (serverConfigs.has(thread.environmentId) ||
+            (action === "unsettle" && canWakeSandboxEnvironment(thread.environmentId)))
         );
       };
       let targetKey: string | null = null;
@@ -2868,7 +2873,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
               supports: {
-                settlement: configLoaded,
+                settlement:
+                  configLoaded || (isSettled && canWakeSandboxEnvironment(thread.environmentId)),
                 autoSettleOptOut: supportsAutoSettleOptOut,
                 snooze: configLoaded,
                 pinning: configLoaded,
@@ -3706,7 +3712,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 ? "unsettle"
                                 : "settle"
                           }
-                          settlementSupported={serverConfigs.has(thread.environmentId)}
+                          settlementSupported={
+                            serverConfigs.has(thread.environmentId) ||
+                            (section === "settled" &&
+                              sandboxEnvironmentIds.has(thread.environmentId) &&
+                              sandboxSleepStates.byEnvironmentId.get(thread.environmentId) !==
+                                "deleted")
+                          }
                           snoozeSupported={serverConfigs.has(thread.environmentId)}
                           pinningSupported={serverConfigs.has(thread.environmentId)}
                           multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}

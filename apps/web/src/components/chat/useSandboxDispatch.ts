@@ -71,6 +71,7 @@ import {
   registerSandboxDispatchOwner,
   type SandboxComposerSendPayload,
   type SandboxDispatchEntry,
+  type SandboxWakeSendPayload,
   updateSandboxDispatchState,
   useSandboxDispatchState,
 } from "./sandboxDispatchStore";
@@ -120,7 +121,7 @@ function formatQueuedPromptPreview(rawText: string, attachmentCount: number): st
 
 function restoreQueuedPromptIfDraftEmpty(
   draftTarget: ComposerThreadTarget,
-  payload: SandboxComposerSendPayload,
+  payload: Pick<SandboxComposerSendPayload, "restoreDraft">,
 ): void {
   const liveDraft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
   if (!liveDraft || !composerDraftHasUserContent(liveDraft)) {
@@ -1144,14 +1145,19 @@ function cancelSandboxDispatch(ownerKey: string, draftTarget: ComposerThreadTarg
   const entry = getSandboxDispatchEntry(ownerKey);
   const controller = entry.controller;
   const pendingPayload = entry.queuedPayload;
+  const pendingWakePayload = entry.queuedWakePayload;
   entry.controller = null;
   entry.inFlight = false;
   entry.launchInFlight = false;
   entry.queuedPayload = null;
+  entry.queuedWakePayload = null;
   controller?.abort();
   updateSandboxDispatchState(ownerKey, IDLE_SANDBOX_DISPATCH_STATE);
   if (pendingPayload !== null) {
     restoreQueuedPromptIfDraftEmpty(draftTarget, pendingPayload);
+  }
+  if (pendingWakePayload !== null) {
+    restoreQueuedPromptIfDraftEmpty(draftTarget, pendingWakePayload);
   }
 }
 
@@ -1163,25 +1169,36 @@ function dismissSandboxDispatch(ownerKey: string): void {
 function editQueuedSandboxPrompt(ownerKey: string, draftTarget: ComposerThreadTarget): void {
   const entry = getSandboxDispatchEntry(ownerKey);
   const currentState = readSandboxDispatchState(ownerKey);
+  const pendingPayload = entry.queuedPayload;
+  const pendingWakePayload = entry.queuedWakePayload;
   if (
     !entry.inFlight ||
-    entry.queuedPayload === null ||
+    (pendingPayload === null && pendingWakePayload === null) ||
     (currentState.phase !== "ensuring" &&
       currentState.phase !== "connecting" &&
       currentState.phase !== "opening_project")
   ) {
     return;
   }
-  const pendingPayload = entry.queuedPayload;
-  entry.queuedPayload = null;
-  entry.launchInFlight = true;
+  if (pendingPayload !== null) {
+    entry.queuedPayload = null;
+    entry.launchInFlight = true;
+  }
+  if (pendingWakePayload !== null) {
+    entry.queuedWakePayload = null;
+  }
   updateSandboxDispatchState(ownerKey, (previous) => ({
     ...previous,
     hasQueuedPrompt: false,
     queuedPromptPreview: null,
     queuedAttachmentCount: 0,
   }));
-  restoreQueuedPromptIfDraftEmpty(draftTarget, pendingPayload);
+  if (pendingPayload !== null) {
+    restoreQueuedPromptIfDraftEmpty(draftTarget, pendingPayload);
+  }
+  if (pendingWakePayload !== null) {
+    restoreQueuedPromptIfDraftEmpty(draftTarget, pendingWakePayload);
+  }
 }
 
 function enqueueOrDispatchSandboxPrompt(input: {
@@ -1230,29 +1247,221 @@ function enqueueOrDispatchSandboxPrompt(input: {
   return Promise.resolve(true);
 }
 
+async function dispatchWakePromptToExistingThread(input: {
+  readonly ownerKey: string;
+  readonly entry: SandboxDispatchEntry;
+  readonly draftTarget: ComposerThreadTarget;
+  readonly sandboxName: string;
+  readonly sandboxEnvironmentId: EnvironmentId;
+  readonly payload: SandboxWakeSendPayload;
+  readonly controller: AbortController;
+}): Promise<boolean> {
+  const { ownerKey, entry, draftTarget, sandboxName, sandboxEnvironmentId, payload, controller } =
+    input;
+
+  let providers = readEnvironmentProviders(sandboxEnvironmentId) ?? [];
+  if (providers.length === 0) {
+    providers = await waitForSandboxProvidersSettled(sandboxEnvironmentId, controller.signal, {
+      preferredSelection: payload.selectedModelSelection,
+      preferredDriver: payload.selectedProviderDriverKind,
+    });
+  }
+  if (controller.signal.aborted) {
+    throw new SandboxCancelledError({});
+  }
+
+  const providerNeedingSignIn = findSandboxProviderNeedingSignIn({
+    providers,
+    preferredSelection: payload.selectedModelSelection,
+    preferredDriver: payload.selectedProviderDriverKind,
+  });
+  if (
+    providerNeedingSignIn !== null &&
+    readEnvironmentScope(sandboxEnvironmentId, AuthProvidersManageScope)
+  ) {
+    const providerLabel = providerNeedingSignIn.displayName ?? providerNeedingSignIn.driver;
+    updateSandboxDispatchState(ownerKey, (previous) => ({
+      ...previous,
+      phase: "waiting_auth",
+      stageLabel: m(
+        msg`Waiting for ${{ provider: providerLabel }} sign-in in ${{ sandbox: sandboxName }}…`,
+      ),
+      sandboxName,
+      hasQueuedPrompt: true,
+      error: null,
+      authRequest: {
+        environmentId: sandboxEnvironmentId,
+        environmentLabel: sandboxName,
+        instanceId: providerNeedingSignIn.instanceId,
+        queuedPrompt: true,
+      },
+    }));
+    await waitForEnvironmentProviderSignIn({
+      environmentId: sandboxEnvironmentId,
+      instanceId: providerNeedingSignIn.instanceId,
+      signal: controller.signal,
+    });
+    if (controller.signal.aborted) {
+      throw new SandboxCancelledError({});
+    }
+    updateSandboxDispatchState(ownerKey, (previous) => ({
+      ...previous,
+      authRequest: null,
+    }));
+    providers = readEnvironmentProviders(sandboxEnvironmentId) ?? providers;
+  }
+
+  const resolvedModel = resolveSandboxModelSelection({
+    providers,
+    preferredSelection: payload.selectedModelSelection,
+    preferredDriver: payload.selectedProviderDriverKind,
+    rawMessageText: payload.rawMessageText,
+    defaultOutgoingText: payload.outgoingMessageText,
+  });
+  if (!resolvedModel.ok) {
+    throw new Error(resolvedModel.error);
+  }
+
+  updateSandboxDispatchState(ownerKey, (previous) => ({
+    ...previous,
+    phase: "dispatching",
+    stageLabel: m(msg("Sending…")),
+    sandboxName,
+    hasQueuedPrompt: true,
+    error: null,
+  }));
+
+  const sandboxConfig =
+    appAtomRegistry.get(environmentServerConfigsAtom).get(sandboxEnvironmentId) ?? null;
+  const fileBlockReason = fileAttachmentCapabilityBlockReason({
+    files: payload.files,
+    attachmentUploadsCapabilityKnown: sandboxConfig !== null,
+    supportsAttachmentUploads: sandboxConfig !== null,
+    maxFileAttachmentBytes:
+      sandboxConfig?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+  });
+  if (fileBlockReason !== null) {
+    throw new Error(fileBlockReason);
+  }
+
+  if (payload.attachments.length > 0) {
+    for (const attachment of payload.attachments) {
+      const upload = readAttachmentUpload(attachment.id);
+      if (upload?.status !== "ready" || upload.environmentId !== sandboxEnvironmentId) {
+        startAttachmentUpload({
+          environmentId: sandboxEnvironmentId,
+          image: attachment,
+          force: true,
+          draftTarget,
+        });
+      }
+    }
+    await raceWithAbort(
+      awaitAttachmentUploads(payload.attachments.map((attachment) => attachment.id)),
+      controller.signal,
+    );
+  }
+
+  const uploadedAttachments =
+    payload.attachments.length > 0
+      ? await raceWithAbort(
+          prepareTurnAttachments({
+            environmentId: sandboxEnvironmentId,
+            attachments: payload.attachments,
+            usesAttachmentUploads: sandboxConfig !== null,
+            draftTarget,
+          }),
+          controller.signal,
+        )
+      : [];
+
+  const resolvedThreadContexts = await raceWithAbort(
+    resolveSharedThreadContextsForEnvironment({
+      targetEnvironmentId: sandboxEnvironmentId,
+      explicitLinkedEnvironments: readCachedLinkedEnvironments(sandboxEnvironmentId),
+      text: resolvedModel.text,
+      threadContexts: payload.threadContexts,
+    }),
+    controller.signal,
+  );
+
+  if (!readEnvironmentScope(sandboxEnvironmentId, AuthOrchestrationOperateScope)) {
+    throw new Error(m(msg("This connection cannot change threads.")));
+  }
+
+  const messageContext = payload.buildOutgoingMessageContext(
+    boundAttachmentIds(uploadedAttachments, payload.attachments),
+    resolvedThreadContexts,
+  );
+  const startResult = await raceWithAbort(
+    runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.startTurn,
+      {
+        environmentId: sandboxEnvironmentId,
+        input: {
+          threadId: payload.threadId,
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            attachments: uploadedAttachments,
+            ...withMessageContext({
+              text: resolvedModel.text,
+              context: messageContext,
+            }),
+          },
+          modelSelection: resolvedModel.selection,
+          titleSeed: payload.title,
+          runtimeMode: payload.runtimeMode,
+          interactionMode: payload.interactionMode,
+          dispatchMode: payload.dispatchMode,
+          createdAt: new Date().toISOString(),
+        },
+      },
+      {
+        label: threadEnvironment.startTurn.label,
+        reportFailure: false,
+      },
+    ),
+    controller.signal,
+  );
+
+  if (startResult._tag === "Failure") {
+    throw new Error(
+      thrownErrorMessage(squashAtomCommandFailure(startResult), m) ??
+        m(msg("Could not start or dispatch prompt to sandbox.")),
+    );
+  }
+
+  entry.queuedWakePayload = null;
+  releaseDraftAttachments(payload.attachments);
+  updateSandboxDispatchState(ownerKey, IDLE_SANDBOX_DISPATCH_STATE);
+  return true;
+}
+
 async function executeWakeExistingSandbox(input: {
   readonly ownerKey: string;
   readonly hostEnvironmentId: EnvironmentId;
+  readonly draftTarget: ComposerThreadTarget;
   readonly projectCwd: string | null;
   readonly sandboxName: string;
   readonly sandboxEnvironmentId: EnvironmentId;
-  readonly hasQueuedPrompt?: boolean | undefined;
-  readonly queuedPromptPreview?: string | null | undefined;
-  readonly queuedAttachmentCount?: number | undefined;
+  readonly payload?: SandboxWakeSendPayload | undefined;
 }): Promise<boolean> {
-  const { ownerKey } = input;
+  const { ownerKey, draftTarget, payload } = input;
   const entry = getSandboxDispatchEntry(ownerKey);
   if (entry.inFlight) {
-    if (input.hasQueuedPrompt) {
+    if (payload && entry.queuedWakePayload === null) {
+      payload.composerClearOnSuccess();
+      entry.queuedWakePayload = payload;
       updateSandboxDispatchState(ownerKey, (previous) => ({
         ...previous,
         hasQueuedPrompt: true,
-        ...(input.queuedPromptPreview !== undefined
-          ? { queuedPromptPreview: input.queuedPromptPreview }
-          : {}),
-        ...(input.queuedAttachmentCount !== undefined
-          ? { queuedAttachmentCount: input.queuedAttachmentCount }
-          : {}),
+        queuedPromptPreview: formatQueuedPromptPreview(
+          payload.rawMessageText,
+          payload.queuedAttachmentCount,
+        ),
+        queuedAttachmentCount: payload.queuedAttachmentCount,
         error: null,
       }));
       return true;
@@ -1262,6 +1471,10 @@ async function executeWakeExistingSandbox(input: {
   entry.inFlight = true;
   entry.launchInFlight = false;
   entry.queuedPayload = null;
+  entry.queuedWakePayload = payload ?? null;
+  if (payload) {
+    payload.composerClearOnSuccess();
+  }
   const controller = new AbortController();
   entry.controller = controller;
 
@@ -1271,9 +1484,11 @@ async function executeWakeExistingSandbox(input: {
     mode: "wake",
     stageLabel: m(msg`Waking sandbox ${{ sandbox: input.sandboxName }}…`),
     sandboxName: input.sandboxName,
-    hasQueuedPrompt: Boolean(input.hasQueuedPrompt),
-    queuedPromptPreview: input.queuedPromptPreview ?? null,
-    queuedAttachmentCount: input.queuedAttachmentCount ?? 0,
+    hasQueuedPrompt: Boolean(payload),
+    queuedPromptPreview: payload
+      ? formatQueuedPromptPreview(payload.rawMessageText, payload.queuedAttachmentCount)
+      : null,
+    queuedAttachmentCount: payload?.queuedAttachmentCount ?? 0,
   });
 
   try {
@@ -1298,9 +1513,26 @@ async function executeWakeExistingSandbox(input: {
         }));
       },
     });
+    const activeWakePayload = entry.queuedWakePayload;
+    if (activeWakePayload !== null) {
+      return await dispatchWakePromptToExistingThread({
+        ownerKey,
+        entry,
+        draftTarget,
+        sandboxName: input.sandboxName,
+        sandboxEnvironmentId: input.sandboxEnvironmentId,
+        payload: activeWakePayload,
+        controller,
+      });
+    }
     updateSandboxDispatchState(ownerKey, IDLE_SANDBOX_DISPATCH_STATE);
     return true;
   } catch (error) {
+    const pendingWakePayload = entry.queuedWakePayload;
+    entry.queuedWakePayload = null;
+    if (pendingWakePayload !== null) {
+      restoreQueuedPromptIfDraftEmpty(draftTarget, pendingWakePayload);
+    }
     if (isSandboxCancelledError(error) || controller.signal.aborted) {
       updateSandboxDispatchState(ownerKey, IDLE_SANDBOX_DISPATCH_STATE);
       return false;
@@ -1323,6 +1555,7 @@ async function executeWakeExistingSandbox(input: {
       entry.inFlight = false;
       entry.launchInFlight = false;
       entry.queuedPayload = null;
+      entry.queuedWakePayload = null;
     }
   }
 }
@@ -1394,13 +1627,12 @@ export function useSandboxDispatch(input: {
   const wakeExistingSandbox = (wakeInput: {
     readonly sandboxName: string;
     readonly sandboxEnvironmentId: EnvironmentId;
-    readonly hasQueuedPrompt?: boolean;
-    readonly queuedPromptPreview?: string | null;
-    readonly queuedAttachmentCount?: number;
+    readonly payload?: SandboxWakeSendPayload | undefined;
   }): Promise<boolean> =>
     executeWakeExistingSandbox({
       ownerKey,
       hostEnvironmentId: environmentId,
+      draftTarget,
       projectCwd,
       ...wakeInput,
     });
