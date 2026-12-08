@@ -101,10 +101,18 @@ export interface DrawerHistory {
   readonly state: "loading" | "failed" | undefined;
 }
 
-/** Pending drafts lead, then pinned chats in pin order, then unpinned chats newest first. */
+/** A pinned chat leaves its project and date for the drawer's Pinned section until unpinned. */
+function isPinnedChat(item: ThreadListV2ListItem): boolean {
+  return item.type === "v2-thread" && item.item.pinned;
+}
+
+function chronoRow(item: ProjectThread): DrawerProjectItem {
+  return { type: "drawer-chrono-thread", key: `drawer-chrono:${item.key}`, item };
+}
+
+/** Pending drafts lead, then chats newest first. */
 function sortProjectThreads(items: ReadonlyArray<ProjectThread>): ProjectThread[] {
   const pending: ProjectThread[] = [];
-  const pinned: ProjectThread[] = [];
   const unpinned: { readonly item: ProjectThread; readonly at: number; readonly index: number }[] =
     [];
   for (let index = 0; index < items.length; index += 1) {
@@ -113,14 +121,10 @@ function sortProjectThreads(items: ReadonlyArray<ProjectThread>): ProjectThread[
       pending.push(item);
       continue;
     }
-    if (item.item.pinned) {
-      pinned.push(item);
-      continue;
-    }
     unpinned.push({ item, at: threadActivityTimestamp(item), index });
   }
   unpinned.sort((left, right) => right.at - left.at || left.index - right.index);
-  return [...pending, ...pinned, ...unpinned.map((entry) => entry.item)];
+  return [...pending, ...unpinned.map((entry) => entry.item)];
 }
 
 export const DRAWER_PROJECT_CHAT_LIMIT = 5;
@@ -154,7 +158,12 @@ export function drawerProjectItems(
     ),
   );
   const threadsByScope = new Map<string, ProjectThread[]>();
+  const pinnedChats: ProjectThread[] = [];
   for (const item of listItems) {
+    if (isPinnedChat(item)) {
+      pinnedChats.push(item as ProjectThread);
+      continue;
+    }
     if (isDrawerHistoryThread(item)) continue;
     const thread = threadOf(item);
     if (!thread) continue;
@@ -197,8 +206,10 @@ export function drawerProjectItems(
     }
   };
   const section = (name: "pinned" | "projects", group: ReadonlyArray<HomeProjectScope>) => {
-    if (group.length === 0) return;
+    const chats = name === "pinned" ? pinnedChats : [];
+    if (group.length === 0 && chats.length === 0) return;
     rows.push({ type: "drawer-section-label", key: `drawer-section:${name}`, section: name });
+    rows.push(...chats.map(chronoRow));
     for (const scope of group) {
       const items = sortProjectThreads(threadsByScope.get(scope.key) ?? []);
       const open = expanded.has(scope.key);
@@ -256,13 +267,7 @@ export function drawerProjectItems(
         key: "drawer-section:standalone",
         section: "standalone",
       });
-      rows.push(
-        ...items.map((item) => ({
-          type: "drawer-chrono-thread" as const,
-          key: `drawer-chrono:${item.key}`,
-          item,
-        })),
-      );
+      rows.push(...items.map(chronoRow));
       addHistory(standalone, historyCount);
     }
   }
@@ -314,6 +319,7 @@ export function chronologicalDrawerItems(
   collapsed: ReadonlySet<string> = new Set(),
 ): DrawerProjectItem[] {
   const pending: ProjectThread[] = [];
+  const pinned: ProjectThread[] = [];
   const priority: { readonly item: ProjectThread; readonly rank: number; readonly at: number }[] =
     [];
   const dated: { readonly item: ProjectThread; readonly at: number }[] = [];
@@ -323,6 +329,10 @@ export function chronologicalDrawerItems(
       else pending.push(item);
     }
     if (item.type !== "v2-thread") continue;
+    if (isPinnedChat(item)) {
+      pinned.push(item);
+      continue;
+    }
     if (item.item.snoozed || isDrawerHistoryThread(item)) continue;
     const at = threadActivityTimestamp(item);
     const rank = prioritize ? drawerAttentionRank(item) : null;
@@ -331,6 +341,10 @@ export function chronologicalDrawerItems(
   }
   dated.sort((left, right) => right.at - left.at);
   const rows: DrawerProjectItem[] = [];
+  if (pinned.length > 0) {
+    rows.push({ type: "drawer-section-label", key: "drawer-section:pinned", section: "pinned" });
+    if (!collapsed.has("drawer-section:pinned")) rows.push(...pinned.map(chronoRow));
+  }
   if (priority.length > 0) {
     priority.sort((left, right) => left.rank - right.rank || right.at - left.at);
     rows.push({
@@ -339,18 +353,10 @@ export function chronologicalDrawerItems(
       section: "priority",
     });
     if (!collapsed.has("drawer-section:priority")) {
-      for (const { item } of priority) {
-        rows.push({ type: "drawer-chrono-thread", key: `drawer-chrono:${item.key}`, item });
-      }
+      for (const { item } of priority) rows.push(chronoRow(item));
     }
   }
-  rows.push(
-    ...pending.map((item) => ({
-      type: "drawer-chrono-thread" as const,
-      key: `drawer-chrono:${item.key}`,
-      item,
-    })),
-  );
+  rows.push(...pending.map(chronoRow));
   let previous: string | null = null;
   for (const { item, at } of dated) {
     const bucket = drawerDateBucket(at, now);
@@ -359,9 +365,7 @@ export function chronologicalDrawerItems(
       rows.push({ type: "drawer-date-label", key: `drawer-date:${key}`, bucket });
       previous = key;
     }
-    if (!collapsed.has(`drawer-date:${key}`)) {
-      rows.push({ type: "drawer-chrono-thread", key: `drawer-chrono:${item.key}`, item });
-    }
+    if (!collapsed.has(`drawer-date:${key}`)) rows.push(chronoRow(item));
   }
   return rows;
 }

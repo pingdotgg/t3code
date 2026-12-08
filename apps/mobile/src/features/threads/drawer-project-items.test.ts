@@ -100,11 +100,10 @@ describe("drawer project groups", () => {
     expect(rows[4]).toMatchObject({ title: "other", expanded: false, count: 1 });
   });
 
-  it("sorts project chats with drafts first, pinned next, then newest activity first", () => {
+  it("sorts project chats with drafts first, then newest activity first", () => {
     const rows = drawerProjectItems(
       [project("halo", ["a"])],
       [
-        thread("pinned-older", "a", "2026-12-01T10:00:00.000Z", true),
         thread("active-older", "a", "2026-12-05T10:00:00.000Z"),
         thread("active-middle", "a", "2026-12-05T11:00:00.000Z"),
         thread("working-newest", "a", "2026-12-05T12:50:00.000Z"),
@@ -114,7 +113,31 @@ describe("drawer project groups", () => {
     );
     expect(
       rows.flatMap((row) => (row.type === "drawer-project-thread" ? [row.item.key] : [])),
-    ).toEqual(["draft-new", "pinned-older", "working-newest", "active-middle", "active-older"]);
+    ).toEqual(["draft-new", "working-newest", "active-middle", "active-older"]);
+  });
+
+  it("lists pinned chats in pin order under Pinned, ahead of pinned projects, outside their folders", () => {
+    const rows = drawerProjectItems(
+      [project("halo", ["a"]), project("other", ["b"], true)],
+      [
+        thread("pinned-first", "a", "2026-12-01T10:00:00.000Z", true),
+        thread("pinned-second", "b", "2026-12-05T10:00:00.000Z", true),
+        thread("chat", "a"),
+      ],
+      new Set(["halo"]),
+    );
+    expect(
+      rows.map((row) => (row.type === "drawer-section-label" ? row.section : row.key)),
+    ).toEqual([
+      "pinned",
+      "drawer-chrono:pinned-first",
+      "drawer-chrono:pinned-second",
+      "drawer-project:other",
+      "projects",
+      "drawer-project:halo",
+      "drawer-project-thread:halo:chat",
+    ]);
+    expect(rows.find((row) => row.key === "drawer-project:halo")).toMatchObject({ count: 1 });
   });
 
   it("shows an empty placeholder row when an expanded project has no chats", () => {
@@ -318,6 +341,34 @@ describe("drawer project groups", () => {
       "drawer-chrono:new",
       "drawer-date:week",
       "drawer-chrono:old",
+    ]);
+  });
+
+  it("keeps pinned chats in a Pinned section above Priority and dates until unpinned", () => {
+    const now = new Date("2026-12-05T18:00:00.000Z");
+    const pinnedChat = thread("pinned", "a", "2026-12-05T17:30:00.000Z", true);
+    const items = [thread("new", "b", "2026-12-05T17:00:00.000Z"), pinnedChat];
+    for (const prioritize of [false, true]) {
+      expect(chronologicalDrawerItems(items, now, prioritize).map((row) => row.key)).toEqual([
+        "drawer-section:pinned",
+        "drawer-chrono:pinned",
+        "drawer-date:today",
+        "drawer-chrono:new",
+      ]);
+    }
+    expect(
+      chronologicalDrawerItems(items, now, false, new Set(["drawer-section:pinned"])).map(
+        (row) => row.key,
+      ),
+    ).toEqual(["drawer-section:pinned", "drawer-date:today", "drawer-chrono:new"]);
+    const unpinned = {
+      ...pinnedChat,
+      item: { ...(pinnedChat as ThreadListV2ThreadListItem).item, pinned: false },
+    };
+    expect(chronologicalDrawerItems([items[0]!, unpinned], now).map((row) => row.key)).toEqual([
+      "drawer-date:today",
+      "drawer-chrono:pinned",
+      "drawer-chrono:new",
     ]);
   });
 

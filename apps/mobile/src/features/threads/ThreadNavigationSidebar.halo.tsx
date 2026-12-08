@@ -410,8 +410,9 @@ export function useHaloThreadNavigationDrawer(input: {
   ): ReactNode => {
     switch (item.type) {
       case "drawer-section-label":
-        if (item.section === "priority") {
-          return renderCollapsibleDrawerHeading(item.key, sectionLabels.priority, true);
+        // Date and Priority views fold their Pinned section like their other headings.
+        if (item.section === "priority" || (item.section === "pinned" && !showProjects)) {
+          return renderCollapsibleDrawerHeading(item.key, sectionLabels[item.section], true);
         }
         return (
           <Text
