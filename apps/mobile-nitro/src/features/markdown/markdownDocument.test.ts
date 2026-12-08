@@ -11,6 +11,55 @@ import {
 } from "./markdownDocument.ts";
 
 describe("markdownParts", () => {
+  it("retains multiline-header table images after a BOM-prefixed fenced preamble", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const lines = [
+        "\uFEFF~~~md",
+        "example",
+        "~~~",
+        "",
+        "- Results",
+        "  Name | `/Users/me/file.ts",
+        "  `",
+        "  --- | ---",
+        "  ![Plot](./plot.png)",
+        "  Following row",
+        "",
+        "![Outside](./outside.png)",
+      ];
+      expect(markdownParts(lines.join(ending))).toEqual([
+        { kind: "markdown", line: 0, text: lines.slice(0, -1).join("\n") },
+        { kind: "image", line: 11, image: { alt: "Outside", url: "./outside.png" } },
+      ]);
+    }
+  });
+
+  it("keeps extra quote markers literal inside an HTML-contained list fence", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      for (const fence of ["~~~", "```"]) {
+        for (const [open, inner, fake] of [
+          ["- ", "  ", "  > "],
+          ["> - ", ">   ", ">   > "],
+        ]) {
+          const source = [
+            "<details>",
+            `${open}${fence}md`,
+            `${fake}${fence}`,
+            `${inner}![Example](./example.png)`,
+            `${inner}<img src="./html-example.png">`,
+            `${inner}${fence}`,
+            "![Outside](./outside.png)",
+            "</details>",
+          ].join(ending);
+          expect(extractInlineMarkdownImageUrls(source)).toEqual(["./outside.png"]);
+          expect(markdownParts(source).filter((part) => part.kind === "image")).toMatchObject([
+            { image: { alt: "Outside", url: "./outside.png" } },
+          ]);
+        }
+      }
+    }
+  });
+
   it("resolves retained image references discovered inside HTML for native rendering", () => {
     for (const ending of ["\n", "\r\n", "\r"]) {
       const source = [

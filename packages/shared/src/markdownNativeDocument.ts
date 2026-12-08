@@ -155,10 +155,18 @@ function anchorMarkdown(tags: readonly string[]): AnchorState {
 const REST_OF_LINE_BLANK = /[^\S\r\n]*(?:\r|\n|$)/y;
 const BACKTICK_FENCE_INFO = /[^`\r\n]*(?:\r|\n|$)/y;
 
-function isLineStart(content: string, index: number): boolean {
+function linePrefix(content: string, index: number): string {
   const start =
     Math.max(content.lastIndexOf("\n", index - 1), content.lastIndexOf("\r", index - 1)) + 1;
-  return /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+[ \t>]*)*$/.test(content.slice(start, index));
+  return content.slice(start, index);
+}
+
+function isLineStart(content: string, index: number): boolean {
+  return /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+[ \t>]*)*$/.test(linePrefix(content, index));
+}
+
+function isClosingFencePrefix(prefix: string, openingPrefix: string): boolean {
+  return /^[ \t>]*$/.test(prefix) && prefix.split(">").length === openingPrefix.split(">").length;
 }
 
 function isEscaped(content: string, index: number): boolean {
@@ -175,12 +183,7 @@ function isFenceOpening(content: string, opening: RegExpExecArray): boolean {
 }
 
 function listFenceEnd(content: string, opening: RegExpExecArray): number {
-  const lineStart =
-    Math.max(
-      content.lastIndexOf("\n", opening.index - 1),
-      content.lastIndexOf("\r", opening.index - 1),
-    ) + 1;
-  const prefix = content.slice(lineStart, opening.index);
+  const prefix = linePrefix(content, opening.index);
   if (!/(?:[-+*]|\d{1,9}[.)])[ \t]/.test(prefix)) return content.length;
   const columns = (text: string) => {
     let width = 0;
@@ -196,8 +199,13 @@ function listFenceEnd(content: string, opening: RegExpExecArray): number {
     if (!line.replace(/[ \t>]/g, "")) continue;
     if (columns(/^[ \t>]*/.exec(line)![0]) < indent)
       return next.index + next[0].length - line.length;
-    const close = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/.exec(line);
-    if (close && close[1]![0] === opening[0][0] && close[1]!.length >= opening[0].length)
+    const close = /^([ \t>]*)(`{3,}|~{3,})[ \t]*$/.exec(line);
+    if (
+      close &&
+      isClosingFencePrefix(close[1]!, prefix) &&
+      close[2]![0] === opening[0][0] &&
+      close[2]!.length >= opening[0].length
+    )
       return next.index + next[0].length;
   }
   return content.length;
@@ -237,7 +245,13 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
       }
       if (!fenced || closing[0][0] !== opener[0] || closing[0].length < opener.length) continue;
       REST_OF_LINE_BLANK.lastIndex = closing.index + closing[0].length;
-      if (isLineStart(content, closing.index) && REST_OF_LINE_BLANK.test(content)) {
+      if (
+        isClosingFencePrefix(
+          linePrefix(content, closing.index),
+          linePrefix(content, opening.index),
+        ) &&
+        REST_OF_LINE_BLANK.test(content)
+      ) {
         closingIndex = candidate;
         break;
       }
@@ -520,7 +534,7 @@ function transformNativeMarkdown(
   const fileEdits: MarkdownEdit[] = [];
   const tableEdits: MarkdownEdit[] = [];
   let rewritesPipe = false;
-  const visit = (node: MarkdownNode) => {
+  const visit = (node: MarkdownNode, nextBlock?: MarkdownNode) => {
     if (linkFiles && node.type === "inlineCode") {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
@@ -580,7 +594,7 @@ function transformNativeMarkdown(
               content: `${markers.trimEnd()}${ending}${markers}${header.includes("|") && /^(?:\d{1,9}[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(header) ? "| " : ""}`,
             });
           }
-          const next = node.children[index + 1];
+          const next = node.children[index + 1] ?? nextBlock;
           if (
             next?.position?.start.offset !== undefined &&
             // Keep an unfinished terminal HTML tag on the existing streaming HTML path.
@@ -597,21 +611,6 @@ function transformNativeMarkdown(
               end: boundaryStart,
               content: `${markers.trimEnd()}${ending}`,
             });
-          }
-          const tableEnd = child.position?.end.offset;
-          if (next === undefined && node.type === "listItem" && tableEnd !== undefined) {
-            const end = tableEnd;
-            const following = /^(\r\n|\r|\n)[ \t>]*(?:[-+*]|\d{1,9}[.)])[ \t]+/.exec(
-              source.slice(end),
-            );
-            if (following) {
-              const boundary = end + following[1]!.length;
-              tableEdits.push({
-                start: boundary,
-                end: boundary,
-                content: `${markers.trimEnd()}${following[1]}`,
-              });
-            }
           }
           for (const row of child.children) {
             const rowStart = row.position?.start.offset;
@@ -642,7 +641,7 @@ function transformNativeMarkdown(
             });
           }
         }
-        visit(child);
+        visit(child, node.children[index + 1] ?? nextBlock);
       });
   };
   visit(parse(markdown));

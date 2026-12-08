@@ -1707,6 +1707,8 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     _recreateSegments = YES;
   }
   _style = style;
+  _dynamicBlockProps.copyLabel = [_style label:@"copy" fallback:@"Copy"];
+  _dynamicBlockProps.copyAsMarkdownLabel = [_style label:@"copyAsMarkdown" fallback:@"Copy as Markdown"];
   [self updateLinkMenus];
   [self updateConfig];
 }

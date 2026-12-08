@@ -653,7 +653,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(markdown)
     : new Map<string, string>();
-  const rewritten = multilineFileLinks(markdown);
+  const rewritten = multilineFileLinks(splitLeadingBom(markdown)[1]);
   const tableLines = markdownTableLineRanges(rewritten.markdown);
   let tableIndex = 0;
   const parts: MarkdownPart[] = [];

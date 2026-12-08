@@ -1127,13 +1127,26 @@ private constructor(
         ) {
           val tableUnordered = UL_RE.matchEntire(line)
           val tableOrdered = if (tableUnordered == null) OL_RE.matchEntire(line) else null
-          val tableHeader = tableUnordered?.groupValues?.get(2) ?: tableOrdered?.groupValues?.get(3) ?: trimmed
+          val tableBody = tableUnordered?.groupValues?.get(2) ?: tableOrdered?.groupValues?.get(3) ?: trimmed
+          val tableTask = if (tableUnordered != null) TASK_RE.matchEntire(tableBody) else null
+          val tableChecked = tableTask?.groupValues?.get(1)?.equals("x", true) == true
+          val tableHeader = tableTask?.groupValues?.get(2) ?: tableBody
           val tableStart = i
           if (tableUnordered != null || tableOrdered != null) {
             beginText()
             val markerStart = sb.length
-            sb.append(if (tableUnordered != null) "• " else "${tableOrdered!!.groupValues[2]}. ")
-            sb.setSpan(ForegroundColorSpan(style.bulletColor), markerStart, sb.length, EXCLUSIVE)
+            sb.append(when {
+              tableTask != null -> if (tableChecked) "☑ " else "☐ "
+              tableUnordered != null -> "• "
+              else -> "${tableOrdered!!.groupValues[2]}. "
+            })
+            sb.setSpan(
+              if (tableTask != null) TaskCheckboxSpan(
+                context.taskCount++, tableHeader.trim(), tableChecked, style.taskCheckedColor,
+                style.taskBorderColor, style.taskCheckmarkColor, density,
+              ) else ForegroundColorSpan(style.bulletColor),
+              markerStart, sb.length, EXCLUSIVE,
+            )
           }
           val header = splitTableRow(tableHeader)
           val alignments = splitTableRow(lines[i + 1].trim()).map { cell ->
@@ -1409,7 +1422,7 @@ private constructor(
      * is the line with the tapped item's text and state that is nearest to that index.
      */
     private fun toggleTaskItem(markdown: String, index: Int, checked: Boolean, text: String): ToggledTask? {
-      val source = markdown.split("\n")
+      val source = markdown.split("\r\n", "\r", "\n")
       val lines = withoutQuoteMarkers(source)
       var seen = 0
       var fence: String? = null
@@ -1444,7 +1457,8 @@ private constructor(
             seen++
           }
         }
-        offset += line.length + 1
+        offset += line.length
+        offset += if (markdown.getOrNull(offset) == '\r' && markdown.getOrNull(offset + 1) == '\n') 2 else 1
       }
       if (best < 0) return null
       return ToggledTask(

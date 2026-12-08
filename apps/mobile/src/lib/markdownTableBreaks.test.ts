@@ -5,6 +5,28 @@ import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 const table = "| Company | Fit |\n|---|---|\n| Acme | A |";
 
 describe("tables right under a line of text", () => {
+  it("ends a list table before the next block outside its ancestor containers", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      for (const next of [
+        "## Next | note",
+        "> Next | note",
+        "```text|note\ncode\n```".replaceAll("\n", ending),
+      ]) {
+        const source = ["- Intro", "  Name", "  :---:", "  Alice", next].join(ending);
+        expect(markdownWithTableBreaks(source)).toContain(["  | Alice |", "", next].join(ending));
+        expect(markdownWithTableBreaks(markdownWithTableBreaks(source))).toBe(
+          markdownWithTableBreaks(source),
+        );
+      }
+      const quoted = ["> - Intro", ">   Name", ">   :---:", ">   Alice", "## Next | note"].join(
+        ending,
+      );
+      expect(markdownWithTableBreaks(quoted)).toContain(
+        [">   | Alice |", ">", "## Next | note"].join(ending),
+      );
+    }
+  });
+
   it("ends a list table before the next item while retaining rows at its own indent", () => {
     for (const ending of ["\n", "\r\n", "\r"]) {
       for (const next of ["- Next | note", "2. Next | note"]) {

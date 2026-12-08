@@ -191,8 +191,15 @@ internal fun imageAt(layout: Layout, x: Int, y: Int): String? {
   val line = layout.getLineForVertical(y)
   if (x < layout.getLineLeft(line) || x > layout.getLineRight(line)) return null
   val offset = layout.getOffsetForHorizontal(line, x.toFloat())
-  val image = spanned.getSpans(offset, offset, MarkdownImageSpan::class.java).firstOrNull()
-    ?: if (offset > 0) spanned.getSpans(offset - 1, offset, MarkdownImageSpan::class.java).firstOrNull() else null
+  fun containsPoint(image: MarkdownImageSpan): Boolean {
+    val selection = Path()
+    layout.getSelectionPath(spanned.getSpanStart(image), spanned.getSpanEnd(image), selection)
+    val bounds = RectF()
+    selection.computeBounds(bounds, true)
+    return bounds.contains(x.toFloat(), y.toFloat())
+  }
+  val image = spanned.getSpans(offset, offset, MarkdownImageSpan::class.java).firstOrNull(::containsPoint)
+    ?: if (offset > 0) spanned.getSpans(offset - 1, offset, MarkdownImageSpan::class.java).firstOrNull(::containsPoint) else null
   return image?.url
 }
 
