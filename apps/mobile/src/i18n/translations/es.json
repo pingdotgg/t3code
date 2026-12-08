@@ -12782,6 +12782,8 @@
       }
     ]
   ],
+  "de533f3b7a625f7b": "Modelo no disponible",
+  "a7a253c5faa4cd0d": "Configura este proveedor en la web o el escritorio, o selecciona otro modelo.",
   "eb063890f20c2cbb": "Catálogo",
   "a146ee1d9ef69ff7": "Gestionar modelos ocultos",
   "645c4ef157beeaf7": "No se pudieron actualizar los modelos",
@@ -12789,11 +12791,13 @@
   "0492d000917ad57f": "Tu prompt contiene \"ultrathink\" en el texto. Quítalo para cambiar esta opción.",
   "cd31d4062208981f": "Todos los proveedores",
   "fd0e3dabf28f6c06": "Ajustes del hilo",
-  "172840d0f1bef435": "Cerrar ajustes del hilo",
+  "92482884b20a2264": "Cancelar ajustes del hilo",
   "686ff5c5493e3e5b": "Filtros de modelos",
   "056a7d2d40da10d3": "Solo favoritos",
   "c1899370994a56c8": "Proveedor",
   "3810eda57e4cf9bb": "Mostrar modelos antiguos",
+  "6981a79a41fb2188": "Guardar",
+  "58ca2fa0558f5710": "Hecho",
   "44e006e05711cd76": "Opción",
   "7e1628e78b2e4870": "Opciones",
   "33b3a991b631fde5": ["Abrir el chat lateral ", ["title"]],
@@ -13577,6 +13581,8 @@
   "60886391b6fa0380": "La clave de esta solicitud no coincide. Recházala.",
   "305873990baf4738": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y Pospuestos y Resueltos quedan debajo de las carpetas.",
   "ccc1e5c173b087a2": "Barra lateral simple (agrupar por proyecto)",
+  "af6b4f3907152a1f": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Crea y edita los grupos en la web o en el escritorio.",
+  "2f50aa20dc2b1bf0": "Grupos de hilos",
   "d8869422c5aa73ba": "barra lateral simple",
   "389e6062b31e2e28": "agrupar por proyecto",
   "d9de4536f5f3e2f0": "carpetas de proyecto",
@@ -13893,5 +13899,11 @@
     ]
   ],
   "aee6ee218f9a6d73": "Deselecciona este hilo.",
-  "7e2ae05570ad9a39": "Selecciona este hilo."
+  "7e2ae05570ad9a39": "Selecciona este hilo.",
+  "56ef974c72b05473": "Hacer foto",
+  "b3e9819921187846": "No se pudo abrir la cámara.",
+  "ee904ce2d9eb12e8": "No se pudo cargar esta imagen.",
+  "3b4425712658dc07": "Permite que T3 Code añada fotos en Ajustes.",
+  "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
+  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno."
 }

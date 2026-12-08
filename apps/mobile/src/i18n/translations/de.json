@@ -12823,6 +12823,8 @@
       }
     ]
   ],
+  "de533f3b7a625f7b": "Modell nicht verfügbar",
+  "a7a253c5faa4cd0d": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",
   "eb063890f20c2cbb": "Katalog",
   "a146ee1d9ef69ff7": "Ausgeblendete Modelle verwalten",
   "645c4ef157beeaf7": "Modelle konnten nicht aktualisiert werden",
@@ -12830,11 +12832,13 @@
   "0492d000917ad57f": "Dein Prompt enthält „ultrathink“ im Text. Entferne es, um diese Option zu ändern.",
   "cd31d4062208981f": "Alle Anbieter",
   "fd0e3dabf28f6c06": "Thread-Einstellungen",
-  "172840d0f1bef435": "Thread-Einstellungen schließen",
+  "92482884b20a2264": "Thread-Einstellungen abbrechen",
   "686ff5c5493e3e5b": "Modellfilter",
   "056a7d2d40da10d3": "Nur Favoriten",
   "c1899370994a56c8": "Anbieter",
   "3810eda57e4cf9bb": "Veraltete Modelle anzeigen",
+  "6981a79a41fb2188": "Speichern",
+  "58ca2fa0558f5710": "Fertig",
   "44e006e05711cd76": "Option",
   "7e1628e78b2e4870": "Optionen",
   "33b3a991b631fde5": ["Nebenchat ", ["title"], " öffnen"],
@@ -13615,6 +13619,8 @@
   "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
+  "af6b4f3907152a1f": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Gruppen erstellst und bearbeitest du im Web oder auf dem Desktop.",
+  "2f50aa20dc2b1bf0": "Thread-Gruppen",
   "d8869422c5aa73ba": "schlichte Seitenleiste",
   "389e6062b31e2e28": "nach Projekt gruppieren",
   "d9de4536f5f3e2f0": "Projektordner",
@@ -13931,5 +13937,11 @@
     ]
   ],
   "aee6ee218f9a6d73": "Hebt die Auswahl dieses Threads auf.",
-  "7e2ae05570ad9a39": "Wählt diesen Thread aus."
+  "7e2ae05570ad9a39": "Wählt diesen Thread aus.",
+  "56ef974c72b05473": "Foto aufnehmen",
+  "b3e9819921187846": "Die Kamera konnte nicht geöffnet werden.",
+  "ee904ce2d9eb12e8": "Dieses Bild konnte nicht geladen werden.",
+  "3b4425712658dc07": "Erlaube T3 Code in den Einstellungen, Fotos hinzuzufügen.",
+  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
+  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung."
 }

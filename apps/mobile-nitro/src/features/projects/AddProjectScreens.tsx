@@ -866,7 +866,13 @@ export function AddProjectDestinationScreen() {
         <View
           layout={{ gap: 2, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}
         >
-          <Text fontSize={17} fontWeight="semibold" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={17}
+            fontWeight="semibold"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             {params.repositoryTitle}
           </Text>
           <Text fontSize={13} color={theme.secondary} numberOfLines={2}>
