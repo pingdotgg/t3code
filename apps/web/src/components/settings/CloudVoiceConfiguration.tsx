@@ -154,7 +154,7 @@ export function OpenRouterDictationModel({
       />
     );
   return AsyncResult.isFailure(models) ? (
-    <Button size="sm" variant="outline" type="button" onClick={reload}>
+    <Button size="sm" variant="secondary" type="button" onClick={reload}>
       <T>Retry loading models</T>
     </Button>
   ) : (
@@ -371,7 +371,7 @@ export function CloudVoiceConfiguration({
                 </T>
               </p>
             ) : AsyncResult.isFailure(presence) && saved === undefined ? (
-              <Button size="sm" variant="outline" onClick={refresh}>
+              <Button size="sm" variant="secondary" onClick={refresh}>
                 <T>Retry loading API key</T>
               </Button>
             ) : routed &&
@@ -438,7 +438,7 @@ export function CloudVoiceConfiguration({
           </DialogPanel>
         )}
         {error && (
-          <p className="px-6 text-sm text-destructive" role="alert">
+          <p className="px-6 text-body text-destructive" role="alert">
             {error}
           </p>
         )}
@@ -456,7 +456,7 @@ export function CloudVoiceConfiguration({
               </Button>
             </div>
           )}
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={close}>
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={close}>
             <T>Cancel</T>
           </Button>
           {connected &&

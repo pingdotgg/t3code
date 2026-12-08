@@ -223,7 +223,7 @@ export function AssistantSelectionToolbar({
       ref={toolbarRef}
       role="toolbar"
       aria-label={gt`Selection actions`}
-      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      className="fixed z-50 flex flex-wrap gap-0.5 rounded-control surface-popover p-1"
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();

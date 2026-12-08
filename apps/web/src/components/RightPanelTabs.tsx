@@ -561,8 +561,8 @@ function RightPanelEmptyState(props: {
                   onFocus={"onPreload" in action ? action.onPreload : undefined}
                   onClick={action.onClick}
                   className={cn(
-                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
-                    isHighlighted(action) && "bg-accent/60",
+                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:surface-ghost-hover",
+                    isHighlighted(action) && "surface-selected-soft",
                   )}
                 >
                   {actionIcon(action, "size-4")}
@@ -727,9 +727,13 @@ function SurfaceIcon({
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":
-      return <FileDiff className="size-3 shrink-0" />;
+      return (
+        <FileDiff className="size-3.5 shrink-0 group-data-[active-tab=true]/tab:text-foreground" />
+      );
     case "files":
-      return <Files className="size-3 shrink-0" />;
+      return (
+        <Files className="size-3.5 shrink-0 group-data-[active-tab=true]/tab:text-foreground" />
+      );
     case "file":
       return (
         <PierreEntryIcon
@@ -740,7 +744,9 @@ function SurfaceIcon({
         />
       );
     case "terminal":
-      return <TerminalSquare className="size-3 shrink-0" />;
+      return (
+        <TerminalSquare className="size-3.5 shrink-0 group-data-[active-tab=true]/tab:text-foreground" />
+      );
     case "pull-request":
       return (
         <PullRequestSurfaceIcon
@@ -750,7 +756,9 @@ function SurfaceIcon({
         />
       );
     case "pull-requests":
-      return <PullRequestGlyph.link className="size-3 shrink-0" />;
+      return (
+        <PullRequestGlyph.link className="size-3.5 shrink-0 group-data-[active-tab=true]/tab:text-foreground" />
+      );
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -761,11 +769,11 @@ function SurfaceIcon({
       return <WorkflowIcon className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
-        <AppleIcon className="size-3 shrink-0" />
+        <AppleIcon className="size-3.5 shrink-0 group-data-[active-tab=true]/tab:text-foreground" />
       ) : surface.target?.platform === "android" ? (
-        <AndroidIcon className="size-3 shrink-0" />
+        <AndroidIcon className="size-3.5 shrink-0 group-data-[active-tab=true]/tab:text-foreground" />
       ) : (
-        <Smartphone className="size-3 shrink-0" />
+        <Smartphone className="size-3.5 shrink-0 group-data-[active-tab=true]/tab:text-foreground" />
       );
   }
 }
@@ -1109,7 +1117,7 @@ function RightPanelTab(
           render={
             <button
               type="button"
-              className="cursor-pointer flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted"
+              className="cursor-pointer flex size-4 shrink-0 items-center justify-center rounded-kbd hover:surface-ghost-hover"
               aria-label={audio === "muted" ? gt`Unmute ${{ title }}` : gt`Mute ${{ title }}`}
               onClick={(event) => {
                 event.stopPropagation();
@@ -1131,7 +1139,7 @@ function RightPanelTab(
       {props.renaming ? (
         <input
           aria-label={gt`Device tab name`}
-          className="w-24 min-w-0 rounded-sm bg-background px-1 outline-none ring-1 ring-inset ring-ring"
+          className="w-24 min-w-0 rounded-kbd surface-well px-1 outline-none focus:surface-focus"
           defaultValue={title}
           ref={(element) => {
             element?.focus();
@@ -1161,7 +1169,7 @@ function RightPanelTab(
                   onStartRename(surface.id);
                 }
               }}
-              className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-md"
+              className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10"
               aria-pressed={props.active || props.selected}
               aria-label={
                 sideChatState === null
@@ -1209,13 +1217,13 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-item pr-2 pl-1.5 text-xs",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
-        props.active
-          ? "bg-accent text-foreground"
-          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-        props.selected &&
-          "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/50 hover:bg-primary/20",
+        props.selected
+          ? "surface-tint [--surface-tint:var(--primary)] text-strong-foreground"
+          : props.active
+            ? "font-medium text-strong-foreground"
+            : "text-muted-foreground hover:surface-ghost-hover hover:text-foreground",
         props.selected &&
           !isDragging &&
           "in-data-dragging-selection:relative in-data-dragging-selection:z-10 in-data-dragging-selection:transform-(--selected-tab-drag-transform)! in-data-dragging-selection:transition-none!",
@@ -1927,9 +1935,9 @@ function DeviceTabTooltip(props: {
     <div className="flex flex-col gap-0.5">
       <span>{props.title}</span>
       {target ? (
-        <span className="text-muted-foreground">
-          {host?.label ?? gt`Device host`} ·{" "}
-          {device?.version ?? (target.platform === "ios" ? "iOS" : "Android")}
+        <span className="flex flex-col gap-0.5 text-muted-foreground">
+          <span>{host?.label ?? gt`Device host`}</span>
+          <span>{device?.version ?? (target.platform === "ios" ? "iOS" : "Android")}</span>
         </span>
       ) : null}
     </div>

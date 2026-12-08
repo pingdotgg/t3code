@@ -7,6 +7,8 @@ import { render, stubGlobal } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
+vi.mock("../../hooks/useNowMinute", { spy: true });
+
 const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   return {

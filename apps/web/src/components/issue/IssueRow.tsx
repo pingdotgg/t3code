@@ -3,9 +3,13 @@ import { MessageSquareIcon } from "lucide-react";
 import { memo } from "react";
 
 import { cn } from "~/lib/utils";
+import {
+  PAGE_ROW_CLASS,
+  PAGE_ROW_HOVER_CLASS,
+  PAGE_ROW_PRESS_CLASS,
+} from "../pullRequest/PullRequestRow";
 
 import {
-  PULL_REQUEST_PAGE_ROW_CLASS,
   PULL_REQUEST_ROW_CLASS,
   PULL_REQUEST_ROW_NUMBER_CLASS,
   PullRequestRowAuthor,
@@ -47,10 +51,10 @@ function IssueRowImpl({
   return (
     <div
       className={cn(
-        "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
+        "flex items-center rounded-lg [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
         // The browser anchors scrolling on the selected row; a write that moves it to the top
         // would drag the list there with it.
-        selected ? "bg-accent [overflow-anchor:none]" : "hover:bg-accent/60",
+        selected ? "bg-selection-subtle [overflow-anchor:none]" : PAGE_ROW_HOVER_CLASS,
       )}
     >
       <button
@@ -67,8 +71,9 @@ function IssueRowImpl({
         }}
         className={cn(
           PULL_REQUEST_ROW_CLASS,
-          PULL_REQUEST_PAGE_ROW_CLASS,
-          "@container/issue-row-meta",
+          PAGE_ROW_CLASS,
+          PAGE_ROW_PRESS_CLASS,
+          "@container/issue-row-meta min-w-0 flex-1",
         )}
       >
         <IssueStateGlyph state={entry.state} />

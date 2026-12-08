@@ -118,7 +118,7 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
             key={action}
             render={
               <Button
-                variant={action === "close" ? "destructive-outline" : "outline"}
+                variant={action === "close" ? "destructive-outline" : "secondary"}
                 size="xs"
                 disabled={!canWrite || busy}
                 aria-disabled={stackTooltip !== undefined || undefined}

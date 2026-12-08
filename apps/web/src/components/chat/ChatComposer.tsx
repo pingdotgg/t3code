@@ -274,7 +274,7 @@ import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react"
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { closeOpenPopups } from "../ui/open-popups";
 import { Spinner } from "../ui/spinner";
 import { useManagedPolicy } from "../../state/managedPolicy";
@@ -2986,9 +2986,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ? gt`Replying to ${{ titles: replyTo.subagents.map((subagent) => subagent.title).join(", ") }}`
             : gt({ context: "banner title; the message being replied to follows" })`Replying to`,
           description: (
-            <button
-              type="button"
-              className="cursor-pointer hover:text-foreground"
+            <InlineButton
+              tone="muted"
               onClick={() => {
                 const { citation } = replyTo;
                 const source = readThreadShell(
@@ -2998,7 +2997,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               }}
             >
               {assistantCitationLabel(replyTo.citation)}
-            </button>
+            </InlineButton>
           ),
           dismissLabel: gt`Cancel reply`,
           onDismiss: () => setComposerDraftReplyTo(composerDraftTarget, null),
@@ -4238,7 +4237,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           <ReadAloudBar />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
-              <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
+              <ComposerBanner.Root
+                data-chat-composer-top-drawer="true"
+                surface="panel"
+                variant="info"
+              >
                 {pendingUserInputs.length > 0 ? (
                   <ComposerPendingUserInputPanel
                     pendingUserInputs={pendingUserInputs}
@@ -4286,15 +4289,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             data-chat-composer-surface="true"
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
-              "rounded-2xl transition-[background-color] duration-200",
-              "in-data-[thread-context-over]:bg-accent/45 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-primary/70",
-              isDragOverComposer ? "bg-accent/45 ring-1 ring-inset ring-primary/70" : null,
+              "rounded-3xl transition-[background-color] duration-200",
+              "in-data-[thread-context-over]:bg-info/10 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-ring",
+              isDragOverComposer ? "bg-info/10 ring-1 ring-inset ring-ring" : null,
               projectSelectionRequired ? "opacity-75" : null,
               composerProviderState.composerSurfaceClassName,
             )}
           >
             {showCollapsedMobilePromptRow ? (
-              <div className="flex items-center justify-between gap-2 px-3 py-2">
+              <div className="flex items-center justify-between gap-2 py-2 ps-3.5 pe-2">
                 <button
                   type="button"
                   data-chat-composer-transition-prompt="true"
@@ -4336,7 +4339,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <button
                     type="button"
                     data-chat-composer-transition-actions="true"
-                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-control surface-pill text-foreground hover:surface-raised-hover disabled:opacity-64"
                     disabled={collapsedComposerPrimaryActionDisabled}
                     aria-label={collapsedComposerPrimaryActionLabel}
                     aria-busy={composerSendHeld || isSendBusy || undefined}
@@ -4526,7 +4529,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           type="button"
                           tabIndex={-1}
                           aria-label={gt`Use suggested prompt`}
-                          className="pointer-events-auto relative ms-2 inline-flex cursor-pointer rounded align-[1px] pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
+                          className="group pointer-events-auto relative ms-2 inline-flex cursor-pointer align-[1px] pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2"
                           onPointerDown={(event) => event.preventDefault()}
                           onClick={() => {
                             const accepted = promptSuggestionToAccept(
@@ -4536,14 +4539,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             if (accepted !== null) applyPromptReplacementStable(0, 0, accepted);
                           }}
                         >
-                          <span className="pointer-coarse:hidden">
+                          <span className="pointer-coarse:hidden group-hover:[&_kbd]:text-foreground">
                             <Kbd dir="ltr" variant="outline">
                               ⇥ Tab
                             </Kbd>
                           </span>
                           <span
                             aria-hidden="true"
-                            className="hidden h-5 items-center justify-center rounded-full border border-foreground/15 px-1.5 text-muted-foreground pointer-coarse:inline-flex"
+                            className="hidden h-5 items-center justify-center rounded-full px-1.5 text-muted-foreground surface-kbd pointer-coarse:inline-flex"
                           >
                             <ArrowRightIcon className="size-3.5" />
                           </span>

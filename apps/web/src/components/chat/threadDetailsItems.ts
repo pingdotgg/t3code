@@ -27,8 +27,8 @@ export const THREAD_DETAILS_ITEMS = [
   },
   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
   { id: "tasks", label: msg("Agent tasks"), defaultVisible: false },
-  { id: "usage", label: msg("Usage limits"), defaultVisible: false },
-  { id: "context", label: msg("Context window"), defaultVisible: false },
+  { id: "usage", label: msg("Usage limits"), defaultVisible: true },
+  { id: "context", label: msg("Context window"), defaultVisible: true },
   {
     id: "machineLoad",
     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
@@ -45,20 +45,13 @@ type ThreadDetailsItemSettings = Pick<
   "threadDetailsItems" | "threadDetailsUsageEnabled"
 >;
 
-// People who turned on the retired Labs toggle keep Usage and Context until they change them here.
-function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) {
-  return item.id === "usage" || item.id === "context"
-    ? settings.threadDetailsUsageEnabled
-    : item.defaultVisible;
-}
-
 export function resolveThreadDetailsVisibility(
   settings: ThreadDetailsItemSettings,
 ): ThreadDetailsVisibility {
   return Object.fromEntries(
     THREAD_DETAILS_ITEMS.map((item) => [
       item.id,
-      settings.threadDetailsItems[item.id] ?? defaultVisible(item, settings),
+      settings.threadDetailsItems[item.id] ?? item.defaultVisible,
     ]),
   ) as Record<ThreadDetailsItemId, boolean>;
 }
@@ -70,22 +63,30 @@ export function setThreadDetailsItem(
   visible: boolean,
 ): ClientSettings["threadDetailsItems"] {
   const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
-  return visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
+  return visible === item.defaultVisible ? rest : { ...rest, [item.id]: visible };
 }
 
 export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibility) {
   return THREAD_DETAILS_ITEMS.every((item) => visibility[item.id] === item.defaultVisible);
 }
 
-// The card's movable blocks. A block in a group shares one section with group neighbors next to it.
+// The card's movable blocks, in the redesign's default order: the workspace tray's rows, then its
+// meters, then the cards.
 // Ids are stored in client settings, so never rename one.
 export const THREAD_DETAILS_BLOCKS = [
   { id: "environment", group: "workspace", label: msg("Environment and worktree") },
   { id: "openIn", group: "workspace", label: msg("Open in editor") },
-  { id: "scripts", group: "workspace", label: msg("Project scripts") },
   { id: "branch", group: "versionControl", label: msg("Branch and pull request") },
   { id: "git", group: "versionControl", label: msg("Git actions") },
   { id: "repositories", group: "versionControl", label: msg("Repositories") },
+  { id: "scripts", group: "workspace", label: msg("Project scripts") },
+  { id: "usage", group: null, label: msg("Usage limits") },
+  { id: "context", group: null, label: msg("Context window") },
+  {
+    id: "machineLoad",
+    group: null,
+    label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
+  },
   {
     id: "servers",
     group: null,
@@ -94,13 +95,6 @@ export const THREAD_DETAILS_BLOCKS = [
   { id: "automations", group: null, label: msg("Automations") },
   { id: "relationships", group: null, label: msg("Lineage and side chats") },
   { id: "tasks", group: null, label: msg("Agent tasks") },
-  { id: "usage", group: null, label: msg("Usage limits") },
-  { id: "context", group: null, label: msg("Context window") },
-  {
-    id: "machineLoad",
-    group: null,
-    label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
-  },
 ] as const;
 
 export type ThreadDetailsBlockId = (typeof THREAD_DETAILS_BLOCKS)[number]["id"];
@@ -140,7 +134,7 @@ export function isDefaultThreadDetailsOrder(order: ReadonlyArray<ThreadDetailsBl
   return order.join() === DEFAULT_BLOCK_ORDER.join();
 }
 
-/** Also clears the retired Labs flag, so Usage and Context return to off. */
+/** Restore the canvas defaults and clear the retired Labs flag. */
 export const RESET_THREAD_DETAILS_ITEMS = {
   threadDetailsItems: {},
   threadDetailsOrder: [],

@@ -647,7 +647,7 @@ export function PreviewView({
             children: revealInFileExplorerLabel(navigator.platform, messages),
             onClick: () => void bridge.revealArtifact(artifact.path),
           },
-          secondaryActionVariant: "outline",
+          secondaryActionVariant: "secondary",
         },
       });
     const renderCaptureToast = () => toastManager.update(toastId, captureToast());
@@ -958,7 +958,7 @@ export function PreviewView({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-background"
+      className="flex min-h-0 flex-1 flex-col bg-background surface-grain"
       data-thread-key={scopedThreadKey(threadRef)}
       data-preview-view
     >
@@ -1105,7 +1105,7 @@ export function PreviewView({
             </BrowserSurfaceSlot>
           ) : (
             <div className="flex h-full items-center justify-center p-8 text-center">
-              <p className="max-w-sm text-sm text-muted-foreground">
+              <p className="max-w-sm text-body text-muted-foreground">
                 <T>This tab is open in the T3 Code desktop app.</T>
               </p>
             </div>

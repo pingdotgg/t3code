@@ -105,11 +105,11 @@ function RenameEnvironmentForm({
             disabled={saving || blocked !== null}
             autoFocus
           />
-          {blocked !== null ? <p className="text-sm text-muted-foreground">{blocked}</p> : null}
+          {blocked !== null ? <p className="text-body text-muted-foreground">{blocked}</p> : null}
         </div>
       </DialogPanel>
       <DialogFooter>
-        <DialogClose render={<Button type="button" variant="outline" />}>
+        <DialogClose render={<Button type="button" variant="secondary" />}>
           <T>Cancel</T>
         </DialogClose>
         <Button type="submit" disabled={!canSave}>

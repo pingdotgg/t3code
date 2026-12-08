@@ -17,6 +17,7 @@ import { MAX_CUSTOM_MODEL_LENGTH } from "../../modelSelection";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { CustomModelEditor } from "./CustomModelEditor";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -341,7 +342,7 @@ export function ProviderModelsSection({
   };
 
   const groupLabel = (label: string, isFirst: boolean) => (
-    <div className={cn("px-2 pb-1.5 text-2xs text-muted-foreground", isFirst ? "pt-1" : "pt-5")}>
+    <div className={cn("px-2 pb-1.5 text-2xs text-dim-foreground", isFirst ? "pt-1" : "pt-5")}>
       {label}
     </div>
   );
@@ -385,30 +386,38 @@ export function ProviderModelsSection({
             </Button>
           ) : null}
           <span className="text-xs text-muted-foreground">
-            {gt`${plural(
-              { count: models.length },
-              {
-                one: part`${{ count: models.length }} model`,
-                other: part`${{ count: models.length }} models`,
-              },
-            )}`}
-            {favoriteCount > 0
-              ? ` · ${gt`${plural(
-                  { count: favoriteCount },
+            <Tooltip>
+              <TooltipTrigger render={<span tabIndex={0} />}>
+                {gt`${plural(
+                  { count: models.length },
                   {
-                    one: part`${{ count: favoriteCount }} favorite`,
-                    other: part`${{ count: favoriteCount }} favorites`,
+                    one: part`${{ count: models.length }} model`,
+                    other: part`${{ count: models.length }} models`,
                   },
-                )}`}`
-              : ""}
-            {hiddenCount > 0
-              ? ` · ${gt`${plural(
-                  { count: hiddenCount },
-                  {
-                    other: part`${{ count: hiddenCount }} hidden`,
-                  },
-                )}`}`
-              : ""}
+                )}`}
+              </TooltipTrigger>
+              <TooltipPopup>
+                <span className="grid gap-1">
+                  <span>
+                    {gt`${plural(
+                      { count: favoriteCount },
+                      {
+                        one: part`${{ count: favoriteCount }} favorite`,
+                        other: part`${{ count: favoriteCount }} favorites`,
+                      },
+                    )}`}
+                  </span>
+                  <span>
+                    {gt`${plural(
+                      { count: hiddenCount },
+                      {
+                        other: part`${{ count: hiddenCount }} hidden`,
+                      },
+                    )}`}
+                  </span>
+                </span>
+              </TooltipPopup>
+            </Tooltip>
           </span>
         </div>
         {driverKind !== "antigravity" && !isAdding ? (
@@ -504,7 +513,7 @@ export function ProviderModelsSection({
             spellCheck={false}
           />
           <div className="flex shrink-0 gap-2">
-            <Button size="sm" variant="outline" disabled={isSaving} onClick={handleAdd}>
+            <Button size="sm" variant="secondary" disabled={isSaving} onClick={handleAdd}>
               {gt({ context: "verb, adds a custom model" })`Add`}
             </Button>
             <Button size="sm" variant="ghost" onClick={cancelAdd}>
@@ -555,7 +564,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   const gt = useGT();
   const m = useMessages();
   const capLabels = describeModelCapabilities(model, flagMissingReasoning, m);
-  const nameClassName = cn("text-xs", isHidden ? "text-muted-foreground" : "text-foreground/90");
+  const nameClassName = cn("text-xs", isHidden ? "text-muted-foreground" : "text-foreground");
   const pickerTooltip = model.isCustom
     ? gt`Custom models are always shown in the picker`
     : isHidden
@@ -566,7 +575,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
     <div
       data-model-slug={model.slug}
       className={cn(
-        "grid h-7 grid-cols-[1.5rem_minmax(0,1fr)_auto_minmax(5.5rem,auto)_auto] items-center gap-2 rounded-md px-2 transition-colors hover:bg-muted/30",
+        "grid h-7 grid-cols-[1.5rem_minmax(0,1fr)_auto_minmax(5.5rem,auto)_auto] items-center gap-2 rounded-row px-2 transition-colors hover:surface-ghost-hover",
         isHidden && "opacity-50",
       )}
     >
@@ -586,7 +595,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
         }
         label={isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
       >
-        <StarIcon className={cn("size-3", isFavorite && "fill-current text-warning")} />
+        <StarIcon className={cn("size-3", isFavorite && "fill-current text-warning-foreground")} />
       </SharedTooltipTrigger>
       <span className="flex min-w-0 items-baseline gap-2">
         <SharedTooltipTrigger
@@ -597,7 +606,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
             <>
               <div>{model.name}</div>
               {model.name !== model.slug ? (
-                <code className="font-mono text-2xs text-muted-foreground">{model.slug}</code>
+                <code className="text-micro font-mono text-dim-foreground">{model.slug}</code>
               ) : null}
             </>
           }
@@ -605,20 +614,29 @@ const ProviderModelRow = memo(function ProviderModelRow({
         >
           <span className={cn(nameClassName, "max-w-full shrink-0 truncate")}>{model.name}</span>
           {model.name !== model.slug ? (
-            <code className="truncate font-mono text-2xs text-muted-foreground/70">
-              {model.slug}
-            </code>
+            <code className="truncate font-mono text-2xs text-dim-foreground">{model.slug}</code>
           ) : null}
         </SharedTooltipTrigger>
         {model.isCustom ? (
-          <span className="shrink-0 text-2xs text-muted-foreground/70">
+          <span className="shrink-0 text-2xs text-dim-foreground">
             {gt({ context: "badge, user-added model" })`custom`}
           </span>
         ) : null}
       </span>
-      <span className="text-2xs text-muted-foreground/70">
+      <span className="text-2xs text-dim-foreground">
         {capLabels.length > 0 ? (
-          <span className="hidden sm:inline">{capLabels.join(" · ")}</span>
+          <span className="hidden sm:inline">
+            <Tooltip>
+              <TooltipTrigger render={<span tabIndex={0} />}>{capLabels[0]}</TooltipTrigger>
+              <TooltipPopup>
+                <span className="grid gap-1">
+                  {capLabels.map((label) => (
+                    <span key={label}>{label}</span>
+                  ))}
+                </span>
+              </TooltipPopup>
+            </Tooltip>
+          </span>
         ) : null}
       </span>
       <span className="flex shrink-0 items-center justify-end gap-0.5">

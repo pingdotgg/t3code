@@ -41,6 +41,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -449,7 +450,7 @@ function ProjectDetail({
       {hasMultipleCheckouts ? (
         <Button
           size="sm"
-          variant="outline"
+          variant="secondary"
           disabled={!editableIds.has(member.environmentId)}
           onClick={() => void removeMembers([member])}
           aria-label={gt`Remove checkout ${{ path: member.workspaceRoot }}`}
@@ -461,7 +462,7 @@ function ProjectDetail({
   );
   const checkoutChoices = (
     <SettingsSection title={gt`Checkouts`}>
-      <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+      <p className="px-3 py-2.5 text-meta text-muted-foreground sm:px-4">
         <T>
           Grouping rule decides how each checkout joins project groups in the sidebar. Changing it
           can move a checkout to a different project.
@@ -517,7 +518,7 @@ function ProjectDetail({
                   >
                     <SharedTooltipTrigger
                       render={
-                        <span className="min-w-0 max-w-full truncate text-xs text-muted-foreground/80" />
+                        <span className="min-w-0 max-w-full truncate text-meta text-muted-foreground/80" />
                       }
                       label={<TooltipPath>{member.workspaceRoot}</TooltipPath>}
                     >
@@ -548,7 +549,7 @@ function ProjectDetail({
         </Alert>
         <SettingsSection id="project-overview" title={gt`Project`} hideTitle>
           {!canEditGroup ? (
-            <p className="px-3 py-2 text-sm text-muted-foreground sm:px-4">
+            <p className="px-3 py-2 text-body text-muted-foreground sm:px-4">
               {group.memberProjects.length > 1
                 ? gt`Shared settings require permission to change every checkout in this group.`
                 : gt`This connection cannot change this project.`}
@@ -597,13 +598,21 @@ function ProjectDetail({
           <SettingsRow
             title={gt`Project icon`}
             description={
-              projectIcon?.kind === "lucide"
-                ? `${projectIcon.name} · ${projectIcon.color}`
-                : projectIcon?.kind === "monogram"
-                  ? `${projectIcon.text} · ${projectIcon.color}`
-                  : projectIcon?.kind === "emoji"
-                    ? projectIcon.emoji
-                    : (faviconPath ?? gt`Automatic`)
+              projectIcon?.kind === "lucide" ? (
+                <Tooltip>
+                  <TooltipTrigger render={<span tabIndex={0} />}>{projectIcon.name}</TooltipTrigger>
+                  <TooltipPopup side="top">{projectIcon.color}</TooltipPopup>
+                </Tooltip>
+              ) : projectIcon?.kind === "monogram" ? (
+                <Tooltip>
+                  <TooltipTrigger render={<span tabIndex={0} />}>{projectIcon.text}</TooltipTrigger>
+                  <TooltipPopup side="top">{projectIcon.color}</TooltipPopup>
+                </Tooltip>
+              ) : projectIcon?.kind === "emoji" ? (
+                projectIcon.emoji
+              ) : (
+                (faviconPath ?? gt`Automatic`)
+              )
             }
             resetAction={
               group.memberProjects.some((member) => !hasDefaultProjectIcon(member)) ? (
@@ -619,7 +628,7 @@ function ProjectDetail({
                 <ProjectFavicon project={group} className="size-6" />
                 <Button
                   size="sm"
-                  variant="outline"
+                  variant="secondary"
                   type="button"
                   aria-label={gt`Choose a project icon`}
                   disabled={isSavingFavicon || !canEditGroup}
@@ -629,7 +638,7 @@ function ProjectDetail({
                 </Button>
                 <Button
                   size="sm"
-                  variant="outline"
+                  variant="secondary"
                   type="button"
                   aria-label={gt`Choose a project icon file`}
                   disabled={isSavingFavicon || !canEditGroup}
@@ -669,7 +678,7 @@ function ProjectDetail({
                 control={
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="secondary"
                     disabled={isOrganizing}
                     onClick={() =>
                       void organize(

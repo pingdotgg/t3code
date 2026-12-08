@@ -235,7 +235,7 @@ export function ProviderAuthenticationSection({
             <>
               <Button
                 size="sm"
-                variant="outline"
+                variant="secondary"
                 disabled={disabled}
                 onClick={() => void openBrowser()}
               >
@@ -282,7 +282,7 @@ export function ProviderAuthenticationSection({
             {needsExternalSetup && provider.setup?.documentationUrl ? (
               <Button
                 size="sm"
-                variant="outline"
+                variant="secondary"
                 render={
                   <a href={provider.setup.documentationUrl} target="_blank" rel="noreferrer" />
                 }
@@ -306,7 +306,7 @@ export function ProviderAuthenticationSection({
             ) : !active && !needsExternalSetup && provider.setup?.canAuthenticate !== false ? (
               <Button
                 size="sm"
-                variant="outline"
+                variant="secondary"
                 disabled={disabled || !provider.enabled || !provider.installed || !auth}
                 onClick={() =>
                   void run(() =>
@@ -475,7 +475,7 @@ export function ProviderAuthenticationSection({
               <Button
                 type="submit"
                 size="sm"
-                variant="outline"
+                variant="secondary"
                 className="w-fit"
                 disabled={disabled || !values.callback?.trim()}
               >
@@ -538,7 +538,7 @@ export function ProviderAuthCredentialsForm({
           />
         </label>
       ))}
-      <Button type="submit" size="sm" variant="outline" className="w-fit" disabled={disabled}>
+      <Button type="submit" size="sm" variant="secondary" className="w-fit" disabled={disabled}>
         {submitLabel ?? <T>Connect</T>}
       </Button>
     </form>

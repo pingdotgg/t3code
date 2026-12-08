@@ -262,7 +262,7 @@ function AssistantMessageMeta({
       )}
       {!message.streaming && (
         <SharedTooltipTrigger
-          render={<p className="text-muted-foreground text-xs tabular-nums" />}
+          render={<p className="text-dim-foreground font-medium text-xs tabular-nums" />}
           label={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}
         >
           {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}
@@ -323,7 +323,7 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
 
 function AssistantStatusBadge({ status }: { status: string }) {
   return (
-    <span className="rounded-full border border-border/70 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
+    <span className="rounded-badge border border-transparent bg-badge-neutral px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
       {status}
     </span>
   );

@@ -48,12 +48,14 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
-import { Button } from "../ui/button";
+import { Button, ContentButton, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { Kbd } from "../ui/kbd";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Skeleton } from "../ui/skeleton";
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
@@ -959,17 +961,17 @@ export function WorkflowInbox({
     snapshot?.definition?.problem == null ? null : (
       <div
         role="alert"
-        className="flex shrink-0 items-center gap-3 border-b bg-destructive/4 px-4 py-2 text-xs"
+        className="surface-tint [--surface-tint:var(--error)] flex shrink-0 items-center gap-3 border-b border-divider px-4 py-2 text-meta"
       >
         <span className="min-w-0 flex-1 text-muted-foreground">
           <T>
-            <span className="font-medium text-destructive-foreground">
+            <span className="text-label text-destructive-foreground">
               A workflow file has a problem.
             </span>{" "}
             The last version that did keeps running.
           </T>
         </span>
-        <Button size="xs" variant="outline" onClick={onOpenDefinitions}>
+        <Button size="xs" variant="secondary" onClick={onOpenDefinitions}>
           <T>Open the file</T>
         </Button>
       </div>
@@ -1019,24 +1021,16 @@ export function WorkflowInbox({
         !lookupFailed ? (
           <T>
             This environment has no run with that link.{" "}
-            <button
-              type="button"
-              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
-              onClick={leaveNamed}
-            >
+            <InlineButton tone="muted" onClick={leaveNamed}>
               Back to the runs
-            </button>
+            </InlineButton>
           </T>
         ) : (
           <>
             {unlisted.error}{" "}
-            <button
-              type="button"
-              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
-              onClick={leaveNamed}
-            >
+            <InlineButton tone="muted" onClick={leaveNamed}>
               <T>Back to the list</T>
-            </button>
+            </InlineButton>
           </>
         )
       }
@@ -1057,22 +1051,16 @@ export function WorkflowInbox({
             <T>
               A workflow ties agents, code, schedules and questions to you into one run that
               survives restarts. Write one under{" "}
-              <button
-                type="button"
-                className="underline underline-offset-2 hover:text-foreground"
-                onClick={onOpenDefinitions}
-              >
+              <InlineButton tone="muted" onClick={onOpenDefinitions}>
                 Definitions
-              </button>
+              </InlineButton>
               , or ask an agent to.{" "}
-              <a
-                href={WORKFLOWS_GUIDE_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="underline underline-offset-2 hover:text-foreground"
+              <InlineButton
+                tone="muted"
+                render={<a href={WORKFLOWS_GUIDE_URL} target="_blank" rel="noreferrer" />}
               >
                 Read the guide
-              </a>
+              </InlineButton>
             </T>
           }
         />
@@ -1104,7 +1092,7 @@ export function WorkflowInbox({
     />
   );
   const loadingRun = (
-    <p className="p-4 text-xs text-muted-foreground" role="status">
+    <p className="p-4 text-meta text-muted-foreground" role="status">
       <T>Loading the run…</T>
     </p>
   );
@@ -1117,9 +1105,9 @@ export function WorkflowInbox({
           aria-label={allRuns ? gt`Workflow runs` : gt`Questions waiting on you`}
           // An attribute, not a class: focus returns to the list once it is no longer hidden.
           hidden={listHidden}
-          className="flex min-h-0 w-full flex-col border-r md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
+          className="flex min-h-0 w-full flex-col border-r border-divider md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
         >
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-divider px-2 py-1.5">
             <div className="relative min-w-36 flex-1">
               <Input
                 ref={filterInput}
@@ -1234,17 +1222,14 @@ export function WorkflowInbox({
           {snapshot === undefined ? (
             <div role="status" aria-label={gt`Loading workflow runs`} className="flex-1 py-1">
               {SKELETON_ROWS.map((index) => (
-                <div key={index} className="flex h-8 items-center gap-2 px-3">
-                  <span className="size-3.5 rounded-full bg-muted" />
-                  <span
-                    className="h-2.5 rounded bg-muted"
-                    style={{ width: `${40 + ((index * 17) % 45)}%` }}
-                  />
+                <div key={index} className="flex h-8 items-center gap-2 px-4">
+                  <Skeleton shape="pill" className="size-3.5" />
+                  <Skeleton className="h-2.5" style={{ width: `${40 + ((index * 17) % 45)}%` }} />
                 </div>
               ))}
             </div>
           ) : queue.length === 0 ? (
-            <p className="flex-1 px-3 py-8 text-center text-xs text-muted-foreground">
+            <p className="flex-1 px-3 py-8 text-center text-meta text-muted-foreground">
               {allRuns
                 ? section?.neverRan
                   ? gt`Has not run yet.`
@@ -1295,12 +1280,17 @@ export function WorkflowInbox({
               />
             </div>
           )}
-          <footer className="flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground">
-            <span className="min-w-0 flex-1 truncate tabular-nums">
-              {allRuns
-                ? `${gt`${plural({ count: queue.length }, { one: part`${{ count: queue.length }} run`, other: part`${{ count: queue.length }} runs` })}`} · ${gt`${{ count: waiting }} waiting on you`}`
-                : gt`${{ count: shownWaiting }} waiting`}
-              {answered.size === 0 ? null : ` · ${gt`${{ count: answered.size }} answered`}`}
+          <footer className="flex shrink-0 items-center gap-3 border-t border-divider px-3 py-1.5 text-meta text-muted-foreground">
+            <span className="flex min-w-0 flex-1 gap-3 overflow-hidden whitespace-nowrap tabular-nums">
+              {allRuns ? (
+                <>
+                  <span>{gt`${plural({ count: queue.length }, { one: part`${{ count: queue.length }} run`, other: part`${{ count: queue.length }} runs` })}`}</span>
+                  <span>{gt`${{ count: waiting }} waiting on you`}</span>
+                </>
+              ) : (
+                <span>{gt`${{ count: shownWaiting }} waiting`}</span>
+              )}
+              {answered.size === 0 ? null : <span>{gt`${{ count: answered.size }} answered`}</span>}
             </span>
             {allRuns && skipped > 0 ? (
               <Button size="xs" variant="ghost" onClick={() => setShowSkipped(!showSkipped)}>
@@ -1511,55 +1501,68 @@ function InboxRowItem({
       aria-setsize={count}
       data-inbox-row={row.key}
       className={cn(
-        "group flex h-8 cursor-pointer items-center gap-2 border-l-2 pr-3 pl-2.5 text-sm",
-        current
-          ? "border-l-primary bg-accent group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset"
-          : "border-l-transparent hover:bg-accent/50",
+        "group/row flex h-8 cursor-pointer px-1.5 text-body",
         answered !== null && "text-muted-foreground",
       )}
       onClick={onPick}
     >
-      {answered !== null ? (
-        <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success" />
-      ) : pending !== null ? (
-        <Spinner className="size-3.5 shrink-0" />
-      ) : (
-        <ItemGlyph item={row.item} />
-      )}
-      <span className={cn("min-w-0 flex-1 truncate", answered !== null && "line-through")}>
-        {title}
+      <span
+        className={cn(
+          "flex min-w-0 flex-1 items-center gap-2 rounded-row px-2",
+          current
+            ? "surface-selected group-focus-visible/list:ring-2 group-focus-visible/list:ring-ring/70 group-focus-visible/list:ring-inset"
+            : "group-hover/row:surface-ghost-hover",
+        )}
+      >
+        {answered !== null ? (
+          <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success" />
+        ) : pending !== null ? (
+          <Spinner className="size-3.5 shrink-0" />
+        ) : (
+          <ItemGlyph item={row.item} />
+        )}
+        <span className={cn("min-w-0 flex-1 truncate", answered !== null && "line-through")}>
+          {title}
+        </span>
+        {node === null ? null : <WorkflowRunTrack node={node} className="hidden sm:flex" />}
+        {answered !== null || pending !== null || asks || node === null ? (
+          <>
+            <span
+              className={cn(
+                "w-28 shrink-0 truncate text-meta",
+                failed
+                  ? "text-destructive-foreground"
+                  : asks && pending === null
+                    ? "text-warning-foreground"
+                    : "text-muted-foreground",
+              )}
+            >
+              {answered ?? pending ?? kindLabel}
+            </span>
+            <RowAge value={row.ask?.question.askedAt ?? row.run?.updatedAt ?? null} nowMs={nowMs} />
+          </>
+        ) : (
+          <RunPhase node={node} nowMs={nowMs} />
+        )}
       </span>
-      {node === null ? null : <WorkflowRunTrack node={node} className="hidden sm:flex" />}
-      {answered !== null || pending !== null || asks || node === null ? (
-        <>
-          <span
-            className={cn(
-              "w-28 shrink-0 truncate text-xs",
-              failed
-                ? "text-destructive-foreground"
-                : asks && pending === null
-                  ? "text-warning-foreground"
-                  : "text-muted-foreground",
-            )}
-          >
-            {answered ?? pending ?? kindLabel}
-          </span>
-          <RowAge value={row.ask?.question.askedAt ?? row.run?.updatedAt ?? null} nowMs={nowMs} />
-        </>
-      ) : (
-        <RunPhase node={node} nowMs={nowMs} />
-      )}
     </div>
   );
 }
 
 function RunPhase({ node, nowMs }: { readonly node: WorkflowRunNode; readonly nowMs: number }) {
+  const gt = useGT();
   const phase = useWorkflowRunPhase(node, nowMs);
+  const className = cn("w-28 shrink-0 truncate text-meta", WORKFLOW_TONE_TEXT[phase.tone]);
   return (
     <>
-      <span className={cn("w-28 shrink-0 truncate text-xs", WORKFLOW_TONE_TEXT[phase.tone])}>
-        {phase.text}
-      </span>
+      {phase.stalled ? (
+        // The step it sits on is the detail; the row says it may be stalled.
+        <SharedTooltipTrigger render={<span className={className} />} label={phase.text}>
+          {gt`may be stalled`}
+        </SharedTooltipTrigger>
+      ) : (
+        <span className={className}>{phase.text}</span>
+      )}
       <RowAge value={phase.since} nowMs={nowMs} />
     </>
   );
@@ -1569,7 +1572,7 @@ function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowM
   return (
     <span
       data-row-age
-      className="w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+      className="w-16 shrink-0 text-right text-meta whitespace-nowrap text-muted-foreground tabular-nums"
     >
       {value === null ? null : formatRelativeTimeLabel(value, nowMs)}
     </span>
@@ -1644,18 +1647,19 @@ function InboxPreview({
     <div className="flex min-h-0 flex-1 flex-col">
       {/* The run's own header stands in for this one while the run shows; kept mounted so the
           button that opened the run takes focus back when it closes. */}
-      <header hidden={runOpen} className="flex shrink-0 items-start gap-2 border-b px-4 py-2.5">
+      <header
+        hidden={runOpen}
+        className="flex shrink-0 items-start gap-2 border-b border-divider px-4 py-2.5"
+      >
         {narrow ? (
           <Button size="icon-sm" variant="ghost" aria-label={gt`Back to the list`} onClick={onBack}>
             <ArrowLeftIcon />
           </Button>
         ) : null}
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm leading-5 font-semibold break-words">
-            {run?.title ?? view.title}
-          </h2>
-          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-            <span className="font-medium text-foreground/80">{kindLabel}</span>
+          <h2 className="text-label break-words">{run?.title ?? view.title}</h2>
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-meta text-muted-foreground">
+            <span className="text-strong-foreground">{kindLabel}</span>
             <span>{run?.workflow}</span>
             <span>
               <T>
@@ -1690,16 +1694,15 @@ function InboxPreview({
               ))}
               {/* Kinds the app has no view for open on the web, and say so with their icon. */}
               {links.external.map((link) => (
-                <a
+                <InlineButton
                   key={link.url}
-                  href={link.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-sm px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+                  tone="ghost"
+                  className="gap-1 text-meta"
+                  render={<a href={link.url} target="_blank" rel="noreferrer" />}
                 >
                   {link.label}
                   <ExternalLinkIcon aria-hidden className="size-3" />
-                </a>
+                </InlineButton>
               ))}
             </div>
           )}
@@ -1726,9 +1729,9 @@ function InboxPreview({
           inert={viewer !== null || runDetail !== null}
         >
           <div className="max-w-[72ch] px-4 py-3">
-            <h3 className="text-sm font-medium">{view.title}</h3>
+            <h3 className="text-label break-words">{view.title}</h3>
             {view.body ? (
-              <ChatMarkdown text={view.body} cwd={undefined} className="mt-1.5 text-sm" />
+              <ChatMarkdown text={view.body} cwd={undefined} className="mt-1.5 text-body" />
             ) : null}
             <Evidence steps={steps} />
           </div>
@@ -1736,16 +1739,16 @@ function InboxPreview({
         {runDetail}
         {viewer}
       </div>
-      <div className="shrink-0 border-t bg-card px-4 py-3">
+      <div className="shrink-0 border-t border-divider surface-card px-4 py-3">
         {closedElsewhere ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-body text-muted-foreground">
             <T>
               This question was closed somewhere else, so nothing here can answer it. Press J for
               the next one.
             </T>
           </p>
         ) : answered !== null ? (
-          <p className="flex items-center gap-2 text-sm">
+          <p className="flex items-center gap-2 text-body">
             <CheckIcon aria-hidden className="size-4 text-success" />
             <T>
               Answered <Var>{answered}</Var>. The run goes on without you.
@@ -1758,30 +1761,33 @@ function InboxPreview({
                 const isArmed = choice.value === armed;
                 const isPending = choice.value === pending;
                 return (
-                  <button
+                  <ContentButton
                     key={choice.value}
-                    type="button"
                     disabled={locked}
                     aria-pressed={isArmed}
                     onClick={() => onSubmit(choice)}
-                    className={cn(
-                      "flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
-                      isArmed
-                        ? "border-primary bg-primary/8 ring-1 ring-primary"
-                        : "hover:border-foreground/25 hover:bg-accent/50",
-                    )}
+                    className="group/choice flex cursor-pointer text-left disabled:cursor-default"
                   >
-                    <span className="flex w-full items-center gap-2 text-sm font-medium">
-                      <Kbd variant="outline">{index + 1}</Kbd>
-                      <span className="min-w-0 flex-1 truncate">{choice.value}</span>
-                      {isPending ? <Spinner className="size-3.5" /> : null}
-                    </span>
-                    {choice.description === null ? null : (
-                      <span className="line-clamp-2 text-xs text-muted-foreground">
-                        {choice.description}
+                    <span
+                      className={cn(
+                        "flex w-full flex-col items-start gap-0.5 rounded-control px-2.5 py-2 group-focus-visible/choice:ring-2 group-focus-visible/choice:ring-ring group-focus-visible/choice:ring-inset group-disabled/choice:opacity-60",
+                        isArmed
+                          ? "surface-selected ring-1 ring-primary ring-inset"
+                          : "surface-raised group-enabled/choice:group-hover/choice:surface-raised-hover",
+                      )}
+                    >
+                      <span className="flex w-full items-center gap-2 text-label">
+                        <Kbd variant="outline">{index + 1}</Kbd>
+                        <span className="min-w-0 flex-1 truncate">{choice.value}</span>
+                        {isPending ? <Spinner className="size-3.5" /> : null}
                       </span>
-                    )}
-                  </button>
+                      {choice.description === null ? null : (
+                        <span className="line-clamp-2 text-meta text-muted-foreground">
+                          {choice.description}
+                        </span>
+                      )}
+                    </span>
+                  </ContentButton>
                 );
               })}
             </div>
@@ -1798,7 +1804,7 @@ function InboxPreview({
               onBlur={() => setReasonFocused(false)}
               onChange={(event) => onReason(event.currentTarget.value)}
             />
-            <div className="mt-2 flex min-h-5 items-center gap-2 text-xs" aria-live="polite">
+            <div className="mt-2 flex min-h-5 items-center gap-2 text-meta" aria-live="polite">
               {pending !== null ? (
                 <span className="text-muted-foreground">
                   <T>
@@ -1882,10 +1888,11 @@ function RunContext({
           <Kbd>Esc</Kbd>
         </Button>
       </div>
-      <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-        <span className="font-medium text-warning-foreground">{kindLabel}</span>
-        {asks === null ? null : <span className="min-w-0 truncate text-foreground/80">{asks}</span>}
-        <span aria-hidden>·</span>
+      <p className="flex flex-wrap items-center gap-x-1.5 text-meta text-muted-foreground">
+        <span className="text-warning-foreground">{kindLabel}</span>
+        {asks === null ? null : (
+          <span className="min-w-0 truncate text-strong-foreground">{asks}</span>
+        )}
         <span>
           <T>
             asked{" "}
@@ -1911,16 +1918,15 @@ function LinkActions({
     <>
       {hasInApp ? <Kbd>L</Kbd> : null}
       {external.map((link) => (
-        <a
+        <InlineButton
           key={link.url}
-          href={link.url}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1 rounded-sm px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+          tone="ghost"
+          className="gap-1 text-meta"
+          render={<a href={link.url} target="_blank" rel="noreferrer" />}
         >
           {link.label}
           <ExternalLinkIcon aria-hidden className="size-3" />
-        </a>
+        </InlineButton>
       ))}
     </>
   );
@@ -1945,7 +1951,7 @@ function RunLayer({
     <div
       ref={boxRef}
       inert={covered}
-      className="absolute inset-0 isolate z-10 flex flex-col bg-background"
+      className="absolute inset-0 isolate z-10 flex flex-col bg-background surface-grain"
     >
       <div
         ref={scrollRef}
@@ -1997,8 +2003,11 @@ function LinkedViewer({
     reference === null ? null : { state: null, steps: [], origin: "step", ...reference };
   const openPage = full === null ? null : openReferencePage(full);
   return (
-    <div ref={boxRef} className="absolute inset-0 isolate z-20 flex flex-col bg-background">
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
+    <div
+      ref={boxRef}
+      className="absolute inset-0 isolate z-20 flex flex-col bg-background surface-grain"
+    >
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-divider px-2">
         <Button size="compact" variant="ghost" onClick={onBack}>
           <ArrowLeftIcon aria-hidden />
           {backTo === "run" ? <T>Back to run</T> : <T>Back to question</T>}
@@ -2043,7 +2052,7 @@ function LinkedViewer({
             )}
           />
         ) : full === null ? (
-          <p className="p-4 text-xs text-muted-foreground" role="status">
+          <p className="p-4 text-meta text-muted-foreground" role="status">
             {problem ?? <T>Loading…</T>}
           </p>
         ) : (
@@ -2063,16 +2072,16 @@ function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> 
   const steps = all.filter((step) => step.kind !== "ask");
   if (steps.length === 0) return null;
   return (
-    <section className="mt-4 border-t pt-3">
-      <h4 className="text-xs font-medium text-muted-foreground">
+    <section className="mt-4 border-t border-divider pt-3">
+      <h4 className="text-meta text-muted-foreground">
         <T>What the run did</T>
       </h4>
-      <ul className="mt-1.5 space-y-1 text-xs">
+      <ul className="mt-1.5 space-y-1 text-meta">
         {steps.map((step) => (
           <li key={step.name} className="flex min-w-0 gap-2">
             <span
               className={cn(
-                "w-24 shrink-0 truncate font-medium",
+                "w-24 shrink-0 truncate text-strong-foreground",
                 step.status === "failed" && "text-destructive-foreground",
               )}
             >
@@ -2107,10 +2116,10 @@ function QueueClear({
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
       <CheckIcon aria-hidden className="size-6 text-success" />
-      <p className="text-sm font-medium">
+      <p className="text-label">
         {answered === 0 ? gt`Nothing here waits on you.` : gt`Queue clear.`}
       </p>
-      <p className="text-xs text-muted-foreground">
+      <p className="text-meta text-muted-foreground">
         {answered === 0 ? null : gt`${{ count: answered }} answered in this session. `}
         {hiddenWaiting > 0
           ? gt`${plural(
@@ -2123,7 +2132,7 @@ function QueueClear({
           : null}
       </p>
       {hiddenWaiting > 0 ? (
-        <Button size="sm" variant="outline" onClick={onShowAll}>
+        <Button size="sm" variant="secondary" onClick={onShowAll}>
           <T>Show all</T>
         </Button>
       ) : null}
@@ -2174,7 +2183,7 @@ function ShortcutLegend({
   return (
     <footer
       aria-label={gt`Keyboard shortcuts`}
-      className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t px-3 py-1.5 text-xs text-muted-foreground"
+      className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-divider px-3 py-1.5 text-meta text-muted-foreground"
     >
       {area === "viewer" ? (
         <>

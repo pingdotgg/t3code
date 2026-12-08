@@ -108,11 +108,11 @@ export function AgentRowLayout({
         />
       </RowIcon>
       <div className="min-w-0 flex-1">
-        <span className={cn("block truncate text-sm text-foreground", !compact && "font-medium")}>
+        <span className={cn("block truncate text-body text-foreground", !compact && "text-label")}>
           {name}
         </span>
         {detail ? (
-          <div className="line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground">
+          <div className="line-clamp-2 text-meta leading-relaxed break-words text-muted-foreground">
             {detail}
           </div>
         ) : null}
@@ -124,7 +124,7 @@ export function AgentRowLayout({
 
 export function ReadyMark() {
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success-foreground">
+    <span className="inline-flex items-center gap-1.5 text-meta text-success-foreground">
       <CheckIcon className="size-3.5" />
       <T context="agent status">Ready</T>
     </span>
@@ -576,13 +576,14 @@ export function SetupAgentRow({
     const installing = isInstallRunning(install);
     const installedLine =
       phase === "signIn" || phase === "terminalSignIn"
-        ? gt`Installed · up next`
+        ? // oxlint-disable-next-line t3code/no-dot-separated-text -- Main's translated Welcome status string, asserted by WelcomePage test.
+          gt`Installed · up next`
         : gt({ context: "agent setup status" })`Up next`;
     const detail =
       state === "ready" ? (
         <span className="inline-flex items-center gap-1.5">
           <ReadyMark />
-          {provider.auth.label ? <span>· {provider.auth.label}</span> : null}
+          {provider.auth.label ? <span>{provider.auth.label}</span> : null}
         </span>
       ) : installing ? (
         <InstallProgressText install={install} />
@@ -608,7 +609,7 @@ export function SetupAgentRow({
       ) : phase === "wait" ? null : (
         <Button
           size="xs"
-          variant={primary ? "default" : "outline"}
+          variant={primary ? "default" : "secondary"}
           aria-label={gt`Set up ${{ agent: name }}`}
           disabled={!canSetUp}
           onClick={() => setup.start([instanceId])}
@@ -642,6 +643,7 @@ export function SetupAgentRow({
 function InstallProgressText({ install }: { readonly install: ProviderInstallState | null }) {
   const gt = useGT();
   if (install === null || install.totalBytes === null) return gt`Installing…`;
+  // oxlint-disable-next-line t3code/no-dot-separated-text -- Main's translated Welcome install progress string, asserted by WelcomePage test.
   return gt`Installing · ${{ downloaded: megabytes(install.downloadedBytes) }} of ${{ total: megabytes(install.totalBytes) }} MB`;
 }
 
@@ -711,7 +713,7 @@ function OpenAgentSetup({
         trailing={
           <Button
             size="xs"
-            variant="outline"
+            variant="secondary"
             aria-label={gt`Cancel setup: ${{ agent: name }}`}
             onClick={() => setup.cancel(instanceId)}
           >
@@ -763,16 +765,16 @@ function StepItem({
 }) {
   return (
     <li
-      className={cn("flex gap-3 text-sm", status === "todo" && "opacity-45")}
+      className={cn("flex gap-3 text-body", status === "todo" && "opacity-45")}
       aria-current={status === "current" ? "step" : undefined}
     >
       <span
         className={cn(
-          "flex size-5 shrink-0 items-center justify-center rounded-full text-xs tabular-nums",
+          "flex size-5 shrink-0 items-center justify-center rounded-full text-meta tabular-nums",
           status === "done"
             ? "text-success-foreground"
             : status === "current"
-              ? "bg-foreground font-semibold text-background"
+              ? "bg-foreground text-label text-background"
               : "border border-border text-muted-foreground",
         )}
       >
@@ -785,9 +787,7 @@ function StepItem({
 
 function StepTitle({ children, done }: { readonly children: ReactNode; readonly done: boolean }) {
   return (
-    <p className={cn("leading-5 text-foreground", done ? "font-normal" : "font-medium")}>
-      {children}
-    </p>
+    <p className={cn("leading-5 text-foreground", done ? "text-body" : "text-label")}>{children}</p>
   );
 }
 
@@ -907,13 +907,13 @@ function StepBody({
   // A method switch whose old sign-in did not stop reports here.
   const shownError = error ?? setup.signInErrors.get(instanceId) ?? null;
   const errorLine = shownError ? (
-    <p role="alert" className="mt-1 text-xs text-destructive">
+    <p role="alert" className="mt-1 text-meta text-destructive">
       {shownError}
     </p>
   ) : null;
   const copyLink =
     unopenedUrl !== null ? (
-      <Button size="xs" variant="outline" onClick={() => copyToClipboard(unopenedUrl, undefined)}>
+      <Button size="xs" variant="secondary" onClick={() => copyToClipboard(unopenedUrl, undefined)}>
         {isCopied ? <CheckIcon /> : <CopyIcon />}
         <T>Copy link</T>
       </Button>
@@ -926,7 +926,8 @@ function StepBody({
         return (
           <StepTitle done>
             {provider.version
-              ? gt`Installed · ${{ version: provider.version }}`
+              ? // oxlint-disable-next-line t3code/no-dot-separated-text -- Main's translated Welcome installed version string, asserted by WelcomePage test.
+                gt`Installed · ${{ version: provider.version }}`
               : gt({ context: "agent setup step" })`Installed`}
           </StepTitle>
         );
@@ -1087,7 +1088,6 @@ function StepBody({
           <StepTitle done>
             {gt`${{ host }} opened`}{" "}
             <span className="text-muted-foreground">
-              ·{" "}
               <InlineButton tone="muted" onClick={() => openPage(step.url)}>
                 <T>Open again</T>
               </InlineButton>
@@ -1203,7 +1203,7 @@ function StepBody({
           </StepText>
           {/* The one place the Welcome page names ChatGPT: Codex's device code needs this setting. */}
           {provider.driver === "codex" ? (
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="mt-1 text-meta text-muted-foreground">
               <T>First time? Turn on device code sign-in in ChatGPT security settings.</T>
             </p>
           ) : null}
@@ -1293,7 +1293,7 @@ function CopyCodeStep({
   return (
     <>
       {title}
-      <code className="mt-1 block font-mono text-2xl tracking-widest text-foreground select-all">
+      <code className="mt-1 block font-mono text-title [--type-title:1.5rem] tracking-widest text-foreground select-all">
         {code}
       </code>
       {error}
@@ -1394,7 +1394,7 @@ function OtherWaysToSignIn({
         <Button
           key={method.id}
           size="xs"
-          variant="outline"
+          variant="secondary"
           disabled={disabled}
           onClick={() => {
             setOpen(false);
@@ -1405,7 +1405,7 @@ function OtherWaysToSignIn({
         </Button>
       ))}
       {terminalAvailable ? (
-        <Button size="xs" variant="outline" disabled={disabled} onClick={onUseTerminal}>
+        <Button size="xs" variant="secondary" disabled={disabled} onClick={onUseTerminal}>
           <T>Use a terminal</T>
         </Button>
       ) : null}

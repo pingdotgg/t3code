@@ -214,11 +214,11 @@ describe("index.html boot script", () => {
         });
         expect(boot.themeId).toBe(theme.id);
         expect(boot.isDark).toBe(mode === "dark");
-        expect(boot.bootVariables["--boot-background"]).toBe(colors!.canvas);
+        expect(boot.bootVariables["--boot-background"]).toBe(colors!.sidebar);
         expect(boot.bootVariables["--boot-foreground"]).toBe(colors!.text);
         expect(boot.bootVariables["--boot-accent"]).toBe(colors!.accent);
-        expect(boot.backgroundColor).toBe(colors!.chrome);
-        expect(boot.metaContent).toBe(colors!.chrome);
+        expect(boot.backgroundColor).toBe(colors!.sidebar);
+        expect(boot.metaContent).toBe(colors!.sidebar);
       }
     }
   });

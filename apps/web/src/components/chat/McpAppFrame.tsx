@@ -432,7 +432,7 @@ export function McpAppFrame(props: {
 
   if (closed) {
     return (
-      <div className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-muted-foreground text-xs">
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-muted-foreground text-meta">
         <span>
           <T>
             The <Var>{app.server}</Var> app was closed
@@ -459,7 +459,7 @@ export function McpAppFrame(props: {
     (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined)
   ) {
     return (
-      <p className="rounded-lg border border-border px-3 py-2 text-muted-foreground text-xs">
+      <p className="rounded-card surface-panel px-3 py-2 text-meta text-muted-foreground">
         <T>
           The <Var>{app.server}</Var> app needs a newer <Var>{APP_BASE_NAME}</Var> server on this
           environment. Update the server to use it.
@@ -499,7 +499,7 @@ export function McpAppFrame(props: {
         {fullscreen ? (
           <div
             ref={attachFullscreenChrome}
-            className="flex h-10 shrink-0 items-center justify-between border-border border-b px-3 text-sm"
+            className="flex h-10 shrink-0 items-center justify-between border-border border-b px-3 text-body"
           >
             <span className="truncate">{app.server}</span>
             <Button
@@ -513,7 +513,7 @@ export function McpAppFrame(props: {
           </div>
         ) : null}
         {navigatedAway ? (
-          <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
+          <p className="flex size-full items-center justify-center text-muted-foreground text-meta">
             <T>
               The <Var>{app.server}</Var> app left its page and was stopped
             </T>
@@ -531,7 +531,7 @@ export function McpAppFrame(props: {
             style={{ colorScheme: theme.appearance }}
           />
         ) : asset._tag === "Failure" ? (
-          <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
+          <p className="flex size-full items-center justify-center text-muted-foreground text-meta">
             <T>
               Unable to load the <Var>{app.server}</Var> app
             </T>

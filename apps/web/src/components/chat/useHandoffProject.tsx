@@ -80,7 +80,12 @@ export function useHandoffProject(
           <SelectPopup alignItemWithTrigger={false}>
             {candidates.map((candidate) => (
               <SelectItem key={candidate.id} value={candidate.id}>
-                {candidate.title} · {candidate.workspaceRoot}
+                <span className="grid min-w-0 gap-0.5 py-0.5">
+                  <span className="truncate text-foreground">{candidate.title}</span>
+                  <span className="truncate text-meta text-muted-foreground">
+                    {candidate.workspaceRoot}
+                  </span>
+                </span>
               </SelectItem>
             ))}
           </SelectPopup>

@@ -1,3 +1,4 @@
+import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ORCHESTRATION_V2_WS_METHODS, RunId, ThreadId, WS_METHODS } from "@t3tools/contracts";
@@ -111,7 +112,22 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
+async function appViewport(width = 1400, height = 900) {
+  const previous = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(width, height);
+  return {
+    [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+  };
+}
+
+function appContainer() {
+  const container = document.createElement("div");
+  container.style.cssText = "height: 100dvh; width: 100%;";
+  return container;
+}
+
 it("a new draft does not load its reserved thread before the server lists it", async () => {
+  await using _viewport = await appViewport();
   using _environment = installFakeEnvironment([]);
   using fetchSpy = vi.spyOn(globalThis, "fetch");
   __setClientSettingsForTests({
@@ -128,6 +144,7 @@ it("a new draft does not load its reserved thread before the server lists it", a
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
+    container: appContainer(),
     router: false,
   });
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
@@ -234,6 +251,8 @@ it.each(["image only", "text with an image"] as const)(
 it.each(["new", "existing"] as const)(
   "Enter while an image compresses shows a cancellable banner, cancels on edit or Esc, and still sends after leaving a %s thread",
   async (kind) => {
+    // On a phone the redesign collapses an existing thread's composer; this case types into it.
+    await using _viewport = await appViewport();
     const thread = threadWithHistory(`upload-wait-${kind}`, 1);
     const other = threadWithHistory(`upload-wait-other-${kind}`, 1);
     using _environment = installFakeEnvironment(kind === "existing" ? [thread, other] : [other], {
@@ -322,9 +341,9 @@ it.each(["new", "existing"] as const)(
 );
 
 it("a file picked after the phone composer collapses still attaches", async () => {
+  await using _viewport = await appViewport(390, 844);
   const thread = threadWithHistory("thread-40993", 1);
   using _environment = installFakeEnvironment([thread]);
-  await page.viewport(390, 844);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -335,12 +354,13 @@ it("a file picked after the phone composer collapses still attaches", async () =
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
+    container: appContainer(),
     router: false,
   });
   using _uploads = acceptAttachmentUploads();
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  await userEvent.click(editor);
+  await userEvent.click(page.getByRole("button", { name: "Expand composer" }));
   await expect.element(page.getByRole("button", { name: "Attach files" })).toBeVisible();
   const input = document.querySelector<HTMLInputElement>(
     'form[data-chat-composer-form] input[type="file"]',
@@ -348,17 +368,27 @@ it("a file picked after the phone composer collapses still attaches", async () =
   expect(input).not.toBeNull();
 
   // Opening the native picker blurs the editor, which collapses the phone composer.
-  (editor.element() as HTMLElement).blur();
-  await expect.element(page.getByRole("button", { name: "Attach files" })).not.toBeInTheDocument();
+  await vi.waitFor(() => {
+    const attachButton = document.querySelector('button[aria-label="Attach files"]');
+    if (attachButton) {
+      const editorEl = editor.element() as HTMLElement;
+      editorEl.focus();
+      editorEl.blur();
+    }
+    expect(attachButton).toBeNull();
+  });
   const files = new DataTransfer();
   files.items.add(new File([PNG], "picked.png", { type: "image/png" }));
   input!.files = files.files;
   input!.dispatchEvent(new Event("change", { bubbles: true }));
 
+  await expect.element(page.getByRole("button", { name: "Preview picked.png" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Expand composer" }));
   await expect.element(page.getByRole("img", { name: "picked.png" })).toBeVisible();
 });
 
 it("a stashed prompt ending in a file chip restores with the chip", async () => {
+  await using _viewport = await appViewport();
   using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -374,6 +404,7 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
+    container: appContainer(),
     router: false,
   });
   const chip = page.getByRole("button", { name: "Preview package.json" });
@@ -393,6 +424,7 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
 });
 
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
+  await using _viewport = await appViewport();
   const thread = threadWithHistory("rejected-send", 1);
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
@@ -408,6 +440,7 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
+    container: appContainer(),
     router: false,
   });
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
@@ -429,6 +462,7 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
 });
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
+  await using _viewport = await appViewport();
   const history = threadWithHistory("interrupted", 1);
   const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
   const thread = { ...history, runs: [interruptedRun] };
@@ -443,6 +477,7 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
+    container: appContainer(),
     router: false,
   });
   await expect.element(page.getByRole("button", { name: "Resume thread" })).toBeVisible();
@@ -458,6 +493,7 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
 });
 
 it("a mounted thread view lets go of the thread structures it has replaced", async () => {
+  await using _viewport = await appViewport();
   // Items are shared with the fixture, so a reopen's snapshot also carries the earlier updates.
   const history = threadWithHistory("updated", 3);
   const items = [...history.items];
@@ -470,7 +506,10 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   });
   const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await using _app = await render(<AppRoot router={router} />, {
+    container: appContainer(),
+    router: false,
+  });
   const open = async (threadId: ThreadId, text: string) => {
     await act(() =>
       router.navigate({

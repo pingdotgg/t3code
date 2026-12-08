@@ -592,7 +592,7 @@ export default function PdfViewer(props: {
       }}
     >
       {ready ? (
-        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-y-1 border-b border-border/60 px-1 py-1 text-xs">
+        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-y-1 border-b border-border/60 px-1 py-1 text-meta">
           <span className="mr-auto px-1 whitespace-nowrap tabular-nums" aria-live="polite">
             {gt`${plural(
               { count: pdf.numPages },
@@ -679,7 +679,7 @@ export default function PdfViewer(props: {
               />
               <InputGroupAddon align="inline-end" inset="pill">
                 {query && !findError ? (
-                  <span role="status" className="pr-1 text-xs tabular-nums text-muted-foreground">
+                  <span role="status" className="pr-1 text-meta tabular-nums text-muted-foreground">
                     {finding
                       ? gt`Searching…`
                       : `${matches.length ? match + 1 : 0}/${matches.length}`}
@@ -707,7 +707,10 @@ export default function PdfViewer(props: {
               </InputGroupAddon>
             </InputGroup>
             {findError ? (
-              <p role="status" className="mt-1 rounded-md bg-popover p-2 text-xs text-destructive">
+              <p
+                role="status"
+                className="mt-1 rounded-card surface-popover p-2 text-meta text-error-foreground"
+              >
                 {findError}
               </p>
             ) : null}

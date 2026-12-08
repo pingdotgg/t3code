@@ -235,7 +235,8 @@ export function formatAgentSourcesCompact(sources: ReadonlyArray<AgentMcpServerS
     const label =
       source.project === undefined
         ? source.agent
-        : `${source.agent} · ${fileDisplayName(source.project)}`;
+        : // oxlint-disable-next-line t3code/no-dot-separated-text -- Main's compact agent/project origin label.
+          `${source.agent} · ${fileDisplayName(source.project)}`;
     if (!seen.has(label)) {
       seen.add(label);
       labels.push(label);
@@ -252,7 +253,8 @@ export function formatAgentSourcesDetail(sources: ReadonlyArray<AgentMcpServerSo
     const line =
       source.project === undefined
         ? `${source.agent} (${source.file})`
-        : `${source.agent} · ${source.project} (${source.file})`;
+        : // oxlint-disable-next-line t3code/no-dot-separated-text -- Main's detailed agent/project origin tooltip.
+          `${source.agent} · ${source.project} (${source.file})`;
     if (!seen.has(line)) {
       seen.add(line);
       lines.push(line);

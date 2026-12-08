@@ -8,6 +8,7 @@ import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
+import "../../index.css";
 
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
@@ -18,7 +19,7 @@ const threadB: ScopedThreadRef = {
   threadId: ThreadId.make("thread-b"),
 };
 const container = { width: 1200, height: 800 };
-const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
+const placement = { x: 916, y: 0, right: 12, width: 272, height: 400 } as const;
 
 function setup() {
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
@@ -67,12 +68,7 @@ function Card({
           detailsCardPlacement: inline ? placement : null,
         }}
       >
-        <ThreadDetailsCard
-          threadRef={threadRef}
-          anchor={fixture.anchor}
-          handle={fixture.handle}
-          contentKey={String(rows)}
-        >
+        <ThreadDetailsCard threadRef={threadRef} anchor={fixture.anchor} handle={fixture.handle}>
           {(density) => (
             <>
               <p style={{ height: density === "full" ? rows * 100 : 50 }}>

@@ -24,7 +24,7 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { cn } from "~/lib/utils";
 import { SpeechTextField, TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
 
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import {
@@ -66,8 +66,7 @@ const keepUnsentReply = (key: string, change: Partial<UnsentReply>) => {
   for (const listener of unsentReplyListeners) listener();
 };
 
-const CARD_CLASS =
-  "mx-3 my-2 rounded-xl border border-border/70 bg-background p-3 text-sm shadow-sm";
+const CARD_CLASS = "mx-3 my-2 rounded-card border border-border surface-card p-3 text-sm";
 
 function submitKeys(input: {
   readonly value: string;
@@ -359,20 +358,34 @@ export function ReviewThreadCard({
     >
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         {thread.isResolved ? (
-          <CircleCheckIcon className="size-3.5 text-success-foreground" />
+          <CircleCheckIcon
+            className={cn("size-3.5", thread.isResolved && "text-success-foreground")}
+          />
         ) : (
-          <CircleIcon className="size-3.5" />
+          <CircleIcon className={cn("size-3.5", thread.isResolved && "text-success-foreground")} />
         )}
-        <button
-          type="button"
-          className="hover:text-foreground"
+        <InlineButton
+          tone="muted"
           aria-expanded={expanded}
+          aria-label={
+            thread.isResolved
+              ? gt`${plural(
+                  { count: commentCount },
+                  {
+                    one: part`Resolved, ${{ count: commentCount }} comment`,
+                    other: part`Resolved, ${{ count: commentCount }} comments`,
+                  },
+                )}`
+              : gt`${plural(
+                  { count: commentCount },
+                  {
+                    one: part`Open, ${{ count: commentCount }} comment`,
+                    other: part`Open, ${{ count: commentCount }} comments`,
+                  },
+                )}`
+          }
           onClick={() => setExpanded((current) => !current)}
         >
-          {thread.isResolved
-            ? gt({ context: "review thread state" })`Resolved`
-            : gt({ context: "review thread state" })`Open`}{" "}
-          ·{" "}
           {gt`${plural(
             { count: commentCount },
             {
@@ -380,7 +393,7 @@ export function ReviewThreadCard({
               other: part`${{ count: commentCount }} comments`,
             },
           )}`}
-        </button>
+        </InlineButton>
         {thread.isOutdated ? (
           <span>
             <T context="review thread state">Outdated</T>

@@ -72,18 +72,19 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
       }
       label={
         pushHooks ? (
-          <span className="block min-w-0 text-foreground select-text! wrap-anywhere">
+          <span className="block min-w-0 text-meta text-foreground select-text! wrap-anywhere">
             {m(PUSH_HOOKS_APPROVAL_QUESTION)}
           </span>
         ) : (
           <ApprovalText
             text={approval.detail || m(presentation.label)}
             label={m(presentation.detailLabel)}
+            className="text-meta"
           />
         )
       }
     >
-      <div className="ms-7.5 flex min-w-0 flex-col gap-1 pb-1 text-xs">
+      <div className="ms-7.5 flex min-w-0 flex-col gap-1 pb-1 text-meta">
         {pushHooks ? <PushHooksApprovalDetails pushHooks={pushHooks} /> : null}
         {approval.appName ? (
           <span className="text-muted-foreground wrap-anywhere">{approval.appName}</span>
@@ -94,7 +95,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {canRespond ? (
             <>
-              <span className="inline-flex items-center gap-1 text-warning">
+              <span className="inline-flex items-center gap-1 text-warning-foreground">
                 <ShieldIcon aria-hidden className="size-3 shrink-0" />
                 <T>Waiting for approval</T>
               </span>
@@ -112,7 +113,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
               ) : null}
             </>
           ) : (
-            <span className="text-warning">
+            <span className="text-warning-foreground">
               <T>Provider process is gone. Interrupt or restart the run to respond.</T>
             </span>
           )}

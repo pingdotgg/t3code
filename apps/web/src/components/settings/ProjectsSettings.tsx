@@ -18,10 +18,10 @@ export function ProjectsSettings() {
     scope.kind === "unavailable" ? (
       <SettingsPageContainer>
         <div className="flex flex-col items-start gap-3">
-          <p className="text-sm text-muted-foreground">{scope.message}</p>
+          <p className="text-body text-muted-foreground">{scope.message}</p>
           {value.machine || value.checkout ? (
             <Button
-              variant="outline"
+              variant="secondary"
               size="xs"
               onClick={() => selectScope(selectEnvironmentAxis(value, ALL_ENVIRONMENTS_VALUE))}
             >
@@ -48,7 +48,7 @@ export function ProjectsSettings() {
             control={
               <Button
                 size="sm"
-                variant="outline"
+                variant="secondary"
                 render={<Link to="/welcome" hash={`projects:${environment.environmentId}`} />}
               >
                 <T context="verb, opens a page">Open</T>

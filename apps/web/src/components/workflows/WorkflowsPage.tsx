@@ -17,7 +17,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -200,20 +200,20 @@ export function WorkflowsPage() {
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <div className="flex min-h-0 min-w-0 flex-1">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <WorkspacePageHeader electron={isElectron} className="border-b">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <WorkspacePageHeader electron={isElectron} className="border-b border-divider">
             <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
               <WorkspaceBreadcrumbItem current={!editing}>
                 {editing ? (
-                  <button
-                    type="button"
+                  <InlineButton
+                    tone="muted"
                     onClick={() => go({ ...env, ...run })}
-                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="min-w-0 max-w-full"
                   >
                     <WorkspaceBreadcrumbText>
                       <T>Workflows</T>
                     </WorkspaceBreadcrumbText>
-                  </button>
+                  </InlineButton>
                 ) : (
                   <h1 className="truncate">
                     <T>Workflows</T>
@@ -231,15 +231,15 @@ export function WorkflowsPage() {
                         <T context="workflow definition files">Definitions</T>
                       </h1>
                     ) : (
-                      <button
-                        type="button"
+                      <InlineButton
+                        tone="muted"
                         onClick={() => openDefinitions(null)}
-                        className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className="min-w-0 max-w-full"
                       >
                         <WorkspaceBreadcrumbText>
                           <T context="workflow definition files">Definitions</T>
                         </WorkspaceBreadcrumbText>
-                      </button>
+                      </InlineButton>
                     )}
                   </WorkspaceBreadcrumbItem>
                 </>
@@ -317,7 +317,7 @@ export function WorkflowsPage() {
             {environmentId === null || editing ? null : (
               <Button
                 size="sm"
-                variant="outline"
+                variant="secondary"
                 aria-label={gt({ context: "workflow definition files" })`Definitions`}
                 onClick={() => openDefinitions(null)}
               >
@@ -331,7 +331,7 @@ export function WorkflowsPage() {
           {editing && fileEnvironmentId !== null ? (
             <Suspense
               fallback={
-                <p className="p-6 text-sm text-muted-foreground" role="status">
+                <p className="p-6 text-body text-muted-foreground" role="status">
                   <T>Loading the editor…</T>
                 </p>
               }
@@ -346,7 +346,7 @@ export function WorkflowsPage() {
               />
             </Suspense>
           ) : starting ? (
-            <p className="p-6 text-sm text-muted-foreground" role="status">
+            <p className="p-6 text-body text-muted-foreground" role="status">
               {editing ? <T>Loading the workflow files…</T> : <T>Loading workflow runs…</T>}
             </p>
           ) : away !== null ? (

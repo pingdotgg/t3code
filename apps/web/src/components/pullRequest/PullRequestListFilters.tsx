@@ -150,6 +150,7 @@ export function PullRequestSearchInput({
           onChange("");
         }}
         placeholder={placeholder}
+        placeholderTone="dim"
         aria-label={label}
       />
     </InputGroup>
@@ -234,7 +235,7 @@ function PullRequestFilterRadioGroup<Value extends string>({
               <PullRequestFilterOptionIcon option={option} />
               <span className="min-w-0 flex-1 truncate">{option.label}</span>
               {option.unavailable ? (
-                <span className="shrink-0">· {gt({ context: "filter option" })`Unavailable`}</span>
+                <span className="shrink-0">{gt({ context: "filter option" })`Unavailable`}</span>
               ) : null}
               <MenuRadioItemIndicator />
             </span>
@@ -265,7 +266,7 @@ export function PullRequestFilterRadioSubmenu<Value extends string>({
       <MenuSubTrigger>
         <PullRequestFilterOptionIcon option={current} />
         <span className="flex-1">{label}</span>
-        <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
+        <span className="min-w-0 max-w-32 truncate text-xs font-normal text-muted-foreground">
           {current.label}
         </span>
       </MenuSubTrigger>
@@ -356,7 +357,7 @@ function PullRequestAuthorChoices({
                 <PullRequestActorAvatar actor={option.actor} />
                 <span className="min-w-0 flex-1 truncate">{option.actor.login}</span>
                 {option.mergedCount > 0 ? (
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                  <span className="shrink-0 text-meta text-muted-foreground tabular-nums">
                     {gt`${plural(
                       { count: option.mergedCount },
                       {
@@ -402,7 +403,7 @@ function PullRequestAuthorFilter({
           <span className="flex-1">
             <T>Author</T>
           </span>
-          <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
+          <span className="min-w-0 max-w-32 truncate text-xs font-normal text-muted-foreground">
             {value ?? gt`Anyone`}
           </span>
         </MenuSubTrigger>
@@ -484,7 +485,7 @@ function PullRequestLabelChoices({
                 />
                 <span className="min-w-0 flex-1 truncate">{option.name}</span>
                 {option.count > 0 ? (
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                  <span className="shrink-0 text-meta text-muted-foreground tabular-nums">
                     {option.count}
                   </span>
                 ) : null}
@@ -517,7 +518,7 @@ function PullRequestLabelFilter({
           <span className="flex-1">
             <T>Labels</T>
           </span>
-          <span className="text-xs text-muted-foreground">
+          <span className="text-xs font-normal text-muted-foreground">
             {value.length === 0
               ? gt({ context: "no label filter" })`Any`
               : gt`${plural(
@@ -640,13 +641,13 @@ export function PullRequestFiltersMenu({
   ];
   return (
     <Menu onOpenChange={onOpenChange}>
-      <MenuTrigger render={<Button variant="outline" />}>
+      <MenuTrigger render={<Button variant="ghost-muted" />}>
         <ListFilterIcon className="size-4" />
         <span>
           <T>Filters</T>
         </span>
         {filterCount > 0 ? (
-          <span className="rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
+          <span className="rounded-full surface-selected-soft px-1.5 text-xs text-muted-foreground tabular-nums">
             {filterCount}
           </span>
         ) : null}

@@ -113,7 +113,7 @@ export function DatabaseStorageNotice({
             control={
               <div className="flex flex-wrap items-center gap-1.5">
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="xs"
                   onClick={() => copyToClipboard(status.compactCommand, undefined)}
                 >
@@ -183,7 +183,7 @@ function ReclaimRow({
       control={
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
-            variant="outline"
+            variant="secondary"
             size="xs"
             disabled={restarting}
             onClick={() => setConfirming(true)}
@@ -208,7 +208,7 @@ function ReclaimRow({
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogClose render={<Button variant="outline" />}>
+                <AlertDialogClose render={<Button variant="secondary" />}>
                   <T>Cancel</T>
                 </AlertDialogClose>
                 <Button onClick={() => void start()}>

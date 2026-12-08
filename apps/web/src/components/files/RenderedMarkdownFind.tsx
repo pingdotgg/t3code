@@ -523,7 +523,7 @@ export function RenderedMarkdownFind(props: {
                 <span
                   role="status"
                   className={cn(
-                    "min-w-10 text-center text-xs tabular-nums",
+                    "min-w-10 text-center text-meta tabular-nums",
                     cannotStep && !counting ? "text-destructive" : "text-muted-foreground",
                   )}
                 >

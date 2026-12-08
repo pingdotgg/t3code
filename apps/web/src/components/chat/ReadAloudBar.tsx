@@ -62,7 +62,7 @@ export function ReadAloudBar() {
               )}
             </BarButton>
             {/* Trimmed to its capitals, so centering lines the letters up with the icon, not the line box. */}
-            <span className="min-w-0 truncate py-1 font-medium [text-box:trim-both_cap_alphabetic]">
+            <span className="min-w-0 truncate py-1 text-label [text-box:trim-both_cap_alphabetic]">
               {state.status === "loading"
                 ? gt`Preparing to read`
                 : paused

@@ -71,7 +71,7 @@ export function ProviderSetupSection(props: ProviderSetupSectionProps) {
               {props.environmentLabel}
             </span>
             {!props.enabled && !props.readOnly ? (
-              <Button size="sm" variant="outline" onClick={props.onEnable}>
+              <Button size="sm" variant="secondary" onClick={props.onEnable}>
                 {gt`Enable ${{ name }}`}
               </Button>
             ) : null}
@@ -271,7 +271,7 @@ function ProviderSetupActions({
                 {installActive && installation.operationId ? (
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="secondary"
                     disabled={actionsDisabled}
                     onClick={() => {
                       const operationId = installation.operationId;
@@ -295,7 +295,7 @@ function ProviderSetupActions({
                       provider.driver !== "codex")) ? (
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="secondary"
                     disabled={actionsDisabled || authActive}
                     onClick={() =>
                       void runCommand(gt`Starting installation`, () => startInstall(target))
@@ -356,7 +356,7 @@ function ProviderSetupActions({
           {queryError ? (
             <Button
               size="sm"
-              variant="outline"
+              variant="secondary"
               className="w-fit"
               onClick={() => {
                 authQuery.refresh();

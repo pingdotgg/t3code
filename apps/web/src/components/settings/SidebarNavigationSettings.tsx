@@ -49,7 +49,7 @@ export function SidebarNavigationSettings() {
           <MenuTrigger
             render={
               <Button
-                variant="outline"
+                variant="secondary"
                 size="sm"
                 className="w-full justify-between sm:w-44"
                 aria-label={gt`Navigation entries: ${{ enabled: visibleCount }} of ${{ total: OPTIONAL_NAVIGATION_ENTRIES.length }} on`}
@@ -77,7 +77,7 @@ export function SidebarNavigationSettings() {
                   }
                 >
                   <span className="flex items-center gap-2">
-                    <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                    <Icon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
                     <span>{label}</span>
                   </span>
                 </MenuCheckboxItem>

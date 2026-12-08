@@ -101,7 +101,7 @@ export function useMcpSignInDialog(options: {
         </DialogHeader>
         <DialogPanel>
           {signIn?.phase === "starting" ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-body text-muted-foreground">
               <T>Starting the sign-in…</T>
             </p>
           ) : null}
@@ -116,7 +116,7 @@ export function useMcpSignInDialog(options: {
             >
               <div className="flex flex-wrap gap-2">
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
                   onClick={() => void ensureLocalApi().shell.openExternal(url)}
                 >
@@ -128,7 +128,7 @@ export function useMcpSignInDialog(options: {
                   <T>Copy link</T>
                 </Button>
               </div>
-              <label className="grid gap-1.5 text-sm">
+              <label className="grid gap-1.5 text-body">
                 <T>Address of the page your browser opened</T>
                 <Input
                   // Browsers can hide `http://`, which the environment adds back.
@@ -144,13 +144,13 @@ export function useMcpSignInDialog(options: {
             </form>
           ) : null}
           {signIn?.phase === "failed" ? (
-            <p role="alert" className="mt-3 text-sm text-destructive-foreground">
+            <p role="alert" className="mt-3 text-body text-destructive-foreground">
               {signIn.message}
             </p>
           ) : null}
         </DialogPanel>
         <DialogFooter variant="bare">
-          <Button variant="outline" onClick={close}>
+          <Button variant="secondary" onClick={close}>
             <T>Cancel</T>
           </Button>
           {url === null && signIn?.phase === "failed" ? (

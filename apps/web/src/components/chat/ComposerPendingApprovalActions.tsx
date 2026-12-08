@@ -84,7 +84,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
             key={option.decision}
             {...buttonProps}
             size="sm-multiline"
-            variant={option.decision === "accept" ? "default" : "outline"}
+            variant={option.decision === "accept" ? "default" : "secondary"}
           >
             {content}
           </Button>
@@ -100,7 +100,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           <MenuTrigger
             disabled={disabled || isResponding || !canRespond}
             render={
-              <Button size="icon-sm" variant="outline" aria-label={gt`More approval options`} />
+              <Button size="icon-sm" variant="secondary" aria-label={gt`More approval options`} />
             }
           >
             <EllipsisIcon />

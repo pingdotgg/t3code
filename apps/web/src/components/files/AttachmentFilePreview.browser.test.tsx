@@ -320,7 +320,7 @@ describe("large text preview recovery", () => {
       // A cold worker can take longer than waitFor allows to load and index on CI.
       await indexed[0];
       await vi.waitFor(() => expect(screen.container.textContent).toContain("1,000 lines"));
-      const viewport = screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
+      const viewport = screen.container.querySelector<HTMLElement>('div[tabindex="0"]')!;
       await act(() =>
         viewport.dispatchEvent(
           new WheelEvent("wheel", { deltaY: 250, bubbles: true, cancelable: true }),
@@ -330,7 +330,7 @@ describe("large text preview recovery", () => {
       const scrollTop = viewport.scrollTop;
       state(`${original}#renewed`, "one");
       await screen.rerender(preview("unrelated-command"));
-      expect(screen.container.querySelector('[tabindex="0"]')).toBe(viewport);
+      expect(screen.container.querySelector('div[tabindex="0"]')).toBe(viewport);
       expect(viewport.scrollTop).toBe(scrollTop);
       expect(workers).toHaveLength(1);
       state(`${changed}#updated`, "two");
@@ -538,17 +538,31 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });
 
-it.each([["two.csv", "text/csv", "name,count\nAda,1\nGrace,2\n", "2 rows · 2 columns ·"]] as const)(
+it.each([["two.csv", "text/csv", "name,count\nAda,1\nGrace,2\n", "2 rows", "2 columns"]] as const)(
   "labels the counts of %s in the status line",
-  async (name, mimeType, text, label) => {
+  async (name, mimeType, text, label, columns) => {
     const file = new Blob([text], { type: mimeType });
     await using screen = await render(
       <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
     );
-    const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
+    // The redesigned status line shows the row or line count; columns and size sit in its tooltip.
+    const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]')?.textContent ?? "";
+    const trigger = () =>
+      screen.container.querySelector<HTMLElement>('[role="status"] [tabindex="0"]');
+    // Keyboard focus opens the tooltip; the trigger can remount while indexing finishes.
+    await userEvent.keyboard("{Shift}");
     // A cold large-text worker can take longer than waitFor's default to boot on CI.
-    await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
-    expect(status()).toContain(label);
+    await vi.waitFor(
+      () => {
+        const current = trigger();
+        if (current && document.activeElement !== current) current.focus();
+        expect(tooltip()).toMatch(/ [KM]?B$/);
+      },
+      { timeout: 10_000 },
+    );
+    expect(trigger()?.textContent).toBe(label);
+    expect(tooltip()).toContain(columns);
+    expect(tooltip()).not.toMatch(/\b1 columns\b/);
   },
 );
 

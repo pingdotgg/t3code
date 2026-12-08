@@ -17,7 +17,7 @@ import { createPortal } from "react-dom";
 
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
-import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import { Button } from "../ui/button";
 import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
 import {
   moveThreadDetailsBlock,
@@ -26,6 +26,23 @@ import {
 } from "./threadDetailsItems";
 
 type Block = (typeof THREAD_DETAILS_BLOCKS)[number];
+
+// Rows share the tray's composer surface, meters sit under them in the tray, and cards stand alone.
+const BLOCK_SURFACES: Record<ThreadDetailsBlockId, "row" | "meter" | "card"> = {
+  environment: "row",
+  openIn: "row",
+  branch: "row",
+  git: "row",
+  repositories: "row",
+  scripts: "row",
+  usage: "meter",
+  context: "meter",
+  machineLoad: "meter",
+  servers: "card",
+  automations: "card",
+  relationships: "card",
+  tasks: "card",
+};
 
 // A new items array re-renders every grip through the sortable context, and the card renders
 // often, so each list of ids is reused while it stays the same.
@@ -57,11 +74,12 @@ export function ThreadDetailsBlocks(props: {
   const shown = props.order
     .filter((id) => props.blocks[id] !== null)
     .map((id) => THREAD_DETAILS_BLOCKS.find((block) => block.id === id)!);
-  // Neighbors of one group share a section, as the card laid them out before blocks could move.
+  // Rows and meters next to each other share a workspace tray; each card is its own run.
   const runs: Block[][] = [];
   for (const block of shown) {
     const last = runs.at(-1);
-    if (last && block.group !== null && last[0]!.group === block.group) last.push(block);
+    const card = BLOCK_SURFACES[block.id] === "card";
+    if (last && !card && BLOCK_SURFACES[last[0]!.id] !== "card") last.push(block);
     else runs.push([block]);
   }
   // A block that renders nothing is hidden by CSS. Left in the list, its zero-size box throws
@@ -89,7 +107,6 @@ export function ThreadDetailsBlocks(props: {
       ),
     });
   };
-  const groupTitles = { workspace: gt`Workspace`, versionControl: gt`Version Control` };
   const sortableIds = sameIdsAsBefore(
     shown.map((block) => block.id).filter((id) => !hiddenWhileDragging.has(id)),
   );
@@ -143,52 +160,53 @@ export function ThreadDetailsBlocks(props: {
       >
         <div ref={listRef} className="contents">
           {runs.map((run, index) => {
-            const group = run[0]!.group;
-            const rows = run.map((block) => (
+            const blockElement = (block: Block) => (
               // Plain DOM around the block: a wrapper component would re-render with every card render,
               // since the block's content is a new element each time. Only the grip uses the drag state.
               <div
                 key={block.id}
                 data-thread-details-block-id={block.id}
-                className="group/block relative has-[>div:last-child:empty]:hidden has-[>button[data-dragging]]:opacity-40"
+                className="group/block relative has-[>div:last-child:empty]:hidden has-[>span>button[data-dragging]]:opacity-40"
               >
                 <BlockGrip
                   block={block}
-                  inset={group === null ? "section" : "row"}
+                  inset={BLOCK_SURFACES[block.id] === "card" ? "section" : "row"}
                   disabled={hiddenWhileDragging.has(block.id)}
                 />
                 <div data-thread-details-block>{props.blocks[block.id]}</div>
               </div>
-            ));
+            );
+            if (BLOCK_SURFACES[run[0]!.id] === "card") return blockElement(run[0]!);
+            const parts: Block[][] = [];
+            for (const block of run) {
+              const last = parts.at(-1);
+              if (last && BLOCK_SURFACES[last[0]!.id] === BLOCK_SURFACES[block.id])
+                last.push(block);
+              else parts.push([block]);
+            }
+            const trays = runs
+              .slice(0, index)
+              .filter((other) => BLOCK_SURFACES[other[0]!.id] !== "card");
             return (
-              <div
-                // Stable while blocks move within a run, so the section keeps its children's state.
-                key={
-                  group === null
-                    ? run[0]!.id
-                    : `${group}-${runs.slice(0, index).filter((other) => other[0]!.group === group).length}`
-                }
-                data-thread-details-unit
-                // A unit hides when its blocks render nothing; a divider follows only a unit that shows.
-                className={cn(
-                  "not-has-[[data-thread-details-block]:not(:empty)]:hidden",
-                  (group !== "versionControl" || props.density === "full") &&
-                    "border-border/65 [[data-thread-details-unit]:has([data-thread-details-block]:not(:empty))~&]:border-t",
-                )}
+              <section
+                // Stable while blocks move within a tray, so the tray keeps its children's state.
+                key={`tray-${trays.length}`}
+                aria-label={gt`Workspace`}
+                className="surface-tray rounded-pane p-1 not-has-[[data-thread-details-block]:not(:empty)]:hidden"
               >
-                {group === null ? (
-                  rows
-                ) : (
-                  <ThreadDetailsSection
-                    headingId={`thread-details-${run[0]!.id}-group-heading`}
-                    title={groupTitles[group]}
-                    showHeading={false}
-                    separated={false}
-                  >
-                    <div className="flex flex-col">{rows}</div>
-                  </ThreadDetailsSection>
+                {parts.map((part, partIndex) =>
+                  BLOCK_SURFACES[part[0]!.id] === "row" ? (
+                    <div
+                      key={`rows-${parts.slice(0, partIndex).filter((other) => BLOCK_SURFACES[other[0]!.id] === "row").length}`}
+                      className="surface-composer rounded-lg p-0.5 not-has-[[data-thread-details-block]:not(:empty)]:hidden"
+                    >
+                      {part.map(blockElement)}
+                    </div>
+                  ) : (
+                    part.map(blockElement)
+                  ),
                 )}
-              </div>
+              </section>
             );
           })}
         </div>
@@ -200,10 +218,10 @@ export function ThreadDetailsBlocks(props: {
             <div
               className={cn(
                 THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
-                "flex w-fit items-center border-border/65 bg-popover shadow-md",
+                "flex w-fit items-center surface-popover rounded-lg",
               )}
             >
-              <GripVerticalIcon className="size-3 text-muted-foreground" aria-hidden />
+              <GripVerticalIcon className="size-3 text-dim-foreground" aria-hidden />
               {m(dragged.label)}
             </div>
           ) : null}
@@ -248,30 +266,33 @@ const BlockGrip = memo(function BlockGrip(props: {
           )}
         />
       ) : null}
-      <button
-        type="button"
-        ref={(node) => {
-          setActivatorNodeRef(node);
-          // The block moves as a whole, so the sortable node is the block around the grip.
-          setNodeRef(node?.parentElement ?? null);
-        }}
-        data-dragging={isDragging || undefined}
+      <span
         // Inline: the grip must stay out of flow even without styles, or it skews the card's measured height.
         style={{ position: "absolute" }}
-        {...attributes}
-        {...listeners}
-        aria-label={gt`Move ${{ name: m(props.block.label) }}`}
         className={cn(
-          "z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
-          // A section's grip centers on its first row, which is 24px tall in compact sections.
-          props.inset === "section"
-            ? "start-0 top-2 group-has-[[data-thread-details-compact-rows]]/block:h-6"
-            : "-start-2 top-0",
+          "z-10 opacity-0 group-hover/block:opacity-100 has-focus-visible:opacity-100 pointer-coarse:hidden",
+          props.inset === "section" ? "start-0.5 top-1" : "-start-2.5 top-1",
           isDragging && "opacity-100",
         )}
       >
-        <GripVerticalIcon className="size-3" aria-hidden />
-      </button>
+        <Button
+          type="button"
+          size="icon-micro"
+          variant="ghost-muted"
+          ref={(node) => {
+            setActivatorNodeRef(node);
+            // The block moves as a whole, so the sortable node is the block around the grip.
+            setNodeRef(node?.parentElement?.parentElement ?? null);
+          }}
+          data-dragging={isDragging || undefined}
+          {...attributes}
+          {...listeners}
+          aria-label={gt`Move ${{ name: m(props.block.label) }}`}
+          className="cursor-grab touch-none active:cursor-grabbing"
+        >
+          <GripVerticalIcon aria-hidden />
+        </Button>
+      </span>
     </>
   );
 });

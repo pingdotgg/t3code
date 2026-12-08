@@ -19,6 +19,7 @@ import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -76,7 +77,7 @@ function ArchivedThreadChunk(props: {
           { root: node.closest("[data-settings-page-scroll]"), rootMargin: "1200px 0px" },
         );
       }}
-      className="*:not-first:border-t *:not-first:border-border/50"
+      className="*:not-first:border-t *:not-first:border-divider"
       style={view.near ? undefined : { height: view.rowHeight * rowCount }}
     >
       {view.near ? props.renderRows() : null}
@@ -278,12 +279,21 @@ export function ArchivedThreadsPanel() {
         title={thread.title}
         description={
           <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
-            {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
-            <T>
-              Archived <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
-              {" \u00b7 Created "}
-              <RelativeTime timestamp={thread.createdAt} />
-            </T>
+            {hasMultipleEnvironments ? (
+              <span className="mb-1 block">{thread.environmentLabel}</span>
+            ) : null}
+            <Tooltip>
+              <TooltipTrigger render={<span tabIndex={0} />}>
+                <T>
+                  Archived <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
+                </T>
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                <T>
+                  Created <RelativeTime timestamp={thread.createdAt} />
+                </T>
+              </TooltipPopup>
+            </Tooltip>
           </span>
         }
         control={
@@ -294,7 +304,7 @@ export function ArchivedThreadsPanel() {
                 render={
                   <Button
                     type="button"
-                    variant={action === "delete" ? "destructive-outline" : "outline"}
+                    variant={action === "delete" ? "destructive-outline" : "secondary"}
                     size="icon-sm"
                     aria-label={m(threadLabel({ title: thread.title }))}
                     disabled={pendingKeys.has(threadKey)}

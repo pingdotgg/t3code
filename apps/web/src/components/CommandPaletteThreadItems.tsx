@@ -11,6 +11,7 @@ import {
   PALETTE_MESSAGE_LIMIT,
   pickedQuery,
   rankMessageMatches,
+  threadRecentUse,
 } from "@t3tools/shared/paletteSearch";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -19,6 +20,7 @@ import { MessageSquareIcon } from "lucide-react";
 import { createContext, use, useState } from "react";
 import { useGT, useMessages } from "gt-react";
 
+import { useNowMinute } from "../hooks/useNowMinute";
 import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
@@ -38,7 +40,12 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import type { SidebarThreadSummary } from "../types";
-import { buildThreadActionItems, ITEM_ICON_CLASS } from "./CommandPalette.logic";
+import {
+  buildThreadActionItems,
+  ITEM_ICON_CLASS,
+  RECENT_THREAD_LIMIT,
+  type CommandPaletteActionItem,
+} from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
 import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
 import {
@@ -46,6 +53,7 @@ import {
   ThreadRowTrailingStatus,
   ThreadSearchPullRequestNumber,
 } from "./ThreadStatusIndicators";
+import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 
 function useProviderEntryByEnvironmentAndInstanceId() {
   const { environments } = useEnvironments();
@@ -129,7 +137,9 @@ function useThreadActionItems(input: {
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useProviderEntryByEnvironmentAndInstanceId();
   const { projectByKey } = useProjectLookups();
-  return buildThreadActionItems(
+  const nowMinute = useNowMinute();
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
+  const threadItems = buildThreadActionItems(
     {
       threads,
       ...(environments.length > 1
@@ -140,6 +150,7 @@ function useThreadActionItems(input: {
         : {}),
       ...(activeThread ? { activeThread } : {}),
       projectByKey,
+      nowMs,
       icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
       renderLeadingContent: (thread) => <ThreadRowLeadingStatus thread={thread} />,
       renderTrailingContent: (thread) => (
@@ -181,6 +192,58 @@ function useThreadActionItems(input: {
     },
     messages,
   );
+  // Recent threads stay on one line: provider logo, title, then the dim branch.
+  const recentThreadItems = (() => {
+    const threadByValue = new Map(
+      threads.map((thread) => [`thread:${thread.environmentId}:${thread.id}`, thread]),
+    );
+    const activeThreadValue = activeThread
+      ? `thread:${activeThread.environmentId}:${activeThread.id}`
+      : null;
+    return threadItems
+      .filter((item) => item.value !== activeThreadValue)
+      .toSorted(
+        (left, right) =>
+          (right.threadSearch ? threadRecentUse(right.threadSearch) : 0) -
+          (left.threadSearch ? threadRecentUse(left.threadSearch) : 0),
+      )
+      .slice(0, RECENT_THREAD_LIMIT)
+      .map(({ description: _description, ...item }): CommandPaletteActionItem => {
+        const thread = threadByValue.get(item.value);
+        if (!thread) return item;
+        const modelInstanceId =
+          thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+        const providerEntry =
+          providerEntryByEnvironmentAndInstanceId.get(
+            `${thread.environmentId}:${modelInstanceId}`,
+          ) ?? null;
+        return {
+          ...item,
+          icon: providerEntry ? (
+            <ProviderInstanceIcon
+              driverKind={providerEntry.driverKind}
+              displayName={thread.runtime?.providerName ?? providerEntry.displayName}
+              acpRegistryAgentId={providerEntry.acpRegistryAgentId}
+              acpRegistryIconUrl={providerEntry.acpRegistryIconUrl}
+              iconClassName="size-3.5 shrink-0"
+            />
+          ) : (
+            item.icon
+          ),
+          title: (
+            <>
+              {thread.title}
+              {thread.branch ? (
+                <span className="command-palette-recent-branch ms-2 text-caption text-dim-foreground">
+                  {thread.branch}
+                </span>
+              ) : null}
+            </>
+          ),
+        };
+      });
+  })();
+  return { threadItems, recentThreadItems, nowMs };
 }
 
 /**
@@ -231,7 +294,10 @@ export function useCommandPaletteThreadItems(input: {
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
     });
   });
-  const threadItems = useThreadActionItems({ activeThread, runThread });
+  const { threadItems, recentThreadItems, nowMs } = useThreadActionItems({
+    activeThread,
+    runThread,
+  });
 
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
   const itemForMatch = (match: EnvironmentThreadSearchMatch) =>
@@ -252,7 +318,7 @@ export function useCommandPaletteThreadItems(input: {
         ...rest,
         // When the matching message was written, not when the thread last moved.
         ...(match.messageCreatedAt
-          ? { timestamp: formatRelativeTimeLabel(match.messageCreatedAt, undefined, messages) }
+          ? { timestamp: formatRelativeTimeLabel(match.messageCreatedAt, nowMs, messages) }
           : {}),
         threadContentMatch: {
           source: match.source,
@@ -287,6 +353,7 @@ export function useCommandPaletteThreadItems(input: {
 
   return {
     threadItems,
+    recentThreadItems,
     threadMessageItems,
     now,
     isSearchPending: messageSearch.isPending,
