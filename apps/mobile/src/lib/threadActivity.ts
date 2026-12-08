@@ -756,6 +756,40 @@ function formatNotificationSummary(
   return title ? resolve(msg`Subagent finished · ${{ title }}`) : resolve(msg("Subagent finished"));
 }
 
+/**
+ * A single delegated task's summary named for the model that ran it, e.g. "Opus 5.5 task finished ·
+ * Review". Null when the item is not one delegated task's outcome.
+ */
+export function formatDelegatedTaskModelSummary(
+  item: OrchestrationV2TurnItem,
+  model: string,
+  resolve: MessageResolver,
+): string | null {
+  if (
+    item.type !== "notification" ||
+    item.source.kind !== "delegated_task" ||
+    item.source.taskIds.length !== 1
+  ) {
+    return null;
+  }
+  const match = SINGLE_DELEGATED_TASK_SUMMARY.exec(item.summary);
+  if (!match) return null;
+  const title = match[1];
+  if (match[2] === "failed") {
+    return title
+      ? resolve(msg`${{ model }} task failed · ${{ title }}`)
+      : resolve(msg`${{ model }} task failed`);
+  }
+  if (match[2] === "stopped") {
+    return title
+      ? resolve(msg`${{ model }} task stopped · ${{ title }}`)
+      : resolve(msg`${{ model }} task stopped`);
+  }
+  return title
+    ? resolve(msg`${{ model }} task finished · ${{ title }}`)
+    : resolve(msg`${{ model }} task finished`);
+}
+
 function itemSummary(
   item: OrchestrationV2TurnItem,
   toolPresentation: T3McpToolPresentation | null,

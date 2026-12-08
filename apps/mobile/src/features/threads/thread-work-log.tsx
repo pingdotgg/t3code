@@ -111,6 +111,8 @@ import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { ThreadMarkdownImage } from "./ThreadMarkdownImage";
 import { HaloCopyErrorButton, HaloCopyOutputButton } from "./thread-work-log.halo";
+import { useHaloDelegatedTaskModel } from "./delegatedTaskModel.halo";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import Animated, {
   FadeIn,
   FadeOut,
@@ -977,6 +979,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const messages = useMessages();
   const serverIcon = useMcpServerIcon(row.workEntry.toolSource?.key);
   const openLinkedThread = useOpenLinkedThread();
+  const delegatedTask = useHaloDelegatedTaskModel(props.environmentId, row.projectedItem.item);
   const readTarget = threadReadTarget(row.projectedItem.item, props.environmentId);
   const readRef = readTarget?.ref ?? null;
   const remoteRead = readRef !== null && readRef.environmentId !== props.environmentId;
@@ -1225,7 +1228,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       </Text>
     );
   const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry, undefined, messages);
-  const previewText = readTitle ?? workEntryRowLabel(row.workEntry, false, messages);
+  const previewText =
+    readTitle ?? delegatedTask?.label ?? workEntryRowLabel(row.workEntry, false, messages);
   const answerPreview = row.workEntry.questionAnswer
     ? getQuestionAnswerPreview(
         row.workEntry.questionAnswer,
@@ -1233,7 +1237,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       )
     : null;
   const accessiblePreview = [previewText, answerPreview].filter(Boolean).join(": ");
-  const displayText = readTitle ?? workEntryRowLabel(row.workEntry, expanded, messages);
+  const displayText =
+    readTitle ?? delegatedTask?.label ?? workEntryRowLabel(row.workEntry, expanded, messages);
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
   const isUsageLimit =
     row.projectedItem.item.type === "error" &&
@@ -1320,7 +1325,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         onLongPress={() => props.onCopyRow({ row, fetchedItem, isRead })}
       >
         <WorkLogIconSlot>
-          {toolIcon ? (
+          {delegatedTask ? (
+            <ProviderIcon
+              provider={delegatedTask.driver}
+              iconUrl={delegatedTask.iconUrl}
+              size={14}
+            />
+          ) : toolIcon ? (
             <ToolActivityIconView
               environmentId={props.environmentId}
               icon={toolIcon}

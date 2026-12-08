@@ -10595,6 +10595,12 @@
   "72a8acfb89c2dfbd": "Subagente detenido",
   "c99926e909650425": ["Subagente terminado · ", ["title"]],
   "30516258a60a34f6": "Subagente terminado",
+  "9a61238077c750b7": ["Tarea de ", ["model"], " fallida · ", ["title"]],
+  "64e4dfe82e8a6fd4": ["Tarea de ", ["model"], " fallida"],
+  "38d129900aeafd27": ["Tarea de ", ["model"], " detenida · ", ["title"]],
+  "1fda8f627a024a32": ["Tarea de ", ["model"], " detenida"],
+  "0e1346a1cd05af78": ["Tarea de ", ["model"], " terminada · ", ["title"]],
+  "4b733751d2cdd11d": ["Tarea de ", ["model"], " terminada"],
   "cd25d2883864d845": ["Pensó durante ", ["duration"]],
   "096719718dab91ad": [
     ["worked"],

@@ -11364,6 +11364,12 @@
   "72a8acfb89c2dfbd": "Subagent zatrzymany",
   "c99926e909650425": ["Subagent ukończony · ", ["title"]],
   "30516258a60a34f6": "Subagent ukończony",
+  "9a61238077c750b7": ["Zadanie ", ["model"], " nie powiodło się · ", ["title"]],
+  "64e4dfe82e8a6fd4": ["Zadanie ", ["model"], " nie powiodło się"],
+  "38d129900aeafd27": ["Zadanie ", ["model"], " zatrzymane · ", ["title"]],
+  "1fda8f627a024a32": ["Zadanie ", ["model"], " zatrzymane"],
+  "0e1346a1cd05af78": ["Zadanie ", ["model"], " ukończone · ", ["title"]],
+  "4b733751d2cdd11d": ["Zadanie ", ["model"], " ukończone"],
   "cd25d2883864d845": ["Myślał przez ", ["duration"]],
   "096719718dab91ad": [
     ["worked"],

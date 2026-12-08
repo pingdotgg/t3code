@@ -10406,6 +10406,12 @@
   "72a8acfb89c2dfbd": "Subagent stopped",
   "c99926e909650425": ["Subagent finished · ", ["title"]],
   "30516258a60a34f6": "Subagent finished",
+  "9a61238077c750b7": [["model"], " task failed · ", ["title"]],
+  "64e4dfe82e8a6fd4": [["model"], " task failed"],
+  "38d129900aeafd27": [["model"], " task stopped · ", ["title"]],
+  "1fda8f627a024a32": [["model"], " task stopped"],
+  "0e1346a1cd05af78": [["model"], " task finished · ", ["title"]],
+  "4b733751d2cdd11d": [["model"], " task finished"],
   "cd25d2883864d845": ["Thought for ", ["duration"]],
   "096719718dab91ad": [
     ["worked"],

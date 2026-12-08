@@ -25,6 +25,7 @@ import {
   threadFeedCompactionLabels,
   createThreadFeedCache,
   deriveThreadFeedPresentation,
+  formatDelegatedTaskModelSummary,
   intentHeadline,
   messageFoldRunId,
   runningPlanStep,
@@ -33,6 +34,7 @@ import {
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
 } from "./threadActivity";
+import { m } from "../i18n/messages";
 
 const threadId = ThreadId.make("thread-1");
 const sourceThreadId = ThreadId.make("thread-source");
@@ -3643,6 +3645,26 @@ describe("background work notification rows", () => {
     expect(notificationRow(delegated, "cancelled", "Delegated task stopped").summary).toBe(
       "Delegated task stopped",
     );
+  });
+
+  it("names the model that ran a single delegated task", () => {
+    const item = (summary: string, taskIds = delegated.taskIds): OrchestrationV2TurnItem => ({
+      ...base("wake", "2026-06-20T00:00:02.000Z", 1),
+      type: "notification",
+      source: { kind: "delegated_task", taskIds },
+      outcome: "completed",
+      summary,
+    });
+    const format = (summary: string, taskIds = delegated.taskIds) =>
+      formatDelegatedTaskModelSummary(item(summary, taskIds), "Opus 5.5", m);
+    expect(format('Delegated task "Review" finished')).toBe("Opus 5.5 task finished · Review");
+    expect(format('Delegated task "Review" failed')).toBe("Opus 5.5 task failed · Review");
+    expect(format('Delegated task "Review" stopped')).toBe("Opus 5.5 task stopped · Review");
+    expect(format("Delegated task finished")).toBe("Opus 5.5 task finished");
+    expect(format("2 delegated tasks finished: Alpha, Beta")).toBeNull();
+    expect(
+      format('Delegated task "Review" finished', [NodeId.make("a"), NodeId.make("b")]),
+    ).toBeNull();
   });
 
   it("keeps a title that holds quotes whole", () => {

@@ -33,6 +33,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import type { MessageResolver } from "../../i18n/messages";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { relativeTime } from "../../lib/time";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
 import {
@@ -55,7 +56,7 @@ import {
   isUsageRecentlyUpdated,
   usageLimitsQuickSheetBottomPadding,
 } from "./usageLimitsQuickSheetLogic";
-import { usageLimitsSheetScrollProps } from "./usageLimitsQuickSheet.halo";
+import { usageLimitsSheetScrollProps, useUsageLimitsSheetFit } from "./usageLimitsQuickSheet.halo";
 import { usageProviderKind, useQuotaColors } from "./usageProviders";
 
 const PACE_LABEL = {
@@ -70,6 +71,7 @@ export function UsageLimitsQuickSheet() {
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const sheetFit = useUsageLimitsSheetFit(insets);
   const limits = useRefreshLimits();
   const now = limits.now;
 
@@ -111,6 +113,7 @@ export function UsageLimitsQuickSheet() {
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
+      <NativeStackScreenOptions options={sheetFit.options} />
       <SheetHeader title={gt`Usage limits`} onClose={() => navigation.goBack()} />
       <ScreenContent>
         <ScreenScrollView
@@ -119,6 +122,7 @@ export function UsageLimitsQuickSheet() {
           contentInsetAdjustmentBehavior="automatic"
           {...usageLimitsSheetScrollProps(Platform.OS)}
           showsVerticalScrollIndicator={false}
+          onContentSizeChange={sheetFit.onContentSizeChange}
           contentContainerClassName="gap-3 px-4 pt-3"
           contentContainerStyle={{
             paddingBottom: usageLimitsQuickSheetBottomPadding(Platform.OS, insets.bottom),

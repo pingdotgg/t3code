@@ -10516,6 +10516,12 @@
   "72a8acfb89c2dfbd": "Subagent stoppad",
   "c99926e909650425": ["Subagent klar · ", ["title"]],
   "30516258a60a34f6": "Subagent klar",
+  "9a61238077c750b7": ["Uppgift för ", ["model"], " misslyckades · ", ["title"]],
+  "64e4dfe82e8a6fd4": ["Uppgift för ", ["model"], " misslyckades"],
+  "38d129900aeafd27": ["Uppgift för ", ["model"], " stoppad · ", ["title"]],
+  "1fda8f627a024a32": ["Uppgift för ", ["model"], " stoppad"],
+  "0e1346a1cd05af78": ["Uppgift för ", ["model"], " klar · ", ["title"]],
+  "4b733751d2cdd11d": ["Uppgift för ", ["model"], " klar"],
   "cd25d2883864d845": ["Tänkte i ", ["duration"]],
   "096719718dab91ad": [
     ["worked"],

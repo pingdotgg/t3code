@@ -10624,6 +10624,12 @@
   "72a8acfb89c2dfbd": "Subagent gestoppt",
   "c99926e909650425": ["Subagent abgeschlossen · ", ["title"]],
   "30516258a60a34f6": "Subagent abgeschlossen",
+  "9a61238077c750b7": ["Aufgabe von ", ["model"], " fehlgeschlagen · ", ["title"]],
+  "64e4dfe82e8a6fd4": ["Aufgabe von ", ["model"], " fehlgeschlagen"],
+  "38d129900aeafd27": ["Aufgabe von ", ["model"], " gestoppt · ", ["title"]],
+  "1fda8f627a024a32": ["Aufgabe von ", ["model"], " gestoppt"],
+  "0e1346a1cd05af78": ["Aufgabe von ", ["model"], " abgeschlossen · ", ["title"]],
+  "4b733751d2cdd11d": ["Aufgabe von ", ["model"], " abgeschlossen"],
   "cd25d2883864d845": ["Nachgedacht für ", ["duration"]],
   "096719718dab91ad": [
     ["worked"],

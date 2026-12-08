@@ -1,8 +1,50 @@
-// Halo's Usage limits sheet: a full-height sheet that one downward swipe dismisses, opened through a
-// helper that tells the chat behind it to hold its scroll position first.
+// Halo's Usage limits sheet: one detent sized to its cards that one downward swipe dismisses, opened
+// through a helper that tells the chat behind it to hold its scroll position first.
+import { useState } from "react";
+import { Platform, useWindowDimensions } from "react-native";
+
 import { sheetRoute } from "../layout/route-options";
 
 export const HALO_USAGE_LIMITS_SHEET_ROUTE = sheetRoute({ detent: "full" });
+
+// The native sheet bar: grabber plus the title row with its glass close button.
+const SHEET_BAR_HEIGHT = 74;
+
+/**
+ * iOS sizes a detent against the window below the status bar. The sheet takes exactly its content
+ * and leaves no space under the last card; content taller than the window keeps the full detent.
+ */
+export function usageLimitsSheetDetents(input: {
+  readonly contentHeight: number | null;
+  readonly windowHeight: number;
+  readonly topInset: number;
+  readonly bottomInset: number;
+}): number[] {
+  const maxHeight = input.windowHeight - input.topInset;
+  if (input.contentHeight === null || maxHeight <= 0) return [1];
+  const fit = (SHEET_BAR_HEIGHT + input.contentHeight + input.bottomInset) / maxHeight;
+  return fit >= 1 ? [1] : [Math.max(fit, 0.2)];
+}
+
+/** The content reports its height; until then the route's full detent holds. */
+export function useUsageLimitsSheetFit(insets: { readonly top: number; readonly bottom: number }) {
+  const { height: windowHeight } = useWindowDimensions();
+  const [contentHeight, setContentHeight] = useState<number | null>(null);
+  return {
+    options:
+      Platform.OS === "ios"
+        ? {
+            sheetAllowedDetents: usageLimitsSheetDetents({
+              contentHeight,
+              windowHeight,
+              topInset: insets.top,
+              bottomInset: insets.bottom,
+            }),
+          }
+        : undefined,
+    onContentSizeChange: (_width: number, height: number) => setContentHeight(height),
+  };
+}
 
 const ROUTE_NAME = "ThreadUsageLimits";
 const openingListeners = new Set<() => void>();

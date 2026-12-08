@@ -10581,6 +10581,12 @@
   "72a8acfb89c2dfbd": "Subagente interrompido",
   "c99926e909650425": ["Subagente concluído · ", ["title"]],
   "30516258a60a34f6": "Subagente concluído",
+  "9a61238077c750b7": ["Tarefa do ", ["model"], " falhou · ", ["title"]],
+  "64e4dfe82e8a6fd4": ["Tarefa do ", ["model"], " falhou"],
+  "38d129900aeafd27": ["Tarefa do ", ["model"], " interrompida · ", ["title"]],
+  "1fda8f627a024a32": ["Tarefa do ", ["model"], " interrompida"],
+  "0e1346a1cd05af78": ["Tarefa do ", ["model"], " concluída · ", ["title"]],
+  "4b733751d2cdd11d": ["Tarefa do ", ["model"], " concluída"],
   "cd25d2883864d845": ["Pensou por ", ["duration"]],
   "096719718dab91ad": [
     ["worked"],
