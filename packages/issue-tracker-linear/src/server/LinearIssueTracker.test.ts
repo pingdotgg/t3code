@@ -264,6 +264,75 @@ describe("LinearIssueTracker", () => {
     }),
   );
 
+  it.effect("fetches uploads with the stored key from Linear's upload host only", () =>
+    Effect.gen(function* () {
+      const requests: Array<{ url: string; authorization?: string; range?: string }> = [];
+      let answer = () => new Response("png", { headers: { "content-type": "image/png" } });
+      const trackerWith = (stored: string | null) =>
+        LinearIssueTracker.make.pipe(
+          Effect.map((api) => api as Required<StandaloneIssueTrackerApi>),
+          Effect.provide(
+            LinearApi.layer.pipe(
+              Layer.provide(
+                Layer.merge(
+                  Layer.succeed(
+                    HttpClient.HttpClient,
+                    HttpClient.make((request) => {
+                      requests.push({
+                        url: request.url,
+                        ...(request.headers.authorization === undefined
+                          ? {}
+                          : { authorization: request.headers.authorization }),
+                        ...(request.headers.range === undefined
+                          ? {}
+                          : { range: request.headers.range }),
+                      });
+                      return Effect.succeed(HttpClientResponse.fromWeb(request, answer()));
+                    }),
+                  ),
+                  Layer.succeed(
+                    IssueTrackerHost.IssueTrackerHost,
+                    IssueTrackerHost.IssueTrackerHost.of({
+                      credentials: {
+                        get: () =>
+                          Effect.succeed(
+                            Option.map(Option.fromNullishOr(stored), (token) => ({
+                              token,
+                              fields: {},
+                            })),
+                          ),
+                      },
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      const api = yield* trackerWith("lin_api_stored");
+      const upload = "https://uploads.linear.app/org/file/0a1b";
+      const fetch = (url: string, tracker = api) =>
+        tracker
+          .fetchMedia({ url, headers: { range: "bytes=0-1" } })
+          .pipe(Effect.map((response) => response?.status ?? null));
+
+      expect(yield* fetch(upload)).toBe(200);
+      expect(requests).toEqual([
+        { url: upload, authorization: "lin_api_stored", range: "bytes=0-1" },
+      ]);
+
+      // The key never leaves for another host, a signed spelling, or a redirect target.
+      expect(yield* fetch("https://example.com/org/file/0a1b")).toBeNull();
+      expect(yield* fetch(`${upload}?signature=abc`)).toBeNull();
+      expect(yield* fetch(upload, yield* trackerWith(null))).toBeNull();
+      expect(requests).toHaveLength(1);
+      answer = () =>
+        new Response(null, { status: 302, headers: { location: "https://example.com/x" } });
+      expect(yield* fetch(upload)).toBeNull();
+      expect(requests.map((request) => request.url)).toEqual([upload, upload]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("reads an issue with its comments, reactions, history and linked pull requests", () =>
     Effect.gen(function* () {
       const { tracker } = fakeLinear({
