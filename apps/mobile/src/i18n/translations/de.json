@@ -13997,5 +13997,7 @@
   "6981a79a41fb2188": "Speichern",
   "58ca2fa0558f5710": "Fertig",
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
-  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung."
+  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung.",
+  "af6b4f3907152a1f": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Gruppen erstellst und bearbeitest du im Web oder auf dem Desktop.",
+  "2f50aa20dc2b1bf0": "Thread-Gruppen"
 }
