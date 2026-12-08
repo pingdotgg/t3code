@@ -18,6 +18,7 @@ import {
 } from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { useComboboxFilter } from "../ui/combobox";
 import {
   Dialog,
   DialogDescription,
@@ -104,16 +105,15 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
   const current = useProject(shell ? scopeProjectRef(thread.environmentId, shell.projectId) : null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
-  const query = search.trim().normalize("NFC").toLowerCase();
+  const query = search.trim();
+  const { contains } = useComboboxFilter();
   const projects = useProjects().filter(
     (project) =>
       project.environmentId === thread.environmentId &&
       !project.archivedAt &&
       !project.isScratch &&
       (project.id !== shell?.projectId || shell.worktreePath !== null) &&
-      (query === "" ||
-        project.title.normalize("NFC").toLowerCase().includes(query) ||
-        project.workspaceRoot.normalize("NFC").toLowerCase().includes(query)),
+      (query === "" || contains(project.title, query) || contains(project.workspaceRoot, query)),
   );
   const move = useAtomCommand(projectEnvironment.moveThreadWorkspace, { reportFailure: false });
   const [selection, setSelection] = useState<ProjectId | "scratch" | null>(null);
