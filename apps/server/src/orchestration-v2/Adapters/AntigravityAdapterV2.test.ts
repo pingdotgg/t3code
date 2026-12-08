@@ -2517,6 +2517,49 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // agy 1.5.26 keeps the prompt itself open while a command it waits for runs, also after its
+  // reply has ended, so a command that never exits never settles the prompt.
+  it.effect("settles a replied run whose silent command keeps the prompt open", () =>
+    Effect.gen(function* () {
+      const { offers, startTurn, until, throughTerminal, cancels, prompts } =
+        yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 1000 }, undefined, {
+          agentVersion: "1.5.26",
+          holdsFirstPrompt: true,
+        });
+      yield* startTurn(1, false);
+      yield* until(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+      );
+      yield* TestClock.adjust("20 minutes");
+      yield* TestClock.adjust("11 minutes");
+      const terminal = (yield* throughTerminal).at(-1);
+      assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+      assert.equal(cancels(), 0, "session/cancel would kill the command");
+      assert.isTrue(yield* Deferred.isDone(prompts[0]!.released!), "the next prompt can go out");
+      assert.lengthOf(offers, 0);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("keeps a held prompt open on a silent command the agent has not replied past", () =>
+    Effect.gen(function* () {
+      const { startTurn, until, events } = yield* openSessionWithRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        undefined,
+        { agentVersion: "1.5.26", holdsFirstPrompt: true },
+        { skipInitialReply: true, skipInitialUsage: true },
+      );
+      yield* startTurn(1, false);
+      yield* until(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "command_execution",
+      );
+      yield* TestClock.adjust("45 minutes");
+      const later = yield* Queue.clear(events);
+      assert.isFalse(later.some((event) => event.type === "turn.terminal"));
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // Command 2 finishes during reply 1; agy dequeues command 2 after reply 1's usage_update and
   // needs >3 s before streaming reply 2. Wait for reply 2 (bounded by the 2-minute quiet limit),
   // but still finalize at 3 s when both commands were batched into reply 1.

@@ -800,8 +800,9 @@ export interface AcpAdapterV2Flavor {
    */
   readonly toolOutlivesPrompt?: (toolCall: AcpToolCallState) => boolean;
   /**
-   * Finalize a settled turn held only by running commands once the session has been silent for
+   * Finalize a turn held only by running commands once the session has been silent for
    * `timeout`, so a command that never reports back cannot leave the thread in Working forever.
+   * The turn is held once its prompt settled, or its reply ended with the prompt still open.
    * Other holds (questions, schedules, subagents) keep the turn open as before.
    */
   readonly postSettleCommandHold?: {
@@ -2192,6 +2193,10 @@ interface ActiveAcpTurn {
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
   replyOpen: boolean;
+  /** One `postSettleCommandHold` timer per turn. */
+  commandHoldArmed: boolean;
+  /** Unlike `lastProgressAt`, a paused inactivity watchdog does not move it. */
+  lastAgentProgressAt: number;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
@@ -3754,6 +3759,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return;
             }
             context.lastProgressAt = yield* Clock.currentTimeMillis;
+            context.lastAgentProgressAt = context.lastProgressAt;
           });
         const closeAgentRequest = (agentRequests: Set<string>, requestId: string) =>
           Effect.suspend(() =>
@@ -7956,6 +7962,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* reconcileOutlivingSubagents(context);
                 yield* rearmDeferredFinalize(context);
                 yield* scheduleUnsettledReplyVerification(context);
+                yield* schedulePostSettleHoldExpiry(context);
               } else if (acpRootSessionUpdateIngestsOutput(notification)) {
                 const isRunningCommandProgress =
                   !context.replyOpen &&
@@ -11381,8 +11388,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const schedulePostSettleHoldExpiry = Effect.fn("AcpAdapterV2.schedulePostSettleHoldExpiry")(
           function* (context: ActiveAcpTurn) {
             const hold = flavor.postSettleCommandHold;
-            if (hold === undefined) return;
-            if (!context.promptSettled || context.finalized) return;
+            if (hold === undefined || context.commandHoldArmed || context.finalized) return;
+            // agy keeps the prompt itself open on a command it waits for, also after replying.
+            const turnHeld = () =>
+              context.promptSettled ||
+              (flavor.replyEndsWithUsageUpdate === true && !context.replyOpen);
+            if (!turnHeld()) return;
+            context.commandHoldArmed = true;
             const timeoutMillis = Duration.toMillis(hold.timeout);
             const isRunningCommand = (tool: AcpToolCallState) =>
               toolStatus(tool.status) === "running" && hold.isCommand(tool);
@@ -11390,7 +11402,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // Armed even without a command yet: a pending reply can still start one.
             yield* Effect.gen(function* () {
               while (!context.finalized) {
-                quietSince = Math.max(quietSince, context.lastProgressAt);
+                quietSince = Math.max(
+                  quietSince,
+                  context.lastAgentProgressAt,
+                  context.promptSentAt ?? 0,
+                );
                 const now = yield* Clock.currentTimeMillis;
                 const remaining = quietSince + timeoutMillis - now;
                 if (remaining > 0) {
@@ -11398,9 +11414,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   continue;
                 }
                 if (
+                  turnHeld() &&
                   context.tools.values().some(isRunningCommand) &&
                   !hasDeferredBackgroundWork(context, isRunningCommand)
                 ) {
+                  // Without this the next prompt waits behind one the agent never answers.
+                  yield* Deferred.succeed(context.foregroundIdle, undefined);
                   yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
                   return;
                 }
@@ -12361,6 +12380,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
               replyOpen: false,
+              commandHoldArmed: false,
+              lastAgentProgressAt: 0,
               nativePromptId: undefined,
               lastProgressAt: 0,
               lastBackgroundProgressTokens: undefined,
