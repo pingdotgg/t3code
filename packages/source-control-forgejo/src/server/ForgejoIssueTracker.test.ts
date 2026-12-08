@@ -239,7 +239,6 @@ describe("ForgejoIssueTracker", () => {
         hosts.add(input.host);
         return answer(input.path);
       });
-      expect(api.readsPublicHostWithoutCheckout).toBe(true);
       const issue = yield* api.getIssue({
         cwd: "/w",
         host: "forgejo.test:3000",

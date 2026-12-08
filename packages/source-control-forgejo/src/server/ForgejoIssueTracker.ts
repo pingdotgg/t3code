@@ -476,7 +476,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
     return {
       kind: KIND,
       capabilities: CAPABILITIES,
-      readsPublicHostWithoutCheckout: true,
 
       getViewer: (input) => getViewer({ ...input, scope: "" }, "getViewer"),
 
