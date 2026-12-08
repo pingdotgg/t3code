@@ -25,6 +25,8 @@ const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
 const NESTED_LIST_MARKER = /([-*+]|\d{1,9}[.)])([ \t]+|(?=\r?$))/gy;
 const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
+// `$$x$$ text` is a paragraph that starts with inline math, not a display math block.
+const INLINE_MATH_LINE = /^ {0,3}(\${2,})[^$\r\n].*?(?<!\$)\1(?!\$)(?=[ \t]*[^ \t\r\n])/;
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|\r?$)/i, /<\/(?:script|pre|style|textarea)>/i],
@@ -44,6 +46,7 @@ const INLINE_HTML_TAG =
 // CommonMark type-7 HTML blocks require a complete standalone open or closing tag on the line.
 const HTML_STANDALONE_TAG = new RegExp(`^ {0,3}${INLINE_HTML_TAG.source}[ \t]*\r?$`);
 const BLANK_LINE = /^[ \t]*\r?$/;
+const QUOTED_BLANK_LINE = /^(?: {0,3}>)+[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
 const neverCloses = () => false;
 const flowParser = unified().use(remarkParse).use(remarkGfm).freeze();
@@ -217,7 +220,8 @@ const LINK_TITLE_START = /^[ \t]*(["'(])/;
 // Definitions past this are not repeated into every piece; their parse cost would outweigh links.
 const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
-const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^((?:[^\s\\[\]]|\\.)+)\]:/;
+// Like micromark, labels end only at ASCII space, tab or line endings; other whitespace is part of them.
+const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^((?:[^ \t\n\r\\[\]]|\\[^\r\n])+)\]:/;
 const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}| {0,3}\t)/;
 // Quote and list markers before a line's content; a definition after them belongs to a container.
 const CONTAINER_MARKERS = /^(?: {0,3}(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))+/;
@@ -432,7 +436,7 @@ function readContainedFootnotes(lines: readonly string[], start: number) {
 
 // Quote, list and footnote openers before a line's content, so a nested definition label shows.
 const CONTAINED_PREFIX =
-  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^(?:[^\s\\[\]]|\\.)+\]:))*[ \t]*/;
+  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^(?:[^ \t\n\r\\[\]]|\\[^\r\n])+\]:))*[ \t]*/;
 const containedContent = (line: string) => line.slice(CONTAINED_PREFIX.exec(line)![0].length);
 // What could end or decode differently in an angle-bracket destination or a quoted title.
 const DEFINITION_LITERAL_ESCAPES = /[\\<>"&]/g;
@@ -484,6 +488,11 @@ const TABLE_HTML_OPEN_TAG =
   /<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>/y;
 const TABLE_HTML_CLOSE_TAG = /<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>/y;
 const TABLE_HTML_DECLARATION = /<![A-Za-z][^>]*>/y;
+const INLINE_HTML_SPANS = [
+  ["<!--", "-->"],
+  ["<?", "?>"],
+  ["<![CDATA[", "]]>"],
+] as const;
 
 function isAsciiDigit(ch: string | undefined): boolean {
   return ch !== undefined && ch >= "0" && ch <= "9";
@@ -494,8 +503,14 @@ function isDollarMathCloser(
   after: string | undefined,
   openWhitespace: boolean,
 ): boolean {
+  if (before === "\r" || before === "\n") return false;
   if (isAsciiDigit(after)) return false;
-  if (before === "," && !openWhitespace && after !== undefined && !" \t.,;:)]}".includes(after)) {
+  if (
+    before === "," &&
+    !openWhitespace &&
+    after !== undefined &&
+    !" \t\r\n.,;:)]}".includes(after)
+  ) {
     return false;
   }
   const closeWhitespace = before === " " || before === "\t" || (before === "," && openWhitespace);
@@ -564,7 +579,7 @@ interface TableMathScanState {
   bracketFailedUntil: number;
 }
 
-function matchTableTexMathEnd(
+function matchTexMathEnd(
   text: string,
   start: number,
   next: "(" | "[",
@@ -640,7 +655,7 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
     if (ch === "\\") {
       const next = text[i + 1];
       if (next === "(" || next === "[") {
-        const closed = matchTableTexMathEnd(text, i, next, mathState);
+        const closed = matchTexMathEnd(text, i, next, mathState);
         if (closed !== -1) {
           i = closed;
           continue;
@@ -735,7 +750,7 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
   return ranges;
 }
 
-function splitTableCells(line: string): string[] {
+function splitTableCells(line: string, math: boolean): string[] {
   const trimmed = line.replace(/^[ \t]+|(?<![ \t\r])[ \t\r]+$/g, "");
   const cells: string[] = [];
   let cellStart = 0;
@@ -757,8 +772,8 @@ function splitTableCells(line: string): string[] {
     const ch = trimmed[i];
     if (ch === "\\") {
       const next = trimmed[i + 1];
-      if ((next === "(" || next === "[") && !isInLiteralRange(i)) {
-        const closed = matchTableTexMathEnd(trimmed, i, next, mathState);
+      if (math && (next === "(" || next === "[") && !isInLiteralRange(i)) {
+        const closed = matchTexMathEnd(trimmed, i, next, mathState);
         if (closed !== -1) {
           i = closed;
           continue;
@@ -767,7 +782,7 @@ function splitTableCells(line: string): string[] {
       i++;
       continue;
     }
-    if (ch === "$") {
+    if (math && ch === "$") {
       let run = 1;
       while (trimmed[i + run] === "$") run++;
       if (!isInLiteralRange(i)) {
@@ -789,27 +804,47 @@ function splitTableCells(line: string): string[] {
   return cells.slice(cells[0] === "" ? 1 : 0, cells.at(-1) === "" ? -1 : cells.length);
 }
 
-/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML tags and comments, link destinations, and URI autolinks. */
+function indexDollarMathClosers(text: string, singleLine: boolean): ReadonlyMap<number, number> {
+  // A failed closer can still open math. Index the next run of each width before a barrier.
+  const closers = new Map<number, number>();
+  const previousRuns = new Map<number, number>();
+  for (const { 0: marker, index } of text.matchAll(/\r\n?|\n|`|:\/\/|\\[^\r\n`:]|\$+/g)) {
+    if (marker[0] === "$") {
+      const previous = previousRuns.get(marker.length);
+      if (previous !== undefined) closers.set(previous, index);
+      previousRuns.set(marker.length, index);
+    } else if (marker[0] === "\r" || marker[0] === "\n") {
+      if (singleLine) previousRuns.clear();
+      else previousRuns.delete(1);
+    } else if (marker[0] !== "\\") {
+      previousRuns.clear();
+    }
+  }
+  return closers;
+}
+
+/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, raw HTML (tags, comments, processing instructions, CDATA, declarations), link destinations, and URI autolinks. */
 function extractFootnoteRefs(
   text: string,
   definedKeys: ReadonlySet<string>,
+  math: boolean,
   tableCell = false,
 ): string[] {
   if (!text.includes("[^")) return [];
   const refs: string[] = [];
-  // Scans that found no close mark where later ones would fail too, so no text is rescanned.
-  let mathUnclosedUntil = -1;
+  let dollarMathClosers: ReadonlyMap<number, number> | undefined;
   let texMathState: Pick<TableMathScanState, "parenFailedUntil" | "bracketFailedUntil"> | undefined;
-  let commentUnclosed = false;
+  const unclosedHtmlOpeners = new Set<string>();
+  let lastCloseAngle: number | undefined;
   // Unmatched `[`; a `](` without one is literal text, not the start of a destination.
   let openBrackets = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === "\\") {
       const next = text[i + 1];
-      if (tableCell && (next === "(" || next === "[")) {
+      if (math && (next === "(" || next === "[")) {
         texMathState ??= { parenFailedUntil: 0, bracketFailedUntil: 0 };
-        const end = matchTableTexMathEnd(text, i, next, texMathState);
+        const end = matchTexMathEnd(text, i, next, texMathState);
         if (end !== -1) {
           i = end;
           continue;
@@ -840,33 +875,23 @@ function extractFootnoteRefs(
       else i += ticks - 1;
       continue;
     }
-    if (ch === "$" && text[i + 1] !== "$" && i >= mathUnclosedUntil) {
-      const next = text[i + 1];
-      if (next !== undefined && next !== " " && next !== "\t" && next !== "\n") {
-        let j = i + 1;
-        let closed = -1;
-        while (j < text.length && text[j] !== "\n") {
-          if (text[j] === "\\") {
-            j += 2;
-            continue;
-          }
-          if (
-            text[j] === "$" &&
-            text[j + 1] !== "$" &&
-            text[j - 1] !== " " &&
-            text[j - 1] !== "\t"
-          ) {
-            closed = j;
-            break;
-          }
-          j++;
+    if (math && ch === "$") {
+      let run = 1;
+      while (text[i + run] === "$") run++;
+      const next = text[i + run];
+      const openWhitespace = next === " " || next === "\t" || next === ",";
+      if (next !== "\r" && next !== "\n" && (run > 1 || !openWhitespace)) {
+        dollarMathClosers ??= indexDollarMathClosers(text, tableCell);
+        const closer = dollarMathClosers.get(i);
+        if (
+          closer !== undefined &&
+          isDollarMathCloser(text[closer - 1], text[closer + run], openWhitespace)
+        ) {
+          i = closer;
         }
-        if (closed !== -1) {
-          i = closed;
-          continue;
-        }
-        mathUnclosedUntil = j;
       }
+      i += run - 1;
+      continue;
     }
     if (ch === "<") {
       let end = matchStickyAt(URI_AUTOLINK, text, i);
@@ -875,13 +900,21 @@ function extractFootnoteRefs(
         i = end - 1;
         continue;
       }
-      if (!commentUnclosed && text.startsWith("<!--", i)) {
-        const close = text.indexOf("-->", i + 2);
+      const span = INLINE_HTML_SPANS.find(([open]) => text.startsWith(open, i));
+      if (span && !unclosedHtmlOpeners.has(span[0])) {
+        const close = text.indexOf(span[1], i + 2);
         if (close !== -1) {
-          i = close + 2;
+          i = close + span[1].length - 1;
           continue;
         }
-        commentUnclosed = true;
+        unclosedHtmlOpeners.add(span[0]);
+      }
+      if (!span && i < (lastCloseAngle ??= text.lastIndexOf(">"))) {
+        end = matchStickyAt(TABLE_HTML_DECLARATION, text, i);
+        if (end !== -1) {
+          i = end - 1;
+          continue;
+        }
       }
     }
     if (ch === "[" && text[i + 1] !== "^") openBrackets++;
@@ -903,7 +936,7 @@ function extractFootnoteRefs(
           j += 2;
           continue;
         }
-        if (c === "]" || c === "[" || /\s/.test(c)) break;
+        if (c === "]" || c === "[" || /[ \t\n\r]/.test(c)) break;
         j++;
       }
       if (j > i + 2 && text[j] === "]") {
@@ -941,14 +974,20 @@ export interface SplitMarkdown {
  * definitions and footnote definitions are collected so references resolve across pieces;
  * duplicate heading slugs still restart per piece.
  */
-export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): SplitMarkdown {
-  return splitMarkdownBlocks(text, targetChars);
+export function splitMarkdown(
+  text: string,
+  targetChars = CHUNK_TARGET_CHARS,
+  // Match the renderer: with math off, `$…$` and `\(…\)` are text and their footnotes render.
+  { math = true }: { readonly math?: boolean } = {},
+): SplitMarkdown {
+  return splitMarkdownBlocks(text, targetChars, undefined, math);
 }
 
 function splitMarkdownBlocks(
   text: string,
   targetChars: number,
   knownLines?: Map<number, FlowLineKind>,
+  math = true,
 ): SplitMarkdown {
   const mayHaveFootnotes = text.includes("[^") && text.includes("]:");
   const chunks: MarkdownChunk[] = [];
@@ -1385,7 +1424,8 @@ function splitMarkdownBlocks(
             previousIndent - contentColumn <= 3 &&
             (content.includes("|") || content.includes(":")) &&
             TABLE_DELIMITER.test(content) &&
-            splitTableCells(sourceLines[lineIndex - 1]!).length === splitTableCells(content).length;
+            splitTableCells(sourceLines[lineIndex - 1]!, math).length ===
+              splitTableCells(content, math).length;
           const continuesTable: boolean =
             paragraphOpen && staysInContainer && (inTable || startsTable);
           // An underline below a table row or a list item's lazy continuation is just text.
@@ -1617,7 +1657,8 @@ function splitMarkdownBlocks(
             !containedFootnote &&
             !skippedContainedFootnote &&
             !BLANK_LINE.test(line) &&
-            !isSpanningBlockOpen(line)
+            !QUOTED_BLANK_LINE.test(line) &&
+            (!isSpanningBlockOpen(line) || INLINE_MATH_LINE.test(line))
           ) {
             isBodyLine[lineIndex] =
               ATX_HEADING.test(line) || thematicBreak || setextHeading
@@ -1678,17 +1719,17 @@ function splitMarkdownBlocks(
       let block: string[] = [];
       const flushBlock = () => {
         if (block.length === 0) return;
-        refs.push(...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys));
+        refs.push(...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys, math));
         block = [];
       };
       let tableColumns = 0;
       for (let i = start; i < end; i++) {
         if (isBodyLine[i] === 4) {
           flushBlock();
-          const cells = splitTableCells(sourceLines[i]!);
+          const cells = splitTableCells(sourceLines[i]!, math);
           if (i === start || isBodyLine[i - 1] !== 4) tableColumns = cells.length;
           for (const cell of cells.slice(0, tableColumns))
-            refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, true));
+            refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, math, true));
           continue;
         }
         // Headings and breaks stand alone; a list item or quote ends the paragraph before it

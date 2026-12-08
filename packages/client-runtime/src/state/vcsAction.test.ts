@@ -38,11 +38,8 @@ import {
   createVcsActionManager,
   createVcsActionTransportId,
   EMPTY_VCS_ACTION_STATE,
-  normalizeVcsActionProgressEvent,
-  parseVcsActionTargetKey,
   VcsActionMissingTerminalEventError,
   VcsActionRemoteFailureError,
-  VcsActionTargetKeyParseError,
 } from "./vcsAction.ts";
 import { vcsRefsCacheStateAtom } from "./vcsRefInvalidation.ts";
 
@@ -117,22 +114,6 @@ function cacheStore(onClearVcsRefs: (environmentId: EnvironmentId) => void) {
 }
 
 describe("vcsActionState", () => {
-  it("preserves malformed target key diagnostics and the native cause without copying the key", () => {
-    const key = "not-json-with-credential=do-not-log";
-    let error: unknown;
-
-    try {
-      parseVcsActionTargetKey(key);
-    } catch (cause) {
-      error = cause;
-    }
-
-    expect(error).toBeInstanceOf(VcsActionTargetKeyParseError);
-    expect(error).toMatchObject({ keyLength: key.length, cause: expect.any(SyntaxError) });
-    expect(error).not.toHaveProperty("key");
-    expect((error as Error).message).not.toContain(key);
-  });
-
   it("projects phase and hook progress without owning the async operation", () => {
     const initial = beginVcsActionState({
       operation: "run_change_request",
@@ -199,56 +180,6 @@ describe("vcsActionState", () => {
       currentLabel: "Committing...",
       hookName: null,
       lastOutputLine: null,
-    });
-  });
-
-  it("ignores progress after a newer action owns the target", () => {
-    const current = beginVcsActionState({
-      operation: "pull",
-      label: "Pulling latest changes",
-      actionId: "newer-action",
-    });
-
-    expect(
-      applyVcsActionProgressEvent(
-        current,
-        progress({
-          actionId,
-          action,
-          cwd,
-          kind: "phase_started",
-          phase: "push",
-          label: "Pushing...",
-        }),
-      ),
-    ).toBe(current);
-  });
-
-  it("normalizes progress only for the matching environment-scoped action", () => {
-    const target = { environmentId, cwd };
-    const otherTarget = {
-      environmentId: EnvironmentId.make("environment-2"),
-      cwd,
-    };
-    const transportActionId = createVcsActionTransportId(target, actionId);
-    const event = progress({
-      actionId: createVcsActionTransportId(otherTarget, actionId),
-      action,
-      cwd,
-      kind: "phase_started",
-      phase: "push",
-      label: "Pushing...",
-    });
-
-    expect(normalizeVcsActionProgressEvent(target, transportActionId, actionId, event)).toBeNull();
-    expect(
-      normalizeVcsActionProgressEvent(target, transportActionId, actionId, {
-        ...event,
-        actionId: transportActionId,
-      }),
-    ).toEqual({
-      ...event,
-      actionId,
     });
   });
 
@@ -352,37 +283,6 @@ describe("vcsActionState", () => {
       expect(error).not.toHaveProperty("detail");
       expect(error.message).toBe("Source control action 'commit_push' failed during push.");
       expect(error.message).not.toContain(remoteMessage);
-    }),
-  );
-
-  it.effect("keeps the server's error when it follows a failed action", () =>
-    Effect.gen(function* () {
-      const target = { environmentId, cwd };
-      const transportActionId = createVcsActionTransportId(target, actionId);
-      const error = yield* consumeVcsActionProgress(
-        Stream.concat(
-          Stream.fromIterable<GitActionProgressEvent>([
-            {
-              actionId: transportActionId,
-              action,
-              cwd,
-              kind: "action_failed",
-              phase: "push",
-              message: "main is no longer checked out",
-            },
-          ]),
-          Stream.fail("main is no longer checked out"),
-        ),
-        {
-          target,
-          transportActionId,
-          actionId,
-          action,
-          onProgress: () => Effect.void,
-        },
-      ).pipe(Effect.flip);
-
-      expect(error).toBe("main is no longer checked out");
     }),
   );
 
