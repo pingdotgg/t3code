@@ -1726,7 +1726,16 @@ function splitMarkdownBlocks(
               (quotedProse &&
                 depth === afterQuotedTextDepth &&
                 SETEXT_UNDERLINE.test(quotedContent)));
-          quotedList = quoted !== undefined && (afterQuotedList || LIST_ITEM.test(quotedContent));
+          const lazyQuoteLine =
+            quoted === undefined &&
+            afterQuote &&
+            !BLANK_LINE.test(line) &&
+            !LIST_ITEM.test(line) &&
+            !opensNonParagraph(line, math);
+          quotedList =
+            quoted === undefined
+              ? lazyQuoteLine && afterQuotedList
+              : afterQuotedList || LIST_ITEM.test(quotedContent);
           if (
             quotedProse &&
             !closedQuoteLeaf &&
@@ -1735,13 +1744,7 @@ function splitMarkdownBlocks(
             !opensNonParagraph(quotedContent, math)
           ) {
             quotedTextDepth = depth;
-          } else if (
-            quoted === undefined &&
-            afterQuote &&
-            !BLANK_LINE.test(line) &&
-            !LIST_ITEM.test(line) &&
-            !opensNonParagraph(line, math)
-          ) {
+          } else if (lazyQuoteLine) {
             quotedTextDepth = afterQuotedTextDepth;
           }
           const containedFootnote =
