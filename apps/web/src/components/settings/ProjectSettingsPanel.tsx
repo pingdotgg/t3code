@@ -66,6 +66,7 @@ import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { TooltipPath } from "../ui/tooltip";
 
 const ProjectIconPickerDialog = lazy(() =>
   import("./ProjectIconPickerDialog").then((module) => ({
@@ -498,7 +499,7 @@ function ProjectDetail({
                 {!hasMultiple ? (
                   <SharedTooltipTrigger
                     render={<span className="block truncate" />}
-                    label={firstMember.workspaceRoot}
+                    label={<TooltipPath>{firstMember.workspaceRoot}</TooltipPath>}
                   >
                     {firstMember.workspaceRoot}
                   </SharedTooltipTrigger>
@@ -518,7 +519,7 @@ function ProjectDetail({
                       render={
                         <span className="min-w-0 max-w-full truncate text-xs text-muted-foreground/80" />
                       }
-                      label={member.workspaceRoot}
+                      label={<TooltipPath>{member.workspaceRoot}</TooltipPath>}
                     >
                       {member.workspaceRoot}
                     </SharedTooltipTrigger>
