@@ -4717,14 +4717,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ]);
       const physicalCwd = yield* fileSystem.realPath(cwd);
       const indexLink = path.resolve(physicalCwd, indexLocation.replace(/\n$/, ""));
-      if (!(yield* fileSystem.exists(indexLink))) return undefined;
-      const indexPath = yield* fileSystem.realPath(indexLink);
+      const hasIndex = yield* fileSystem.exists(indexLink);
+      const indexPath = hasIndex
+        ? yield* fileSystem.realPath(indexLink)
+        : path.join(yield* fileSystem.realPath(path.dirname(indexLink)), path.basename(indexLink));
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         directory: path.dirname(indexPath),
         prefix: "t3code-commit-index-",
       });
       const backup = path.join(directory, "index");
-      yield* copyIndexFile(indexPath, backup);
+      if (hasIndex) {
+        yield* copyIndexFile(indexPath, backup);
+      } else {
+        // A repository that never staged anything has no index yet; an empty one restores the same state.
+        yield* runGit("GitVcsDriver.commit.snapshotIndex", cwd, ["read-tree", "--empty"], {
+          env: { GIT_INDEX_FILE: backup },
+        });
+      }
       // A split index only points at its sharedindex base, which staging may expire. Unsplit it.
       yield* runGit(
         "GitVcsDriver.commit.snapshotIndex",
