@@ -3,8 +3,14 @@ import {
   ServerNpmReleaseInput,
   type ServerNpmRelease,
 } from "@t3tools/contracts";
-import { npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
-import { resolveCommandPath } from "@t3tools/shared/shell";
+import {
+  CLI_RELEASE_MANIFEST_FILE,
+  CliReleaseManifest,
+  type CliReleaseChannel,
+  cliReleaseByVersionUrl,
+  cliReleaseIndexPageUrl,
+  newestCliReleaseVersion,
+} from "@t3tools/shared/cliRelease";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -12,21 +18,38 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-import * as ProcessRunner from "../processRunner.ts";
+// Upstream T3 Code reads its npm `t3` package here. This fork publishes no npm package, so the
+// service reads the fork's GitHub releases, where installs and `ca-desktop update` download from.
+// The upstream names stay so merges from upstream stay small.
 
-const Version = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/));
-const Manifest = Schema.Struct({ version: Version, t3code: Schema.optionalKey(Schema.Unknown) });
-// npm prints a bare version string when the release has no `t3code` field.
-const decodeManifest = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Union([Manifest, Schema.Tuple([Manifest]), Version])),
+const RELEASE_INDEX_MAX_PAGES = 10;
+const GITHUB_JSON = "application/vnd.github+json";
+
+const GithubRelease = Schema.Struct({
+  tag_name: Schema.String,
+  draft: Schema.optional(Schema.Boolean),
+  assets: Schema.optional(
+    Schema.Array(Schema.Struct({ name: Schema.String, browser_download_url: Schema.String })),
+  ),
+});
+type GithubRelease = typeof GithubRelease.Type;
+const decodeRelease = Schema.decodeUnknownEffect(Schema.fromJsonString(GithubRelease));
+const decodeReleaseIndex = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(GithubRelease)),
 );
-const decodeError = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ code: Schema.String }) })),
-);
+const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(CliReleaseManifest));
 const decodeInput = Schema.decodeUnknownEffect(ServerNpmReleaseInput);
+
+interface FoundRelease {
+  readonly version: string;
+  readonly release: GithubRelease;
+}
+
+const lookupError = (reason: string) => new ServerNpmReleaseError({ reason });
+const unreachable = () => lookupError("GitHub could not be reached.");
+const invalidMetadata = () => lookupError("GitHub returned invalid release metadata.");
 
 export class NpmRelease extends Context.Service<
   NpmRelease,
@@ -37,96 +60,103 @@ export class NpmRelease extends Context.Service<
   }
 >()("t3/cloud/npmRelease") {}
 
-function toRelease(spec: string, json: string) {
-  const decoded = Option.getOrUndefined(decodeManifest(json));
-  const manifest =
-    typeof decoded === "string"
-      ? { version: decoded }
-      : decoded && ("version" in decoded ? decoded : decoded[0]);
-  if (!manifest || (spec !== "latest" && spec !== "nightly" && manifest.version !== spec)) {
-    return Effect.fail(
-      new ServerNpmReleaseError({ reason: "npm returned invalid release metadata." }),
-    );
-  }
-  const databaseMigration = npmReleaseDatabaseMigration(manifest);
-  return Effect.succeed({
-    version: manifest.version,
-    ...(databaseMigration === undefined ? {} : { databaseMigration }),
-  });
-}
-
 export const make = Effect.fn("NpmRelease.make")(function* () {
-  const runner = yield* ProcessRunner.ProcessRunner;
   const http = yield* HttpClient.HttpClient;
-  const lookupPublic = Effect.fn("NpmRelease.lookupPublic")(function* (spec: string) {
-    const unreachable = new ServerNpmReleaseError({
-      reason: "npm is not installed and the public npm registry could not be reached.",
-    });
-    const json = yield* Effect.gen(function* () {
-      const response = yield* http.get(`https://registry.npmjs.org/t3/${spec}`);
-      if (response.status === 404) return Option.none<string>();
-      if (response.status < 200 || response.status >= 300) return yield* unreachable;
-      return Option.some(yield* response.text);
-    }).pipe(
-      Effect.timeout(Duration.seconds(15)),
-      Effect.mapError(() => unreachable),
-    );
-    return Option.isNone(json) ? null : yield* toRelease(spec, json.value);
+
+  /** The body of a 2xx answer, or none for a 404. */
+  const getText = Effect.fn("NpmRelease.getText")(function* (url: string, accept: string) {
+    const response = yield* http
+      .execute(HttpClientRequest.get(url).pipe(HttpClientRequest.setHeader("Accept", accept)))
+      .pipe(Effect.mapError(unreachable));
+    if (response.status === 404) return Option.none<string>();
+    if (response.status < 200 || response.status >= 300) {
+      return yield* lookupError(`GitHub answered with status ${response.status}.`);
+    }
+    return Option.some(yield* response.text.pipe(Effect.mapError(unreachable)));
   });
-  // npm loads the whole package history per lookup, so a burst of specs must not spawn one each.
-  const npmPermits = yield* Semaphore.make(2);
+
+  // Nightlies can push the newest stable release past the first page.
+  const findChannelRelease: (
+    channel: CliReleaseChannel,
+    page: number,
+  ) => Effect.Effect<Option.Option<FoundRelease>, ServerNpmReleaseError> = Effect.fn(
+    "NpmRelease.findChannelRelease",
+  )(function* (channel: CliReleaseChannel, page: number) {
+    const body = yield* getText(cliReleaseIndexPageUrl(page), GITHUB_JSON);
+    if (Option.isNone(body)) {
+      return yield* lookupError("GitHub has no release list for Context Agent.");
+    }
+    const releases = yield* decodeReleaseIndex(body.value).pipe(Effect.mapError(invalidMetadata));
+    const version = newestCliReleaseVersion(releases, channel);
+    const release = releases.find((candidate) => candidate.tag_name === `v${version}`);
+    if (version !== undefined && release !== undefined) return Option.some({ version, release });
+    if (releases.length === 0 || page >= RELEASE_INDEX_MAX_PAGES) return Option.none();
+    return yield* findChannelRelease(channel, page + 1);
+  });
+
+  const findVersionRelease = Effect.fn("NpmRelease.findVersionRelease")(function* (
+    version: string,
+  ) {
+    const body = yield* getText(cliReleaseByVersionUrl(version), GITHUB_JSON);
+    if (Option.isNone(body)) return Option.none<FoundRelease>();
+    const release = yield* decodeRelease(body.value).pipe(Effect.mapError(invalidMetadata));
+    if (release.tag_name !== `v${version}`) return yield* invalidMetadata();
+    return Option.some({ version, release });
+  });
+
+  const readDatabaseMigration = Effect.fn("NpmRelease.readDatabaseMigration")(function* ({
+    version,
+    release,
+  }: FoundRelease) {
+    const asset = release.assets?.find((candidate) => candidate.name === CLI_RELEASE_MANIFEST_FILE);
+    // A release from before the manifest vouches for no database, so track switches refuse it.
+    if (asset === undefined) return undefined;
+    const manifest = Option.flatMap(
+      yield* getText(asset.browser_download_url, "application/json"),
+      decodeManifest,
+    );
+    if (Option.isNone(manifest) || manifest.value.version !== version) {
+      return yield* lookupError(`The release manifest of ca-desktop@${version} is invalid.`);
+    }
+    return manifest.value.databaseMigration;
+  });
+
   const cache = yield* Cache.make({
     capacity: 32,
-    timeToLive: Duration.minutes(1),
-    lookup: Effect.fn("NpmRelease.lookup")(function* (spec: string) {
-      // Without npm there is no configured registry to honor, so use the public one.
-      const npmPath = yield* resolveCommandPath("npm");
-      if (npmPath === null) return yield* lookupPublic(spec);
-      const output = yield* npmPermits
-        .withPermits(1)(
-          runner.run({
-            command: npmPath,
-            // Named fields keep the output small; the full package document grows with every release.
-            args: ["view", "--global", "--json", `t3@${spec}`, "version", "t3code"],
-            timeout: Duration.seconds(15),
-            maxOutputBytes: 256 * 1024,
+    // Unauthenticated GitHub API calls allow 60 an hour per address; clients refresh every 5 minutes.
+    timeToLive: Duration.minutes(5),
+    lookup: Effect.fn("NpmRelease.lookup")(
+      function* (spec: string) {
+        const found = yield* spec === "latest" || spec === "nightly"
+          ? findChannelRelease(spec === "latest" ? "stable" : "nightly", 1)
+          : findVersionRelease(spec);
+        if (Option.isNone(found)) return null;
+        const databaseMigration = yield* readDatabaseMigration(found.value);
+        return {
+          version: found.value.version,
+          ...(databaseMigration === undefined ? {} : { databaseMigration }),
+        };
+      },
+      (effect) =>
+        effect.pipe(
+          Effect.timeoutOrElse({
+            duration: Duration.seconds(15),
+            orElse: () => Effect.fail(lookupError("GitHub did not answer in time.")),
           }),
-        )
-        .pipe(
           Effect.tapError((error) =>
-            Effect.logInfo("npm release lookup failed", { tag: error._tag }),
+            Effect.logInfo("GitHub release lookup failed", { reason: error.reason }),
           ),
-          Effect.mapError(
-            () => new ServerNpmReleaseError({ reason: "npm could not complete the lookup." }),
-          ),
-        );
-      if (output.timedOut || output.stdoutTruncated || output.stdoutInvalidUtf8) {
-        return yield* new ServerNpmReleaseError({ reason: "npm returned an incomplete response." });
-      }
-      if (output.code !== 0) {
-        const error = Option.getOrUndefined(decodeError(output.stdout));
-        if (error?.error.code === "E404") return null;
-        yield* Effect.logInfo("npm release lookup failed", {
-          exitCode: output.code,
-          npmErrorCode: error?.error.code,
-        });
-        return yield* new ServerNpmReleaseError({ reason: "npm could not read release metadata." });
-      }
-      return yield* toRelease(spec, output.stdout);
-    }),
+        ),
+    ),
   });
   return NpmRelease.of({
     get: Effect.fn("NpmRelease.get")(function* (input) {
       const { spec } = yield* decodeInput(input).pipe(
-        Effect.mapError(
-          () => new ServerNpmReleaseError({ reason: "Invalid release version or track." }),
-        ),
+        Effect.mapError(() => lookupError("Invalid release version or track.")),
       );
       return yield* Cache.get(cache, spec);
     }),
   });
 });
 
-export const layer = Layer.effect(NpmRelease, make()).pipe(
-  Layer.provide([ProcessRunner.layer, FetchHttpClient.layer]),
-);
+export const layer = Layer.effect(NpmRelease, make()).pipe(Layer.provide(FetchHttpClient.layer));
