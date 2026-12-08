@@ -10,6 +10,7 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import { foldRefSearchText, sanitizeNewRefName } from "@t3tools/shared/git";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
@@ -290,6 +291,13 @@ export function ScheduledTaskBranchScreen() {
   );
 }
 
+function foldThreadSearchText(text: string): string {
+  return text
+    .toLocaleLowerCase()
+    .normalize("NFC")
+    .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
+}
+
 export function ScheduledTaskThreadScreen() {
   const theme = useTheme();
   const m = useMessages();
@@ -313,12 +321,12 @@ export function ScheduledTaskThreadScreen() {
 
   if (session === null) return <MissingDraft />;
 
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = foldThreadSearchText(query.trim());
   const rows = [
     ...(needle
       ? []
       : [{ key: "new-thread", title: m(NEW_THREAD_DESTINATION_LABEL), thread: null }]),
-    ...(threadId !== null && currentLabel.toLocaleLowerCase().includes(needle)
+    ...(threadId !== null && foldThreadSearchText(currentLabel).includes(needle)
       ? [{ key: threadId, title: currentLabel, thread: null }]
       : []),
     ...filterSearchableThreads(shells)
@@ -327,7 +335,7 @@ export function ScheduledTaskThreadScreen() {
           thread.environmentId === environmentId &&
           thread.projectId === projectId &&
           thread.id !== threadId &&
-          thread.title.toLocaleLowerCase().includes(needle),
+          foldThreadSearchText(thread.title).includes(needle),
       )
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
       .map((thread) => ({
