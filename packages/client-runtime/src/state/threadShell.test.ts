@@ -172,9 +172,13 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
-  it("keeps a live subagent question inside the parent without flagging its thread", () => {
+  it("flags a live subagent question once its coordinator stops running", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
-    const root = v2ThreadShell;
+    const root = {
+      ...v2ThreadShell,
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+    };
     const child = {
       ...root,
       id: ThreadId.make("child"),
@@ -200,6 +204,25 @@ describe("v2 thread shell lists", () => {
       registry.get(threads.threadShellAtom({ environmentId, threadId: root.id }))
         ?.pendingSubagentRequest,
     ).toBeNull();
+    const waitingParent = {
+      ...root,
+      status: "completed" as const,
+      activityRunStatus: null,
+      pendingBackgroundTasks: [
+        { taskId: "child", kind: "subagent" as const, childThreadId: child.id },
+      ],
+    };
+    const parent = threads.threadShellAtom({ environmentId, threadId: root.id });
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [waitingParent, child],
+    });
+    expect(resolveThreadListStatus(registry.get(parent)!)).toBe("input");
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [waitingParent, { ...child, pendingRuntimeRequest: null }],
+    });
+    expect(isThreadWorking(registry.get(parent)!)).toBe(true);
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
       threads: [root, { ...child, status: "queued" as const }],

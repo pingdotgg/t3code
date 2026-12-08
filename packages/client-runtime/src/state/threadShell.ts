@@ -206,14 +206,20 @@ export function pendingSubagentRequestsByThread(
   const requests = new Map<ThreadId, RolledUpRequest>();
   let byId: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> | undefined;
   const flag = (firstParentId: ThreadId | null, request: RolledUpRequest, seen: Set<ThreadId>) => {
-    // The coordinator answers child questions; approvals and user-only cards need the user.
-    if (request === "user_input") return;
     byId ??= new Map(threads.map((thread) => [thread.id, thread] as const));
     let parentId = firstParentId;
     while (parentId !== null && !seen.has(parentId)) {
       seen.add(parentId);
-      if (requests.get(parentId) !== "approval") requests.set(parentId, request);
       const parent = byId.get(parentId);
+      // A live coordinator can answer child questions; an idle one needs the user.
+      if (request === "user_input" && (parent === undefined || isChildRunLive(parent))) return;
+      const existing = requests.get(parentId);
+      if (
+        existing !== "approval" &&
+        !(existing === "user_only_input" && request === "user_input")
+      ) {
+        requests.set(parentId, request);
+      }
       parentId =
         parent?.lineage.relationshipToParent === "subagent" || parent?.lineage.sideChat === true
           ? parent.lineage.parentThreadId
@@ -509,7 +515,10 @@ export function createEnvironmentThreadShellAtoms(input: {
         const delegated = tasks.flatMap(({ runsIn, thread, parentThreadId }) => {
           const own = rolledUpRequest(thread, subagentRequest(thread));
           const nested = requestsOf(runsIn).get(thread.id);
-          const request = own === "approval" ? own : (nested ?? own);
+          const request =
+            own === "approval" || (own === "user_only_input" && nested !== "approval")
+              ? own
+              : (nested ?? own);
           return request === null ? [] : [{ parentThreadId, request }];
         });
         if (delegated.length === 0) continue;
