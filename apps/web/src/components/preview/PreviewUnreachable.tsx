@@ -44,8 +44,7 @@ function PreviewFileNotShown({
             from <Var>{host}</Var> was downloaded instead.
           </T>
         </p>
-        <div className="mt-auto flex items-center gap-2 pt-8">
-          <div className="flex-1" />
+        <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-8">
           <Button type="button" variant="outline" size="sm" onClick={onOpen}>
             <T>Open in browser</T>
           </Button>
