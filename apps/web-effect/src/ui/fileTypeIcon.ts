@@ -48,8 +48,12 @@ const ICON_COLORS: Readonly<Record<string, readonly [string, string]>> = {
 };
 
 // apps/web's resolver: Pierre's set plus T3 Code's own document, test and language icons.
-const resolver = createFileTreeIconResolver(T3_PIERRE_ICONS);
+let resolver: ReturnType<typeof createFileTreeIconResolver> | null = null;
 let symbolMasks: Map<string, string> | null = null;
+
+function getResolver() {
+  return (resolver ??= createFileTreeIconResolver(T3_PIERRE_ICONS));
+}
 
 /** Each sprite symbol as a standalone SVG image, parsed once from Pierre's sheet and T3 Code's. */
 function symbolMask(name: string): string | undefined {
@@ -71,7 +75,7 @@ function symbolMask(name: string): string | undefined {
  * when Pierre has no icon for it. Put it on an `inline-block shrink-0` span.
  */
 export const fileTypeIconStyle = (path: string, size = 14): string | null => {
-  const icon = resolver.resolveIcon("file-tree-icon-file", path);
+  const icon = getResolver().resolveIcon("file-tree-icon-file", path);
   const mask = symbolMask(icon.name);
   if (mask === undefined) return null;
   const documentColor = DOCUMENT_ICON_COLORS[icon.name];

@@ -152,7 +152,7 @@ const HIGHLIGHT_THEMES = {
 } as const;
 
 const highlightedHtmlCache = new Map<string, string>();
-const MAX_HIGHLIGHT_CACHE = 400;
+const MAX_HIGHLIGHT_CACHE = 600;
 
 function ensureWordsInitialized(): boolean {
   if (wordsInitialized) return true;
@@ -225,7 +225,7 @@ function tagSpeechMath(node: HTMLElement, markdown: string) {
 
 // A virtualized row remounts as it scrolls back in; its markdown is parsed and sanitized once.
 const renderedHtmlCache = new Map<string, string>();
-const MAX_RENDERED_CACHE = 300;
+const MAX_RENDERED_CACHE = 600;
 
 /**
  * `sourcePositions` adds Words' `data-sourcepos`, which editable task lists read. `userMessage`
@@ -494,6 +494,13 @@ function getPierreHighlighter(language: string): Effect.Effect<
   );
 }
 
+function sanitizeHighlightedHtml(shikiHtml: string): string {
+  return DOMPurify.sanitize(shikiHtml, {
+    USE_PROFILES: { html: true },
+    ADD_ATTR: ["style", "class", "tabindex"],
+  });
+}
+
 /** Highlights `pre` now when its colours are cached or its language's highlighter has loaded. */
 function highlightCodeElementNow(
   pre: HTMLPreElement,
@@ -515,7 +522,9 @@ function highlightCodeElementNow(
   const themeName = resolveSyntaxThemeName(loaded.diffs, theme, HIGHLIGHT_THEMES[theme]);
   let html: string;
   try {
-    html = loaded.highlighter.codeToHtml(code, { lang: loaded.lang, theme: themeName });
+    html = sanitizeHighlightedHtml(
+      loaded.highlighter.codeToHtml(code, { lang: loaded.lang, theme: themeName }),
+    );
   } catch {
     return false;
   }
@@ -564,7 +573,9 @@ function highlightCodeElement(
   return getPierreHighlighter(lang).pipe(
     Effect.map(({ diffs, highlighter, lang: resolvedLang }) => {
       const themeName = resolveSyntaxThemeName(diffs, theme, HIGHLIGHT_THEMES[theme]);
-      const html = highlighter.codeToHtml(code, { lang: resolvedLang, theme: themeName });
+      const html = sanitizeHighlightedHtml(
+        highlighter.codeToHtml(code, { lang: resolvedLang, theme: themeName }),
+      );
       // Until the syntax palette loads, the base palette's HTML is cached under its own name.
       return { html, cacheKey: `${themeName}:${lang}:${code}` };
     }),
@@ -594,13 +605,13 @@ interface CodeFrameInput {
   readonly isStale: () => boolean;
 }
 
-function applyHighlightedHtml(pre: HTMLPreElement, shikiHtml: string, frame: CodeFrameInput): void {
-  const sanitized = DOMPurify.sanitize(shikiHtml, {
-    USE_PROFILES: { html: true },
-    ADD_ATTR: ["style", "class", "tabindex"],
-  });
+function applyHighlightedHtml(
+  pre: HTMLPreElement,
+  sanitizedHtml: string,
+  frame: CodeFrameInput,
+): void {
   const template = document.createElement("template");
-  template.innerHTML = sanitized;
+  template.innerHTML = sanitizedHtml;
   const highlightedPre = template.content.querySelector("pre");
   if (!highlightedPre) return;
   highlightedPre.classList.add("t3-highlights-pre");
@@ -657,13 +668,16 @@ const LANGUAGE_EXTENSIONS: Readonly<Record<string, string>> = {
   typescript: "ts",
   yaml: "yml",
 };
-const GENERIC_ICON_STYLE = fileTypeIconStyle("file.t3-no-such-language");
+let genericIconStyle: string | null | undefined;
 
 /** The language's Pierre icon, or null where Pierre only has the generic file icon. */
 function languageIconStyle(lang: string): string | null {
   const name = lang === "dockerfile" ? "Dockerfile" : `file.${LANGUAGE_EXTENSIONS[lang] ?? lang}`;
   const style = fileTypeIconStyle(name);
-  return style === GENERIC_ICON_STYLE ? null : style;
+  if (genericIconStyle === undefined) {
+    genericIconStyle = fileTypeIconStyle("file.t3-no-such-language");
+  }
+  return style === genericIconStyle ? null : style;
 }
 
 /** apps/web MarkdownCodeBlockFrame: a language header with icon actions above the code. */
