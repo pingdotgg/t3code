@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto digest is effectful; cursor encoding and matching stay plain functions.
+import * as NodeCrypto from "node:crypto";
 import {
   isProviderNativeSubagentThread,
   NonNegativeInt,
@@ -78,7 +79,7 @@ function normalizeCursorItemId(sourceItemId: string): string {
   }
   return (
     THREAD_HISTORY_CURSOR_ITEM_ID_HASH_PREFIX +
-    createHash("sha256").update(sourceItemId, "utf8").digest("hex")
+    NodeCrypto.createHash("sha256").update(sourceItemId, "utf8").digest("hex")
   );
 }
 
