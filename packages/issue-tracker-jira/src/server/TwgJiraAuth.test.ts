@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -43,7 +44,7 @@ interface Seen {
 }
 
 /** A synthetic TWG CLI and Atlassian: no real login, site or token is involved. */
-function setup() {
+function setup(allowLinkedPullRequests = false) {
   const processes: SourceControlHost.SourceControlProcessInput[] = [];
   const requests: Seen[] = [];
   const state = {
@@ -125,7 +126,16 @@ function setup() {
   const credentials = Layer.succeed(IssueTrackerHost.IssueTrackerHost, {
     credentials: { get: () => Effect.sync(() => Option.some(state.credential)) },
   });
-  const dependencies = Layer.mergeAll(host, http, credentials);
+  const dependencies = Layer.mergeAll(
+    host,
+    http,
+    credentials,
+    ConfigProvider.layer(
+      ConfigProvider.fromUnknown(
+        allowLinkedPullRequests ? { T3CODE_JIRA_TWG_LINKED_PULL_REQUESTS: true } : {},
+      ),
+    ),
+  );
   const auth = TwgJiraAuth.make.pipe(Effect.provide(dependencies));
   /** A bare JiraApi with one operation's sessions, to drive a single request. */
   const operations = Effect.gen(function* () {
@@ -506,9 +516,18 @@ describe("TwgJiraAuth", () => {
       }),
   );
 
-  it.effect("reads an OAuth session's linked pull requests with TWG, not through the gateway", () =>
+  it.effect("skips enriched TWG lookups without opt-in", () =>
     Effect.gen(function* () {
       const mock = setup();
+      const operation = yield* mock.operations;
+      expect(yield* (yield* operation()).developmentPullRequests("10007")).toEqual([]);
+      expect(mock.processes.some((call) => call.args[0] === "context")).toBe(false);
+    }),
+  );
+
+  it.effect("pins and caches enriched TWG lookups when opted in", () =>
+    Effect.gen(function* () {
+      const mock = setup(true);
       const pullRequest = (number: number, title: string) => ({
         ari: `ari:cloud:jira:${CLOUD}:pull-request/${number}`,
         type: "ExternalPullRequest",
@@ -543,7 +562,11 @@ describe("TwgJiraAuth", () => {
         meta: {},
       });
       const operation = yield* mock.operations;
-      expect(yield* (yield* operation()).developmentPullRequests("10007")).toEqual([
+      const api = yield* operation();
+      yield* api.myself();
+      mock.state.token = jwt("different-account");
+      const links = yield* api.developmentPullRequests("10007");
+      expect(links).toEqual([
         {
           id: "#482",
           name: "Keep the return path",
@@ -555,25 +578,27 @@ describe("TwgJiraAuth", () => {
         "context",
         "jira",
         "workitem",
-        "10007",
+        `ari:cloud:jira:${CLOUD}:issue/10007`,
         "--site",
         "acme.atlassian.net",
-        "--profile",
-        "work",
         "--relationships",
         "jira_work_item_links_external_pull_request",
         "--detail",
         "full",
-        "--since",
-        "3650d",
+        "--output-shape",
+        "graph",
         "--output",
         "json",
         "--output-summary",
         "none",
       ]);
+      expect(mock.processes.at(-1)?.env?.["TWG_OAUTH_ACCESS_TOKEN"]).toBe(mock.first);
+      expect(yield* (yield* operation()).developmentPullRequests("10007")).toEqual(links);
+      expect(mock.processes.filter((call) => call.args[0] === "context")).toHaveLength(1);
       expect(mock.requests.some((seen) => seen.url.includes("/rest/dev-status/"))).toBe(false);
 
       // Anything but a context answer is refused rather than read, and never echoed.
+      yield* TestClock.adjust("61 seconds");
       mock.state.context = `export TWG_OAUTH_ACCESS_TOKEN=$'${mock.first}'`;
       const refused = yield* (yield* operation())
         .developmentPullRequests("10007")

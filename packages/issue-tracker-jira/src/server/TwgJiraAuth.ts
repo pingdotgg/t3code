@@ -4,8 +4,12 @@
  * token in memory only, and sends an OAuth session through Atlassian's API gateway. The gateway
  * serves no private API, so such a session's linked pull requests are read with TWG itself.
  */
+import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Base64 from "effect/encoding/Base64";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
@@ -119,9 +123,17 @@ function sameAuthorization(left: JiraApi.JiraSession, right: JiraApi.JiraSession
   );
 }
 
+class PullRequestsCacheKey extends Data.Class<{
+  readonly session: JiraApi.JiraSession;
+  readonly issueId: string;
+}> {}
+
 export const make = Effect.gen(function* () {
   const host = yield* SourceControlHost.SourceControlHost;
   const http = yield* HttpClient.HttpClient;
+  const allowLinkedPullRequests = yield* Config.Boolean(
+    "T3CODE_JIRA_TWG_LINKED_PULL_REQUESTS",
+  ).pipe(Effect.orElseSucceed(() => false));
   const gate = yield* Semaphore.make(1);
   let cache: CacheEntry | undefined;
 
@@ -158,18 +170,19 @@ export const make = Effect.gen(function* () {
   });
 
   /** The pull requests Teamwork Graph links to an issue, as TWG reads them for this login. */
-  const linkedPullRequests = Effect.fn("TwgJiraAuth.linkedPullRequests")(function* (
+  const readLinkedPullRequests = Effect.fn("TwgJiraAuth.linkedPullRequests")(function* (
     session: JiraApi.JiraSession,
     issueId: string,
   ) {
-    const failed = (cause?: unknown) =>
+    const failed = () =>
       JiraApi.fail(
         "linkedPullRequests",
         "failed",
         "TWG could not read the issue's linked pull requests.",
-        cause === undefined ? {} : { cause },
       );
-    if (!/^\d+$/u.test(issueId)) return yield* failed();
+    if (!session.oauth || !/^\d+$/u.test(issueId)) return yield* failed();
+    const cloud = new URL(session.apiOrigin).pathname.split("/").at(-1);
+    if (cloud === undefined || !CLOUD_ID.test(cloud)) return yield* failed();
     const result = yield* host.process
       .run({
         operation: "TwgJiraAuth.linkedPullRequests",
@@ -178,24 +191,29 @@ export const make = Effect.gen(function* () {
           "context",
           "jira",
           "workitem",
-          issueId,
+          `ari:cloud:jira:${cloud}:issue/${issueId}`,
           "--site",
           new URL(session.origin).hostname,
-          ...(session.profile ? ["--profile", session.profile] : []),
           "--relationships",
           LINKED_PULL_REQUEST,
           "--detail",
           "full",
-          // TWG reads back seven days unless asked; a link belongs to the issue however old.
-          "--since",
-          "3650d",
+          "--output-shape",
+          "graph",
           "--output",
           "json",
           "--output-summary",
           "none",
         ],
         cwd: ".",
-        env: { TWG_AGENT_DEFAULTS: "1" },
+        env: {
+          TWG_AGENT_DEFAULTS: "1",
+          // TWG's delegated OAuth uses the same access token as the Jira REST read.
+          TWG_OAUTH_ACCESS_TOKEN: Redacted.value(session.authorization).slice("Bearer ".length),
+          TWG_PROFILE: undefined,
+          TWG_TOKEN: undefined,
+          TWG_USER: undefined,
+        },
         allowNonZeroExit: true,
         timeoutMs: 30_000,
         maxOutputBytes: 4 * 1024 * 1024,
@@ -214,6 +232,14 @@ export const make = Effect.gen(function* () {
         status: target.status ?? null,
       }));
   });
+
+  const pullRequests = yield* Cache.makeWith(
+    ({ session, issueId }: PullRequestsCacheKey) => readLinkedPullRequests(session, issueId),
+    {
+      capacity: 128,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? "1 minute" : 0),
+    },
+  );
 
   const readLogin = Effect.fn("TwgJiraAuth.readLogin")(function* (
     origin: string,
@@ -427,7 +453,12 @@ export const make = Effect.gen(function* () {
             cache = { ...cache, until: 0, refused: cache.result.success };
           }
         }, gate.withPermits(1)),
-        linkedPullRequests,
+        linkedPullRequests: Effect.fn("TwgJiraAuth.lookupLinkedPullRequests")(
+          (session: JiraApi.JiraSession, issueId: string) =>
+            allowLinkedPullRequests
+              ? Cache.get(pullRequests, new PullRequestsCacheKey({ session, issueId }))
+              : Effect.succeed([]),
+        ),
       });
     },
   };
