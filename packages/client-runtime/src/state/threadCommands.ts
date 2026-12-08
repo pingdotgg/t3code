@@ -95,8 +95,10 @@ function applySettle(
   now: DateTime.Utc,
   accepted: boolean,
 ): OrchestrationV2ThreadShell {
+  const request = thread.pendingRuntimeRequest;
+  // Mirrors the server: settling cancels async questions but not approvals or questions a run waits on.
   return !accepted &&
-    (thread.pendingRuntimeRequest !== null ||
+    ((request !== null && (request.kind !== "user_input" || request.blocking !== false)) ||
       ["preparing", "queued", "starting", "running", "waiting"].includes(thread.status))
     ? thread
     : {

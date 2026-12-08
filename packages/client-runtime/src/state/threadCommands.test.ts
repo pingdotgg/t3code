@@ -7,6 +7,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
   ProviderInstanceId,
+  RuntimeRequestId,
   ThreadId,
   type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
@@ -540,6 +541,36 @@ describe("settle and snooze while the environment is offline", () => {
       expect(yield* queued(h)).toEqual([]);
       yield* expectNothingSent(h);
     }),
+  );
+
+  it.effect.each([
+    ["queues", "user_input", false],
+    ["refuses", "user_input", true],
+    ["refuses", "command", true],
+  ] as const)(
+    "%s a settle over a pending %s request with blocking %s",
+    ([outcome, kind, blocking]) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: false });
+        const pendingRuntimeRequest = {
+          id: RuntimeRequestId.make("request"),
+          kind,
+          createdAt: NOW,
+          blocking,
+        };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          threads: [{ ...SNAPSHOT.threads[0]!, pendingRuntimeRequest }],
+        });
+        const exit = yield* Effect.exit(h.commands.settle.run(h.registry, target));
+        expect(Exit.isSuccess(exit)).toBe(outcome === "queues");
+        expect(yield* queued(h)).toHaveLength(outcome === "queues" ? 1 : 0);
+        expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject(
+          outcome === "queues"
+            ? { settledOverride: "settled", pendingRuntimeRequest: null }
+            : { settledOverride: null, pendingRuntimeRequest },
+        );
+      }),
   );
 
   it.effect.each([
