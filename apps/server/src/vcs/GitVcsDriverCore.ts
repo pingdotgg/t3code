@@ -207,6 +207,14 @@ const STATUS_UPSTREAM_REFRESH_ENV = Object.freeze({
   SSH_ASKPASS_REQUIRE: "never",
 } satisfies NodeJS.ProcessEnv);
 const DEFAULT_BASE_BRANCH_CANDIDATES = ["main", "master"] as const;
+// A fork checkout calls the repository it merges into `upstream` (`gh repo fork` does). Its origin
+// default branch is the fork's own copy, which goes stale, so branch comparisons try upstream first.
+const comparisonRemotes = (remoteNames: ReadonlyArray<string>, primaryRemote: string | null) =>
+  primaryRemote === null
+    ? []
+    : primaryRemote !== "upstream" && remoteNames.includes("upstream")
+      ? ["upstream", primaryRemote]
+      : [primaryRemote];
 const GIT_LIST_BRANCHES_DEFAULT_LIMIT = 100;
 const NON_REPOSITORY_STATUS_DETAILS = Object.freeze<GitVcsDriver.GitStatusDetails>({
   isRepo: false,
@@ -3301,13 +3309,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return null;
       }),
     );
+    const remotes =
+      primaryRemoteName === null
+        ? []
+        : comparisonRemotes(
+            yield* listRemoteNames(cwd).pipe(
+              Effect.orElseSucceed(() => {
+                if (trace) trace.degraded = true;
+                return [];
+              }),
+            ),
+            primaryRemoteName,
+          );
     const candidates = [
       Effect.succeed(configuredBaseBranch),
-      primaryRemoteName === null
-        ? Effect.succeed(null)
-        : resolveDefaultBranchName(cwd, primaryRemoteName),
+      ...remotes.map((remoteName) => resolveDefaultBranchName(cwd, remoteName)),
       ...DEFAULT_BASE_BRANCH_CANDIDATES.map(Effect.succeed),
     ];
+    const findRemoteCopy = Effect.fnUntraced(function* (refName: string) {
+      for (const remoteName of remotes) {
+        if (yield* remoteBranchExists({ cwd, remoteName, refName })) {
+          return {
+            baseRef: `${remoteName}/${refName}`,
+            comparisonRef: `refs/remotes/${remoteName}/${refName}`,
+          };
+        }
+      }
+      return null;
+    });
 
     for (const readCandidate of candidates) {
       const candidate = yield* readCandidate;
@@ -3315,13 +3344,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         continue;
       }
 
-      const remotePrefix =
-        primaryRemoteName && primaryRemoteName !== "origin" ? `${primaryRemoteName}/` : null;
-      const normalizedCandidate = candidate.startsWith("origin/")
-        ? candidate.slice("origin/".length)
-        : remotePrefix && candidate.startsWith(remotePrefix)
-          ? candidate.slice(remotePrefix.length)
-          : candidate;
+      const remotePrefix = ["origin", ...remotes]
+        .map((remoteName) => `${remoteName}/`)
+        .find((prefix) => candidate.startsWith(prefix));
+      const normalizedCandidate = remotePrefix ? candidate.slice(remotePrefix.length) : candidate;
       if (normalizedCandidate.length === 0) {
         continue;
       }
@@ -3332,37 +3358,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const trackedRemoteBase = yield* resolveTrackedRemoteBaseRef(cwd, refName);
           if (trackedRemoteBase !== null) return trackedRemoteBase;
           if (trace) trace.dependsOnRemoteOfCurrent = false;
-          if (
-            primaryRemoteName &&
-            (yield* remoteBranchExists({
-              cwd,
-              remoteName: primaryRemoteName,
-              refName: normalizedCandidate,
-            }))
-          ) {
+          const remoteCopy = yield* findRemoteCopy(normalizedCandidate);
+          if (remoteCopy !== null) {
             if (trace) trace.dependsOnRemoteOfCurrent = true;
-            return {
-              baseRef: `${primaryRemoteName}/${normalizedCandidate}`,
-              comparisonRef: `refs/remotes/${primaryRemoteName}/${normalizedCandidate}`,
-            };
+            return remoteCopy;
           }
         }
         continue;
       }
 
-      if (
-        primaryRemoteName &&
-        (yield* remoteBranchExists({
-          cwd,
-          remoteName: primaryRemoteName,
-          refName: normalizedCandidate,
-        }))
-      ) {
-        return {
-          baseRef: `${primaryRemoteName}/${normalizedCandidate}`,
-          comparisonRef: `refs/remotes/${primaryRemoteName}/${normalizedCandidate}`,
-        };
-      }
+      const remoteCopy = yield* findRemoteCopy(normalizedCandidate);
+      if (remoteCopy !== null) return remoteCopy;
 
       if (yield* branchExists(cwd, normalizedCandidate)) {
         return {
@@ -3779,6 +3785,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const headRef = branch === null ? null : `refs/heads/${branch}`;
       const primaryRemote = remoteNames.includes("origin") ? "origin" : (remoteNames[0] ?? null);
       const primaryHead = primaryRemote === null ? null : `refs/remotes/${primaryRemote}/HEAD`;
+      const baseRemotes = comparisonRemotes(remoteNames, primaryRemote);
       const upstreamRemote = branchConfig.get(`${branchPrefix}remote`);
       const mergeRef = branchConfig.get(`${branchPrefix}merge`);
       const expectedUpstream =
@@ -3789,12 +3796,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             : undefined;
       const candidates = DEFAULT_BASE_BRANCH_CANDIDATES.flatMap((name) => [
         `refs/heads/${name}`,
-        ...(primaryRemote === null ? [] : [`refs/remotes/${primaryRemote}/${name}`]),
+        ...baseRemotes.map((remote) => `refs/remotes/${remote}/${name}`),
       ]);
       const refsRequested = new Set(
         [
           headRef,
           primaryHead,
+          ...baseRemotes.map((remote) => `refs/remotes/${remote}/HEAD`),
           "refs/remotes/origin/HEAD",
           expectedUpstream,
           explicitBase,
@@ -3873,12 +3881,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? parseDefaultBranchFromRemoteHeadRef(row.symref, remote)
           : yield* resolveDefaultBranchName(cwd, remote);
       });
-      const primaryDefault = primaryRemote === null ? null : yield* readDefault(primaryRemote);
+      const remoteDefaults = yield* Effect.forEach(baseRemotes, (remote) =>
+        readDefault(remote).pipe(Effect.map((name) => [remote, name] as const)),
+      );
       if (
-        primaryDefault?.startsWith("origin/") ||
-        (primaryRemote !== null && primaryDefault?.startsWith(`${primaryRemote}/`))
+        remoteDefaults.some(
+          ([remote, name]) => name?.startsWith("origin/") || name?.startsWith(`${remote}/`),
+        )
       )
         return null;
+      const primaryDefault =
+        remoteDefaults.find(([remote]) => remote === primaryRemote)?.[1] ?? null;
       const defaultBranch =
         primaryRemote === null || primaryRemote === "origin"
           ? primaryDefault
@@ -3903,7 +3916,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const needsRemoteBase = upstreamRef === null || !isDefaultBranch;
       const baseFor = Effect.fnUntraced(function* (allowCurrent: boolean) {
         if (branch === null || headOid === null) return null;
-        for (const name of [primaryDefault, ...DEFAULT_BASE_BRANCH_CANDIDATES]) {
+        const names = [
+          ...remoteDefaults.map(([, name]) => name),
+          ...DEFAULT_BASE_BRANCH_CANDIDATES,
+        ];
+        for (const name of names) {
           if (name === null || (name === branch && !allowCurrent)) continue;
           if (
             name === branch &&
@@ -3913,12 +3930,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             const commit = yield* readRefOid(head.upstream);
             if (commit !== null) return [head.upstream, commit] as const;
           }
-          if (primaryRemote !== null) {
-            const remote = `refs/remotes/${primaryRemote}/${name}`;
+          for (const [remoteName, remoteDefault] of remoteDefaults) {
+            const remote = `refs/remotes/${remoteName}/${name}`;
             const remoteHead =
-              name === primaryDefault
-                ? byName.get(`refs/remotes/${primaryRemote}/HEAD`)
-                : undefined;
+              name === remoteDefault ? byName.get(`refs/remotes/${remoteName}/HEAD`) : undefined;
             const commit = remoteHead?.commit ?? (yield* readRefOid(remote));
             if (commit !== null) return [remote, commit] as const;
           }

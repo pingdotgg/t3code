@@ -5326,15 +5326,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ]);
         }
 
-        for (const baseRef of ["origin/main", "upstream/missing", "main"]) {
-          yield* git(cwd, ["config", "branch.feature/configured-base.gh-merge-base", baseRef]);
+        for (const [configured, baseRef, ahead] of [
+          ["origin/main", "origin/main", 2],
+          // An unusable base falls back to the fork's upstream default, not origin's stale copy.
+          ["upstream/missing", "upstream/main", 1],
+          ["main", "upstream/main", 1],
+        ] as const) {
+          yield* git(cwd, ["config", "branch.feature/configured-base.gh-merge-base", configured]);
           const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
           assert.deepStrictEqual(status.branchChanges, {
-            baseRef: "origin/main",
-            insertions: 2,
+            baseRef,
+            insertions: ahead,
             deletions: 0,
           });
-          assert.strictEqual(status.aheadCount, 2);
+          assert.strictEqual(status.aheadCount, ahead);
         }
 
         yield* git(cwd, [
@@ -5427,6 +5432,53 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ["feature.txt"],
         );
       }),
+    );
+
+    it.effect(
+      "compares an unrecorded branch in a fork with upstream, not the fork's stale main",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const fork = yield* makeTmpDir();
+          const upstream = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* git(cwd, ["branch", "-M", "main"]);
+          yield* git(fork, ["init", "--bare"]);
+          yield* git(upstream, ["init", "--bare"]);
+          yield* git(cwd, ["remote", "add", "origin", fork]);
+          yield* git(cwd, ["remote", "add", "upstream", upstream]);
+          yield* git(cwd, ["push", "origin", "main"]);
+          yield* writeTextFile(cwd, "upstream.txt", "upstream work the fork never synced\n");
+          yield* git(cwd, ["add", "upstream.txt"]);
+          yield* git(cwd, ["commit", "-m", "upstream work"]);
+          yield* git(cwd, ["push", "upstream", "main"]);
+          yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+          yield* git(cwd, ["remote", "set-head", "upstream", "main"]);
+          yield* git(cwd, ["checkout", "-b", "feature"]);
+          yield* writeTextFile(cwd, "feature.txt", "intended branch change\n");
+          yield* git(cwd, ["add", "feature.txt"]);
+          yield* git(cwd, ["commit", "-m", "feature work"]);
+          yield* git(cwd, ["push", "-u", "origin", "feature"]);
+
+          const preview = yield* driver.getReviewDiffPreview({ cwd });
+          const changes = preview.sources.find((source) => source.kind === "branch-range")!;
+          assert.strictEqual(changes.baseRef, "upstream/main");
+          assert.deepStrictEqual(
+            changes.files?.map((file) => file.path),
+            ["feature.txt"],
+          );
+          const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+          assert.deepStrictEqual(status.branchChanges, {
+            baseRef: "upstream/main",
+            insertions: 1,
+            deletions: 0,
+          });
+          const remoteStatus = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+          assert.strictEqual(remoteStatus.aheadOfDefaultCount, 1);
+          const poll = yield* driver.readStatusPoll(cwd, "feature", false);
+          assert.strictEqual(poll?.details.aheadOfDefaultCount, 1);
+        }),
     );
 
     it.effect("Changes does not show newer base commits as deletions", () =>
