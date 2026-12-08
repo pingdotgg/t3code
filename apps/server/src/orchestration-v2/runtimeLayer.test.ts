@@ -9272,9 +9272,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const { orchestrator, eventSink, before, wake, now } =
           yield* setupUsageLimitedBufferedWakeThread(threadId, initialSelection);
 
-        // Simulate a thread already persisted on instance B with a pre-existing queued wake from A.
+        // Simulate a thread already persisted on instance B with a pre-existing held queued wake
+        // from A so turn-b's pre-dispatch drain skips it and releases it while turn-b is active.
         yield* eventSink.write({
           events: [
+            {
+              id: EventId.make(`${threadId}:persisted-wake-held`),
+              type: "run.updated",
+              threadId,
+              runId: wake.id,
+              providerInstanceId: wake.providerInstanceId,
+              occurredAt: now,
+              payload: { ...wake, queueHeld: true },
+            },
             {
               id: EventId.make(`${threadId}:persisted-switch`),
               type: "thread.provider-switched",
@@ -9302,6 +9312,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           creationSource: "web",
           dispatchMode: { type: "start_immediately" },
         });
+        const beforeQueuedB = yield* orchestrator.getThreadProjection(threadId);
+        const wakeBeforeQueuedB = beforeQueuedB.runs.find((run) => run.id === wake.id)!;
+        assert.equal(wakeBeforeQueuedB.status, "queued");
+        assert.equal(wakeBeforeQueuedB.queueHeld, false);
+
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`${threadId}:queued-b`),
@@ -9314,6 +9329,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           dispatchMode: { type: "queue_after_active" },
         });
         const whileBusy = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(whileBusy.runs.find((run) => run.id === wake.id)?.status, "queued");
         const turnB = whileBusy.runs.find(
           (run) => run.userMessageId === MessageId.make(`${threadId}:turn-b`),
         )!;
