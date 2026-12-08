@@ -45,6 +45,10 @@ export function SandboxNewRouteScreen() {
     status.data?.defaultProfile ?? null,
     draft.profile ?? undefined,
   );
+  // Where a sandbox of that profile can be made, its own provider first; empty without a choice.
+  const providers = profiles.find((candidate) => candidate.name === profile)?.providers ?? [];
+  const provider =
+    providers.find((candidate) => candidate.name === draft.provider) ?? providers[0] ?? null;
   const nameError = sandboxNameError(draft.name, m);
   const canCreate = hostId !== null && profile !== null && nameError === null && actions.canOperate;
 
@@ -52,7 +56,7 @@ export function SandboxNewRouteScreen() {
     if (!canCreate || hostId === null || actions.busy) return;
     const workspace = await openSandbox({
       hostEnvironmentId: hostId,
-      rpcInput: newSandboxEnsureInput(draft, profile),
+      rpcInput: newSandboxEnsureInput(draft, profile, providers),
     });
     if (workspace === null) return;
     if (navigation.isFocused()) {
@@ -92,8 +96,22 @@ export function SandboxNewRouteScreen() {
               subtitle: candidate.provider,
               state: candidate.name === profile ? ("on" as const) : ("off" as const),
             }))}
-            onSelect={(name) => edit({ profile: name })}
+            onSelect={(name) => edit({ profile: name, provider: null })}
           />
+          {providers.length > 1 && provider ? (
+            <MenuSelectRow
+              borderTop
+              label={gt`Runs on`}
+              value={provider.description}
+              actions={providers.map((candidate, index) => ({
+                id: candidate.name,
+                title: candidate.description,
+                ...(index === 0 ? { subtitle: gt`The profile's default` } : {}),
+                state: candidate.name === provider.name ? ("on" as const) : ("off" as const),
+              }))}
+              onSelect={(name) => edit({ provider: name })}
+            />
+          ) : null}
           <TextFieldRow
             borderTop
             label={gt`Name`}

@@ -57,7 +57,8 @@ import { resolveSbxBinary } from "./resolveSbxBinary.ts";
 import {
   ControlPlane,
   controlPlaneError,
-  parseProfileSettings,
+  parseProfileHistory,
+  parseProfileSettingsDocument,
   parseUpResult,
 } from "./SandboxControlPlane.ts";
 import * as SharedSessionStore from "../sharedSessions/SharedSessionStore.ts";
@@ -276,6 +277,15 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  /** The provider asked for a new sandbox, if any: a name as `sbx up --provider` takes it. */
+  const requestedProvider = (input: SandboxEnsureInput) => {
+    const provider = input.provider?.trim() ?? "";
+    if (!provider) return Effect.undefined;
+    return /^[a-z][a-z0-9-]{0,31}$/.test(provider)
+      ? Effect.succeed(provider)
+      : Effect.fail(new SandboxOperationError({ message: `"${provider}" is not a provider.` }));
+  };
+
   const statusViaControlPlane = Effect.fn("SandboxService.statusViaControlPlane")(function* (
     controlPlane: SandboxControlPlane,
   ): Effect.fn.Return<SandboxStatusResult, SandboxOperationError> {
@@ -366,6 +376,8 @@ const make = Effect.gen(function* () {
       if (knownRepo) argv.push("--repo", knownRepo);
       const branch = input.branch?.trim();
       if (branch) argv.push("--branch", branch);
+      const provider = yield* requestedProvider(input);
+      if (provider) argv.push("--provider", provider);
     }
     argv.push("--no-open", "--json");
 
@@ -433,22 +445,39 @@ const make = Effect.gen(function* () {
     input: SandboxProfileSettingsInput,
   ): Effect.fn.Return<SandboxProfileSettingsResult, SandboxOperationError> {
     if (!input.controlPlane) return yield* noControlPlane;
-    const result = yield* ControlPlane.call(input.controlPlane, {
-      profile: input.profile,
-      argv: ["profile", "settings", input.profile, "--json"],
-    });
+    const [result, history] = yield* Effect.all(
+      [
+        ControlPlane.call(input.controlPlane, {
+          profile: input.profile,
+          argv: ["profile", "settings", input.profile, "--json"],
+        }),
+        // Older control planes have no history: that is no history, not a failure.
+        ControlPlane.call(input.controlPlane, {
+          profile: input.profile,
+          argv: ["profile", "history", input.profile, "--json"],
+        }).pipe(Effect.orElseSucceed(() => null)),
+      ],
+      { concurrency: 2 },
+    );
     if (result.exit !== 0) {
       return yield* new SandboxOperationError({
         message: controlPlaneError(result, `Could not read ${input.profile}'s settings.`),
       });
     }
-    return { profile: input.profile, settings: parseProfileSettings(result.stdout) };
+    const parsed = parseProfileSettingsDocument(result.stdout);
+    return {
+      profile: input.profile,
+      settings: parsed.settings,
+      ...(parsed.admin !== undefined ? { admin: parsed.admin } : {}),
+      history: history && history.exit === 0 ? parseProfileHistory(history.stdout) : [],
+    };
   });
 
   const setProfileSetting = Effect.fn("SandboxService.setProfileSetting")(function* (
     input: SandboxSetProfileSettingInput,
   ): Effect.fn.Return<SandboxActionResult, SandboxOperationError> {
-    if (!/^[\w-]+\.[\w.-]+$/.test(input.setting)) {
+    // SECTION.KEY, or a profile's own top-level setting such as provider.
+    if (!/^[\w-]+(\.[\w.-]+)?$/.test(input.setting)) {
       return yield* new SandboxOperationError({
         message: `"${input.setting}" is not a setting (SECTION.KEY).`,
       });
@@ -464,12 +493,14 @@ const make = Effect.gen(function* () {
         message: controlPlaneError(result, `Could not change ${input.setting}.`),
       });
     }
+    const told = lastMeaningfulLines(result.stderr, 1).replace(/^sbx:\s*/gm, "");
     return {
       ok: true,
       message:
-        input.value === null
+        told ||
+        (input.value === null
           ? `${input.setting} is the team's again.`
-          : `${input.setting} is now yours.`,
+          : `${input.setting} is now yours.`),
     };
   });
 
@@ -698,6 +729,10 @@ const make = Effect.gen(function* () {
           if (input.mode === "new") {
             if (knownRepo) {
               upArgs.push("--repo", knownRepo);
+            }
+            const provider = yield* requestedProvider(input);
+            if (provider) {
+              upArgs.push("--provider", provider);
             }
             const branch = input.branch?.trim();
             if (branch) {

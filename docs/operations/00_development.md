@@ -62,7 +62,7 @@ Restart `vp run dev --share` and open its printed pairing URL once per browser p
 
 ### S3 Control Dev on macOS
 
-Run `vp run dev:control-app` in its own terminal and leave it running. Add `--rebuild` after source changes, or reuse the app in `release/control-dev`. The first build needs the regular desktop build dependencies.
+Run `vp run dev:control-app` in its own terminal and leave it running. Add `--rebuild` after source changes, or reuse the app in `release/control-dev`. The first build needs the regular desktop build dependencies. With nobody at the screen (an agent, a locked Mac), add `--mock-keychain`: a rebuilt app otherwise waits on a keychain prompt. It keeps its data in `~/.t3-control-dev/agent-mock-keychain`.
 
 The launcher uses the macOS login keychain and sets `T3CODE_DESKTOP_USER_DATA_DIR` and `T3CODE_HOME` under `~/.t3-control-dev/agent`. It prints the data directories and the loopback Chromium debugging endpoint after sign-in.
 

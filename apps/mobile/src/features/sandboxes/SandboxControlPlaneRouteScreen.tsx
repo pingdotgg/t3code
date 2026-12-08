@@ -142,6 +142,17 @@ function AccountSection() {
   );
 }
 
+/** Where a change is kept: the control plane says, or (older ones) it is the person's. */
+function settingScope(setting: SandboxProfileSetting): "yours" | "team" | null {
+  if (setting.scope !== undefined) return setting.scope;
+  return setting.changeable ? "yours" : null;
+}
+
+/** A value the team set on the control plane, not the profile's config file. */
+function isTeamKept(setting: SandboxProfileSetting): boolean {
+  return setting.from.startsWith("team (");
+}
+
 export function SandboxProfileRouteScreen({
   route,
 }: StaticScreenProps<{ readonly profile: string }>) {
@@ -155,7 +166,13 @@ export function SandboxProfileRouteScreen({
       ? null
       : sandboxEnvironment.profileSettings({ environmentId: hostId, input: { profile } }),
   );
-  const changeable = settings.data?.settings.filter((setting) => setting.changeable) ?? [];
+  const all = settings.data?.settings ?? [];
+  const yours = all.filter((setting) => settingScope(setting) === "yours");
+  // The team's changed on the control plane first, then the rest.
+  const team = all
+    .filter((setting) => settingScope(setting) === "team")
+    .sort((a, b) => Number(isTeamKept(b)) - Number(isTeamKept(a)));
+  const history = settings.data?.history ?? [];
 
   return (
     <SettingsScreen title={profile}>
@@ -168,7 +185,7 @@ export function SandboxProfileRouteScreen({
       >
         <SettingsSection
           title={gt`Your settings`}
-          footer={gt`Settings you may change for yourself on this profile. The rest are set by your team.`}
+          footer={gt`Kept by the control plane for you alone, on every device you use.`}
         >
           {settings.error ? (
             <Text className="p-4 text-base text-danger-foreground">{settings.error}</Text>
@@ -180,23 +197,61 @@ export function SandboxProfileRouteScreen({
             <Text className="p-4 text-base text-foreground-muted">
               <T>Loading settings…</T>
             </Text>
-          ) : changeable.length === 0 ? (
+          ) : yours.length === 0 ? (
             <Text className="p-4 text-base text-foreground-muted">
               <T>This profile has no settings you can change.</T>
             </Text>
           ) : (
-            changeable.map((setting, index) => (
+            yours.map((setting, index) => (
               <ProfileSettingRow
                 key={setting.setting}
                 first={index === 0}
                 hostId={hostId}
                 profile={profile}
                 setting={setting}
+                scope="yours"
                 onChanged={settings.refresh}
               />
             ))
           )}
         </SettingsSection>
+        {hostId !== null && team.length > 0 ? (
+          <SettingsSection
+            title={gt`Team (you are an admin)`}
+            footer={gt`A change here applies to everyone who uses this profile, from their next sandbox on. Reset puts back what the profile's config file says.`}
+          >
+            {team.map((setting, index) => (
+              <ProfileSettingRow
+                key={setting.setting}
+                first={index === 0}
+                hostId={hostId}
+                profile={profile}
+                setting={setting}
+                scope="team"
+                onChanged={settings.refresh}
+              />
+            ))}
+          </SettingsSection>
+        ) : null}
+        {history.length > 0 ? (
+          <SettingsSection title={gt`Recent team changes`}>
+            {history.slice(0, 10).map((change, index) => (
+              <View
+                key={`${change.at}-${change.setting}`}
+                className={
+                  index === 0 ? "gap-1 px-4 py-3" : "gap-1 border-t border-border-subtle px-4 py-3"
+                }
+              >
+                <Text textRole="body" className="text-foreground">
+                  {change.setting}
+                </Text>
+                <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+                  {`${changeValueText(change.before)} → ${changeValueText(change.after)} · ${change.person} · ${change.at.slice(0, 16).replace("T", " ")}`}
+                </Text>
+              </View>
+            ))}
+          </SettingsSection>
+        ) : null}
       </ScrollView>
     </SettingsScreen>
   );
@@ -207,11 +262,16 @@ function settingValueText(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+function changeValueText(value: unknown): string {
+  return value === null || value === undefined ? "(unset)" : settingValueText(value);
+}
+
 function ProfileSettingRow(props: {
   readonly first: boolean;
   readonly hostId: EnvironmentId;
   readonly profile: string;
   readonly setting: SandboxProfileSetting;
+  readonly scope: "yours" | "team";
   readonly onChanged: () => void;
 }) {
   const gt = useGT();
@@ -224,7 +284,16 @@ function ProfileSettingRow(props: {
     sandboxEnvironment.setProfileSetting.permissionAtom(props.hostId),
   );
   const value = settingValueText(setting.value);
-  const yours = setting.from === "yours";
+  // What can be taken back out: a value of the person's own, or one the team set here.
+  const resettable = props.scope === "yours" ? setting.from === "yours" : isTeamKept(setting);
+  const source =
+    props.scope === "yours"
+      ? setting.from === "yours"
+        ? gt`yours`
+        : setting.from
+      : isTeamKept(setting)
+        ? gt`changed`
+        : gt`file`;
 
   const save = async (next: string | null) => {
     const result = await setProfileSetting({
@@ -256,7 +325,7 @@ function ProfileSettingRow(props: {
         <Text className="text-sm text-foreground-muted" numberOfLines={2}>
           {value.length > 0 ? value : gt`Not set`}
           {" · "}
-          {yours ? gt`yours` : setting.from}
+          {source}
         </Text>
         {setting.about ? (
           <Text className="text-sm text-foreground-muted">{setting.about}</Text>
@@ -267,8 +336,11 @@ function ProfileSettingRow(props: {
           { id: "edit", title: gt`Edit`, attributes: { disabled: !canOperate } },
           {
             id: "reset",
-            title: gt`Reset to the team's value`,
-            attributes: { disabled: !canOperate || !yours },
+            title:
+              props.scope === "team"
+                ? gt`Reset to the config file's value`
+                : gt`Reset to the team's value`,
+            attributes: { disabled: !canOperate || !resettable },
           },
         ]}
         onPressAction={({ nativeEvent }) => {
@@ -278,9 +350,13 @@ function ProfileSettingRow(props: {
           }
           Dialog.prompt({
             title: setting.setting,
-            ...(setting.about ? { message: setting.about } : {}),
+            ...(props.scope === "team"
+              ? { message: gt`This changes it for everyone who uses this profile.` }
+              : setting.about
+                ? { message: setting.about }
+                : {}),
             initialValue: value,
-            confirmText: gt`Save`,
+            confirmText: props.scope === "team" ? gt`Save for everyone` : gt`Save`,
             onConfirm: (next) => void save(next.trim()),
           });
         }}

@@ -139,6 +139,8 @@ export function createSandboxEnvironmentAtoms<R, ER>(
       tag: WS_METHODS.sandboxProfileSettings,
       staleTimeMs: 10_000,
       idleTtlMs: 60_000,
+      // Read again after a change (setProfileSetting), as the profiles' status is.
+      refreshTrigger: ({ environmentId }) => statusRevisionAtom(environmentId),
       execute: (input: SandboxProfileSettingsInput) =>
         withControlPlane(input).pipe(
           Effect.flatMap((payload) => request(WS_METHODS.sandboxProfileSettings, payload)),
@@ -151,6 +153,9 @@ export function createSandboxEnvironmentAtoms<R, ER>(
         withControlPlane(input).pipe(
           Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxSetProfileSetting, payload)),
         ),
+      // The settings shown, and the profiles (a team change can move where they run), anew.
+      onSuccess: (target, registry) =>
+        Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),
     }),
     ensure: createEnvironmentRpcStreamCommand(runtime, {
       label: "sandbox:ensure",

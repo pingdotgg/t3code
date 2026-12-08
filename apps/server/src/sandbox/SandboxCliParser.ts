@@ -35,6 +35,9 @@ const JsonProfileEntrySchema = Schema.Struct({
   base: Schema.optional(Schema.NullOr(Schema.String)),
   shared: Schema.optional(Schema.Boolean),
   error: Schema.optional(Schema.NullOr(Schema.String)),
+  providers: Schema.optional(
+    Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String })),
+  ),
 });
 
 const JsonProfileListSchema = Schema.Struct({
@@ -140,6 +143,7 @@ function buildProfileInfo(input: {
   readonly source: string | null;
   readonly shared: boolean;
   readonly error?: string | null;
+  readonly providers?: ReadonlyArray<{ readonly name: string; readonly description: string }>;
 }): SandboxProfileInfo {
   const plugins = input.plugins.map((plugin) => plugin.trim()).filter(Boolean);
   return {
@@ -153,6 +157,9 @@ function buildProfileInfo(input: {
     hasT3Plugin: plugins.includes("t3"),
     hasSshPlugin: plugins.includes("ssh"),
     hasTailscalePlugin: plugins.includes("tailscale"),
+    ...(input.providers
+      ? { providers: input.providers.map(({ name, description }) => ({ name, description })) }
+      : {}),
     ...(input.error !== undefined ? { error: input.error } : {}),
   };
 }
@@ -186,6 +193,9 @@ export function parseProfileListOutput(stdout: string): {
             source: profile.source ?? profile.fromRepo ?? null,
             shared: profile.shared ?? false,
             ...(profile.error !== undefined ? { error: profile.error } : {}),
+            ...(profile.providers && profile.providers.length > 1
+              ? { providers: profile.providers }
+              : {}),
           }),
         ),
       };

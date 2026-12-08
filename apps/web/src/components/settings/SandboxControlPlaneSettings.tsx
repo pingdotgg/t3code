@@ -132,7 +132,7 @@ function ProfileSettings(props: {
       description={props.provider}
       control={
         <Button size="xs" variant="outline" onClick={() => setOpen((was) => !was)}>
-          {open ? <T>Hide settings</T> : <T>Your settings</T>}
+          {open ? <T>Hide settings</T> : <T>Settings</T>}
         </Button>
       }
     >
@@ -141,10 +141,23 @@ function ProfileSettings(props: {
   );
 }
 
+/** Where a change to a setting is kept: the control plane says, or (older ones) it is the person's. */
+function scopeOf(setting: SandboxProfileSetting): "yours" | "team" | null {
+  if (setting.scope !== undefined) return setting.scope;
+  return setting.changeable ? "yours" : null;
+}
+
+/** A value the team set on the control plane (not the file's), which an admin can take back out. */
+function isTeamKept(setting: SandboxProfileSetting): boolean {
+  return setting.from.startsWith("team (");
+}
+
 function ProfileSettingsList(props: {
   readonly environmentId: EnvironmentId;
   readonly profile: string;
 }) {
+  const gt = useGT();
+  const [teamQuery, setTeamQuery] = useState("");
   const settings = useAtomValue(
     sandboxEnvironment.profileSettings({
       environmentId: props.environmentId,
@@ -162,23 +175,81 @@ function ProfileSettingsList(props: {
       </p>
     );
   }
-  const yours = settings.value.settings.filter((setting) => setting.changeable);
+  const all = settings.value.settings;
+  const yours = all.filter((setting) => scopeOf(setting) === "yours");
+  const team = all.filter((setting) => scopeOf(setting) === "team");
+  const query = teamQuery.trim().toLowerCase();
+  // The team's that were changed here first, then the rest; a search narrows them.
+  const teamShown = team
+    .filter((setting) => !query || setting.setting.toLowerCase().includes(query))
+    .toSorted((a, b) => Number(isTeamKept(b)) - Number(isTeamKept(a)));
+  const history = settings.value.history ?? [];
   return (
-    <div className="space-y-1.5 py-2">
-      <p className="text-xs text-muted-foreground">
-        <T>
-          The rest of this profile is the team&apos;s. These are yours, kept by the control plane
-          for every device you use.
-        </T>
-      </p>
-      {yours.map((setting) => (
-        <ProfileSettingRow
-          key={setting.setting}
-          environmentId={props.environmentId}
-          profile={props.profile}
-          setting={setting}
-        />
-      ))}
+    <div className="space-y-3 py-2">
+      <div className="space-y-1.5">
+        <p className="text-xs font-medium">
+          <T>Yours</T>
+        </p>
+        <p className="text-xs text-muted-foreground">
+          <T>Kept by the control plane for you alone, on every device you use.</T>
+        </p>
+        {yours.map((setting) => (
+          <ProfileSettingRow
+            key={setting.setting}
+            environmentId={props.environmentId}
+            profile={props.profile}
+            setting={setting}
+            scope="yours"
+          />
+        ))}
+      </div>
+      {team.length > 0 ? (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2">
+            <p className="flex-1 text-xs font-medium">
+              <T>Team (you are an admin)</T>
+            </p>
+            <Input
+              className="w-48"
+              value={teamQuery}
+              placeholder={gt`Filter…`}
+              spellCheck={false}
+              aria-label={gt`Filter team settings`}
+              onChange={(event) => setTeamQuery(event.target.value)}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            <T>
+              A change here applies to everyone who uses this profile, from their next sandbox on.
+              Reset puts back what the profile&apos;s config file says.
+            </T>
+          </p>
+          {teamShown.map((setting) => (
+            <ProfileSettingRow
+              key={setting.setting}
+              environmentId={props.environmentId}
+              profile={props.profile}
+              setting={setting}
+              scope="team"
+            />
+          ))}
+        </div>
+      ) : null}
+      {history.length > 0 ? (
+        <div className="space-y-1">
+          <p className="text-xs font-medium">
+            <T>Recent team changes</T>
+          </p>
+          {history.slice(0, 10).map((change) => (
+            <p
+              key={`${change.at}-${change.setting}`}
+              className="font-mono text-2xs text-muted-foreground"
+            >
+              {`${change.at.slice(0, 16).replace("T", " ")}  ${change.person}  ${change.setting}: ${shownOrUnset(change.before)} → ${shownOrUnset(change.after)}`}
+            </p>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -187,10 +258,15 @@ function shown(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+function shownOrUnset(value: unknown): string {
+  return value === null || value === undefined ? "(unset)" : shown(value);
+}
+
 function ProfileSettingRow(props: {
   readonly environmentId: EnvironmentId;
   readonly profile: string;
   readonly setting: SandboxProfileSetting;
+  readonly scope: "yours" | "team";
 }) {
   const gt = useGT();
   const setSetting = useAtomCommand(sandboxEnvironment.setProfileSetting, { reportFailure: true });
@@ -206,7 +282,17 @@ function ProfileSettingRow(props: {
     setBusy(false);
     setDraft(null);
   };
-  const isYours = props.setting.from === "yours";
+  // What can be taken back out: a value of the person's own, or one the team set here.
+  const resettable =
+    props.scope === "yours" ? props.setting.from === "yours" : isTeamKept(props.setting);
+  const label =
+    props.scope === "yours"
+      ? props.setting.from === "yours"
+        ? gt`yours`
+        : gt`default`
+      : isTeamKept(props.setting)
+        ? gt`changed`
+        : gt`file`;
   return (
     <div className="flex items-center gap-2 text-xs">
       <code className="w-56 shrink-0 truncate">{props.setting.setting}</code>
@@ -221,12 +307,12 @@ function ProfileSettingRow(props: {
           if (event.key === "Enter" && draft !== null && draft !== current) void change(draft);
         }}
       />
-      <span className="w-12 shrink-0 text-muted-foreground">{isYours ? gt`yours` : gt`team`}</span>
+      <span className="w-14 shrink-0 text-muted-foreground">{label}</span>
       {draft !== null && draft !== current ? (
         <Button size="xs" disabled={busy} onClick={() => void change(draft)}>
-          <T>Save</T>
+          {props.scope === "team" ? <T>Save for everyone</T> : <T>Save</T>}
         </Button>
-      ) : isYours ? (
+      ) : resettable ? (
         <Button size="xs" variant="ghost" disabled={busy} onClick={() => void change(null)}>
           <T>Reset</T>
         </Button>

@@ -476,6 +476,8 @@ export const sandboxEnvironment = {
     tag: WS_METHODS.sandboxProfileSettings,
     staleTimeMs: 10_000,
     idleTtlMs: 60_000,
+    // Read again after a change (setProfileSetting), as the profiles' status is.
+    refreshTrigger: ({ environmentId }) => sandboxStatusRevisionAtom(environmentId),
     execute: (input: SandboxProfileSettingsInput) =>
       controlPlaneEffect(input).pipe(
         Effect.flatMap((payload) => request(WS_METHODS.sandboxProfileSettings, payload)),
@@ -488,6 +490,11 @@ export const sandboxEnvironment = {
       controlPlaneEffect(input).pipe(
         Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxSetProfileSetting, payload)),
       ),
+    // The settings shown, and the profiles (a team change can move where they run), anew.
+    onSuccess: (target, registry) =>
+      Effect.sync(() => {
+        bumpSandboxStatusRevision(registry, target.environmentId, true);
+      }),
   }),
   showSession: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "sandbox:show-session",

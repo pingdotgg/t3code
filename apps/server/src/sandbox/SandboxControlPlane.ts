@@ -7,6 +7,7 @@ import {
   type SandboxControlPlane,
   SandboxOperationError,
   type SandboxProfileSetting,
+  type SandboxProfileSettingChange,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -189,9 +190,13 @@ export function parseUpResult(stdout: string): {
   }
 }
 
-/** `sbx profile settings NAME --json`, one entry for each setting. */
-export function parseProfileSettings(stdout: string): ReadonlyArray<SandboxProfileSetting> {
+/** `sbx profile settings NAME --json`: one entry for each setting, and whether the person is an admin. */
+export function parseProfileSettingsDocument(stdout: string): {
+  readonly settings: ReadonlyArray<SandboxProfileSetting>;
+  readonly admin?: boolean;
+} {
   let document: {
+    admin?: unknown;
     sections?: ReadonlyArray<{
       name?: unknown;
       entries?: ReadonlyArray<{
@@ -200,6 +205,7 @@ export function parseProfileSettings(stdout: string): ReadonlyArray<SandboxProfi
         value?: unknown;
         from?: unknown;
         changeable?: unknown;
+        scope?: unknown;
         about?: unknown;
       }>;
     }>;
@@ -209,7 +215,7 @@ export function parseProfileSettings(stdout: string): ReadonlyArray<SandboxProfi
   } catch {
     throw failure("The control plane's profile settings could not be read.");
   }
-  return (document.sections ?? []).flatMap((section) =>
+  const settings = (document.sections ?? []).flatMap((section) =>
     (section.entries ?? []).map((entry) => ({
       setting:
         typeof entry.setting === "string"
@@ -218,9 +224,36 @@ export function parseProfileSettings(stdout: string): ReadonlyArray<SandboxProfi
       value: entry.value,
       from: String(entry.from ?? ""),
       changeable: entry.changeable === true,
+      ...(entry.scope === "yours" || entry.scope === "team" || entry.scope === null
+        ? { scope: entry.scope as "yours" | "team" | null }
+        : {}),
       ...(typeof entry.about === "string" ? { about: entry.about } : {}),
     })),
   );
+  return typeof document.admin === "boolean" ? { settings, admin: document.admin } : { settings };
+}
+
+/** `sbx profile settings NAME --json`, one entry for each setting. */
+export function parseProfileSettings(stdout: string): ReadonlyArray<SandboxProfileSetting> {
+  return parseProfileSettingsDocument(stdout).settings;
+}
+
+/** `sbx profile history NAME --json`: the team's settings' changes, newest first; [] if unreadable. */
+export function parseProfileHistory(stdout: string): ReadonlyArray<SandboxProfileSettingChange> {
+  try {
+    const document = JSON.parse(stdout.trim()) as { changes?: unknown };
+    if (!Array.isArray(document.changes)) return [];
+    return document.changes.flatMap((change: unknown) => {
+      if (typeof change !== "object" || change === null) return [];
+      const { person, setting, before, after, at } = change as Record<string, unknown>;
+      if (typeof person !== "string" || typeof setting !== "string" || typeof at !== "string") {
+        return [];
+      }
+      return [{ person, setting, before: before ?? null, after: after ?? null, at }];
+    });
+  } catch {
+    return [];
+  }
 }
 
 /** The same as Effects, failing with what the control plane said. */

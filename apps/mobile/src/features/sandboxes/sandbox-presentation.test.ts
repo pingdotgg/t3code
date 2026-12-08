@@ -193,6 +193,7 @@ describe("newSandboxEnsureInput", () => {
       newSandboxEnsureInput(
         {
           profile: "gpu",
+          provider: null,
           name: " api-fix ",
           repo: " acme/web ",
           branch: "  ",
@@ -206,6 +207,24 @@ describe("newSandboxEnsureInput", () => {
       name: "api-fix",
       repo: "acme/web",
       baseImage: "node:24",
+    });
+  });
+
+  it("asks for another provider only when the profile offers it, and not for its own", () => {
+    const providers = [{ name: "modal" }, { name: "nitro" }];
+    const draft = { ...EMPTY_NEW_SANDBOX_DRAFT, provider: "nitro" };
+    expect(newSandboxEnsureInput(draft, "team", providers)).toEqual({
+      mode: "new",
+      profile: "team",
+      provider: "nitro",
+    });
+    expect(newSandboxEnsureInput({ ...draft, provider: "modal" }, "team", providers)).toEqual({
+      mode: "new",
+      profile: "team",
+    });
+    expect(newSandboxEnsureInput({ ...draft, provider: "exe" }, "team", providers)).toEqual({
+      mode: "new",
+      profile: "team",
     });
   });
 });

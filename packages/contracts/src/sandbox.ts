@@ -3,9 +3,18 @@ import * as Schema from "effect/Schema";
 export const SandboxState = Schema.Literals(["awake", "asleep"]);
 export type SandboxState = typeof SandboxState.Type;
 
+/** A provider a profile's sandboxes can be made on: its name (`--provider`) and what it is. */
+export const SandboxProfileProvider = Schema.Struct({
+  name: Schema.String,
+  description: Schema.String,
+});
+export type SandboxProfileProvider = typeof SandboxProfileProvider.Type;
+
 export const SandboxProfileInfo = Schema.Struct({
   name: Schema.String,
   provider: Schema.String,
+  /** Every provider a new sandbox may be made on, the profile's own first; absent with only one. */
+  providers: Schema.optional(Schema.Array(SandboxProfileProvider)),
   sandboxCount: Schema.Int,
   plugins: Schema.Array(Schema.String),
   isDefault: Schema.Boolean,
@@ -74,6 +83,8 @@ export const SandboxEnsureInput = Schema.Struct({
   mode: SandboxEnsureMode,
   name: Schema.optional(Schema.String),
   profile: Schema.optional(Schema.String),
+  /** For a new sandbox: the provider to make it on, when not the profile's own (`--provider`). */
+  provider: Schema.optional(Schema.String),
   repo: Schema.optional(Schema.String),
   branch: Schema.optional(Schema.String),
   baseImage: Schema.optional(Schema.String),
@@ -166,15 +177,34 @@ export const SandboxProfileSetting = Schema.Struct({
   value: Schema.Unknown,
   /** "default", "team defaults", "team" or "yours". */
   from: Schema.String,
-  /** The person may change it (it is theirs, not the team's). */
+  /** The person may change it: one of their own, or (for an admin) one of the team's. */
   changeable: Schema.Boolean,
+  /**
+   * Where a change by the person is kept: "yours" (for them alone) or "team" (an admin's, for
+   * everyone); null when it is not theirs to change. Absent from control planes that don't say.
+   */
+  scope: Schema.optional(Schema.NullOr(Schema.Literals(["yours", "team"]))),
   about: Schema.optional(Schema.String),
 });
 export type SandboxProfileSetting = typeof SandboxProfileSetting.Type;
 
+/** One change an admin made to a profile's team settings on the control plane. */
+export const SandboxProfileSettingChange = Schema.Struct({
+  person: Schema.String,
+  setting: Schema.String,
+  before: Schema.Unknown,
+  after: Schema.Unknown,
+  at: Schema.String,
+});
+export type SandboxProfileSettingChange = typeof SandboxProfileSettingChange.Type;
+
 export const SandboxProfileSettingsResult = Schema.Struct({
   profile: Schema.String,
   settings: Schema.Array(SandboxProfileSetting),
+  /** The person is an admin of the profile: they change the team's settings too. */
+  admin: Schema.optional(Schema.Boolean),
+  /** The team's settings' changes, newest first (admins see them; empty when there are none). */
+  history: Schema.optional(Schema.Array(SandboxProfileSettingChange)),
 });
 export type SandboxProfileSettingsResult = typeof SandboxProfileSettingsResult.Type;
 

@@ -1,10 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 
+import { parseProfileListOutput } from "./SandboxCliParser.ts";
 import {
   callControlPlane,
   controlPlaneBase,
   controlPlaneError,
+  parseProfileHistory,
   parseProfileSettings,
+  parseProfileSettingsDocument,
   parseUpResult,
   runControlPlane,
   type ControlPlaneFetch,
@@ -132,5 +135,112 @@ describe("SandboxControlPlane", () => {
       { setting: "git.name", value: "Ada", from: "yours", changeable: true },
       { setting: "sandbox.cpu", value: 4, from: "team", changeable: false },
     ]);
+  });
+
+  it("reads where a change is kept, and whether the person is an admin", () => {
+    const document = parseProfileSettingsDocument(
+      JSON.stringify({
+        profile: "team",
+        admin: true,
+        sections: [
+          {
+            name: "",
+            entries: [
+              {
+                setting: "provider",
+                key: "provider",
+                value: "modal",
+                from: "team defaults",
+                changeable: true,
+                scope: "team",
+              },
+            ],
+          },
+          {
+            name: "auth",
+            entries: [
+              {
+                setting: "auth.issuer",
+                key: "issuer",
+                value: "https://a",
+                from: "team defaults",
+                changeable: false,
+                scope: null,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    assert.strictEqual(document.admin, true);
+    assert.deepStrictEqual(
+      document.settings.map((setting) => [setting.setting, setting.scope]),
+      [
+        ["provider", "team"],
+        ["auth.issuer", null],
+      ],
+    );
+  });
+
+  it("reads the team's changes, and none from what it can't read", () => {
+    assert.deepStrictEqual(
+      parseProfileHistory(
+        JSON.stringify({
+          profile: "team",
+          changes: [
+            {
+              person: "ada",
+              setting: "provider",
+              before: null,
+              after: "nitro",
+              at: "2026-12-08T03:20:18.361Z",
+            },
+            { setting: "broken" },
+          ],
+        }),
+      ),
+      [
+        {
+          person: "ada",
+          setting: "provider",
+          before: null,
+          after: "nitro",
+          at: "2026-12-08T03:20:18.361Z",
+        },
+      ],
+    );
+    assert.deepStrictEqual(parseProfileHistory("not json"), []);
+  });
+
+  it("keeps the providers a profile's sandboxes can be made on, when there is a choice", () => {
+    const listed = parseProfileListOutput(
+      JSON.stringify({
+        defaultProfile: "team",
+        profiles: [
+          {
+            name: "team",
+            provider: "Modal shv-internal/dev",
+            providers: [
+              { name: "modal", description: "Modal shv-internal/dev" },
+              { name: "nitro", description: "AWS Nitro sbx/sbx (us-west-2)" },
+            ],
+            plugins: ["ssh"],
+            sandboxes: 2,
+          },
+          {
+            name: "solo",
+            provider: "Modal x/y",
+            providers: [{ name: "modal", description: "Modal x/y" }],
+            plugins: [],
+            sandboxes: 0,
+          },
+        ],
+      }),
+    );
+    assert.deepStrictEqual(
+      listed.profiles[0]?.providers?.map((provider) => provider.name),
+      ["modal", "nitro"],
+    );
+    assert.strictEqual(listed.profiles[1]?.providers, undefined);
   });
 });

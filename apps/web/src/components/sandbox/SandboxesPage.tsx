@@ -122,6 +122,7 @@ async function executeOpenSandboxFlow(input: {
   readonly mode: "new" | "existing";
   readonly name?: string;
   readonly profile?: string;
+  readonly provider?: string;
   readonly repo?: string;
   readonly branch?: string;
   readonly baseImage?: string;
@@ -151,6 +152,7 @@ async function executeOpenSandboxFlow(input: {
         mode: input.mode,
         ...(input.name ? { name: input.name } : {}),
         ...(input.profile ? { profile: input.profile } : {}),
+        ...(input.mode === "new" && input.provider ? { provider: input.provider } : {}),
         ...(input.repo ? { repo: input.repo } : {}),
         ...(input.branch ? { branch: input.branch } : {}),
         ...(input.mode === "new" && input.baseImage ? { baseImage: input.baseImage } : {}),
@@ -398,6 +400,7 @@ export function SandboxesPage({
   const [createPanelOpen, setCreatePanelOpen] = useState(false);
 
   const [createProfile, setCreateProfile] = useState<string | undefined>(undefined);
+  const [createProvider, setCreateProvider] = useState<string | undefined>(undefined);
   const [createName, setCreateName] = useState("");
   const [createRepo, setCreateRepo] = useState("");
   const [createBranch, setCreateBranch] = useState("");
@@ -411,6 +414,14 @@ export function SandboxesPage({
   const sandboxes = statusData?.sandboxes ?? [];
   const defaultProfile = statusData?.defaultProfile ?? null;
   const effectiveCreateProfile = resolveEffectiveProfile(profiles, defaultProfile, createProfile);
+  // Where a new sandbox of that profile can be made: the profile's own provider first.
+  const createProviders =
+    profiles.find((profile) => profile.name === effectiveCreateProfile)?.providers ?? [];
+  const effectiveCreateProvider = createProviders.some(
+    (provider) => provider.name === createProvider,
+  )
+    ? createProvider
+    : createProviders[0]?.name;
 
   const lastCreatedSandboxName = useLastCreatedSandboxName();
 
@@ -518,6 +529,7 @@ export function SandboxesPage({
     readonly mode: "new" | "existing";
     readonly name?: string;
     readonly profile?: string;
+    readonly provider?: string;
     readonly repo?: string;
     readonly branch?: string;
     readonly baseImage?: string;
@@ -529,6 +541,7 @@ export function SandboxesPage({
       mode: input.mode,
       ...(input.name ? { name: input.name } : {}),
       ...(input.profile ? { profile: input.profile } : {}),
+      ...(input.provider ? { provider: input.provider } : {}),
       ...(input.repo ? { repo: input.repo } : {}),
       ...(input.branch ? { branch: input.branch } : {}),
       ...(input.baseImage ? { baseImage: input.baseImage } : {}),
@@ -705,6 +718,10 @@ export function SandboxesPage({
       mode: "new",
       ...(trimmedName ? { name: trimmedName } : {}),
       profile: effectiveCreateProfile,
+      // Only when it is not the profile's own: that one is what `sbx up` picks anyway.
+      ...(effectiveCreateProvider && effectiveCreateProvider !== createProviders[0]?.name
+        ? { provider: effectiveCreateProvider }
+        : {}),
       ...(trimmedRepo ? { repo: trimmedRepo } : {}),
       ...(trimmedBranch ? { branch: trimmedBranch } : {}),
       ...(trimmedBaseImage ? { baseImage: trimmedBaseImage } : {}),
@@ -860,6 +877,7 @@ export function SandboxesPage({
                   onValueChange={(value) => {
                     if (typeof value === "string" && value.length > 0) {
                       setCreateProfile(value);
+                      setCreateProvider(undefined);
                     }
                   }}
                 >
@@ -882,6 +900,38 @@ export function SandboxesPage({
                 </div>
               )}
             </div>
+
+            {createProviders.length > 1 ? (
+              <div className="flex flex-col gap-1">
+                <label className="font-medium text-xs text-muted-foreground">
+                  <T>Runs on</T>
+                </label>
+                <Select
+                  value={effectiveCreateProvider ?? ""}
+                  onValueChange={(value) => {
+                    if (typeof value === "string" && value.length > 0) {
+                      setCreateProvider(value);
+                    }
+                  }}
+                >
+                  <SelectTrigger size="xs" aria-label={gt`Runs on`}>
+                    <SelectValue>
+                      {createProviders.find((provider) => provider.name === effectiveCreateProvider)
+                        ?.description ?? effectiveCreateProvider}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup matchTriggerWidth>
+                    {createProviders.map((provider, index) => (
+                      <SelectItem key={provider.name} value={provider.name}>
+                        {index === 0
+                          ? gt`${{ provider: provider.description }} (default)`
+                          : provider.description}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+            ) : null}
 
             <div className="flex flex-col gap-1">
               <label

@@ -185,7 +185,13 @@ const signIn = Effect.fn("devControlApp.signIn")(function* (endpoint: string, se
   );
 }, Effect.scoped);
 
-const run = Effect.fn("devControlApp.run")(function* ({ rebuild }: { rebuild: boolean }) {
+const run = Effect.fn("devControlApp.run")(function* ({
+  rebuild,
+  mockKeychain,
+}: {
+  rebuild: boolean;
+  mockKeychain: boolean;
+}) {
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
   if (platform !== "darwin" || (arch !== "arm64" && arch !== "x64")) {
@@ -233,7 +239,8 @@ const run = Effect.fn("devControlApp.run")(function* ({ rebuild }: { rebuild: bo
     const code = yield* build.exitCode;
     if (code !== 0) return yield* fail(`Control Dev build exited with code ${code}.`);
   }
-  const root = path.join(home, ".t3-control-dev", "agent");
+  // A mock keychain can't read what the real one encrypted: it keeps its data apart.
+  const root = path.join(home, ".t3-control-dev", mockKeychain ? "agent-mock-keychain" : "agent");
   const profile = path.join(root, "electron");
   const t3Home = path.join(root, "t3");
   const state = path.join(t3Home, "userdata");
@@ -247,7 +254,12 @@ const run = Effect.fn("devControlApp.run")(function* ({ rebuild }: { rebuild: bo
   const app = yield* processes.spawn(
     ChildProcess.make(
       executable,
-      ["--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0"],
+      [
+        "--remote-debugging-address=127.0.0.1",
+        "--remote-debugging-port=0",
+        // Unattended (an agent, a locked screen): no keychain prompt for a rebuilt app to wait on.
+        ...(mockKeychain ? ["--use-mock-keychain"] : []),
+      ],
       {
         cwd: repo,
         extendEnv: false,
@@ -300,7 +312,10 @@ const run = Effect.fn("devControlApp.run")(function* ({ rebuild }: { rebuild: bo
 
 const command = Command.make(
   "dev-control-app",
-  { rebuild: Flag.Boolean("rebuild").pipe(Flag.withDefault(false)) },
+  {
+    rebuild: Flag.Boolean("rebuild").pipe(Flag.withDefault(false)),
+    mockKeychain: Flag.Boolean("mock-keychain").pipe(Flag.withDefault(false)),
+  },
   run,
 ).pipe(
   Command.withDescription(

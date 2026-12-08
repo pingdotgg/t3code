@@ -110,6 +110,8 @@ export function sandboxNameError(name: string, resolve: MessageResolver): string
 
 export interface NewSandboxDraft {
   readonly profile: string | null;
+  /** The provider chosen under "Runs on", or null for the profile's own. */
+  readonly provider: string | null;
   readonly name: string;
   readonly repo: string;
   readonly branch: string;
@@ -118,6 +120,7 @@ export interface NewSandboxDraft {
 
 export const EMPTY_NEW_SANDBOX_DRAFT: NewSandboxDraft = {
   profile: null,
+  provider: null,
   name: "",
   repo: "",
   branch: "",
@@ -128,6 +131,7 @@ export const EMPTY_NEW_SANDBOX_DRAFT: NewSandboxDraft = {
 export function newSandboxEnsureInput(
   draft: NewSandboxDraft,
   profile: string | null,
+  providers: ReadonlyArray<{ readonly name: string }> = [],
 ): SandboxEnsureInput {
   const text = (value: string) => {
     const trimmed = value.trim();
@@ -137,9 +141,15 @@ export function newSandboxEnsureInput(
   const repo = text(draft.repo);
   const branch = text(draft.branch);
   const baseImage = text(draft.baseImage);
+  // Only a provider the profile offers, and not its own: `sbx up` picks that one anyway.
+  const provider =
+    draft.provider && providers.slice(1).some((offered) => offered.name === draft.provider)
+      ? draft.provider
+      : undefined;
   return {
     mode: "new",
     ...(profile ? { profile } : {}),
+    ...(provider ? { provider } : {}),
     ...(name ? { name } : {}),
     ...(repo ? { repo } : {}),
     ...(branch ? { branch } : {}),
