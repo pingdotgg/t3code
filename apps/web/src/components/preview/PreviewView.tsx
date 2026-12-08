@@ -361,9 +361,22 @@ export function PreviewView({
     }
   };
 
+  // A page with unsaved changes can cancel leaving it; say so instead of doing nothing.
+  const reportLeaveFailure = (title: string) => (error: unknown) => {
+    toastManager.add({
+      type: "error",
+      title,
+      description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+    });
+  };
+
   const handleRefresh = () => {
     if (isServerTab) serverSurfaceRef.current?.reload();
-    else if (previewBridge && runtimeTabId) void previewBridge.refresh(runtimeTabId);
+    else if (previewBridge && runtimeTabId) {
+      void previewBridge
+        .refresh(runtimeTabId)
+        .catch(reportLeaveFailure(gt`Could not reload this page`));
+    }
   };
 
   const handleStopLoading = () => {
@@ -463,12 +476,18 @@ export function PreviewView({
 
   const handleBack = () => {
     if (isServerTab) serverSurfaceRef.current?.history(-1);
-    else if (previewBridge && runtimeTabId) void previewBridge.goBack(runtimeTabId);
+    else if (previewBridge && runtimeTabId) {
+      void previewBridge.goBack(runtimeTabId).catch(reportLeaveFailure(gt`Could not go back`));
+    }
   };
 
   const handleForward = () => {
     if (isServerTab) serverSurfaceRef.current?.history(1);
-    else if (previewBridge && runtimeTabId) void previewBridge.goForward(runtimeTabId);
+    else if (previewBridge && runtimeTabId) {
+      void previewBridge
+        .goForward(runtimeTabId)
+        .catch(reportLeaveFailure(gt`Could not go forward`));
+    }
   };
 
   const handleOpenInBrowser = () => {

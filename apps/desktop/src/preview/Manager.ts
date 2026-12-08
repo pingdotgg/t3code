@@ -2225,6 +2225,49 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     });
   });
 
+  /**
+   * A reload or history step that the page's `beforeunload` cancels neither loads nor fails, so
+   * this waits for the navigation to start and fails when the page blocks it instead.
+   * `start` returns false when it started nothing.
+   */
+  const startLeavingPage = (
+    errorContext: PreviewOperationContext,
+    wc: Electron.WebContents,
+    start: () => boolean,
+  ) =>
+    attemptPromise(
+      errorContext,
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const stopListening = () => {
+            wc.off("will-prevent-unload", onPreventUnload);
+            wc.off("did-start-navigation", onStartNavigation);
+            wc.off("did-stop-loading", onLeft);
+            wc.off("destroyed", onLeft);
+          };
+          const settle = (blocked: boolean) => {
+            stopListening();
+            if (blocked) reject(new Error("The page's beforeunload handler kept it open."));
+            else resolve();
+          };
+          const onPreventUnload = () => settle(true);
+          const onStartNavigation = (details: { readonly isMainFrame: boolean }) => {
+            if (details.isMainFrame) settle(false);
+          };
+          const onLeft = () => settle(false);
+          wc.on("will-prevent-unload", onPreventUnload);
+          wc.on("did-start-navigation", onStartNavigation);
+          wc.on("did-stop-loading", onLeft);
+          wc.on("destroyed", onLeft);
+          try {
+            if (!start()) settle(false);
+          } catch (cause) {
+            stopListening();
+            reject(cause);
+          }
+        }),
+    );
+
   const navigate = Effect.fn("PreviewManager.navigate")(function* (tabId: string, rawUrl: string) {
     const url = yield* attempt({ operation: "navigate.normalizeUrl", tabId }, () =>
       normalizePreviewUrl(rawUrl),
@@ -2272,8 +2315,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     }
     yield* leaveBusyPage(wc);
     if (wc.getURL() === url) {
-      yield* attempt({ operation: "navigate.reload", tabId, webContentsId: wc.id }, () =>
-        wc.reload(),
+      yield* startLeavingPage(
+        { operation: "navigate.reload", tabId, webContentsId: wc.id },
+        wc,
+        () => {
+          wc.reload();
+          return true;
+        },
       );
       return;
     }
@@ -2309,25 +2357,36 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const leavePage = Effect.fn("PreviewManager.leavePage")(function* (
     operation: string,
     tabId: string,
-    use: (wc: Electron.WebContents) => void,
+    use: (wc: Electron.WebContents) => boolean,
   ) {
     const wc = yield* requireWebContents(tabId);
     yield* leaveBusyPage(wc);
-    yield* attempt({ operation, tabId, webContentsId: wc.id }, () => use(wc));
+    yield* startLeavingPage({ operation, tabId, webContentsId: wc.id }, wc, () => use(wc));
   });
 
   const goBack = (tabId: string) =>
     leavePage("goBack", tabId, (wc) => {
-      if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+      if (!wc.navigationHistory.canGoBack()) return false;
+      wc.navigationHistory.goBack();
+      return true;
     });
   const goForward = (tabId: string) =>
     leavePage("goForward", tabId, (wc) => {
-      if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+      if (!wc.navigationHistory.canGoForward()) return false;
+      wc.navigationHistory.goForward();
+      return true;
     });
-  const refresh = (tabId: string) => leavePage("refresh", tabId, (wc) => wc.reload());
+  const refresh = (tabId: string) =>
+    leavePage("refresh", tabId, (wc) => {
+      wc.reload();
+      return true;
+    });
   const stopLoading = (tabId: string) => withWebContents("stopLoading", tabId, (wc) => wc.stop());
   const hardReload = (tabId: string) =>
-    leavePage("hardReload", tabId, (wc) => wc.reloadIgnoringCache());
+    leavePage("hardReload", tabId, (wc) => {
+      wc.reloadIgnoringCache();
+      return true;
+    });
   const findInPage = (
     tabId: string,
     text: string,

@@ -656,6 +656,7 @@ describe("PreviewManager", () => {
         const navigatedAfterStop: Array<boolean> = [];
         const navigated = () => {
           navigatedAfterStop.push(stopped);
+          preview.listeners.get("did-start-navigation")?.({ isMainFrame: true } as never);
           Deferred.doneUnsafe(navigationFinished, Effect.void);
         };
         const sendCommand = async (method: string) => {
@@ -1150,6 +1151,71 @@ describe("PreviewManager", () => {
           operation: "navigate.loadURL",
           cause: { errno: -105 },
         });
+      }),
+    ),
+  );
+
+  effectIt.effect("reports a reload or history step that the page's beforeunload cancels", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents({ url: "http://localhost:5173/form" });
+        // As in Electron: a cancelled reload emits will-prevent-unload and stops without navigating.
+        const block = () => {
+          preview.listeners.get("will-prevent-unload")?.();
+          preview.listeners.get("did-stop-loading")?.();
+        };
+        const start = () =>
+          preview.listeners.get("did-start-navigation")?.({ isMainFrame: true } as never);
+        const goBack = vi.fn(block);
+        Object.assign(preview.webContents, {
+          navigationHistory: {
+            canGoBack: () => true,
+            canGoForward: () => false,
+            goBack,
+            goForward: vi.fn(),
+          },
+        });
+        fromId.mockReturnValue(preview.webContents);
+        yield* manager.createTab("tab_unsaved");
+        yield* manager.registerWebview("tab_unsaved", 42);
+
+        const failedOperation = (exit: Exit.Exit<void, unknown>) => {
+          expect(Exit.isFailure(exit)).toBe(true);
+          if (Exit.isSuccess(exit)) return undefined;
+          return Option.getOrThrow(Cause.findErrorOption(exit.cause));
+        };
+
+        preview.reload.mockImplementationOnce(block);
+        expect(failedOperation(yield* Effect.exit(manager.refresh("tab_unsaved")))).toMatchObject({
+          _tag: "PreviewOperationError",
+          operation: "refresh",
+        });
+
+        preview.reload.mockImplementationOnce(block);
+        expect(
+          failedOperation(
+            yield* Effect.exit(manager.navigate("tab_unsaved", "http://localhost:5173/form")),
+          ),
+        ).toMatchObject({ _tag: "PreviewOperationError", operation: "navigate.reload" });
+
+        expect(failedOperation(yield* Effect.exit(manager.goBack("tab_unsaved")))).toMatchObject({
+          _tag: "PreviewOperationError",
+          operation: "goBack",
+        });
+        expect(goBack).toHaveBeenCalledOnce();
+
+        // A subframe navigation is not the reload.
+        preview.reload.mockImplementationOnce(() => {
+          preview.listeners.get("did-start-navigation")?.({ isMainFrame: false } as never);
+          block();
+        });
+        expect(Exit.isFailure(yield* Effect.exit(manager.refresh("tab_unsaved")))).toBe(true);
+
+        preview.reload.mockImplementationOnce(start);
+        yield* manager.refresh("tab_unsaved");
+
+        // Nothing to go forward to, so nothing to wait for.
+        yield* manager.goForward("tab_unsaved");
       }),
     ),
   );
