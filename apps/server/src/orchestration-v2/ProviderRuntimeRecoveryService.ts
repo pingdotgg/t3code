@@ -1235,9 +1235,37 @@ export const make = Effect.gen(function* () {
           );
           if (!run) return;
           const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
+          const queued = projection.runs.filter(
+            (candidate) => candidate.status === "queued" && candidate.queueHeld !== true,
+          );
+          const messages =
+            queued.length === 0
+              ? undefined
+              : yield* projections.getMessagesById(
+                  threadId,
+                  queued.map((candidate) => candidate.userMessageId),
+                );
+          const held = queued.filter((candidate) => {
+            const message = messages?.get(candidate.userMessageId);
+            return message !== undefined && !isBufferedProviderNotification(message);
+          });
+          const now = yield* DateTime.now;
+          const events = yield* Effect.forEach(held, (queuedRun) =>
+            Effect.gen(function* () {
+              return {
+                id: yield* ids.allocate.event({ threadId, commandId }),
+                type: "run.updated" as const,
+                threadId,
+                runId: queuedRun.id,
+                providerInstanceId: queuedRun.providerInstanceId,
+                occurredAt: now,
+                payload: { ...queuedRun, queueHeld: true, queueHoldRecoveryOfRunId: run.id },
+              };
+            }),
+          );
           yield* eventSink.writeWithEffects({
             commandId,
-            events: [],
+            events,
             effects: [
               {
                 id: `effect:restart-continuation:${run.id}`,

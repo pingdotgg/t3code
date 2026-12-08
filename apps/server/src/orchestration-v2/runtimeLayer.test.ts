@@ -9719,6 +9719,26 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             ],
           });
         }
+        if (background && trigger === "shutdown") {
+          yield* recovery.prepareForShutdown;
+          const prepared = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(
+            prepared.runs.find((run) => run.id === queued[0]!.id)?.queueHoldRecoveryOfRunId,
+            source.id,
+          );
+          const session = prepared.providerSessions[0]!;
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:session-shutdown`),
+                type: "provider-session.updated",
+                threadId,
+                occurredAt: yield* DateTime.now,
+                payload: { ...session, status: "stopped", updatedAt: yield* DateTime.now },
+              },
+            ],
+          });
+        }
         yield* recovery.reconcile(trigger);
         yield* recovery.reconcile("startup");
         const maintenance = yield* ProjectionReplay.ProjectionReplay;
