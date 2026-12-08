@@ -10,7 +10,12 @@ import { ListTreeIcon } from "lucide-react";
 import { useState } from "react";
 import { create } from "zustand";
 
-import { readThreadShells, useThreadShells, useDelegatedUnderParent } from "../state/entities";
+import {
+  readEnvironmentThreadGroupsEnabled,
+  readThreadShells,
+  useThreadShells,
+  useDelegatedUnderParent,
+} from "../state/entities";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { Button } from "./ui/button";
@@ -52,8 +57,13 @@ export function ungrouped(threads: readonly Thread[]): GroupChange[] {
   return threads.flatMap((thread) => (thread.group ? [{ thread, group: null }] : []));
 }
 
-/** The groups a menu offers for `threads`, by name: each group that does not hold all of them. */
-export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] {
+/**
+ * The groups a menu offers for `threads`, by name: each group that does not hold all of them.
+ * Null when a thread's machine has Thread groups off, so the menu has no group items.
+ */
+export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null {
+  if (!threads.every((thread) => readEnvironmentThreadGroupsEnabled(thread.environmentId)))
+    return null;
   return [...threadGroups(filterVisibleThreadListThreads(readThreadShells())).values()]
     .map((members) => members[0]!.group!)
     .filter((group) => threads.some((thread) => thread.group?.id !== group.id))

@@ -111,7 +111,6 @@ export function useThreadActionMenu(input: {
   });
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
-  const threadGroupsEnabled = useClientSettings((s) => s.threadGroupsEnabled);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
@@ -145,7 +144,7 @@ export function useThreadActionMenu(input: {
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
-    const groups = threadGroupsEnabled ? joinableGroups([thread]) : null;
+    const groups = joinableGroups([thread]);
     const items = buildThreadActionMenuItems({
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
@@ -207,8 +206,7 @@ export function useThreadActionMenu(input: {
       }
       if (action.startsWith("group:")) {
         // Read again: a group can be renamed or removed while the menu is open.
-        const group =
-          groups && joinableGroups([thread]).find((g) => g.id === action.slice("group:".length));
+        const group = joinableGroups([thread])?.find((g) => g.id === action.slice("group:".length));
         if (group) void setThreadGroups([{ thread, group }]);
         return;
       }

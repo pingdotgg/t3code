@@ -76,7 +76,6 @@ import {
   type ThreadGroup,
   type ThreadId,
 } from "@t3tools/contracts";
-import { withoutThreadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
 import {
@@ -169,6 +168,7 @@ import {
   useProjects,
   useServerConfigs,
   useQuietThreadShells,
+  readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -1047,7 +1047,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   });
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
-  const threadGroupsEnabled = useClientSettings((settings) => settings.threadGroupsEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
@@ -1182,8 +1181,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
-  const quietThreads = useQuietThreadShells(isSearchingThreads);
-  const threads = threadGroupsEnabled ? quietThreads : withoutThreadGroups(quietThreads);
+  const threads = useQuietThreadShells(isSearchingThreads);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -2413,7 +2411,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       to === undefined ||
       target.group === from ||
       (listed !== "pinned" && listed !== "active") ||
-      !reorderableKeys.has(activeKey)
+      !reorderableKeys.has(activeKey) ||
+      !readEnvironmentThreadGroupsEnabled(thread.environmentId)
         ? undefined
         : { from, to };
     if (plan.kind === "none" && (group === undefined || target.section !== source)) return null;
@@ -2729,7 +2728,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         timestampFormat,
         selectedThreads[0]!.environmentId,
       );
-      const groups = threadGroupsEnabled ? joinableGroups(selectedThreads) : null;
+      const groups = joinableGroups(selectedThreads);
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
           [
@@ -2821,8 +2820,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
         return;
       // Read again: a group can be renamed or removed while the menu is open.
-      const joined =
-        groups && joinableGroups(selectedThreads).find((g) => clicked.value === `group:${g.id}`);
+      const joined = joinableGroups(selectedThreads)?.find(
+        (g) => clicked.value === `group:${g.id}`,
+      );
       if (joined || clicked.value === "group" || clicked.value === "ungroup") {
         clearSelection();
         if (joined)
@@ -3045,7 +3045,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
-        const groups = threadGroupsEnabled ? joinableGroups([thread]) : null;
+        const groups = joinableGroups([thread]);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
@@ -3116,8 +3116,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           if (preset) attemptSnooze(threadRef, preset);
           return;
         }
-        const joined =
-          groups && joinableGroups([thread]).find((g) => clicked.value === `group:${g.id}`);
+        const joined = joinableGroups([thread])?.find((g) => clicked.value === `group:${g.id}`);
         if (joined) {
           void setThreadGroups([{ thread, group: joined }]);
           return;

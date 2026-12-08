@@ -89,11 +89,13 @@ function ThreadGroupsRow() {
   const gt = useGT();
   return (
     <SettingsRow
+      serverScoped
       {...searchableSetting("thread-groups")}
-      devicePreference
-      description={gt`Keep related threads together in the sidebar, across projects and machines. Add threads from the thread menu, or drag them onto a group.`}
+      settingKeys={["threadGroupsEnabled"]}
+      description={gt`Keep this machine's related threads together in the sidebar, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. While off, its threads keep their groups but nothing shows them.`}
       control={
-        <Switch
+        <ScopedSwitch
+          settingKeys={["threadGroupsEnabled"]}
           checked={settings.threadGroupsEnabled}
           onCheckedChange={(checked) => updateSettings({ threadGroupsEnabled: Boolean(checked) })}
           aria-label={gt`Thread groups`}

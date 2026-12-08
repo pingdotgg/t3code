@@ -8,7 +8,6 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { withoutThreadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import {
   resolveOlderSettledScopes,
   settledPageUnits,
@@ -187,7 +186,6 @@ export function useThreadListV2(input: {
   readonly shelfPreferencesLoaded: boolean;
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
-  readonly threadGroupsEnabled: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
@@ -195,11 +193,7 @@ export function useThreadListV2(input: {
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
-  const { workingShelfEnabled, projectFolders = null } = input;
-  const threads = useMemo(
-    () => (input.threadGroupsEnabled ? input.threads : withoutThreadGroups(input.threads)),
-    [input.threads, input.threadGroupsEnabled],
-  );
+  const { threads, workingShelfEnabled, projectFolders = null } = input;
   const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),

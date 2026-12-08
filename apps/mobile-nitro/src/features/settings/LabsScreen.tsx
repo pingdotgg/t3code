@@ -24,7 +24,10 @@ interface LabsEnvironment {
   readonly config: EnvironmentServerConfig;
 }
 
-type MachineBetaSetting = "linkedEnvironmentsEnabled" | "fastWorktreeCheckout";
+type MachineBetaSetting =
+  | "linkedEnvironmentsEnabled"
+  | "fastWorktreeCheckout"
+  | "threadGroupsEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -70,9 +73,11 @@ function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
 export function LabsScreen() {
   const m = useMessages();
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
-  const threadGroupsEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.threadGroupsEnabled);
   const environments = useConnectedEnvironments();
   const peerLinks = environments.filter((entry) => entry.config.environment.capabilities.peerLinks);
+  const threadGroups = environments.filter(
+    (entry) => entry.config.environment.capabilities.threadGroups,
+  );
   const fastCheckout = environments.filter(
     (entry) => entry.config.environment.capabilities.fastWorktreeCheckout === true,
   );
@@ -96,20 +101,25 @@ export function LabsScreen() {
           onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
         />
       </GroupedSection>
-      <GroupedSection
-        key="groups"
-        footer={m(
-          msg(
-            "Keep related threads together in the thread list, across projects and machines. Create and edit groups on web or desktop.",
-          ),
-        )}
-      >
-        <ToggleRow
-          title={m(msg("Thread groups"))}
-          value={threadGroupsEnabled}
-          onChange={(value) => void savePreferences({ threadGroupsEnabled: value })}
-        />
-      </GroupedSection>
+      {threadGroups.length === 0 ? null : (
+        <GroupedSection
+          key="groups"
+          title={m(msg`Beta: ${{ feature: m(msg("Thread groups")) }}`)}
+          footer={m(
+            msg(
+              "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
+            ),
+          )}
+        >
+          {threadGroups.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="threadGroupsEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
       {peerLinks.length === 0 ? null : (
         <GroupedSection
           key="links"
@@ -164,7 +174,7 @@ export function LabsScreen() {
           )}
         </Note>
       )}
-      {peerLinks.length + fastCheckout.length + feedback.length === 0 ? (
+      {peerLinks.length + threadGroups.length + fastCheckout.length + feedback.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
     </SettingsPage>
@@ -190,14 +200,7 @@ function MachineBetaRow(props: {
         : {})}
       value={environment.config.settings[setting] === true}
       disabled={managed || !writable}
-      onChange={(value) =>
-        updateSettings(
-          environment.environmentId,
-          setting === "linkedEnvironmentsEnabled"
-            ? { linkedEnvironmentsEnabled: value }
-            : { fastWorktreeCheckout: value },
-        )
-      }
+      onChange={(value) => updateSettings(environment.environmentId, { [setting]: value })}
     />
   );
 }

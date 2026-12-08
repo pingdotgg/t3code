@@ -21,22 +21,6 @@ export function threadGroups<T extends Grouped>(threads: readonly T[]) {
   return groups;
 }
 
-const ungrouped = new WeakMap<EnvironmentThreadShell, EnvironmentThreadShell>();
-
-/**
- * The same threads with no group labels, for a device that has thread groups off. A copy is
- * kept for each thread, so rows keep their identity between renders.
- */
-export function withoutThreadGroups(threads: readonly EnvironmentThreadShell[]) {
-  if (!threads.some((thread) => thread.group)) return threads;
-  return threads.map((thread) => {
-    if (!thread.group) return thread;
-    let copy = ungrouped.get(thread);
-    if (!copy) ungrouped.set(thread, (copy = { ...thread, group: null }));
-    return copy;
-  });
-}
-
 // Each block takes its highest member's position in the normal shelf order.
 export function adjacentGroupMembers<T extends Grouped>(threads: readonly T[]): readonly T[] {
   const groups = threadGroups(threads);

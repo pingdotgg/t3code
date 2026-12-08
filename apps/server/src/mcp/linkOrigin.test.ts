@@ -6,6 +6,7 @@ import {
   CommandId,
   ContextTransferId,
   EnvironmentId,
+  MessageId,
   NodeId,
   type OrchestrationV2Run,
   ProjectId,
@@ -14,6 +15,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
@@ -407,6 +409,109 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       // Reads are not fenced.
       const read = yield* call(laptop, "t3_thread_read", { threadId: users });
       assert.equal(read.isError, false);
+    }),
+  );
+
+  it.effect("thread groups reach agents only while the Labs setting is on", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const parent = ThreadId.make("thread:groups-parent");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:groups-parent"),
+        threadId: parent,
+        projectId,
+        title: "Ship the importer",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      // An agent acts only from a thread with an active run.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("start:groups-parent"),
+        threadId: parent,
+        messageId: MessageId.make("message:groups-parent"),
+        text: "Split the work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const agent = (threadGroups: boolean): McpInvocationContext.McpInvocationScope => ({
+        environmentId: EnvironmentId.make("environment:box"),
+        requestNamespace: "session:groups-parent",
+        thread: { threadId: parent, providerSessionId: "session", providerInstanceId: instanceId },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+        threadGroups,
+      });
+      const groupOf = (threadId: ThreadId) =>
+        projections.getThreadShell(threadId).pipe(Effect.map((shell) => shell?.group ?? null));
+      const listed = (scope: McpInvocationContext.McpInvocationScope) =>
+        call(scope, "t3_thread_list", { allProjects: true }).pipe(
+          Effect.map((result) =>
+            (
+              result.structuredContent as {
+                threads: ReadonlyArray<{ threadId: ThreadId; group?: unknown }>;
+              }
+            ).threads.find((thread) => thread.threadId === parent)!,
+          ),
+        );
+      const offered = (scope: McpInvocationContext.McpInvocationScope) =>
+        McpServer.McpServer.pipe(
+          Effect.map((server) =>
+            server.tools
+              .filter(
+                ({ annotations }) =>
+                  Context.getOrUndefined(
+                    annotations,
+                    McpSchema.EnabledWhen,
+                  )?.(mcpClient.initializePayload) !== false,
+              )
+              .map(({ tool }) => tool),
+          ),
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        );
+
+      // Off: no offered tool names groups, a direct call finds no tool, and a launch groups nothing.
+      const whileOff = yield* offered(agent(false));
+      assert.isTrue(whileOff.some((tool) => tool.name === "t3_thread_organize"));
+      assert.deepEqual(
+        whileOff
+          .filter((tool) =>
+            /group/i.test(JSON.stringify([tool.name, tool.description, tool.inputSchema])),
+          )
+          .map((tool) => tool.name),
+        [],
+      );
+      const direct = yield* call(agent(false), "t3_thread_group", {
+        action: "group",
+        group: { id: "sneaky", name: "Sneaky" },
+      }).pipe(Effect.flip);
+      assert.include(String(direct), "not found");
+      const ungrouped = yield* launch(agent(false), "Launched while off");
+      assert.equal(yield* groupOf(ungrouped), null);
+      assert.equal(yield* groupOf(parent), null);
+
+      // On: a launch puts the parent and the new thread in one group named after the parent.
+      assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t3_thread_group"));
+      const first = yield* launch(agent(true), "First worker");
+      const group = yield* groupOf(parent);
+      assert.equal(group?.name, "Ship the importer");
+      assert.deepEqual(yield* groupOf(first), group);
+      assert.deepEqual(yield* groupOf(yield* launch(agent(true), "Second worker")), group);
+      assert.deepEqual((yield* listed(agent(true))).group, group);
+
+      // Off again: the threads keep their group, and no result shows it.
+      assert.isFalse("group" in (yield* listed(agent(false))));
+      assert.deepEqual(yield* groupOf(parent), group);
     }),
   );
 
