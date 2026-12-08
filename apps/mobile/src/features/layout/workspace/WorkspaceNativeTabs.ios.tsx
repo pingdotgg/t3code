@@ -14,7 +14,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { type NativeSyntheticEvent } from "react-native";
+import { View, type NativeSyntheticEvent } from "react-native";
 import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from "react-native-screens";
 
 import { WorkspaceTabsContext, useWorkspaceTabs } from "./WorkspaceTabsContext";
@@ -37,7 +37,6 @@ import { useDeviceType } from "../../../native/native-layout-metrics";
 import { WorkspaceTabDock } from "./WorkspaceTabDock";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
-import { PhoneWorkspaceDrawer } from "./PhoneWorkspaceDrawer";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const ISSUE_ICON = require("../../../../assets/icons/issue.png");
@@ -214,7 +213,7 @@ export function WorkspaceNativeTabs(props: {
   }, [prewarmReady, prewarm]);
   const request = { selectedScreenKey, baseProvenance: provenance };
   return (
-    <PhoneWorkspaceDrawer enabled={deviceType === "phone" && !layout.usesSplitView}>
+    <View style={{ flex: 1 }}>
       <WorkspaceColumnMetricsContext value={sharedColumnMetrics}>
         <Tabs.Host
           navStateRequest={request}
@@ -298,6 +297,6 @@ export function WorkspaceNativeTabs(props: {
       !hiddenWithSidebar ? (
         <WorkspaceTabDock placement="window" />
       ) : null}
-    </PhoneWorkspaceDrawer>
+    </View>
   );
 }

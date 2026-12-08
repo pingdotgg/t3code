@@ -17,14 +17,14 @@ const names = (state: { routes: readonly { name: string }[] }) =>
   state.routes.map((route) => route.name);
 
 describe("Settings links", () => {
-  it("opens Usage links directly above Home without Settings on phone drawer", () => {
+  it("opens Usage links directly above Home without Settings on iPhone", () => {
     const linked = restoreSettingsLinkState(
       { routes: [{ name: "Home" }, { name: "SettingsUsage", params: { tab: "limits" } }] },
       undefined,
-      { phoneDrawer: true },
+      { phoneTabs: true },
     );
     expect(names(linked!)).toEqual(["Home", "SettingsUsage"]);
-    expect(linked?.routes[1]?.params).toMatchObject({ tab: "limits", returnToDrawer: true });
+    expect(linked?.routes[1]?.params).toMatchObject({ tab: "limits" });
 
     const screens = {
       Home: "",
@@ -52,11 +52,11 @@ describe("Settings links", () => {
     );
     const overThread = router.getStateForAction(
       fromThread,
-      settingsLinkAction(usageLink, fromThread, { phoneDrawer: true })!,
+      settingsLinkAction(usageLink, fromThread, { phoneTabs: true })!,
       options,
     )!;
     expect(names(overThread)).toEqual(["Home", "Thread", "SettingsUsage"]);
-    expect(overThread.routes[2]!.params).toMatchObject({ tab: "limits", returnToDrawer: true });
+    expect(overThread.routes[2]!.params).toMatchObject({ tab: "limits" });
 
     const fromSettings = router.getRehydratedState(
       { index: 2, routes: [{ name: "Home" }, { name: "Settings" }, { name: "SettingsAbout" }] },
@@ -64,17 +64,17 @@ describe("Settings links", () => {
     );
     const overHome = router.getStateForAction(
       fromSettings,
-      settingsLinkAction(usageLink, fromSettings, { phoneDrawer: true })!,
+      settingsLinkAction(usageLink, fromSettings, { phoneTabs: true })!,
       options,
     )!;
     expect(names(overHome)).toEqual(["Home", "SettingsUsage"]);
-    expect(overHome.routes[1]!.params).toMatchObject({ tab: "limits", returnToDrawer: true });
+    expect(overHome.routes[1]!.params).toMatchObject({ tab: "limits" });
 
     // Reopening Usage via the widget while Usage is already open stamps a fresh tabRequestId.
     const overHomeState = overHome as typeof fromSettings;
     const reopened = router.getStateForAction(
       overHomeState,
-      settingsLinkAction(usageLink, overHomeState, { phoneDrawer: true })!,
+      settingsLinkAction(usageLink, overHomeState, { phoneTabs: true })!,
       options,
     )!;
     expect(reopened.routes[1]!.key).toBe(overHome.routes[1]!.key);
@@ -90,7 +90,7 @@ describe("iPhone Workspace page links", () => {
       const linked = restoreSettingsLinkState(
         { routes: [{ name: "Home" }, { name: page }] },
         undefined,
-        { phoneDrawer: true },
+        { phoneTabs: true },
       );
       expect(names(linked!)).toEqual(["Home", page]);
     }
@@ -100,7 +100,7 @@ describe("iPhone Workspace page links", () => {
     const linked = restoreSettingsLinkState(
       { routes: [{ name: "Home" }, { name: "SettingsAbout" }] },
       undefined,
-      { phoneDrawer: true },
+      { phoneTabs: true },
     );
     expect(names(linked!)).toEqual(["Home", "Settings", "SettingsAbout"]);
   });

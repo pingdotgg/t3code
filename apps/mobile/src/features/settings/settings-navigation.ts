@@ -44,14 +44,12 @@ let nextUsageTabRequestId = 0;
 /** A fresh request id lets a repeated Usage link switch the open page's view again. */
 function usageLinkParams(params: object | undefined) {
   const tabRequestId = ++nextUsageTabRequestId;
-  return params && typeof params === "object"
-    ? { ...params, returnToDrawer: true, tabRequestId }
-    : { returnToDrawer: true, tabRequestId };
+  return params && typeof params === "object" ? { ...params, tabRequestId } : { tabRequestId };
 }
 
 export interface SettingsLinkOptions {
   /** On iPhone, Usage and the Workspace tab's pages open over Home, not under the Settings list. */
-  readonly phoneDrawer?: boolean;
+  readonly phoneTabs?: boolean;
 }
 
 /**
@@ -69,7 +67,7 @@ export function restoreSettingsLinkState(
   const first = routes.findIndex((route) => isSettingsRoute(route.name));
   if (first < 0) return state;
   const top = routes.at(-1);
-  if (options?.phoneDrawer && list < 0 && top && isHaloWorkspaceLinkPage(top.name)) {
+  if (options?.phoneTabs && list < 0 && top && isHaloWorkspaceLinkPage(top.name)) {
     const params = top.name === "SettingsUsage" ? usageLinkParams(top.params) : top.params;
     const nextRoutes = routes.slice(0, -1);
     if (!nextRoutes.some((route) => route.name === "Home")) {
@@ -129,7 +127,7 @@ export function settingsLinkAction(
 ) {
   const top = link.routes.at(-1);
   if (!current || !top || top.state || !isSettingsRoute(top.name)) return undefined;
-  if (options?.phoneDrawer && isHaloWorkspaceLinkPage(top.name)) {
+  if (options?.phoneTabs && isHaloWorkspaceLinkPage(top.name)) {
     const activeRoutes = current.routes.slice(0, current.index + 1);
     const home = activeRoutes.find((route) => route.name === "Home") ?? { name: "Home" };
     const existingUsage = activeRoutes.find((route) => route.name === top.name);

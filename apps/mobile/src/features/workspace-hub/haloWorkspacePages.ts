@@ -1,6 +1,6 @@
 import { StackActions, type NavigationState } from "@react-navigation/native";
 
-import { workspaceUsesPhoneDrawer } from "../layout/workspace/workspace-selection-store";
+import { workspaceUsesPhoneTabs } from "../layout/workspace/workspace-selection-store";
 
 /** Pages the iPhone Workspace and Usage tabs hold instead of the Settings list. */
 export type HaloWorkspacePage =
@@ -37,7 +37,7 @@ export function pushHaloWorkspacePage(navigation: PageNavigation, page: HaloWork
 /** On iPhone, opens a page that left the Settings list; elsewhere returns false. */
 export function openHaloWorkspacePage(navigation: PageNavigation, page: HaloWorkspacePage) {
   // A split view keeps these pages under the Settings list beside it.
-  if (!workspaceUsesPhoneDrawer()) return false;
+  if (!workspaceUsesPhoneTabs()) return false;
   pushHaloWorkspacePage(navigation, page);
   return true;
 }

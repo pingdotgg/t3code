@@ -51,13 +51,10 @@ import {
   useSystemWorkspaceTabBar,
 } from "./useSystemWorkspaceTabBar";
 import { openSettings } from "../../settings/settings-navigation";
-import { usePhoneWorkspaceDrawer } from "./phone-workspace-drawer-context";
-import { PhoneChatLauncher } from "./PhoneChatLauncher";
 import { WorkspaceHubScreen } from "../../workspace-hub/WorkspaceHubScreen";
 import { useHaloWorkspaceBackHeaderItems } from "./useHaloWorkspaceBack";
 import { HaloChatsScreen } from "../../chats/HaloChatsScreen";
 import { HALO_PHONE_TABS } from "./halo-phone-tabs-platform";
-import { withNativeGlassHeaderItem } from "../native-glass-header-items";
 
 const TAB_TITLES = WORKSPACE_TAB_LABELS;
 
@@ -99,7 +96,6 @@ function WorkspaceRootContent() {
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const drawer = usePhoneWorkspaceDrawer();
   const navigation = useNavigation();
   const { width: windowWidth } = useWindowDimensions();
   const { layout, startNewTask } = useAdaptiveWorkspaceLayout();
@@ -173,7 +169,6 @@ function WorkspaceRootContent() {
             width,
             sidebarNavigation,
             enabled.length,
-            Boolean(drawer),
             locale,
           ]}
           options={{
@@ -191,21 +186,7 @@ function WorkspaceRootContent() {
             ...(enabled.length === 0
               ? { headerSearchBarOptions: undefined, unstable_headerRightItems: () => [] }
               : {}),
-            unstable_headerLeftItems: () =>
-              workspaceBackItems.length > 0
-                ? workspaceBackItems
-                : drawer
-                  ? [
-                      withNativeGlassHeaderItem({
-                        type: "button",
-                        identifier: "phone-workspace-drawer",
-                        accessibilityLabel: gt`Show sidebar`,
-                        label: gt`Show sidebar`,
-                        icon: { type: "sfSymbol", name: "line.3.horizontal" },
-                        onPress: drawer.open,
-                      }),
-                    ]
-                  : [],
+            unstable_headerLeftItems: () => workspaceBackItems,
             // Beside a detail column the tab bar names the tab and the detail header the page,
             // so the sidebar keeps the brand.
             headerTitle:
@@ -223,8 +204,6 @@ function WorkspaceRootContent() {
           ) : state.selectedTab === "threads" ? (
             haloChatsTab ? (
               <HaloChatsScreen />
-            ) : drawer ? (
-              <PhoneChatLauncher />
             ) : (
               <HomeRouteScreen />
             )

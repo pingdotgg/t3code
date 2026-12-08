@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from "react";
 import {
   Platform,
   Pressable,
+  ScrollView,
   View,
   type LayoutChangeEvent,
   type NativeScrollEvent,
@@ -18,7 +19,6 @@ import { cn } from "../lib/cn";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
-import { HorizontalScrollView } from "./HorizontalScrollView";
 
 const COMPOSER_TOOLBAR_GAP = 8;
 const COMPOSER_TOOLBAR_FADE_WIDTH = 18;
@@ -251,7 +251,8 @@ export function ComposerToolbarScroller(props: {
 
   return (
     <View className="relative min-w-0 flex-1">
-      <HorizontalScrollView
+      <ScrollView
+        horizontal
         keyboardShouldPersistTaps="always"
         onContentSizeChange={handleContentSizeChange}
         onLayout={handleLayout}
@@ -268,7 +269,7 @@ export function ComposerToolbarScroller(props: {
         }}
       >
         {props.children}
-      </HorizontalScrollView>
+      </ScrollView>
       {scrollEdges.showLeftFade ? (
         <View
           className={cn(

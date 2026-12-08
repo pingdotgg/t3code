@@ -619,8 +619,8 @@ function AdaptiveWorkspaceLayoutContent(
   const projects = useProjects();
   const compactAndroidSettings =
     Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
-  // The iPhone drawer has no thread list, so its old saved filter must not pick the project.
-  const usesPhoneDrawer = Platform.OS === "ios" && deviceType === "phone" && !layout.usesSplitView;
+  // The iPhone Chat tab has no list filters, so an old saved filter must not pick the project.
+  const phoneTabs = Platform.OS === "ios" && deviceType === "phone" && !layout.usesSplitView;
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
   const handleStartNewTask = (chosenScope?: HomeProjectScope) => {
     const state = rootStackState(navigation);
@@ -649,7 +649,7 @@ function AdaptiveWorkspaceLayoutContent(
     const listFilters = saved?.threadListFilters;
     const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
     const listEnvironmentId = newTaskListEnvironmentId(listFilters?.environmentId, environments);
-    const filteredScope = usesPhoneDrawer
+    const filteredScope = phoneTabs
       ? undefined
       : resolveHomeProjectFilterScope(
           buildHomeProjectScopes({

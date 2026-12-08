@@ -1,6 +1,6 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react-native";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -9,7 +9,6 @@ import { cn } from "../../lib/cn";
 import { useSideChats } from "../../state/entities";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
-import { HorizontalScrollView } from "../../components/HorizontalScrollView";
 
 /**
  * The thread's side chats. Each opens as a normal thread, so its approvals and questions can be
@@ -39,7 +38,7 @@ export function ThreadSideChatsRow(props: {
       <Text className="text-xs text-foreground-muted">
         <T>Side chats</T>
       </Text>
-      <HorizontalScrollView showsHorizontalScrollIndicator={false} className="flex-1">
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-1">
         <View className="flex-row gap-1 pr-4">
           {sideChats.map((sideChat) => {
             const needs =
@@ -101,7 +100,7 @@ export function ThreadSideChatsRow(props: {
             );
           })}
         </View>
-      </HorizontalScrollView>
+      </ScrollView>
     </View>
   );
 }

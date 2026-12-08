@@ -111,7 +111,6 @@ const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 export type SettingsUsageRouteParams = {
   readonly tab?: string;
   readonly tabRequestId?: number;
-  readonly returnToDrawer?: boolean;
 };
 
 export function SettingsUsageRouteScreen({

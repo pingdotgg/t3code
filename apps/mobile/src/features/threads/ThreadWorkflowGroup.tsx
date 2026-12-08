@@ -14,7 +14,7 @@ import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { T, useGT, useMessages, select } from "gt-react-native";
 import { useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -35,7 +35,6 @@ import {
   type WorkflowRailTone,
 } from "./threadAgentsPresentation";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
-import { HorizontalScrollView } from "../../components/HorizontalScrollView";
 
 const RAIL_ICON = {
   working: "circle.inset.filled",
@@ -98,7 +97,8 @@ export function ThreadWorkflowGroup(props: {
           />
         </View>
         {rail.length > 0 ? (
-          <HorizontalScrollView
+          <ScrollView
+            horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerClassName="gap-2 px-4 pb-3"
           >
@@ -140,7 +140,7 @@ export function ThreadWorkflowGroup(props: {
                 />
               );
             })}
-          </HorizontalScrollView>
+          </ScrollView>
         ) : null}
         {open === undefined ? null : open.members.length === 0 ? (
           <Text

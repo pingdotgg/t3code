@@ -25,7 +25,6 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { MOBILE_MOTION } from "../../lib/designTokens";
-import { acquirePhoneDrawerSwipeBlock } from "../layout/workspace/phone-workspace-drawer-context";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { presetStopForPosition } from "./model-preset-switcher";
 
@@ -185,8 +184,6 @@ export function ModelPresetRail(props: {
     props.registerActions({ confirm, cancel });
     return () => props.registerActions(null);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disables the phone drawer swipe while the model slider is open
-  useLayoutEffect(() => acquirePhoneDrawerSwipeBlock(), []);
 
   const updateStop = (x: number) => {
     "worklet";

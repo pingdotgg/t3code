@@ -183,8 +183,8 @@ export function workspaceHasColumns() {
   }).usesSplitView;
 }
 
-/** Whether the workspace uses the phone's slide-over drawer rather than columns or Android tabs. */
-export function workspaceUsesPhoneDrawer() {
+/** Whether the workspace uses Halo's iPhone tab bar rather than columns or Android tabs. */
+export function workspaceUsesPhoneTabs() {
   if (Platform.OS !== "ios") return false;
   const metrics = currentNativeLayoutMetrics();
   return deriveDeviceType({ isPad: Platform.isPad, metrics }) === "phone" && !workspaceHasColumns();

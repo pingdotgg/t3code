@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { Pressable } from "react-native";
+import { Pressable, ScrollView } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -7,7 +7,6 @@ import type {
   HomeListFilterMenuEnvironment,
   HomeListFilterMenuProject,
 } from "./home-list-filter-menu";
-import { HorizontalScrollView } from "../../components/HorizontalScrollView";
 
 export function ThreadListFilters(props: {
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
@@ -27,7 +26,8 @@ export function ThreadListFilters(props: {
     (project) => project.key === props.selectedProjectKey,
   );
   return (
-    <HorizontalScrollView
+    <ScrollView
+      horizontal
       showsHorizontalScrollIndicator={false}
       style={{ marginHorizontal: -props.gutter, overflow: "visible" }}
       contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
@@ -101,6 +101,6 @@ export function ThreadListFilters(props: {
           <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />
         </Pressable>
       ) : null}
-    </HorizontalScrollView>
+    </ScrollView>
   );
 }
