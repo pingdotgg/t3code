@@ -1372,15 +1372,16 @@ function ThreadRouteContent(
                   machinePick.held === null
                     ? gt`Runs on ${{ machine: machinePick.sourceLabel ?? gt`This machine` }}`
                     : gt`Moves to ${{ machine: machinePick.held.label }} on next send`,
-                onPress: machinePick.interactive
-                  ? () => {
-                      void KeyboardController.dismiss({ animated: true });
-                      navigation.navigate("ThreadMachinePick", {
-                        environmentId: selectedThread.environmentId,
-                        threadId: selectedThread.id,
-                      });
-                    }
-                  : null,
+                onPress:
+                  machinePick.interactive && !composer.movingWithPick
+                    ? () => {
+                        void KeyboardController.dismiss({ animated: true });
+                        navigation.navigate("ThreadMachinePick", {
+                          environmentId: selectedThread.environmentId,
+                          threadId: selectedThread.id,
+                        });
+                      }
+                    : null,
               }
             : null
         }
@@ -1391,6 +1392,7 @@ function ThreadRouteContent(
                 from: machinePick.sourceLabel,
                 to: machinePick.held.label,
                 linksOnSend: machinePick.held.linksOnSend === true,
+                blocked: machinePick.keptMessage ? machinePick.blockReason : null,
                 onKeepHere: machinePick.keepHere,
               }
         }
@@ -1418,7 +1420,8 @@ function ThreadRouteContent(
             : composer.activeWorkStartedAt
         }
         isCompacting={composer.isCompacting}
-        compactBeforeSend={composer.compactBeforeSend}
+        // A move starts there from the handed-off history, so nothing compacts first (B6).
+        compactBeforeSend={machinePick.held === null ? composer.compactBeforeSend : null}
         runlessWorkActive={composer.runlessWorkActive}
         extensionStatuses={composer.extensionStatuses}
         providerSubagentStatus={composer.providerSubagentStatus}

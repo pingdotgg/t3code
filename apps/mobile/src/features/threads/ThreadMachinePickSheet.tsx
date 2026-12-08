@@ -64,6 +64,13 @@ export function ThreadMachinePickSheet({ route }: StaticScreenProps<MachinePickT
     close();
   };
   const picked = pick.held?.environmentId ?? null;
+  // The project choice goes once the thread or the machine it is for can no longer take a move.
+  const projectRowStillOpen =
+    projectFor !== null &&
+    pick.unavailableReason === null &&
+    (pick.rows ?? []).some(
+      (row) => row.environmentId === projectFor.environmentId && row.reason === null,
+    );
   const rows = pick.rows ?? [];
   const current = rows.find((row) => row.current);
 
@@ -132,7 +139,7 @@ export function ThreadMachinePickSheet({ route }: StaticScreenProps<MachinePickT
           )}
         </SettingsSection>
       )}
-      {projectFor === null ? null : (
+      {projectFor === null || !projectRowStillOpen ? null : (
         // The half sheet would leave the project choice below its fold.
         <View className="gap-3" onLayout={() => scrollRef.current?.scrollToEnd({ animated: true })}>
           {project.picker ??

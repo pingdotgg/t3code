@@ -48,6 +48,34 @@ export function linkedEnvironmentNames(input: {
   );
 }
 
+/**
+ * The machines an environment links to by name, and whether that is known: an environment that
+ * offers links is known only once it answered, and a missing config means nothing is known yet.
+ */
+export function linkedEnvironmentsRead(input: {
+  /** Null asks about no environment, which links nowhere. */
+  readonly environmentId: EnvironmentId | null;
+  /** This client holds the environment's server config, so it can tell whether it offers links. */
+  readonly configKnown: boolean;
+  readonly offered: boolean;
+  /** The environment's answer; null while it has not answered or asking failed. */
+  readonly links: ReadonlyArray<PeerLinkName> | null;
+  readonly environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
+}): { readonly names: ReadonlyMap<EnvironmentId, string>; readonly known: boolean } {
+  return {
+    names: linkedEnvironmentNames({
+      links: input.offered ? (input.links ?? []) : [],
+      environments: input.environments,
+    }),
+    known:
+      input.environmentId === null ||
+      (input.configKnown && (!input.offered || input.links !== null)),
+  };
+}
+
 /** The access a request opens with: the agent's suggestion, else supervised. */
 export const linkRequestDefaultAccess = (
   item: Pick<LinkRequestItem, "requestedAccess">,

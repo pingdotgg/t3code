@@ -208,6 +208,7 @@ import {
   createNewTaskDraft,
   createComposerDraftContextHistory,
   setComposerDraftContext,
+  setComposerDraftMachinePick,
   decodePersistedComposerState,
   ensureComposerDraftsLoaded,
   type ComposerDraft,
@@ -2496,7 +2497,7 @@ describe("mobile composer drafts", () => {
     });
   });
 
-  it("keeps a held machine pick through a restart and a sent message", () => {
+  it("keeps a held machine pick through a restart and a sent message", async () => {
     const draftKey = "environment-1:thread-1";
     const machinePick = {
       environmentId: EnvironmentId.make("environment-2"),
@@ -2505,10 +2506,11 @@ describe("mobile composer drafts", () => {
       linksOnSend: true as const,
     };
     // Nothing but the pick is in the draft, which would otherwise count as empty and be dropped.
-    const restored = decodePersistedComposerState({
-      schemaVersion: 1,
-      drafts: { [draftKey]: { text: "", attachments: [], machinePick } },
-    }).drafts;
+    setComposerDraftMachinePick(draftKey, machinePick);
+    await flushComposerDrafts();
+    const restored = decodePersistedComposerState(
+      JSON.parse(composerDraftFileMocks.getDocument()),
+    ).drafts;
     expect(restored[draftKey]).toEqual({ text: "", attachments: [], machinePick });
 
     const sent = clearComposerDraftContentState(

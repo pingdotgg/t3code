@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   linkableMachines,
-  linkedEnvironmentNames,
+  linkedEnvironmentsRead,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
@@ -37,10 +37,22 @@ export function useLinkedEnvironments(
   environmentId: EnvironmentId | null,
   wanted: ReadonlyArray<EnvironmentId> = [],
 ): ReadonlyMap<EnvironmentId, string> {
+  return useLinkedEnvironmentsRead(environmentId, wanted).names;
+}
+
+/**
+ * `useLinkedEnvironments`, and whether the names are known: not while this app lacks that
+ * machine's config or its list has not answered.
+ */
+export function useLinkedEnvironmentsRead(
+  environmentId: EnvironmentId | null,
+  wanted: ReadonlyArray<EnvironmentId> = [],
+): { readonly names: ReadonlyMap<EnvironmentId, string>; readonly known: boolean } {
   const { environments } = useEnvironments();
-  const offered = offersLinkedEnvironments(
-    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig,
-  );
+  const serverConfig = environments.find(
+    (environment) => environment.environmentId === environmentId,
+  )?.serverConfig;
+  const offered = offersLinkedEnvironments(serverConfig);
   const queried = offered ? environmentId : null;
   const links = useEnvironmentQuery(
     queried === null ? null : peerLinkEnvironment.names({ environmentId: queried, input: {} }),
@@ -62,8 +74,15 @@ export function useLinkedEnvironments(
     if (refreshKey !== "") refreshLacking();
   }, [refreshKey]);
   return useMemo(
-    () => linkedEnvironmentNames({ links: offered ? (links.data?.links ?? []) : [], environments }),
-    [environments, links.data, offered],
+    () =>
+      linkedEnvironmentsRead({
+        environmentId,
+        configKnown: serverConfig != null,
+        offered,
+        links: links.data?.links ?? null,
+        environments,
+      }),
+    [environmentId, serverConfig, environments, links.data, offered],
   );
 }
 

@@ -1064,6 +1064,33 @@ it("the machine chip is the composer's one machine control, just before the mode
     chip.element().getBoundingClientRect().width +
       (model as HTMLElement).getBoundingClientRect().width,
   );
+  // The chip never shrinks below its icon and padding.
+  expect((chip.element() as HTMLElement).classList).toContain("min-w-8");
+});
+
+it("a crushed machine chip still counts at its whole name, and at least its icon", () => {
+  // Styled inline: the browser tests load no Tailwind, so the chip's classes are not applied.
+  const controls = document.createElement("div");
+  controls.style.cssText = "display:flex;column-gap:4px;width:200px";
+  controls.innerHTML = `
+    <button data-composer-machine-control style="display:inline-flex;min-width:32px;max-width:48px;padding:0 8px;flex-shrink:1">
+      <span data-composer-control-label style="display:block;overflow:hidden;white-space:nowrap;max-width:160px">Render scenarios box</span>
+    </button>
+    <button data-chat-provider-model-picker style="min-width:52px;width:100px;flex-shrink:0">Model</button>`;
+  document.body.append(controls);
+  try {
+    const machine = controls.querySelector<HTMLElement>("[data-composer-machine-control]")!;
+    const label = machine.querySelector<HTMLElement>("[data-composer-control-label]")!;
+    const measured = measureRestingComposerControls(controls)!;
+    // Natural: the crushed chip plus what its name lost; minimum: only its icon and padding.
+    expect(measured.naturalFixedWidth).toBeCloseTo(
+      machine.getBoundingClientRect().width + label.scrollWidth - label.clientWidth + 4 + 100,
+      0,
+    );
+    expect(measured.minimumFixedWidth).toBe(32 + 4 + 52);
+  } finally {
+    controls.remove();
+  }
 });
 
 it("Keep it here and picking this machine both clear the pick", async () => {

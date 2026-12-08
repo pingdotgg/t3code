@@ -260,6 +260,8 @@ export interface ThreadDetailScreenProps {
     readonly from: string | null;
     readonly to: string;
     readonly linksOnSend: boolean;
+    /** Why the next send cannot move the thread, said in place of where it would go. */
+    readonly blocked: string | null;
     readonly onKeepHere: () => void;
   } | null;
   readonly canOperateThread: boolean;
@@ -869,10 +871,13 @@ function ThreadDetailBody(
       : {
           key: "machine-pick",
           icon: "arrow.left.arrow.right",
-          label: machinePickNotice.linksOnSend
-            ? `${gt`Moves to ${{ machine: machinePickNotice.to }} on next send`} · ${gt`links both machines with full access`}`
-            : gt`Moves to ${{ machine: machinePickNotice.to }} on next send`,
-          lines: 2,
+          label:
+            machinePickNotice.blocked ??
+            (machinePickNotice.linksOnSend
+              ? `${gt`Moves to ${{ machine: machinePickNotice.to }} on next send`} · ${gt`links both machines with full access`}`
+              : gt`Moves to ${{ machine: machinePickNotice.to }} on next send`),
+          // The link disclosure is never cut off on a narrow phone.
+          lines: 3,
           accessibilityLabel: [
             gt`Moves to another machine on next send`,
             `${machinePickNotice.from ?? gt`This machine`} → ${machinePickNotice.to}`,
@@ -883,7 +888,8 @@ function ThreadDetailBody(
           action: {
             label: gt`Keep it here`,
             accessibilityLabel: gt`Keep it here`,
-            disabled: false,
+            // The message is already on its way; keeping the thread here now would not stop it.
+            disabled: (props.composerLockedReason ?? null) !== null,
             onPress: machinePickNotice.onKeepHere,
           },
         };

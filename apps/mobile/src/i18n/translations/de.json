@@ -314,7 +314,7 @@
     " vollen Zugriff."
   ],
   "27a7a3673418f3a2": ["mTalk auf ", ["machine"], " aktualisieren"],
-  "f922ff76358c424b": "Dieses Gerät kann diese Maschinen nicht verknüpfen.",
+  "f922ff76358c424b": "Dieses Gerät kann diese Rechner nicht verknüpfen.",
   "bb7a0958be9b43a3": [["source"], " hat keine Adresse für ", ["machine"], "."],
   "b3266b70fd76bdac": [
     ["machine"],
@@ -331,7 +331,7 @@
   "78349fbf7367875f": "Verwirf zuerst den Hinweis zur fehlgeschlagenen Verschiebung.",
   "fef001af6be403b4": ["Diese App darf auf ", ["machine"], " keine Threads verschieben."],
   "83de9b2ccc8fe5dd": "Dieser Thread kann gerade auf keinen anderen Rechner verschoben werden.",
-  "d319d23e67468719": "Diese Maschinen konnten nicht verknüpft werden. Versuche es erneut.",
+  "d319d23e67468719": "Diese Rechner konnten nicht verknüpft werden. Versuche es erneut.",
   "903dd0af9be69c75": ["Keine Adresse erreicht ", ["machine"], "."],
   "380320b1296dc6f1": "Die Verknüpfung wurde unterbrochen.",
   "1ba1efcf8735fb92": [
@@ -11232,7 +11232,7 @@
   "172c38e93cdcebc6": "Wird geschlossen...",
   "dbf30432626b9014": ["Wechselt beim nächsten Senden zu ", ["machine"]],
   "0b96bf612968d405": "verknüpft beide Rechner mit vollem Zugriff",
-  "bcf1025a64468ca6": "Wechselt beim nächsten Senden auf eine andere Maschine",
+  "bcf1025a64468ca6": "Wechselt beim nächsten Senden auf einen anderen Rechner",
   "26ae99e654c28a70": "Dieser Rechner",
   "7741c39a6118bd1b": "Hier behalten",
   "f65f3bee24798a3c": "Reagiert nicht auf Stopp",

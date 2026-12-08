@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   linkableMachines,
-  linkedEnvironmentNames,
+  linkedEnvironmentsRead,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
 import { linkBackOffer, type LinkBackOffer } from "@t3tools/client-runtime/link-batch";
@@ -86,13 +86,13 @@ export function useLinkedEnvironmentsRead(
     if (queried === null || wanted === undefined) return;
     peerLinkEnvironment.refreshNamesLacking(registry, queried, [wanted]);
   }, [registry, queried, wanted]);
-  return {
-    names: linkedEnvironmentNames({
-      links: offered ? (links.data?.links ?? []) : [],
-      environments: identities,
-    }),
-    known: environmentId === null || (configKnown && (!offered || links.data !== null)),
-  };
+  return linkedEnvironmentsRead({
+    environmentId,
+    configKnown,
+    offered,
+    links: links.data?.links ?? null,
+    environments: identities,
+  });
 }
 
 export function usePeerLinkHosts() {

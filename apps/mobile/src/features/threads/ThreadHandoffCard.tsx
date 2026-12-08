@@ -1,6 +1,5 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
-import { failedMoveRetriedBySending } from "@t3tools/client-runtime/machine-pick";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -166,9 +165,9 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
 
   // A move that carries the user's message waits behind the queue, and removing it drops the message.
   const carriesMessage = handoff.state === "pending" && handoff.message !== undefined;
-  // Trying a failed move again from here would move it without the message it carried; this app
-  // does not take that message back yet.
-  const returnsMessage = failedMoveRetriedBySending(handoff);
+  // A failed move's message waits on the server until desktop or web takes it back; until then a
+  // move without it is refused, and once taken back the move can be tried again from here.
+  const returnsMessage = handoff.state === "failed" && handoff.message !== undefined;
   const title =
     handoff.state === "pending"
       ? carriesMessage

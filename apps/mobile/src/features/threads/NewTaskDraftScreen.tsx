@@ -1070,9 +1070,11 @@ export function NewTaskDraftScreen(props: {
             connectionState === "connected"
               ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
               : gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`,
-          onPress: isComposerInteractionLocked
-            ? null
-            : () => openContextPicker("NewTaskEnvironment"),
+          // One machine leaves nothing to choose: the chip is its name alone.
+          onPress:
+            isComposerInteractionLocked || flow.environments.length <= 1
+              ? null
+              : () => openContextPicker("NewTaskEnvironment"),
         }}
         canOperateThread={canOperate}
         selectedThread={thread}

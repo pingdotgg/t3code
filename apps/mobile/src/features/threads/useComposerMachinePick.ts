@@ -43,6 +43,7 @@ import {
   peerLinkListsAtom,
   useLinkableMachines,
   useLinkedEnvironments,
+  useLinkedEnvironmentsRead,
   useMachineUrls,
 } from "../../state/peerLinks";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
@@ -310,11 +311,7 @@ export function useComposerMachinePick(input: {
 
   // The machines the picked one can read threads on; unknown while this app cannot ask it.
   const targetId = held?.environmentId ?? null;
-  const targetLinks = useLinkedEnvironments(targetId);
-  const targetKnown =
-    targetId !== null &&
-    environments.find((environment) => environment.environmentId === targetId)?.connection.phase ===
-      "connected";
+  const { names: targetLinks, known: targetKnown } = useLinkedEnvironmentsRead(targetId);
   /** Why a thread chip in the message cannot go with it to the picked machine. */
   const strandedThreadReason = (
     text: string,
@@ -355,7 +352,7 @@ export function useComposerMachinePick(input: {
   /** Links both machines with full access when the pick needs it; resolves to why not, or null. */
   const linkBeforeSend = async (): Promise<string | null> => {
     if (held === null || held.linksOnSend !== true || sourceId === null) return null;
-    return linkPickOnSend({
+    const failure = await linkPickOnSend({
       pick: held,
       source: { environmentId: sourceId, label: sourceLabel ?? "", urls: sourceUrls },
       there: linkable.find(
@@ -366,6 +363,9 @@ export function useComposerMachinePick(input: {
       unlink: (environmentId, request) => unlink({ environmentId, input: request }),
       resolve: m,
     });
+    // The machines are asked again, so one now linked no longer reads as linked on send.
+    linkedQuery.refresh();
+    return failure;
   };
 
   const startMove = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
@@ -471,6 +471,8 @@ export function useComposerMachinePick(input: {
     blockReason,
     blockReasonNow,
     unavailableReason,
+    /** A failed move still holds its message, so a move-send is refused until it comes back. */
+    keptMessage,
     strandedThreadReason,
     moveWithMessage,
     pickRow,

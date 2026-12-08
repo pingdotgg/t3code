@@ -45,6 +45,24 @@ function providerModelPickerNaturalWidth(picker: HTMLElement): number {
   return naturalWidth + elementInlineMarginWidth(picker);
 }
 
+/** The machine chip as wide as its whole name, unless a narrow composer shows only its icon. */
+function machineControlNaturalWidth(machine: HTMLElement): number {
+  const renderedWidth = machine.getBoundingClientRect().width;
+  if (renderedWidth === 0) return 0;
+  const label = machine.querySelector<HTMLElement>("[data-composer-control-label]");
+  const hiddenLabelWidth =
+    label && getComputedStyle(label).position !== "absolute"
+      ? Math.max(
+          0,
+          Math.min(
+            label.scrollWidth,
+            Number.parseFloat(getComputedStyle(label).maxWidth) || Infinity,
+          ) - label.clientWidth,
+        )
+      : 0;
+  return renderedWidth + hiddenLabelWidth + elementInlineMarginWidth(machine);
+}
+
 function providerModelPickerMinimumWidth(picker: HTMLElement): number {
   const minWidth = Number.parseFloat(getComputedStyle(picker).minWidth) || 0;
   return minWidth + elementInlineMarginWidth(picker);
@@ -87,7 +105,8 @@ export function measureRestingComposerControls(
   const separatorWidth = separator ? elementOuterWidth(separator) : 0;
   // The machine chip sits before the model picker and never folds into the overflow menu.
   const machine = controls.querySelector<HTMLElement>("[data-composer-machine-control]");
-  const machineAndGapWidth = machine ? elementOuterWidth(machine) + gap : 0;
+  const machineNaturalWidth = machine ? machineControlNaturalWidth(machine) + gap : 0;
+  const machineMinimumWidth = machine ? providerModelPickerMinimumWidth(machine) + gap : 0;
   const overflow = controls.querySelector<HTMLElement>("[data-resting-controls-overflow]");
   const separatorAndGapWidth = separatorWidth > 0 ? separatorWidth + gap : 0;
   const blocks = Array.from(controls.querySelectorAll<HTMLElement>("[data-resting-block]"));
@@ -96,11 +115,11 @@ export function measureRestingComposerControls(
     gap,
     naturalFixedWidth:
       (picker ? providerModelPickerNaturalWidth(picker) : elementOuterWidth(leadingControl)) +
-      machineAndGapWidth +
+      machineNaturalWidth +
       separatorAndGapWidth,
     minimumFixedWidth:
       (picker ? providerModelPickerMinimumWidth(picker) : elementOuterWidth(leadingControl)) +
-      machineAndGapWidth +
+      machineMinimumWidth +
       separatorAndGapWidth,
     blockWidths: widths.map((width) => width.natural),
     iconOnlyBlockWidths: widths.map((width) => width.iconOnly),

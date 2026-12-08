@@ -1005,7 +1005,7 @@ it("with no other machine, the composer names the thread's machine without offer
     document.querySelector('[data-chat-composer-footer-controls="true"]')!,
   );
   await expect.element(footer.getByText("Render scenarios")).toBeVisible();
-  await expect.element(page.getByRole("combobox", { name: "Run on" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("combobox", { name: /^Run on/ })).not.toBeInTheDocument();
 });
 
 it("a machine with no provider still shows the machine chip beside the provider notice", async () => {
@@ -1032,7 +1032,7 @@ it("a machine with no provider still shows the machine chip beside the provider 
   await vi.waitFor(() => {
     const footer = document.querySelector('[data-chat-composer-footer-controls="true"]');
     expect(footer?.querySelector('[data-chat-provider-unavailable="true"]')).toBeTruthy();
-    expect(footer?.querySelector("[data-composer-machine-control]")?.textContent).toBe(
+    expect(footer?.querySelector("[data-composer-machine-control]")?.textContent).toContain(
       "Render scenarios",
     );
   });

@@ -1123,7 +1123,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
-                  {machineControl}
+                  {/* The one-row composer gives the chip up first when compaction and files fill it. */}
+                  {!compactEditor.isExpanded &&
+                  compactControl !== null &&
+                  stripAttachments.length > 0
+                    ? null
+                    : machineControl}
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationStartAction

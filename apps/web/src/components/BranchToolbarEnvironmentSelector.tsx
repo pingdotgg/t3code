@@ -60,6 +60,9 @@ function MachineLabel({ children }: { children: ReactNode }) {
   );
 }
 
+// Never narrower than its icon and padding, so a crowded footer cannot crush it under a neighbour.
+const machineMinWidthClass = (size: ComposerControlSize) => (size === "xs" ? "min-w-7" : "min-w-8");
+
 const machineIconClass = (size: ComposerControlSize) =>
   cn("shrink-0", size === "xs" ? "size-3" : "size-4 sm:size-3.5");
 
@@ -110,16 +113,20 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
     const lockedRow = (
       <span
         className={cn(
-          "inline-flex h-7 min-w-0 max-w-full shrink items-center border border-transparent text-muted-foreground",
+          "inline-flex h-7 max-w-full shrink items-center border border-transparent text-muted-foreground",
+          machineMinWidthClass(size),
           size === "xs" ? "gap-1.5 px-1.75 text-sm sm:h-6 sm:text-xs" : "gap-1.5 px-2 sm:text-sm",
         )}
         data-composer-machine-control
       >
-        <EnvironmentMachineIcon
-          kind={activeEnvironment?.machine ?? "server"}
-          className={machineIconClass(size)}
-        />
-        <MachineLabel>{activeEnvironment?.label ?? gt`Run on`}</MachineLabel>
+        <span className="sr-only">{gt`Runs on ${{ machine: activeEnvironment?.label ?? "" }}`}</span>
+        <span aria-hidden className="contents">
+          <EnvironmentMachineIcon
+            kind={activeEnvironment?.machine ?? "server"}
+            className={machineIconClass(size)}
+          />
+          <MachineLabel>{activeEnvironment?.label ?? gt`Run on`}</MachineLabel>
+        </span>
       </span>
     );
     return (
@@ -146,7 +153,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         render={
           <ComposerSelectControl
             size={size}
-            className="min-w-0 max-w-full shrink"
+            className={cn("max-w-full shrink", machineMinWidthClass(size))}
             aria-label={gt`Run on: ${{ machine: autoEnvironmentLabel ?? activeEnvironment?.label ?? "" }}`}
             data-composer-shortcut="composer.host"
             data-composer-machine-control
@@ -268,7 +275,7 @@ function MachinePickSelect(props: {
         render={
           <ComposerSelectControl
             size={props.size}
-            className="min-w-0 max-w-full shrink"
+            className={cn("max-w-full shrink", machineMinWidthClass(props.size))}
             aria-label={
               control.pickedLabel === null
                 ? gt`Run on: ${{ machine: current?.label ?? "" }}`

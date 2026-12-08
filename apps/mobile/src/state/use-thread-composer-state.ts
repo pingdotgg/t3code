@@ -85,6 +85,7 @@ import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationMessage } from "./pending-thread-creation";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
 import type { ComposerMachinePick } from "../features/threads/useComposerMachinePick";
+import type { HeldMachinePick } from "@t3tools/client-runtime/machine-pick";
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentUploadsAtom,
@@ -100,6 +101,7 @@ import {
   isFreshSessionPending,
   mergeComposerDraftContent,
   removeComposerDraftAttachment,
+  sameComposerDraftState,
   scheduleUnusedComposerAttachmentCleanup,
   setComposerDraftText,
   setFreshSessionPending,
@@ -226,6 +228,28 @@ export function useThreadDraftForThread(input: {
   };
 }
 
+/**
+ * Threads whose message is moving them to a picked machine, app-wide, so a screen that is left
+ * and reopened meanwhile still waits for that send and never starts a second one.
+ */
+const machineMoveSendsAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("thread-composer:machine-move-sends"),
+);
+
+function beginMachineMoveSend(threadKey: string): boolean {
+  const sending = appAtomRegistry.get(machineMoveSendsAtom);
+  if (sending.has(threadKey)) return false;
+  appAtomRegistry.set(machineMoveSendsAtom, new Set([...sending, threadKey]));
+  return true;
+}
+
+function endMachineMoveSend(threadKey: string): void {
+  const sending = new Set(appAtomRegistry.get(machineMoveSendsAtom));
+  sending.delete(threadKey);
+  appAtomRegistry.set(machineMoveSendsAtom, sending);
+}
+
 export function useThreadComposerState(input: {
   readonly workspaceMissing?: boolean;
   /** A machine held for this thread's next message, which then moves the thread there. */
@@ -266,8 +290,7 @@ export function useThreadComposerState(input: {
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
   const savingQueuedEditRef = useRef(false);
   const startingSideChatRef = useRef(false);
-  // The thread whose message is moving it to a picked machine; its composer waits meanwhile.
-  const [movingThreadKey, setMovingThreadKey] = useState<string | null>(null);
+  const movingThreadKeys = useAtomValue(machineMoveSendsAtom);
 
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
@@ -845,11 +868,10 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    // A held machine pick turns the next message turn into the move; answers, approval
-    // redirects, queued edits, `/clear`, `/side` and `/feedback` stay here.
-    const machinePick = input.machinePick ?? null;
-    if (beforeDispatch === undefined && machinePick?.held != null) {
-      const pick = machinePick.held;
+    const sendWithMachinePick = async (
+      machinePick: NonNullable<typeof input.machinePick>,
+      pick: HeldMachinePick,
+    ): Promise<null> => {
       const reason = machinePick.blockReason === null ? null : await machinePick.blockReasonNow();
       if (reason !== null) {
         setThreadComposerError(threadKey, reason);
@@ -863,11 +885,8 @@ export function useThreadComposerState(input: {
         // The reason asked about was for a pick that is gone.
         return null;
       }
-      if (
-        current.text !== draft.text ||
-        current.attachments.length !== attachments.length ||
-        current.attachments.some((attachment, index) => attachment.id !== attachments[index]?.id)
-      ) {
+      // Text, context, model and modes are all read from the snapshot taken before the wait.
+      if (!sameComposerDraftState(current, draft)) {
         setThreadComposerError(
           threadKey,
           m(msg("Draft changed while preparing this message. Review it and send again.")),
@@ -882,9 +901,7 @@ export function useThreadComposerState(input: {
       }
       onWillEnqueue?.();
       clearThreadComposerError(threadKey);
-      // The draft keeps the message until the server has it, so a closed app loses nothing;
-      // the composer is locked meanwhile so the draft stays what was sent.
-      setMovingThreadKey(threadKey);
+      // The draft keeps the message until the server has it, so a closed app loses nothing.
       const messageId = MessageId.make(makeQueuedMessageMetadata().messageId);
       const moved = await settlePromise(async () => {
         const prepared = await Effect.runPromise(
@@ -924,7 +941,6 @@ export function useThreadComposerState(input: {
           },
         );
       });
-      setMovingThreadKey(null);
       const result = AsyncResult.isSuccess(moved)
         ? moved.value
         : {
@@ -935,13 +951,41 @@ export function useThreadComposerState(input: {
           };
       // The server has the message: it runs on the other machine, or a failed move keeps it for
       // desktop or web. Either way it never shows in this thread, so nothing anchors to it here.
+      // Only the draft this send took is this send's to clear.
       if (result.outcome === "moving" || result.outcome === "kept") {
-        clearComposerDraftContent(threadKey);
+        if (sameComposerDraftState(getComposerDraftSnapshot(threadKey), draft)) {
+          clearComposerDraftContent(threadKey);
+        }
         return null;
       }
       // Not taken, or not known to be: the message stays in the draft, with why.
       setThreadComposerError(threadKey, result.reason);
       return null;
+    };
+
+    // While a queued message waits to move the thread, the thread takes no other message: one
+    // sent now would be left behind on a copy that only reads once it moves (D6).
+    const queuedMove = thread.handoff;
+    if (queuedMove?.state === "pending" && queuedMove.message !== undefined) {
+      setThreadComposerError(
+        threadKey,
+        m(msg`Moving to ${{ machine: queuedMove.label }} after this turn`),
+      );
+      return null;
+    }
+
+    // A held machine pick turns the next message turn into the move; answers, approval
+    // redirects, queued edits, `/clear`, `/side` and `/feedback` stay here.
+    const machinePick = input.machinePick ?? null;
+    if (beforeDispatch === undefined && machinePick?.held != null) {
+      // Held from the first wait to the end, across leaving and reopening the thread, so nothing
+      // else edits or sends this draft meanwhile.
+      if (!beginMachineMoveSend(threadKey)) return null;
+      try {
+        return await sendWithMachinePick(machinePick, machinePick.held);
+      } finally {
+        endMachineMoveSend(threadKey);
+      }
     }
 
     if (beforeDispatch !== undefined) {
@@ -1195,6 +1239,6 @@ export function useThreadComposerState(input: {
     onSendMessage,
     onSendCommand,
     sideChatUnavailableReason,
-    movingWithPick: movingThreadKey !== null && movingThreadKey === selectedThreadKey,
+    movingWithPick: selectedThreadKey !== null && movingThreadKeys.has(selectedThreadKey),
   };
 }

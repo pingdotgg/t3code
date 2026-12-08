@@ -77,6 +77,7 @@ const state = vi.hoisted(() => ({
     interactionMode: "default",
     runtime: null,
     latestRun: null as unknown,
+    handoff: null as unknown,
   },
 }));
 
@@ -212,6 +213,7 @@ vi.mock("./use-composer-drafts", async () => {
     isFreshSessionPending: () => state.freshPending,
     setFreshSessionPending: state.setFreshPending,
     clearComposerDraftContent: state.clearDraft,
+    sameComposerDraftState: (a: unknown, b: unknown) => a === b,
     clearComposerDraft: state.clearDraft,
     setComposerDraftText: (_key: string, text: string) => {
       state.draft.text = text;
@@ -247,6 +249,8 @@ vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError:
 
 import { Alert } from "react-native";
 import { useThreadComposerState } from "./use-thread-composer-state";
+import { prepareTurnAttachments } from "../lib/attachmentUpload";
+import * as Effect from "effect/Effect";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
 import { questionAttachmentDraftKey } from "./question-attachments";
 import { startQuestionImagePreparation } from "./question-attachment-preparation";
@@ -269,6 +273,7 @@ beforeEach(() => {
   state.compactModel = null;
   state.compactDueAt = "";
   state.thread.latestRun = null;
+  state.thread.handoff = null;
   state.projection = null;
   state.serverConfig = {
     providers: [{ instanceId: "codex", driver: "codex", enabled: true }],
@@ -598,6 +603,94 @@ describe("mobile task permissions", () => {
     expect(moveWithMessage.mock.calls[0]![0]).toMatchObject({ text: "Carry on there" });
     expect(draftAtMove).toBe("Carry on there");
     expect(state.clearDraft).toHaveBeenCalledOnce();
+    expect(state.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("a move-send that cannot go, or did not, starts nothing or keeps the draft", async () => {
+    state.grantedEnvironments.add("secondary");
+    const held = { environmentId: EnvironmentId.make("studio"), label: "Studio" };
+    const moved = vi.fn(async () => ({ outcome: "moving" as const, reason: "" }));
+    const sendWith = async (
+      pick: Partial<NonNullable<Parameters<typeof useThreadComposerState>[0]["machinePick"]>>,
+    ) => {
+      state.draft = {
+        ...state.draft,
+        text: "Carry on there",
+        machinePick: held,
+      } as typeof state.draft;
+      state.clearDraft.mockClear();
+      const composer = useThreadComposerState({
+        ...NO_SIDE_CHATS,
+        machinePick: {
+          held,
+          blockReason: null,
+          blockReasonNow: async () => null,
+          strandedThreadReason: () => null,
+          moveWithMessage: moved,
+          ...pick,
+        },
+      });
+      expect(await composer.onSendMessage()).toBeNull();
+    };
+    const blocked = { blockReason: "Checking Studio…" };
+
+    // Refused, or the pick or draft changed while the machines were asked again.
+    await sendWith({ ...blocked, blockReasonNow: async () => "Studio stopped answering." });
+    await sendWith({
+      ...blocked,
+      blockReasonNow: async () => {
+        state.draft = {
+          ...state.draft,
+          machinePick: { ...held, environmentId: "box" },
+        } as typeof state.draft;
+        return null;
+      },
+    });
+    await sendWith({
+      ...blocked,
+      blockReasonNow: async () => {
+        state.draft = { ...state.draft, runtimeMode: "approval-required" };
+        return null;
+      },
+    });
+    // A thread chip the machine cannot read.
+    await sendWith({ strandedThreadReason: () => "Studio can't read it." });
+    expect(moved).not.toHaveBeenCalled();
+    // Files that could not be prepared.
+    vi.mocked(prepareTurnAttachments).mockReturnValueOnce(
+      Effect.succeed({ status: "abandoned" }) as never,
+    );
+    await sendWith({});
+    expect(moved).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
+
+    // Not taken, or not known to be: the message stays.
+    for (const outcome of ["failed", "unknown"] as const) {
+      await sendWith({ moveWithMessage: async () => ({ outcome, reason: "No." }) });
+      expect(state.clearDraft).not.toHaveBeenCalled();
+    }
+    // A newer draft written while an older send was moving is not that send's to clear.
+    await sendWith({
+      moveWithMessage: async () => {
+        state.draft = { ...state.draft, text: "A newer message" };
+        return { outcome: "moving" as const, reason: "" };
+      },
+    });
+    expect(state.clearDraft).not.toHaveBeenCalled();
+    await sendWith({ moveWithMessage: moved });
+    expect(state.clearDraft).toHaveBeenCalledOnce();
+  });
+
+  it("takes no message while a queued one waits to move the thread", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.thread.handoff = {
+      state: "pending",
+      handoffId: "h1",
+      environmentId: "studio",
+      label: "Studio",
+      message: { messageId: "m1" },
+    };
+    expect(await useThreadComposerState(NO_SIDE_CHATS).onSendMessage()).toBeNull();
     expect(state.enqueue).not.toHaveBeenCalled();
   });
 

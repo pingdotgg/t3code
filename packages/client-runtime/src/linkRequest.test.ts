@@ -11,6 +11,7 @@ import {
   ANOTHER_ADDRESS,
   linkableMachines,
   linkedEnvironmentNames,
+  linkedEnvironmentsRead,
   linkRequestAnswerInput,
   linkRequestDisplay,
   linkRequestFailureMessage,
@@ -360,6 +361,38 @@ describe("linkedEnvironmentNames", () => {
         [unsaved, "Office box"],
       ]),
     );
+  });
+});
+
+describe("linkedEnvironmentsRead", () => {
+  const box = EnvironmentId.make("environment-box");
+  const vps = EnvironmentId.make("environment-vps");
+  const read = (overrides: Partial<Parameters<typeof linkedEnvironmentsRead>[0]>) =>
+    linkedEnvironmentsRead({
+      environmentId: box,
+      configKnown: true,
+      offered: true,
+      links: null,
+      environments: [],
+      ...overrides,
+    });
+
+  it("is not known while the machine has not answered or its config is unknown", () => {
+    // Loading, or the list failed: nothing here can say the machine cannot read a thread.
+    expect(read({})).toEqual({ names: new Map(), known: false });
+    expect(read({ configKnown: false, links: [] }).known).toBe(false);
+  });
+
+  it("is known once the machine answered, or when it offers no links", () => {
+    expect(read({ links: [{ environmentId: vps, label: "VPS" }] })).toEqual({
+      names: new Map([[vps, "VPS"]]),
+      known: true,
+    });
+    expect(read({ offered: false, links: [{ environmentId: vps, label: "VPS" }] })).toEqual({
+      names: new Map(),
+      known: true,
+    });
+    expect(read({ environmentId: null, configKnown: false }).known).toBe(true);
   });
 });
 
