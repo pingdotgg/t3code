@@ -2,6 +2,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 import { useEffect, useEffectEvent } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { resolveChatShortcutCommand, type ShortcutMatchContext } from "../../keybindings";
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
 import {
   preventRepeatedTerminalCloseShortcut,
@@ -54,7 +55,7 @@ function isInsidePortalledPopup(target: Element): boolean {
 }
 
 function trackPopupOwner(target: EventTarget | null) {
-  if (!(target instanceof Element) || target.hasAttribute("data-base-ui-focus-guard")) return;
+  if (!isElementOfAnyWindow(target) || target.hasAttribute("data-base-ui-focus-guard")) return;
   const pane = target.closest("[data-side-chat-pane]");
   if (pane === null && isInsidePortalledPopup(target)) return;
   popupOwner = pane && embeddedPanes.has(pane) ? pane : null;
@@ -78,13 +79,13 @@ export function isSideChatShortcutTarget(target: EventTarget | null): boolean {
  */
 export function isSideChatCommandTarget(target: EventTarget | null): boolean {
   return (
-    target instanceof Element &&
+    isElementOfAnyWindow(target) &&
     (target.closest("[data-side-chat-pane]") !== null || isInsideComposerFloatingLayer(target))
   );
 }
 
 function sideChatOwnerFor(target: EventTarget | null): Element | null {
-  if (!(target instanceof Element)) return null;
+  if (!isElementOfAnyWindow(target)) return null;
   const pane = target.closest("[data-side-chat-pane]");
   if (pane) return pane;
   return popupOwner?.isConnected &&

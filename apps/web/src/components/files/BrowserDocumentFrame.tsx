@@ -459,8 +459,10 @@ export function HtmlRenderDocument(props: {
     const onMessage = (event: MessageEvent) => {
       if (event.source === frame.contentWindow) onFrameMessage(frame, event);
     };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    // A frame in a thread pop-out posts to the pop-out's window.
+    const view = frame.ownerDocument.defaultView ?? window;
+    view.addEventListener("message", onMessage);
+    return () => view.removeEventListener("message", onMessage);
   }, [frameRef]);
   return (
     <>

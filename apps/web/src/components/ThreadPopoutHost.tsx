@@ -3,7 +3,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
@@ -27,12 +27,14 @@ import {
   useThreadPopoutStore,
   type ThreadPopout,
 } from "../threadPopoutStore";
-import ChatView from "./ChatView";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { PortalContainerContext } from "./ui/portal-container";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
+
+// Loaded with the first pop-out, so pages without a chat do not download it.
+const ChatView = lazy(() => import("./ChatView"));
 
 function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   const navigate = useNavigate();
@@ -99,12 +101,14 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
           <SharedTooltipProvider>
             <BackgroundThreadContext value>
               <ComposerHandleContext value={null}>
-                <ChatView
-                  environmentId={threadRef.environmentId}
-                  threadId={threadRef.threadId}
-                  routeKind="server"
-                  embedded={panel}
-                />
+                <Suspense fallback={null}>
+                  <ChatView
+                    environmentId={threadRef.environmentId}
+                    threadId={threadRef.threadId}
+                    routeKind="server"
+                    embedded={panel}
+                  />
+                </Suspense>
               </ComposerHandleContext>
             </BackgroundThreadContext>
           </SharedTooltipProvider>

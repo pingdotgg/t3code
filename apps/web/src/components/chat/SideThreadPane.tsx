@@ -221,7 +221,8 @@ export default function SideThreadPane(props: {
         <p className="p-3 text-xs text-muted-foreground">
           <T>Could not load this thread</T>
         </p>
-      ) : (renderState === "loading" || renderState === "failed") && thread === null ? null : poppedOut ? (
+      ) : (renderState === "loading" || renderState === "failed") &&
+        thread === null ? null : poppedOut ? (
         <PoppedOutThreadState threadRef={threadRef} />
       ) : (
         <BackgroundThreadContext value>

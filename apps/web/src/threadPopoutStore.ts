@@ -126,14 +126,23 @@ function mirrorDocumentStyles(child: Document): () => void {
 
 /**
  * A node made by another window's document is not an instance of this page's `Element`, which
- * breaks `instanceof` checks across the app and its libraries. React makes nodes with its
- * container's `ownerDocument`, so the container reports this page's document: nodes are made
- * here and adopted into the pop-out when React inserts them.
+ * breaks `instanceof` checks across the app and its libraries. React, and libraries that portal
+ * into a node of their own, make nodes with the document they draw in. The pop-out's document
+ * makes them with this page's document instead, and adopts them when they are inserted.
  */
+function makeNodesWithThisDocument(child: Document): void {
+  Object.defineProperties(child, {
+    createElement: { value: document.createElement.bind(document) },
+    createElementNS: { value: document.createElementNS.bind(document) },
+    createTextNode: { value: document.createTextNode.bind(document) },
+    createComment: { value: document.createComment.bind(document) },
+    createDocumentFragment: { value: document.createDocumentFragment.bind(document) },
+  });
+}
+
 function createPopoutContainer(child: Document): HTMLElement {
   const container = document.createElement("div");
   child.body.appendChild(container);
-  Object.defineProperty(container, "ownerDocument", { value: document });
   return container;
 }
 
@@ -182,12 +191,14 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void
     const child = window.open("about:blank", name, "popup");
     if (child === null) return;
     pendingWindow = child;
+    makeNodesWithThisDocument(child.document);
     const stopMirroringStyles = mirrorDocumentStyles(child.document);
     // A window closed while its styles load never reports them as loaded.
     const closed = new Promise<"closed">((resolve) => {
       child.addEventListener("pagehide", () => resolve("closed"), { once: true });
     });
-    if ((await Promise.race([stylesLoaded(child.document), closed])) === "closed") {
+    const loaded = await Promise.race([stylesLoaded(child.document), closed]);
+    if (loaded === "closed" || cancelled || child.closed) {
       stopMirroringStyles();
       return;
     }

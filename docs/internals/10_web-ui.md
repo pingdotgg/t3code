@@ -70,12 +70,13 @@ for the main window while a pop-out is open. A browser has no such switch.
 
 The code runs in one window and the nodes live in another, so:
 
-- React makes nodes with its container's `ownerDocument`. The pop-out's containers report the
-  main document, so nodes are made there and adopted into the pop-out. They stay instances of the
-  main window's `Element`, and `instanceof` checks keep working. Events do not: a key pressed in a
-  pop-out is a `KeyboardEvent` of that window.
+- The pop-out's document makes its nodes with the main document's `createElement` and similar
+  methods, so nodes that React or a library makes stay instances of the main window's `Element`, and
+  `instanceof` checks keep working. Markup parsed from `innerHTML` and events do not: a key pressed
+  in a pop-out is a `KeyboardEvent` of that window. Key routing uses `isElementOfAnyWindow()`.
 - The globals `window` and `document` are the main window's. Code a pop-out can show reads sizes,
   selection, focus and listeners from `useOwnerWindow()` or from an element's `ownerDocument`.
+  A shortcut scope a pop-out registers passes its window as `view`.
 - Every portal mounts in `usePortalContainer()`. The `components/ui` popups already do. A bare
   `createPortal(…, document.body)` opens in the main window.
 - Toasts and the dialog hosts in the root route stay in the main window.
