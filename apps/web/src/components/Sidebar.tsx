@@ -80,6 +80,7 @@ import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/th
 
 import {
   CheckIcon,
+  ListChecksIcon,
   ChevronDownIcon,
   FolderIcon,
   FolderPlusIcon,
@@ -1060,6 +1061,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const [selectingThreads, setSelectingThreads] = useState(false);
+  const selectedKeys = useThreadSelectionStore((s) => s.selectedThreadKeys);
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -1743,6 +1746,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
+  const toggleSelectableThread = (threadRef: ScopedThreadRef) => {
+    const threadKey = scopedThreadKey(threadRef);
+    if (
+      !settledThreadKeys.has(threadKey) &&
+      threadByKey.get(threadKey)?.settledOverride !== "settled" &&
+      serverConfigs.has(threadRef.environmentId) &&
+      threadTriagePermitted(threadRef.environmentId)
+    ) {
+      toggleThreadSelection(threadKey);
+    }
+  };
+  // Enter and Space on a row act as a click does, so selection mode toggles instead of opening.
+  const handleThreadKeyActivate = (threadRef: ScopedThreadRef) => {
+    if (selectingThreads) toggleSelectableThread(threadRef);
+    else navigateToThread(threadRef);
+  };
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
     if (isSidebarNestedLinkClick(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
@@ -1752,6 +1771,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
         ? routeRowThreadKey
         : null;
+    if (selectingThreads) {
+      event.preventDefault();
+      toggleSelectableThread(threadRef);
+      return;
+    }
     if (isModClick) {
       event.preventDefault();
       toggleThreadSelection(threadKey, openThreadKey);
@@ -1769,6 +1793,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     navigateToThread(threadRef);
   };
   const handleThreadClickStable = useStableCallback(handleThreadClick);
+  const handleThreadKeyActivateStable = useStableCallback(handleThreadKeyActivate);
 
   // Snapshot navigation before partition mutation; background parks use a null plan.
   const planForwardNavigation = (
@@ -3489,6 +3514,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     openCommandPalette({ open: "new-thread-in" });
   };
 
+  // Collapsed folders and shelves drop rows from threadByKey but keep their selection.
+  // A selected thread that leaves the scoped list is neither counted nor settled.
+  // A settled thread can also be snoozed; it shows in Snoozed but is already settled.
+  const settleSelection = searchableThreads.filter((thread) => {
+    const key = threadShellKey(thread);
+    return (
+      selectedKeys.has(key) &&
+      !settledThreadKeys.has(key) &&
+      thread.settledOverride !== "settled" &&
+      serverConfigs.has(thread.environmentId)
+    );
+  });
+  const endSelection = () => {
+    clearSelection();
+    setSelectingThreads(false);
+  };
+
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
     (shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
@@ -3504,6 +3546,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         fixedHeader={
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
+              selectionControl={
+                !isSearchingThreads &&
+                !selectingThreads && (
+                  <SidebarHeaderIconButton
+                    label={gt`Select threads`}
+                    onClick={() => setSelectingThreads(true)}
+                  >
+                    <ListChecksIcon />
+                  </SidebarHeaderIconButton>
+                )
+              }
               hasProjects={projectGroups.length > 0}
               projectScope={
                 <Combobox
@@ -3758,6 +3811,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={(value) => {
+                if (selectingThreads) endSelection();
                 setThreadSearchQuery(value);
                 setScrollActiveSearchResult(true);
                 setSearchHighlightKey(null);
@@ -3768,6 +3822,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            {selectingThreads && (
+              <div className="flex items-center justify-end gap-1 px-1">
+                <Button size="xs" variant="ghost" onClick={endSelection}>
+                  {gt`Cancel`}
+                </Button>
+                <Button
+                  size="xs"
+                  disabled={!settleSelection.length || !canOperateThreads(settleSelection, true)}
+                  onClick={() => {
+                    if (!checkThreadOperations(settleSelection, true)) return;
+                    const coSettlingKeys = new Set(settleSelection.map(threadShellKey));
+                    for (const thread of settleSelection) {
+                      attemptSettle(scopeThreadRef(thread.environmentId, thread.id), {
+                        coSettlingKeys,
+                      });
+                    }
+                    endSelection();
+                  }}
+                >
+                  {gt`Settle (${{ count: settleSelection.length }})`}
+                </Button>
+              </div>
+            )}
           </SidebarGroup>
         }
       >
@@ -3955,6 +4032,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           sortableId={threadKey}
                           contextDrag={isContextDrag}
                           sortableDisabled={
+                            selectingThreads ||
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
@@ -3985,6 +4063,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : section === "settled"
                                 ? "unsettle"
                                 : "settle"
+                          }
+                          showSelectionCheckbox={
+                            selectingThreads &&
+                            !settledThreadKeys.has(threadKey) &&
+                            thread.settledOverride !== "settled" &&
+                            serverConfigs.has(thread.environmentId) &&
+                            threadTriagePermitted(thread.environmentId)
                           }
                           settlementSupported={serverConfigs.has(thread.environmentId)}
                           snoozeSupported={serverConfigs.has(thread.environmentId)}
@@ -4039,6 +4124,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           timestampFormat={timestampFormat}
                           onThreadClick={handleThreadClickStable}
                           onThreadActivate={navigateToThread}
+                          onThreadKeyActivate={handleThreadKeyActivateStable}
                           onStartRename={startThreadRename}
                           onRenameTitleChange={setRenamingTitle}
                           onCommitRename={commitThreadRename}
