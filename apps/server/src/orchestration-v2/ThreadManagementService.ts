@@ -548,6 +548,8 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly taskIds: ReadonlyArray<string>;
     readonly awaited: boolean;
+    /** Only a person can end the awaited work; ignored when unmarking. */
+    readonly needsUserAction?: boolean;
   }) => Effect.Effect<
     { readonly matched: ReadonlyArray<string>; readonly unmatched: ReadonlyArray<string> },
     ThreadManagementBackgroundWaitError
@@ -1842,7 +1844,12 @@ const make = Effect.gen(function* () {
       });
     }
     const { matched } = yield* runtime.value
-      .awaitBackgroundTasks({ providerThread, taskIds: input.taskIds, awaited: input.awaited })
+      .awaitBackgroundTasks({
+        providerThread,
+        taskIds: input.taskIds,
+        awaited: input.awaited,
+        needsUserAction: input.awaited && input.needsUserAction === true,
+      })
       .pipe(
         Effect.timeout("15 seconds"),
         Effect.mapError(

@@ -12653,7 +12653,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ),
           ),
           // The held turn already waits on these commands; their tool calls carry no task id,
-          // so any id matches while one runs on this thread.
+          // so any id matches while one runs on this thread. The run stays active while held,
+          // so `needsUserAction` has no roster task to mark and the thread keeps showing Working.
           ...(flavor.toolOutlivesPrompt === undefined
             ? {}
             : {

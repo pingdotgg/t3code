@@ -166,6 +166,11 @@ describe("projectThreadAwarenessV2", () => {
       [{ taskId: "tests", kind: "command", awaited: true }],
     ],
     [
+      "a sign-in only the user can approve",
+      "waiting_for_input",
+      [{ taskId: "login", kind: "command", awaited: true, needsUserAction: true }],
+    ],
+    [
       "a dev server and a subagent",
       "running",
       [

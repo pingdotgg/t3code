@@ -19,6 +19,7 @@ import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
+import { resolveThreadListStatus } from "./threadStatus.ts";
 import { childThreadInputsTitle, createEnvironmentThreadShellAtoms } from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
@@ -338,6 +339,24 @@ describe("v2 thread shell lists", () => {
     disposeInputs();
     disposeParent();
     registry.dispose();
+  });
+
+  it("asks for input while the agent waits on work only the user can finish", () => {
+    const waiting = (task: { readonly needsUserAction?: true }) =>
+      presentThreadShell(environmentId, {
+        ...v2ThreadShell,
+        status: "completed",
+        pendingBackgroundTasks: [
+          { taskId: "login", kind: "command", awaited: true, ...task },
+          { taskId: "dev", kind: "command" },
+        ],
+      });
+    const plain = waiting({});
+    expect(isThreadWorking(plain)).toBe(true);
+    expect(resolveThreadListStatus(plain)).toBe("waiting");
+    const login = waiting({ needsUserAction: true });
+    expect(isThreadWorking(login)).toBe(false);
+    expect(resolveThreadListStatus(login)).toBe("input");
   });
 
   it("brings a parent back from Working while a nested subagent waits for approval", () => {
