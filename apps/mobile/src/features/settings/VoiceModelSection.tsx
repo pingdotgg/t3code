@@ -120,7 +120,7 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
 export type VoiceModels = ReturnType<typeof useVoiceModels>;
 
 const languageNames = new Map<string, Intl.DisplayNames>();
-function languageLabel(code: string, locale: string) {
+export function languageLabel(code: string, locale: string) {
   if (typeof Intl.DisplayNames !== "function") return code.toUpperCase();
   let names = languageNames.get(locale);
   if (!names)
