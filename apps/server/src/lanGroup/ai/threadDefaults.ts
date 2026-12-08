@@ -107,12 +107,29 @@ export const layer = Layer.effect(
         (yield* git
           .resolveDefaultBranchName(cwd, remote.value)
           .pipe(Effect.orElseSucceed(() => null)));
+      // A repository with no commit yet, and no branch on the remote, has nothing to base a
+      // worktree on: the AI works in the project folder and makes the first commit there.
+      const unborn =
+        baseRef === null &&
+        (yield* git
+          .execute({
+            operation: "LanGroupAiThreadDefaults.forProject",
+            cwd,
+            args: ["rev-parse", "--verify", "--quiet", "HEAD"],
+            allowNonZeroExit: true,
+            timeoutMs: 5_000,
+          })
+          .pipe(
+            Effect.map((result) => result.exitCode === 1),
+            Effect.orElseSucceed(() => false),
+          ));
       return {
         modelSelection: withSupportedOptions(modelSelection, available),
         runtimeMode: defaults.defaultRuntimeMode,
         interactionMode: "default",
-        workspaceStrategy:
-          baseRef === null
+        workspaceStrategy: unborn
+          ? { type: "root" }
+          : baseRef === null
             ? { type: "worktree", baseRef: "HEAD", startFromOrigin: false }
             : { type: "worktree", baseRef, startFromOrigin: true },
       } satisfies LanGroupJobLaunchDefaults;

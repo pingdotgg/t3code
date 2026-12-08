@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeChildProcess from "node:child_process";
 import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -2389,42 +2391,67 @@ it.effect("keeps a job waiting for me on my page however many newer ones are don
   ),
 );
 
-it.live("refuses a plain folder before any worktree, with the real git driver", () =>
+const realGitDefaults = (folder: string) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "t3-lan-plain-" });
-    const refused = yield* Effect.gen(function* () {
-      const defaults = yield* LanGroupAiThreadDefaults;
-      return yield* defaults.forProject(PROJECT, null, null);
-    }).pipe(
-      Effect.provide(
-        ThreadDefaults.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.mock(ProjectService.ProjectService)({
-                getById: () =>
-                  Effect.succeedSome({
-                    id: PROJECT,
-                    title: "Scratch",
-                    workspaceRoot: folder,
-                  } as never),
-              }),
-              ServerSettings.ServerSettingsService.layerTest({}),
-              Layer.mock(ProviderRegistry.ProviderRegistry)({
-                getProviders: Effect.succeed([CODEX]),
-              }),
-              GitVcsDriver.layer.pipe(
-                Layer.provideMerge(VcsProcess.layer),
-                Layer.provideMerge(
-                  ServerConfig.layerTest(process.cwd(), { prefix: "t3-lan-git-" }),
-                ),
-              ),
+    const defaults = yield* LanGroupAiThreadDefaults;
+    return yield* defaults.forProject(PROJECT, null, null);
+  }).pipe(
+    Effect.provide(
+      ThreadDefaults.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ProjectService.ProjectService)({
+              getById: () =>
+                Effect.succeedSome({
+                  id: PROJECT,
+                  title: "Scratch",
+                  workspaceRoot: folder,
+                } as never),
+            }),
+            ServerSettings.ServerSettingsService.layerTest({}),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed([CODEX]),
+            }),
+            GitVcsDriver.layer.pipe(
+              Layer.provideMerge(VcsProcess.layer),
+              Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-lan-git-" })),
             ),
           ),
         ),
       ),
-      Effect.flip,
-    );
+    ),
+  );
+
+it.live("refuses a plain folder before any worktree, with the real git driver", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "t3-lan-plain-" });
+    const refused = yield* realGitDefaults(folder).pipe(Effect.flip);
     assert.include(refused.message, 'The project "Scratch" is not a git repository with a remote');
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, PlatformCrypto.layer))),
+);
+
+it.live("works in the project folder of a repository with no commit yet", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-lan-unborn-" });
+    const remote = `${root}/remote.git`;
+    const folder = `${root}/project`;
+    const git = (...args: ReadonlyArray<string>) =>
+      NodeChildProcess.execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+        stdio: "ignore",
+      });
+    git("init", "--bare", remote);
+    git("init", folder);
+    git("-C", folder, "remote", "add", "origin", remote);
+    const unborn = yield* realGitDefaults(folder);
+    assert.deepStrictEqual(unborn.workspaceStrategy, { type: "root" });
+    git("-C", folder, "commit", "--allow-empty", "-m", "first");
+    const committed = yield* realGitDefaults(folder);
+    assert.deepStrictEqual(committed.workspaceStrategy, {
+      type: "worktree",
+      baseRef: "HEAD",
+      startFromOrigin: false,
+    });
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, PlatformCrypto.layer))),
 );
