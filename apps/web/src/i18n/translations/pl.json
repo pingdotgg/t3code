@@ -24713,5 +24713,58 @@
   "cae9a2562d292fb2": "Usuwane po wylogowaniu z T3 Connect lub zmianie konta.",
   "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
   "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
-  "7fb949a3145125c8": "Parowanie…"
+  "7fb949a3145125c8": "Parowanie…",
+  "22ed8abc3c4886c6": "Nie udało się zapisać ustawienia. Spróbuj ponownie.",
+  "0e99cf1fadd9245c": [
+    ["host"],
+    " potrzebuje uprawnień Dostępność i Nagrywanie ekranu. Dokończ konfigurację na tym Macu: w Ustawienia systemowe → Prywatność i ochrona przyznaj dostęp aplikacji lub procesowi, który uruchamia to środowisko. Ustawienie możesz włączyć stąd."
+  ],
+  "80c0a7998272062d": [
+    ["host"],
+    " potrzebuje zalogowanej sesji graficznej. W Waylandzie ktoś przy ",
+    ["host"],
+    " może musieć zatwierdzić monit o przechwytywanie ekranu."
+  ],
+  "e4e5b5c0c9fb5d42": [
+    ["host"],
+    " potrzebuje zalogowanej sesji pulpitu. Jeśli Windows wyświetli monit zabezpieczeń dla Cua Driver, ktoś przy tym komputerze musi na niego odpowiedzieć."
+  ],
+  "ac728bda5ea72a58": ["Sterowanie komputerem wymaga pulpitu na ", ["host"], "."],
+  "b88197ec449fafd3": "Klikanie, pisanie i odczytywanie elementów sterujących w innych aplikacjach.",
+  "e2fdbbba02febb9a": "Podgląd ekranu, aby zdecydować, co zrobić dalej.",
+  "4663b01a1c7e93e6": [
+    "Pozwól agentom używać komputera: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5cf74da2c60b1e0c": [
+    "Cua Driver pozwala agentom widzieć i używać aplikacji na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " w tle, bez przesuwania kursora. Sesje agentów uruchomione później otrzymają narzędzia do sterowania komputerem."
+  ],
+  "91db0a2b0ad84a78": "Jeśli uprawnienie pozostaje wyłączone po jego przyznaniu, zamknij i ponownie otwórz T3 Code.",
+  "bc6d7c6f8a892c2c": "Komputer",
+  "07a9b4dfa605800f": "Połącz wybrane środowisko, aby skonfigurować sterowanie komputerem.",
+  "ecf1e5e79ea135ad": "Wybierz jedno środowisko, aby skonfigurować sterowanie komputerem na jego hoście.",
+  "0bfd07d5243ae6a0": ["Nie udało się sprawdzić sterowania komputerem: ", ["error"]],
+  "47f7cf211280e4c2": "Sprawdzanie hosta…",
+  "5e6e0ff9b06319b6": "Sterowanie komputerem nie jest obsługiwane na tym hoście.",
+  "477877f31450d26f": "Działa",
+  "cd9eacfdc7bedeb5": "Uruchomi się z następną sesją agenta",
+  "c170563225283c67": [
+    "Pozwól agentom widzieć i używać aplikacji na ",
+    ["host"],
+    " przez Cua Driver, w tle i bez przesuwania kursora. Nowe sesje agentów otrzymają narzędzia; wyłączenie tej opcji zatrzymuje sterownik."
+  ],
+  "a3c1b9241c021fab": "Przywróć domyślne ustawienie sterowania komputerem",
+  "45fa19676baccf46": "To połączenie nie może zmieniać ustawień na tym hoście.",
+  "dbda6ae6084ee85b": "Sterowanie komputerem jest włączone, ale nie udało się ponownie uruchomić Cua Driver. Spróbuj ponownie przez Konfigurację.",
+  "143cde2e0b8d2e7c": "Konfiguracja",
+  "3abca8abdc50c25b": "cua driver aplikacje pulpit ekran klikanie pisanie agenci sterowanie komputer mac linux windows",
+  "a0809e01f812ef4f": "Zapisywanie nie powiodło się. Spróbuj ponownie."
 }

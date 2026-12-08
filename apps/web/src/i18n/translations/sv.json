@@ -22921,5 +22921,58 @@
   "cae9a2562d292fb2": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
-  "7fb949a3145125c8": "Parkopplar…"
+  "7fb949a3145125c8": "Parkopplar…",
+  "22ed8abc3c4886c6": "Det gick inte att spara inställningen. Försök igen.",
+  "0e99cf1fadd9245c": [
+    ["host"],
+    " behöver Tillgänglighet och Skärminspelning. Slutför konfigurationen på den Macen: ge appen eller processen som kör den här miljön åtkomst i Systeminställningar → Integritet och säkerhet. Du kan slå på inställningen härifrån."
+  ],
+  "80c0a7998272062d": [
+    ["host"],
+    " behöver en inloggad grafisk session. Under Wayland kan någon vid ",
+    ["host"],
+    " behöva godkänna en fråga om skärminspelning."
+  ],
+  "e4e5b5c0c9fb5d42": [
+    ["host"],
+    " behöver en inloggad skrivbordssession. Om Windows visar en säkerhetsfråga för Cua Driver måste någon vid den datorn svara."
+  ],
+  "ac728bda5ea72a58": ["Datoranvändning kräver ett skrivbord på ", ["host"], "."],
+  "b88197ec449fafd3": "Klicka, skriva och läsa kontroller i andra appar.",
+  "e2fdbbba02febb9a": "Se skärmen för att avgöra vad som ska göras härnäst.",
+  "4663b01a1c7e93e6": [
+    "Låt agenter använda ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5cf74da2c60b1e0c": [
+    "Med Cua Driver kan agenter se och använda appar på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " i bakgrunden utan att flytta din markör. Agentsessioner som startas efteråt får verktygen för datoranvändning."
+  ],
+  "91db0a2b0ad84a78": "Om en behörighet förblir avstängd efter att du tillåtit den, avsluta och öppna T3 Code igen.",
+  "bc6d7c6f8a892c2c": "Dator",
+  "07a9b4dfa605800f": "Anslut den valda miljön för att konfigurera datoranvändning.",
+  "ecf1e5e79ea135ad": "Välj en miljö för att konfigurera datoranvändning på dess värd.",
+  "0bfd07d5243ae6a0": ["Det gick inte att kontrollera datoranvändning: ", ["error"]],
+  "47f7cf211280e4c2": "Kontrollerar värden…",
+  "5e6e0ff9b06319b6": "Datoranvändning stöds inte på den här värden.",
+  "477877f31450d26f": "Körs",
+  "cd9eacfdc7bedeb5": "Startar med nästa agentsession",
+  "c170563225283c67": [
+    "Låt agenter se och använda appar på ",
+    ["host"],
+    " via Cua Driver, i bakgrunden utan att flytta din markör. Nya agentsessioner får verktygen; när du stänger av det stoppas drivrutinen."
+  ],
+  "a3c1b9241c021fab": "Återställ datoranvändning till standard",
+  "45fa19676baccf46": "Den här anslutningen kan inte ändra inställningar på den här värden.",
+  "dbda6ae6084ee85b": "Datoranvändning är på, men Cua Driver kunde inte startas om. Öppna konfigurationen igen.",
+  "143cde2e0b8d2e7c": "Konfiguration",
+  "3abca8abdc50c25b": "cua driver appar skrivbord skärm klicka skriva agenter styrning datoranvändning mac linux windows",
+  "a0809e01f812ef4f": "Det gick inte att spara. Försök igen."
 }

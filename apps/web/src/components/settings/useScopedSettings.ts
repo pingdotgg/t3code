@@ -120,14 +120,12 @@ function useRunScopedPlan() {
       onFailed?.();
       const message = [
         ...failedEnvironments.map(({ label, message }) =>
-          m(msg("Could not save on {label}: {message}", { label, message })),
+          m(msg`Could not save on ${{ label }}: ${{ message }}`),
         ),
         ...(savedEnvironmentCount > 0
           ? [
               m(
-                msg("Saved on {environments}.", {
-                  environments: savedEnvironments.map(({ label }) => label).join(", "),
-                }),
+                msg`Saved on ${{ environments: savedEnvironments.map(({ label }) => label).join(", ") }}.`,
               ),
             ]
           : []),
@@ -172,7 +170,9 @@ export function useClearScopedSettings() {
   const run = useRunScopedPlan();
   return (keys: readonly ProjectScopedServerSettingKey[]) => {
     if (context === null) return;
-    void run(context.environments, (current) => planScopedSettingsClear(context.scope, current, keys));
+    void run(context.environments, (current) =>
+      planScopedSettingsClear(context.scope, current, keys),
+    );
   };
 }
 

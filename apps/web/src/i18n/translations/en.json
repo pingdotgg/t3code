@@ -22786,5 +22786,58 @@
   "cae9a2562d292fb2": "Removed when you sign out of T3 Connect or switch accounts.",
   "d26940b4c84bc412": "Could not pair directly",
   "cf60d69dc03bf548": "This route changed or was removed while pairing.",
-  "7fb949a3145125c8": "Pairing…"
+  "7fb949a3145125c8": "Pairing…",
+  "22ed8abc3c4886c6": "Could not save the setting. Try again.",
+  "0e99cf1fadd9245c": [
+    ["host"],
+    " needs Accessibility and Screen Recording. Finish setup at that Mac: in System Settings → Privacy & Security, grant access to the app or process running this environment. You can turn the setting on from here."
+  ],
+  "80c0a7998272062d": [
+    ["host"],
+    " needs a signed-in graphical session. On Wayland, someone at ",
+    ["host"],
+    " may need to approve a screen capture prompt."
+  ],
+  "e4e5b5c0c9fb5d42": [
+    ["host"],
+    " needs a signed-in desktop session. If Windows shows a security prompt for Cua Driver, someone at that computer must respond."
+  ],
+  "ac728bda5ea72a58": ["Computer use needs a desktop on ", ["host"], "."],
+  "b88197ec449fafd3": "Click, type, and read controls in other apps.",
+  "e2fdbbba02febb9a": "See the screen to decide what to do next.",
+  "4663b01a1c7e93e6": [
+    "Let agents use ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5cf74da2c60b1e0c": [
+    "Cua Driver lets agents see and use apps on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " in the background, without moving your cursor. Agent sessions started afterwards get the computer use tools."
+  ],
+  "91db0a2b0ad84a78": "If a permission stays off after you allow it, quit and reopen T3 Code.",
+  "bc6d7c6f8a892c2c": "Computer",
+  "07a9b4dfa605800f": "Connect the selected environment to configure computer use.",
+  "ecf1e5e79ea135ad": "Choose one environment to configure computer use on its host.",
+  "0bfd07d5243ae6a0": ["Could not check computer use: ", ["error"]],
+  "47f7cf211280e4c2": "Checking host…",
+  "5e6e0ff9b06319b6": "Computer use is not supported on this host.",
+  "477877f31450d26f": "Running",
+  "cd9eacfdc7bedeb5": "Starts with the next agent session",
+  "c170563225283c67": [
+    "Let agents see and use apps on ",
+    ["host"],
+    " through Cua Driver, in the background without moving your cursor. New agent sessions get the tools; turning this off stops the driver."
+  ],
+  "a3c1b9241c021fab": "Reset computer use to default",
+  "45fa19676baccf46": "This connection cannot change settings on this host.",
+  "dbda6ae6084ee85b": "Computer use is on, but Cua Driver could not restart. Try Setup again.",
+  "143cde2e0b8d2e7c": "Setup",
+  "3abca8abdc50c25b": "cua driver apps desktop screen click type agents control mac linux windows",
+  "a0809e01f812ef4f": "The save failed. Try again."
 }

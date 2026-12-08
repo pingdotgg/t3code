@@ -407,15 +407,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
                 </SettingsSection>
-                <SettingsSection title={gt("Computer")}>
+                <SettingsSection title={gt`Computer`}>
                   <SettingsSwitchRow
                     icon="desktopcomputer"
-                    label={gt("Computer use")}
+                    label={gt`Computer use`}
                     subtitle={managedSubtitle(
                       "enableCua",
-                      gt(
-                        "Allow agents to use apps on the selected environments' computers through Cua Driver. On macOS, grant Accessibility and Screen Recording on each host.",
-                      ),
+                      gt`Allow agents to use apps on the selected environments' computers through Cua Driver. On macOS, grant Accessibility and Screen Recording on each host.`,
                     )}
                     value={uniform("enableCua")}
                     disabled={disabledFor("enableCua")}

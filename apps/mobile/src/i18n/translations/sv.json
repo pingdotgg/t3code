@@ -13778,5 +13778,7 @@
   "58e50732a57c3e94": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
   "5a6ecd53c23f1ef1": [["address"], " · parkopplad direkt"],
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
-  "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen."
+  "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
+  "bc6d7c6f8a892c2c": "Dator",
+  "26936b12e98e2ea8": "Låt agenter använda appar på de valda miljöernas datorer via Cua Driver. På macOS, ge Tillgänglighet och Skärminspelning på varje värd."
 }

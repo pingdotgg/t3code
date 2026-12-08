@@ -23088,5 +23088,58 @@
   "cae9a2562d292fb2": "Removido quando você sai do T3 Connect ou troca de conta.",
   "d26940b4c84bc412": "Não foi possível parear diretamente",
   "cf60d69dc03bf548": "Esta rota foi alterada ou removida durante o pareamento.",
-  "7fb949a3145125c8": "Pareando…"
+  "7fb949a3145125c8": "Pareando…",
+  "22ed8abc3c4886c6": "Não foi possível salvar a configuração. Tente novamente.",
+  "0e99cf1fadd9245c": [
+    ["host"],
+    " precisa de Acessibilidade e Gravação de Tela. Termine a configuração nesse Mac: em Ajustes do Sistema → Privacidade e Segurança, dê acesso ao app ou processo que executa este ambiente. Você pode ativar a configuração por aqui."
+  ],
+  "80c0a7998272062d": [
+    ["host"],
+    " precisa de uma sessão gráfica conectada. No Wayland, alguém em ",
+    ["host"],
+    " pode precisar aprovar um pedido de captura de tela."
+  ],
+  "e4e5b5c0c9fb5d42": [
+    ["host"],
+    " precisa de uma sessão de área de trabalho conectada. Se o Windows mostrar um aviso de segurança para o Cua Driver, alguém nesse computador precisa responder."
+  ],
+  "ac728bda5ea72a58": ["O uso do computador precisa de uma área de trabalho em ", ["host"], "."],
+  "b88197ec449fafd3": "Clicar, digitar e ler controles em outros apps.",
+  "e2fdbbba02febb9a": "Ver a tela para decidir o que fazer em seguida.",
+  "4663b01a1c7e93e6": [
+    "Permitir que agentes usem ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5cf74da2c60b1e0c": [
+    "O Cua Driver permite que agentes vejam e usem apps em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " em segundo plano, sem mover seu cursor. As sessões de agente iniciadas depois recebem as ferramentas de uso do computador."
+  ],
+  "91db0a2b0ad84a78": "Se uma permissão continuar desativada depois de permitida, encerre e reabra o T3 Code.",
+  "bc6d7c6f8a892c2c": "Computador",
+  "07a9b4dfa605800f": "Conecte o ambiente selecionado para configurar o uso do computador.",
+  "ecf1e5e79ea135ad": "Escolha um ambiente para configurar o uso do computador no host dele.",
+  "0bfd07d5243ae6a0": ["Não foi possível verificar o uso do computador: ", ["error"]],
+  "47f7cf211280e4c2": "Verificando o host…",
+  "5e6e0ff9b06319b6": "O uso do computador não é compatível com este host.",
+  "477877f31450d26f": "Executando",
+  "cd9eacfdc7bedeb5": "Inicia com a próxima sessão de agente",
+  "c170563225283c67": [
+    "Permite que agentes vejam e usem apps em ",
+    ["host"],
+    " pelo Cua Driver, em segundo plano e sem mover seu cursor. Novas sessões de agente recebem as ferramentas; desativar isso para o driver."
+  ],
+  "a3c1b9241c021fab": "Redefinir o uso do computador para o padrão",
+  "45fa19676baccf46": "Esta conexão não pode alterar configurações neste host.",
+  "dbda6ae6084ee85b": "O uso do computador está ativado, mas o Cua Driver não conseguiu reiniciar. Abra a configuração novamente.",
+  "143cde2e0b8d2e7c": "Configuração",
+  "3abca8abdc50c25b": "cua driver apps área de trabalho tela clicar digitar agentes controle uso do computador mac linux windows",
+  "a0809e01f812ef4f": "Não foi possível salvar. Tente novamente."
 }

@@ -23147,5 +23147,59 @@
   "cae9a2562d292fb2": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
-  "7fb949a3145125c8": "Wird gekoppelt…"
+  "7fb949a3145125c8": "Wird gekoppelt…",
+  "22ed8abc3c4886c6": "Die Einstellung konnte nicht gespeichert werden. Versuch es erneut.",
+  "0e99cf1fadd9245c": [
+    ["host"],
+    " benötigt Barrierefreiheit und Bildschirmaufnahme. Schließe die Einrichtung an diesem Mac ab: Gib unter Systemeinstellungen → Datenschutz & Sicherheit der App oder dem Prozess Zugriff, der diese Umgebung ausführt. Die Einstellung kannst du hier einschalten."
+  ],
+  "80c0a7998272062d": [
+    ["host"],
+    " benötigt eine angemeldete grafische Sitzung. Unter Wayland muss eventuell jemand an ",
+    ["host"],
+    " eine Bildschirmaufnahme-Anfrage bestätigen."
+  ],
+  "e4e5b5c0c9fb5d42": [
+    ["host"],
+    " benötigt eine angemeldete Desktop-Sitzung. Wenn Windows eine Sicherheitsabfrage für Cua Driver anzeigt, muss jemand an diesem Computer darauf reagieren."
+  ],
+  "ac728bda5ea72a58": ["Computersteuerung benötigt einen Desktop auf ", ["host"], "."],
+  "b88197ec449fafd3": "In anderen Apps klicken, tippen und Steuerelemente lesen.",
+  "e2fdbbba02febb9a": "Den Bildschirm sehen, um den nächsten Schritt zu entscheiden.",
+  "4663b01a1c7e93e6": [
+    "Agenten ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " verwenden lassen"
+  ],
+  "5cf74da2c60b1e0c": [
+    "Mit Cua Driver können Agenten Apps auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " im Hintergrund sehen und bedienen, ohne deinen Mauszeiger zu bewegen. Danach gestartete Agentensitzungen erhalten die Werkzeuge zur Computersteuerung."
+  ],
+  "91db0a2b0ad84a78": "Wenn eine Berechtigung nach dem Erlauben aus bleibt, beende T3 Code und öffne es erneut.",
+  "bc6d7c6f8a892c2c": "Computer",
+  "07a9b4dfa605800f": "Verbinde die ausgewählte Umgebung, um die Computersteuerung einzurichten.",
+  "ecf1e5e79ea135ad": "Wähle eine Umgebung, um die Computersteuerung auf ihrem Host einzurichten.",
+  "0bfd07d5243ae6a0": ["Computersteuerung konnte nicht geprüft werden: ", ["error"]],
+  "47f7cf211280e4c2": "Host wird geprüft…",
+  "5e6e0ff9b06319b6": "Computersteuerung wird auf diesem Host nicht unterstützt.",
+  "477877f31450d26f": "Läuft",
+  "cd9eacfdc7bedeb5": "Startet mit der nächsten Agentensitzung",
+  "c170563225283c67": [
+    "Agenten Apps auf ",
+    ["host"],
+    " über Cua Driver im Hintergrund sehen und bedienen lassen, ohne deinen Mauszeiger zu bewegen. Neue Agentensitzungen erhalten die Werkzeuge; beim Ausschalten wird der Treiber beendet."
+  ],
+  "a3c1b9241c021fab": "Computersteuerung auf Standard zurücksetzen",
+  "45fa19676baccf46": "Diese Verbindung kann auf diesem Host keine Einstellungen ändern.",
+  "dbda6ae6084ee85b": "Computersteuerung ist eingeschaltet, aber Cua Driver konnte nicht neu starten. Öffne das Setup erneut.",
+  "143cde2e0b8d2e7c": "Einrichten",
+  "3abca8abdc50c25b": "cua driver apps desktop bildschirm klicken tippen agenten steuerung computersteuerung mac linux windows",
+  "a0809e01f812ef4f": "Das Speichern ist fehlgeschlagen. Versuch es erneut."
 }
