@@ -39,13 +39,14 @@ import {
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   CommandId,
   type EnvironmentId,
   ProjectId,
   type SourceControlProviderKind,
 } from "@t3tools/contracts";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { isHostPath, isRootPath, resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -63,7 +64,11 @@ import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { projectCloneAtom, type ProjectCloneState } from "../../state/projectClones.ts";
 import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -942,6 +947,21 @@ export function AddProjectNewScreen() {
   const publishTarget = getNewProjectPublishTarget(publishTargets, publishKind);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const canWriteSettings = useEnvironmentScope(
+    environment?.environmentId ?? null,
+    AuthSettingsWriteScope,
+  );
+  const canChangeDirectory =
+    environment !== null &&
+    environment.supportsNewProjectsDirectory &&
+    canWriteSettings &&
+    !environment.newProjectsDirectoryManaged;
+  const [editingDirectoryEnv, setEditingDirectoryEnv] = useState<EnvironmentId | null>(null);
+  const [directoryDraft, setDirectoryDraft] = useState("");
+  const [savingDirectory, setSavingDirectory] = useState(false);
+  const savingDirectoryRef = useRef(false);
+  const isEditingDirectory =
+    environment !== null && editingDirectoryEnv === environment.environmentId;
   const trimmed = name.trim();
   const pathPreview =
     environment?.newProjectsRoot != null
@@ -1010,6 +1030,38 @@ export function AddProjectNewScreen() {
     openNewChatOnProject(navigation, { environmentId: environment.environmentId, projectId });
   };
 
+  const saveDirectory = async (rawDirectory: string) => {
+    if (environment === null || savingDirectoryRef.current) return;
+    const nextDirectory = rawDirectory.trim();
+    if (
+      nextDirectory.length > 0 &&
+      (isRootPath(nextDirectory) || !(nextDirectory === "~" || isHostPath(nextDirectory)))
+    ) {
+      setError(mNow(msg("Choose a folder on this machine, not a drive root.")));
+      return;
+    }
+    dismissKeyboard();
+    savingDirectoryRef.current = true;
+    setError(null);
+    setSavingDirectory(true);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.updateSettings,
+      {
+        environmentId: environment.environmentId,
+        input: { patch: { newProjectsDirectory: nextDirectory } },
+      },
+      { reportFailure: false },
+    );
+    savingDirectoryRef.current = false;
+    setSavingDirectory(false);
+    if (result._tag === "Failure") {
+      setError(failureMessage(result));
+      return;
+    }
+    setEditingDirectoryEnv(null);
+  };
+
   const machines = showMachines ? (
     <EnvironmentChoices
       key="environments"
@@ -1055,6 +1107,78 @@ export function AddProjectNewScreen() {
             )}
           </View>
           {machines}
+          {canChangeDirectory ? (
+            <GroupedSection key="default-folder">
+              <GroupedRow
+                key="row"
+                icon="folder"
+                title={m(msg("Default folder"))}
+                subtitle={environment.newProjectsRoot ?? ""}
+                disabled={submitting || savingDirectory}
+                accessory={
+                  <Icon
+                    name={isEditingDirectory ? "chevron.down" : "chevron.right"}
+                    size={14}
+                    color={theme.secondary}
+                  />
+                }
+                onPress={() => {
+                  if (isEditingDirectory) {
+                    setEditingDirectoryEnv(null);
+                  } else {
+                    setError(null);
+                    setDirectoryDraft(environment.newProjectsDirectory);
+                    setEditingDirectoryEnv(environment.environmentId);
+                  }
+                }}
+              />
+              {isEditingDirectory ? (
+                <View
+                  key={`dir-editor:${environment.environmentId}:${environment.newProjectsDirectory}`}
+                  layout={{
+                    gap: 10,
+                    paddingLeft: 18,
+                    paddingRight: 18,
+                    paddingTop: 8,
+                    paddingBottom: 14,
+                  }}
+                >
+                  <View
+                    layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 6, paddingBottom: 6 }}
+                    style={{ background: theme.inputBackground, cornerRadius: 12 }}
+                  >
+                    <TextInput
+                      defaultValue={directoryDraft}
+                      placeholder={m(msg("Default"))}
+                      onTextChanged={(change) => setDirectoryDraft(change.text)}
+                      onBeforeTextChange={(e) =>
+                        savingDirectory || submitting ? e.text : e.proposedText
+                      }
+                      layout={{ minHeight: 36 }}
+                    />
+                  </View>
+                  <View layout={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+                    {environment.newProjectsDirectory.length > 0 ? (
+                      <Button
+                        label={m(msg("Reset"))}
+                        tone="secondary"
+                        compact
+                        disabled={savingDirectory || submitting}
+                        onPress={() => void saveDirectory("")}
+                      />
+                    ) : null}
+                    <Button
+                      label={m(msg("Save"))}
+                      tone="primary"
+                      compact
+                      disabled={savingDirectory || submitting}
+                      onPress={() => void saveDirectory(directoryDraft)}
+                    />
+                  </View>
+                </View>
+              ) : null}
+            </GroupedSection>
+          ) : null}
           {publishTarget === null ? null : (
             <GroupedSection key="publish">
               <GroupedRow

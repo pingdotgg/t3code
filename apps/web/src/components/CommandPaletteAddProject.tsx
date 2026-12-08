@@ -127,12 +127,14 @@ export function NewProjectSummary(props: {
   readonly pathPreview: string;
   readonly projectsRoot: string | null;
   readonly environmentLabel: string | null;
+  readonly onChangeDirectory?: () => void;
+  readonly disabled?: boolean;
 }) {
   const gt = useGT();
   const environment = props.environmentLabel;
   return (
     <div className="p-2 pb-0">
-      <div className="flex min-h-8 items-center rounded-sm px-2 py-1.5">
+      <div className="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1.5">
         <PickerRowContent
           variant="palette"
           icon={<FolderGit2Icon className={ITEM_ICON_CLASS} />}
@@ -151,6 +153,23 @@ export function NewProjectSummary(props: {
             </span>
           }
         />
+        {props.onChangeDirectory ? (
+          <span className="ms-auto shrink-0">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-label={gt`Change default folder for new projects`}
+              disabled={props.disabled}
+              onMouseDown={(event) => {
+                event.preventDefault();
+              }}
+              onClick={props.onChangeDirectory}
+            >
+              <T>Change</T>
+            </Button>
+          </span>
+        ) : null}
       </div>
     </div>
   );

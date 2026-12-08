@@ -35,7 +35,7 @@ export function isExplicitRelativePath(value: string): boolean {
   );
 }
 
-function isRootPath(value: string): boolean {
+export function isRootPath(value: string): boolean {
   // Bare C: means the current directory on C, not its root; require the drive separator.
   return value === "/" || value === "\\" || /^[a-zA-Z]:[/\\]$/.test(value);
 }

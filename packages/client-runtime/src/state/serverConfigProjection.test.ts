@@ -37,6 +37,53 @@ describe("reuseUnchanged", () => {
   });
 });
 
+describe("applyServerConfigProjection settingsUpdated newProjectsRoot", () => {
+  it("updates newProjectsRoot when provided in settingsUpdated and preserves it when omitted", () => {
+    const initial = Option.some({
+      config: {
+        settings: DEFAULT_SERVER_SETTINGS,
+        newProjectsRoot: "/home/user/.t3/projects",
+      } as unknown as ServerConfig,
+      latestEvent: {} as ServerConfigStreamEvent,
+      source: "live" as const,
+    });
+    const updated = applyServerConfigProjection(initial, {
+      type: "settingsUpdated",
+      payload: {
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          newProjectsDirectory: "/home/user/code",
+        },
+        newProjectsRoot: "/home/user/code",
+      },
+    } as ServerConfigStreamEvent);
+    expect(Option.getOrThrow(updated).config.newProjectsRoot).toBe("/home/user/code");
+
+    const preserved = applyServerConfigProjection(updated, {
+      type: "settingsUpdated",
+      payload: {
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          newProjectsDirectory: "/home/user/code",
+          defaultAutoPull: true,
+        },
+      },
+    } as ServerConfigStreamEvent);
+    expect(Option.getOrThrow(preserved).config.newProjectsRoot).toBe("/home/user/code");
+
+    const expanded = expandServerConfigStreamEvent(
+      {
+        version: 1,
+        type: "settingsPatched",
+        payload: { set: { newProjectsDirectory: "~/repos" } },
+        newProjectsRoot: "/home/user/repos",
+      },
+      Option.getOrThrow(preserved).config,
+    );
+    const patched = applyServerConfigProjection(preserved, expanded);
+    expect(Option.getOrThrow(patched).config.newProjectsRoot).toBe("/home/user/repos");
+  });
+});
 describe("applyServerConfigProjection provider catalogs", () => {
   const provider = (fields: Record<string, unknown>) =>
     ({

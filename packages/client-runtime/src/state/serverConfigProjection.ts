@@ -163,6 +163,9 @@ export function expandServerConfigStreamEvent(
             type: "settingsUpdated",
             payload: {
               settings: applyServerSettingsWirePatch(currentConfig.settings, event.payload),
+              ...(event.newProjectsRoot === undefined
+                ? {}
+                : { newProjectsRoot: event.newProjectsRoot }),
             },
           };
     default:
@@ -238,11 +241,17 @@ export function applyServerConfigProjection(
     case "settingsUpdated":
       return Option.map(current, (projection) => {
         const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
+        const newProjectsRoot = event.payload.newProjectsRoot ?? projection.config.newProjectsRoot;
         return {
           config:
-            settings === projection.config.settings
+            settings === projection.config.settings &&
+            newProjectsRoot === projection.config.newProjectsRoot
               ? projection.config
-              : { ...projection.config, settings },
+              : {
+                  ...projection.config,
+                  settings,
+                  ...(newProjectsRoot === undefined ? {} : { newProjectsRoot }),
+                },
           latestEvent: event,
           source: "live",
         };

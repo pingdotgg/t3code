@@ -14,7 +14,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { isManagedSettingPath, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -43,6 +43,9 @@ export interface AddProjectEnvironment {
   readonly platform: string;
   readonly baseDirectory: string | null;
   readonly newProjectsRoot: string | null;
+  readonly newProjectsDirectory: string;
+  readonly supportsNewProjectsDirectory: boolean;
+  readonly newProjectsDirectoryManaged: boolean;
   readonly connectionState: EnvironmentConnectionPhase;
   /** Why it cannot take a project now; null while connected. */
   readonly status: string | null;
@@ -76,6 +79,13 @@ export const addProjectEnvironmentsAtom = Atom.make((get) => {
           platform: platformFromOs(config?.environment.platform.os),
           baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
           newProjectsRoot: config?.newProjectsRoot ?? null,
+          newProjectsDirectory: config?.settings.newProjectsDirectory ?? "",
+          supportsNewProjectsDirectory:
+            config?.environment.capabilities.newProjectsDirectory === true,
+          newProjectsDirectoryManaged: isManagedSettingPath(
+            config?.managedPolicy,
+            "newProjectsDirectory",
+          ),
           connectionState: environment.connectionState,
           status: canCreateProjectInEnvironment(environment.connectionState)
             ? null

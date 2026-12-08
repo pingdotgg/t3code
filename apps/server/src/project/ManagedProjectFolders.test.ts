@@ -98,6 +98,7 @@ const withScratch = <A, E>(
     E,
     | ManagedProjectFolders.ManagedProjectFolders
     | ProjectService.ProjectService
+    | ServerSettings.ServerSettingsService
     | NodeServices.NodeServices
     | Scope.Scope
   >,
@@ -516,4 +517,83 @@ it.effect("preserves an owned named project folder when interrupted after commit
       },
     );
   }),
+);
+
+it.effect(
+  "creates named projects in configured newProjectsDirectory, updates live, and resets to default",
+  () =>
+    withScratch(({ baseDir }) =>
+      withGitEnv(
+        TEST_IDENTITY,
+        Effect.gen(function* () {
+          const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const settings = yield* ServerSettings.ServerSettingsService;
+          const path = yield* Path.Path;
+          const customRoot = path.join(baseDir, "custom", "repos");
+
+          yield* settings.updateSettings({ newProjectsDirectory: customRoot });
+          const first = yield* folders.createNamedProject({ name: "Custom App" });
+          const second = yield* folders.createNamedProject({ name: "Custom App" });
+          assert.equal(first.workspaceRoot, path.join(customRoot, "custom-app"));
+          assert.equal(second.workspaceRoot, path.join(customRoot, "custom-app-2"));
+
+          yield* settings.updateSettings({ newProjectsDirectory: "" });
+          const fallback = yield* folders.createNamedProject({ name: "Custom App" });
+          assert.equal(fallback.workspaceRoot, path.join(folders.namedProjectsRoot, "custom-app"));
+        }),
+      ),
+    ),
+);
+
+it.effect("resolveNewProjectsDirectory expands ~ and rejects relative paths or roots", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const home = "/home/tester";
+    const defaultDir = "/home/tester/.t3/projects";
+
+    assert.equal(
+      ManagedProjectFolders.resolveNewProjectsDirectory("", defaultDir, path, home),
+      defaultDir,
+    );
+    assert.equal(
+      ManagedProjectFolders.resolveNewProjectsDirectory("~", defaultDir, path, home),
+      home,
+    );
+    assert.equal(
+      ManagedProjectFolders.resolveNewProjectsDirectory("~/code/", defaultDir, path, home),
+      path.join(home, "code"),
+    );
+    assert.equal(
+      ManagedProjectFolders.resolveNewProjectsDirectory("relative/dir", defaultDir, path, home),
+      null,
+    );
+    assert.equal(
+      ManagedProjectFolders.resolveNewProjectsDirectory("/", defaultDir, path, home),
+      null,
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("rejects invalid newProjectsDirectory (relative, root, or symlink to root)", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+
+      for (const invalid of ["relative/projects", "/"]) {
+        yield* settings.updateSettings({ newProjectsDirectory: invalid });
+        const failure = yield* Effect.flip(folders.createNamedProject({ name: "Bad Dir" }));
+        assert.equal(failure._tag, "InvalidNewProjectsDirectoryError");
+        assert.include(failure.message, invalid);
+      }
+
+      const rootLink = path.join(baseDir, "root-link");
+      yield* fileSystem.symlink("/", rootLink);
+      yield* settings.updateSettings({ newProjectsDirectory: rootLink });
+      const symlinkFailure = yield* Effect.flip(folders.createNamedProject({ name: "Root Link" }));
+      assert.equal(symlinkFailure._tag, "InvalidNewProjectsDirectoryError");
+    }),
+  ),
 );

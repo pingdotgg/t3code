@@ -648,6 +648,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.ghqCloneLayout !== DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout
       ? [gt`Clone into host folders`]
       : []),
+    ...(settings.newProjectsDirectory !== DEFAULT_UNIFIED_SETTINGS.newProjectsDirectory
+      ? [gt`New project folder`]
+      : []),
     ...(settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin
       ? [gt`Unpin confirmation`]
       : []),
@@ -772,6 +775,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       newWorktreesStartFromOrigin: DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin,
       addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
       ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout,
+      ...(settings.newProjectsDirectory !== DEFAULT_UNIFIED_SETTINGS.newProjectsDirectory
+        ? { newProjectsDirectory: DEFAULT_UNIFIED_SETTINGS.newProjectsDirectory }
+        : {}),
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
@@ -1977,6 +1983,11 @@ export function ThreadsSettingsPanel() {
     true,
   );
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
+  const mixedNewProjectsDirectory = useScopedSettingsMixed(["newProjectsDirectory"]);
+  const supportsNewProjectsDirectory = connectedEnvironments.every(
+    (environment) =>
+      environment.serverConfig?.environment.capabilities.newProjectsDirectory === true,
+  );
   const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
 
   return (
@@ -2037,6 +2048,40 @@ export function ThreadsSettingsPanel() {
             />
           }
         />
+        {supportsNewProjectsDirectory ? (
+          <SettingsRow
+            serverScoped
+            settingKeys={["newProjectsDirectory"]}
+            {...setting("new-projects-directory")}
+            description={gt`Folder where new repositories created by name are stored, such as ~/code or D:\\repos. Existing projects stay where they are. Leave empty to use the S3 home folder.`}
+            resetAction={
+              mixedNewProjectsDirectory ||
+              settings.newProjectsDirectory !== DEFAULT_UNIFIED_SETTINGS.newProjectsDirectory ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset new project folder to default`}
+                  onClick={() =>
+                    updateSettings({
+                      newProjectsDirectory: DEFAULT_UNIFIED_SETTINGS.newProjectsDirectory,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <DraftInput
+                size="sm"
+                className="w-full sm:w-72"
+                value={mixedNewProjectsDirectory ? "" : settings.newProjectsDirectory}
+                onCommit={(next) => updateSettings({ newProjectsDirectory: next })}
+                normalizeDraft={resolvePastedPath}
+                placeholder={mixedNewProjectsDirectory ? gt`Mixed` : gt`Default`}
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-label={gt`New project folder`}
+              />
+            }
+          />
+        ) : null}
       </SettingsSection>
 
       <ProjectDefaultsSettings category="general" />

@@ -6,7 +6,11 @@ import * as NodeModule from "node:module";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { workspaceDetailRouter } from "../layout/workspace/workspace-detail-selection";
 import type { NavigationState } from "@react-navigation/native";
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  AuthSourceControlWriteScope,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { act, createElement, isValidElement, type ReactNode } from "react";
@@ -31,6 +35,9 @@ const state = vi.hoisted(() => ({
   lookupRepository: vi.fn(),
   connectionStates: {} as Record<string, EnvironmentConnectionPhase>,
   newProjectsRoot: null as string | null,
+  supportsNewProjectsDirectory: false,
+  newProjectsDirectory: "",
+  updateSettings: vi.fn(),
   waitForProject: vi.fn(),
   dispatch: vi.fn(),
   alert: vi.fn(),
@@ -108,6 +115,11 @@ vi.mock("../../state/session", () => ({
   useEnvironmentScope: (_environmentId: string, scope: string) => state.scopes.has(scope),
   readEnvironmentScope: (_environmentId: string, scope: string) => state.scopes.has(scope),
 }));
+vi.mock("../../state/server", () => ({
+  serverEnvironment: {
+    updateSettings: (input: unknown) => state.updateSettings(input),
+  },
+}));
 vi.mock("../../state/entities", () => ({
   useProjects: () => state.existingProjects,
   waitForProject: state.waitForProject,
@@ -116,9 +128,17 @@ vi.mock("../../state/entities", () => ({
       [
         "environment",
         {
-          environment: { platform: { os: "linux" }, capabilities: {} },
+          environment: {
+            platform: { os: "linux" },
+            capabilities: {
+              newProjectsDirectory: state.supportsNewProjectsDirectory,
+            },
+          },
           newProjectsRoot: state.newProjectsRoot,
-          settings: { addProjectBaseDirectory: state.baseDirectory },
+          settings: {
+            addProjectBaseDirectory: state.baseDirectory,
+            newProjectsDirectory: state.newProjectsDirectory,
+          },
         },
       ],
     ]),
@@ -194,6 +214,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
 import {
   AddProjectDestinationScreen,
   AddProjectLocalFolderScreen,
+  AddProjectNewScreen,
   AddProjectSourceScreen,
 } from "./AddProjectScreen";
 
@@ -487,4 +508,106 @@ describe("local project navigation", () => {
       expect(navigation.getState().routes).toEqual([navigation.home]);
     },
   );
+});
+
+describe("new project default folder", () => {
+  function findTextInput(
+    node: ReactNode,
+    placeholder: string,
+  ): { value?: string; onChangeText?: (value: string) => void } | null {
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const found = findTextInput(child, placeholder);
+        if (found) return found;
+      }
+      return null;
+    }
+    if (
+      !isValidElement<{
+        value?: string;
+        placeholder?: string;
+        onChangeText?: (value: string) => void;
+        children?: ReactNode;
+      }>(node)
+    ) {
+      return null;
+    }
+    if (node.props.placeholder === placeholder && node.props.onChangeText) {
+      return { value: node.props.value, onChangeText: node.props.onChangeText };
+    }
+    return findTextInput(node.props.children, placeholder);
+  }
+
+  function findErrorMessage(node: ReactNode): string | null {
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const message = findErrorMessage(child);
+        if (message) return message;
+      }
+      return null;
+    }
+    if (!isValidElement<{ message?: string; children?: ReactNode }>(node)) {
+      return null;
+    }
+    if (typeof node.props.message === "string") return node.props.message;
+    return findErrorMessage(node.props.children);
+  }
+
+  it("edits, validates, and resets the default folder in AddProjectNewScreen", async () => {
+    state.scopes = new Set([AuthOrchestrationOperateScope, AuthSettingsWriteScope]);
+    state.supportsNewProjectsDirectory = true;
+    state.newProjectsDirectory = "";
+    state.newProjectsRoot = "/home/tester/projects";
+    state.updateSettings.mockResolvedValue(AsyncResult.success({}));
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const root = createRoot(document.createElement("div"));
+    let latestScreen: ReactNode = null;
+    function Observer() {
+      latestScreen = AddProjectNewScreen({});
+      return null;
+    }
+
+    try {
+      await act(() => root.render(createElement(Observer)));
+      await act(() => findAction(latestScreen, "Default folder")?.());
+
+      const input = findTextInput(latestScreen, "Default");
+      expect(input).not.toBeNull();
+      await act(() => input?.onChangeText?.("/"));
+      await act(async () => {
+        await findAction(latestScreen, "Save")?.();
+      });
+      expect(state.updateSettings).not.toHaveBeenCalled();
+      expect(findErrorMessage(latestScreen)).toBe(
+        "Choose a folder on this machine, not a drive root.",
+      );
+
+      await act(() => findTextInput(latestScreen, "Default")?.onChangeText?.("~/repos"));
+      await act(async () => {
+        await findAction(latestScreen, "Save")?.();
+      });
+      expect(state.updateSettings).toHaveBeenCalledWith({
+        environmentId: "environment",
+        input: { patch: { newProjectsDirectory: "~/repos" } },
+      });
+
+      state.newProjectsDirectory = "~/repos";
+      state.newProjectsRoot = "/home/tester/repos";
+      await act(() => root.render(createElement(Observer)));
+      await act(() => findAction(latestScreen, "Default folder")?.());
+      await act(async () => {
+        await findAction(latestScreen, "Reset")?.();
+      });
+      expect(state.updateSettings).toHaveBeenLastCalledWith({
+        environmentId: "environment",
+        input: { patch: { newProjectsDirectory: "" } },
+      });
+    } finally {
+      await act(() => root.unmount());
+      state.supportsNewProjectsDirectory = false;
+      state.newProjectsDirectory = "";
+      state.newProjectsRoot = null;
+      state.updateSettings.mockReset();
+    }
+  });
 });

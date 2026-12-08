@@ -26,6 +26,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { BranchNamingSettings } from "./components/BranchNamingSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
+import { NewProjectsDirectorySettings } from "./components/NewProjectsDirectorySettings";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -408,6 +409,19 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
+                {!projectSelected &&
+                selectedTargets.every(
+                  (target) =>
+                    target.serverConfig.environment.capabilities.newProjectsDirectory === true,
+                ) ? (
+                  <NewProjectsDirectorySettings
+                    key={targetsKey}
+                    value={uniform("newProjectsDirectory")}
+                    disabled={disabledFor("newProjectsDirectory")}
+                    footer={managed("newProjectsDirectory")}
+                    onChange={write}
+                  />
+                ) : null}
               </>
             ) : null}
 

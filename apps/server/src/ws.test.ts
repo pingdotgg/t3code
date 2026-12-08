@@ -1,4 +1,5 @@
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Bind an isolated WebSocket negotiation fixture.
@@ -88,6 +89,7 @@ import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -2390,6 +2392,221 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
       ),
     ),
   ),
+);
+
+it.effect(
+  "server.subscribeConfig sends resolved newProjectsRoot in snapshot, settingsUpdated, and settingsPatched",
+  () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const keybindings = yield* Keybindings.Keybindings;
+      const defaultRoot = "/default/projects";
+      const configuredRoot = "/tmp/custom-projects";
+      yield* settings.updateSettings({ newProjectsDirectory: configuredRoot });
+
+      const settingsSubscribed = yield* Queue.unbounded<void>();
+      const settingsChanges = settings.subscribeChanges.pipe(
+        Effect.tap(() => Queue.offer(settingsSubscribed, undefined)),
+      );
+      const configRpcServices = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          resolveAvailableEditors: () => Effect.succeed([] as const),
+          resolveSettledAvailableEditors: () => Effect.succeed([] as const),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+          resolveSettledFileManagerRevealKind: () => Effect.undefined,
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+          streamChanges: Stream.never,
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+          resolveTargets: () => Effect.succeed([]),
+          resolveSettledTargets: () => Effect.succeed([]),
+        }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          resolveAvailable: () => Effect.succeed([]),
+          resolve: () => Effect.succeed([]),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          settledScratchRoot: Effect.succeedNone,
+          namedProjectsRoot: defaultRoot,
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("config-test"),
+            label: "Config test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "config-test-session",
+            }),
+        }),
+        Layer.succeed(Keybindings.Keybindings, keybindings),
+        Layer.succeed(ServerSettings.ServerSettingsService, {
+          ...settings,
+          streamChanges: Stream.unwrap(settingsChanges),
+          subscribeChanges: settingsChanges,
+        }),
+      );
+
+      const requestId = RpcMessage.RequestId("config-new-projects-root");
+      const sparseRequestId = RpcMessage.RequestId("config-new-projects-root-sparse");
+      type SubscribeConfigRpcError = Rpc.ErrorExit<typeof WsSubscribeServerConfigRpc>;
+      const legacyResponses = yield* Queue.unbounded<
+        ServerConfigStreamEvent,
+        SubscribeConfigRpcError
+      >();
+      const sparseResponses = yield* Queue.unbounded<
+        ServerConfigStreamEvent,
+        SubscribeConfigRpcError
+      >();
+      const streamQueues = new Map([
+        [requestId, legacyResponses],
+        [sparseRequestId, sparseResponses],
+      ]);
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsSubscribeServerConfigRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) => {
+            if (response._tag === "Chunk") {
+              const target = streamQueues.get(response.requestId);
+              return target
+                ? Effect.forEach(response.values, (event) => Queue.offer(target, event), {
+                    discard: true,
+                  })
+                : Effect.void;
+            }
+            if (response._tag === "Exit") {
+              const target = streamQueues.get(response.requestId);
+              return target && response.exit._tag === "Failure"
+                ? Queue.failCause(target, response.exit.cause).pipe(Effect.asVoid)
+                : Effect.void;
+            }
+            if (response._tag === "Defect") {
+              const cause = Cause.die(response.defect);
+              return Effect.forEach(
+                streamQueues.values(),
+                (queue) => Queue.failCause(queue, cause),
+                {
+                  discard: true,
+                },
+              );
+            }
+            return Effect.void;
+          },
+        },
+      ).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("config-test"),
+              subject: "config-test",
+              method: "browser-session-cookie",
+              scopes: [],
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(configRpcServices)),
+        ),
+      );
+
+      const home = yield* HostProcess.HomeDirectory;
+      const pathService = yield* Path.Path;
+      const expectedHomeRepos = pathService.join(home, "repos");
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: requestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: { omitKeybindings: true },
+        headers: Headers.empty,
+      });
+
+      const snapshot = yield* Queue.take(legacyResponses);
+      assert.equal(snapshot.type, "snapshot");
+      if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+      assert.equal(snapshot.config.newProjectsRoot, configuredRoot);
+      yield* server.write(0, { _tag: "Ack", requestId });
+      yield* Queue.take(settingsSubscribed);
+
+      yield* settings.updateSettings({ newProjectsDirectory: "~/repos" });
+      const updatedEvent = yield* Queue.take(legacyResponses);
+      assert.equal(updatedEvent.type, "settingsUpdated");
+      if (updatedEvent.type !== "settingsUpdated")
+        return yield* Effect.die("Expected settingsUpdated event");
+      assert.equal(updatedEvent.payload.newProjectsRoot, expectedHomeRepos);
+      yield* server.write(0, { _tag: "Ack", requestId });
+
+      yield* settings.updateSettings({ newProjectsDirectory: "" });
+      const resetEvent = yield* Queue.take(legacyResponses);
+      assert.equal(resetEvent.type, "settingsUpdated");
+      if (resetEvent.type !== "settingsUpdated")
+        return yield* Effect.die("Expected settingsUpdated event");
+      assert.equal(resetEvent.payload.newProjectsRoot, defaultRoot);
+      yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: sparseRequestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: {
+          omitKeybindings: true,
+          sparseSettings: true,
+          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+        },
+        headers: Headers.empty,
+      });
+
+      const sparseSnapshot = yield* Queue.take(sparseResponses);
+      assert.equal(sparseSnapshot.type, "compactSnapshot");
+      if (sparseSnapshot.type !== "compactSnapshot") {
+        return yield* Effect.die("Missing sparse compactSnapshot");
+      }
+      assert.equal(sparseSnapshot.config.newProjectsRoot, defaultRoot);
+      yield* server.write(0, { _tag: "Ack", requestId: sparseRequestId });
+      yield* Queue.take(settingsSubscribed);
+
+      yield* settings.updateSettings({ newProjectsDirectory: "~/repos" });
+      const sparseUpdatedEvent = yield* Queue.take(sparseResponses);
+      assert.equal(sparseUpdatedEvent.type, "settingsPatched");
+      if (sparseUpdatedEvent.type !== "settingsPatched") {
+        return yield* Effect.die("Expected settingsPatched event");
+      }
+      assert.equal(sparseUpdatedEvent.newProjectsRoot, expectedHomeRepos);
+      yield* server.write(0, { _tag: "Ack", requestId: sparseRequestId });
+
+      yield* settings.updateSettings({ newProjectsDirectory: "" });
+      const sparseResetEvent = yield* Queue.take(sparseResponses);
+      assert.equal(sparseResetEvent.type, "settingsPatched");
+      if (sparseResetEvent.type !== "settingsPatched") {
+        return yield* Effect.die("Expected settingsPatched event");
+      }
+      assert.equal(sparseResetEvent.newProjectsRoot, defaultRoot);
+      yield* server.write(0, { _tag: "Interrupt", requestId: sparseRequestId, interruptors: [] });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.fresh(layerConfigSources),
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+          Layer.mock(ServerBrowser.ServerBrowser)({}),
+        ),
+      ),
+    ),
 );
 
 it.effect("access changes made while the snapshot loads reach the client after it", () =>

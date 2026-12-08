@@ -537,7 +537,13 @@ const withLateConfigDiscovery = <E, R>(
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
-            const updated = { ...current, settings: event.event.payload.settings };
+            const updated = {
+              ...current,
+              settings: event.event.payload.settings,
+              ...(event.event.payload.newProjectsRoot === undefined
+                ? {}
+                : { newProjectsRoot: event.event.payload.newProjectsRoot }),
+            };
             if (event.label === current.environment.label) return [updated, [event.event]];
             // Clients read the environment's label from snapshots, so a rename resends one.
             const next = {
@@ -897,6 +903,10 @@ const withCompactServerConfigStream = (options: {
                 version: 1,
                 type: "settingsPatched",
                 payload: diffServerSettingsWire(lastSentSettings, nextSettings),
+                ...(lastSentSettings.newProjectsDirectory !== nextSettings.newProjectsDirectory &&
+                event.payload.newProjectsRoot !== undefined
+                  ? { newProjectsRoot: event.payload.newProjectsRoot }
+                  : {}),
               },
             ],
           ];
@@ -2146,7 +2156,16 @@ export const layerWsRpc = (
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const pathService = yield* Path.Path;
+      const home = yield* HostProcess.HomeDirectory;
       const hostEnvironment = yield* HostProcess.Environment;
+      const resolveServerNewProjectsRoot = (settings: { readonly newProjectsDirectory: string }) =>
+        ManagedProjectFolders.resolveNewProjectsDirectory(
+          settings.newProjectsDirectory,
+          managedFolders.namedProjectsRoot,
+          pathService,
+          home,
+        ) ?? settings.newProjectsDirectory;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -2495,6 +2514,7 @@ export const layerWsRpc = (
           ? yield* sharedSessions.value.getStatus().pipe(Effect.orElseSucceed(() => undefined))
           : undefined;
 
+        const newProjectsRoot = resolveServerNewProjectsRoot(currentSettings);
         return {
           environment,
           auth,
@@ -2566,7 +2586,7 @@ export const layerWsRpc = (
             onNone: () => ({}),
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
-          newProjectsRoot: managedFolders.namedProjectsRoot,
+          ...(newProjectsRoot.length > 0 ? { newProjectsRoot } : {}),
           ...(sharedSessionsStatus === undefined ? {} : { sharedSessions: sharedSessionsStatus }),
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
@@ -4607,11 +4627,17 @@ export const layerWsRpc = (
                 Stream.map((settings) =>
                   ServerSettings.redactServerSettingsForClient(settings, settingsClient),
                 ),
-                Stream.map((settings) => ({
-                  version: 1 as const,
-                  type: "settingsUpdated" as const,
-                  payload: { settings },
-                })),
+                Stream.map((settings) => {
+                  const newProjectsRoot = resolveServerNewProjectsRoot(settings);
+                  return {
+                    version: 1 as const,
+                    type: "settingsUpdated" as const,
+                    payload: {
+                      settings,
+                      ...(newProjectsRoot.length > 0 ? { newProjectsRoot } : {}),
+                    },
+                  };
+                }),
               );
 
               const liveUpdates = Stream.merge(

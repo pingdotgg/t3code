@@ -426,6 +426,104 @@ function BranchNamingSettings(props: {
   );
 }
 
+function NewProjectsDirectorySettings(props: {
+  readonly value: string | null;
+  readonly disabled: boolean;
+  readonly footer?: string;
+  readonly onChange: (patch: ServerSettingsPatch) => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const draftRef = useRef<{ text: string; over: string | null } | undefined>(undefined);
+  const onChangeRef = useRef(props.onChange);
+  const savedRef = useRef(props.value);
+  useEffect(() => {
+    onChangeRef.current = props.onChange;
+    savedRef.current = props.value;
+  });
+
+  const [dirty, setDirty] = useState(false);
+
+  const edit = (text: string) => {
+    const saved = savedRef.current;
+    draftRef.current = { text, over: saved };
+    setDirty(saved === null || text.trim() !== saved);
+  };
+
+  const take = (): ServerSettingsPatch => {
+    const draft = draftRef.current;
+    draftRef.current = undefined;
+    setDirty(false);
+    const saved = savedRef.current;
+    if (draft === undefined || draft.over !== saved) return {};
+    const value = draft.text.trim();
+    return saved === null || value !== saved ? { newProjectsDirectory: value } : {};
+  };
+
+  const send = (patch: ServerSettingsPatch) => {
+    if (Object.keys(patch).length > 0) onChangeRef.current(patch);
+  };
+
+  useEffect(
+    () => () => {
+      const draft = draftRef.current;
+      draftRef.current = undefined;
+      if (draft === undefined || draft.over !== savedRef.current) return;
+      const value = draft.text.trim();
+      if (savedRef.current === null || value !== savedRef.current) {
+        onChangeRef.current({ newProjectsDirectory: value });
+      }
+    },
+    [],
+  );
+
+  return (
+    <GroupedSection
+      title={
+        props.value === null
+          ? `${m(msg("New project folder"))} · ${m(msg("Mixed"))}`
+          : m(msg("New project folder"))
+      }
+      {...(props.footer === undefined ? {} : { footer: props.footer })}
+    >
+      <View
+        key={props.value === null ? "mixed" : `v:${props.value}`}
+        layout={{ gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 14 }}
+      >
+        <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+          {m(
+            msg(
+              "Folder where new repositories created by name are stored, such as ~/code or D:\\repos. Existing projects stay where they are. Leave empty to use the S3 home folder.",
+            ),
+          )}
+        </Text>
+        <View
+          layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 6, paddingBottom: 6 }}
+          style={{ background: theme.inputBackground, cornerRadius: 12 }}
+        >
+          <TextInput
+            defaultValue={props.value ?? ""}
+            placeholder={props.value === null ? m(msg("Mixed")) : m(msg("Default"))}
+            onTextChanged={(change) => edit(change.text)}
+            onBeforeTextChange={(e) => (props.disabled ? e.text : e.proposedText)}
+            layout={{ minHeight: 36 }}
+          />
+        </View>
+        {dirty ? (
+          <View layout={{ alignItems: "flex-end" }}>
+            <Button
+              label={m(msg("Save folder"))}
+              tone="secondary"
+              disabled={props.disabled}
+              onPress={() => send(take())}
+            />
+          </View>
+        ) : null}
+      </View>
+    </GroupedSection>
+  );
+}
+
 export function ServerSettingsScreen() {
   const { page } = useRoute().params as SettingsRoutes["ServerSettings"];
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -798,6 +896,21 @@ export function ServerSettingsScreen() {
                   />
                 </View>
               </GroupedSection>
+            ) : null}
+            {!projectSelected &&
+            selectedTargets.every(
+              (target) =>
+                target.serverConfig.environment.capabilities.newProjectsDirectory === true,
+            ) ? (
+              <NewProjectsDirectorySettings
+                key={targetsKey}
+                value={uniform("newProjectsDirectory")}
+                disabled={disabledFor("newProjectsDirectory")}
+                {...(managed("newProjectsDirectory") === undefined
+                  ? {}
+                  : { footer: managed("newProjectsDirectory") })}
+                onChange={write}
+              />
             ) : null}
           </>
         ) : null}

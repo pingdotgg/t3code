@@ -1,15 +1,21 @@
+import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  AuthSettingsWriteScope,
+  EnvironmentId,
+  type ManagedPolicySummary,
+  ProjectId,
+} from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { act, render } from "../../test/render";
 import { CommandPalette } from "./CommandPalette";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId } from "../composerDraftStore";
-import { primaryServerKeybindingsAtom } from "../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
@@ -27,6 +33,11 @@ const scopes = vi.hoisted(() => ({
   hasRemote: false,
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
   moveWorkspace: vi.fn().mockResolvedValue({ _tag: "Success" }),
+  updateSettings: vi.fn().mockResolvedValue({ _tag: "Success", value: {} }),
+  supportsNewProjectsDirectory: true,
+  newProjectsDirectory: "",
+  newProjectsRoot: "/workspace/",
+  managedPolicy: undefined as ManagedPolicySummary | undefined,
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
   openDraft: vi.fn<(projectRef?: ReturnType<typeof scopeProjectRef>) => Promise<void>>(),
   addProject:
@@ -44,6 +55,11 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.hasRemote = false;
   scopes.browse.mockClear();
   scopes.moveWorkspace.mockClear();
+  scopes.updateSettings.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
+  scopes.supportsNewProjectsDirectory = true;
+  scopes.newProjectsDirectory = "";
+  scopes.newProjectsRoot = "/workspace/";
+  scopes.managedPolicy = undefined;
   scopes.createNewProject.mockReset().mockResolvedValue(createdProject);
   scopes.openDraft.mockReset().mockResolvedValue(undefined);
   scopes.addProject.mockReset().mockResolvedValue({
@@ -93,7 +109,9 @@ vi.mock("../state/use-atom-command", () => ({
         ? scopes.addProject
         : command === projectEnvironment.moveThreadWorkspace
           ? scopes.moveWorkspace
-          : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
+          : command === serverEnvironment.updateSettings
+            ? scopes.updateSettings
+            : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
   // Doubles as the add-project folder scan, which finds nothing to track.
@@ -110,9 +128,19 @@ vi.mock("../state/environments", async (original) => ({
         connection: { phase: "connected" },
         entry: { target: { _tag: "PrimaryConnectionTarget" } },
         serverConfig: {
-          environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
-          settings: { addProjectBaseDirectory: "/workspace/" },
-          newProjectsRoot: "/workspace/",
+          environment: {
+            platform: { os: "linux" },
+            capabilities: {
+              projectCloneTracking: true,
+              newProjectsDirectory: scopes.supportsNewProjectsDirectory,
+            },
+          },
+          settings: {
+            addProjectBaseDirectory: "/workspace/",
+            newProjectsDirectory: scopes.newProjectsDirectory,
+          },
+          newProjectsRoot: scopes.newProjectsRoot,
+          ...(scopes.managedPolicy ? { managedPolicy: scopes.managedPolicy } : {}),
         },
       },
       ...(scopes.hasRemote
@@ -239,4 +267,78 @@ it.each([
   expect(scopes.openDraft).toHaveBeenLastCalledWith(
     expect.objectContaining({ environmentId, projectId: opened?.input.projectId }),
   );
+});
+
+it("changes and resets the default new project folder while keeping the typed name", async () => {
+  setup();
+  scopes.updateSettings.mockImplementation(
+    async ({ input }: { input: { patch: { newProjectsDirectory?: string } } }) => {
+      const next = input.patch.newProjectsDirectory ?? "";
+      scopes.newProjectsDirectory = next;
+      scopes.newProjectsRoot = next === "" ? "/workspace/" : next;
+      return { _tag: "Success", value: {} };
+    },
+  );
+
+  await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("New project", { exact: true }).click();
+  await page.getByRole("combobox").fill("demo-app");
+
+  await page.getByRole("button", { name: "Change default folder for new projects" }).click();
+  const folderInput = page.getByRole("combobox");
+  await expect.element(folderInput).toHaveValue("/workspace/");
+  await folderInput.fill("/custom/repos");
+  await page.getByRole("button", { name: /^Set default \(/ }).click();
+
+  expect(scopes.updateSettings).toHaveBeenCalledWith({
+    environmentId: "local",
+    input: { patch: { newProjectsDirectory: "/custom/repos" } },
+  });
+  await expect.element(page.getByRole("combobox")).toHaveValue("demo-app");
+
+  await act(() => screen.rerender(<CommandPalette>{null}</CommandPalette>));
+  await expect.element(page.getByText("Creates /custom/repos/demo-app")).toBeVisible();
+
+  await page.getByRole("button", { name: "Change default folder for new projects" }).click();
+  await page.getByRole("button", { name: "Reset to default" }).click();
+  expect(scopes.updateSettings).toHaveBeenLastCalledWith({
+    environmentId: "local",
+    input: { patch: { newProjectsDirectory: "" } },
+  });
+  await expect.element(page.getByRole("combobox")).toHaveValue("demo-app");
+});
+
+it.each([
+  {
+    reason: "capability is missing",
+    apply: () => {
+      scopes.supportsNewProjectsDirectory = false;
+    },
+  },
+  {
+    reason: "settings write scope is denied",
+    apply: () => {
+      scopes.denied = AuthSettingsWriteScope;
+    },
+  },
+  {
+    reason: "newProjectsDirectory is locked by managed policy",
+    apply: () => {
+      scopes.managedPolicy = {
+        organization: "Example Corp",
+        lockedSettings: ["newProjectsDirectory"],
+      };
+    },
+  },
+])("hides Change default folder when $reason", async ({ apply }) => {
+  setup();
+  apply();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("New project", { exact: true }).click();
+  await expect.element(page.getByRole("combobox")).toBeVisible();
+  expect(
+    document.querySelector('[aria-label="Change default folder for new projects"]'),
+  ).toBeNull();
 });

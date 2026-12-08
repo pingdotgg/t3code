@@ -77,6 +77,18 @@ describe("storage cleanup settings", () => {
   });
 });
 
+describe("ServerSettings newProjectsDirectory", () => {
+  it("defaults to empty string and decodes a configured folder", () => {
+    expect(decodeServerSettings({}).newProjectsDirectory).toBe("");
+    expect(decodeServerSettings({ newProjectsDirectory: " /repos " }).newProjectsDirectory).toBe(
+      "/repos",
+    );
+    expect(decodeServerSettingsPatch({ newProjectsDirectory: " ~/code " })).toEqual({
+      newProjectsDirectory: "~/code",
+    });
+  });
+});
+
 describe("ServerSettings secret providers", () => {
   it("stores a provider environment secret reference in a layout older builds still decode", () => {
     const providerInstances = (secret: unknown) => ({

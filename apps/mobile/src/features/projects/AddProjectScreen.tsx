@@ -53,14 +53,16 @@ import {
   isExplicitRelativeProjectPath,
   isWindowsPlatform,
 } from "@t3tools/client-runtime/state/projects";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { isHostPath, isRootPath, resolvePastedPath } from "@t3tools/shared/path";
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
   CommandId,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  isManagedSettingPath,
   ProjectId,
   type ScopedThreadRef,
   type TurnItemId,
@@ -93,6 +95,7 @@ import { threadHasQueuedMessages } from "../../state/use-thread-outbox";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -127,6 +130,9 @@ interface EnvironmentOption {
   readonly machine: EnvironmentMachineKind;
   readonly baseDirectory: string | null;
   readonly newProjectsRoot: string | null;
+  readonly newProjectsDirectory: string;
+  readonly supportsNewProjectsDirectory: boolean;
+  readonly newProjectsDirectoryManaged: boolean;
   readonly connectionState: EnvironmentConnectionPhase;
   readonly connectionError: string | null;
   readonly i18nConnectionError?: MarkedText;
@@ -493,6 +499,13 @@ function useEnvironmentOptions(
         machine: resolveEnvironmentMachineKind(config ?? null),
         baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
         newProjectsRoot: config?.newProjectsRoot ?? null,
+        newProjectsDirectory: config?.settings.newProjectsDirectory ?? "",
+        supportsNewProjectsDirectory:
+          config?.environment.capabilities.newProjectsDirectory === true,
+        newProjectsDirectoryManaged: isManagedSettingPath(
+          config?.managedPolicy,
+          "newProjectsDirectory",
+        ),
         connectionState: runtime?.connectionState ?? "available",
         connectionError: runtime?.connectionError ?? null,
         ...(runtime?.i18nConnectionError === undefined
@@ -1239,6 +1252,22 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
   );
   const environment = resolveAddProjectEnvironment(environmentOptions, selectedEnvironmentId);
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
+  const canWriteSettings = useEnvironmentScope(
+    environment?.environmentId ?? null,
+    AuthSettingsWriteScope,
+  );
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const canEditDirectory =
+    environment !== null &&
+    environment.supportsNewProjectsDirectory &&
+    canWriteSettings &&
+    !environment.newProjectsDirectoryManaged;
+  const [editingDirectoryEnv, setEditingDirectoryEnv] = useState<EnvironmentId | null>(null);
+  const [directoryDraft, setDirectoryDraft] = useState("");
+  const [isSavingDirectory, setIsSavingDirectory] = useState(false);
+  const savingDirectoryRef = useRef(false);
+  const isEditingDirectory =
+    environment !== null && editingDirectoryEnv === environment.environmentId;
   const checkPublishedAppAccess = useAtomCommand(sourceControlEnvironment.checkAppAccess, {
     reportFailure: false,
     reportDefect: false,
@@ -1383,6 +1412,32 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     );
   };
 
+  const saveDirectory = async (rawDirectory: string) => {
+    if (!environment || savingDirectoryRef.current) return;
+    const nextDirectory = rawDirectory.trim();
+    if (
+      nextDirectory.length > 0 &&
+      (isRootPath(nextDirectory) || !(nextDirectory === "~" || isHostPath(nextDirectory)))
+    ) {
+      setError(gt`Choose a folder on this machine, not a drive root.`);
+      return;
+    }
+    savingDirectoryRef.current = true;
+    setIsSavingDirectory(true);
+    setError(null);
+    const result = await updateSettings({
+      environmentId: environment.environmentId,
+      input: { patch: { newProjectsDirectory: nextDirectory } },
+    });
+    savingDirectoryRef.current = false;
+    setIsSavingDirectory(false);
+    if (AsyncResult.isFailure(result)) {
+      setError(errorMessage(Cause.squash(result.cause)));
+      return;
+    }
+    setEditingDirectoryEnv(null);
+  };
+
   return (
     <AddProjectShell title={gt`New project`}>
       {error ? <ErrorBanner message={error} /> : null}
@@ -1410,6 +1465,76 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
             </Text>
           ) : null}
           {machineRows}
+          {canEditDirectory ? (
+            <ListSection>
+              <ListRow
+                title={gt`Default folder`}
+                subtitle={environment.newProjectsRoot ?? ""}
+                icon={
+                  <SymbolView
+                    name="folder"
+                    size={Platform.OS === "android" ? 24 : 18}
+                    tintColorClassName="accent-icon"
+                    type="monochrome"
+                  />
+                }
+                isFirst
+                disabled={isSubmitting || isSavingDirectory}
+                right={
+                  <SymbolView
+                    name={isEditingDirectory ? "chevron.down" : "chevron.right"}
+                    size={Platform.OS === "android" ? 18 : 13}
+                    tintColorClassName="accent-chevron"
+                    type="monochrome"
+                  />
+                }
+                onPress={() => {
+                  if (isEditingDirectory) {
+                    setEditingDirectoryEnv(null);
+                  } else {
+                    setError(null);
+                    setDirectoryDraft(environment.newProjectsDirectory);
+                    setEditingDirectoryEnv(environment.environmentId);
+                  }
+                }}
+              />
+              {isEditingDirectory ? (
+                <View className="gap-2.5 border-t border-border-subtle px-4 py-3">
+                  <TextInput
+                    value={directoryDraft}
+                    onChangeText={setDirectoryDraft}
+                    placeholder={gt`Default`}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    editable={!isSavingDirectory && !isSubmitting}
+                    accessibilityLabel={gt`New project folder`}
+                    className="min-h-10 rounded-xl px-3 py-2 text-base text-foreground"
+                    returnKeyType="done"
+                    onSubmitEditing={() => void saveDirectory(directoryDraft)}
+                  />
+                  <View className="flex-row justify-end gap-2">
+                    {environment.newProjectsDirectory.length > 0 ? (
+                      <Button
+                        label={gt`Reset`}
+                        tone="secondary"
+                        size="compact"
+                        disabled={isSavingDirectory || isSubmitting}
+                        onPress={() => void saveDirectory("")}
+                      />
+                    ) : null}
+                    <Button
+                      label={gt`Save`}
+                      tone="primary"
+                      size="compact"
+                      disabled={isSavingDirectory || isSubmitting}
+                      loading={isSavingDirectory}
+                      onPress={() => void saveDirectory(directoryDraft)}
+                    />
+                  </View>
+                </View>
+              ) : null}
+            </ListSection>
+          ) : null}
           {publishTarget !== null ? (
             <ListSection>
               <ListRow

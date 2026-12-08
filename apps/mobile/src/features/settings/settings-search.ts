@@ -138,6 +138,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`usage limits`,
     msg({ context: "settings search keyword" })`auto-resume`,
     msg({ context: "settings search keyword" })`thread behavior`,
+    msg({ context: "settings search keyword" })`new project folder`,
+    msg({ context: "settings search keyword" })`new repository`,
+    msg({ context: "settings search keyword" })`default directory`,
   ],
   SettingsFollowUp: [
     msg({ context: "settings search keyword" })`follow-ups`,

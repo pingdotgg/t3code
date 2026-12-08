@@ -126,6 +126,30 @@ vi.mock("./components/BranchNamingSettings", () => ({
     return null;
   },
 }));
+const newProjectsDirectoryState = vi.hoisted(() => ({
+  rendered: false,
+  props: null as {
+    value: string | null;
+    disabled: boolean;
+    footer?: string | undefined;
+    onChange: (patch: ServerSettingsPatch) => void;
+  } | null,
+}));
+vi.mock("./components/NewProjectsDirectorySettings", () => ({
+  NewProjectsDirectorySettings: (props: {
+    value: string | null;
+    disabled: boolean;
+    footer?: string | undefined;
+    onChange: (patch: ServerSettingsPatch) => void;
+  }) => {
+    newProjectsDirectoryState.rendered = true;
+    newProjectsDirectoryState.props = props;
+    return null;
+  },
+}));
+function getRenderedNewProjectsDirectoryProps() {
+  return newProjectsDirectoryState.props;
+}
 vi.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({
     selectedTargets: mocks.targets,
@@ -159,7 +183,11 @@ function environment(environmentId: string, label: string) {
         sidebarAutoSettleOnMerge: false,
       },
       environment: {
-        capabilities: { projectSettingsOverrides: true, threadAutoSettlement: true },
+        capabilities: {
+          projectSettingsOverrides: true,
+          threadAutoSettlement: true,
+          newProjectsDirectory: true,
+        },
       },
     },
   };
@@ -217,5 +245,37 @@ describe("SettingsServerControlsRouteScreen", () => {
       (button) => button.textContent === "Auto-settle merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
+  });
+
+  it("hides new project folder settings when an environment lacks capability", () => {
+    newProjectsDirectoryState.rendered = false;
+    newProjectsDirectoryState.props = null;
+    const remote = environment("remote", "Remote");
+    remote.serverConfig.environment.capabilities.newProjectsDirectory = false;
+    mocks.targets = [environment("local", "Local"), remote];
+    mocks.readOnly = new Set();
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    expect(newProjectsDirectoryState.rendered).toBe(false);
+  });
+
+  it("renders new project folder settings when supported", () => {
+    newProjectsDirectoryState.rendered = false;
+    newProjectsDirectoryState.props = null;
+    mocks.targets = [environment("local", "Local")];
+    mocks.readOnly = new Set();
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    expect(newProjectsDirectoryState.rendered).toBe(true);
+    const renderedProps = getRenderedNewProjectsDirectoryProps();
+    expect(renderedProps?.disabled).toBe(false);
+    mocks.updateSettings.mockClear();
+    act(() => {
+      renderedProps?.onChange({ newProjectsDirectory: "~/repos" });
+    });
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      environmentId: "local",
+      input: { patch: { newProjectsDirectory: "~/repos" } },
+    });
   });
 });
