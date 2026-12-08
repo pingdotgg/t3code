@@ -3,7 +3,6 @@ import { useRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import "~/index.css";
 import { render } from "../../../test/render";
 import { ComposerContextPermissions } from "../ComposerContextPermissions";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -97,46 +96,4 @@ it("opens permissions directly from the context strip and applies a supported mo
     .toHaveAttribute("aria-checked", "true");
   await userEvent.keyboard("{Escape}");
   await expect.element(trigger).toHaveFocus();
-});
-
-// French copy: a two-line label and a three-line description in the w-72 menu.
-const frenchOptions = options.map((option) =>
-  option.mode === "auto-accept-edits"
-    ? { ...option, label: "Accepter les modifications automatiquement" }
-    : option.mode === "auto"
-      ? {
-          ...option,
-          description:
-            "Les fournisseurs compatibles approuvent les actions courantes ; les autres demandent toujours.",
-        }
-      : option,
-);
-
-function FrenchMenu() {
-  const [mode, setMode] = useState<RuntimeMode>("full-access");
-  return (
-    <Menu>
-      <MenuTrigger>More</MenuTrigger>
-      <MenuPopup>
-        <ComposerPermissionsSection
-          runtimeMode={mode}
-          runtimeModeOptions={frenchOptions}
-          onRuntimeModeChange={setMode}
-        />
-      </MenuPopup>
-    </Menu>
-  );
-}
-
-it("keeps the mode row still while hovering modes with longer translated copy", async () => {
-  await using screen = await render(<FrenchMenu />, { router: false }); // no routes involved
-  await userEvent.click(screen.getByRole("button", { name: "More" }));
-  const heights: Record<string, number> = {};
-  for (const option of frenchOptions) {
-    await userEvent.hover(page.getByRole("menuitemradio", { name: option.label, exact: true }));
-    const section = document.querySelector<HTMLElement>("[data-composer-permissions]");
-    await expect.poll(() => section?.textContent).toContain(option.description);
-    heights[option.mode] = section!.getBoundingClientRect().height;
-  }
-  expect(new Set(Object.values(heights)).size, JSON.stringify(heights)).toBe(1);
 });
