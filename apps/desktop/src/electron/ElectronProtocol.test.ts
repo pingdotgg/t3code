@@ -228,6 +228,8 @@ describe("ElectronProtocol", () => {
           assert.isUndefined(frontend.current());
         }
         assert.equal(netFetchMock.mock.calls.length, 3);
+        // localhost must reach Vite on whichever loopback family it listens on, IPv6 included.
+        assert.isTrue(String(netFetchMock.mock.calls[2]?.[0]).startsWith("http://localhost:5733/"));
 
         const server = "https://dev.example.ts.net";
         yield* settings.setCustomFrontend({ server, publicKey: pin });
