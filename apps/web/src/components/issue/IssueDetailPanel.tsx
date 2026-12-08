@@ -763,9 +763,7 @@ export function IssueDetailPanel({
             <span className="flex-1" />
             {stateControl}
             <IssueStartThreadButton
-              environmentId={environmentId}
-              projectId={reference.projectId}
-              issue={detail}
+              issue={{ ...detail, environmentId, projectId: reference.projectId }}
             />
             <IssueAddToBoardButton environmentId={environmentId} detail={detail} />
             <IssueThreadLinks

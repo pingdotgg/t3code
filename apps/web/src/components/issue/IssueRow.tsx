@@ -17,6 +17,7 @@ import {
 } from "../pullRequest/pullRequestPresentation";
 import { IssueStartThreadButton } from "./IssueStartThreadButton";
 import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
+import { writeIssueDrag } from "./issueThreadStart";
 
 export type IssueRowTarget = Pick<
   EnvironmentIssueEntry,
@@ -58,6 +59,8 @@ function IssueRowImpl({
         type="button"
         aria-current={selected ? "true" : undefined}
         onClick={() => onSelect(entry)}
+        draggable
+        onDragStart={(event) => writeIssueDrag(event.dataTransfer, entry)}
         onPointerEnter={() => onIntent?.(entry)}
         onPointerLeave={(event) => {
           if (event.currentTarget !== document.activeElement) onIntent?.(null);
@@ -125,11 +128,7 @@ function IssueRowImpl({
         />
       </button>
       <span className="me-2 flex shrink-0 opacity-0 focus-within:opacity-100 group-hover/issue-row:opacity-100 pointer-coarse:opacity-100">
-        <IssueStartThreadButton
-          environmentId={entry.environmentId}
-          projectId={entry.projectId}
-          issue={entry}
-        />
+        <IssueStartThreadButton issue={entry} />
       </span>
     </div>
   );
