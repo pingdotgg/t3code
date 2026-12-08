@@ -1184,12 +1184,15 @@ function queueTailModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
 ): ModelSelection {
   return (
-    queuedRunsInDeliveryOrder(projection).findLast(
-      (run) =>
-        !followsCurrentConversation(
-          projection.messages.find((message) => message.id === run.userMessageId),
-        ),
-    )?.modelSelection ?? projection.thread.modelSelection
+    queuedRunsInDeliveryOrder(projection).findLast((run) => {
+      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+      return (
+        !followsCurrentConversation(message) &&
+        // Buffered provider wakes drain output their own provider already produced and never
+        // choose a provider/model for subsequent queued runs.
+        (message === undefined || !isBufferedProviderNotification(message))
+      );
+    })?.modelSelection ?? projection.thread.modelSelection
   );
 }
 
@@ -1312,6 +1315,20 @@ function isStalePullRequestWatchWake(
   return (
     stamps.length > 0 && stamps.every((stamp) => isStalePullRequestWatchStamp(projection, stamp))
   );
+}
+
+/**
+ * A buffered provider wake only drains output buffered by the provider instance that created it;
+ * once the thread switches to another provider instance, that wake is stale.
+ */
+function isStaleBufferedProviderWake(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
+  run: OrchestrationV2Run,
+  providerInstanceId: ProviderInstanceId = projection.thread.providerInstanceId,
+): boolean {
+  if (run.providerInstanceId === providerInstanceId) return false;
+  const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+  return message !== undefined && isBufferedProviderNotification(message);
 }
 
 /**
@@ -2512,6 +2529,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const emitStaleBufferedProviderWakeCancellations = Effect.fn(
+    "Orchestrator.emitStaleBufferedProviderWakeCancellations",
+  )(function* (input: {
+    readonly command: OrchestrationV2ServerCommand;
+    readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+    readonly projection: Pick<
+      OrchestrationV2ThreadProjection,
+      "thread" | "runs" | "messages" | "nodes" | "attempts"
+    >;
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly now: DateTime.Utc;
+  }) {
+    for (const run of input.projection.runs) {
+      if (
+        run.status !== "queued" ||
+        !isStaleBufferedProviderWake(input.projection, run, input.providerInstanceId)
+      ) {
+        continue;
+      }
+      yield* emitQueuedRunCancellation({
+        command: input.command,
+        events: input.events,
+        projection: input.projection,
+        run,
+        now: input.now,
+      });
+    }
+  });
+
   const failQueuedRunStart = Effect.fn("Orchestrator.failQueuedRunStart")(function* (
     threadId: ThreadId,
     cause: unknown,
@@ -2758,7 +2804,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
       while (
         storedQueuedRun !== undefined &&
-        isStalePullRequestWatchWake(projection, storedQueuedRun)
+        (isStalePullRequestWatchWake(projection, storedQueuedRun) ||
+          isStaleBufferedProviderWake(projection, storedQueuedRun))
       ) {
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
@@ -3495,6 +3542,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     updatedAt: now,
                   },
                 },
+                ...(queuedRun.providerInstanceId === projection.thread.providerInstanceId
+                  ? []
+                  : projection.runs
+                      .filter(
+                        (run) =>
+                          run.status === "queued" &&
+                          run.id !== queuedRun.id &&
+                          isStaleBufferedProviderWake(
+                            projection,
+                            run,
+                            queuedRun.providerInstanceId,
+                          ),
+                      )
+                      .flatMap((run) => queuedRunCancellationEvents(projection, run, now))),
               ]
             : []),
           ...(handoff === null || transferId === null || latestHandoffRun === undefined
@@ -6153,6 +6214,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedThread,
     });
+    if (updatedThread.providerInstanceId !== thread.providerInstanceId) {
+      const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      if (runs.length > 0) {
+        const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+          messageIds: runs.map((run) => run.userMessageId),
+          messageRoles: ["user"],
+        });
+        const staleRuns = runs.filter((run) =>
+          isStaleBufferedProviderWake(
+            { thread: updatedThread, messages },
+            run,
+            updatedThread.providerInstanceId,
+          ),
+        );
+        if (staleRuns.length > 0) {
+          const queuedRecords = yield* loadProjectionForCommand(command, ["nodes", "attempts"], {
+            nodeIds: staleRuns.flatMap((run) => (run.rootNodeId === null ? [] : [run.rootNodeId])),
+            attemptIds: staleRuns.flatMap((run) =>
+              run.activeAttemptId === null ? [] : [run.activeAttemptId],
+            ),
+          });
+          yield* emitStaleBufferedProviderWakeCancellations({
+            command,
+            events,
+            projection: { ...queuedRecords, thread: updatedThread, runs: staleRuns, messages },
+            providerInstanceId: updatedThread.providerInstanceId,
+            now,
+          });
+        }
+      }
+    }
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
 
@@ -7301,6 +7395,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           },
         });
+        if (instanceChanged) {
+          yield* emitStaleBufferedProviderWakeCancellations({
+            command: input.command,
+            events: input.events,
+            projection: input.projection,
+            providerInstanceId: input.modelSelection.instanceId,
+            now,
+          });
+        }
       }
       // User steers unblock a waiting `request_secret` call; background wakes and scheduled runs leave the card open.
       if (
@@ -7652,6 +7755,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: now,
         },
       });
+      if (providerInstanceChanged) {
+        yield* emitStaleBufferedProviderWakeCancellations({
+          command: input.command,
+          events: input.events,
+          projection: input.projection,
+          providerInstanceId: input.modelSelection.instanceId,
+          now,
+        });
+      }
     }
     if (requiresProviderThreadHandoff || requiresProviderSessionRestart) {
       yield* emitEvent({
@@ -8725,7 +8837,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.scheduledTaskId === undefined;
     const heldRunsToRelease =
       sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
-        ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
+        ? projection.runs.filter(
+            (run) =>
+              run.status === "queued" &&
+              run.queueHeld === true &&
+              (shouldQueue ||
+                projection.thread.providerInstanceId === modelSelection.instanceId ||
+                !isStaleBufferedProviderWake(projection, run, modelSelection.instanceId)),
+          )
         : [];
     const releasedAt = yield* DateTime.now;
     for (const held of heldRunsToRelease) {
@@ -9124,14 +9243,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
       projection.thread.providerInstanceId !== modelSelection.instanceId
     ) {
+      const providerInstanceChanged =
+        projection.thread.providerInstanceId !== modelSelection.instanceId;
       yield* emit(
         events,
         command,
       )({
-        type:
-          projection.thread.providerInstanceId === modelSelection.instanceId
-            ? "thread.model-selection-updated"
-            : "thread.provider-switched",
+        type: providerInstanceChanged
+          ? "thread.provider-switched"
+          : "thread.model-selection-updated",
         threadId: command.threadId,
         providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
@@ -9142,6 +9262,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: now,
         },
       });
+      if (providerInstanceChanged) {
+        yield* emitStaleBufferedProviderWakeCancellations({
+          command,
+          events,
+          projection,
+          providerInstanceId: modelSelection.instanceId,
+          now,
+        });
+      }
     }
     if (
       freshContext &&
@@ -17676,7 +17805,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             });
           }
         }
-        const nextRun = selectedRun ?? queuedRunsInDeliveryOrder(projection)[0];
+        const nextRun =
+          selectedRun ??
+          queuedRunsInDeliveryOrder(projection).find(
+            (run) => !isStaleBufferedProviderWake(projection, run),
+          );
         const nextInstanceId =
           nextRun === undefined
             ? projection.thread.providerInstanceId
