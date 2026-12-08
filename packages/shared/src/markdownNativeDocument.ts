@@ -1,3 +1,4 @@
+export { decodeString as decodeMarkdownDestination } from "micromark-util-decode-string";
 import type { Root, RootContent } from "mdast";
 import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";

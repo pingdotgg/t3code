@@ -403,6 +403,7 @@ internal object SvgRasterizer {
     val scale = target.toFloat() / max(docW, docH)
     val outW = max(1, (docW * scale).roundToInt())
     val outH = max(1, (docH * scale).roundToInt())
+    if (svg.documentViewBox == null) svg.setDocumentViewBox(0f, 0f, docW, docH)
     svg.setDocumentWidth(outW.toFloat())
     svg.setDocumentHeight(outH.toFloat())
     val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)

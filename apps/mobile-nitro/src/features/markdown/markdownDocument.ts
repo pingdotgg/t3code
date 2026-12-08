@@ -1,6 +1,6 @@
 import {
   markdownCodeRanges,
-  decodeHtmlEntities,
+  decodeMarkdownDestination,
   markdownReferenceDefinitionUrls,
   markdownReferenceDefinitionsForFragments,
   splitLeadingBom,
@@ -334,35 +334,7 @@ function normalizeRefLabel(label: string): string {
 }
 
 function decodeHtmlAttr(value: string): string {
-  return value.replace(
-    /&(?:#(\d+)|#x([0-9a-f]+)|amp|apos|gt|lt|nbsp|quot);/gi,
-    (entity, dec: string | undefined, hex: string | undefined) => {
-      if (dec) {
-        const cp = Number.parseInt(dec, 10);
-        return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : entity;
-      }
-      if (hex) {
-        const cp = Number.parseInt(hex, 16);
-        return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : entity;
-      }
-      switch (entity.toLowerCase()) {
-        case "&amp;":
-          return "&";
-        case "&apos;":
-          return "'";
-        case "&gt;":
-          return ">";
-        case "&lt;":
-          return "<";
-        case "&nbsp;":
-          return "\u00a0";
-        case "&quot;":
-          return '"';
-        default:
-          return entity;
-      }
-    },
-  );
+  return decodeMarkdownDestination(value.replaceAll("\\", "\\\\"));
 }
 
 function parseHtmlImgTag(tag: string): MarkdownImage | null {
@@ -381,13 +353,6 @@ function parseHtmlImgTag(tag: string): MarkdownImage | null {
 
 function unescapeMarkdownText(value: string): string {
   return value.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "$1");
-}
-
-function decodeImageDestination(value: string): string {
-  return value.replace(
-    /\\([!-/:-@\[-`{-~])|&(?:#[0-9]{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});/gi,
-    (token, escaped: string | undefined) => escaped ?? decodeHtmlEntities(token),
-  );
 }
 
 function isEscapedAt(text: string, index: number): boolean {
@@ -747,13 +712,13 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
  * Extracts inline markdown image destinations that remained inside a markdown text part
  * (e.g. inside bullet lists, blockquotes, tables, or mid-sentence prose), outside fenced code.
  */
-export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<string> {
+export function extractInlineMarkdownImages(markdown: string): ReadonlyArray<MarkdownImage> {
   if (!markdown.includes("![") && !/<img(?=[\s/>])/i.test(markdown)) return [];
   const rawLines = markdown.split(/\r\n|[\r\n]/);
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(markdown)
     : new Map<string, string>();
-  const urls: string[] = [];
+  const images: MarkdownImage[] = [];
   const seen = new Set<string>();
   const skipCode = codeSkipper(markdown);
   let offset = 0;
@@ -767,11 +732,15 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
     for (const token of findLineImages(line, definitions, skipCode, lineStart)) {
       if (!seen.has(token.image.url)) {
         seen.add(token.image.url);
-        urls.push(token.image.url);
+        images.push(token.image);
       }
     }
   }
-  return urls;
+  return images;
+}
+
+export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<string> {
+  return extractInlineMarkdownImages(markdown).map((image) => image.url);
 }
 
 /**
@@ -828,15 +797,21 @@ function rewriteImageUrls(
       if (ch === "!" && line[pos + 1] === "[") {
         const parsed = parseMarkdownImageAt(line, pos, definitions);
         if (parsed !== null) {
+          const nativeUrl =
+            parsed.destStart < 0 ? parsed.image.url : decodeMarkdownDestination(parsed.image.url);
           const replacement = imageDestination(
             replacements.get(parsed.image.url) ??
-              (normalizeForNative && parsed.destStart < 0
-                ? parsed.image.url.replaceAll("\\", "\\\\")
+              (normalizeForNative && (parsed.destStart < 0 || nativeUrl !== parsed.image.url)
+                ? nativeUrl.replaceAll("\\", "\\\\")
                 : undefined),
           );
           if (normalizeForNative || replacement !== undefined) {
             const destination = replacement ?? parsed.image.url;
-            onRewrittenImage?.(parsed.image.url, decodeImageDestination(destination), destination);
+            onRewrittenImage?.(
+              parsed.image.url,
+              decodeMarkdownDestination(destination),
+              destination,
+            );
           }
           if (replacement !== undefined) {
             changed = true;
@@ -867,7 +842,7 @@ function rewriteImageUrls(
           );
           if (parsed !== null && replacement !== undefined) {
             changed = true;
-            onRewrittenImage?.(parsed.url, decodeImageDestination(replacement), replacement);
+            onRewrittenImage?.(parsed.url, decodeMarkdownDestination(replacement), replacement);
             const escapedAlt = parsed.alt.replace(/\r\n|[\r\n]/g, " ").replace(/[\\[\]|]/g, "\\$&");
             out += line.slice(cursor, pos);
             out += `![${escapedAlt}](<${replacement}>)`;

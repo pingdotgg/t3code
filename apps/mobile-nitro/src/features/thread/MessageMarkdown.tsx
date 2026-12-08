@@ -53,7 +53,7 @@ import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
 import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import {
-  extractInlineMarkdownImageUrls,
+  extractInlineMarkdownImages,
   joinLinksJson,
   markdownLinkUrls,
   markdownParts,
@@ -738,10 +738,11 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       if (part.kind === "image") {
         images.push(part.image);
       } else {
-        for (const href of extractInlineMarkdownImageUrls(part.text)) {
+        for (const image of extractInlineMarkdownImages(part.text)) {
+          const href = image.url;
           if (seenNested.has(href)) continue;
           seenNested.add(href);
-          const resolved = resolveMessageMedia(href, "", mediaContext);
+          const resolved = resolveMessageMedia(href, image.alt, mediaContext);
           if (resolved.kind === "environment-image") {
             nestedAssets.push({
               href,
@@ -756,7 +757,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
             });
           }
           if (resolved.kind === "environment-image" || resolved.kind === "direct-image") {
-            images.push({ url: href, alt: "" });
+            images.push(image);
           }
         }
       }
@@ -773,7 +774,9 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
 
   const onImagePress = useCallback(
     (href: string) => {
-      const resolved = resolveMessageMedia(href, "", mediaContext);
+      const index = gallery.indexByUrl.get(href);
+      const title = index === undefined ? "" : (gallery.items[index]?.title ?? "");
+      const resolved = resolveMessageMedia(href, title, mediaContext);
       if (resolved.kind === "environment-image") {
         openImageInPreview(navigation, threadRef.environmentId, gallery, href, {
           title: resolved.title,

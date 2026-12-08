@@ -5,6 +5,7 @@ import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUr
 import { buildMessageImageGallery, resolveMessageMedia } from "./messageImageSource.ts";
 import {
   nativeMarkdownDocument,
+  extractInlineMarkdownImages,
   markdownParts,
   rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
@@ -125,6 +126,47 @@ it("preserves escaped entity text while decoding ordinary entities once", () => 
     const document = nativeMarkdownDocument(`- ![x](${destination})`);
     expect(document.imageHrefByUrl.get(expected)).toBe(destination);
   }
+});
+
+it("preserves retained image alt text for gallery and single-image preview titles", () => {
+  const source =
+    "- Quarter\n  | Chart |\n  | --- |\n  ![Quarterly revenue](https://example.com/chart.png)";
+  const images = extractInlineMarkdownImages(source);
+  expect(images).toEqual([{ url: "https://example.com/chart.png", alt: "Quarterly revenue" }]);
+  const gallery = buildMessageImageGallery(
+    images,
+    baseContext,
+    nativeMarkdownDocument(source).imageUrlByHref,
+  );
+  expect(gallery.items).toEqual([
+    { title: "Quarterly revenue", url: "https://example.com/chart.png" },
+  ]);
+  expect(resolveMessageMedia(images[0]!.url, images[0]!.alt, baseContext)).toMatchObject({
+    title: "Quarterly revenue",
+  });
+  expect(
+    buildMessageImageGallery(
+      extractInlineMarkdownImages(source.replace("Quarterly revenue", "")),
+      baseContext,
+    ).items[0]?.title,
+  ).toBe("chart.png");
+});
+
+it("maps named image entities supported by native to the authored gallery key", () => {
+  const href = "https://example.com/plot.png?q=90&deg;";
+  const document = nativeMarkdownDocument(`- Intro\n  | Plot |\n  | --- |\n  | ![Plot](${href}) |`);
+  const gallery = buildMessageImageGallery(
+    [
+      { url: href, alt: "Plot" },
+      { url: "https://example.com/outside.png", alt: "Outside" },
+    ],
+    baseContext,
+    document.imageUrlByHref,
+  );
+  expect(document.imageHrefByUrl.get("https://example.com/plot.png?q=90°")).toBe(href);
+  expect(
+    gallery.indexByUrl.get(document.imageHrefByUrl.get("https://example.com/plot.png?q=90°") ?? ""),
+  ).toBe(0);
 });
 
 it("deduplicates authored gallery URLs sharing the actual prepared native destination", () => {

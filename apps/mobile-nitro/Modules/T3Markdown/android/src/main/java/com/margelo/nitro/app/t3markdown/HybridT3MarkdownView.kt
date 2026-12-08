@@ -46,6 +46,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.widget.TextView
 import com.margelo.nitro.app.t3highlights.T3HighlightsNative
+import com.margelo.nitro.app.t3uikit.SvgRasterizer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
@@ -584,7 +585,7 @@ private constructor(
               if (meta.contains(";base64", ignoreCase = true)) {
                 Base64.decode(Uri.decode(payload), Base64.DEFAULT)
               } else {
-                null
+                Uri.decode(payload).toByteArray(Charsets.UTF_8)
               }
             }
           }
@@ -603,7 +604,14 @@ private constructor(
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+          val isSvg = url.startsWith("data:image/svg+xml", ignoreCase = true) ||
+            url.contains(".svg", ignoreCase = true) ||
+            String(bytes, 0, minOf(bytes.size, 256), Charsets.UTF_8).contains("<svg")
+          if (!isSvg) return null
+          val png = SvgRasterizer.rasterizeToPng(String(bytes, Charsets.UTF_8), 1024)
+          return BitmapFactory.decodeByteArray(png, 0, png.size)
+        }
         var sample = 1
         val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
         while (maxDim / (sample * 2) >= 1024) sample *= 2
@@ -990,6 +998,7 @@ private constructor(
       var first = true
       var afterList = false
       var listDepth = 0
+      var listContentMargin = 0
       var i = 0
 
       // The margins between this block and the one before it in these lines, or -1 for the first.
@@ -1156,7 +1165,8 @@ private constructor(
               markerStart, sb.length, EXCLUSIVE,
             )
             val indent = context.dp((tableListDepth * 14).toFloat())
-            sb.setSpan(LeadingMarginSpan.Standard(indent, indent + context.dp(if (tableTask != null) TASK_MARKER_DP else 16f)), markerStart, sb.length, EXCLUSIVE)
+            listContentMargin = indent + context.dp(if (tableTask != null) TASK_MARKER_DP else 16f)
+            sb.setSpan(LeadingMarginSpan.Standard(indent, listContentMargin), markerStart, sb.length, EXCLUSIVE)
           }
           val header = splitTableRow(tableHeader)
           val alignments = splitTableRow(lines[i + 1].trim()).map { cell ->
@@ -1255,6 +1265,7 @@ private constructor(
             }
             itemIndent = context.dp((indentDepth * 14).toFloat())
             itemMargin = itemIndent + context.dp(if (task != null) TASK_MARKER_DP else 16f)
+            listContentMargin = itemMargin
             val body = task?.groupValues?.get(2) ?: bodyRaw
             sb.append(marker)
             sb.setSpan(
@@ -1310,7 +1321,8 @@ private constructor(
         // One that ends in a line of `=` or `-` is a heading.
         val setext = setextLevel(lines, i)
         beginText(if (setext > 0) BLOCK_MARGIN_DP else 0f)
-        afterList = false
+        val continuationMargin = if (afterList && (line.startsWith("  ") || line.startsWith("\t"))) listContentMargin else 0
+        afterList = continuationMargin > 0
         val paraStart = sb.length
         var hardBreak = false
         while (i < lines.size) {
@@ -1338,6 +1350,7 @@ private constructor(
           i++
         }
         if (sb.length > paraStart) {
+          if (continuationMargin > 0) sb.setSpan(LeadingMarginSpan.Standard(continuationMargin, continuationMargin), paraStart, sb.length, EXCLUSIVE)
           if (setext > 0) {
             styleHeading(sb, paraStart, setext, context)
           } else {
