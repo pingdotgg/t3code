@@ -14,6 +14,9 @@ import {
   type PeerLinkName,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
+import * as NodeDns from "node:dns";
+import * as NodeNet from "node:net";
+
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -155,6 +158,7 @@ interface PeerLinkRow {
 const decodeUrls = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeUrls = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeAccess = Schema.decodeUnknownEffect(AuthMcpClientAccess);
+const isPeerLinkError = Schema.is(PeerLinkError);
 
 /** Fails with a fixed storage error that keeps its cause; the log gets the details. */
 const failStorage = (cause: unknown) =>
@@ -240,6 +244,18 @@ export const LoopbackHost = Context.Reference<(host: string) => boolean>(
   { defaultValue: () => isLocalLoopbackHost },
 );
 
+/** Resolves a peer's host name. Tests replace it to hold a lookup open. */
+export const PeerNameLookup = Context.Reference<(hostname: string) => Promise<unknown>>(
+  "t3/peer/PeerLinks/PeerNameLookup",
+  { defaultValue: () => (hostname) => NodeDns.promises.lookup(hostname) },
+);
+
+/**
+ * libuv runs at most half its pool as name lookups: 16 with the 32 `sizeThreadPool` sets.
+ * Peers take half of those, so GitHub and other lookups always keep some.
+ */
+export const PEER_NAME_LOOKUP_LIMIT = 8;
+
 /** Whether a peer holds a linked agent to its limits and keeps its work within its link. */
 const linkLimitsHold = (peer: { readonly capabilities: ExecutionEnvironmentCapabilities }) =>
   peer.capabilities.mcpModeLimitHeader === true && peer.capabilities.linkFence === true;
@@ -253,6 +269,7 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
+  const lookupName = yield* PeerNameLookup;
   const enabled = serverSettings.getSettings.pipe(
     Effect.map((settings) => settings.linkedEnvironmentsEnabled),
     Effect.orElseSucceed(() => false),
@@ -285,20 +302,66 @@ const make = Effect.gen(function* () {
       Effect.provideService(HttpClient.HttpClient, peerHttpClient),
     );
 
+  // A name lookup holds one of libuv's few shared threads until the resolver answers, and a
+  // timeout cannot cancel it. So a lookup counts until it ends, not until its probe gives up,
+  // and probes of one name share it: slow peer names cannot take every thread.
+  const pendingLookups = new Map<string, Promise<unknown>>();
+  const resolveName = (origin: string) =>
+    Effect.suspend(() => {
+      const hostname = new URL(origin).hostname.replace(/^\[(.*)\]$/, "$1");
+      if (NodeNet.isIP(hostname) !== 0) return Effect.void;
+      let pending = pendingLookups.get(hostname);
+      if (pending === undefined) {
+        if (pendingLookups.size >= PEER_NAME_LOOKUP_LIMIT) {
+          return Effect.fail(
+            new PeerLinkError({
+              reason: "unreachable",
+              message: `${origin} was not tried while ${PEER_NAME_LOOKUP_LIMIT} other peer names are still resolving.`,
+            }),
+          );
+        }
+        const lookup = lookupName(hostname).finally(() => pendingLookups.delete(hostname));
+        // A probe that timed out no longer awaits it.
+        lookup.catch(() => {});
+        pendingLookups.set(hostname, lookup);
+        pending = lookup;
+      }
+      const settled = pending;
+      return Effect.tryPromise({
+        try: () => settled,
+        catch: (cause) => {
+          const code = connectionCode(cause);
+          return new PeerLinkError({
+            reason: "unreachable",
+            message:
+              code === undefined
+                ? `${origin} did not answer.`
+                : `${origin} did not answer (${code}).`,
+          });
+        },
+      });
+    });
+
   /** The environment answering at `origin`, or why nothing there answers as T3 Code. */
   const probe = (origin: string) => {
     const timeout = probeTimeout(origin);
-    return clientFor(origin).pipe(
-      Effect.flatMap((client) => client.metadata.descriptor()),
-      // A brief network drop must not list a live peer as down; the timeout still bounds both tries.
-      Effect.retry({
-        times: 1,
-        schedule: Schedule.spaced("1 second"),
-        while: (error) => certificateErrorCode(error) === undefined,
-      }),
+    return resolveName(origin).pipe(
+      Effect.andThen(
+        clientFor(origin).pipe(
+          Effect.flatMap((client) => client.metadata.descriptor()),
+          // A brief network drop must not list a live peer as down; the timeout still bounds both tries.
+          Effect.retry({
+            times: 1,
+            schedule: Schedule.spaced("1 second"),
+            while: (error) => certificateErrorCode(error) === undefined,
+          }),
+        ),
+      ),
       Effect.timeout(timeout),
       // No cause: a decode error can carry the response body to the client.
-      Effect.mapError((error) => probeFailure(origin, error, timeout)),
+      Effect.mapError((error) =>
+        isPeerLinkError(error) ? error : probeFailure(origin, error, timeout),
+      ),
     );
   };
 

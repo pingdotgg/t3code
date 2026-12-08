@@ -403,6 +403,53 @@ it.effect("resolves a link at its answering address without waiting out a sleepi
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("holds one lookup per slow peer name until it ends, and leaves pool threads free", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const started: Array<string> = [];
+      const failLookup: Array<(error: Error) => void> = [];
+      const lookup = (hostname: string) => {
+        started.push(hostname);
+        return new Promise<never>((_, reject) => failLookup.push(reject));
+      };
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => failLookup.forEach((fail) => fail(new Error("done")))),
+      );
+      const b = yield* serveB(box);
+      const a = yield* layerLinkingEnvironment(laptop).pipe(
+        Layer.provide(Layer.succeed(PeerLinks.PeerNameLookup, lookup)),
+        Layer.build,
+        Effect.map((context) => ({
+          links: Context.get(context, PeerLinks.PeerLinks),
+          sql: Context.get(context, SqlClient.SqlClient),
+        })),
+      );
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+      const limit = PeerLinks.PEER_NAME_LOOKUP_LIMIT;
+      const slow = Array.from({ length: limit + 1 }, (_, i) => `http://peer${i}.slow.test:1`);
+      const routeVia = (urls: ReadonlyArray<string>) =>
+        a.sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify([...urls, b.url])}`;
+      const statuses = a.links.list.pipe(Effect.map((links) => links.map((link) => link.status)));
+
+      yield* routeVia(slow.slice(0, 2));
+      expect(yield* statuses).toEqual(["reachable"]);
+      // The lookups outlive the listing that started them and are shared, not started again.
+      expect(yield* statuses).toEqual(["reachable"]);
+      expect(started).toEqual(["peer0.slow.test", "peer1.slow.test"]);
+
+      yield* routeVia(slow);
+      expect(yield* statuses).toEqual(["reachable"]);
+      expect(started).toHaveLength(limit);
+
+      failLookup[0]!(Object.assign(new Error("timed out"), { code: "EAI_AGAIN" }));
+      yield* Effect.promise(() => Promise.resolve());
+      expect(yield* statuses).toEqual(["reachable"]);
+      expect(started).toHaveLength(limit + 1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("tells the agent to link again once the peer revokes the link or it expires", () =>
   Effect.scoped(
     Effect.gen(function* () {
