@@ -1868,10 +1868,36 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
 );
 
 /**
+ * A child that stopped with its agy process keeps an ALIVE record and leaves no report, so the
+ * records alone still read as at work. One from before the current process is at work only once
+ * that process shows it: a message that wakes it (undated counts), or a transcript step dated
+ * after its start (a missing or undated step does not count).
+ */
+async function stoppedWithEarlierProcess(
+  profileRoot: string,
+  childId: string,
+  childInbox: ReadonlyArray<ChildMessage>,
+  runtimeStartedAt: number | undefined,
+): Promise<boolean> {
+  if (runtimeStartedAt === undefined) return false;
+  // A low-priority message, such as agy's report of a killed background task, wakes no child.
+  const woken = childInbox.some(
+    (message) =>
+      message.priority !== LOW_PRIORITY_MESSAGE &&
+      messageTime(message, Number.POSITIVE_INFINITY) > runtimeStartedAt,
+  );
+  if (woken) return false;
+  const lastStep = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
+  const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
+  // `created_at` has whole seconds, so a step in the start's own second counts as the old one's.
+  return stepAt === undefined || DateTime.toEpochMillis(stepAt) <= runtimeStartedAt;
+}
+
+/**
  * agy 1.5 children outlive their `invoke_subagent` call and the agent reports no end for them:
  * a child is done, or waits for guidance, once its message or idle notice is in the parent's
- * inbox or its record says it was killed. Returns the launching tool call ids of children with neither; none when the
- * records prove nothing.
+ * inbox, its record says it was killed, or it stopped with an earlier agy process. Returns the
+ * launching tool call ids of the rest; none when the records prove nothing.
  */
 export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
   function* (input: {
@@ -1879,6 +1905,8 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     readonly rootSessionId: string;
     readonly toolCallIds: ReadonlyArray<string>;
     readonly childSessionIds?: ReadonlyMap<string, string>;
+    /** Epoch ms since which only the current agy process has served the session. */
+    readonly runtimeStartedAt?: number;
   }) {
     if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) return [];
     const read = async (): Promise<ReadonlyArray<string>> => {
@@ -1961,6 +1989,20 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
             }
           }
         }
+        if (swarmMember === undefined && input.runtimeStartedAt !== undefined) {
+          // An inbox that cannot be read shows no wake, which leaves the transcript to decide.
+          childMessages ??= await readInbox(profileRoot, childId).catch(() => undefined);
+          if (
+            await stoppedWithEarlierProcess(
+              profileRoot,
+              childId,
+              childMessages ?? [],
+              input.runtimeStartedAt,
+            )
+          ) {
+            continue;
+          }
+        }
         let matchedDirectly = false;
         const directTaskId = `swarm:${childId}`;
         if (input.toolCallIds.includes(directTaskId)) {
@@ -1997,12 +2039,18 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
 
 /**
  * `invoke_subagent` children of the session still at work, keyed by their launching tool call id.
- * Children outlive T3's process and the run that launched them; agy resumes them after a restart
- * and wakes them on `send_message`, so a later run adopts them from these records.
+ * Children outlive the run that launched them, and agy may resume one after a restart or wake it
+ * on `send_message`, so a later run adopts them from these records. One from an earlier agy
+ * process must first show life in the current one (`stoppedWithEarlierProcess`).
  */
 export const readAntigravityDetachedChildrenAtWork = Effect.fn(
   "readAntigravityDetachedChildrenAtWork",
-)(function* (input: { readonly profileDirectory: string; readonly rootSessionId: string }) {
+)(function* (input: {
+  readonly profileDirectory: string;
+  readonly rootSessionId: string;
+  /** Epoch ms since which only the current agy process has served the session. */
+  readonly runtimeStartedAt?: number;
+}) {
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
   const read = async () => {
     const children: Array<{
@@ -2031,6 +2079,11 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       );
       const call = launchMessage?.sourceMetadata?.tool?.toolCall;
       if (launchMessage === undefined || call === undefined) continue;
+      if (
+        await stoppedWithEarlierProcess(profileRoot, childId, childInbox, input.runtimeStartedAt)
+      ) {
+        continue;
+      }
       const args =
         call.argumentsJson === undefined
           ? undefined
