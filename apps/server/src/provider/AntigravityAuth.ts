@@ -1,5 +1,6 @@
 import {
   ProviderSetupError,
+  type AntigravityAuthMethod,
   type ProviderAuthState,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -21,6 +22,8 @@ import * as AcpErrors from "effect-acp/errors";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  antigravityAuthLabel,
+  antigravityAuthUsesBrowser,
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   type AntigravityAuthorizationUrl,
@@ -112,7 +115,7 @@ export interface AntigravityAuthOptions<
   ) => Effect.Effect<void>;
   readonly onSignedOut: Effect.Effect<void>;
   readonly forwardCallback?: (callback: URL) => Effect.Effect<void, ProviderSetupError>;
-  readonly usesBrowser?: boolean;
+  readonly authMethod?: AntigravityAuthMethod;
   /** Undefined when the runtime signs in through ACP `authenticate` and T3's browser helper. */
   readonly codeLogin?: (input: {
     readonly onAuthorizationUrl: (url: string) => Effect.Effect<void, AcpErrors.AcpError>;
@@ -138,7 +141,8 @@ function visibleSnapshot(snapshot: AuthSnapshot, ownerSessionId: string): Provid
   };
 }
 
-function safeAuthFailure(cause: Cause.Cause<unknown>, usesBrowser: boolean): string {
+function safeAuthFailure(cause: Cause.Cause<unknown>, authMethod: AntigravityAuthMethod): string {
+  const usesBrowser = antigravityAuthUsesBrowser(authMethod);
   const error = Cause.findErrorOption(cause);
   if (Option.isSome(error)) {
     if (isSetupError(error.value)) {
@@ -165,6 +169,16 @@ function safeAuthFailure(cause: Cause.Cause<unknown>, usesBrowser: boolean): str
       if (/access_denied|denied access|cancelled/i.test(error.value.errorMessage)) {
         return "Google sign-in was not approved. Start sign-in again.";
       }
+      if (
+        error.value.errorMessage.includes(
+          "Gemini Enterprise licensing endpoints require a multi-region location",
+        )
+      ) {
+        return "Gemini Enterprise requires a multi-region GCP location (global, us, or eu).";
+      }
+      if (error.value.errorMessage.includes("no Gemini Enterprise license found")) {
+        return "No Gemini Enterprise license found for the configured GCP project and location.";
+      }
       if (error.value.method === "session/new" && error.value.code === -32603) {
         return "Antigravity authenticated, but could not initialize a session or load models.";
       }
@@ -174,7 +188,7 @@ function safeAuthFailure(cause: Cause.Cause<unknown>, usesBrowser: boolean): str
     }
   }
   return usesBrowser
-    ? "Google sign-in failed. Start sign-in again."
+    ? `Google sign-in failed (${antigravityAuthLabel(authMethod)}). Start sign-in again.`
     : "Antigravity could not authenticate with the configured credentials.";
 }
 
@@ -185,7 +199,8 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
 ): Effect.fn.Return<AntigravityAuth, never, SecureRandom.SecureRandom | Scope.Scope> {
   const random = yield* SecureRandom.SecureRandom;
   const instanceScope = yield* Scope.Scope;
-  const usesBrowser = options.usesBrowser ?? true;
+  const authMethod = options.authMethod ?? "oauth-personal";
+  const usesBrowser = antigravityAuthUsesBrowser(authMethod);
   const lock = yield* Semaphore.make(1);
   const closed = yield* Deferred.make<void>();
   const emptyState: ProviderAuthState = {
@@ -288,7 +303,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
             ? usesBrowser
               ? "Signed in with Google."
               : "Connected to Antigravity."
-            : safeAuthFailure(result.cause, usesBrowser),
+            : safeAuthFailure(result.cause, authMethod),
         });
       }),
     );
