@@ -139,6 +139,44 @@ describe("readAntigravityUsage", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("counts a Claude call once when its usage carries no response id", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      // Claude usage has no response ids (fields 11, 12, 7). Antigravity writes it to the step,
+      // to the generation total and again to the generation's attempt list.
+      const usage = [...protoNumber(2, 7650), ...protoNumber(3, 444), ...protoNumber(5, 100881)];
+      const generation = protoBytes(1, [
+        ...protoBytes(4, usage),
+        ...protoBytes(17, protoBytes(2, usage)),
+        ...protoText(19, "Claude Opus 4.6"),
+        ...protoBytes(9, protoBytes(4, protoNumber(1, 1780000000))),
+      ]);
+      const step = [...protoBytes(9, usage), ...protoBytes(8, protoNumber(1, 1780000060))];
+      yield* seedDatabase(path.join(dir, "claude-session.db"), (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [0, new Uint8Array(generation)]);
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [0, new Uint8Array(step)]);
+        }),
+      );
+      const result = yield* readAntigravityUsage(dir, 0);
+      assert.deepStrictEqual(result.errors, []);
+      assert.deepStrictEqual(
+        records(result).map((record) => record.totals),
+        [
+          {
+            uncachedInputTokens: 7650,
+            cachedInputTokens: 100881,
+            cacheCreationTokens: 0,
+            outputTokens: 444,
+            reasoningTokens: 0,
+          },
+        ],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("uses the matching Antigravity generation model for each model-less step", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
