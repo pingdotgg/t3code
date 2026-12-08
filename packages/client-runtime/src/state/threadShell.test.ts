@@ -359,15 +359,25 @@ describe("v2 thread shell lists", () => {
     expect(isThreadWorking(login)).toBe(false);
     expect(resolveThreadListStatus(login)).toBe("input");
 
-    // A snoozed wait stays snoozed after an unrelated run ends; only a fresh mark wakes it.
+    // A snoozed wait stays snoozed after an unrelated run ends; only a fresh mark wakes it,
+    // even behind an older open question.
     const now = "2026-12-07T12:00:00.000Z";
-    const snoozed = (...marks: ReadonlyArray<string>) => ({
+    const snoozed = (marks: ReadonlyArray<string>, questionAt?: string) => ({
       ...presentThreadShell(environmentId, {
         ...v2ThreadShell,
         status: "completed",
         latestRunId: RunId.make("build-run"),
         latestRunCompletedAt: DateTime.makeUnsafe("2026-12-07T11:30:00.000Z"),
         updatedAt: DateTime.makeUnsafe(now),
+        pendingRuntimeRequest:
+          questionAt === undefined
+            ? null
+            : {
+                kind: "user_input" as const,
+                id: RuntimeRequestId.make("question"),
+                blocking: false,
+                createdAt: DateTime.makeUnsafe(questionAt),
+              },
         pendingBackgroundTasks: marks.map((needsUserActionAt, index) => ({
           taskId: `login-${index}`,
           kind: "command" as const,
@@ -379,10 +389,13 @@ describe("v2 thread shell lists", () => {
       snoozedAt: "2026-12-07T11:00:00.000Z",
       snoozedUntil: "2026-12-07T13:00:00.000Z",
     });
-    expect(canSnooze(snoozed("2026-12-07T10:00:00.000Z"), { now })).toBe(true);
-    expect(effectiveSnoozed(snoozed("2026-12-07T10:00:00.000Z"), { now })).toBe(true);
+    expect(canSnooze(snoozed(["2026-12-07T10:00:00.000Z"]), { now })).toBe(true);
+    expect(effectiveSnoozed(snoozed(["2026-12-07T10:00:00.000Z"]), { now })).toBe(true);
     expect(
-      effectiveSnoozed(snoozed("2026-12-07T10:00:00.000Z", "2026-12-07T11:45:00.000Z"), { now }),
+      effectiveSnoozed(snoozed(["2026-12-07T10:00:00.000Z", "2026-12-07T11:45:00.000Z"]), { now }),
+    ).toBe(false);
+    expect(
+      effectiveSnoozed(snoozed(["2026-12-07T11:45:00.000Z"], "2026-12-07T10:00:00.000Z"), { now }),
     ).toBe(false);
   });
 
