@@ -14,7 +14,7 @@ import { Platform } from "nitro-ui-core";
 
 import { loadDeviceId, loadOrCreateDeviceId } from "../../connection/backgroundActivity.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
-import { m } from "../../i18n/messages.ts";
+import { currentLocale, m, subscribeLocale } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { markStartupPhase } from "../../platform/startupTrace.ts";
@@ -23,6 +23,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
   AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
+  agentActivityProps,
   agentActivityText,
   publishAgentActivityWidget,
 } from "../../widgets/agentActivityWidget.ts";
@@ -169,6 +170,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
         ...(build.version ? { appVersion: build.version } : {}),
         bundleId: build.bundleId,
         ...(pushToken ? { pushToken } : {}),
+        locale: currentLocale(),
         preferences: {
           liveActivitiesEnabled: liveActivitiesEnabled && permission === "granted",
           notificationsEnabled: permission === "granted",
@@ -188,6 +190,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
         bundleId: build.bundleId,
         apsEnvironment: build.apsEnvironment === "sandbox" ? "sandbox" : "production",
         ...(pushToken ? { pushToken } : {}),
+        locale: currentLocale(),
         preferences: {
           liveActivitiesEnabled,
           notificationsEnabled: permission === "granted",
@@ -340,15 +343,7 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
       if (currentIds.length > 0) {
         activeIds = currentIds;
       } else {
-        const { aggregate } = snapshot;
-        const props = {
-          text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), m),
-          title: aggregate.title,
-          subtitle: aggregate.subtitle,
-          activeCount: aggregate.activeCount,
-          updatedAt: aggregate.updatedAt,
-          activities: aggregate.activities,
-        };
+        const props = agentActivityProps(snapshot.aggregate, m);
         const startedId = await platform
           .startAgentLiveActivity(
             JSON.stringify(props),
@@ -516,12 +511,20 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
   }
   ensureLiveActivityTokenListener();
   publishAgentActivityWidget({ kind: "loading" });
-  stopForegroundListener ??= onAppStateChange((state) => {
-    if (state === "active") {
-      void refreshPushRegistration();
-      void reconcileAgentActivityAndLiveActivities().catch(() => undefined);
-    }
-  });
+  if (stopForegroundListener === null) {
+    const stopAppState = onAppStateChange((state) => {
+      if (state === "active") {
+        void refreshPushRegistration();
+        void reconcileAgentActivityAndLiveActivities().catch(() => undefined);
+      }
+    });
+    // The relay writes pushes in the registered language, so a switch must reach it right away.
+    const stopLocale = subscribeLocale(() => void refreshPushRegistration());
+    stopForegroundListener = () => {
+      stopAppState();
+      stopLocale();
+    };
+  }
   void refreshPushRegistration();
   // Defer initial Live Activity / widget snapshot reconciliation past cold launch.
   initialReconcileTimer = setTimeout(() => {
