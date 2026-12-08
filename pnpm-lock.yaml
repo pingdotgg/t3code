@@ -424,7 +424,7 @@ packageExtensionsChecksum: sha256-/aTpW48kFr3+BpwP90JCGT6W9cSLEJW36slUpshdY/Y=
 pnpmfileChecksum: sha256-G0L7+qfid3Wo9BlLIlMyF/+fqBnAnqHKSe0HlWAtlg8=
 
 patchedDependencies:
-  '@alchemy.run/hetzner@2.0.0-beta.88': 6977baca3775630133ea5950b5616b0a76f527c1854b0c38376a677564d4e08d
+  '@alchemy.run/hetzner@2.0.0-beta.88': c1f5cb101da837b89815b20fe73bd6a05b98d86958ae40e793d99c922c30a318
   '@alchemy.run/test@2.0.0-beta.88': 29c0539ea71d9cc372f0b16558640599beb9bc609605feb2a493da268d72713e
   '@clerk/expo-native-components@1.0.0': 7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4
   '@cursor/sdk@1.5.5': 555fbe36fdc91b00f3d97ea9b4815b4b72a60a627e5d338c001ebdf6d2b872f9
@@ -1661,7 +1661,7 @@ importers:
         version: file:packages/sandbox-core/deps/alchemy-cloudflare-969b35a.tgz(111089d7ae5efbe30c8c8515152c5e6e)
       '@alchemy.run/hetzner':
         specifier: 'catalog:'
-        version: 2.0.0-beta.88(patch_hash=6977baca3775630133ea5950b5616b0a76f527c1854b0c38376a677564d4e08d)(552e25b466b5de4657e3be0cef750a26)
+        version: 2.0.0-beta.88(patch_hash=c1f5cb101da837b89815b20fe73bd6a05b98d86958ae40e793d99c922c30a318)(552e25b466b5de4657e3be0cef750a26)
       '@alchemy.run/infisical':
         specifier: file:../../packages/sandbox-core/deps/alchemy-infisical-969b35a.tgz
         version: file:packages/sandbox-core/deps/alchemy-infisical-969b35a.tgz(alchemy@file:packages/sandbox-core/deps/alchemy-969b35a.tgz(@effect/platform-bun@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(utf-8-validate@6.0.6))(@effect/platform-node@4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6))(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(react-devtools-core@6.1.5(bufferutil@4.1.0)(utf-8-validate@6.0.6))(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(ws@8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
@@ -15825,7 +15825,7 @@ snapshots:
       - pg
       - tedious
 
-  '@alchemy.run/hetzner@2.0.0-beta.88(patch_hash=6977baca3775630133ea5950b5616b0a76f527c1854b0c38376a677564d4e08d)(552e25b466b5de4657e3be0cef750a26)':
+  '@alchemy.run/hetzner@2.0.0-beta.88(patch_hash=c1f5cb101da837b89815b20fe73bd6a05b98d86958ae40e793d99c922c30a318)(552e25b466b5de4657e3be0cef750a26)':
     dependencies:
       '@alchemy.run/docker': file:packages/sandbox-core/deps/alchemy-docker-969b35a.tgz(ef531e4bddfe282821777e4df61a085e)
       '@distilled.cloud/core': file:packages/sandbox-core/deps/distilled-core-346a99f.tgz(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))

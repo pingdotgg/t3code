@@ -6,9 +6,12 @@ import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
 import { retain } from "alchemy/RemovalPolicy";
 import * as Secrets from "alchemy/Secrets";
+import { sha256 } from "alchemy/Util/sha256";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 
 // Upstream's published self-host image, run as upstream documents it. Bump the tag to upgrade.
 const EXECUTOR_IMAGE = "ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.83";
@@ -21,6 +24,9 @@ const INFISICAL_PATH = "/executor-server";
 const LOCATION = "hel1";
 // 2 vCPU, 4 GB.
 const SERVER_TYPE = "cx23";
+// Encrypts the nightly backups. Its identity is EXECUTOR_BACKUP_AGE_KEY in INFISICAL_PATH, never on the server.
+const BACKUP_RECIPIENT = "age1w42ml2lf7zkx5uzsgtedd5vcnd5ddjuzwgfpksrn50qwqlp7rfrqe9e0w5";
+const BACKUP_DAYS = 30;
 
 export default Alchemy.Stack(
   "PlanaExecutor",
@@ -94,6 +100,8 @@ export default Alchemy.Stack(
       server,
       automount: true,
     });
+    // Where Hetzner mounts an attached disk.
+    const dataDir = Output.interpolate`/mnt/HC_Volume_${attachment.volumeId}`;
 
     // Public address: a Cloudflare Tunnel. The firewall keeps Executor's own port closed.
     // The address is spelled out because "localhost" can mean ::1, which Executor does not trust.
@@ -138,17 +146,11 @@ export default Alchemy.Stack(
     });
 
     // Both run as containers on the server's own network.
-    yield* Hetzner.Service("ExecutorService", {
+    const executor = yield* Hetzner.Service("ExecutorService", {
       server,
       image: EXECUTOR_IMAGE,
       port: PORT,
-      // Where Hetzner mounts an attached disk.
-      volumes: [
-        {
-          source: Output.interpolate`/mnt/HC_Volume_${attachment.volumeId}`,
-          destination: "/app/data",
-        },
-      ],
+      volumes: [{ source: dataDir, destination: "/app/data" }],
       env: {
         BETTER_AUTH_URL: url,
         BETTER_AUTH_SECRET: authSecret.text,
@@ -165,6 +167,59 @@ export default Alchemy.Stack(
       env: { TUNNEL_TOKEN: tunnel.token },
     });
 
-    return { url, serverAddress: server.ipv4 };
+    // Nightly encrypted copy of the data disk, off the server. Kept if the stack is destroyed.
+    const backups = yield* Cloudflare.R2.Bucket("ExecutorBackups", {
+      name: `${name}-backups`,
+      jurisdiction: "eu",
+      lifecycleRules: [
+        {
+          id: "expire",
+          deleteObjectsTransition: { condition: { type: "Age", maxAge: BACKUP_DAYS * 86400 } },
+          abortMultipartUploadsTransition: { condition: { type: "Age", maxAge: 86400 } },
+        },
+      ],
+    }).pipe(retain());
+    // Reaches this bucket only. R2 has no write-only grant, but the server can't decrypt what it reads.
+    const backupToken = yield* Cloudflare.ApiToken.AccountApiToken("ExecutorBackupToken", {
+      name: `${name}-backups-upload`,
+      policies: [
+        Output.all(backups.accountId, backups.jurisdiction, backups.bucketName).pipe(
+          Output.map(([accountId, jurisdiction, bucketName]) => ({
+            effect: "allow" as const,
+            permissionGroups: ["Workers R2 Storage Bucket Item Write" as const],
+            resources: {
+              [`com.cloudflare.edge.r2.bucket.${accountId}_${jurisdiction}_${bucketName}`]: "*",
+            },
+          })),
+        ),
+      ],
+    });
+    yield* Hetzner.Service("ExecutorBackup", {
+      server,
+      schedule: "*-*-* 02:00:00 UTC",
+      command: [
+        "/bin/bash",
+        "-c",
+        yield* (yield* FileSystem.FileSystem)
+          .readFileString(`${import.meta.dirname}/backup.sh`)
+          .pipe(Effect.orDie),
+      ],
+      env: {
+        EXECUTOR_UNIT: executor.unitName,
+        DATA_DIR: dataDir,
+        HEALTH_URL: `http://127.0.0.1:${PORT}/health`,
+        AGE_RECIPIENT: BACKUP_RECIPIENT,
+        R2_URL: Output.interpolate`https://${backups.accountId}.${backups.jurisdiction}.r2.cloudflarestorage.com/${backups.bucketName}`,
+        // R2's S3 keys for an API token: its ID and the SHA-256 of its value.
+        R2_ACCESS_KEY_ID: backupToken.tokenId,
+        R2_SECRET_ACCESS_KEY: backupToken.value.pipe(
+          Output.mapEffect((value) =>
+            sha256(Redacted.value(value)).pipe(Effect.map(Redacted.make)),
+          ),
+        ),
+      },
+    });
+
+    return { url, serverAddress: server.ipv4, backupBucket: backups.bucketName };
   }),
 );
