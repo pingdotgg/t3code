@@ -151,3 +151,29 @@ it.effect("a cold hover card waits apps/web's 600ms, whatever its trigger asks o
     yield* play.expect(Locator.text("Card for row-a")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
+
+// A loaded CI runner painted two popups at once: a popup that took longer than the claim's lapse
+// to show lost its claim but still opened, so the next claim showed beside it at once.
+it.effect("a slow popup keeps its claim, so the next one still waits for it to go", () =>
+  Effect.gen(function* () {
+    const group = yield* HoverGroup;
+    assert.isTrue(yield* group.claim("card"));
+    // The card shows only after a while, as on a loaded machine.
+    yield* TestClock.adjust("200 millis");
+    yield* group.show("card");
+    let tipClaimed = false;
+    yield* group.claim("tip").pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          tipClaimed = true;
+        }),
+      ),
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust("10 millis");
+    assert.isFalse(tipClaimed, "the tooltip showed while the card was still up");
+    yield* group.release("card");
+    yield* TestClock.adjust("10 millis");
+    assert.isTrue(tipClaimed);
+  }).pipe(Effect.provide(testLayer)),
+);

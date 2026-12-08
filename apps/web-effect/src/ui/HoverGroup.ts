@@ -11,8 +11,33 @@ import * as Stream from "effect/Stream";
 // apps/web's SharedTooltipProvider: every tooltip and hover card is one popup. The next opens at
 // once while one shows or within 400ms of the last closing.
 const REOPEN_WINDOW_MS = 400;
-// How long a claim waits for the popup it replaces to go, and for its own to show.
-const HANDOFF_MS = 150;
+// How long a claim waits for its own popup to show before it lapses, as when the caller declines
+// to open. A slow popup must keep its claim: one that lapses but still opens lets the next popup
+// skip the hand-off and show beside it, which a loaded machine hit at 150ms.
+const HANDOFF_MS = 1000;
+// How long a claim waits for the popup it replaces to go. Two popups must never show at once, so
+// this only guards against one that never reports, not a slow one: a loaded machine can take far
+// longer than a frame to take the old popup down (apps/web's one popup swaps its content instead).
+const REPLACED_GONE_MS = 2000;
+// A loaded page paints slowly, and a popup needs a few frames to show; time alone can't tell that
+// from a caller that declined, so a claim also outlasts this many painted frames.
+const HANDOFF_FRAMES = 10;
+
+/** Resolves after `count` painted frames; at once where nothing paints, as in a Play. */
+const paintedFrames = (count: number) =>
+  typeof requestAnimationFrame === "undefined"
+    ? Effect.void
+    : Effect.callback<void>((resume) => {
+        let left = count;
+        let handle = 0;
+        const next = () => {
+          left -= 1;
+          if (left <= 0) resume(Effect.void);
+          else handle = requestAnimationFrame(next);
+        };
+        handle = requestAnimationFrame(next);
+        return Effect.sync(() => cancelAnimationFrame(handle));
+      });
 
 /** What one popup needs to know of the shared one: another took it, or holds it on its way. */
 export interface HoverGroupView {
@@ -72,9 +97,12 @@ const make = () => {
       traveling = false;
       changed();
       if (gone !== undefined) {
-        yield* Deferred.await(gone).pipe(Effect.timeoutOption(HANDOFF_MS));
+        yield* Deferred.await(gone).pipe(Effect.timeoutOption(REPLACED_GONE_MS));
+        // Another claim took over while this one waited for the old popup to go.
+        if (current !== id) return false;
       }
       yield* Effect.sleep(HANDOFF_MS).pipe(
+        Effect.andThen(paintedFrames(HANDOFF_FRAMES)),
         Effect.andThen(
           Effect.suspend(() => (current === id && !shown ? release(id) : Effect.void)),
         ),
