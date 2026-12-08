@@ -1,4 +1,4 @@
-import { buildCommitPlanPrompt } from "./textGenerationPrompts.ts";
+import { buildCommitMessagePrompt, buildCommitPlanPrompt } from "./textGenerationPrompts.ts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -44,6 +44,24 @@ describe("buildPrContentPrompt", () => {
     expect(prompt).not.toContain(requiredHeadings);
   });
 });
+describe("buildCommitMessagePrompt", () => {
+  it("excludes the current branch from commit and branch name generation", () => {
+    const input = {
+      branch: "fix/unrelated-wallet-bootstrap",
+      stagedSummary: "M\tsrc/customer-events.ts",
+      stagedPatch: "-class OldCustomerEvent {}\n+class CustomerEvent {}",
+    };
+    for (const includeBranch of [false, true]) {
+      const { prompt } = buildCommitMessagePrompt({ ...input, includeBranch });
+
+      expect(prompt).not.toContain(input.branch);
+      expect(prompt).not.toContain("Branch:");
+      expect(prompt).toContain(input.stagedSummary);
+      expect(prompt).toContain(input.stagedPatch);
+    }
+  });
+});
+
 describe("buildCommitPlanPrompt", () => {
   it("requires an exact, ordered partition of change-unit IDs", () => {
     const result = buildCommitPlanPrompt({
@@ -57,7 +75,8 @@ describe("buildCommitPlanPrompt", () => {
       "order prerequisite commits before commits that depend on them",
     );
     expect(result.prompt).toContain("H002\tsrc/a.test.ts");
-    expect(result.prompt).toContain("Branch: feature/split");
+    expect(result.prompt).not.toContain("feature/split");
+    expect(result.prompt).not.toContain("Branch:");
     const decode = Schema.decodeUnknownSync(result.outputSchema);
     expect(() =>
       decode({
