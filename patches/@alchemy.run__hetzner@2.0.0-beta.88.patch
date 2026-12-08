@@ -97,10 +97,10 @@ index 92333edc968e1e1acebffb29910b6d146362fcce..29a2a998f6a2bcc8890728c87a3fa1bb
                  else {
                      yield* hosted.deployUnit({
 diff --git a/lib/hosted.js b/lib/hosted.js
-index 3d143ef7e7038634554abf5c99fb7c36751ff36c..9414d0f203a82cab8700ba22224b639762304da0 100644
+index 3d143ef7e7038634554abf5c99fb7c36751ff36c..2f6664f75753798c2be1368f474fbeb3d665ff19 100644
 --- a/lib/hosted.js
 +++ b/lib/hosted.js
-@@ -419,7 +419,9 @@ WantedBy=multi-user.target
+@@ -419,17 +419,19 @@ WantedBy=multi-user.target
              `exit 1`,
          ].join("\n"));
      });
@@ -111,7 +111,10 @@ index 3d143ef7e7038634554abf5c99fb7c36751ff36c..9414d0f203a82cab8700ba22224b6397
  Description=Alchemy Hetzner Service ${unitName}
  After=network-online.target docker.service
  Wants=network-online.target
-@@ -429,7 +431,7 @@ Requires=docker.service
+ Requires=docker.service
+-
++${(run.volumes ?? []).map((v) => `RequiresMountsFor=${v.source.replace(/%/g, "%%")}\n`).join("")}
+ [Service]
  Type=simple
  ExecStartPre=-/usr/bin/docker rm -f ${unitName}
  EnvironmentFile=-${appDir}/env
