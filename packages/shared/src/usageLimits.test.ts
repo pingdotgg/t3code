@@ -284,36 +284,42 @@ describe("new thread model fallback", () => {
       }
     });
 
-    it("rejects a fallback provider whose own hub pool is exhausted", () => {
-      const proxiedFallback = provider({
-        instanceId: fallback.instanceId,
-        driver: ProviderDriverKind.make("claudeAgent"),
-        auth: { status: "authenticated", endpoint: hubOrigin },
-        usageLimits: {
-          checkedAt: limited.checkedAt,
-          windows: [],
-          unavailable: { reason: "unsupported" },
-        },
-      });
-      expect(
-        resolveNewThreadModelSelection({
-          ...defaults,
-          providers: [proxiedCodex, proxiedFallback],
-          usageLimitSources: hubSource([
-            {
-              id: "codex-1.json",
-              driver: ProviderDriverKind.make("codex"),
-              windows: [{ ...window, id: "primary", usedPercent: 100 }],
-            },
-            {
-              id: "claude-1.json",
-              driver: ProviderDriverKind.make("claudeAgent"),
-              windows: [{ ...window, id: "five_hour", usedPercent: 100 }],
-            },
-          ]),
-        }).selection,
-      ).toEqual(selection);
-    });
+    it.each([
+      { spentClaudeWindow: "five_hour", usesFallback: false },
+      { spentClaudeWindow: "seven_day_opus", usesFallback: true },
+    ])(
+      "checks the fallback's own hub pool (Claude $spentClaudeWindow spent)",
+      ({ spentClaudeWindow, usesFallback }) => {
+        const proxiedFallback = provider({
+          instanceId: fallback.instanceId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          auth: { status: "authenticated", endpoint: hubOrigin },
+          usageLimits: {
+            checkedAt: limited.checkedAt,
+            windows: [],
+            unavailable: { reason: "unsupported" },
+          },
+        });
+        expect(
+          resolveNewThreadModelSelection({
+            ...defaults,
+            providers: [proxiedCodex, proxiedFallback],
+            usageLimitSources: hubSource([
+              {
+                id: "codex-1.json",
+                driver: ProviderDriverKind.make("codex"),
+                windows: [{ ...window, id: "primary", usedPercent: 100 }],
+              },
+              {
+                id: "claude-1.json",
+                driver: ProviderDriverKind.make("claudeAgent"),
+                windows: [{ ...window, id: spentClaudeWindow, usedPercent: 100 }],
+              },
+            ]),
+          }).selection,
+        ).toEqual(usesFallback ? fallback : selection);
+      },
+    );
   });
 });
 
