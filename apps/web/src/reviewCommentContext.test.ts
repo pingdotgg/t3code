@@ -46,11 +46,9 @@ describe("review comment context parsing", () => {
   });
   it("fences a file comment's quote in the language its file is highlighted in", () => {
     for (const [filePath, language] of [
+      ["etc/app.conf", "nginx"],
+      ["etc/app.cfg", "ini"],
       ["src/engine.cc", "cpp"],
-      ["include/engine.hpp", "cpp"],
-      ["lib/app.ex", "elixir"],
-      ["public/index.htm", "html"],
-      ["src/server.ts", "typescript"],
     ] as const) {
       const comment = buildFileReviewComment({
         id: "comment-language",

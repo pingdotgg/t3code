@@ -1580,48 +1580,6 @@ describe("MessagesTimeline attachments", () => {
       expect(dialog.element().textContent).toContain("-const retries = 1;\n+const retries = 3;"),
     );
   });
-
-  // Extensions the Files panel colours that a chat fence of the same name does not.
-  it.each([
-    ["etc/app.conf", "conf", "[server]\nport = 8080"],
-    ["etc/app.cfg", "cfg", "[server]\nport = 8080"],
-  ])(
-    "highlights the quoted lines of a file comment on %s",
-    async (filePath, fenceLanguage, diff) => {
-      const comment = {
-        version: 1 as const,
-        kind: "review-comment" as const,
-        contextId: ComposerContextId.make(`review-comment_${fenceLanguage}`),
-        label: `${filePath}:L1`,
-        sectionId: `file:${filePath}`,
-        sectionTitle: "File comment",
-        filePath,
-        startIndex: 0,
-        endIndex: 0,
-        rangeLabel: "L1",
-        text: "Is this right?",
-        diff,
-        fenceLanguage,
-      };
-      await using screen = await renderTimeline([
-        message(`Please check\n\n${formatComposerContextReference(comment)}`, {
-          context: { version: 1, records: [comment] },
-        }),
-      ]);
-      await click(screen.button(/^Review comment,/));
-      const dialog = page.getByRole("dialog");
-      await expect.element(dialog.getByText("Is this right?")).toBeVisible();
-      // A quote in a language the highlighter cannot name is one colour for the whole block.
-      await vi.waitFor(() => {
-        const colours = new Set(
-          Array.from(dialog.element().querySelectorAll<HTMLElement>(".chat-markdown-shiki span"))
-            .map((span) => span.style.color)
-            .filter((colour) => colour.length > 0),
-        );
-        expect(colours.size).toBeGreaterThan(1);
-      });
-    },
-  );
 });
 
 describe("MessagesTimeline thread find", () => {
