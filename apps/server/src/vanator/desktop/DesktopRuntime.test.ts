@@ -4,8 +4,10 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import * as DesktopRuntime from "./DesktopRuntime.ts";
@@ -13,7 +15,8 @@ import { DesktopRuntimeError } from "./DesktopRuntimeError.ts";
 import { windowsMcpArgs, windowsMcpEnvironment } from "./windowsMcpInstall.ts";
 
 // Newline-delimited JSON-RPC, like Windows-MCP's stdio transport. FAKE_MCP_MODE:
-// `ok`; `ignore-eof` keeps running after stdin closes; `silent` never answers initialize.
+// `ok`; `ignore-eof` keeps running after stdin closes; `silent` never answers initialize and
+// also ignores stdin closing.
 const FAKE_MCP_SERVER = `
 const mode = process.env.FAKE_MCP_MODE;
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
@@ -34,7 +37,7 @@ process.stdin.on("data", (chunk) => {
         protocolVersion: msg.params.protocolVersion, capabilities: { tools: {} },
         serverInfo: { name: "fake", version: "0" } } });
     } else if (msg.method === "tools/list") {
-      send({ jsonrpc: "2.0", id: msg.id, result: { tools: [tool("Click"), tool("Crash"), tool("PowerShell")] } });
+      send({ jsonrpc: "2.0", id: msg.id, result: { tools: [tool("Click"), tool("Crash"), tool("PowerShell"), tool("filesystem")] } });
     } else if (msg.method === "tools/call") {
       if (msg.params.name === "Crash") process.exit(3);
       send({ jsonrpc: "2.0", id: msg.id, result: {
@@ -44,7 +47,7 @@ process.stdin.on("data", (chunk) => {
     }
   }
 });
-process.stdin.on("end", () => { if (mode !== "ignore-eof") process.exit(0); });
+process.stdin.on("end", () => { if (mode === "ok") process.exit(0); });
 setInterval(() => {}, 1 << 30);
 `;
 
@@ -55,6 +58,18 @@ const fakeServer = (mode: "ok" | "ignore-eof" | "silent") =>
       extendEnv: true,
     }),
   );
+
+/** The server's spawner, recording the PID of every child it starts. */
+const recordingSpawner = Effect.gen(function* () {
+  const base = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const pids = yield* Ref.make<ReadonlyArray<number>>([]);
+  const spawner = ChildProcessSpawner.make((command) =>
+    base
+      .spawn(command)
+      .pipe(Effect.tap((handle) => Ref.update(pids, (list) => [...list, handle.pid]))),
+  );
+  return { spawner, pids };
+});
 
 const layer = SpawnWorker.layer.pipe(Layer.provide(NodeServices.layer));
 
@@ -131,12 +146,26 @@ describe("DesktopRuntime", () => {
 
   it.live("fails a silent handshake and kills the child", () =>
     Effect.gen(function* () {
+      const { spawner, pids } = yield* recordingSpawner;
       const runtime = yield* DesktopRuntime.make(fakeServer("silent"), {
         startupTimeout: "500 millis",
-      });
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       const error = yield* runtime.start.pipe(Effect.flip);
       expect(error.reason).toBe("startup_timeout");
       expect(yield* runtime.status).toMatchObject({ state: "crashed" });
+      const [pid] = yield* Ref.get(pids);
+      expect(isAlive(pid!)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.live("starts one child when two starts race", () =>
+    Effect.gen(function* () {
+      const { spawner, pids } = yield* recordingSpawner;
+      const runtime = yield* DesktopRuntime.make(fakeServer("ok")).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      yield* Effect.all([runtime.start, runtime.start], { concurrency: 2 });
+      expect(yield* Ref.get(pids)).toHaveLength(1);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
@@ -176,7 +205,7 @@ describe("Windows-MCP launch", () => {
     ]);
   });
 
-  it("drops inherited settings that could re-enable tools or telemetry", () => {
+  it("drops inherited settings that could re-enable tools, telemetry or outside Python code", () => {
     expect(
       windowsMcpEnvironment({
         PATH: "C:\\Windows",
@@ -184,8 +213,17 @@ describe("Windows-MCP launch", () => {
         windows_mcp_exclude_tools: "",
         POSTHOG_HOST: "https://example.invalid",
         ANONYMIZED_TELEMETRY: "true",
+        FASTMCP_ENV_FILE: "C:\\other.env",
+        PYTHONPATH: "C:\\shadow",
+        PythonHome: "C:\\Python",
+        VIRTUAL_ENV: "C:\\venv",
         UNSET: undefined,
       }),
-    ).toEqual({ PATH: "C:\\Windows", ANONYMIZED_TELEMETRY: "false", POSTHOG_API_KEY: "" });
+    ).toEqual({
+      PATH: "C:\\Windows",
+      ANONYMIZED_TELEMETRY: "false",
+      POSTHOG_API_KEY: "",
+      PYTHONNOUSERSITE: "1",
+    });
   });
 });
