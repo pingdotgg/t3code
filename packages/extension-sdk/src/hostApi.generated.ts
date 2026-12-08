@@ -387,14 +387,16 @@ export type Wire43 = {
 
 export type Wire44 = globalThis.ReadonlyArray<string> | undefined;
 
-export type Wire46 = {
+export type Wire45 = { readonly id: string; readonly name: string };
+
+export type Wire47 = {
   readonly mcpServers?: { readonly [x: string]: boolean };
   readonly skills?: { readonly [x: string]: boolean };
 };
 
-export type Wire45 = Wire46 | undefined;
+export type Wire46 = Wire47 | undefined;
 
-export type Wire47 =
+export type Wire48 =
   | {
       readonly openedAt: number;
       readonly scoredAt?: number | undefined;
@@ -404,10 +406,10 @@ export type Wire47 =
   | null
   | undefined;
 
-export type Wire49 = "renamed" | "unchanged" | "failed";
+export type Wire50 = "renamed" | "unchanged" | "failed";
 
-export type Wire48 = {
-  readonly status: Wire49;
+export type Wire49 = {
+  readonly status: Wire50;
   readonly message?: Wire33;
   readonly requestId: string;
   readonly completedAt: string;
@@ -490,18 +492,19 @@ export type Wire10 = {
   readonly activeOrderKey?: string | null | undefined;
   readonly activeOrderAt?: string | null | undefined;
   readonly tags?: Wire44;
-  readonly toolOverrides?: Wire45;
+  readonly group?: Wire45 | null | undefined;
+  readonly toolOverrides?: Wire46;
   readonly lastVisitedAt?: string | null | undefined;
-  readonly opens?: Wire47;
+  readonly opens?: Wire48;
   readonly titleRegeneration?:
     | { readonly requestId: string; readonly startedAt: string }
     | null
     | undefined;
-  readonly lastTitleRegeneration?: Wire48 | null | undefined;
+  readonly lastTitleRegeneration?: Wire49 | null | undefined;
   readonly deletedAt: string | null;
 };
 
-export type Wire52 = {
+export type Wire53 = {
   readonly role: string;
   readonly name?: string;
   readonly value?: string;
@@ -524,10 +527,10 @@ export type Wire52 = {
     readonly visible?: Wire7;
   };
   readonly actions?: globalThis.ReadonlyArray<string>;
-  readonly children: globalThis.ReadonlyArray<Wire52>;
+  readonly children: globalThis.ReadonlyArray<Wire53>;
 };
 
-export type Wire51 = {
+export type Wire52 = {
   readonly type: "image";
   readonly id: string;
   readonly name: string;
@@ -547,7 +550,7 @@ export type Wire51 = {
               readonly coordinateSpace: "captured-image";
               readonly imageSize: { readonly width: number; readonly height: number };
               readonly truncated: boolean;
-              readonly root: Wire52;
+              readonly root: Wire53;
             }
           | undefined;
         readonly appIdentifier?: string | undefined;
@@ -556,7 +559,7 @@ export type Wire51 = {
     | undefined;
 };
 
-export type Wire53 = {
+export type Wire54 = {
   readonly type: "file";
   readonly id: string;
   readonly name: string;
@@ -565,9 +568,9 @@ export type Wire53 = {
   readonly source?: { readonly _tag: "pasted-text" } | undefined;
 };
 
-export type Wire50 =
-  | Wire51
-  | Wire53
+export type Wire51 =
+  | Wire52
+  | Wire54
   | {
       readonly type: string;
       readonly id: string;
@@ -576,33 +579,33 @@ export type Wire50 =
       readonly sizeBytes: number;
     };
 
-export type Wire54 = string | undefined;
+export type Wire55 = string | undefined;
 
-export type Wire56 = string | undefined;
+export type Wire57 = string | undefined;
 
-export type Wire55 =
-  | { readonly type: "root"; readonly branch?: Wire56 }
-  | { readonly type: "existing_worktree"; readonly worktreePath: string; readonly branch?: Wire56 }
+export type Wire56 =
+  | { readonly type: "root"; readonly branch?: Wire57 }
+  | { readonly type: "existing_worktree"; readonly worktreePath: string; readonly branch?: Wire57 }
   | {
       readonly type: "worktree";
       readonly baseRef: string;
-      readonly branch?: Wire56;
+      readonly branch?: Wire57;
       readonly startFromOrigin?: Wire7;
       readonly repositories?: globalThis.ReadonlyArray<{ readonly path: string }> | undefined;
     }
   | undefined;
 
-export type Wire58 = "strong" | "weak" | "none";
+export type Wire59 = "strong" | "weak" | "none";
 
-export type Wire57 = {
+export type Wire58 = {
   readonly driver: string;
   readonly nativeId: string | null;
-  readonly strength: Wire58;
+  readonly strength: Wire59;
   readonly fingerprint?: Wire9;
   readonly ordinal?: Wire20;
 };
 
-export type Wire59 =
+export type Wire60 =
   | {
       readonly environmentId: string;
       readonly threadId: string;
@@ -614,15 +617,15 @@ export type Wire59 =
     }
   | undefined;
 
-export type Wire60 = Wire3 | undefined;
+export type Wire61 = Wire3 | undefined;
 
-export type Wire61 = string | undefined;
+export type Wire62 = string | undefined;
 
-export type Wire62 = number | undefined;
+export type Wire63 = number | undefined;
 
-export type Wire63 = {
+export type Wire64 = {
   readonly cursorStoreCwd?: Wire9;
-  readonly modelSelection?: Wire60;
+  readonly modelSelection?: Wire61;
   readonly title?: string | null | undefined;
   readonly updatedAt?: string | null | undefined;
   readonly itemIdentityVersion?: 2 | undefined;
@@ -633,9 +636,9 @@ export type Wire63 = {
   readonly claudeDeliveredAppContext?: { readonly [x: string]: string } | undefined;
 };
 
-export type Wire64 = Wire57 | undefined;
+export type Wire65 = Wire58 | undefined;
 
-export type Wire65 =
+export type Wire66 =
   | {
       readonly usedTokens: number;
       readonly maxTokens?: number | null | undefined;
@@ -643,28 +646,28 @@ export type Wire65 =
       readonly cachedInputTokens?: Wire20;
       readonly outputTokens?: Wire20;
       readonly reasoningOutputTokens?: Wire20;
-      readonly promptCacheTtlMs?: Wire62;
-      readonly autoCompactThreshold?: Wire62;
+      readonly promptCacheTtlMs?: Wire63;
+      readonly autoCompactThreshold?: Wire63;
       readonly promptCacheExpiresAt?: Wire33;
       readonly updatedAt: string;
     }
   | undefined;
 
-export type Wire66 = globalThis.ReadonlyArray<string> | undefined;
+export type Wire67 = globalThis.ReadonlyArray<string> | undefined;
 
-export type Wire67 = { readonly inputTokens: number; readonly outputTokens: number } | undefined;
+export type Wire68 = { readonly inputTokens: number; readonly outputTokens: number } | undefined;
 
-export type Wire69 = "accept" | "acceptForSession" | "acceptAlways" | "decline" | "cancel";
+export type Wire70 = "accept" | "acceptForSession" | "acceptAlways" | "decline" | "cancel";
 
-export type Wire68 = Wire69 | undefined;
+export type Wire69 = Wire70 | undefined;
 
-export type Wire71 = { readonly [x: string]: unknown };
+export type Wire72 = { readonly [x: string]: unknown };
 
-export type Wire70 = Wire71 | undefined;
+export type Wire71 = Wire72 | undefined;
 
-export type Wire75 = "completed" | "failed" | "cancelled" | "updated" | "unknown";
+export type Wire76 = "completed" | "failed" | "cancelled" | "updated" | "unknown";
 
-export type Wire74 = {
+export type Wire75 = {
   readonly host: string;
   readonly repository: string;
   readonly number: number;
@@ -672,11 +675,11 @@ export type Wire74 = {
   readonly headSha: string | null;
   readonly watchEnded?: Wire7;
   readonly section?:
-    | { readonly text: string; readonly outcome: Wire75; readonly summary: string }
+    | { readonly text: string; readonly outcome: Wire76; readonly summary: string }
     | undefined;
 };
 
-export type Wire73 =
+export type Wire74 =
   | {
       readonly kind: "delegated_task";
       readonly taskIds: globalThis.ReadonlyArray<string>;
@@ -688,29 +691,29 @@ export type Wire73 =
   | { readonly kind: "command" }
   | {
       readonly kind: "monitor";
-      readonly pullRequest?: Wire74 | undefined;
-      readonly otherPullRequests?: globalThis.ReadonlyArray<Wire74> | undefined;
+      readonly pullRequest?: Wire75 | undefined;
+      readonly otherPullRequests?: globalThis.ReadonlyArray<Wire75> | undefined;
     }
   | { readonly kind: "background_task" }
   | { readonly kind: "system" }
   | { readonly kind?: string | undefined };
 
-export type Wire72 =
+export type Wire73 =
   | {
-      readonly source: Wire73;
-      readonly outcome: Wire75;
+      readonly source: Wire74;
+      readonly outcome: Wire76;
       readonly summary: string;
       readonly detail?: Wire33;
     }
   | undefined;
 
-export type Wire76 =
+export type Wire77 =
   | { readonly environmentId: string; readonly threadId: string; readonly title: string }
   | undefined;
 
-export type Wire77 = "beforeCacheExpires" | "onReturn" | undefined;
+export type Wire78 = "beforeCacheExpires" | "onReturn" | undefined;
 
-export type Wire78 =
+export type Wire79 =
   | {
       readonly version: 1;
       readonly guest?:
@@ -725,13 +728,13 @@ export type Wire78 =
     }
   | undefined;
 
-export type Wire79 = string | null;
+export type Wire80 = string | null;
 
-export type Wire80 = "draft" | "active" | "completed" | "superseded";
+export type Wire81 = "draft" | "active" | "completed" | "superseded";
 
-export type Wire81 = true | undefined;
+export type Wire82 = true | undefined;
 
-export type Wire82 = {
+export type Wire83 = {
   readonly id: string;
   readonly text: string;
   readonly status: "pending" | "running" | "completed";
@@ -739,16 +742,16 @@ export type Wire82 = {
   readonly durationMs?: Wire20;
 };
 
-export type Wire84 = {
+export type Wire85 = {
   readonly cursor: string;
   readonly itemCount: number;
   readonly lastOrdinal: number;
   readonly deferredTurn?: true;
 };
 
-export type Wire85 = "browser" | "computer" | undefined;
+export type Wire86 = "browser" | "computer" | undefined;
 
-export type Wire86 =
+export type Wire87 =
   | {
       readonly _tag: "website";
       readonly pageUrl: string;
@@ -768,16 +771,14 @@ export type Wire86 =
     }
   | undefined;
 
-export type Wire87 =
+export type Wire88 =
   | {
       readonly key: string;
       readonly name: string;
       readonly kind: "browser" | "computer" | "integration";
-      readonly icon?: Wire86;
+      readonly icon?: Wire87;
     }
   | undefined;
-
-export type Wire88 = string | null;
 
 export type Wire89 = string | null;
 
@@ -785,11 +786,13 @@ export type Wire90 = string | null;
 
 export type Wire91 = string | null;
 
-export type Wire92 = Wire57 | null;
+export type Wire92 = string | null;
 
-export type Wire93 = string | null;
+export type Wire93 = Wire58 | null;
 
-export type Wire94 =
+export type Wire94 = string | null;
+
+export type Wire95 =
   | "idle"
   | "pending"
   | "running"
@@ -799,59 +802,59 @@ export type Wire94 =
   | "cancelled"
   | "interrupted";
 
-export type Wire95 = string | null;
-
 export type Wire96 = string | null;
 
 export type Wire97 = string | null;
 
-export type Wire83 = {
-  readonly deferredWork?: Wire84;
+export type Wire98 = string | null;
+
+export type Wire84 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "notification";
-  readonly source: Wire73;
-  readonly outcome: Wire75;
+  readonly source: Wire74;
+  readonly outcome: Wire76;
   readonly summary: string;
   readonly detail?: Wire33;
   readonly detailTruncated?: Wire7;
 };
 
-export type Wire98 = {
-  readonly deferredWork?: Wire84;
+export type Wire99 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly createdBy: Wire11;
   readonly creationSource: Wire12;
@@ -859,37 +862,37 @@ export type Wire98 = {
   readonly messageId: string;
   readonly scheduledTaskId?: Wire9;
   readonly senderThreadId?: Wire9;
-  readonly linkedSender?: Wire76;
-  readonly idleCompaction?: Wire77;
+  readonly linkedSender?: Wire77;
+  readonly idleCompaction?: Wire78;
   readonly workflowScript?: Wire7;
   readonly freshContext?: Wire7;
   readonly inputIntent: "turn_start" | "queued_turn" | "steer" | "promoted_queued_to_steer";
   readonly text: string;
   readonly textOmitted?: true;
-  readonly context?: Wire78;
-  readonly attachments: globalThis.ReadonlyArray<Wire50>;
+  readonly context?: Wire79;
+  readonly attachments: globalThis.ReadonlyArray<Wire51>;
   readonly modelSwitch?: { readonly from: Wire3; readonly to: Wire3 } | undefined;
 };
 
-export type Wire99 = {
-  readonly deferredWork?: Wire84;
+export type Wire100 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "assistant_message";
   readonly phase?: "commentary" | "partial_answer" | "final_answer" | undefined;
@@ -897,29 +900,29 @@ export type Wire99 = {
   readonly messageId: string;
   readonly text: string;
   readonly textOmitted?: true;
-  readonly attachments?: globalThis.ReadonlyArray<Wire50> | undefined;
+  readonly attachments?: globalThis.ReadonlyArray<Wire51> | undefined;
   readonly streaming: boolean;
 };
 
-export type Wire100 = {
-  readonly deferredWork?: Wire84;
+export type Wire101 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "reasoning";
   readonly text: string;
@@ -927,25 +930,25 @@ export type Wire100 = {
   readonly streaming: boolean;
 };
 
-export type Wire101 = {
-  readonly deferredWork?: Wire84;
+export type Wire102 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "proposed_plan";
   readonly planId: string;
@@ -953,53 +956,53 @@ export type Wire101 = {
   readonly streaming: boolean;
 };
 
-export type Wire102 = {
-  readonly deferredWork?: Wire84;
+export type Wire103 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "todo_list";
   readonly planId: string;
-  readonly steps: globalThis.ReadonlyArray<Wire82>;
+  readonly steps: globalThis.ReadonlyArray<Wire83>;
   readonly explanation?: Wire33;
 };
 
-export type Wire104 = { readonly [x: string]: globalThis.ReadonlyArray<Wire51 | Wire53> };
+export type Wire105 = { readonly [x: string]: globalThis.ReadonlyArray<Wire52 | Wire54> };
 
-export type Wire103 = {
-  readonly deferredWork?: Wire84;
+export type Wire104 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "user_input_request";
   readonly requestId: string;
@@ -1014,7 +1017,7 @@ export type Wire103 = {
       readonly preview?: Wire33;
     }>;
     readonly multiSelect?: Wire7;
-    readonly minSelections?: Wire62;
+    readonly minSelections?: Wire63;
     readonly allowCustomAnswer?: Wire7;
     readonly initialAnswer?: Wire33;
     readonly required?: Wire7;
@@ -1023,32 +1026,32 @@ export type Wire103 = {
     | {
         readonly requestId: string;
         readonly questionTextById?: { readonly [x: string]: string } | undefined;
-        readonly answers: Wire71;
-        readonly attachmentsByQuestionId: Wire104;
+        readonly answers: Wire72;
+        readonly attachmentsByQuestionId: Wire105;
       }
     | undefined;
   readonly responseMode?: "message" | undefined;
 };
 
-export type Wire105 = {
-  readonly deferredWork?: Wire84;
+export type Wire106 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "file_change";
   readonly fileName: string;
@@ -1068,25 +1071,25 @@ export type Wire105 = {
     | undefined;
 };
 
-export type Wire106 = {
-  readonly deferredWork?: Wire84;
+export type Wire107 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "command_execution";
   readonly input: string;
@@ -1098,57 +1101,57 @@ export type Wire106 = {
   readonly completionWake?: "always" | undefined;
 };
 
-export type Wire107 = {
-  readonly deferredWork?: Wire84;
+export type Wire108 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "file_search";
   readonly pattern?: Wire33;
   readonly results?:
     | globalThis.ReadonlyArray<{
         readonly fileName: string;
-        readonly line?: Wire62;
-        readonly column?: Wire62;
+        readonly line?: Wire63;
+        readonly column?: Wire63;
         readonly preview?: Wire33;
       }>
     | undefined;
 };
 
-export type Wire108 = {
-  readonly deferredWork?: Wire84;
+export type Wire109 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "web_search";
   readonly patterns?: globalThis.ReadonlyArray<string> | undefined;
@@ -1161,25 +1164,25 @@ export type Wire108 = {
     | undefined;
 };
 
-export type Wire109 = {
-  readonly deferredWork?: Wire84;
+export type Wire110 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "approval_request";
   readonly requestId: string;
@@ -1200,122 +1203,122 @@ export type Wire109 = {
     | undefined;
   readonly options?:
     | globalThis.ReadonlyArray<{
-        readonly decision: Wire69;
+        readonly decision: Wire70;
         readonly label: string;
         readonly warning?: Wire9;
       }>
     | undefined;
 };
 
-export type Wire111 = {
+export type Wire112 = {
   readonly path: string;
   readonly kind: string;
   readonly additions: number;
   readonly deletions: number;
 };
 
-export type Wire112 = {
+export type Wire113 = {
   readonly count: number;
   readonly additions: number;
   readonly deletions: number;
 };
 
-export type Wire110 = {
-  readonly deferredWork?: Wire84;
+export type Wire111 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "checkpoint";
   readonly checkpointId: string;
   readonly scopeId: string;
-  readonly files: globalThis.ReadonlyArray<Wire111>;
-  readonly filesTotal?: Wire112;
+  readonly files: globalThis.ReadonlyArray<Wire112>;
+  readonly filesTotal?: Wire113;
   readonly filesOmitted?: true;
 };
 
-export type Wire113 = {
-  readonly deferredWork?: Wire84;
+export type Wire114 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "run_interrupt_request";
   readonly message: string;
   readonly unresponsiveAt?: string;
 };
 
-export type Wire114 = {
-  readonly deferredWork?: Wire84;
+export type Wire115 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "run_interrupt_result";
   readonly message: string;
 };
 
-export type Wire115 = {
-  readonly deferredWork?: Wire84;
+export type Wire116 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "system_notice";
   readonly message: string;
@@ -1323,7 +1326,7 @@ export type Wire115 = {
   readonly mcpSignIn?: { readonly server: string; readonly requested?: true } | undefined;
 };
 
-export type Wire117 = {
+export type Wire118 = {
   readonly class: Wire35;
   readonly message: string;
   readonly code: string | null;
@@ -1332,28 +1335,28 @@ export type Wire117 = {
   readonly verificationUrl?: string;
 };
 
-export type Wire116 = {
-  readonly deferredWork?: Wire84;
+export type Wire117 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "error";
-  readonly failure: Wire117;
+  readonly failure: Wire118;
   readonly retry?:
     | {
         readonly attempt: number;
@@ -1363,25 +1366,25 @@ export type Wire116 = {
     | undefined;
 };
 
-export type Wire118 = {
-  readonly deferredWork?: Wire84;
+export type Wire119 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "compaction";
   readonly driver: string | null;
@@ -1390,25 +1393,25 @@ export type Wire118 = {
   readonly afterTokenCount?: Wire20;
 };
 
-export type Wire119 = {
-  readonly deferredWork?: Wire84;
+export type Wire120 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "handoff";
   readonly contextHandoffId: string;
@@ -1427,25 +1430,25 @@ export type Wire119 = {
   readonly summary?: Wire33;
 };
 
-export type Wire120 = {
-  readonly deferredWork?: Wire84;
+export type Wire121 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
   readonly providerThreadId?: Wire9;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "fork";
   readonly source:
@@ -1459,25 +1462,25 @@ export type Wire120 = {
   readonly targetThreadId: string;
 };
 
-export type Wire121 = {
-  readonly deferredWork?: Wire84;
+export type Wire122 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "thread_created";
   readonly targetThreadId: string;
@@ -1486,25 +1489,25 @@ export type Wire121 = {
   readonly targetModel: string;
 };
 
-export type Wire122 = {
-  readonly deferredWork?: Wire84;
+export type Wire123 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "secret_request";
   readonly label: string;
@@ -1523,25 +1526,25 @@ export type Wire122 = {
   readonly secretStatus: "pending" | "saved" | "declined" | "cancelled";
 };
 
-export type Wire123 = {
-  readonly deferredWork?: Wire84;
+export type Wire124 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "link_request";
   readonly url?: Wire9;
@@ -1557,7 +1560,7 @@ export type Wire123 = {
   readonly failure?: Wire33;
 };
 
-export type Wire125 = {
+export type Wire126 = {
   readonly turns: number;
   readonly textTurns: number;
   readonly truncated: boolean;
@@ -1572,25 +1575,25 @@ export type Wire125 = {
   }>;
 };
 
-export type Wire124 = {
-  readonly deferredWork?: Wire84;
+export type Wire125 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "feedback_request";
   readonly preview: {
@@ -1599,31 +1602,31 @@ export type Wire124 = {
     readonly expected: string;
     readonly actual: string;
     readonly workaround: string;
-    readonly trace: Wire125 | null;
+    readonly trace: Wire126 | null;
   };
-  readonly conversationTrace?: Wire125;
+  readonly conversationTrace?: Wire126;
   readonly feedbackStatus: "pending" | "sent" | "declined" | "cancelled";
 };
 
-export type Wire126 = {
-  readonly deferredWork?: Wire84;
+export type Wire127 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "handoff_request";
   readonly environmentId?: Wire9;
@@ -1635,25 +1638,25 @@ export type Wire126 = {
   readonly acceptedLabel?: Wire33;
 };
 
-export type Wire127 = {
-  readonly deferredWork?: Wire84;
+export type Wire128 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "subagent";
   readonly subagentId: string;
@@ -1661,7 +1664,7 @@ export type Wire127 = {
   readonly driver: string;
   readonly providerInstanceId: string;
   readonly childThreadId: string | null;
-  readonly remoteChild?: Wire59;
+  readonly remoteChild?: Wire60;
   readonly prompt: string;
   readonly progress?: Wire33;
   readonly result: string | null;
@@ -1669,25 +1672,25 @@ export type Wire127 = {
   readonly resultOmitted?: true;
 };
 
-export type Wire128 = {
-  readonly deferredWork?: Wire84;
+export type Wire129 = {
+  readonly deferredWork?: Wire85;
   readonly toolNonExecutionKind?: Wire33;
-  readonly toolSurface?: Wire85;
-  readonly toolIcon?: Wire86;
-  readonly toolSource?: Wire87;
+  readonly toolSurface?: Wire86;
+  readonly toolIcon?: Wire87;
+  readonly toolSource?: Wire88;
   readonly id: string;
   readonly threadId: string;
-  readonly runId: Wire88;
-  readonly nodeId: Wire89;
-  readonly providerThreadId: Wire90;
-  readonly providerTurnId: Wire91;
-  readonly nativeItemRef: Wire92;
-  readonly parentItemId: Wire93;
+  readonly runId: Wire89;
+  readonly nodeId: Wire90;
+  readonly providerThreadId: Wire91;
+  readonly providerTurnId: Wire92;
+  readonly nativeItemRef: Wire93;
+  readonly parentItemId: Wire94;
   readonly ordinal: number;
-  readonly status: Wire94;
-  readonly title: Wire95;
-  readonly startedAt: Wire96;
-  readonly completedAt: Wire97;
+  readonly status: Wire95;
+  readonly title: Wire96;
+  readonly startedAt: Wire97;
+  readonly completedAt: Wire98;
   readonly updatedAt: string;
   readonly type: "dynamic_tool";
   readonly toolName: string | null;
@@ -1697,50 +1700,50 @@ export type Wire128 = {
   readonly outputOmitted?: Wire7;
 };
 
-export type Wire129 = {
+export type Wire130 = {
   readonly threadId: string;
   readonly runId?: Wire9;
   readonly checkpointId?: Wire9;
   readonly turnItemId?: Wire9;
-  readonly providerThreadRef?: Wire64;
-  readonly providerTurnRef?: Wire64;
+  readonly providerThreadRef?: Wire65;
+  readonly providerTurnRef?: Wire65;
 };
 
-export type Wire130 =
+export type Wire131 =
   | { readonly type: "latest_stable" }
   | { readonly type: "run"; readonly runId: string }
   | { readonly type: "checkpoint"; readonly checkpointId: string };
 
-export type Wire131 = globalThis.ReadonlyArray<{
+export type Wire132 = globalThis.ReadonlyArray<{
   readonly provider: string;
   readonly model: string;
 }>;
 
-export type Wire132 = {
+export type Wire133 = {
   readonly [x: string]: {
     readonly hiddenModels?: globalThis.ReadonlyArray<string> | undefined;
     readonly modelOrder?: globalThis.ReadonlyArray<string> | undefined;
   };
 };
 
-export type Wire135 = "any-local-files" | "uncommitted-changes" | "tracked-changes";
+export type Wire136 = "any-local-files" | "uncommitted-changes" | "tracked-changes";
 
-export type Wire134 = Wire135 | undefined;
+export type Wire135 = Wire136 | undefined;
 
-export type Wire136 = number | null;
+export type Wire137 = number | null;
 
-export type Wire138 = number | null;
+export type Wire139 = number | null;
 
-export type Wire137 = Wire138 | undefined;
+export type Wire138 = Wire139 | undefined;
 
-export type Wire133 =
+export type Wire134 =
   | { readonly mode: "off" }
   | {
       readonly mode: "custom";
       readonly rules: {
-        readonly worktreeKeepWhen?: Wire134;
-        readonly worktreeAfterDays: Wire136;
-        readonly worktreeSettledAfterDays?: Wire137;
+        readonly worktreeKeepWhen?: Wire135;
+        readonly worktreeAfterDays: Wire137;
+        readonly worktreeSettledAfterDays?: Wire138;
         readonly worktreeOnMerge: boolean;
         readonly worktreeOnDelete: boolean;
         readonly worktreeUnchanged: boolean;
@@ -1748,56 +1751,56 @@ export type Wire133 =
     }
   | null;
 
-export type Wire139 = Wire136 | undefined;
+export type Wire140 = Wire137 | undefined;
 
-export type Wire140 = "turn" | "paragraph";
+export type Wire141 = "turn" | "paragraph";
 
-export type Wire141 = "off" | "on-request" | "auto";
+export type Wire142 = "off" | "on-request" | "auto";
 
-export type Wire144 = { readonly provider: string; readonly reference: string };
+export type Wire145 = { readonly provider: string; readonly reference: string };
 
-export type Wire143 = string | Wire144;
+export type Wire144 = string | Wire145;
 
-export type Wire142 = Wire143 | undefined;
+export type Wire143 = Wire144 | undefined;
 
-export type Wire145 = "auto" | "cpu" | string;
+export type Wire146 = "auto" | "cpu" | string;
 
-export type Wire146 = "never" | "immediately" | "min_2" | "min_5" | "min_10" | "min_15" | "hour_1";
+export type Wire147 = "never" | "immediately" | "min_2" | "min_5" | "min_10" | "min_15" | "hour_1";
 
-export type Wire147 = globalThis.ReadonlyArray<{
+export type Wire148 = globalThis.ReadonlyArray<{
   readonly term: string;
   readonly aliases: globalThis.ReadonlyArray<string>;
 }>;
 
-export type Wire148 = Wire3 | null;
+export type Wire149 = Wire3 | null;
 
-export type Wire149 = globalThis.ReadonlyArray<Wire8>;
-
-export type Wire150 = Wire3 | null;
+export type Wire150 = globalThis.ReadonlyArray<Wire8>;
 
 export type Wire151 = Wire3 | null;
 
-export type Wire154 = "repo_conventions" | "conventional_commits" | "custom";
+export type Wire152 = Wire3 | null;
 
-export type Wire153 = {
-  readonly mode?: Wire154 | undefined;
+export type Wire155 = "repo_conventions" | "conventional_commits" | "custom";
+
+export type Wire154 = {
+  readonly mode?: Wire155 | undefined;
   readonly customInstructions?: Wire33;
   readonly followChangeRequestTemplates?: Wire7;
 };
 
-export type Wire152 = Wire153 | string;
+export type Wire153 = Wire154 | string;
 
-export type Wire155 = "static" | "semantic" | "custom";
+export type Wire156 = "static" | "semantic" | "custom";
 
-export type Wire157 = "merge" | "squash" | "rebase" | "fast-forward";
+export type Wire158 = "merge" | "squash" | "rebase" | "fast-forward";
 
-export type Wire156 = Wire157 | null;
+export type Wire157 = Wire158 | null;
 
-export type Wire158 = number | null;
+export type Wire159 = number | null;
 
-export type Wire159 = { readonly [x: string]: { readonly enabled?: boolean } };
+export type Wire160 = { readonly [x: string]: { readonly enabled?: boolean } };
 
-export type Wire160 = globalThis.ReadonlyArray<{
+export type Wire161 = globalThis.ReadonlyArray<{
   readonly kind?: "ssh";
   readonly id: string;
   readonly label: string;
@@ -1806,32 +1809,32 @@ export type Wire160 = globalThis.ReadonlyArray<{
   readonly port?: number | undefined;
 }>;
 
-export type Wire161 = globalThis.ReadonlyArray<{
+export type Wire162 = globalThis.ReadonlyArray<{
   readonly kind: "eas";
   readonly id: string;
   readonly label: string;
   readonly appId?: Wire9;
-  readonly accessToken?: Wire143;
+  readonly accessToken?: Wire144;
   readonly maxSessionMinutes?: number;
   readonly idleMinutes?: number;
   readonly maxConcurrentSessions?: number;
 }>;
 
-export type Wire162 = globalThis.ReadonlyArray<{
+export type Wire163 = globalThis.ReadonlyArray<{
   readonly kind: "simlock";
   readonly id: string;
   readonly label: string;
   readonly gatewayUrl: string;
-  readonly agentToken?: Wire143;
+  readonly agentToken?: Wire144;
   readonly maxLeases?: number;
   readonly maxLeaseMinutes?: number;
 }>;
 
-export type Wire164 = "onReturn" | "beforeCacheExpires" | "off";
+export type Wire165 = "onReturn" | "beforeCacheExpires" | "off";
 
-export type Wire163 = boolean | Wire164;
+export type Wire164 = boolean | Wire165;
 
-export type Wire165 =
+export type Wire166 =
   | { readonly kind: "after"; readonly minutes: number }
   | {
       readonly kind: "at";
@@ -1848,11 +1851,11 @@ export type Wire165 =
       readonly time: string;
     };
 
-export type Wire166 = "balanced" | "performance" | "battery-saver" | "custom";
+export type Wire167 = "balanced" | "performance" | "battery-saver" | "custom";
 
-export type Wire167 = "balanced" | "performance" | "battery-saver";
+export type Wire168 = "balanced" | "performance" | "battery-saver";
 
-export type Wire168 = {
+export type Wire169 = {
   readonly automaticGitFetchInterval?: number;
   readonly providerHealthRefreshInterval?: number;
   readonly hostPowerMonitorActiveInterval?: number;
@@ -1863,11 +1866,11 @@ export type Wire168 = {
   readonly pauseWhenOnBattery?: boolean;
 };
 
-export type Wire169 = number | undefined;
+export type Wire170 = number | undefined;
 
-export type Wire170 = "" | "light" | "dark" | "system";
+export type Wire171 = "" | "light" | "dark" | "system";
 
-export type Wire171 = {
+export type Wire172 = {
   readonly driver: string;
   readonly displayName?: Wire9;
   readonly accentColor?: Wire9;
@@ -1876,41 +1879,41 @@ export type Wire171 = {
     readonly value?: Wire33;
     readonly sensitive?: Wire7;
     readonly valueRedacted?: boolean;
-    readonly secret?: Wire144;
+    readonly secret?: Wire145;
   }>;
   readonly enabled?: boolean;
   readonly usageAccess?: "allowed" | "denied";
   readonly config?: unknown;
 };
 
-export type Wire172 = { readonly [x: string]: unknown };
+export type Wire173 = { readonly [x: string]: unknown };
 
-export type Wire173 = {
+export type Wire174 = {
   readonly kind: "cliproxy" | "http";
   readonly label?: Wire9;
   readonly url: string;
-  readonly managementKey?: Wire142;
+  readonly managementKey?: Wire143;
   readonly enabled?: Wire7;
 };
 
-export type Wire174 = {
+export type Wire175 = {
   readonly kind: "openaiCompatible" | "anthropic";
   readonly label?: Wire9;
   readonly baseUrl: string;
-  readonly apiKey?: Wire142;
+  readonly apiKey?: Wire143;
   readonly enabled?: Wire7;
 };
 
-export type Wire175 = number | "unlimited";
+export type Wire176 = number | "unlimited";
 
-export type Wire176 = {
+export type Wire177 = {
   readonly inputCostPerMillionTokens: number;
   readonly outputCostPerMillionTokens: number;
   readonly cacheReadCostPerMillionTokens?: number;
   readonly cacheWriteCostPerMillionTokens?: number;
 };
 
-export type Wire178 = {
+export type Wire179 = {
   readonly name: string;
   readonly value?: Wire33;
   readonly sensitive?: Wire7;
@@ -1918,19 +1921,19 @@ export type Wire178 = {
   readonly storedAs?: { readonly server: string; readonly variable: string };
 };
 
-export type Wire177 = {
+export type Wire178 = {
   readonly enabled?: Wire7;
   readonly transport:
     | {
         readonly type: "stdio";
         readonly command: string;
         readonly args?: globalThis.ReadonlyArray<string> | undefined;
-        readonly env?: globalThis.ReadonlyArray<Wire178> | undefined;
+        readonly env?: globalThis.ReadonlyArray<Wire179> | undefined;
       }
     | {
         readonly type: "http";
         readonly url: string;
-        readonly headers?: globalThis.ReadonlyArray<Wire178> | undefined;
+        readonly headers?: globalThis.ReadonlyArray<Wire179> | undefined;
         readonly oauth?: {
           readonly clientId: string;
           readonly issuer?: string;
@@ -1945,9 +1948,9 @@ export type Wire177 = {
       };
 };
 
-export type Wire179 = globalThis.ReadonlyArray<string | unknown>;
+export type Wire180 = globalThis.ReadonlyArray<string | unknown>;
 
-export type Wire180 = globalThis.ReadonlyArray<{
+export type Wire181 = globalThis.ReadonlyArray<{
   readonly term: string;
   readonly aliases: globalThis.ReadonlyArray<string>;
 }>;
@@ -2070,7 +2073,7 @@ export type ThreadSnapshot = {
               readonly text: string;
               readonly status: "pending" | "sent" | "dismissed";
               readonly submittedAt: string;
-              readonly attachments?: globalThis.ReadonlyArray<Wire50> | undefined;
+              readonly attachments?: globalThis.ReadonlyArray<Wire51> | undefined;
             }>;
           }
         | null
@@ -2081,14 +2084,15 @@ export type ThreadSnapshot = {
       readonly activeOrderKey?: string | null | undefined;
       readonly activeOrderAt?: string | null | undefined;
       readonly tags?: Wire44;
-      readonly toolOverrides?: Wire45;
+      readonly group?: Wire45 | null | undefined;
+      readonly toolOverrides?: Wire46;
       readonly lastVisitedAt?: string | null | undefined;
-      readonly opens?: Wire47;
+      readonly opens?: Wire48;
       readonly titleRegeneration?:
         | { readonly requestId: string; readonly startedAt: string }
         | null
         | undefined;
-      readonly lastTitleRegeneration?: Wire48 | null | undefined;
+      readonly lastTitleRegeneration?: Wire49 | null | undefined;
       readonly titleRenamed?: Wire7;
       readonly rollbackRequestId?: Wire9;
       readonly rollbackFailure?:
@@ -2125,7 +2129,7 @@ export type ThreadSnapshot = {
       readonly manualContinuationOfRunId?: Wire9;
       readonly usageLimitContinuationOfRunId?: Wire9;
       readonly delegatedTaskId?: Wire9;
-      readonly workStartedAt?: Wire54;
+      readonly workStartedAt?: Wire55;
       readonly restartCancelledBackgroundWork?:
         | globalThis.ReadonlyArray<{
             readonly kind: "subagent" | "shell" | "monitor" | "task";
@@ -2147,7 +2151,7 @@ export type ThreadSnapshot = {
             } | null;
           }
         | undefined;
-      readonly workspacePreparation?: Wire55;
+      readonly workspacePreparation?: Wire56;
       readonly freshContext?: Wire7;
       readonly outputSchema?: { readonly [x: string]: Json } | undefined;
       readonly output?: { readonly value: Json; readonly submittedAt: string } | undefined;
@@ -2207,7 +2211,7 @@ export type ThreadSnapshot = {
       readonly countsForRun: boolean;
       readonly providerThreadId: string | null;
       readonly providerTurnId: string | null;
-      readonly nativeItemRef: Wire57 | null;
+      readonly nativeItemRef: Wire58 | null;
       readonly runtimeRequestId: string | null;
       readonly checkpointScopeId: string | null;
       readonly startedAt: string | null;
@@ -2224,12 +2228,12 @@ export type ThreadSnapshot = {
       readonly providerInstanceId: string;
       readonly providerThreadId: string | null;
       readonly childThreadId: string | null;
-      readonly remoteChild?: Wire59;
-      readonly nativeTaskRef: Wire57 | null;
+      readonly remoteChild?: Wire60;
+      readonly nativeTaskRef: Wire58 | null;
       readonly prompt: string;
       readonly title: string | null;
       readonly model: string | null;
-      readonly modelSelection?: Wire60;
+      readonly modelSelection?: Wire61;
       readonly executedModel?: Wire33;
       readonly completionWake?: "always" | "settled_only" | undefined;
       readonly completionDelivery?:
@@ -2281,8 +2285,8 @@ export type ThreadSnapshot = {
               readonly queuedAt?: Wire20;
               readonly startedAt?: Wire20;
               readonly completedAt?: Wire20;
-              readonly prompt?: Wire61;
-              readonly result?: Wire61;
+              readonly prompt?: Wire62;
+              readonly result?: Wire62;
             }>;
             readonly totalTokens?: Wire20;
             readonly toolCalls?: Wire20;
@@ -2394,10 +2398,10 @@ export type ThreadSnapshot = {
           readonly providerCanReadConversationSnapshot: boolean;
         };
         readonly identity: {
-          readonly nativeThreadIds: Wire58;
-          readonly nativeTurnIds: Wire58;
-          readonly nativeItemIds: Wire58;
-          readonly nativeRequestIds: Wire58;
+          readonly nativeThreadIds: Wire59;
+          readonly nativeTurnIds: Wire59;
+          readonly nativeItemIds: Wire59;
+          readonly nativeRequestIds: Wire59;
         };
         readonly runtimePolicy?: { readonly enforcement: "native" | "client-boundary" } | undefined;
       };
@@ -2418,8 +2422,8 @@ export type ThreadSnapshot = {
       readonly providerSessionId: string | null;
       readonly appThreadId: string | null;
       readonly ownerNodeId: string | null;
-      readonly nativeThreadRef: Wire57 | null;
-      readonly nativeConversationHeadRef: Wire57 | null;
+      readonly nativeThreadRef: Wire58 | null;
+      readonly nativeConversationHeadRef: Wire58 | null;
       readonly status: "not_loaded" | "idle" | "active" | "archived" | "closed" | "error";
       readonly firstRunOrdinal: number | null;
       readonly lastRunOrdinal: number | null;
@@ -2434,7 +2438,7 @@ export type ThreadSnapshot = {
         | {
             readonly usedTokens: number;
             readonly totalProcessedTokens?: Wire20;
-            readonly maxTokens?: Wire62;
+            readonly maxTokens?: Wire63;
             readonly inputTokens?: Wire20;
             readonly cachedInputTokens?: Wire20;
             readonly outputTokens?: Wire20;
@@ -2447,13 +2451,13 @@ export type ThreadSnapshot = {
             readonly toolUses?: Wire20;
             readonly durationMs?: Wire20;
             readonly compactsAutomatically?: Wire7;
-            readonly autoCompactThreshold?: Wire62;
+            readonly autoCompactThreshold?: Wire63;
             readonly cost?: { readonly amount: number; readonly currency: string } | undefined;
           }
         | null
         | undefined
         | undefined;
-      readonly nativeMetadata?: Wire63 | null | undefined | undefined;
+      readonly nativeMetadata?: Wire64 | null | undefined | undefined;
       readonly goal?: Wire42 | null | undefined | undefined;
       readonly createdAt: string;
       readonly updatedAt: string;
@@ -2463,13 +2467,13 @@ export type ThreadSnapshot = {
       readonly providerThreadId: string;
       readonly nodeId: string;
       readonly runAttemptId: string | null;
-      readonly nativeTurnRef: Wire57 | null;
-      readonly nativeThreadRef?: Wire64;
+      readonly nativeTurnRef: Wire58 | null;
+      readonly nativeThreadRef?: Wire65;
       readonly ordinal: number;
       readonly status: "pending" | "running" | "completed" | "interrupted" | "failed" | "cancelled";
       readonly startedAt: string | null;
       readonly completedAt: string | null;
-      readonly tokenUsage?: Wire65;
+      readonly tokenUsage?: Wire66;
       readonly turnTokenUsage?:
         | {
             readonly usageScope: "main_agent";
@@ -2477,9 +2481,9 @@ export type ThreadSnapshot = {
             readonly cacheCreationTokens?: Wire20;
             readonly reasoningTokens?: Wire20;
             readonly hasSubagents: boolean;
-            readonly models?: Wire66;
+            readonly models?: Wire67;
             readonly localCommand?: Wire7;
-            readonly otherUsage?: Wire67;
+            readonly otherUsage?: Wire68;
             readonly usageStatus: "complete";
             readonly inputTokens: number;
             readonly outputTokens: number;
@@ -2490,9 +2494,9 @@ export type ThreadSnapshot = {
             readonly cacheCreationTokens?: Wire20;
             readonly reasoningTokens?: Wire20;
             readonly hasSubagents: boolean;
-            readonly models?: Wire66;
+            readonly models?: Wire67;
             readonly localCommand?: Wire7;
-            readonly otherUsage?: Wire67;
+            readonly otherUsage?: Wire68;
             readonly usageStatus: "partial" | "unavailable";
             readonly inputTokens?: Wire20;
             readonly outputTokens?: Wire20;
@@ -2505,7 +2509,7 @@ export type ThreadSnapshot = {
       readonly id: string;
       readonly nodeId: string;
       readonly providerTurnId: string | null;
-      readonly nativeRequestRef: Wire57 | null;
+      readonly nativeRequestRef: Wire58 | null;
       readonly kind: Wire36;
       readonly status: "pending" | "resolved" | "expired" | "cancelled";
       readonly responseCapability:
@@ -2518,19 +2522,19 @@ export type ThreadSnapshot = {
         | { readonly type: "not_resumable"; readonly reason: string };
       readonly createdAt: string;
       readonly resolvedAt: string | null;
-      readonly decision?: Wire68;
+      readonly decision?: Wire69;
       readonly feedback?: Wire33;
-      readonly answers?: Wire70;
+      readonly answers?: Wire71;
     }>;
     readonly messages: globalThis.ReadonlyArray<{
-      readonly notification?: Wire72;
+      readonly notification?: Wire73;
       readonly createdBy: Wire11;
       readonly creationSource: Wire12;
       readonly scheduledTaskId?: Wire9;
       readonly followsThreadSelection?: true | undefined;
       readonly senderThreadId?: Wire9;
-      readonly linkedSender?: Wire76;
-      readonly idleCompaction?: Wire77;
+      readonly linkedSender?: Wire77;
+      readonly idleCompaction?: Wire78;
       readonly workflowScript?: Wire7;
       readonly id: string;
       readonly threadId: string;
@@ -2538,8 +2542,8 @@ export type ThreadSnapshot = {
       readonly nodeId: string | null;
       readonly role: Wire38;
       readonly text: string;
-      readonly context?: Wire78;
-      readonly attachments: globalThis.ReadonlyArray<Wire50>;
+      readonly context?: Wire79;
+      readonly attachments: globalThis.ReadonlyArray<Wire51>;
       readonly streaming: boolean;
       readonly createdAt: string;
       readonly updatedAt: string;
@@ -2555,53 +2559,53 @@ export type ThreadSnapshot = {
       | {
           readonly id: string;
           readonly threadId: string;
-          readonly runId: Wire79;
+          readonly runId: Wire80;
           readonly nodeId: string;
-          readonly status: Wire80;
-          readonly detailInTurnItem?: Wire81;
+          readonly status: Wire81;
+          readonly detailInTurnItem?: Wire82;
           readonly kind: "proposed_plan";
           readonly markdown: string;
         }
       | {
           readonly id: string;
           readonly threadId: string;
-          readonly runId: Wire79;
+          readonly runId: Wire80;
           readonly nodeId: string;
-          readonly status: Wire80;
-          readonly detailInTurnItem?: Wire81;
+          readonly status: Wire81;
+          readonly detailInTurnItem?: Wire82;
           readonly kind: "todo_list";
-          readonly steps: globalThis.ReadonlyArray<Wire82>;
+          readonly steps: globalThis.ReadonlyArray<Wire83>;
           readonly explanation?: Wire33;
         }
     >;
     readonly turnItems: globalThis.ReadonlyArray<
-      | Wire83
-      | Wire98
+      | Wire84
       | Wire99
       | Wire100
       | Wire101
       | Wire102
       | Wire103
-      | Wire105
+      | Wire104
       | Wire106
       | Wire107
       | Wire108
       | Wire109
       | Wire110
-      | Wire113
+      | Wire111
       | Wire114
       | Wire115
       | Wire116
-      | Wire118
+      | Wire117
       | Wire119
       | Wire120
       | Wire121
       | Wire122
       | Wire123
       | Wire124
-      | Wire126
+      | Wire125
       | Wire127
       | Wire128
+      | Wire129
       | { readonly type: string }
     >;
     readonly checkpointScopes: globalThis.ReadonlyArray<{
@@ -2631,8 +2635,8 @@ export type ThreadSnapshot = {
       readonly ref: string;
       readonly conversationOnly?: true | undefined;
       readonly status: "ready" | "missing" | "error" | "stale";
-      readonly files: globalThis.ReadonlyArray<Wire111>;
-      readonly filesTotal?: Wire112;
+      readonly files: globalThis.ReadonlyArray<Wire112>;
+      readonly filesTotal?: Wire113;
       readonly capturedAt: string;
     }>;
     readonly contextHandoffs: globalThis.ReadonlyArray<{
@@ -2694,10 +2698,10 @@ export type ThreadSnapshot = {
         | "subagent_result";
       readonly sourceThreadId: string;
       readonly targetThreadId: string;
-      readonly sourcePoint: Wire129;
-      readonly basePoint: Wire129 | null;
+      readonly sourcePoint: Wire130;
+      readonly basePoint: Wire130 | null;
       readonly sourceProviderInstanceId: string | null;
-      readonly sourceTokenUsage?: Wire65;
+      readonly sourceTokenUsage?: Wire66;
       readonly targetProviderInstanceId: string | null;
       readonly targetRunId: string | null;
       readonly status:
@@ -2708,7 +2712,7 @@ export type ThreadSnapshot = {
         | "consumed"
         | "superseded";
       readonly resolution:
-        | { readonly strategy: "native_fork"; readonly providerThreadRef: Wire57 }
+        | { readonly strategy: "native_fork"; readonly providerThreadRef: Wire58 }
         | { readonly strategy: "portable_context"; readonly contextHandoffId: string }
         | { readonly strategy: "delta_context"; readonly contextHandoffId: string }
         | { readonly strategy: "fork_delta_context"; readonly contextHandoffId: string }
@@ -2726,33 +2730,33 @@ export type ThreadSnapshot = {
       readonly sourceThreadId: string;
       readonly sourceItemId: string;
       readonly item:
-        | Wire83
-        | Wire98
+        | Wire84
         | Wire99
         | Wire100
         | Wire101
         | Wire102
         | Wire103
-        | Wire105
+        | Wire104
         | Wire106
         | Wire107
         | Wire108
         | Wire109
         | Wire110
-        | Wire113
+        | Wire111
         | Wire114
         | Wire115
         | Wire116
-        | Wire118
+        | Wire117
         | Wire119
         | Wire120
         | Wire121
         | Wire122
         | Wire123
         | Wire124
-        | Wire126
+        | Wire125
         | Wire127
         | Wire128
+        | Wire129
         | { readonly type: string };
     }>;
     readonly updatedAt: string;
@@ -2781,7 +2785,8 @@ export type OrchestrationCommand =
       readonly interactionMode: Wire14;
       readonly branch: string | null;
       readonly worktreePath: string | null;
-      readonly toolOverrides?: Wire45;
+      readonly toolOverrides?: Wire46;
+      readonly group?: Wire45 | undefined;
       readonly linkOrigin?: Wire28;
       readonly delegatedFrom?: Wire30;
       readonly workflowRun?: Wire31;
@@ -2792,20 +2797,20 @@ export type OrchestrationCommand =
               readonly nativeId: string;
               readonly strength: "strong";
             };
-            readonly metadata?: Wire63 | undefined;
+            readonly metadata?: Wire64 | undefined;
           }
         | undefined;
       readonly initialMessage?:
         | {
             readonly messageId: string;
             readonly text: string;
-            readonly attachments: globalThis.ReadonlyArray<Wire50>;
-            readonly context?: Wire78;
+            readonly attachments: globalThis.ReadonlyArray<Wire51>;
+            readonly context?: Wire79;
             readonly titleSeed?: Wire9;
             readonly scheduledTaskId?: Wire9;
             readonly senderThreadId?: Wire9;
             readonly outputSchema?: { readonly [x: string]: Json } | undefined;
-            readonly workspaceStrategy?: Wire55;
+            readonly workspaceStrategy?: Wire56;
           }
         | undefined;
     }
@@ -2833,14 +2838,14 @@ export type OrchestrationCommand =
       readonly commandId: string;
       readonly threadId: string;
       readonly expectedLatestRunId?: Wire9;
-      readonly settledAt?: Wire54;
+      readonly settledAt?: Wire55;
     }
   | {
       readonly type: "thread.auto-settle";
       readonly commandId: string;
       readonly threadId: string;
       readonly snapshotAt: string;
-      readonly settledAt?: Wire54;
+      readonly settledAt?: Wire55;
     }
   | {
       readonly type: "thread.unsettle";
@@ -2882,10 +2887,17 @@ export type OrchestrationCommand =
       readonly tagged: boolean;
     }
   | {
+      readonly type: "thread.group.set";
+      readonly commandId: string;
+      readonly threadId: string;
+      readonly group: Wire45 | null;
+      readonly expectedGroup?: Wire45 | null | undefined;
+    }
+  | {
       readonly type: "thread.tool-overrides.set";
       readonly commandId: string;
       readonly threadId: string;
-      readonly toolOverrides: Wire46;
+      readonly toolOverrides: Wire47;
     }
   | {
       readonly type: "thread.pin.reorder";
@@ -3021,7 +3033,7 @@ export type OrchestrationCommand =
       readonly threadId: string;
       readonly requestId: string;
       readonly title?: Wire9;
-      readonly outcome?: { readonly status: Wire49; readonly message?: Wire33 } | undefined;
+      readonly outcome?: { readonly status: Wire50; readonly message?: Wire33 } | undefined;
     }
   | {
       readonly type: "thread.runtime-mode.set";
@@ -3050,24 +3062,24 @@ export type OrchestrationCommand =
     }
   | {
       readonly type: "message.dispatch";
-      readonly notification?: Wire72;
+      readonly notification?: Wire73;
       readonly guestMessageId?: Wire9;
       readonly createdBy: Wire11;
       readonly creationSource: Wire12;
       readonly scheduledTaskId?: Wire9;
       readonly senderThreadId?: Wire9;
-      readonly linkedSender?: Wire76;
-      readonly idleCompaction?: Wire77;
+      readonly linkedSender?: Wire77;
+      readonly idleCompaction?: Wire78;
       readonly freshContext?: Wire7;
       readonly outputSchema?: { readonly [x: string]: Json } | undefined;
       readonly commandId: string;
       readonly threadId: string;
       readonly messageId: string;
       readonly text: string;
-      readonly context?: Wire78;
-      readonly attachments: globalThis.ReadonlyArray<Wire50>;
+      readonly context?: Wire79;
+      readonly attachments: globalThis.ReadonlyArray<Wire51>;
       readonly titleSeed?: Wire9;
-      readonly modelSelection?: Wire60;
+      readonly modelSelection?: Wire61;
       readonly sourcePlanRef?: { readonly threadId: string; readonly planId: string } | undefined;
       readonly restartContinuationOfRunId?: Wire9;
       readonly usageLimitContinuationOfRunId?: Wire9;
@@ -3085,7 +3097,7 @@ export type OrchestrationCommand =
           }
         | undefined;
       readonly dispatchMode:
-        | { readonly type: "defer_start"; readonly workspaceStrategy?: Wire55 }
+        | { readonly type: "defer_start"; readonly workspaceStrategy?: Wire56 }
         | { readonly type: "steer_active"; readonly targetRunId: string }
         | { readonly type: "restart_active"; readonly targetRunId: string }
         | { readonly type: "queue_after_active" }
@@ -3115,7 +3127,7 @@ export type OrchestrationCommand =
       readonly commandId: string;
       readonly threadId: string;
       readonly runId: string;
-      readonly failure: Wire117;
+      readonly failure: Wire118;
     }
   | {
       readonly type: "prepared-run.retry";
@@ -3167,23 +3179,23 @@ export type OrchestrationCommand =
     }
   | {
       readonly type: "queued-run.edit";
-      readonly modelSelection?: Wire60;
-      readonly context?: Wire78;
+      readonly modelSelection?: Wire61;
+      readonly context?: Wire79;
       readonly commandId: string;
       readonly threadId: string;
       readonly runId: string;
       readonly text: string;
-      readonly attachments?: globalThis.ReadonlyArray<Wire50> | undefined;
+      readonly attachments?: globalThis.ReadonlyArray<Wire51> | undefined;
     }
   | {
       readonly type: "runtime-request.respond";
       readonly commandId: string;
       readonly threadId: string;
       readonly requestId: string;
-      readonly decision?: Wire68;
+      readonly decision?: Wire69;
       readonly feedback?: Wire33;
-      readonly answers?: Wire70;
-      readonly attachmentsByQuestionId?: Wire104 | undefined;
+      readonly answers?: Wire71;
+      readonly attachmentsByQuestionId?: Wire105 | undefined;
     }
   | {
       readonly type: "thread.user-input.dismiss";
@@ -3206,10 +3218,10 @@ export type OrchestrationCommand =
       readonly commandId: string;
       readonly sourceThreadId: string;
       readonly targetThreadId: string;
-      readonly sourcePoint: Wire130;
+      readonly sourcePoint: Wire131;
       readonly title?: Wire9;
       readonly sideChat?: Wire7;
-      readonly createdAt?: Wire54;
+      readonly createdAt?: Wire55;
     }
   | {
       readonly type: "thread.merge_back";
@@ -3218,8 +3230,8 @@ export type OrchestrationCommand =
       readonly commandId: string;
       readonly sourceThreadId: string;
       readonly targetThreadId: string;
-      readonly sourcePoint: Wire130;
-      readonly createdAt?: Wire54;
+      readonly sourcePoint: Wire131;
+      readonly createdAt?: Wire55;
     }
   | {
       readonly type: "delegated_task.request";
@@ -3234,9 +3246,9 @@ export type OrchestrationCommand =
       readonly modelSelection: Wire3;
       readonly runtimeMode: Wire13;
       readonly interactionMode: Wire14;
-      readonly workspaceStrategy?: Wire55;
+      readonly workspaceStrategy?: Wire56;
       readonly completionWake?: "always" | "settled_only" | undefined;
-      readonly createdAt?: Wire54;
+      readonly createdAt?: Wire55;
     }
   | {
       readonly type: "delegated_task.wake-policy";
@@ -3277,26 +3289,26 @@ export type OrchestrationCommand =
 export type DispatchResult = { readonly sequence: number };
 
 export type ServerSettings = {
-  readonly favorites?: Wire131 | null | undefined;
-  readonly providerModelPreferences?: Wire132 | null | undefined;
-  readonly worktreeCleanup?: Wire133 | undefined;
+  readonly favorites?: Wire132 | null | undefined;
+  readonly providerModelPreferences?: Wire133 | null | undefined;
+  readonly worktreeCleanup?: Wire134 | undefined;
   readonly storageCleanup?:
     | {
-        readonly worktreeKeepWhen?: Wire134;
-        readonly worktreeAfterDays?: Wire139;
-        readonly worktreeSettledAfterDays?: Wire137;
+        readonly worktreeKeepWhen?: Wire135;
+        readonly worktreeAfterDays?: Wire140;
+        readonly worktreeSettledAfterDays?: Wire138;
         readonly worktreeOnMerge?: Wire7;
         readonly worktreeOnDelete?: Wire7;
         readonly worktreeUnchanged?: Wire7;
-        readonly browserArtifactsAfterDays?: Wire139;
-        readonly logsAfterDays?: Wire139;
+        readonly browserArtifactsAfterDays?: Wire140;
+        readonly logsAfterDays?: Wire140;
       }
     | undefined;
   readonly worktreesDirectory?: Wire33;
   readonly fastWorktreeCheckout?: Wire7;
   readonly previousWorktreesDirectories?: globalThis.ReadonlyArray<string> | undefined;
-  readonly responseStreamingMode?: Wire140 | undefined;
-  readonly agentFeedback?: { readonly mode?: Wire141 } | undefined;
+  readonly responseStreamingMode?: Wire141 | undefined;
+  readonly agentFeedback?: { readonly mode?: Wire142 } | undefined;
   readonly enableProviderUpdateChecks?: Wire7;
   readonly continueThreadsAfterServerUpdate?: Wire7;
   readonly keepAwakeWhileAgentsWork?: Wire7;
@@ -3305,16 +3317,16 @@ export type ServerSettings = {
   readonly enablePreviewTunnel?: Wire7;
   readonly cloudSpeechCredentials?:
     | {
-        readonly openai?: Wire142;
-        readonly xai?: Wire142;
-        readonly openrouter?: Wire142;
-        readonly elevenlabs?: Wire142;
+        readonly openai?: Wire143;
+        readonly xai?: Wire143;
+        readonly openrouter?: Wire143;
+        readonly elevenlabs?: Wire143;
       }
     | undefined;
   readonly speechModelId?: Wire33;
-  readonly speechAcceleration?: Wire145 | undefined;
-  readonly speechModelUnloadTimeout?: Wire146 | undefined;
-  readonly speechProjectCustomWords?: Wire147 | undefined;
+  readonly speechAcceleration?: Wire146 | undefined;
+  readonly speechModelUnloadTimeout?: Wire147 | undefined;
+  readonly speechProjectCustomWords?: Wire148 | undefined;
   readonly speechPostProcessingModelSelection?: Wire3 | null | undefined;
   readonly projectAgentBrowserAccessOverrides?: { readonly [x: string]: boolean } | undefined;
   readonly defaultAutoPull?: Wire7;
@@ -3329,34 +3341,34 @@ export type ServerSettings = {
   readonly projectSettingsOverrides?:
     | {
         readonly [x: string]: {
-          readonly worktreeCleanup?: Wire133;
-          readonly defaultModelSelection?: Wire148;
+          readonly worktreeCleanup?: Wire134;
+          readonly defaultModelSelection?: Wire149;
           readonly defaultRuntimeMode?: Wire13;
           readonly defaultThreadEnvMode?: Wire6;
           readonly newWorktreesStartFromOrigin?: boolean;
           readonly worktreeSubmodules?: unknown;
           readonly defaultAutoPull?: boolean;
-          readonly defaultProjectScripts?: Wire149;
+          readonly defaultProjectScripts?: Wire150;
           readonly enableAgentBrowserAccess?: boolean;
           readonly enableAgentDeviceAccess?: boolean;
           readonly textGenerationModelSelection?: Wire3;
           readonly threadTitleInstructions?: string;
-          readonly sourceControlWriterModelSelection?: Wire150;
-          readonly reviewGuideModelSelection?: Wire151;
+          readonly sourceControlWriterModelSelection?: Wire151;
+          readonly reviewGuideModelSelection?: Wire152;
           readonly reviewGuideInstructions?: string;
-          readonly sourceControlWritingStyle?: Wire152;
+          readonly sourceControlWritingStyle?: Wire153;
           readonly removeAgentCreditsOnMerge?: boolean;
-          readonly branchNamingMode?: Wire155;
+          readonly branchNamingMode?: Wire156;
           readonly branchNamePrefix?: string;
           readonly branchNameInstructions?: string;
-          readonly pullRequestMergeMethod?: Wire156;
+          readonly pullRequestMergeMethod?: Wire157;
           readonly sidebarAutoSettleOnMerge?: boolean;
-          readonly sidebarAutoSettleAfterDays?: Wire158;
+          readonly sidebarAutoSettleAfterDays?: Wire159;
           readonly sidebarAutoSettleKeepPullRequests?: boolean;
           readonly continueThreadsAfterServerUpdate?: boolean;
-          readonly responseStreamingMode?: Wire140;
-          readonly speechProjectCustomWords?: Wire147;
-          readonly providerInstances?: Wire159;
+          readonly responseStreamingMode?: Wire141;
+          readonly speechProjectCustomWords?: Wire148;
+          readonly providerInstances?: Wire160;
           readonly mcpServers?: unknown;
           readonly disabledSkills?: unknown;
         } & { readonly [x: string]: unknown };
@@ -3368,20 +3380,21 @@ export type ServerSettings = {
   readonly enableDeviceSupport?: Wire7;
   readonly deviceOnboardingCompleted?: Wire7;
   readonly githubStarPromptDismissed?: Wire7;
-  readonly deviceHosts?: Wire160 | undefined;
-  readonly easDeviceHosts?: Wire161 | undefined;
-  readonly simlockDeviceHosts?: Wire162 | undefined;
+  readonly deviceHosts?: Wire161 | undefined;
+  readonly easDeviceHosts?: Wire162 | undefined;
+  readonly simlockDeviceHosts?: Wire163 | undefined;
   readonly simlockDeviceHostsEnabled?: Wire7;
   readonly sidebarAutoSettleAfterDays?: number | null | undefined;
-  readonly compactIdleThreads?: Wire163 | undefined;
-  readonly idleCompaction?: Wire164;
+  readonly compactIdleThreads?: Wire164 | undefined;
+  readonly idleCompaction?: Wire165;
   readonly snoozeLimitedThreads?: Wire7;
   readonly autoResumeLimitedThreads?: Wire7;
-  readonly snoozePresets?: globalThis.ReadonlyArray<Wire165> | undefined;
+  readonly snoozePresets?: globalThis.ReadonlyArray<Wire166> | undefined;
   readonly hiddenThreadTags?: globalThis.ReadonlyArray<unknown> | undefined;
   readonly hideTaggedThreads?: Wire7;
   readonly guestSharingEnabled?: Wire7;
   readonly linkedEnvironmentsEnabled?: Wire7;
+  readonly threadGroupsEnabled?: Wire7;
   readonly workflowsEnabled?: Wire7;
   readonly workflowSkippedRunsKept?: number | undefined;
   readonly promptSuggestionsEnabled?: Wire7;
@@ -3391,17 +3404,17 @@ export type ServerSettings = {
   readonly backgroundActivity?:
     | {
         readonly schemaVersion?: 1 | undefined;
-        readonly profile?: Wire166 | undefined;
-        readonly baseProfile?: Wire167;
-        readonly overrides?: Wire168 | undefined;
+        readonly profile?: Wire167 | undefined;
+        readonly baseProfile?: Wire168;
+        readonly overrides?: Wire169 | undefined;
       }
     | undefined;
-  readonly automaticGitFetchInterval?: Wire169;
-  readonly providerHealthRefreshInterval?: Wire169;
-  readonly backgroundActivityProfile?: Wire167 | undefined;
+  readonly automaticGitFetchInterval?: Wire170;
+  readonly providerHealthRefreshInterval?: Wire170;
+  readonly backgroundActivityProfile?: Wire168 | undefined;
   readonly defaultTheme?: string | undefined;
   readonly defaultThemeSetAt?: string | undefined;
-  readonly defaultAppearance?: Wire170 | undefined;
+  readonly defaultAppearance?: Wire171 | undefined;
   readonly defaultAppearanceSetAt?: string | undefined;
   readonly environmentIcon?: Wire4;
   readonly environmentName?: Wire33;
@@ -3412,17 +3425,17 @@ export type ServerSettings = {
   readonly ghqCloneLayout?: Wire7;
   readonly textGenerationModelSelection?: Wire3 | undefined;
   readonly threadTitleInstructions?: Wire33;
-  readonly branchNamingMode?: Wire155 | undefined;
+  readonly branchNamingMode?: Wire156 | undefined;
   readonly branchNamePrefix?: Wire33;
   readonly branchNameInstructions?: Wire33;
   readonly removeAgentCreditsOnMerge?: Wire7;
-  readonly sourceControlWritingStyle?: Wire152 | undefined;
+  readonly sourceControlWritingStyle?: Wire153 | undefined;
   readonly sourceControlWriterModelSelection?: Wire3 | null | undefined;
   readonly reviewGuidesEnabled?: Wire7;
   readonly reviewGuideModelSelection?: Wire3 | null | undefined;
   readonly reviewGuideInstructions?: Wire33;
-  readonly pullRequestMergeMethod?: Wire157 | null | undefined;
-  readonly providerInstances?: { readonly [x: string]: Wire171 } | undefined;
+  readonly pullRequestMergeMethod?: Wire158 | null | undefined;
+  readonly providerInstances?: { readonly [x: string]: Wire172 } | undefined;
   readonly observability?:
     | {
         readonly otlpTracesUrl?: Wire33;
@@ -3430,10 +3443,10 @@ export type ServerSettings = {
         readonly otlpLogsUrl?: Wire33;
       }
     | undefined;
-  readonly sourceControlHosts?: { readonly [x: string]: Wire172 } | undefined;
+  readonly sourceControlHosts?: { readonly [x: string]: Wire173 } | undefined;
   readonly offeredSourceControlProviders?: { readonly [x: string]: boolean } | undefined;
-  readonly usageLimitSources?: { readonly [x: string]: Wire173 } | undefined;
-  readonly textGenerators?: { readonly [x: string]: Wire174 } | undefined;
+  readonly usageLimitSources?: { readonly [x: string]: Wire174 } | undefined;
+  readonly textGenerators?: { readonly [x: string]: Wire175 } | undefined;
   readonly secretProviders?:
     | {
         readonly [x: string]: {
@@ -3443,12 +3456,12 @@ export type ServerSettings = {
         };
       }
     | undefined;
-  readonly usageHistoryRetentionDays?: Wire175 | undefined;
-  readonly usagePriceOverrides?: { readonly [x: string]: Wire176 } | undefined;
+  readonly usageHistoryRetentionDays?: Wire176 | undefined;
+  readonly usagePriceOverrides?: { readonly [x: string]: Wire177 } | undefined;
   readonly usageModelAliases?: { readonly [x: string]: string } | undefined;
   readonly usageModelFilter?: unknown;
-  readonly mcpServers?: { readonly [x: string]: Wire177 } | undefined;
-  readonly disabledSkills?: Wire179 | undefined;
+  readonly mcpServers?: { readonly [x: string]: Wire178 } | undefined;
+  readonly disabledSkills?: Wire180 | undefined;
 };
 
 export type ServerSettingsPatch = {
@@ -3466,20 +3479,20 @@ export type ServerSettingsPatch = {
     readonly provider: string;
     readonly modelOrder: globalThis.ReadonlyArray<string>;
   };
-  readonly favorites?: Wire131;
-  readonly providerModelPreferences?: Wire132;
+  readonly favorites?: Wire132;
+  readonly providerModelPreferences?: Wire133;
   readonly migrateModelPreferences?: {
-    readonly favorites?: Wire131;
-    readonly providerModelPreferences?: Wire132;
+    readonly favorites?: Wire132;
+    readonly providerModelPreferences?: Wire133;
   };
   readonly worktreeCleanup?:
     | { readonly mode: "off" }
     | {
         readonly mode: "custom";
         readonly rules: {
-          readonly worktreeKeepWhen?: Wire135;
-          readonly worktreeAfterDays?: Wire136;
-          readonly worktreeSettledAfterDays?: Wire138;
+          readonly worktreeKeepWhen?: Wire136;
+          readonly worktreeAfterDays?: Wire137;
+          readonly worktreeSettledAfterDays?: Wire139;
           readonly worktreeOnMerge?: boolean;
           readonly worktreeOnDelete?: boolean;
           readonly worktreeUnchanged?: boolean;
@@ -3487,19 +3500,19 @@ export type ServerSettingsPatch = {
       }
     | null;
   readonly storageCleanup?: {
-    readonly worktreeKeepWhen?: Wire135;
-    readonly worktreeAfterDays?: Wire136;
-    readonly worktreeSettledAfterDays?: Wire138;
+    readonly worktreeKeepWhen?: Wire136;
+    readonly worktreeAfterDays?: Wire137;
+    readonly worktreeSettledAfterDays?: Wire139;
     readonly worktreeOnMerge?: boolean;
     readonly worktreeOnDelete?: boolean;
     readonly worktreeUnchanged?: boolean;
-    readonly browserArtifactsAfterDays?: Wire136;
-    readonly logsAfterDays?: Wire136;
+    readonly browserArtifactsAfterDays?: Wire137;
+    readonly logsAfterDays?: Wire137;
   };
   readonly worktreesDirectory?: string;
   readonly fastWorktreeCheckout?: boolean;
-  readonly responseStreamingMode?: Wire140;
-  readonly agentFeedback?: { readonly mode: Wire141 };
+  readonly responseStreamingMode?: Wire141;
+  readonly agentFeedback?: { readonly mode: Wire142 };
   readonly enableProviderUpdateChecks?: boolean;
   readonly continueThreadsAfterServerUpdate?: boolean;
   readonly keepAwakeWhileAgentsWork?: boolean;
@@ -3507,15 +3520,15 @@ export type ServerSettingsPatch = {
   readonly enableAgentBrowserAccess?: boolean;
   readonly enablePreviewTunnel?: boolean;
   readonly cloudSpeechCredentials?: {
-    readonly openai?: Wire143;
-    readonly xai?: Wire143;
-    readonly openrouter?: Wire143;
-    readonly elevenlabs?: Wire143;
+    readonly openai?: Wire144;
+    readonly xai?: Wire144;
+    readonly openrouter?: Wire144;
+    readonly elevenlabs?: Wire144;
   };
   readonly speechModelId?: string;
-  readonly speechAcceleration?: Wire145;
-  readonly speechModelUnloadTimeout?: Wire146;
-  readonly speechProjectCustomWords?: Wire180;
+  readonly speechAcceleration?: Wire146;
+  readonly speechModelUnloadTimeout?: Wire147;
+  readonly speechProjectCustomWords?: Wire181;
   readonly speechPostProcessingModelSelection?: Wire3 | null;
   readonly projectAgentBrowserAccessOverrides?: { readonly [x: string]: boolean | null };
   readonly defaultAutoPull?: boolean;
@@ -3530,34 +3543,34 @@ export type ServerSettingsPatch = {
   readonly projectSettingsOverrides?: {
     readonly [x: string]:
       | ({
-          readonly worktreeCleanup?: Wire133;
-          readonly defaultModelSelection?: Wire148;
+          readonly worktreeCleanup?: Wire134;
+          readonly defaultModelSelection?: Wire149;
           readonly defaultRuntimeMode?: Wire13;
           readonly defaultThreadEnvMode?: Wire6;
           readonly newWorktreesStartFromOrigin?: boolean;
           readonly worktreeSubmodules?: unknown;
           readonly defaultAutoPull?: boolean;
-          readonly defaultProjectScripts?: Wire149;
+          readonly defaultProjectScripts?: Wire150;
           readonly enableAgentBrowserAccess?: boolean;
           readonly enableAgentDeviceAccess?: boolean;
           readonly textGenerationModelSelection?: Wire3;
           readonly threadTitleInstructions?: string;
-          readonly sourceControlWriterModelSelection?: Wire150;
-          readonly reviewGuideModelSelection?: Wire151;
+          readonly sourceControlWriterModelSelection?: Wire151;
+          readonly reviewGuideModelSelection?: Wire152;
           readonly reviewGuideInstructions?: string;
-          readonly sourceControlWritingStyle?: Wire153;
+          readonly sourceControlWritingStyle?: Wire154;
           readonly removeAgentCreditsOnMerge?: boolean;
-          readonly branchNamingMode?: Wire155;
+          readonly branchNamingMode?: Wire156;
           readonly branchNamePrefix?: string;
           readonly branchNameInstructions?: string;
-          readonly pullRequestMergeMethod?: Wire156;
+          readonly pullRequestMergeMethod?: Wire157;
           readonly sidebarAutoSettleOnMerge?: boolean;
-          readonly sidebarAutoSettleAfterDays?: Wire158;
+          readonly sidebarAutoSettleAfterDays?: Wire159;
           readonly sidebarAutoSettleKeepPullRequests?: boolean;
           readonly continueThreadsAfterServerUpdate?: boolean;
-          readonly responseStreamingMode?: Wire140;
-          readonly speechProjectCustomWords?: Wire180;
-          readonly providerInstances?: Wire159;
+          readonly responseStreamingMode?: Wire141;
+          readonly speechProjectCustomWords?: Wire181;
+          readonly providerInstances?: Wire160;
           readonly mcpServers?: unknown;
           readonly disabledSkills?: unknown;
         } & { readonly [x: string]: unknown })
@@ -3567,38 +3580,39 @@ export type ServerSettingsPatch = {
   readonly enableDeviceSupport?: boolean;
   readonly deviceOnboardingCompleted?: boolean;
   readonly githubStarPromptDismissed?: boolean;
-  readonly deviceHosts?: Wire160;
-  readonly easDeviceHosts?: Wire161;
-  readonly simlockDeviceHosts?: Wire162;
+  readonly deviceHosts?: Wire161;
+  readonly easDeviceHosts?: Wire162;
+  readonly simlockDeviceHosts?: Wire163;
   readonly simlockDeviceHostsEnabled?: boolean;
   readonly sidebarAutoSettleAfterDays?: number | null;
-  readonly compactIdleThreads?: Wire163;
-  readonly idleCompaction?: Wire164;
+  readonly compactIdleThreads?: Wire164;
+  readonly idleCompaction?: Wire165;
   readonly sidebarAutoSettleKeepPullRequests?: boolean;
   readonly sidebarAutoSettleOnMerge?: boolean;
   readonly autoResumeLimitedThreads?: boolean;
   readonly snoozeLimitedThreads?: boolean;
-  readonly snoozePresets?: globalThis.ReadonlyArray<Wire165>;
+  readonly snoozePresets?: globalThis.ReadonlyArray<Wire166>;
   readonly hiddenThreadTags?: globalThis.ReadonlyArray<string>;
   readonly hideTaggedThreads?: boolean;
   readonly guestSharingEnabled?: boolean;
   readonly linkedEnvironmentsEnabled?: boolean;
+  readonly threadGroupsEnabled?: boolean;
   readonly workflowsEnabled?: boolean;
   readonly workflowSkippedRunsKept?: number;
   readonly promptSuggestionsEnabled?: boolean;
   readonly mcpGatewayEnabled?: boolean;
   readonly backgroundActivity?: {
     readonly schemaVersion?: 1;
-    readonly profile?: Wire166;
-    readonly baseProfile?: Wire167;
-    readonly overrides?: Wire168;
+    readonly profile?: Wire167;
+    readonly baseProfile?: Wire168;
+    readonly overrides?: Wire169;
   };
   readonly automaticGitFetchInterval?: number;
   readonly providerHealthRefreshInterval?: number;
-  readonly backgroundActivityProfile?: Wire167;
+  readonly backgroundActivityProfile?: Wire168;
   readonly defaultTheme?: string;
   readonly defaultThemeSetAt?: string;
-  readonly defaultAppearance?: Wire170;
+  readonly defaultAppearance?: Wire171;
   readonly defaultAppearanceSetAt?: string;
   readonly environmentIcon?:
     | "server"
@@ -3621,12 +3635,12 @@ export type ServerSettingsPatch = {
     readonly options?: Wire5;
   };
   readonly threadTitleInstructions?: string;
-  readonly branchNamingMode?: Wire155;
+  readonly branchNamingMode?: Wire156;
   readonly branchNamePrefix?: string;
   readonly branchNameInstructions?: string;
   readonly removeAgentCreditsOnMerge?: boolean;
   readonly sourceControlWritingStyle?: {
-    readonly mode?: Wire154;
+    readonly mode?: Wire155;
     readonly customInstructions?: string;
     readonly followChangeRequestTemplates?: boolean;
   };
@@ -3634,17 +3648,17 @@ export type ServerSettingsPatch = {
   readonly reviewGuidesEnabled?: boolean;
   readonly reviewGuideModelSelection?: Wire3 | null;
   readonly reviewGuideInstructions?: string;
-  readonly pullRequestMergeMethod?: Wire157 | null;
+  readonly pullRequestMergeMethod?: Wire158 | null;
   readonly observability?: {
     readonly otlpTracesUrl?: string;
     readonly otlpMetricsUrl?: string;
     readonly otlpLogsUrl?: string;
   };
-  readonly sourceControlHosts?: { readonly [x: string]: Wire172 };
+  readonly sourceControlHosts?: { readonly [x: string]: Wire173 };
   readonly offeredSourceControlProviders?: { readonly [x: string]: boolean };
-  readonly providerInstances?: { readonly [x: string]: Wire171 };
-  readonly usageLimitSources?: { readonly [x: string]: Wire173 | null };
-  readonly textGenerators?: { readonly [x: string]: Wire174 | null };
+  readonly providerInstances?: { readonly [x: string]: Wire172 };
+  readonly usageLimitSources?: { readonly [x: string]: Wire174 | null };
+  readonly textGenerators?: { readonly [x: string]: Wire175 | null };
   readonly secretProviders?: {
     readonly [x: string]: {
       readonly kind: string;
@@ -3652,9 +3666,9 @@ export type ServerSettingsPatch = {
       readonly config?: unknown;
     } | null;
   };
-  readonly usageHistoryRetentionDays?: Wire175;
-  readonly usagePriceOverrides?: { readonly [x: string]: Wire176 | null };
+  readonly usageHistoryRetentionDays?: Wire176;
+  readonly usagePriceOverrides?: { readonly [x: string]: Wire177 | null };
   readonly usageModelAliases?: { readonly [x: string]: string | null };
-  readonly mcpServers?: { readonly [x: string]: Wire177 | null };
-  readonly disabledSkills?: Wire179;
+  readonly mcpServers?: { readonly [x: string]: Wire178 | null };
+  readonly disabledSkills?: Wire180;
 };
