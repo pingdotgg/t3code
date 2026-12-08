@@ -37,6 +37,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
+import { flow } from "effect/Function";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -623,6 +624,12 @@ export const AntigravityDriver: ProviderDriver<
         }),
       );
 
+    const provideSlotServices = flow(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(HostProcess.Platform, hostPlatform),
+      Effect.provideService(Path.Path, path),
+    );
+
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
@@ -698,11 +705,7 @@ export const AntigravityDriver: ProviderDriver<
           auth,
           kind: "disposable",
           slotId,
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(HostProcess.Platform, hostPlatform),
-          Effect.provideService(Path.Path, path),
-        );
+        }).pipe(provideSlotServices);
         appDataDir = prepared.appDataDir;
       } else {
         const profileRoot = yield* fileSystem.realPath(profile.geminiHome).pipe(
@@ -722,7 +725,7 @@ export const AntigravityDriver: ProviderDriver<
         const resolved =
           resumeId === undefined
             ? { slotId: yield* random.uuidV4(), isNewSlot: true, clearSummaryState: false }
-            : yield* migrationLock.withPermits(1)(
+            : yield* migrationLock.withPermit(
                 Effect.gen(function* () {
                   const existingSlot = yield* Effect.promise(() =>
                     readAntigravitySessionSlotId(profileRoot, resumeId),
@@ -735,11 +738,7 @@ export const AntigravityDriver: ProviderDriver<
                     profileDirectory: profileRoot,
                     sessionId: resumeId,
                     slotId: candidateSlot,
-                  }).pipe(
-                    Effect.provideService(FileSystem.FileSystem, fileSystem),
-                    Effect.provideService(HostProcess.Platform, hostPlatform),
-                    Effect.provideService(Path.Path, path),
-                  );
+                  }).pipe(provideSlotServices);
                   return {
                     slotId: candidateSlot,
                     isNewSlot: !migrated,
@@ -770,18 +769,12 @@ export const AntigravityDriver: ProviderDriver<
           kind: "session",
           slotId: resolved.slotId,
           clearSummaryState: resolved.clearSummaryState,
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(HostProcess.Platform, hostPlatform),
-          Effect.provideService(Path.Path, path),
-        );
+        }).pipe(provideSlotServices);
         appDataDir = prepared.appDataDir;
         bindSessionId = (sessionId: string) =>
           !bound || sessionId !== resumeId
             ? writeAntigravitySessionSlot(profileRoot, sessionId, resolved.slotId).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(HostProcess.Platform, hostPlatform),
-                Effect.provideService(Path.Path, path),
+                provideSlotServices,
                 Effect.tap(() =>
                   Effect.sync(() => {
                     bound = true;

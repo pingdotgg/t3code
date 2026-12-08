@@ -29,6 +29,7 @@ import {
 } from "../acp/AntigravityProfilePaths.ts";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
+  type AntigravityResolvedSnapshot,
   ANTIGRAVITY_CACHE_FILE_NAME,
   antigravityRateModel,
   decodeAntigravityUsageCache,
@@ -39,6 +40,7 @@ import {
 } from "./antigravityUsageReader.ts";
 
 const PERSIST_DEBOUNCE_MS = 2_000;
+const encodeSourcesKey = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeCacheFile = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
 );
@@ -57,6 +59,43 @@ export class AntigravityUsage extends Context.Service<
     readonly awaitPersisted: Effect.Effect<void>;
   }
 >()("t3/provider/Drivers/AntigravityUsage") {}
+
+interface ScanSources {
+  readonly sourceForDirectory: ReadonlyMap<string, string>;
+  readonly sessionRoots: ReadonlyMap<string, boolean>;
+}
+
+function buildScanned(
+  sources: ScanSources,
+  result: Pick<AntigravityResolvedSnapshot, "files" | "errors" | "existingDirs">,
+  markRefreshing: boolean,
+  separator: string,
+): ProviderUsageScan[] {
+  const scanned: ProviderUsageScan[] = [];
+  for (const dir of new Set([
+    ...sources.sourceForDirectory.values(),
+    ...sources.sessionRoots.keys(),
+  ])) {
+    const sessionRoot = sources.sessionRoots.get(dir);
+    const exists = sessionRoot !== undefined || result.existingDirs.has(dir);
+    const failed =
+      sessionRoot === true ||
+      result.errors.some((error) => error === dir || error.startsWith(`${dir}${separator}`));
+    const filesForDir =
+      !exists && !failed
+        ? null
+        : result.files.filter((file) => sources.sourceForDirectory.get(file.root) === dir);
+    const hasRecords = filesForDir !== null && filesForDir.some((file) => file.records.length > 0);
+    scanned.push({
+      dir,
+      files: filesForDir,
+      status: failed ? "partial" : "ok",
+      ...(failed ? { message: "Some Antigravity history could not be read." } : {}),
+      ...(markRefreshing && hasRecords ? { refreshing: true as const } : {}),
+    });
+  }
+  return scanned;
+}
 
 const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
@@ -143,8 +182,8 @@ const make = Effect.gen(function* () {
 
   const dataRoots = Effect.fn("AntigravityUsage.dataRoots")(function* (
     environment: NodeJS.ProcessEnv,
+    home: string,
   ) {
-    const home = yield* HostProcess.HomeDirectory;
     const configured = environment["ANTIGRAVITY_DATA_DIR"]
       ?.split(",")
       .map((value) => value.trim())
@@ -180,20 +219,15 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const scan: AntigravityUsage["Service"]["scan"] = Effect.fn("AntigravityUsage.scan")(function* ({
-    instances,
-    unreadInstanceIds,
-    windowStartMs,
-    fromMemory = false,
-    maxStaleMs,
-  }) {
-    // No allowed instance means nothing to count, not even T3's own Antigravity profiles.
-    if (instances.length === 0) return [];
-    yield* ensureLoaded;
+  const discoverSources = Effect.fn("AntigravityUsage.discoverSources")(function* (
+    instances: ReadonlyArray<ProviderUsageInstance<AntigravitySettings>>,
+    unreadInstanceIds: ReadonlyArray<ProviderInstanceId>,
+    home: string,
+  ) {
     const roots: Array<string> = [];
     const profileDirs = new Set<string>();
     for (const instance of instances) {
-      roots.push(...(yield* dataRoots(instance.environment)));
+      roots.push(...(yield* dataRoots(instance.environment, home)));
       profileDirs.add(yield* profileDirectory(instance.instanceId));
     }
     const unreadProfiles = new Set<string>();
@@ -209,10 +243,8 @@ const make = Effect.gen(function* () {
       if (!unreadProfiles.has(profileDir)) profileDirs.add(profileDir);
     }
 
-    const sessionRoots = new Map<
-      string,
-      { readonly directories: Array<string>; readonly failed: boolean }
-    >();
+    const sessionRoots = new Map<string, boolean>();
+    const slotSources = new Map<string, string>();
     for (const profileDir of profileDirs) {
       roots.push(path.join(profileDir, ANTIGRAVITY_SHARED_APP_DATA_DIR));
       const profileRoot = yield* Effect.promise(() => antigravityProfileRoot(profileDir));
@@ -230,41 +262,22 @@ const make = Effect.gen(function* () {
           },
         }),
       );
-      const slotDirs: Array<string> = [];
-      for (const slotId of slots.filter(isValidAntigravitySlotId).sort()) {
-        const conversations = yield* Effect.promise(() =>
-          antigravityManagedPath(
-            profileRoot,
-            [ANTIGRAVITY_SESSIONS_DIR, slotId, "conversations"],
-            "directory",
-          ),
-        );
-        if (conversations !== undefined) {
-          slotDirs.push(conversations.path);
-          continue;
-        }
-        const slotPath = path.join(sessionsDir.path, slotId);
-        const slotInfo = yield* fileSystem.stat(slotPath).pipe(
-          Effect.catchTags({
-            PlatformError: (error) => {
-              if (error.reason._tag !== "NotFound") failed = true;
-              return Effect.undefined;
-            },
+      const isDirectory = (dir: string) =>
+        fileSystem.lstat(dir).pipe(
+          Effect.map((info) => info.type === "Directory"),
+          Effect.catch((error) => {
+            if (error.reason._tag !== "NotFound") failed = true;
+            return Effect.succeed(false);
           }),
         );
-        if (slotInfo?.type === "Directory") {
-          yield* fileSystem.stat(path.join(slotPath, "conversations")).pipe(
-            Effect.asVoid,
-            Effect.catchTags({
-              PlatformError: (error) => {
-                if (error.reason._tag !== "NotFound") failed = true;
-                return Effect.void;
-              },
-            }),
-          );
+      for (const slotId of slots.filter(isValidAntigravitySlotId).sort()) {
+        const slot = path.join(sessionsDir.path, slotId);
+        const conversations = path.join(slot, "conversations");
+        if ((yield* isDirectory(slot)) && (yield* isDirectory(conversations))) {
+          slotSources.set(conversations, sessionsDir.path);
         }
       }
-      sessionRoots.set(sessionsDir.path, { directories: slotDirs, failed });
+      sessionRoots.set(sessionsDir.path, failed);
     }
     const sourceForDirectory = new Map<string, string>();
     for (const root of roots) {
@@ -278,99 +291,81 @@ const make = Effect.gen(function* () {
       const canonical = yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir));
       if (!sessionRoots.has(canonical)) sourceForDirectory.set(canonical, canonical);
     }
-    for (const [source, entry] of sessionRoots) {
-      for (const dir of entry.directories) sourceForDirectory.set(dir, source);
-    }
-    const dirs = [...sourceForDirectory.keys()];
-    const rootsKey = dirs.join("\0");
+    for (const [dir, source] of slotSources) sourceForDirectory.set(dir, source);
+    return { sourceForDirectory, sessionRoots };
+  });
 
-    const buildScanned = (
-      result: {
-        readonly files: readonly {
-          readonly root: string;
-          readonly path: string;
-          readonly records: readonly import("@t3tools/provider-core/server/usage").UsageRecord[];
-        }[];
-        readonly errors: readonly string[];
-        readonly existingDirs: ReadonlySet<string>;
-      },
-      markRefreshing: boolean,
-    ): ProviderUsageScan[] => {
-      const scanned: ProviderUsageScan[] = [];
-      for (const dir of new Set([...sourceForDirectory.values(), ...sessionRoots.keys()])) {
-        const sessionRoot = sessionRoots.get(dir);
-        const exists = sessionRoot !== undefined || result.existingDirs.has(dir);
-        const failed =
-          sessionRoot?.failed === true ||
-          result.errors.some((error) => error === dir || error.startsWith(`${dir}${path.sep}`));
-        const filesForDir =
-          !exists && !failed
-            ? null
-            : result.files.filter((file) => sourceForDirectory.get(file.root) === dir);
-        const hasRecords =
-          filesForDir !== null && filesForDir.some((file) => file.records.length > 0);
-        scanned.push({
-          dir,
-          files: filesForDir,
-          status: failed ? "partial" : "ok",
-          ...(failed ? { message: "Some Antigravity history could not be read." } : {}),
-          ...(markRefreshing && hasRecords ? { refreshing: true as const } : {}),
-        });
-      }
-      return scanned;
-    };
+  let lastScan: { readonly key: string; readonly sources: ScanSources } | undefined;
+  const scan: AntigravityUsage["Service"]["scan"] = Effect.fn("AntigravityUsage.scan")(function* ({
+    instances,
+    unreadInstanceIds,
+    windowStartMs,
+    fromMemory = false,
+    maxStaleMs,
+  }) {
+    // No allowed instance means nothing to count, not even T3's own Antigravity profiles.
+    if (instances.length === 0) return [];
 
-    if (fromMemory && (cache.resolved?.rootsKey === rootsKey || cache.databases.size > 0)) {
-      const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
-        Effect.provideService(Path.Path, path),
-      );
-      if (cachedResult.files.some((file) => file.records.length > 0)) {
-        return buildScanned(cachedResult, true);
-      }
-    }
-
-    const nowMs = yield* Clock.currentTimeMillis;
-    if (
-      maxStaleMs !== undefined &&
-      maxStaleMs > 0 &&
-      cache.resolved?.rootsKey === rootsKey &&
-      cache.lastScannedAtMs > 0 &&
-      nowMs - cache.lastScannedAtMs <= maxStaleMs
-    ) {
-      const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
-        Effect.provideService(Path.Path, path),
-      );
-      return buildScanned(cachedResult, false);
-    }
-
+    const home = yield* HostProcess.HomeDirectory;
+    const key = encodeSourcesKey([
+      home,
+      instances.map(({ instanceId, environment }) => [
+        instanceId,
+        environment["ANTIGRAVITY_DATA_DIR"],
+      ]),
+      unreadInstanceIds,
+    ]);
+    const fromCache = (sources: ScanSources) =>
+      readAntigravityUsageFromCache(
+        [...sources.sourceForDirectory.keys()],
+        windowStartMs,
+        cache,
+      ).pipe(Effect.provideService(Path.Path, path));
+    const cachedScan = Effect.gen(function* () {
+      if (lastScan?.key !== key) return;
+      const { sources } = lastScan;
+      const fresh =
+        maxStaleMs !== undefined &&
+        maxStaleMs > 0 &&
+        cache.lastScannedAtMs > 0 &&
+        (yield* Clock.currentTimeMillis) - cache.lastScannedAtMs <= maxStaleMs;
+      if (!fromMemory && !fresh) return;
+      const result = yield* fromCache(sources);
+      const refreshing = fromMemory && result.files.some((file) => file.records.length > 0);
+      if (refreshing || fresh) return buildScanned(sources, result, refreshing, path.sep);
+    });
+    const hit = yield* cachedScan;
+    if (hit !== undefined) return hit;
     return yield* scanLock.withPermit(
       Effect.gen(function* () {
-        const insideNowMs = yield* Clock.currentTimeMillis;
-        if (
-          maxStaleMs !== undefined &&
-          maxStaleMs > 0 &&
-          cache.resolved?.rootsKey === rootsKey &&
-          cache.lastScannedAtMs > 0 &&
-          insideNowMs - cache.lastScannedAtMs <= maxStaleMs
-        ) {
-          const cachedResult = yield* readAntigravityUsageFromCache(
-            dirs,
-            windowStartMs,
-            cache,
-          ).pipe(Effect.provideService(Path.Path, path));
-          return buildScanned(cachedResult, false);
+        const hit = yield* cachedScan;
+        if (hit !== undefined) return hit;
+        yield* ensureLoaded;
+        const sources = yield* discoverSources(instances, unreadInstanceIds, home);
+        if (fromMemory && cache.databases.size > 0) {
+          const result = yield* fromCache(sources);
+          if (result.files.some((file) => file.records.length > 0)) {
+            lastScan = { key, sources };
+            cache.lastScannedAtMs = 0;
+            return buildScanned(sources, result, true, path.sep);
+          }
         }
-        const result = yield* readAntigravityUsage(dirs, windowStartMs, cache).pipe(
+        const result = yield* readAntigravityUsage(
+          [...sources.sourceForDirectory.keys()],
+          windowStartMs,
+          cache,
+        ).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
         // Never mark a partial scan fresh; a transient DB lock must retry on the next read.
         cache.lastScannedAtMs =
-          result.errors.length === 0 && ![...sessionRoots.values()].some((entry) => entry.failed)
+          result.errors.length === 0 && ![...sources.sessionRoots.values()].includes(true)
             ? yield* Clock.currentTimeMillis
             : 0;
+        lastScan = { key, sources };
         if (cache.dirty) yield* schedulePersist;
-        return buildScanned(result, false);
+        return buildScanned(sources, result, false, path.sep);
       }),
     );
   });

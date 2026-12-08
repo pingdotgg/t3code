@@ -19,6 +19,7 @@ import {
   isValidAntigravityNativeId,
   isValidAntigravitySlotId,
 } from "./AntigravityProfilePaths.ts";
+import { retiredRuntimePrefix, RETIRED_RUNTIME_SUBDIR } from "./AntigravitySessionFiles.ts";
 import { readAntigravityInvokeChildIds } from "./AntigravityChildWork.ts";
 import {
   antigravityProfileSettings,
@@ -83,7 +84,7 @@ async function symlinkPreservingExisting(
   });
 }
 
-async function seedEmptyJsonFile(source: string, platform: NodeJS.Platform) {
+async function seedEmptyJsonFile(source: string) {
   const temp = NodePath.join(
     NodePath.dirname(source),
     `.mcp_oauth_tokens.${process.pid}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`,
@@ -92,7 +93,6 @@ async function seedEmptyJsonFile(source: string, platform: NodeJS.Platform) {
     const handle = await NodeFSP.open(temp, "wx", 0o600);
     try {
       await handle.writeFile("{}\n", "utf8");
-      if (platform !== "win32") await handle.chmod(0o600);
     } finally {
       await handle.close();
     }
@@ -134,14 +134,14 @@ async function linkSharedFile(
 ) {
   let sourceEntry = await lstatOrUndefined(source);
   if (options.seedEmptyJson && sourceEntry === undefined) {
-    await seedEmptyJsonFile(source, platform);
+    await seedEmptyJsonFile(source);
     sourceEntry = await lstatOrUndefined(source);
   }
 
   // Follow a user-configured canonical symlink (e.g. pointing to antigravity-cli).
   const sourceInfo = await statOrUndefined(source);
-  const existing = await lstatOrUndefined(target);
   if (sourceInfo === undefined) {
+    const existing = await lstatOrUndefined(target);
     if (platform !== "win32" && options.seedEmptyJson && sourceEntry?.isSymbolicLink()) {
       await ensurePosixFileSymlink(source, target, existing);
       return;
@@ -187,7 +187,7 @@ async function linkSharedFile(
     return;
   }
 
-  await ensurePosixFileSymlink(source, target, existing);
+  await ensurePosixFileSymlink(source, target, await lstatOrUndefined(target));
 }
 
 async function linkPluginData(source: string, target: string, platform: NodeJS.Platform) {
@@ -303,6 +303,7 @@ export const prepareAntigravitySessionAppDataDir = Effect.fn("prepareAntigravity
           profile.platform,
         );
       }
+      // agy’s ResumeConversationsFromRestart resumes crashed turns when slot summaries survive.
       if (input.clearSummaryState) {
         for (const name of [
           "jetbox_summaries_proto.pb",
@@ -352,13 +353,13 @@ async function copyManagedFile(source: string, destination: string, platform: No
 
 async function copyManagedTree(source: string, destination: string, platform: NodeJS.Platform) {
   await ensurePrivateDirectory(destination, platform);
-  for (const entry of await NodeFSP.readdir(source, { withFileTypes: true })) {
-    const childSource = NodePath.join(source, entry.name);
-    const childDestination = NodePath.join(destination, entry.name);
+  for (const name of await NodeFSP.readdir(source)) {
+    const childSource = NodePath.join(source, name);
+    const childDestination = NodePath.join(destination, name);
     const info = await NodeFSP.lstat(childSource);
-    if (entry.isDirectory() && info.isDirectory()) {
+    if (info.isDirectory()) {
       await copyManagedTree(childSource, childDestination, platform);
-    } else if (entry.isFile() && info.isFile()) {
+    } else if (info.isFile()) {
       await copyManagedFile(childSource, childDestination, platform);
     }
   }
@@ -499,8 +500,11 @@ export const clearAntigravitySessionAuthFiles = Effect.fn("clearAntigravitySessi
       let firstError: unknown;
       try {
         for (const entry of await NodeFSP.readdir(root, { withFileTypes: true })) {
-          if (entry.isDirectory() && entry.name.startsWith(`${ANTIGRAVITY_DISPOSABLE_DIR}.old-`)) {
-            slotParents.push(path.join(root, entry.name, "runtime"));
+          if (
+            entry.isDirectory() &&
+            entry.name.startsWith(retiredRuntimePrefix(ANTIGRAVITY_DISPOSABLE_DIR))
+          ) {
+            slotParents.push(path.join(root, entry.name, RETIRED_RUNTIME_SUBDIR));
           }
         }
       } catch (error) {

@@ -167,6 +167,9 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
   Effect.catch(() => Effect.logWarning("Could not remove temporary Antigravity session files.")),
 );
 
+export const retiredRuntimePrefix = (name: string) => `${name}.old-`;
+export const RETIRED_RUNTIME_SUBDIR = "runtime";
+
 const warnRuntimeTempLeftovers = Effect.logWarning(
   "Could not remove leftover Antigravity runtime temp files.",
 );
@@ -180,10 +183,12 @@ export const retireAntigravityRuntimeTempDirs = Effect.fn("retireAntigravityRunt
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const parent = path.dirname(tempDirectory);
-    const prefix = `${path.basename(tempDirectory)}.old-`;
+    const prefix = retiredRuntimePrefix(path.basename(tempDirectory));
     if (yield* fs.exists(tempDirectory)) {
       yield* fs.makeTempDirectory({ directory: parent, prefix }).pipe(
-        Effect.flatMap((retired) => fs.rename(tempDirectory, path.join(retired, "runtime"))),
+        Effect.flatMap((retired) =>
+          fs.rename(tempDirectory, path.join(retired, RETIRED_RUNTIME_SUBDIR)),
+        ),
         Effect.catch(() => fs.remove(tempDirectory, { recursive: true, force: true })),
       );
     }

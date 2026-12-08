@@ -8,6 +8,8 @@ export const ANTIGRAVITY_SESSIONS_DIR = "sessions";
 export const ANTIGRAVITY_SESSION_SLOTS_DIR = "session-slots";
 export const ANTIGRAVITY_DISPOSABLE_DIR = "disposable";
 
+const MAX_SLOT_ID_FILE_BYTES = 128;
+
 export const isValidAntigravityNativeId = (value: string): boolean =>
   /^[A-Za-z0-9-]{1,64}$/.test(value);
 
@@ -57,7 +59,7 @@ export async function readAntigravitySessionSlotId(
     [ANTIGRAVITY_SESSION_SLOTS_DIR, sessionId],
     "file",
   );
-  if (entry === undefined || entry.info.size > 128) return undefined;
+  if (entry === undefined || entry.info.size > MAX_SLOT_ID_FILE_BYTES) return undefined;
   let handle: NodeFSP.FileHandle | undefined;
   try {
     handle = await NodeFSP.open(

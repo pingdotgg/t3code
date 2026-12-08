@@ -26,6 +26,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 
@@ -224,6 +225,20 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
         // A slot-local installation_id must survive resume when canonical installation_id is absent.
         const slotInstallId = path.join(slot.directory, "installation_id");
         yield* fs.writeFileString(slotInstallId, "slot-install-1");
+        const cacheDir = path.join(slot.directory, "cache");
+        yield* fs.makeDirectory(cacheDir);
+        const summaries = [
+          ...[
+            "jetbox_summaries_proto.pb",
+            "conversation_summaries.db",
+            "conversation_summaries.db-wal",
+            "conversation_summaries.db-shm",
+            "conversation_summaries.db-journal",
+          ].map((name) => path.join(slot.directory, name)),
+          path.join(cacheDir, "conversation_metadata.json"),
+        ];
+        for (const summary of summaries) yield* fs.writeFileString(summary, "stale");
+
         yield* prepareAntigravitySessionAppDataDir({
           profile,
           auth: personalAuth,
@@ -232,6 +247,7 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
           clearSummaryState: true,
         });
         expect(yield* fs.readFileString(slotInstallId)).toBe("slot-install-1");
+        for (const summary of summaries) expect(yield* fs.exists(summary)).toBe(false);
 
         expect(yield* fs.exists(path.join(disposable.directory, "plugin_data"))).toBe(false);
         expect(yield* fs.exists(path.join(disposable.directory, "mcp_oauth_tokens.json"))).toBe(
@@ -588,6 +604,12 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
           unreadInstanceIds: [],
           windowStartMs: 0,
         };
+        const sessionsDir = path.join(profile, ANTIGRAVITY_SESSIONS_DIR);
+        if (!windowsHost) {
+          const loop = path.join(sessionsDir, "66666666-6666-4666-8666-666666666666");
+          yield* fs.symlink(loop, loop);
+        }
+        yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
         const scans = yield* usage.scan(scanInput);
         const sessionScans = scans.filter((entry) =>
           entry.dir.includes(`${path.sep}${ANTIGRAVITY_SESSIONS_DIR}`),
@@ -597,6 +619,9 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
         expect(sessionScans[0]?.status).toBe("ok");
         expect(sessionScans[0]?.files).toHaveLength(2);
         expect(sessionScans[0]?.files?.reduce((sum, file) => sum + file.records.length, 0)).toBe(2);
+        yield* fs.rename(sessionsDir, path.join(profile, "retired-sessions"));
+        const fresh = yield* usage.scan({ ...scanInput, maxStaleMs: 60_000 });
+        expect(fresh).toEqual(scans);
         const cached = (yield* usage.scan({ ...scanInput, fromMemory: true })).find(
           (entry) => entry.dir === sessionScans[0]?.dir,
         );
@@ -948,6 +973,7 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
         );
 
         const spawns: Array<{ readonly cwd: string; readonly resumeSessionId?: string }> = [];
+        const runtimeEvents: string[] = [];
         let terminateCurrent:
           | ((error: EffectAcpErrors.AcpError) => Effect.Effect<void>)
           | undefined;
@@ -959,6 +985,12 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
             defaultModel: Effect.undefined,
             makeRuntime: (input) =>
               Effect.gen(function* () {
+                runtimeEvents.push("spawn");
+                yield* Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    runtimeEvents.push("close");
+                  }),
+                );
                 spawns.push({
                   cwd: input.cwd,
                   ...(input.resumeSessionId === undefined
@@ -1067,6 +1099,43 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
             });
             expect(spawns).toHaveLength(4);
             expect(spawns[3]).toEqual({ cwd: ws2, resumeSessionId: secondId });
+
+            runtimeEvents.length = 0;
+            yield* session.resumeThread({
+              providerThread: replaced,
+              modelSelection,
+              runtimePolicy: policy1,
+            });
+            expect(runtimeEvents).toEqual(["close", "spawn"]);
+            expect(spawns.at(-1)).toEqual({ cwd: ws1, resumeSessionId: secondId });
+
+            const offlineScript = path.join(root, "agy-offline.cjs");
+            yield* fs.rename(scriptPath, offlineScript);
+            const failedRestart = yield* session
+              .resumeThread({
+                providerThread: replaced,
+                modelSelection,
+                runtimePolicy: policy2,
+              })
+              .pipe(Effect.flip);
+            expect(failedRestart._tag).toBe("ProviderAdapterResumeThreadError");
+            const inactive = yield* session
+              .ensureThread({
+                threadId,
+                modelSelection,
+                runtimePolicy: policy2,
+              })
+              .pipe(Effect.flip);
+            expect(inactive.cause).toMatchObject({
+              detail: "ACP runtime did not produce a session id",
+            });
+            yield* fs.rename(offlineScript, scriptPath);
+            yield* session.resumeThread({
+              providerThread: replaced,
+              modelSelection,
+              runtimePolicy: policy2,
+            });
+            expect(spawns.at(-1)).toEqual({ cwd: ws2, resumeSessionId: secondId });
           }),
         );
 
