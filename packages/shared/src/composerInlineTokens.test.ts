@@ -170,6 +170,13 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it("keeps a file link chip wrapped in parentheses", () => {
+    expect(collectComposerInlineTokens("See ([a.md](a.md)) ")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
+    ]);
+    expect(composerFileLinksToPlainText("See ([a.md](a.md))")).toBe("See (a.md)");
+  });
+
   it("leaves a context reference link alone", () => {
     expect(
       collectComposerInlineTokens("see [checkout.png](t3-context://v1/image/ctx_abc) ok"),
