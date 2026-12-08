@@ -12,11 +12,13 @@ type PathLike = Parameters<typeof NodeFS.link>[0];
 const errnoError = (code: string): NodeJS.ErrnoException =>
   Object.assign(new Error(`link ${code}`), { code, syscall: "link" });
 
+// oxlint-disable-next-line t3code/no-global-process-runtime -- Host platform selects real Android libc renameat2 and guards POSIX mode assertions.
+const hostPlatform = process.platform;
+
 // On Android, omit the override so tests exercise real libc renameat2(RENAME_NOREPLACE).
 // Elsewhere, linkSync + unlinkSync gives a kernel-atomic no-replace rename without libc FFI.
 const testPatchOptions =
-  // oxlint-disable-next-line t3code/no-global-process-runtime -- Selects real Android libc renameat2 vs portable atomic test helper.
-  process.platform === "android"
+  hostPlatform === "android"
     ? undefined
     : {
         renameNoReplace: ((oldPath, newPath) => {
@@ -153,7 +155,9 @@ describe("patchAndroidHardlinkFallback", () => {
 
       for (const dest of [destCb, destSync, destPromise, destEperm]) {
         expect(NodeFS.readFileSync(dest, "utf8")).toBe("complete-payload");
-        expect(NodeFS.statSync(dest).mode & 0o777).toBe(0o600);
+        if (hostPlatform !== "win32") {
+          expect(NodeFS.statSync(dest).mode & 0o777).toBe(0o600);
+        }
       }
 
       // Copy targets must always be sibling staging files, never the final destination path.
