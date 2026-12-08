@@ -65,6 +65,7 @@ describe("HtmlRender", () => {
         const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
         expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
       }
+      yield* htmlRender.prepare(`<div title="Saved to '/t3-missing/a.png'"></div>`, false);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -84,6 +85,7 @@ describe("HtmlRender", () => {
       const ampersandPngBytes = new Uint8Array([...PNG_BYTES, 0x01]);
       const commented = `<!-- 📸\r\n<img src="/t3-missing/shot.png"> -->`;
       const quotedInText = `<p>Saved as "${png}"; delete '/t3-missing/old.png' first.</p>`;
+      const quotedInAttr = `<div title="Saved as '${png}' or url(/t3-missing/old.png)" alt="/t3-missing/whole.png">Done</div>`;
       yield* fileSystem.writeFile(png, PNG_BYTES);
       yield* fileSystem.writeFile(ampersandPng, ampersandPngBytes);
       yield* fileSystem.writeFile(copyPng, PNG_BYTES);
@@ -104,8 +106,8 @@ describe("HtmlRender", () => {
           `<img src="${literalEntityPng}"><div style="background:url(${literalEntityPng})"></div>`,
           `<img alt="literal ampersand" src="${path.join(directory, "a&amp;copy.png")}">`,
           `<style>.shot{background:url(${literalEntityPng})}</style>`,
-          `${quotedInText}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
-          `<textarea style="background:url(${png})">Notes</textarea>`,
+          `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
+          `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${png})">Notes</textarea>`,
           `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><img alt="after svg" src="${png}">`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
           `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
@@ -128,12 +130,14 @@ describe("HtmlRender", () => {
       expect(prepared).toContain(`<div style="background:url(${ampersandPngUri})"></div>`);
       expect(prepared).toContain(`<style>.shot{background:url(${pngUri})}</style>`);
       expect(prepared).toContain(
-        `${quotedInText}<style data-base=/assets/>.hero{background:url(${pngUri})}</style>`,
+        `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${pngUri})}</style>`,
       );
       expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}', '${pngUri}']`);
-      expect(prepared).toContain(`<textarea style="background:url(${pngUri})">Notes</textarea>`);
+      expect(prepared).toContain(
+        `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${pngUri})">Notes</textarea>`,
+      );
       expect(prepared).toContain(`<img alt="after svg" src="${pngUri}">`);
-      expect(prepared.replace(quotedInText, "")).not.toContain(directory);
+      expect(prepared.replace(quotedInText, "").replace(quotedInAttr, "")).not.toContain(directory);
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="t3-theme">'));
       expect(prepared.indexOf('<style id="t3-theme">')).toBeLessThan(prepared.indexOf("<title>"));
@@ -146,6 +150,7 @@ describe("HtmlRender", () => {
       for (const page of [
         "<style>main{min-height:100vh}</style>",
         "<style media=screen>main{height: calc(100dvh - 2rem)}",
+        '<style media="(width > 400px)">main{height:100vh}</style>',
         "<div style='top:.5svh'></div>",
         "<div style=height:100vh></div>",
         "<style>main{min-height:100vmax}</style>",
