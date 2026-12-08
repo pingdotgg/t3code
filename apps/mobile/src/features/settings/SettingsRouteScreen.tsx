@@ -36,6 +36,9 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
+import { HALO_PHONE_TABS } from "../layout/workspace/halo-phone-tabs-platform";
+import { pushHaloWorkspacePage } from "../workspace-hub/haloWorkspacePages";
+import { haloPhoneSettingsSections } from "./haloSettingsSections";
 import { useGT, useMessages } from "gt-react-native";
 
 export function SettingsRouteScreen() {
@@ -177,7 +180,15 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const workspace = useWorkspaceTabControls();
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
-  const indexSections = useSettingsIndexSections(props.connections);
+  const navigation = useNavigation();
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const allIndexSections = useSettingsIndexSections(props.connections);
+  const indexSections =
+    HALO_PHONE_TABS && !layout.usesSplitView
+      ? haloPhoneSettingsSections(allIndexSections, query.trim().length > 0, (page) =>
+          pushHaloWorkspacePage(navigation, page),
+        )
+      : allIndexSections;
   const sections = filterSettingsSections([{ rows: overflowRows }, ...indexSections], query, m);
 
   return (
@@ -319,8 +330,12 @@ function useOverflowRows(): SettingsListRow[] {
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
   const { layout } = useAdaptiveWorkspaceLayout();
+  // Halo's iPhone bar reaches every tab itself.
+  const haloPhone = HALO_PHONE_TABS && !layout.usesSplitView;
   const tabs =
-    Platform.OS === "android" && layout.usesSplitView ? [] : overflowNavigationTabs(order, hidden);
+    (Platform.OS === "android" && layout.usesSplitView) || haloPhone
+      ? []
+      : overflowNavigationTabs(order, hidden);
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({
     id: tab,
