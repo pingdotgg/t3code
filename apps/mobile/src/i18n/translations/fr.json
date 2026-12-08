@@ -11256,6 +11256,12 @@
       "t": "s"
     }
   },
+  "a4627c1533e29c7d": "Priorité",
+  "332e9d791482e439": "Par projet",
+  "fea8fd5f4282881d": "Liste chronologique",
+  "265d7c6d50686efc": "Organiser les discussions",
+  "ee828acbb011e002": "Choisir un projet pour une nouvelle discussion",
+  "3294fb42cc7adf03": ["Nouvelle discussion dans ", ["project"]],
   "bb42e5259b4a0da4": "Aide l’équipe T3 Code à résoudre les problèmes de connexion. Les traces contiennent des durées, des types d’erreur, un identifiant de cette session de l’app et la version de l’app, jamais vos fils, prompts ni votre code. Modifiable dans Réglages > À propos de T3 Code > Diagnostic.",
   "53d86c6c1d6bd54c": "Ajoutez-la uniquement si la machine affiche ce code.",
   "ed5a32eddd489a9d": "En attente de la connexion de la machine",
@@ -13328,7 +13334,6 @@
   "d440596ab64a17f7": "Plus anciens",
   "5d951bbad16901a1": "Épinglés",
   "b2c3a4d3e363f497": "Chats indépendants",
-  "a4627c1533e29c7d": "Priorité",
   "61baf378ec5ec79b": "Désépingler le projet",
   "518bcedca1107e81": "Épingler le projet",
   "eab198fd6e2ab551": [
@@ -13358,7 +13363,6 @@
     ]
   ],
   "f51f213d5e54330d": "Affiche les discussions de ce projet. Appuyez longuement pour plus d’options.",
-  "3294fb42cc7adf03": ["Nouvelle discussion dans ", ["project"]],
   "e2e94c7ac24d6da6": "Aucune discussion pour l'instant",
   "2da579005b4dbde1": ["Historique, ", ["count"]],
   "c351a9609a8031c4": "Historique",
@@ -13993,8 +13997,6 @@
   "34bb3200495d37ad": "Filtrer les pull requests",
   "57779b58cfeec59d": "Démarrer une nouvelle discussion",
   "5bde05f5e3e6bce6": "Reprenez dans votre dernier projet ou ouvrez la barre latérale pour accéder à vos projets.",
-  "332e9d791482e439": "Par projet",
-  "fea8fd5f4282881d": "Liste chronologique",
   "1417f19e13b71a6d": "Options de la barre latérale",
   "51e4c77f8ed218f0": [
     [

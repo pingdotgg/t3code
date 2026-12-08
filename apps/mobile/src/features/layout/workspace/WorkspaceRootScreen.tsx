@@ -55,6 +55,8 @@ import { usePhoneWorkspaceDrawer } from "./phone-workspace-drawer-context";
 import { PhoneChatLauncher } from "./PhoneChatLauncher";
 import { WorkspaceHubScreen } from "../../workspace-hub/WorkspaceHubScreen";
 import { useHaloWorkspaceBackHeaderItems } from "./useHaloWorkspaceBack";
+import { HaloChatsScreen } from "../../chats/HaloChatsScreen";
+import { HALO_PHONE_TABS } from "./halo-phone-tabs-platform";
 import { withNativeGlassHeaderItem } from "../native-glass-header-items";
 
 const TAB_TITLES = WORKSPACE_TAB_LABELS;
@@ -125,6 +127,8 @@ function WorkspaceRootContent() {
   const settingsOpen = workspace.settingsOpen;
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const workspaceBackItems = useHaloWorkspaceBackHeaderItems(state.selectedTab, settingsOpen);
+  // A split view keeps upstream's list beside the open chat.
+  const haloChatsTab = HALO_PHONE_TABS && !layout.usesSplitView;
   const renderHeaderTitle = () => (
     <WorkspaceRootTitle
       columnWidth={width}
@@ -217,7 +221,9 @@ function WorkspaceRootContent() {
           ) : enabled.length === 0 ? (
             <WorkspaceNoTabs />
           ) : state.selectedTab === "threads" ? (
-            drawer ? (
+            haloChatsTab ? (
+              <HaloChatsScreen />
+            ) : drawer ? (
               <PhoneChatLauncher />
             ) : (
               <HomeRouteScreen />
@@ -239,7 +245,7 @@ function WorkspaceRootContent() {
           <WorkspaceTabDock placement="column" />
         ) : null}
         {(enabled.length === 0 && !settingsOpen) ||
-        (drawer && !settingsOpen && state.selectedTab === "threads") ? null : settingsOpen ||
+        (haloChatsTab && !settingsOpen && state.selectedTab === "threads") ? null : settingsOpen ||
           workspaceUsesColumns(state.selectedTab) ? (
           <WorkspaceToolbar sidebar={sidebarNavigation} onNewTask={startNewTask} />
         ) : (

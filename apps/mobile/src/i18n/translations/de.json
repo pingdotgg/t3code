@@ -11233,6 +11233,12 @@
       "t": "s"
     }
   },
+  "a4627c1533e29c7d": "Priorität",
+  "332e9d791482e439": "Nach Projekt",
+  "fea8fd5f4282881d": "Chronologische Liste",
+  "265d7c6d50686efc": "Chats ordnen",
+  "ee828acbb011e002": "Projekt für einen neuen Chat wählen",
+  "3294fb42cc7adf03": ["Neuer Chat in ", ["project"]],
   "bb42e5259b4a0da4": "Hilft dem T3 Code-Team, Verbindungsprobleme zu beheben. Traces enthalten Zeiten, Fehlertypen, eine ID für diese App-Sitzung und die App-Version, nie deine Threads, Prompts oder deinen Code. Du kannst das unter Einstellungen > Über T3 Code > Diagnose ändern.",
   "53d86c6c1d6bd54c": "Füge ihn nur hinzu, wenn der Rechner diesen Code anzeigt.",
   "ed5a32eddd489a9d": "Warten auf die Verbindung des Rechners",
@@ -13319,7 +13325,6 @@
   "d440596ab64a17f7": "Älter",
   "5d951bbad16901a1": "Angeheftet",
   "b2c3a4d3e363f497": "Eigenständige Chats",
-  "a4627c1533e29c7d": "Priorität",
   "61baf378ec5ec79b": "Projekt loslösen",
   "518bcedca1107e81": "Projekt anheften",
   "eab198fd6e2ab551": [
@@ -13349,7 +13354,6 @@
     ]
   ],
   "f51f213d5e54330d": "Zeigt die Chats dieses Projekts. Für weitere Optionen gedrückt halten.",
-  "3294fb42cc7adf03": ["Neuer Chat in ", ["project"]],
   "e2e94c7ac24d6da6": "Noch keine Chats",
   "2da579005b4dbde1": ["Verlauf, ", ["count"]],
   "c351a9609a8031c4": "Verlauf",
@@ -13984,8 +13988,6 @@
   "34bb3200495d37ad": "Pull Requests filtern",
   "57779b58cfeec59d": "Neuen Chat starten",
   "5bde05f5e3e6bce6": "Mach in deinem letzten Projekt weiter oder öffne die Seitenleiste für deine Projekte.",
-  "332e9d791482e439": "Nach Projekt",
-  "fea8fd5f4282881d": "Chronologische Liste",
   "1417f19e13b71a6d": "Seitenleisten-Optionen",
   "51e4c77f8ed218f0": [
     [

@@ -11011,6 +11011,12 @@
       "t": "s"
     }
   },
+  "a4627c1533e29c7d": "Priority",
+  "332e9d791482e439": "By project",
+  "fea8fd5f4282881d": "Chronological list",
+  "265d7c6d50686efc": "Organize chats",
+  "ee828acbb011e002": "Choose a project for a new chat",
+  "3294fb42cc7adf03": ["New chat in ", ["project"]],
   "bb42e5259b4a0da4": "Helps the T3 Code team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About T3 Code > Diagnostics.",
   "53d86c6c1d6bd54c": "Add it only if the machine shows this code.",
   "ed5a32eddd489a9d": "Waiting for the machine to connect",
@@ -13066,7 +13072,6 @@
   "d440596ab64a17f7": "Older",
   "5d951bbad16901a1": "Pinned",
   "b2c3a4d3e363f497": "Standalone chats",
-  "a4627c1533e29c7d": "Priority",
   "61baf378ec5ec79b": "Unpin project",
   "518bcedca1107e81": "Pin project",
   "eab198fd6e2ab551": [
@@ -13096,7 +13101,6 @@
     ]
   ],
   "f51f213d5e54330d": "Shows this project's chats. Touch and hold for more.",
-  "3294fb42cc7adf03": ["New chat in ", ["project"]],
   "e2e94c7ac24d6da6": "No chats yet",
   "2da579005b4dbde1": ["History, ", ["count"]],
   "c351a9609a8031c4": "History",
@@ -13724,8 +13728,6 @@
   "34bb3200495d37ad": "Filter pull requests",
   "57779b58cfeec59d": "Start a new chat",
   "5bde05f5e3e6bce6": "Pick up in your last project, or open the sidebar for your projects.",
-  "332e9d791482e439": "By project",
-  "fea8fd5f4282881d": "Chronological list",
   "1417f19e13b71a6d": "Sidebar options",
   "51e4c77f8ed218f0": [
     [

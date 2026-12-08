@@ -53,6 +53,7 @@ export function WorkspaceThreadSidebar(
     readonly onToggleProject?: (key: string) => void;
     readonly organization?: DrawerOrganization;
     readonly phoneDrawer?: boolean;
+    readonly listBottomInset?: number;
   } = {},
 ) {
   const navigation = useNavigation();
@@ -81,6 +82,7 @@ export function WorkspaceThreadSidebar(
       onToggleProject={props.onToggleProject}
       organization={props.organization}
       phoneDrawer={props.phoneDrawer}
+      listBottomInset={props.listBottomInset}
       onNewChatInProject={
         props.showProjectGroups
           ? (project) => {

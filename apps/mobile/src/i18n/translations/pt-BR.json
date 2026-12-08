@@ -11189,6 +11189,12 @@
       "t": "s"
     }
   },
+  "a4627c1533e29c7d": "Prioridade",
+  "332e9d791482e439": "Por projeto",
+  "fea8fd5f4282881d": "Lista cronológica",
+  "265d7c6d50686efc": "Organizar chats",
+  "ee828acbb011e002": "Escolher um projeto para um novo chat",
+  "3294fb42cc7adf03": ["Novo chat em ", ["project"]],
   "bb42e5259b4a0da4": "Ajuda a equipe do T3 Code a corrigir problemas de conexão. Os traces incluem tempos, tipos de erro, um ID desta sessão do app e a versão do app, nunca suas conversas, prompts ou código. Você pode mudar isso em Configurações > Sobre o T3 Code > Diagnóstico.",
   "53d86c6c1d6bd54c": "Adicione-a apenas se a máquina mostrar este código.",
   "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
@@ -13274,7 +13280,6 @@
   "d440596ab64a17f7": "Mais antigos",
   "5d951bbad16901a1": "Fixadas",
   "b2c3a4d3e363f497": "Chats independentes",
-  "a4627c1533e29c7d": "Prioridade",
   "61baf378ec5ec79b": "Desafixar projeto",
   "518bcedca1107e81": "Fixar projeto",
   "eab198fd6e2ab551": [
@@ -13304,7 +13309,6 @@
     ]
   ],
   "f51f213d5e54330d": "Mostra os chats deste projeto. Toque e segure para mais opções.",
-  "3294fb42cc7adf03": ["Novo chat em ", ["project"]],
   "e2e94c7ac24d6da6": "Ainda não há chats",
   "2da579005b4dbde1": ["Histórico, ", ["count"]],
   "c351a9609a8031c4": "Histórico",
@@ -13942,8 +13946,6 @@
   "34bb3200495d37ad": "Filtrar pull requests",
   "57779b58cfeec59d": "Iniciar um novo chat",
   "5bde05f5e3e6bce6": "Retome no seu último projeto ou abra a barra lateral para ver seus projetos.",
-  "332e9d791482e439": "Por projeto",
-  "fea8fd5f4282881d": "Lista cronológica",
   "1417f19e13b71a6d": "Opções da barra lateral",
   "51e4c77f8ed218f0": [
     [

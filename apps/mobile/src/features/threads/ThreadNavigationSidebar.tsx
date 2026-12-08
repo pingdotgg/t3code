@@ -409,7 +409,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         ]
       : threadListV2Items;
   const listItems: readonly SidebarListItem[] = insertThreadListShelfSpacer(baseListItems);
-  const iosListPaddingBottom = Math.max(noticeClearance, Math.max(insets.bottom, 16) + 16);
+  const iosListPaddingBottom = Math.max(
+    noticeClearance,
+    Math.max(insets.bottom, 16) + 16,
+    props.listBottomInset ?? 0,
+  );
   const androidListPaddingBottom = Math.max(
     // The list ends this inset above the bottom the notice measures from.
     noticeClearance - insets.bottom,

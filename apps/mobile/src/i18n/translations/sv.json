@@ -11124,6 +11124,12 @@
       "t": "s"
     }
   },
+  "a4627c1533e29c7d": "Prioritet",
+  "332e9d791482e439": "Per projekt",
+  "fea8fd5f4282881d": "Kronologisk lista",
+  "265d7c6d50686efc": "Ordna chattar",
+  "ee828acbb011e002": "Välj ett projekt för en ny chatt",
+  "3294fb42cc7adf03": ["Ny chatt i ", ["project"]],
   "bb42e5259b4a0da4": "Hjälper T3 Code-teamet att åtgärda anslutningsproblem. Spårningar innehåller tider, feltyper, ett ID för den här appsessionen och appversionen, aldrig dina trådar, prompter eller din kod. Du kan ändra det under Inställningar > Om T3 Code > Diagnostik.",
   "53d86c6c1d6bd54c": "Lägg bara till den om datorn visar den här koden.",
   "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
@@ -13174,7 +13180,6 @@
   "d440596ab64a17f7": "Äldre",
   "5d951bbad16901a1": "Fästa",
   "b2c3a4d3e363f497": "Fristående chattar",
-  "a4627c1533e29c7d": "Prioritet",
   "61baf378ec5ec79b": "Lossa projekt",
   "518bcedca1107e81": "Fäst projekt",
   "eab198fd6e2ab551": [
@@ -13204,7 +13209,6 @@
     ]
   ],
   "f51f213d5e54330d": "Visar det här projektets chattar. Tryck och håll för fler alternativ.",
-  "3294fb42cc7adf03": ["Ny chatt i ", ["project"]],
   "e2e94c7ac24d6da6": "Inga chattar än",
   "2da579005b4dbde1": ["Historik, ", ["count"]],
   "c351a9609a8031c4": "Historik",
@@ -13806,8 +13810,6 @@
   "34bb3200495d37ad": "Filtrera pull requests",
   "57779b58cfeec59d": "Starta en ny chatt",
   "5bde05f5e3e6bce6": "Fortsätt i ditt senaste projekt eller öppna sidofältet för dina projekt.",
-  "332e9d791482e439": "Per projekt",
-  "fea8fd5f4282881d": "Kronologisk lista",
   "1417f19e13b71a6d": "Sidofältsalternativ",
   "51e4c77f8ed218f0": [
     [

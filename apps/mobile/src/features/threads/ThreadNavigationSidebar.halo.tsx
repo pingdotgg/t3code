@@ -48,6 +48,8 @@ export interface HaloThreadNavigationSidebarProps {
   readonly organization?: DrawerOrganization;
   readonly phoneDrawer?: boolean;
   readonly onNewChatInProject?: (project: HomeProjectScope) => void;
+  /** Room the iPhone Chat tab keeps under the list for its chat bar and tab bar. */
+  readonly listBottomInset?: number;
 }
 
 interface HaloSidebarHostProps extends HaloThreadNavigationSidebarProps {

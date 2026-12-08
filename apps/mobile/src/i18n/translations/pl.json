@@ -12175,6 +12175,12 @@
       "t": "s"
     }
   },
+  "a4627c1533e29c7d": "Priorytet",
+  "332e9d791482e439": "Według projektu",
+  "fea8fd5f4282881d": "Lista chronologiczna",
+  "265d7c6d50686efc": "Porządkuj czaty",
+  "ee828acbb011e002": "Wybierz projekt dla nowego czatu",
+  "3294fb42cc7adf03": ["Nowy czat w ", ["project"]],
   "bb42e5259b4a0da4": "Pomaga zespołowi T3 Code naprawiać problemy z połączeniami. Ślady zawierają czasy, typy błędów, identyfikator tej sesji aplikacji i wersję aplikacji, nigdy Twoje wątki, prompty ani kod. Możesz to zmienić w Ustawienia > O T3 Code > Diagnostyka.",
   "53d86c6c1d6bd54c": "Dodaj go tylko wtedy, gdy komputer pokazuje ten kod.",
   "ed5a32eddd489a9d": "Oczekiwanie na połączenie komputera",
@@ -14324,7 +14330,6 @@
   "d440596ab64a17f7": "Starsze",
   "5d951bbad16901a1": "Przypięte",
   "b2c3a4d3e363f497": "Samodzielne czaty",
-  "a4627c1533e29c7d": "Priorytet",
   "61baf378ec5ec79b": "Odepnij projekt",
   "518bcedca1107e81": "Przypnij projekt",
   "eab198fd6e2ab551": [
@@ -14358,7 +14363,6 @@
     ]
   ],
   "f51f213d5e54330d": "Pokazuje czaty tego projektu. Przytrzymaj, aby zobaczyć więcej.",
-  "3294fb42cc7adf03": ["Nowy czat w ", ["project"]],
   "e2e94c7ac24d6da6": "Brak czatów",
   "2da579005b4dbde1": ["Historia, ", ["count"]],
   "c351a9609a8031c4": "Historia",
@@ -15021,8 +15025,6 @@
   "34bb3200495d37ad": "Filtruj pull requesty",
   "57779b58cfeec59d": "Rozpocznij nowy czat",
   "5bde05f5e3e6bce6": "Kontynuuj w ostatnim projekcie lub otwórz pasek boczny, aby zobaczyć projekty.",
-  "332e9d791482e439": "Według projektu",
-  "fea8fd5f4282881d": "Lista chronologiczna",
   "1417f19e13b71a6d": "Opcje paska bocznego",
   "51e4c77f8ed218f0": [
     [
