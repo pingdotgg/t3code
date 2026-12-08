@@ -9519,7 +9519,6 @@
   "409d88c5c6a1eabc": "Frag einfach...",
   "5f51a8d065816bd0": "Pull Request wird gesucht...",
   "c1f54d3646d691c0": "Skills im Arbeitsbereich werden durchsucht...",
-  "162c2231ff3c1679": "Dateien im Arbeitsbereich werden durchsucht...",
   "e5dfaa50846e9451": ["Nachricht an ", ["title"]],
   "3cb31c997484d8aa": "Nachricht",
   "84f4cf2931251360": "Sende Feedback, um diese Anfrage abzulehnen",
@@ -9643,7 +9642,6 @@
   "8af18b4dc099e213": ["Codesprache: ", ["language"]],
   "62e73a0258ffec13": "Sprachen durchsuchen",
   "71d8b593668d2106": "Keine passenden Sprachen.",
-  "f7801b67d901b54d": "Dateien und Ordner",
   "a1959ad320a84f28": "Befehle",
   "3625049ca3119da9": "Skills",
   "8f8e68974908693e": "App",
@@ -9659,7 +9657,6 @@
   "6f176bfd1cc995af": "Anbieter",
   "a0723eefb9a880c7": "Anbieter-Skill",
   "cd358c393d027b01": "Keine Skills gefunden. Mit / kannst du Anbieterbefehle durchsuchen.",
-  "9b58ae686ab3c847": "Keine passenden Dateien oder Ordner.",
   "c073826b4a985c97": "Kein passender Befehl.",
   "4d6e99a8f2d89906": "Anbietereinstellungen öffnen",
   "4a2910e1cc245da8": "Kein Anbieter verfügbar",
@@ -23238,5 +23235,10 @@
     " nutzen lassen."
   ],
   "b0c12f08535754c6": "Browser-Tabs für Agenten",
-  "bab6277cfa91f76f": "chrome devtools tabs anmeldungen angemeldet browser remote-debugging edge brave"
+  "bab6277cfa91f76f": "chrome devtools tabs anmeldungen angemeldet browser remote-debugging edge brave",
+  "0d3a6c6779ad9f76": ["App: ", ["name"]],
+  "7e077c23d36d7ba5": "Dateien, Threads und Apps werden durchsucht...",
+  "41c50e6eed84af58": "Dateien, Threads und Apps",
+  "e17f63a3389f75f3": "Keine passenden Dateien, Threads oder Apps.",
+  "d33f651549e2ca41": "App"
 }

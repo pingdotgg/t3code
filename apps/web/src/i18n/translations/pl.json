@@ -10390,7 +10390,6 @@
   "409d88c5c6a1eabc": "Zapytaj o cokolwiek...",
   "5f51a8d065816bd0": "Znajdowanie pull requesta...",
   "c1f54d3646d691c0": "Przeszukiwanie umiejętności obszaru roboczego...",
-  "162c2231ff3c1679": "Przeszukiwanie plików obszaru roboczego...",
   "e5dfaa50846e9451": ["Wiadomość do ", ["title"]],
   "3cb31c997484d8aa": "Wiadomość",
   "84f4cf2931251360": "Wyślij opinię, aby odrzucić to żądanie",
@@ -10516,7 +10515,6 @@
   "8af18b4dc099e213": ["Język kodu: ", ["language"]],
   "62e73a0258ffec13": "Szukaj języków",
   "71d8b593668d2106": "Brak pasujących języków.",
-  "f7801b67d901b54d": "Pliki i foldery",
   "a1959ad320a84f28": "Polecenia",
   "3625049ca3119da9": "Umiejętności",
   "8f8e68974908693e": "Aplikacja",
@@ -10532,7 +10530,6 @@
   "6f176bfd1cc995af": "Dostawca",
   "a0723eefb9a880c7": "Umiejętność dostawcy",
   "cd358c393d027b01": "Nie znaleziono umiejętności. Wpisz /, aby przeglądać polecenia dostawcy.",
-  "9b58ae686ab3c847": "Brak pasujących plików lub folderów.",
   "c073826b4a985c97": "Brak pasującego polecenia.",
   "4d6e99a8f2d89906": "Otwórz ustawienia dostawcy",
   "4a2910e1cc245da8": "Brak dostępnego dostawcy",
@@ -24803,5 +24800,10 @@
     " przez Chrome DevTools MCP."
   ],
   "b0c12f08535754c6": "Karty przeglądarki dla agentów",
-  "bab6277cfa91f76f": "chrome devtools karty logowanie zalogowany przeglądarka zdalne debugowanie edge brave"
+  "bab6277cfa91f76f": "chrome devtools karty logowanie zalogowany przeglądarka zdalne debugowanie edge brave",
+  "0d3a6c6779ad9f76": ["Aplikacja: ", ["name"]],
+  "7e077c23d36d7ba5": "Wyszukiwanie plików, wątków i aplikacji...",
+  "41c50e6eed84af58": "Pliki, wątki i aplikacje",
+  "e17f63a3389f75f3": "Brak pasujących plików, wątków ani aplikacji.",
+  "d33f651549e2ca41": "Aplikacja"
 }

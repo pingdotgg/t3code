@@ -9,6 +9,7 @@ import {
   type ScopedThreadRef,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
+import { projectNativeAppMentions } from "./nativeAppMentions.ts";
 
 import type { Nodes } from "mdast";
 import remarkParse from "remark-parse";
@@ -474,18 +475,19 @@ export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {
-  const occurrences = collectComposerContextReferences(input.text);
-  if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
+  const text = projectNativeAppMentions(input.text);
+  const occurrences = collectComposerContextReferences(text);
+  if (occurrences.length === 0) return expandAssistantCitationsForProvider(text);
   const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
   for (const record of input.records) {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
   }
   // Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example.
-  const inline = codeRanges(input.text, true);
+  const inline = codeRanges(text, true);
   const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
     !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
   const body = expandAssistantCitationsForProvider(
-    replaceComposerContextReferences(input.text, (occurrence) =>
+    replaceComposerContextReferences(text, (occurrence) =>
       isExample(occurrence)
         ? occurrence.source
         : formatComposerContextProviderMarker(

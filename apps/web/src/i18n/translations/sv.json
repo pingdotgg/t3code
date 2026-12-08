@@ -9385,7 +9385,6 @@
   "409d88c5c6a1eabc": "Fråga vad som helst...",
   "5f51a8d065816bd0": "Hittar pull request...",
   "c1f54d3646d691c0": "Söker färdigheter i arbetsytan...",
-  "162c2231ff3c1679": "Söker filer i arbetsytan...",
   "e5dfaa50846e9451": ["Meddelande till ", ["title"]],
   "3cb31c997484d8aa": "Meddelande",
   "84f4cf2931251360": "Skicka feedback för att avböja den här begäran",
@@ -9509,7 +9508,6 @@
   "8af18b4dc099e213": ["Kodspråk: ", ["language"]],
   "62e73a0258ffec13": "Sök språk",
   "71d8b593668d2106": "Inga matchande språk.",
-  "f7801b67d901b54d": "Filer och mappar",
   "a1959ad320a84f28": "Kommandon",
   "3625049ca3119da9": "Färdigheter",
   "8f8e68974908693e": "App",
@@ -9525,7 +9523,6 @@
   "6f176bfd1cc995af": "Leverantör",
   "a0723eefb9a880c7": "Leverantörsfärdighet",
   "cd358c393d027b01": "Inga färdigheter hittades. Prova / för att bläddra bland leverantörens kommandon.",
-  "9b58ae686ab3c847": "Inga matchande filer eller mappar.",
   "c073826b4a985c97": "Inget matchande kommando.",
   "4d6e99a8f2d89906": "Öppna leverantörsinställningar",
   "4a2910e1cc245da8": "Ingen leverantör tillgänglig",
@@ -23011,5 +23008,10 @@
     " via Chrome DevTools MCP."
   ],
   "b0c12f08535754c6": "Agenters webbläsarflikar",
-  "bab6277cfa91f76f": "chrome devtools flikar inloggningar inloggad webbläsare fjärrfelsökning edge brave"
+  "bab6277cfa91f76f": "chrome devtools flikar inloggningar inloggad webbläsare fjärrfelsökning edge brave",
+  "0d3a6c6779ad9f76": ["App: ", ["name"]],
+  "7e077c23d36d7ba5": "Söker filer, trådar och appar...",
+  "41c50e6eed84af58": "Filer, trådar och appar",
+  "e17f63a3389f75f3": "Inga matchande filer, trådar eller appar.",
+  "d33f651549e2ca41": "App"
 }
