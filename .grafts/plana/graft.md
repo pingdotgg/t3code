@@ -184,9 +184,14 @@ directory with `vp test run <file>`.
 - **Release smoke installs the fork's alchemy tarballs.** The smoke resolves the lockfile in a
   copy of the workspace, so it copies `packages/sandbox-core/deps` next to upstream's own tarball
   folders. `node scripts/release-smoke.ts` from the repo root.
+- **Executor backups are object-locked and freshness-monitored.** The `executor-backups` R2 bucket
+  carries a 30-day `Age` object lock rule so a compromised upload token cannot delete or overwrite
+  recent backups, and a scheduled Cloudflare Worker (`ExecutorBackupMonitor`) alerts via
+  `EXECUTOR_BACKUP_ALERT_WEBHOOK_URL` if the newest valid archive is missing, unreadable, or older
+  than 26 hours. `infra/executor/src/backupMonitor.test.ts`.
 - **Plana's own packages keep passing.** These packages don't exist upstream, so an upstream
-  change can only break them through shared code. Run the tests in `infra/plana` and
-  `packages/sandbox-core`.
+  change can only break them through shared code. Run the tests in `infra/plana`, `infra/executor`,
+  and `packages/sandbox-core`.
 
 After resolving a sync, also run `vp run check:changed` from the repo root.
 

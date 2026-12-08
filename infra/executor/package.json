@@ -5,6 +5,7 @@
   "scripts": {
     "deploy": "alchemy deploy --stage prod",
     "destroy": "alchemy destroy --stage prod",
+    "test": "vp test run --config ../../vite.config.ts --dir .",
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
@@ -15,6 +16,8 @@
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@types/node": "catalog:"
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
   }
 }

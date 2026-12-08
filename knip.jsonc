@@ -165,7 +165,8 @@
       ],
     },
     "infra/executor": {
-      "entry": ["alchemy.run.ts!"],
+      // Alchemy loads src/backupMonitorWorker.ts as the Worker entry and reads its default export.
+      "entry": ["alchemy.run.ts!", "src/backupMonitorWorker.ts!"],
     },
     "infra/plana": {
       // Alchemy loads each Worker's `main` as its entry and reads its default export.

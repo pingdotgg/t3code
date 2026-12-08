@@ -13,6 +13,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
+import BackupMonitorLayer, { BackupMonitor } from "./src/backupMonitorWorker.ts";
+import { ExecutorBackups, executorName } from "./src/backups.ts";
+
 // Upstream's published self-host image, run as upstream documents it. Bump the tag to upgrade.
 const EXECUTOR_IMAGE = "ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.83";
 const CLOUDFLARED_IMAGE = "cloudflare/cloudflared:2026.11.0";
@@ -26,7 +29,6 @@ const LOCATION = "hel1";
 const SERVER_TYPE = "cx23";
 // Encrypts the nightly backups. Its identity is EXECUTOR_BACKUP_AGE_KEY in INFISICAL_PATH, never on the server.
 const BACKUP_RECIPIENT = "age1w42ml2lf7zkx5uzsgtedd5vcnd5ddjuzwgfpksrn50qwqlp7rfrqe9e0w5";
-const BACKUP_DAYS = 30;
 
 export default Alchemy.Stack(
   "PlanaExecutor",
@@ -51,7 +53,7 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;
     const prod = stage === "prod";
-    const name = prod ? "executor" : `executor-${stage}`;
+    const name = executorName(stage);
     const hostname = yield* Config.NonEmptyString("EXECUTOR_HOSTNAME").pipe(
       Config.withDefault(`${prod ? "executor-next" : name}.planasolutions.ai`),
     );
@@ -167,19 +169,10 @@ export default Alchemy.Stack(
       env: { TUNNEL_TOKEN: tunnel.token },
     });
 
-    // Nightly encrypted copy of the data disk, off the server. Kept if the stack is destroyed.
-    const backups = yield* Cloudflare.R2.Bucket("ExecutorBackups", {
-      name: `${name}-backups`,
-      jurisdiction: "eu",
-      lifecycleRules: [
-        {
-          id: "expire",
-          deleteObjectsTransition: { condition: { type: "Age", maxAge: BACKUP_DAYS * 86400 } },
-          abortMultipartUploadsTransition: { condition: { type: "Age", maxAge: 86400 } },
-        },
-      ],
-    }).pipe(retain());
-    // Reaches this bucket only. R2 has no write-only grant, but the server can't decrypt what it reads.
+    const backups = yield* ExecutorBackups;
+    const backupMonitor = yield* BackupMonitor;
+    // Reaches this bucket only. R2 has no write-only grant, but the server can't decrypt what it reads,
+    // and the bucket's 30-day object lock prevents deleting or overwriting recent backups.
     const backupToken = yield* Cloudflare.ApiToken.AccountApiToken("ExecutorBackupToken", {
       name: `${name}-backups-upload`,
       policies: [
@@ -220,6 +213,11 @@ export default Alchemy.Stack(
       },
     });
 
-    return { url, serverAddress: server.ipv4, backupBucket: backups.bucketName };
-  }),
+    return {
+      url,
+      serverAddress: server.ipv4,
+      backupBucket: backups.bucketName,
+      backupMonitorWorker: backupMonitor.workerName,
+    };
+  }).pipe(Effect.provide(BackupMonitorLayer)),
 );
