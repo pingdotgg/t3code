@@ -16,11 +16,39 @@ export function draftSendGroup(
   return readThreadShells().find((thread) => thread.group?.id === group.id)?.group ?? group;
 }
 
-/** Turns open drafts for a group the user just dissolved into ordinary drafts. */
-export function clearDissolvedDraftGroup(groupId: string): void {
+interface GroupChange {
+  readonly thread: {
+    readonly environmentId: EnvironmentId;
+    readonly id: string;
+    readonly group?: ThreadGroup | null | undefined;
+  };
+  readonly group: ThreadGroup | null;
+}
+
+/**
+ * Turns open drafts for each group the successful changes emptied into ordinary drafts. A group
+ * counts as emptied when no other loaded thread is still in it.
+ */
+export function clearEmptiedDraftGroups(
+  changes: ReadonlyArray<GroupChange>,
+  results: ReadonlyArray<{ readonly _tag: string }>,
+): void {
+  const applied = changes.filter((_, index) => results[index]?._tag === "Success");
+  const moved = new Set(applied.map(({ thread }) => `${thread.environmentId}:${thread.id}`));
+  const emptied = new Set(
+    applied.flatMap(({ thread, group }) =>
+      thread.group && thread.group.id !== group?.id ? [thread.group.id] : [],
+    ),
+  );
+  for (const shell of readThreadShells()) {
+    if (shell.group && !moved.has(`${shell.environmentId}:${shell.id}`)) {
+      emptied.delete(shell.group.id);
+    }
+  }
+  if (emptied.size === 0) return;
   const store = useComposerDraftStore.getState();
   for (const [draftId, draft] of Object.entries(store.draftThreadsByThreadKey)) {
-    if (draft.group?.id !== groupId || draft.promotedTo) continue;
+    if (!draft.group || !emptied.has(draft.group.id) || draft.promotedTo) continue;
     store.setLogicalProjectDraftThreadId(
       draft.logicalProjectKey,
       { environmentId: draft.environmentId, projectId: draft.projectId },
