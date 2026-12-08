@@ -1,3 +1,4 @@
+import { formatModelSlugName } from "@t3tools/shared/model";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
@@ -29,6 +30,7 @@ import {
   type ThreadListV2ThreadListItem,
   type ThreadListV2Variant,
 } from "@t3tools/client-runtime/state/thread-list";
+import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
 import {
   providerInstanceNameLabel,
@@ -119,6 +121,17 @@ const SIDEBAR_CARD_CONTAINER_LAYOUT = {
   paddingLeft: 12,
   paddingRight: 12,
 };
+// A grouped row sits 14 pt in from its group's heading.
+const OUTLINE_INDENT = 14;
+const OUTLINE_CONTAINER_LAYOUT = {
+  ...CARD_CONTAINER_LAYOUT,
+  paddingLeft: CARD_CONTAINER_LAYOUT.paddingLeft + OUTLINE_INDENT,
+};
+const SIDEBAR_OUTLINE_CONTAINER_LAYOUT = {
+  ...SIDEBAR_CARD_CONTAINER_LAYOUT,
+  paddingLeft: SIDEBAR_CARD_CONTAINER_LAYOUT.paddingLeft + OUTLINE_INDENT,
+};
+const OUTLINE_HEADING_LAYOUT = { marginLeft: -OUTLINE_INDENT, marginBottom: 8 } as const;
 // apps/mobile pads slim rows and shelf headers there by 0.75 rem, which is 10.5 pt.
 const SIDEBAR_SLIM_CONTAINER_LAYOUT = {
   ...SLIM_CONTAINER_LAYOUT,
@@ -638,6 +651,8 @@ interface ThreadCardProps {
   readonly hasQueuedMessages: boolean;
   readonly timeLabel: string;
   readonly context: CardContext;
+  /** Set for a thread in a group: the row shows only what differs from its siblings. */
+  readonly outline?: ThreadGroupRow | undefined;
   /** The card's colors on its surface; the screen's when omitted. */
   readonly tone?: ThreadRowTone;
   /** Omitted for a sample in the Thread rows preview: its badges and status do nothing. */
@@ -720,6 +735,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context.selected);
   const pr = threadPrBadge(thread);
+  const outline = props.outline;
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
@@ -731,7 +747,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
     (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
   return (
     <ThreadRowLines
-      layout={context.rowLayout}
+      layout={outline?.differences.layout ?? context.rowLayout}
       content={{
         tone,
         environmentId: thread.environmentId,
@@ -764,7 +780,16 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
               },
         environmentLabel: context.environmentLabel,
         environmentMachine: context.machine,
-        agents: provider,
+        agents:
+          provider && outline
+            ? {
+                ...provider,
+                historyDrivers: [],
+                ...(outline.differences.model
+                  ? { nameLabel: formatModelSlugName(thread.modelSelection.model) }
+                  : {}),
+              }
+            : provider,
         subagents: thread.runningSubagentCount ?? 0,
         timeLabel: props.timeLabel,
       }}
@@ -1140,6 +1165,8 @@ function ThreadListRowView(props: ThreadRowData) {
       ? rowSnoozeMenu(item.snoozePresetMinute ?? snoozeGateNow, context.snoozePresets, m)
       : null;
 
+  const outline = item.item.outline;
+
   const handleAction = (id: string): void | Promise<boolean> => {
     switch (id) {
       case "select":
@@ -1419,10 +1446,30 @@ function ThreadListRowView(props: ThreadRowData) {
     variant !== "card" &&
     firstIssue !== undefined &&
     !context.rowLayout.hidden.some((token) => token.id === "issues");
+  const cardLayout = outline
+    ? sidebarPane
+      ? SIDEBAR_OUTLINE_CONTAINER_LAYOUT
+      : OUTLINE_CONTAINER_LAYOUT
+    : variant === "card"
+      ? sidebarPane
+        ? SIDEBAR_CARD_CONTAINER_LAYOUT
+        : CARD_CONTAINER_LAYOUT
+      : null;
   const body =
-    variant === "card" ? (
+    cardLayout !== null ? (
       <>
-        {(usesCustomLayout ? threadCardLines : defaultThreadCard)(
+        {outline?.heading ? (
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={tone.muted}
+            numberOfLines={1}
+            layout={OUTLINE_HEADING_LAYOUT}
+          >
+            {outline.heading}
+          </Text>
+        ) : null}
+        {(usesCustomLayout || outline ? threadCardLines : defaultThreadCard)(
           {
             thread,
             wokeAt: item.item.wokeAt,
@@ -1432,10 +1479,16 @@ function ThreadListRowView(props: ThreadRowData) {
             context,
             tone,
             live,
+            outline,
           },
           theme,
           m,
         )}
+        {outline && snoozedRow && item.snoozeWakeLabelText ? (
+          <Text fontSize={13} color={tone.muted}>
+            {item.snoozeWakeLabelText}
+          </Text>
+        ) : null}
       </>
     ) : (
       <View
@@ -1532,17 +1585,15 @@ function ThreadListRowView(props: ThreadRowData) {
     );
 
   const bodyWithSelection =
-    selectionMode && variant === "card" ? (
-      <View layout={sidebarPane ? SIDEBAR_CARD_CONTAINER_LAYOUT : CARD_CONTAINER_LAYOUT}>
+    selectionMode && cardLayout ? (
+      <View layout={cardLayout}>
         <View layout={SELECTION_WRAP_LAYOUT}>
           <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
           <View layout={FLEX_ONE_LAYOUT}>{body}</View>
         </View>
       </View>
-    ) : variant === "card" ? (
-      <View layout={sidebarPane ? SIDEBAR_CARD_CONTAINER_LAYOUT : CARD_CONTAINER_LAYOUT}>
-        {body}
-      </View>
+    ) : cardLayout ? (
+      <View layout={cardLayout}>{body}</View>
     ) : (
       body
     );
