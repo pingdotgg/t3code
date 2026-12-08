@@ -5,6 +5,7 @@ import {
   EnvironmentWakeRpcs,
   type EnvironmentWakeTarget,
   SandboxEnsureRpcError,
+  type SandboxDeleteRequest,
   type SandboxEnsureErrorReason,
   type SandboxEnsureRequest,
   type SandboxRestartRequest,
@@ -72,7 +73,7 @@ export interface RunningSandbox {
 }
 
 /**
- * Creates, wakes and restarts an account's own sandbox. Every call converges on the one sandbox
+ * Creates, wakes, restarts and deletes an account's own sandbox. Every call converges on the one sandbox
  * named after the account's environment id. A worker without this service answers `unavailable`
  * to `ensureSandbox`.
  */
@@ -86,6 +87,11 @@ export class SandboxProvisioner extends Context.Service<
     }) => Effect.Effect<RunningSandbox, Error>;
     /** Reboots the sandbox, which reruns its server, and waits until it runs again. */
     readonly restart: (input: {
+      readonly userId: string;
+      readonly environmentId: EnvironmentId;
+    }) => Effect.Effect<void, Error>;
+    /** Deletes the account's sandbox. Deleting one that is already gone succeeds. */
+    readonly delete: (input: {
       readonly userId: string;
       readonly environmentId: EnvironmentId;
     }) => Effect.Effect<void, Error>;
@@ -155,6 +161,18 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
             environmentId: sandboxEnvironmentIdForUser(request.userId),
           })
           .pipe(Effect.mapError(failed));
+      }),
+      deleteSandbox: Effect.fn("SandboxWakeWorker.deleteSandbox")(function* (
+        request: SandboxDeleteRequest,
+      ) {
+        // A deployment that runs no sandboxes has none to delete.
+        if (Option.isNone(provisioner)) return;
+        yield* provisioner.value
+          .delete({
+            userId: request.userId,
+            environmentId: sandboxEnvironmentIdForUser(request.userId),
+          })
+          .pipe(Effect.mapError(failedFor(request.userId, "delete_failed")));
       }),
       retainIdleTunnel: Effect.fn("SandboxWakeWorker.retainIdleTunnel")(function* (
         target: EnvironmentWakeTarget,

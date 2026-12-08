@@ -1,3 +1,4 @@
+import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { describe, expect, it } from "@effect/vitest";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
@@ -121,6 +122,7 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
   it.effect("queues a new account's sandbox, which the consumer ensures once", () => {
     const queued: Array<unknown> = [];
     const ensured: Array<unknown> = [];
+    const approved: Array<unknown> = [];
     const outcomes: Array<string> = [];
     const state = { linked: false, ensureFails: false };
     const message = (body: unknown): Cloudflare.Queues.Message<unknown> => ({
@@ -142,8 +144,12 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
       expect(status).toBe(200);
       expect(queued).toEqual([{ userId: "user_new" }]);
 
+      // The sandbox is the account's own, so its join request is approved without the account.
       yield* consume(queued[0]);
       expect(ensured).toEqual([{ userId: "user_new", linked: false, email: "new@example.com" }]);
+      expect(approved).toEqual([
+        { userId: "user_new", requestId: "hr_1", hostKeyThumbprint: "thumb_1" },
+      ]);
       expect(outcomes).toEqual(["ack"]);
 
       // A failed ensure goes back to the queue, which retries it and then dead-letters it.
@@ -175,6 +181,22 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
           }),
           Layer.mock(HostRequests.AccountAddresses, {
             verifiedAddress: () => Effect.succeed("new@example.com"),
+          }),
+          Layer.mock(HostRequests.HostRequests, {
+            list: () =>
+              Effect.succeed([
+                {
+                  requestId: "hr_1",
+                  status: "pending",
+                  environmentId: sandboxEnvironmentIdForUser("user_new"),
+                  hostKeyThumbprint: "thumb_1",
+                } as RelayHostRequest,
+              ]),
+            approve: (input) =>
+              Effect.sync(() => {
+                approved.push(input);
+                return {} as RelayHostRequest;
+              }),
           }),
           Layer.mock(EnvironmentWakeClient.SandboxEnsureClient, {
             ensureSandbox: (request) =>
@@ -229,6 +251,10 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
           getForUser: () => Effect.succeed(null),
         }),
         Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {}),
+        Layer.mock(EnvironmentWakeClient.SandboxEnsureClient, {
+          deleteSandbox: ({ userId }) =>
+            Effect.sync(() => void calls.push(`delete-sandbox ${userId}`)),
+        }),
         Layer.mock(HookInbox.HookInbox, {
           clear: ({ endpointKey }) => Effect.sync(() => void calls.push(`clear ${endpointKey}`)),
         }),
@@ -250,7 +276,7 @@ const params = (condition: SQL | undefined) =>
 
 describe("AccountDeletion", () => {
   it.effect(
-    "tears down tunnels, then locks each environment identity before deleting its rows",
+    "tears down tunnels, locks each environment identity before deleting its rows, then deletes the sandbox",
     () => {
       const calls: Array<string> = [];
       let linksAtDelete: ReadonlyArray<{ environmentId: string; environmentPublicKey: string }> =
@@ -320,6 +346,7 @@ describe("AccountDeletion", () => {
           "delete relay_delivery_attempts user_1",
           "delete relay_managed_tunnel_limits user_1",
           "unlink-t3chat user_1",
+          "delete-sandbox user_1",
         ]);
 
         // A link with a new key committed after the identities were read: the pass rolls back

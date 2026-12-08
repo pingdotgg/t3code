@@ -121,11 +121,22 @@ directory with `vp test run <file>`.
   with SIGKILL, because SIGTERM waits for connections that will never drain.
   `apps/server/src/cloud/ManagedEndpointRuntime.test.ts` ("restarts the relay client as soon as
   the host wakes from sleep").
-- **A new account's sandbox is made before its first launch.** Where the relay runs sandboxes,
-  Clerk's `user.created` webhook queues an ensure that a queue consumer runs, with retries and a
-  dead-letter queue. Without a wake stack, `user.created` stays a no-op as upstream's is.
-  `infra/relay/src/accounts/AccountDeletion.test.ts` ("queues a new account's sandbox, which the
-  consumer ensures once", "records a deletion only for a signed user.deleted event").
+- **A new account's sandbox is made and linked before its first launch.** Where the relay runs
+  sandboxes, Clerk's `user.created` webhook queues an ensure that a queue consumer runs, with
+  retries and a dead-letter queue. Without a wake stack, `user.created` stays a no-op as
+  upstream's is. The sandbox is the account's own, so the relay approves its `t3 connect --for`
+  request itself, in the queue and in the app's ensure alike; a request from any other
+  environment still waits for the account. `infra/relay/src/accounts/AccountDeletion.test.ts`
+  ("queues a new account's sandbox, which the consumer ensures once", "records a deletion only
+  for a signed user.deleted event"), `infra/relay/src/http/Api.test.ts` ("asks for the bearer's
+  own account and approves only its own sandbox's request").
+- **Deleting an account deletes its sandbox.** Every pass of the relay's account deletion asks
+  the wake Worker to delete the account's sandbox, after the relay's own data. Daytona deletes
+  every sandbox carrying the name, and a missing one counts as deleted.
+  `infra/relay/src/accounts/AccountDeletion.test.ts` ("tears down tunnels, locks each
+  environment identity before deleting its rows, then deletes the sandbox"),
+  `packages/sandbox-core/src/daytona/DaytonaV2SandboxProvisioner.test.ts` ("deletes every
+  sandbox named after the account, and deleting again succeeds").
 - **One sandbox per account, by name.** The wake Worker gets the account's sandbox with
   Daytona's `getOrCreate`, named after its environment id, so concurrent first-time ensures make
   one sandbox. A restart reboots it and waits through Daytona's transient `stopped` with the same

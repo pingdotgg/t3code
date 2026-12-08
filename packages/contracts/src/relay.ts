@@ -1172,7 +1172,7 @@ const RelayClientGroup = HttpApiGroup.make("client")
       .annotate(OpenApi.Summary, "Ensure the account's cloud sandbox")
       .annotate(
         OpenApi.Description,
-        "Creates or wakes the signed-in account's own sandbox where the relay runs one. `needs_approval` names the sandbox's `t3 connect --for` request, which the account approves like any machine waiting to join; `starting` means ask again.",
+        "Creates or wakes the signed-in account's own sandbox where the relay runs one, and approves the sandbox's own `t3 connect --for` request. `needs_approval` names that request only when the relay could not approve it, for the account to approve like any machine waiting to join; `starting` means ask again.",
       ),
     HttpApiEndpoint.get("listHostRequests", "/v1/client/host-requests", {
       headers: RelayBearerRequestHeaders,

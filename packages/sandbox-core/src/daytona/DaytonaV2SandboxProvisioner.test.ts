@@ -32,6 +32,12 @@ const makeDaytona = () => {
     requestFails: false,
     requests: 0,
     execs: [] as Array<ReadonlyArray<string>>,
+    // Daytona v2 names aren't unique: two sandboxes can carry one name label.
+    named: new Map<string, string>([
+      ["sbx_acme_1", ENVIRONMENT_ID],
+      ["sbx_acme_2", ENVIRONMENT_ID],
+      ["sbx_other", "env-other"],
+    ]),
   };
   const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "", result: stdout });
   const failed = (stderr: string) => ({ exitCode: 1, stdout: "", stderr, result: stderr });
@@ -88,6 +94,13 @@ const makeDaytona = () => {
         state.status = "running";
         return sandbox;
       }),
+    search: (input: { readonly labels: Record<string, string> }) =>
+      Effect.sync(() => ({
+        sandboxes: [...state.named]
+          .filter(([, name]) => name === input.labels.name)
+          .map(([id]) => ({ id })),
+      })),
+    delete: (sandboxId: string) => Effect.sync(() => void state.named.delete(sandboxId)),
   } as unknown as DaytonaV2.CreateSandboxClient;
   const layer = DaytonaV2SandboxProvisioner.layerProvisioner({
     sandboxes: { client, runtimeContext: FAKE_RUNTIME_CONTEXT },
@@ -104,6 +117,7 @@ const requestLink = ensure.pipe(
   Effect.flatMap((sandbox) => sandbox.requestLink("owner@example.com")),
 );
 const restart = SandboxProvisioner.pipe(Effect.flatMap((sandboxes) => sandboxes.restart(target)));
+const remove = SandboxProvisioner.pipe(Effect.flatMap((sandboxes) => sandboxes.delete(target)));
 
 describe("DaytonaV2SandboxProvisioner", () => {
   it.effect("asks every time for the one sandbox named after the account, with one input", () => {
@@ -139,6 +153,16 @@ describe("DaytonaV2SandboxProvisioner", () => {
       expect(state.restarts).toBe(1);
       expect(state.status).toBe("running");
       expect(state.getOrCreates.map((call) => call.name)).toEqual([ENVIRONMENT_ID, ENVIRONMENT_ID]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("deletes every sandbox named after the account, and deleting again succeeds", () => {
+    const { state, layer } = makeDaytona();
+    return Effect.gen(function* () {
+      yield* remove;
+      expect([...state.named.keys()]).toEqual(["sbx_other"]);
+      yield* remove;
+      expect([...state.named.keys()]).toEqual(["sbx_other"]);
     }).pipe(Effect.provide(layer));
   });
 

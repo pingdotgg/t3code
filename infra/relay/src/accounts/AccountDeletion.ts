@@ -22,6 +22,7 @@ import * as RelayDb from "../db.ts";
 import * as AccountEmails from "./AccountEmails.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
+import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
 import * as SandboxEnsureQueue from "../environments/SandboxEnsureQueue.ts";
 import { unlinkEnvironmentRecord } from "../http/Api.ts";
 import {
@@ -49,6 +50,7 @@ export class AccountDeletionFailed extends Schema.TaggedError<AccountDeletionFai
       "deprovision",
       "delete-rows",
       "unlink-t3chat",
+      "delete-sandbox",
     ]),
     cause: Schema.Defect(),
   },
@@ -107,6 +109,7 @@ const make = Effect.gen(function* () {
   const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
   const inbox = yield* HookInbox.HookInbox;
   const emails = yield* AccountEmails.AccountEmails;
+  const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
   // unlinkEnvironmentRecord reads these from context; capture them once for the service.
   const unlinkContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof unlinkEnvironmentRecord>>>();
@@ -260,6 +263,9 @@ const make = Effect.gen(function* () {
         Effect.mapError(fail("unlink-t3chat")),
       );
     }
+
+    // Every pass deletes it again, so a sandbox an old token recreated mid-deletion goes too.
+    yield* sandboxes.deleteSandbox({ userId }).pipe(Effect.mapError(fail("delete-sandbox")));
   });
 
   const request = Effect.fn("relay.account_deletion.request")(function* (input: {

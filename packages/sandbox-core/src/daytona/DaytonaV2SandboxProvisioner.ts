@@ -164,6 +164,13 @@ export const layerProvisioner = (options: {
         yield* provide(sandbox.restartSandbox());
         yield* getOrCreate(input);
       }),
+      // Names aren't unique in Daytona v2, so every sandbox labelled with the name goes.
+      delete: Effect.fn("DaytonaV2SandboxProvisioner.delete")(function* (input) {
+        const page = yield* provide(client.search({ labels: { name: input.environmentId } }));
+        yield* Effect.forEach(page.sandboxes, (sandbox) => provide(client.delete(sandbox.id)), {
+          discard: true,
+        });
+      }),
     }),
   );
 };

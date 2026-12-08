@@ -1,6 +1,7 @@
 import {
   type EnvironmentWakeRpcs,
   type EnvironmentWakeTarget,
+  type SandboxDeleteRequest,
   type SandboxEnsureRequest,
   type SandboxEnsureResult,
   type SandboxEnsureRpcError,
@@ -60,6 +61,9 @@ export interface EnvironmentWakeRpcInvoker {
   readonly restartSandbox: (
     request: SandboxRestartRequest,
   ) => Effect.Effect<void, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
+  readonly deleteSandbox: (
+    request: SandboxDeleteRequest,
+  ) => Effect.Effect<void, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
 }
 
 /**
@@ -87,8 +91,8 @@ export class EnvironmentWakeClient extends Context.Service<
 >()("t3code-relay/environments/EnvironmentWakeClient") {}
 
 /**
- * Creates, wakes or re-links an account's own sandbox through the same worker. Stock relays
- * answer `unavailable`.
+ * Creates, wakes, re-links or deletes an account's own sandbox through the same worker. Stock
+ * relays answer `unavailable` and have nothing to delete.
  */
 export class SandboxEnsureClient extends Context.Service<
   SandboxEnsureClient,
@@ -96,6 +100,9 @@ export class SandboxEnsureClient extends Context.Service<
     readonly ensureSandbox: (
       request: SandboxEnsureRequest,
     ) => Effect.Effect<SandboxEnsureResult, SandboxEnsureError>;
+    readonly deleteSandbox: (
+      request: SandboxDeleteRequest,
+    ) => Effect.Effect<void, SandboxEnsureError>;
   }
 >()("t3code-relay/environments/EnvironmentWakeClient/SandboxEnsureClient") {}
 
@@ -116,6 +123,7 @@ export const layerNoop = Layer.merge(
       ensureSandbox: Effect.fn("SandboxEnsureClient.ensureSandbox")(() =>
         Effect.succeed({ status: "unavailable" as const }),
       ),
+      deleteSandbox: Effect.fn("SandboxEnsureClient.deleteSandbox")(() => Effect.void),
     }),
   ),
 );
@@ -153,6 +161,7 @@ const layerWakeRpc = (client: EnvironmentWakeRpcInvoker) =>
 
 /** Covers the Worker's 30 s Daytona deadline and its lookup. */
 const RESTART_SANDBOX_RPC_TIMEOUT = Duration.seconds(45);
+const DELETE_SANDBOX_RPC_TIMEOUT = Duration.seconds(45);
 
 const callWorker = <A>(
   call: Effect.Effect<A, SandboxEnsureRpcError | RpcClientError.RpcClientError>,
@@ -191,5 +200,8 @@ const layerSandboxEnsureRpc = (client: EnvironmentWakeRpcInvoker) =>
     SandboxEnsureClient,
     SandboxEnsureClient.of({
       ensureSandbox: Effect.fn("SandboxEnsureClient.ensureSandbox")(ensureSandboxVia(client)),
+      deleteSandbox: Effect.fn("SandboxEnsureClient.deleteSandbox")((request) =>
+        callWorker(client.deleteSandbox(request), DELETE_SANDBOX_RPC_TIMEOUT),
+      ),
     }),
   );

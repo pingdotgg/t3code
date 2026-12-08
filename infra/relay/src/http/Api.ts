@@ -81,6 +81,7 @@ import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher
 import * as EnvironmentConnector from "../environments/EnvironmentConnector.ts";
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
 import * as HostRequests from "../environments/HostRequests.ts";
+import * as SandboxEnsureQueue from "../environments/SandboxEnsureQueue.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
@@ -1086,7 +1087,10 @@ export const layerClientApi = HttpApiBuilder.group(
             // The sandbox asks to join this address, so only this account can approve it.
             const email = yield* accountAddresses.verifiedAddress(userId);
             if (email === null) return { status: "unavailable" as const };
-            return yield* sandboxes.ensureSandbox({ userId, linked: false, email });
+            return yield* SandboxEnsureQueue.ensureUnlinkedSandbox(userId, email).pipe(
+              Effect.provideService(EnvironmentWakeClient.SandboxEnsureClient, sandboxes),
+              Effect.provideService(HostRequests.HostRequests, hostRequests),
+            );
           },
           Effect.catchTags({
             SandboxEnsureError: (error) =>

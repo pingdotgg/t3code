@@ -29,6 +29,7 @@ const stalled: EnvironmentWakeClient.EnvironmentWakeRpcInvoker = {
   retainIdleTunnel: () => Effect.never,
   ensureSandbox: () => Effect.never,
   restartSandbox: () => Effect.never,
+  deleteSandbox: () => Effect.never,
 };
 
 describe("EnvironmentWakeClient.layerRpc", () => {
@@ -52,6 +53,7 @@ describe("EnvironmentWakeClient.layerRpc", () => {
             ? Effect.die(new Error("service binding fetch rejected"))
             : Effect.succeed({ status: "ready", environmentId: EnvironmentId.make("env-1") }),
       restartSandbox: () => Effect.void,
+      deleteSandbox: () => Effect.void,
     };
 
     return Effect.gen(function* () {

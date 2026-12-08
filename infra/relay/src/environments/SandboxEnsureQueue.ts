@@ -25,8 +25,49 @@ export class SandboxEnsureQueue extends Context.Service<
 >()("t3code-relay/environments/SandboxEnsureQueue") {}
 
 /**
- * The app's own ensure for an account with no link yet, run ahead of its first launch. Both build
- * the same request, so whichever runs second finds the sandbox and its pending link request.
+ * Ensures an unlinked account's sandbox and approves the request it files to join the account.
+ * The sandbox is the account's own, so nobody is asked to approve it; the sandbox's server then
+ * links by itself. A request that can't be approved here is answered as is, for the account to
+ * approve.
+ */
+export const ensureUnlinkedSandbox = Effect.fn("relay.sandbox_ensure.ensure_unlinked")(function* (
+  userId: string,
+  email: string,
+) {
+  const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
+  const result = yield* sandboxes.ensureSandbox({ userId, linked: false, email });
+  if (result.status !== "needs_approval") return result;
+  const hostRequests = yield* HostRequests.HostRequests;
+  return yield* Effect.gen(function* () {
+    // The request id comes from the sandbox itself; the environment check keeps any other host's
+    // request for this address waiting for the account.
+    const own = (yield* hostRequests.list(userId)).find(
+      (request) =>
+        request.requestId === result.requestId &&
+        request.environmentId === sandboxEnvironmentIdForUser(userId),
+    );
+    if (own === undefined) return result;
+    // The sandbox reports its request pending until its server's next poll picks up an approval.
+    if (own.status === "pending") {
+      yield* hostRequests.approve({
+        userId,
+        requestId: own.requestId,
+        hostKeyThumbprint: own.hostKeyThumbprint,
+      });
+    }
+    return { status: "starting" as const, environmentId: result.environmentId };
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning("Could not approve the sandbox's own link request", {
+        errorTag: error._tag,
+      }).pipe(Effect.as(result)),
+    ),
+  );
+});
+
+/**
+ * The app's own ensure for an account with no link yet, run ahead of its first launch. Both run
+ * `ensureUnlinkedSandbox`, so whichever runs second finds the sandbox and its approved request.
  */
 const ensure = Effect.fn("relay.sandbox_ensure_queue.ensure")(function* (body: unknown) {
   const { userId } = yield* decodeJob(body);
@@ -37,8 +78,7 @@ const ensure = Effect.fn("relay.sandbox_ensure_queue.ensure")(function* (body: u
   const addresses = yield* HostRequests.AccountAddresses;
   const email = yield* addresses.verifiedAddress(userId);
   if (email === null) return "no_verified_address";
-  const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
-  return (yield* sandboxes.ensureSandbox({ userId, linked: false, email })).status;
+  return (yield* ensureUnlinkedSandbox(userId, email)).status;
 });
 
 export const processMessage = Effect.fn("relay.sandbox_ensure_queue.process_message")(function* (

@@ -3,6 +3,7 @@ import {
   RelayClientAuth,
   RelayClientPrincipal,
   type RelayClientDeviceRecord,
+  type RelayHostRequest,
 } from "@t3tools/contracts/relay";
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
@@ -180,6 +181,7 @@ describe("sandbox ensure", () => {
     readonly email?: string | null;
     readonly sandboxes: Layer.Layer<EnvironmentWakeClient.SandboxEnsureClient>;
     readonly sandboxWake?: SandboxWake.SandboxWake["Service"];
+    readonly hostRequests?: Partial<HostRequests.HostRequests["Service"]>;
   }) => {
     const layerHandlers = RelayHttpApi.layerClientApi.pipe(
       HttpRouter.provideRequest(
@@ -214,7 +216,7 @@ describe("sandbox ensure", () => {
           Layer.mock(Devices.Devices, {}),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
-          Layer.mock(HostRequests.HostRequests, {}),
+          Layer.mock(HostRequests.HostRequests, input.hostRequests ?? {}),
           Layer.mock(HostRequests.AccountAddresses, {
             verifiedAddress: (userId) => {
               expect(userId).toBe("user-1");
@@ -281,6 +283,7 @@ describe("sandbox ensure", () => {
         seen.push(request);
         return answer;
       },
+      deleteSandbox: () => Effect.die("unexpected sandbox delete"),
     });
 
   it.effect("answers unavailable on a relay without a wake worker", () =>
@@ -292,7 +295,7 @@ describe("sandbox ensure", () => {
     }),
   );
 
-  it.effect("asks for the bearer's own account, with its verified address until linked", () =>
+  it.effect("asks for the bearer's own account and approves only its own sandbox's request", () =>
     Effect.gen(function* () {
       const environmentId = sandboxEnvironmentIdForUser("user-1");
       const approval = {
@@ -302,15 +305,52 @@ describe("sandbox ensure", () => {
         code: "ABCD-EFGH",
       };
       const seen: Array<unknown> = [];
-      expect(
-        yield* ensureAs({ sandboxes: layerRecordingSandboxes(seen, Effect.succeed(approval)) }),
-      ).toEqual({ status: 200, body: approval });
-      // A link to some other environment does not count as the sandbox's link.
-      yield* ensureAs({
-        linkedEnvironmentIds: ["env-laptop"],
-        sandboxes: layerRecordingSandboxes(seen, Effect.succeed(approval)),
+      const approved: Array<unknown> = [];
+      const requestFrom = (requestEnvironmentId: string, status = "pending") => ({
+        list: () =>
+          Effect.succeed([
+            {
+              requestId: "hr_1",
+              status,
+              environmentId: requestEnvironmentId,
+              hostKeyThumbprint: "thumb_1",
+            } as RelayHostRequest,
+          ]),
+        approve: (input: Parameters<HostRequests.HostRequests["Service"]["approve"]>[0]) =>
+          Effect.sync(() => {
+            approved.push(input);
+            return {} as RelayHostRequest;
+          }),
       });
+      expect(
+        yield* ensureAs({
+          sandboxes: layerRecordingSandboxes(seen, Effect.succeed(approval)),
+          hostRequests: requestFrom(environmentId),
+        }),
+      ).toEqual({ status: 200, body: { status: "starting", environmentId } });
+      expect(approved).toEqual([
+        { userId: "user-1", requestId: "hr_1", hostKeyThumbprint: "thumb_1" },
+      ]);
+      // Approved already, while the sandbox still reports it pending: nothing left to approve.
+      expect(
+        yield* ensureAs({
+          sandboxes: layerRecordingSandboxes(seen, Effect.succeed(approval)),
+          hostRequests: requestFrom(environmentId, "approved"),
+        }),
+      ).toEqual({ status: 200, body: { status: "starting", environmentId } });
+      expect(approved).toHaveLength(1);
+      // A request id naming some other environment's request stays for the account to approve,
+      // and a link to some other environment does not count as the sandbox's link.
+      expect(
+        yield* ensureAs({
+          linkedEnvironmentIds: ["env-laptop"],
+          sandboxes: layerRecordingSandboxes(seen, Effect.succeed(approval)),
+          hostRequests: requestFrom("env-laptop"),
+        }),
+      ).toEqual({ status: 200, body: approval });
+      expect(approved).toHaveLength(1);
       expect(seen).toEqual([
+        { userId: "user-1", linked: false, email: "owner@example.com" },
         { userId: "user-1", linked: false, email: "owner@example.com" },
         { userId: "user-1", linked: false, email: "owner@example.com" },
       ]);

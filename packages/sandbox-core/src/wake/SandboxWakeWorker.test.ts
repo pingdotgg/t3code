@@ -55,6 +55,7 @@ describe("SandboxWakeWorker", () => {
               userId === "user-1"
                 ? Effect.sync(() => void restarted.push(environmentId))
                 : Effect.fail(new DaytonaFailed({ message: "Daytona refused the restart" })),
+            delete: () => Effect.void,
           }),
         ),
       ),
@@ -173,6 +174,8 @@ const makeEnsureHarness = (options: {
               },
               restart: ({ environmentId }) =>
                 Effect.sync(() => void calls.push(`restart:${environmentId}`)),
+              delete: ({ environmentId }) =>
+                Effect.sync(() => void calls.push(`delete:${environmentId}`)),
             }),
           ),
     ),

@@ -52,6 +52,7 @@ export const SandboxEnsureErrorReason = Schema.Literals([
   "ensure_failed",
   "link_failed",
   "restart_failed",
+  "delete_failed",
 ]);
 export type SandboxEnsureErrorReason = typeof SandboxEnsureErrorReason.Type;
 
@@ -85,12 +86,22 @@ const restartSandboxRpc = Rpc.make("restartSandbox", {
   error: SandboxEnsureRpcError,
 });
 
+/** Deletes the account's own sandbox, if it has one. */
+export const SandboxDeleteRequest = Schema.Struct({ userId: TrimmedNonEmptyString });
+export type SandboxDeleteRequest = typeof SandboxDeleteRequest.Type;
+
+const deleteSandboxRpc = Rpc.make("deleteSandbox", {
+  payload: SandboxDeleteRequest,
+  error: SandboxEnsureRpcError,
+});
+
 /**
- * Provider-agnostic Effect RPC contract for Worker-to-Worker sandbox provisioning, wake, restart
- * and idle-tunnel retention calls (consumed over Cloudflare Service Bindings via `Cloudflare.RpcWorker`).
+ * Provider-agnostic Effect RPC contract for Worker-to-Worker sandbox provisioning, wake, restart,
+ * deletion and idle-tunnel retention calls (consumed over Cloudflare Service Bindings via `Cloudflare.RpcWorker`).
  */
 export class EnvironmentWakeRpcs extends RpcGroup.make(
   retainIdleTunnelRpc,
   ensureSandboxRpc,
   restartSandboxRpc,
+  deleteSandboxRpc,
 ) {}
