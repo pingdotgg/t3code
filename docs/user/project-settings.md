@@ -15,7 +15,7 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 ## Pin and archive projects
 
 - **Pin**: Pinned projects sort first in project pickers, the command palette, the sidebar filter, and mobile (`mod+shift+p` on a highlighted row, or **Settings → Projects**).
-- **Archive**: Archive finished projects in **Settings → Projects** (mobile: **Settings → Projects → Organize**). Archived projects leave pickers while keeping their threads, settings, and files; unarchive anytime from Settings.
+- **Archive**: Archive finished projects in **Settings → Projects** (mobile: **Settings → Projects → Organize**; on iPhone, **Workspace → Projects**). Archived projects leave pickers while keeping their threads, settings, and files; unarchive anytime from Settings.
 - Pinning or archiving a project that exists on multiple machines requires all of those machines to be connected.
 
 ## Project icons and multi-repo projects
@@ -25,7 +25,7 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 
 ## Worktree settings
 
-Configure worktrees in **Settings → Worktrees** (environment default or project override):
+Configure worktrees in **Settings → Worktrees** (environment default or project override; on iPhone, **Workspace → Worktrees**):
 
 - **Projects inside another repository**: A project folder that sits inside a repository without being committed to it can't start a worktree; T3 Code names that repository's root instead of checking out the whole parent tree. Add the repository root as the project, or run `git init` in the folder and create an initial commit.
 
@@ -52,7 +52,7 @@ Enable **Settings → Source control & issues → Automatically pull** to fast-f
 
 ## Scheduled tasks and webhooks
 
-Create and manage scheduled tasks in **Settings → Scheduled tasks** (web, desktop, and mobile).
+Create and manage scheduled tasks in **Settings → Scheduled tasks** (web, desktop, and mobile; on iPhone, **Workspace → Automations**).
 
 - **Schedules**: Recurring fixed-time schedules use the target environment's time zone. **Once** uses your local time zone (runs on reconnect if offline).
 - **Destination**: Choose **New thread each run**, **One thread (continue conversation)**, or **One thread (fresh session each run)**. Deleting a target thread deletes tasks bound to it; archiving a target thread causes runs to fail (settle it instead).

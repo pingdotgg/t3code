@@ -69,7 +69,7 @@ T3 Code sends basic product usage events (provider, model, token totals—no pro
 
 ## Worktrees are eating my disk. How do I clean them up?
 
-Enable automatic cleanup or run **Delete now** in **Settings → Worktrees → Cleanup**. See [Storage cleanup](./project-settings.md#storage-cleanup).
+Enable automatic cleanup or run **Delete now** in **Settings → Worktrees → Cleanup** (on iPhone, **Workspace → Worktrees**). See [Storage cleanup](./project-settings.md#storage-cleanup).
 
 ## Is there voice input?
 
