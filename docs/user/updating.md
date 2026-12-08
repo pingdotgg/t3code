@@ -17,6 +17,21 @@ In the desktop app, change **Settings → About → Update track** to switch con
 - Moving a background service to an older Stable release requires running `t3 update --channel stable --allow-downgrade` on that host.
 - A switch is blocked if the machine's database has schema changes the target track doesn't support yet. macOS desktop apps must switch on that Mac.
 
+## Automatic desktop updates
+
+In the desktop app, choose how updates install in **Settings → About → Update automation**:
+
+- **Notify only** (default): T3 Code tells you about a new version. You download and restart.
+- **Download in background**: the update downloads by itself. You choose when to restart.
+- **Install quietly when idle**: the update downloads and installs when you are not using T3 Code.
+
+T3 Code counts as idle only after every window has been hidden or minimized for a short time, or the screen is locked. It does not interrupt work. If an agent is running, a terminal command is running, a phone or another device is connected, or an SSH environment is open, it waits. On some installs it updates the app window while that work keeps running, and finishes the server update when the work is done.
+
+To install one downloaded update this way without changing the setting, hover the **Update** button at the bottom of the sidebar and click **Relaunch when idle**. This applies only to that version. Click **Cancel** in the same place to undo it.
+
+- On Windows and with a Linux AppImage, the update always waits until all work is done.
+- If your organization sets updates to `"off"` in a [managed policy](./managed-policy.md#updates), this setting is locked.
+
 ## Continue threads after restarts
 
 **Settings → Maintenance → Continue threads after restarts** is enabled by default. After an update, crash, or reboot (once T3 Code starts again), supported active threads automatically resume—and threads waiting on subagents or monitors are woken and notified that background work stopped.

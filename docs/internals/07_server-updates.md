@@ -34,6 +34,31 @@ reconnected ready state to distinguish commit from rollback. Desktop updates use
 (prepare token while connected, commit after receiving it) because installing stops the bundled
 backend.
 
+## Quiet desktop updates
+
+When every window is hidden, the desktop installs a downloaded update without asking. An idle local
+server gets a full quiet relaunch. A busy one can stay running while only the Electron shell is
+replaced, and it rolls over to the new build once it is idle
+([QuietRelaunchObserver.ts](../../apps/desktop/src/updates/QuietRelaunchObserver.ts)).
+
+- The UI-only swap needs the same orchestration protocol version on both sides, because the new
+  shell talks to the old server. The release manifest carries that version
+  ([build-desktop-artifact.ts](../../scripts/build-desktop-artifact.ts)).
+- The server survives only after it acknowledges a detach. Otherwise
+  [launcherWatch.ts](../../apps/server/src/launcherWatch.ts) shuts it down when its launcher exits.
+  Defer the swap whenever the owning server or the detach is uncertain.
+- No UI-only swap on Windows or from an AppImage. An AppImage unmounts when the old main process
+  exits, and the kept server dies with SIGBUS. Only a packaged run showed this. The `.deb` path was
+  proven with a real `dpkg` replacement. The macOS (Squirrel) path has not run in a packaged, signed
+  build. Test any change to `allowsUiOnlyDetach` in a packaged app first.
+- The terminal manager reports a terminal as busy until two childless polls pass. That state is for
+  the restart gate only. Keep it out of client-facing terminal metadata
+  ([Manager.ts](../../apps/server/src/terminal/Manager.ts), `hasBusyTerminal`).
+- While a full restart lease is held, the server refuses new work
+  ([QuietRestartAdmission.ts](../../apps/server/src/desktopUpdate/QuietRestartAdmission.ts)). The
+  refusal is temporary. Code that owns pending work must keep it and try again, not drop it
+  ([ProviderContinuationService.ts](../../apps/server/src/orchestration-v2/ProviderContinuationService.ts)).
+
 ## Recovering interrupted threads
 
 - On startup, retire effects tied to the lost process before admitting new work.
