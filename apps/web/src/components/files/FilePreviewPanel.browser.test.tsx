@@ -1,4 +1,7 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
+import { WorkerPoolContext } from "@pierre/diffs/react";
+import { WorkerPoolManager } from "@pierre/diffs/worker";
+import DiffsWorker from "@pierre/diffs/worker/worker.js?worker";
 import {
   EnvironmentId,
   ThreadId,
@@ -413,6 +416,28 @@ describe("source file focus", () => {
     await expect
       .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
       .toBeInTheDocument();
+  });
+
+  it("lets an empty source file be edited while worker highlighting is on", async () => {
+    using _settings = setup();
+    const pool = new WorkerPoolManager(
+      { workerFactory: () => new DiffsWorker(), poolSize: 1 },
+      { theme: DEFAULT_THEMES, useTokenTransformer: true },
+    );
+    using _pool = { [Symbol.dispose]: () => pool.terminate() };
+    await pool.initialize();
+    state.file = { relativePath: "empty.ts", contents: "", byteLength: 0, truncated: false };
+
+    await using screen = await render(
+      <WorkerPoolContext value={pool}>{filePreview("empty.ts")}</WorkerPoolContext>,
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.container
+          .querySelector("diffs-container")
+          ?.shadowRoot?.querySelector('[data-content][contenteditable="true"]'),
+      ).not.toBeNull(),
+    );
   });
 });
 
