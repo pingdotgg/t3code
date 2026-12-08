@@ -22,7 +22,8 @@ export function makeAltMenuTap(open: () => void) {
           !input.control &&
           !input.shift &&
           !input.meta;
-        armedCode = loneAlt ? input.code : null;
+        // Any second key, including the other Alt (SnapShot's "Alt + Alt"), disarms the tap.
+        armedCode = armedCode === null && loneAlt ? input.code : null;
         return;
       }
       if (input.type === "keyUp" && input.key === "Alt" && input.code === armedCode) {
