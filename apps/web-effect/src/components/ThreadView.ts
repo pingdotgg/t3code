@@ -220,6 +220,7 @@ import {
   isFileAttachment,
   isImageAttachment,
 } from "../domain/thread/timeline.ts";
+import { withParentLink } from "./thread/parentLink.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
 import {
@@ -4396,12 +4397,6 @@ function withWorkflowOpening(
   return next;
 }
 
-// apps/web MessagesTimeline's list header: a side chat or subagent opens on a divider naming
-// its parent. Cached per rows array, so the timeline's layout cache keeps hitting.
-const parentLinkRows = new WeakMap<
-  ReadonlyArray<ThreadRow>,
-  { readonly title: string; readonly rows: ReadonlyArray<ThreadRow> }
->();
 const runtimeErrorKey = (
   threadId: ThreadId,
   error: { readonly message: string; readonly source: string | null },
@@ -4479,42 +4474,6 @@ function withWorktreeSetupRows(
   const next = withWorktreeSetupRow(rows, setup);
   setupRows.set(rows, { setup, rows: next });
   return next;
-}
-
-function withParentLink(
-  snapshot: ThreadSnapshot,
-  parentTitle: string | null,
-  m: M,
-): ReadonlyArray<ThreadRow> {
-  const { parentLink, parentThreadId } = snapshot.meta;
-  if (parentLink === null || parentThreadId === null || parentTitle === null) return snapshot.rows;
-  const hit = parentLinkRows.get(snapshot.rows);
-  if (hit !== undefined && hit.title === parentTitle) return hit.rows;
-  const sideChat = parentLink === "sideChat";
-  const rows = [
-    ThreadRow.Divider({
-      id: `parent-link:${parentThreadId}`,
-      foldId: null,
-      label: sideChat
-        ? m(
-            msg({
-              context: "divider label; the parent thread title follows as a link",
-            })`Context from`,
-          )
-        : m(
-            msg({
-              context: "divider label; the parent thread title follows as a link",
-            })`Subagent of`,
-          ),
-      detail: parentTitle,
-      icon: sideChat ? "sideChat" : "bot",
-      threadId: parentThreadId,
-      actionLabel: m(msg("Open parent thread")),
-    }),
-    ...snapshot.rows,
-  ];
-  parentLinkRows.set(snapshot.rows, { title: parentTitle, rows });
-  return rows;
 }
 
 const EMPTY_DERIVED: SnapshotDerived = {

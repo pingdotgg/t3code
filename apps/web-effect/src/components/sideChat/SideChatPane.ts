@@ -88,6 +88,7 @@ import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-e
 import { QueuedMessages } from "../thread/queuedMessages.ts";
 import type { ThreadSnapshot } from "../../domain/thread/timeline.ts";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
+import { withParentLink } from "../thread/parentLink.ts";
 import { MarkdownMentionCatalog, markdownMentionsOf } from "../../lib/markdown/mentions.ts";
 
 // apps/web's SideThreadPane for a side chat: a header that names, adds and deletes it, then the
@@ -121,6 +122,8 @@ type TabReport = typeof TabReport.Type;
 
 const SideChatPaneModel = Schema.Struct({
   reportedTab: Schema.NullOr(TabReport),
+  /** The parent thread's title, for apps/web's "Context from" divider. */
+  parentTitle: Schema.NullOr(Schema.String),
   actionError: Schema.NullOr(Schema.String),
   scrollRequest: ScrollRequest,
   tooltip: OpenTooltip,
@@ -164,6 +167,7 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   ReceivedSnapshot: {},
   ReceivedShells: {},
   ReceivedUnlistedThread: { thread: UnlistedThread },
+  ReceivedParentTitle: { title: Schema.NullOr(Schema.String) },
   /** An MCP app's approved message: sent as the user's, queued after the active turn. */
   RequestedSendAppMessage: { text: Schema.String },
   CitedSelection: { citation: AssistantCitation },
@@ -488,6 +492,7 @@ const SideChatPaneBase = Html.component({
 }).make({
   init: () => ({
     reportedTab: null,
+    parentTitle: null,
     actionError: null,
     scrollRequest: { rowId: null, nonce: 0 },
     tooltip: null,
@@ -510,6 +515,7 @@ const SideChatPaneBase = Html.component({
     firstVisibleRowId: null,
   }),
   update: {
+    ReceivedParentTitle: ($, { title }) => $.evolve({ parentTitle: title }),
     EnteredFileDrop: ($) => ($.model.fileDragActive ? $.model : $.evolve({ fileDragActive: true })),
     LeftFileDrop: ($) => ($.model.fileDragActive ? $.evolve({ fileDragActive: false }) : $.model),
     DroppedFiles: ($, { files }) =>
@@ -789,6 +795,20 @@ const SideChatPaneBase = Html.component({
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
   },
   subscriptions: ({ props, queries }) => [
+    // The divider names the parent, as ThreadView's does for any side chat.
+    Option.match(Option.fromNullishOr(snapshotOf(queries.thread)?.meta.parentThreadId), {
+      onNone: () => false,
+      onSome: (parentId) =>
+        Subscription.make("parent-title", parentId, (id) =>
+          Stream.unwrap(
+            Effect.map(ThreadApi.ThreadApi, (api) =>
+              api
+                .threadTitle(id)
+                .pipe(Stream.map((title) => SideChatPaneMessage.ReceivedParentTitle({ title }))),
+            ),
+          ),
+        ),
+    }),
     // apps/web SideThreadPane: the shells can leave an idle subagent or an older thread out, so
     // its own load says whether it still exists.
     AsyncResult.isSuccess(queries.shells) &&
@@ -823,6 +843,7 @@ const SideChatPaneBase = Html.component({
     const snapshot = snapshotOf(h.queries.thread);
     const streamFailed = AsyncResult.isFailure(h.queries.thread);
     const detail = snapshot?.detail ?? null;
+    const rows = snapshot === null ? [] : withParentLink(snapshot, model.parentTitle, m);
     const tips: Tips<SideChatPaneMessage> = {
       openId: model.tooltip,
       onOpen: (id) => SideChatPaneMessage.RequestedOpenTooltip({ id }),
@@ -1007,7 +1028,7 @@ const SideChatPaneBase = Html.component({
                 )
                 .children(
                   // A side chat starts from its parent's context; apps/web shows no empty-state copy.
-                  snapshot.rows.length > 0 &&
+                  rows.length > 0 &&
                     // apps/web's side chat is a ChatView: its messages chip its provider's skills.
                     MarkdownMentionCatalog(h, {
                       key: "markdown-mentions",
@@ -1021,7 +1042,7 @@ const SideChatPaneBase = Html.component({
                       view: () =>
                         ThreadTimeline(h, {
                           props: {
-                            rows: snapshot.rows,
+                            rows,
                             threadId: props.threadId,
                             theme: props.theme,
                             busy: isRunning || isWorking,
