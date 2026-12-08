@@ -311,8 +311,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
           return (yield* serverEnvironment.getDescriptor).environmentId;
         }).pipe(
-          Effect.provide(layerServerEnvironment(baseDir)),
-          Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env))),
+          Effect.provide(
+            layerServerEnvironment(baseDir).pipe(
+              Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env))),
+            ),
+          ),
         );
 
       const first = yield* environmentIdWith({ T3CODE_ENVIRONMENT_ID: "env-provisioned" });
