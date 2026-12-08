@@ -37,6 +37,34 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["/Users/jane/My App", "/Users/jane/My App/src/index.ts:12:7"],
+    [String.raw`C:\Users\Jane Doe\app`, String.raw`C:\Users\Jane Doe\app\src\index.ts:12`],
+  ])(
+    "finds an unquoted path under the terminal's folder %s, whose name has a space",
+    (folder, text) => {
+      for (const line of [
+        text,
+        `    at run (${text})`,
+        `error at ${text}: failed`,
+        `**${text}**`,
+      ]) {
+        const start = line.indexOf(text);
+        expect(extractTerminalLinks(line, folder)).toEqual([
+          { kind: "path", text, start, end: start + text.length },
+        ]);
+      }
+    },
+  );
+
+  it("does not read a sibling folder as the terminal's folder", () => {
+    expect(
+      extractTerminalLinks("/Users/jane/My Apps/a.ts", "/Users/jane/My App").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["/Users/jane/My", "Apps/a.ts"]);
+  });
+
   it.each(["see README.md, Node.js v22 on 127.0.0.1:3000"])(
     "does not treat prose or unsupported locations as a path: %s",
     (line) => {
@@ -90,6 +118,13 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "url", text: label, start: 5, end: 5 + label.length },
       { kind: "url", text: destination, start: destinationStart, end: line.length - 1 },
+    ]);
+  });
+
+  it("finds a local Markdown destination after a URL label", () => {
+    expect(extractTerminalLinks("[https://example.com](./src/main.ts:12)")).toEqual([
+      { kind: "url", text: "https://example.com", start: 1, end: 20 },
+      { kind: "path", text: "./src/main.ts:12", start: 22, end: 38 },
     ]);
   });
 
