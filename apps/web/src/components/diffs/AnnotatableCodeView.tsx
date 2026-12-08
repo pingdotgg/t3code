@@ -145,6 +145,7 @@ export function AnnotatableCodeView({
     fileKey: string;
     filePath: string;
     previousFilePath: string;
+    comment: ReviewCommentContext;
     annotation: DiffCommentLineAnnotation;
   } | null>(null);
   const [draftText, setDraftText] = useState("");
@@ -222,19 +223,9 @@ export function AnnotatableCodeView({
   };
 
   const submitEntry = (entryId: string, text: string) => {
-    const entry = draft?.annotation.metadata.entries.find((candidate) => candidate.id === entryId);
-    const file = draft ? filesByKey.get(draft.fileKey) : undefined;
-    if (!entry || !file) return;
-    const comment = buildDiffReviewComment({
-      id: entry.id,
-      sectionId,
-      sectionTitle,
-      filePath: file.filePath,
-      fileDiff: file.fileDiff,
-      range: entry.range,
-      text,
-    });
-    if (comment) addReviewComment(composerDraftTarget, comment);
+    if (!draft?.annotation.metadata.entries.some((entry) => entry.id === entryId)) return;
+    // Quote the lines as they read when the comment began; a refresh may have shifted them.
+    addReviewComment(composerDraftTarget, { ...draft.comment, text: text.trim() });
     setSelectedLines(null);
     setDraft(null);
     setDraftText("");
@@ -262,6 +253,7 @@ export function AnnotatableCodeView({
       fileKey: item.id,
       filePath,
       previousFilePath: resolveFileDiffPreviousPath(item.fileDiff),
+      comment,
       annotation: {
         side: annotationSide(selection),
         lineNumber: selection.end,
