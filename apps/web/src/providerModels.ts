@@ -114,8 +114,14 @@ function withoutPlanAgentOption(caps: ModelCapabilities): ModelCapabilities {
       const currentValue =
         descriptor.currentValue && options.some((option) => option.id === descriptor.currentValue)
           ? descriptor.currentValue
-          : (options.find((option) => option.isDefault)?.id ?? options[0]?.id);
-      return [{ ...descriptor, options, ...(currentValue ? { currentValue } : {}) }];
+          : options.find((option) => option.isDefault)?.id;
+      if (currentValue === undefined) {
+        // Spreading the descriptor would carry a currentValue the picker can no
+        // longer offer (a stored `plan`), so drop the key instead of merging it.
+        const { currentValue: _hiddenCurrentValue, ...visible } = descriptor;
+        return [{ ...visible, options }];
+      }
+      return [{ ...descriptor, options, currentValue }];
     }),
   };
 }
