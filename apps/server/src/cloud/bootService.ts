@@ -897,7 +897,11 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }),
   );
   // During an update, the running CLI and a PATH inherited from the service name the runtime
-  // being replaced. The service and its agent shells should find the runtime it starts.
+  // being replaced, possibly through the physical path of a symlinked T3 home. The service and
+  // its agent shells should find the runtime it starts.
+  const realVersionsDir = yield* fs
+    .realPath(versionsDir)
+    .pipe(Effect.orElseSucceed(() => versionsDir));
   const environmentPath = Array.from(
     new Set(
       [
@@ -910,7 +914,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         "/usr/sbin",
         "/sbin",
       ].map((directory) =>
-        launcherOwnsVersionsDir(path, versionsDir, directory) ? runtimePaths.versionDir : directory,
+        launcherOwnsVersionsDir(path, versionsDir, directory) ||
+        launcherOwnsVersionsDir(path, realVersionsDir, directory)
+          ? runtimePaths.versionDir
+          : directory,
       ),
     ),
   ).join(":");
