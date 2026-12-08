@@ -751,8 +751,8 @@ describe("mobile task permissions", () => {
     const composer = useThreadComposerState(NO_SIDE_CHATS);
     expect(await composer.onSendMessage()).toBeNull();
     // A redirect is a new message too, and is told so before it declines the approval.
-    const redirect = vi.fn(async (_text: string, _extras: boolean, answersOnly: boolean) =>
-      answersOnly ? false : true,
+    const redirect = vi.fn(
+      async (_text: string, _extras: boolean, answersOnly: boolean) => !answersOnly,
     );
     expect(await composer.onSendMessage(undefined, redirect)).toBeNull();
     expect(redirect).toHaveBeenCalledExactlyOnceWith(expect.any(String), false, true);
