@@ -654,6 +654,113 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
     }),
   );
 
+  it.effect(
+    "an auto agent can group and organize a full-access thread, while archive and link fencing stay enforced",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const autoCaller = ThreadId.make("thread:auto-organizer");
+        const fullTarget = ThreadId.make("thread:full-access-target");
+        for (const [threadId, runtimeMode] of [
+          [autoCaller, "auto"],
+          [fullTarget, "full-access"],
+        ] as const) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${threadId}`),
+            threadId,
+            projectId,
+            title: threadId,
+            modelSelection: { instanceId, model: "gpt-5" },
+            runtimeMode,
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("start:auto-organizer"),
+          threadId: autoCaller,
+          messageId: MessageId.make("message:auto-organizer"),
+          text: "Organize the sidebar.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const callerScope: McpInvocationContext.McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:box"),
+          requestNamespace: "session:auto-organizer",
+          thread: {
+            threadId: autoCaller,
+            providerSessionId: "session",
+            providerInstanceId: instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+          threadGroups: true,
+        };
+        const group = { id: "sidebar-cleanup", name: "Sidebar cleanup" };
+        const grouped = yield* call(callerScope, "t3_thread_group", {
+          threadId: fullTarget,
+          action: "group",
+          group,
+        });
+        assert.equal(grouped.isError, false, JSON.stringify(grouped.content));
+        assert.deepEqual((yield* projections.getThreadShell(fullTarget))?.group, group);
+
+        const pinned = yield* call(callerScope, "t3_thread_organize", {
+          threadId: fullTarget,
+          action: "pin",
+        });
+        assert.equal(pinned.isError, false, JSON.stringify(pinned.content));
+        assert.isNotNull((yield* projections.getThreadShell(fullTarget))?.pinnedAt);
+
+        const settled = yield* call(callerScope, "t3_thread_organize", {
+          threadId: fullTarget,
+          action: "settle",
+        });
+        assert.equal(settled.isError, false, JSON.stringify(settled.content));
+        assert.equal((yield* projections.getThreadShell(fullTarget))?.settledOverride, "settled");
+
+        const archived = yield* call(callerScope, "t3_thread_organize", {
+          threadId: fullTarget,
+          action: "archive",
+        });
+        assert.equal(failureCode(archived), "runtime_mode_escalation_denied");
+        assert.equal((yield* projections.getThreadShell(fullTarget))?.archivedAt, null);
+
+        // Link fencing still blocks an external link from organizing a thread it did not start.
+        const fenced: McpInvocationContext.McpInvocationScope = {
+          ...laptop,
+          threadGroups: true,
+        };
+        assert.equal(
+          failureCode(
+            yield* call(fenced, "t3_thread_group", {
+              threadId: fullTarget,
+              action: "ungroup",
+            }),
+          ),
+          "capability_denied",
+        );
+        assert.equal(
+          failureCode(
+            yield* call(fenced, "t3_thread_organize", {
+              threadId: fullTarget,
+              action: "unpin",
+            }),
+          ),
+          "capability_denied",
+        );
+      }),
+  );
+
   it.effect("is not fenced when the link has full access, but still says where it came from", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
