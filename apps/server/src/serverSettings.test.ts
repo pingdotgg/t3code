@@ -1558,7 +1558,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             },
             gmail: {
               serverUrl: "https://gmailmcp.googleapis.com/mcp/v1",
-              oauth: { clientId: "client-id", clientSecret: "hand-edited-secret" },
+              oauth: {
+                clientId: "client-id",
+                callbackPort: 3118,
+                clientSecret: "hand-edited-secret",
+              },
             },
             docs: {
               command: "npx",
@@ -1593,6 +1597,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               headers: [],
               oauth: {
                 clientId: "client-id",
+                callbackPort: 3118,
                 clientSecret: { value: "hand-edited-secret", sensitive: true },
               },
             },

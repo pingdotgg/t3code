@@ -75,6 +75,9 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
                   : {
                       oauth: {
                         clientId: transport.oauth.clientId,
+                        ...(transport.oauth.callbackPort === undefined
+                          ? {}
+                          : { callbackPort: transport.oauth.callbackPort }),
                         ...(transport.oauth.clientSecret === undefined
                           ? {}
                           : {
@@ -101,7 +104,11 @@ interface McpServerInput {
   readonly env?: { readonly [name: string]: McpValue };
   readonly url?: string;
   readonly headers?: { readonly [name: string]: McpValue };
-  readonly oauth?: { readonly clientId: string; readonly clientSecret?: McpValue };
+  readonly oauth?: {
+    readonly clientId: string;
+    readonly callbackPort?: number;
+    readonly clientSecret?: McpValue;
+  };
 }
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -197,6 +204,9 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
       : {
           oauth: {
             clientId: server.oauth.clientId,
+            ...(server.oauth.callbackPort === undefined
+              ? {}
+              : { callbackPort: server.oauth.callbackPort }),
             ...(clientSecret === undefined ? {} : { clientSecret }),
           },
         };
