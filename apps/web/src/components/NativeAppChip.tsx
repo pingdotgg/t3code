@@ -1,4 +1,5 @@
 import { EnvironmentId, type CuaApplication } from "@t3tools/contracts";
+import { formatNativeAppMention } from "@t3tools/shared/nativeAppMentions";
 import { useGT } from "gt-react";
 import { AppWindowIcon } from "lucide-react";
 import { useState } from "react";
@@ -47,7 +48,11 @@ export function NativeAppIcon({
 export function NativeAppChip(props: { app: CuaApplication; environmentId: string }) {
   const gt = useGT();
   return (
-    <ContextChip kind="mention" title={gt`Application: ${{ name: props.app.name }}`}>
+    <ContextChip
+      kind="mention"
+      title={gt`Application: ${{ name: props.app.name }}`}
+      data-markdown-copy={formatNativeAppMention(props.app, props.environmentId)}
+    >
       <NativeAppIcon {...props} />
       <ContextChipLabel>{props.app.name}</ContextChipLabel>
     </ContextChip>

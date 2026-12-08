@@ -2112,6 +2112,13 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverCheckComputerUse,
       refreshTrigger: ({ environmentId }) => computerUseSettingAtom(environmentId),
     }),
+    applications: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:applications",
+      tag: WS_METHODS.serverListApplications,
+      staleTimeMs: 30_000,
+      idleTtlMs: 30_000,
+      refreshTrigger: ({ environmentId }) => computerUseSettingAtom(environmentId),
+    }),
     /** Browsers on the host and whether Chrome DevTools MCP is installed. */
     browserTabs: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:browser-tabs",

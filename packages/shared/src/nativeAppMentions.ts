@@ -1,8 +1,9 @@
-import { CuaApplication } from "@t3tools/contracts";
+import { CuaApplication, EnvironmentId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 const PREFIX = "t3-app://v1?";
 const isApplication = Schema.is(CuaApplication);
+const isEnvironmentId = Schema.is(EnvironmentId);
 const LINKS = /\[([^\]\n]{1,200})\]\((t3-app:\/\/v1\?[^\s)]{1,8192})\)/gu;
 
 export function formatNativeAppMention(app: CuaApplication, environmentId: string): string {
@@ -22,7 +23,7 @@ export function parseNativeAppMention(href: string) {
     ...(params.has("launchPath") ? { launchPath: params.get("launchPath") } : {}),
   };
   const environmentId = params.get("environment");
-  return isApplication(app) && environmentId && environmentId.length <= 200
+  return isApplication(app) && isEnvironmentId(environmentId) && environmentId.length <= 200
     ? { app, environmentId }
     : null;
 }

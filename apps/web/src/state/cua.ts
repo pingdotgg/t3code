@@ -3,6 +3,7 @@ import type { CuaWindowPreviewState, ScopedThreadRef, EnvironmentId } from "@t3t
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";
+import { serverEnvironment } from "./server";
 
 const cuaEnvironment = createCuaEnvironmentAtoms(connectionAtomRuntime);
 
@@ -10,7 +11,7 @@ const IDLE: CuaWindowPreviewState = { status: "idle" };
 
 export function useCuaApplications(environmentId: EnvironmentId | null) {
   return useEnvironmentQuery(
-    environmentId === null ? null : cuaEnvironment.applications({ environmentId, input: {} }),
+    environmentId === null ? null : serverEnvironment.applications({ environmentId, input: {} }),
   );
 }
 
