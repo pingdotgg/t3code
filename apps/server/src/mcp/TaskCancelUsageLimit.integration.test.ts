@@ -368,6 +368,170 @@ it.effect.each([
     }),
 );
 
+// A child that stops on its usage limit has no work running. A message queued behind that
+// limit waits for the reset, so the parent must not see its task as still working.
+it.effect(
+  "a delegated child stopped on its usage limit with a queued message is not still working",
+  () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("task-status-usage-limit-queued");
+      const turns: Array<StartedTurn> = [];
+      const layerTest = makeLayer(
+        makeAdapter(cwd, turns, () => Effect.void),
+        new Map(),
+      );
+
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const parentThreadId = ThreadId.make("thread:task-status-limit-parent");
+        const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+          orchestrator.streamDomainEvents.pipe(
+            Stream.filter(predicate),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+        const turnRunning = () =>
+          watch(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          );
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-parent"),
+          threadId: parentThreadId,
+          projectId: ProjectId.make("project:task-status-limit"),
+          title: "Parent",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const parentRunning = yield* turnRunning();
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("start-parent"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("message:start-parent"),
+          text: "Delegate a review",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+        yield* Fiber.join(parentRunning);
+
+        const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+        const childRunning = yield* turnRunning();
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make("delegate"),
+          parentThreadId,
+          parentRunId: parentRun.id,
+          parentNodeId: parentRun.rootNodeId!,
+          task: "Review the change",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* worker.drain();
+        yield* Fiber.join(childRunning);
+        const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+        const childThreadId = task.childThreadId!;
+        const child = turns.find((entry) => entry.turn.threadId === childThreadId)!;
+        const childTurn = (yield* orchestrator.getThreadProjection(childThreadId))
+          .providerTurns[0]!;
+
+        // Work that is not the parent's lands in the child's queue while its turn runs.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("queue-in-child"),
+          threadId: childThreadId,
+          messageId: MessageId.make("message:queued-in-child"),
+          text: "Also check the logs",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+
+        const now = yield* DateTime.now;
+        const childFailed = yield* watch(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === child.turn.runId &&
+            event.payload.status === "failed",
+        );
+        yield* Effect.forEach(
+          [
+            {
+              type: "provider_turn.updated",
+              driver,
+              providerTurn: { ...childTurn, status: "failed", completedAt: now },
+            },
+            {
+              type: "turn.terminal",
+              driver,
+              providerThreadId: childTurn.providerThreadId,
+              providerTurnId: childTurn.id,
+              runOrdinal: child.turn.runOrdinal,
+              failureItemOrdinal: 1,
+              status: "failed",
+              failure: {
+                class: "usage_limit",
+                message: "Claude usage limit reached.",
+                code: null,
+                retryable: null,
+                resetAt: DateTime.formatIso(DateTime.add(now, { hours: 20 })),
+              },
+              threadDisposition: "reusable",
+            },
+          ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+          (event) => Queue.offer(child.events, event),
+          { discard: true },
+        );
+        yield* Fiber.join(childFailed);
+        yield* worker.drain();
+
+        const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
+        assert.deepEqual(
+          childAfter.runs.map((run) => [run.status, run.queueHeld ?? null]),
+          [
+            ["failed", null],
+            ["queued", null],
+          ],
+        );
+        const queued = childAfter.runs.find((run) => run.status === "queued");
+        assert.isDefined(queued);
+
+        const scope: McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:task-status-limit"),
+          requestNamespace: "provider-session:task-status-limit",
+          thread: {
+            threadId: parentThreadId,
+            providerSessionId: "provider-session:task-status-limit",
+            providerInstanceId: instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+        const status = yield* service.taskStatus(scope, task.id);
+        assert.isFalse(status.hasPendingChildRuns);
+        assert.notEqual(status.status, "running");
+      }).pipe(Effect.provide(layerTest));
+    }),
+);
+
 // task_cancel promises to stop the task's queued turns in its child thread. A follow-up the
 // parent queued there with t3_thread_send is one of them, and a held leftover blocks
 // "Turn into project" as unfinished work.
