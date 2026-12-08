@@ -16,21 +16,19 @@ import {
 import {
   ChevronRightIcon,
   DownloadIcon,
+  FileQuestion,
   FolderOpenIcon,
   MessageSquarePlusIcon,
   Trash2Icon,
   WrapTextIcon,
   XIcon,
   CheckIcon,
-  Code2Icon,
   CopyIcon,
-  EyeIcon,
-  Table2Icon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { m, type MessageResolver } from "~/i18n/messages";
+import { m } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
@@ -53,10 +51,12 @@ import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import {
   FILE_SURFACE_SUBHEADER_CLASS,
+  FileRenderedViewToggle,
   FileSurfaceAction,
   FileSurfaceFailure,
   FileSurfaceLoading,
   FileSurfaceNotice,
+  FileSurfaceState,
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
@@ -94,19 +94,6 @@ export function ReadOnlySourcePreview(props: { name: string; text: string; wordW
       <SourcePreview {...props} />
     </Suspense>
   );
-}
-
-function renderedToggleLabel(
-  mode: "markdown" | "mermaid" | "html" | "table",
-  rendered: boolean,
-  resolve: MessageResolver,
-): string {
-  if (mode === "mermaid")
-    return rendered ? resolve(msg("Show Mermaid source")) : resolve(msg("Show rendered diagram"));
-  if (mode === "markdown")
-    return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
-  if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
-  return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
 }
 
 export function AttachmentFilePreview(props: {
@@ -478,26 +465,23 @@ export function AttachmentFilePreview(props: {
       onError={setError}
     />
   ) : (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
-      <p className="text-sm font-medium">
-        <T>No preview for this file</T>
-      </p>
-      <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
-        {extension ? (
-          <T>
-            Save it to open in an app that supports <Var>{extension}</Var> files.
-          </T>
-        ) : (
-          <T>Save it to open in an app that supports this format.</T>
-        )}
-      </p>
-      {revealLabel ? (
-        <Button type="button" variant="secondary" size="sm" className="mt-3" onClick={reveal}>
-          <FolderOpenIcon />
-          {revealLabel}
-        </Button>
-      ) : null}
-    </div>
+    <FileSurfaceState
+      icon={<FileQuestion />}
+      title={gt`No preview for this file`}
+      description={
+        extension
+          ? gt`Save it to open in an app that supports ${{ extension }} files.`
+          : gt`Save it to open in an app that supports this format.`
+      }
+      action={
+        revealLabel ? (
+          <Button type="button" variant="secondary" size="sm" onClick={reveal}>
+            <FolderOpenIcon />
+            {revealLabel}
+          </Button>
+        ) : undefined
+      }
+    />
   );
 
   const breadcrumb = (
@@ -531,19 +515,11 @@ export function AttachmentFilePreview(props: {
         </FileSurfaceAction>
       ) : null}
       {renderedMode ? (
-        <FileSurfaceAction
-          label={renderedToggleLabel(renderedMode, rendered, messages)}
-          pressed={rendered}
-          onPress={() => setRendered((value) => !value)}
-        >
-          {rendered ? (
-            <Code2Icon className="size-3.5" />
-          ) : renderedMode === "table" ? (
-            <Table2Icon className="size-3.5" />
-          ) : (
-            <EyeIcon className="size-3.5" />
-          )}
-        </FileSurfaceAction>
+        <FileRenderedViewToggle
+          mode={renderedMode}
+          rendered={rendered}
+          onRenderedChange={setRendered}
+        />
       ) : null}
       {failure === null && (visibleContent || streamsText) ? (
         <FileSurfaceAction

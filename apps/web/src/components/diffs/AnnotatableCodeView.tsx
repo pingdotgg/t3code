@@ -8,6 +8,7 @@ import type {
 } from "@pierre/diffs";
 import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { useGT } from "gt-react";
 import { useState, type ReactNode, type Ref } from "react";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -28,6 +29,7 @@ interface DiffCommentAnnotationEntry {
   range: SelectedLineRange;
   rangeLabel: string;
   text: string;
+  createdAt?: string | undefined;
 }
 
 interface DiffCommentAnnotationGroup {
@@ -100,6 +102,8 @@ interface AnnotatableCodeViewProps {
     fileKey: string,
     collapsed: boolean,
   ) => ReactNode;
+  /** Told each time a comment from this view lands in the composer draft. */
+  onCommentAdded?: (commentId: string) => void;
   onFileCollapsedChange: (fileKey: string, collapsed: boolean) => void;
   /** Git sends no patch for an image, so its row can show the file at this path instead. */
   imagePreviewPath?: (fileDiff: FileDiffMetadata) => string | null;
@@ -128,10 +132,12 @@ export function AnnotatableCodeView({
   renderHeaderMetadata,
   renderHeaderFilenameSuffix,
   renderHeaderPrefix,
+  onCommentAdded,
   onFileCollapsedChange,
   imagePreviewPath,
   renderImagePreview,
 }: AnnotatableCodeViewProps) {
+  const gt = useGT();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
   const reviewComments = useComposerDraftStore(
@@ -182,6 +188,7 @@ export function AnnotatableCodeView({
             range,
             rangeLabel: comment.rangeLabel,
             text: comment.text,
+            createdAt: comment.createdAt,
           });
         }, []);
       const imagePath = imagePreviewPath?.(fileDiff) ?? null;
@@ -234,7 +241,10 @@ export function AnnotatableCodeView({
       range: entry.range,
       text,
     });
-    if (comment) addReviewComment(composerDraftTarget, comment);
+    if (comment) {
+      addReviewComment(composerDraftTarget, { ...comment, createdAt: new Date().toISOString() });
+      onCommentAdded?.(comment.id);
+    }
     setSelectedLines(null);
     setDraft(null);
     setDraftText("");
@@ -311,9 +321,8 @@ export function AnnotatableCodeView({
         if (annotation.metadata.imagePath !== undefined) {
           return renderImagePreview?.(annotation.metadata.imagePath) ?? null;
         }
-        const hasDraft = annotation.metadata.entries.some((entry) => entry.kind === "draft");
         return (
-          <div className={hasDraft ? "py-1" : "divide-y divide-border border-y border-border"}>
+          <div className="flex flex-col gap-2 pt-1.5 pr-3 pb-2 pl-10">
             {annotation.metadata.entries.map((entry) => (
               <DiffCommentAnnotation
                 key={entry.id}
@@ -327,6 +336,10 @@ export function AnnotatableCodeView({
                 ])}
                 kind={entry.kind}
                 rangeLabel={entry.rangeLabel}
+                createdAt={entry.createdAt}
+                // Saved comments here are read back from the composer draft they live in.
+                stateLabel={entry.kind === "comment" ? gt`In composer` : undefined}
+                submitLabel={gt({ context: "button, saves a file comment" })`Done`}
                 text={entry.kind === "draft" ? draftText : entry.text}
                 onTextChange={setDraftText}
                 onCancel={() => removeEntry(entry.id)}

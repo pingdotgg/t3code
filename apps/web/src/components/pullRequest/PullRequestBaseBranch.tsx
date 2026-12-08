@@ -1,4 +1,6 @@
-import type { PullRequestUpdateMethod } from "@t3tools/contracts";
+import { mergeProps } from "@base-ui/react/merge-props";
+import { useRender } from "@base-ui/react/use-render";
+import { type PullRequestUpdateMethod } from "@t3tools/contracts";
 import { T, useGT, plural, part } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -14,6 +16,27 @@ import { PullRequestGlyph } from "./pullRequestIcons";
 interface BaseFreshness {
   readonly behindBy: number | null;
   readonly methods: ReadonlyArray<PullRequestUpdateMethod>;
+}
+
+function PullRequestFreshnessTrigger({
+  className,
+  render,
+  ...props
+}: useRender.ComponentProps<"button">) {
+  return useRender({
+    defaultTagName: "button",
+    render,
+    props: mergeProps<"button">(
+      {
+        type: "button",
+        className: cn(
+          "inline-flex min-w-0 shrink-0 cursor-help items-center gap-1 rounded-sm text-warning-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          className,
+        ),
+      },
+      props,
+    ),
+  });
 }
 
 function PullRequestBaseFreshnessWarning({
@@ -55,23 +78,14 @@ function PullRequestBaseFreshnessWarning({
         openOnHover
         delay={0}
         closeDelay={120}
-        render={
-          <button
-            type="button"
-            aria-label={summary}
-            className={cn(
-              "inline-flex min-w-0 shrink-0 cursor-help items-center gap-1 rounded-sm text-warning-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              className,
-            )}
-          />
-        }
+        render={<PullRequestFreshnessTrigger aria-label={summary} className={className} />}
       >
         {children}
         <TriangleAlertIcon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
       </PopoverTrigger>
       <PopoverPopup align="start" side="bottom" className="max-w-80" padding="compact">
-        <p className="text-xs text-foreground">{summary}</p>
-        <p className="mt-0.5 text-xs text-muted-foreground">
+        <p className="text-meta text-foreground">{summary}</p>
+        <p className="mt-0.5 text-meta text-muted-foreground">
           <T>Changes can be cleanly merged.</T>
         </p>
         {freshness.methods.length > 0 ? (
@@ -104,6 +118,7 @@ export function PullRequestBaseBranch({
   onUpdate,
   hidden = false,
   iconClassName,
+  compact = false,
 }: {
   readonly baseBranch: string;
   readonly freshness: BaseFreshness | null;
@@ -112,6 +127,7 @@ export function PullRequestBaseBranch({
   readonly onUpdate: (method: PullRequestUpdateMethod) => void;
   readonly hidden?: boolean;
   readonly iconClassName?: string;
+  readonly compact?: boolean;
 }) {
   const gt = useGT();
   const label = (
@@ -142,7 +158,14 @@ export function PullRequestBaseBranch({
   return (
     <SharedTooltipTrigger
       render={
-        <span className="inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1">{label}</span>
+        <span
+          className={cn(
+            "inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1",
+            compact && "@max-sm/pr-header:hidden",
+          )}
+        >
+          {label}
+        </span>
       }
       label={stacked ? gt`Stacked on ${{ baseBranch }}` : baseBranch}
     />

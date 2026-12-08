@@ -3,6 +3,10 @@ import { memo } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 
+export function hasNonZeroStat(stat: { additions: number; deletions: number }): boolean {
+  return stat.additions > 0 || stat.deletions > 0;
+}
+
 function formatCompactDiffCount(value: number, decimal: Intl.NumberFormat): string {
   if (value < 1000) return String(value);
   if (value < 999_500) {

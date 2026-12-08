@@ -66,9 +66,11 @@ export const Route = createFileRoute("/_chat/pull-requests")({
     selectedProjectId: Option.getOrUndefined(decodeProjectId(raw.selectedProjectId)),
     selectedHost: searchString(raw.selectedHost, 200),
     selectedEnvironmentId: Option.getOrUndefined(decodeEnvironmentId(raw.selectedEnvironmentId)),
+    // Keep every query as text so a numeric or structured value still searches.
     q:
-      typeof raw.q === "string" && raw.q
-        ? boundPullRequestFilterText(raw.q) || undefined
+      raw.q !== undefined && raw.q !== null && raw.q !== ""
+        ? boundPullRequestFilterText(typeof raw.q === "string" ? raw.q : JSON.stringify(raw.q)) ||
+          undefined
         : undefined,
     draft: raw.draft === "only" || raw.draft === "hide" ? raw.draft : undefined,
     review:

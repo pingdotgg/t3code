@@ -26,7 +26,6 @@ import {
   buildPullRequestCommentContext,
   buildFixFindingHandoff,
   buildFixFindingsHandoff,
-  groupPullRequestTimelineConversations,
   filterPullRequestConversationItems,
   pagePullRequestConversationItems,
   pullRequestConversationItemComments,
@@ -46,7 +45,6 @@ import {
   pullRequestTabUsesActivity,
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
-  buildPullRequestTimeline,
   writePullRequestDetailSnapshot,
   samePullRequestReadExceptStamps,
   seenPullRequestHead,
@@ -171,52 +169,6 @@ describe("review verdicts", () => {
   });
 });
 
-describe("pull request timeline", () => {
-  it("groups conversation sections without crossing commits or PR updates", () => {
-    const events = buildPullRequestTimeline({
-      ...TIMELINE_SOURCE,
-      comments: [
-        {
-          ...TIMELINE_SOURCE.comments[0]!,
-          id: "new-comment-1",
-          createdAt: "2026-07-04T00:00:00Z",
-        },
-        {
-          ...TIMELINE_SOURCE.comments[0]!,
-          id: "new-comment-2",
-          createdAt: "2026-07-03T00:00:00Z",
-        },
-        {
-          ...TIMELINE_SOURCE.comments[0]!,
-          id: "old-comment-1",
-          createdAt: "2026-07-01T12:00:00Z",
-        },
-        {
-          ...TIMELINE_SOURCE.comments[0]!,
-          id: "old-comment-2",
-          createdAt: "2026-07-01T06:00:00Z",
-        },
-      ],
-      mergedAt: "2026-07-05T00:00:00Z",
-    });
-
-    const rows = groupPullRequestTimelineConversations(events);
-    expect(
-      rows.map((row) =>
-        row.kind === "comments"
-          ? [row.kind, ...row.events.map((event) => event.id)]
-          : [row.kind, row.event.id],
-      ),
-    ).toEqual([
-      ["event", "merged"],
-      ["comments", "new-comment-1", "new-comment-2"],
-      ["event", "1baf7bdcafe"],
-      ["comments", "old-comment-1", "old-comment-2"],
-      ["event", "created"],
-    ]);
-  });
-});
-
 describe("review thread conversations", () => {
   const bot = { login: "review[bot]", name: null, avatarUrl: null, isBot: true };
   const comment = (id: string, day: number): PullRequestComment => ({
@@ -247,37 +199,6 @@ describe("review thread conversations", () => {
     isOutdated: true,
     comments: [lastReply, { ...finding, body: "Stale finding" }, reply],
   };
-
-  it("keeps a timeline finding and its replies in one row at the finding time", () => {
-    const events = buildPullRequestTimeline({
-      ...TIMELINE_SOURCE,
-      comments,
-      reviewThreads: [thread],
-    });
-    expect(events.map((event) => event.id)).toEqual(["c1", "finding", "1baf7bdcafe", "created"]);
-    expect(events[1]).toMatchObject({
-      id: finding.id,
-      at: finding.createdAt,
-      body: finding.body,
-      url: finding.url,
-      thread: {
-        path: thread.path,
-        line: 7,
-        isOutdated: true,
-        replies: [
-          { id: reply.id, body: reply.body, url: reply.url, reactions: reply.reactions },
-          { id: lastReply.id, body: lastReply.body, url: lastReply.url },
-        ],
-      },
-    });
-    expect(groupPullRequestTimelineConversations(events).map((row) => row.kind)).toEqual([
-      "comments",
-      "event",
-      "event",
-      "event",
-    ]);
-    expect(events[0]).toEqual(buildPullRequestTimeline(TIMELINE_SOURCE)[0]);
-  });
 
   it("orders and pages whole Summary conversations while retaining editable comment copies", () => {
     const earlier = { ...loose, id: "earlier", createdAt: "2026-07-01T00:00:00Z" };

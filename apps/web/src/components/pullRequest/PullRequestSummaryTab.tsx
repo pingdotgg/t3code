@@ -1,5 +1,8 @@
-import { pullRequestCommentPreview } from "./pullRequestMarkdown.logic";
-import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
+import {
+  parsePullRequestAnchor,
+  pullRequestAnchorMatchesUrl,
+  resolvePullRequestReviewAnchor,
+} from "@t3tools/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -10,18 +13,20 @@ import {
   type PullRequestDetailView,
   type PullRequestRef,
   type PullRequestConversationThread,
+  type PullRequestReviewThread,
   type ScopedThreadRef,
   pullRequestConversationThreads,
+  type PullRequestThreadCommentsResult,
 } from "@t3tools/contracts";
 import {
   ArrowDownUpIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
+  CornerDownRightIcon,
   HammerIcon,
   ListFilterIcon,
   MessageSquarePlusIcon,
+  RefreshCwIcon,
   TagIcon,
-  UsersIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, Var, plural, part, select, type Msg } from "gt-react";
@@ -40,11 +45,7 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
-import { LRUCache } from "~/lib/lruCache";
-import { useOpenLink } from "~/browser/useOpenLink";
 import { RelativeTime } from "~/components/RelativeTime";
-import { useClientSettings } from "~/hooks/useSettings";
-import { formatFullTimestamp } from "~/timestampFormat";
 
 import { Button } from "../ui/button";
 import { PullRequestEditButton } from "./PullRequestEditButton";
@@ -58,29 +59,26 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { toastManager } from "../ui/toast";
+import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   PullRequestActorLabel,
-  PullRequestCheckStatusIcon,
-  pullRequestCheckStatusLabel,
   PullRequestLabelChip,
   PullRequestReviewOutcomeBadge,
-  pullRequestReviewOutcomeLabel,
-  PullRequestReviewOutcomeAvatarBadge,
-  pullRequestReviewOutcomeRingClassName,
-  pullRequestReviewOutcomeStaleLabel,
 } from "./pullRequestPresentation";
 import { PullRequestLabelPicker } from "./PullRequestLabelPicker";
-import { PullRequestReviewerPicker } from "./PullRequestReviewerPicker";
+import { ReviewThreadCard } from "./PullRequestReviewAnnotation";
 import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
 import {
   filterPullRequestConversationItems,
   isPullRequestCommentFinished,
-  latestPullRequestReviewOutcomes,
   orderPullRequestComments,
   pagePullRequestConversationItems,
+  pullRequestBodyPreview,
   pullRequestConversationItemComments,
   pullRequestConversationItems,
+  pullRequestConversationSummary,
   pullRequestFindingKey,
   pullRequestReviewOutcome,
   visibleBody,
@@ -91,15 +89,23 @@ import {
 import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
+  canResolvePullRequestThread,
   descriptionDraftInForce,
   settleDescriptionSave,
   startDescriptionSave,
   type DescriptionDraft,
 } from "@t3tools/client-runtime/pull-request-editing";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+import { pullRequestAttachments } from "./pullRequestMarkdown.logic";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
+import {
+  openSummaryParts,
+  PullRequestCommentTime,
+  PullRequestResolvedThreadRow,
+  PullRequestReviewEntry,
+} from "./PullRequestQuietEntries";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import {
   type PullRequestCompletionScope,
@@ -110,13 +116,8 @@ import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
-
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
-
-function reviewerKey(login: string): string {
-  return login.toLowerCase();
-}
 
 function CommentIdentity({
   comment,
@@ -127,50 +128,23 @@ function CommentIdentity({
   detail: PullRequestDetailView;
   threadRef: ScopedThreadRef | null;
 }) {
-  const gt = useGT();
-  const openLink = useOpenLink(threadRef);
-  const url = comment.url;
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const actor = comment.author;
   const profileUrl = actor
     ? sourceControlClients.get(detail.provider).authorProfileUrl(actor, detail.url)
     : null;
   return (
-    <h2 className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
+    <h2 className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1 text-meta">
       <PullRequestActorLabel
         actor={actor}
         profileUrl={profileUrl}
         threadRef={threadRef}
         className="max-w-full"
       />
-      <SharedTooltipTrigger
-        render={
-          url ? (
-            <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-muted-foreground hover:text-foreground hover:underline"
-              onClick={(event) => {
-                event.preventDefault();
-                void openLink(url, { event }).catch(console.error);
-              }}
-            />
-          ) : (
-            <span className="text-muted-foreground" />
-          )
-        }
-        label={
-          <span className="flex flex-col gap-0.5">
-            <span>{formatFullTimestamp(comment.createdAt, timestampFormat)}</span>
-            {url ? <span>{gt`Open comment on host`}</span> : null}
-          </span>
-        }
-      >
-        <time dateTime={comment.createdAt}>
-          <RelativeTime timestamp={comment.createdAt} />
-        </time>
-      </SharedTooltipTrigger>
+      <PullRequestCommentTime
+        createdAt={comment.createdAt}
+        url={comment.url}
+        threadRef={threadRef}
+      />
     </h2>
   );
 }
@@ -186,7 +160,7 @@ function CommentLocation({
   if (!path) return null;
   const label = `${path}${thread?.line ? `:${thread.line}` : ""}`;
   return (
-    <div className="mt-2 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+    <div className="mt-2 flex min-w-0 items-center gap-2 text-meta text-muted-foreground">
       <SharedTooltipTrigger render={<span className="truncate font-mono" />} label={label}>
         {label}
       </SharedTooltipTrigger>
@@ -228,7 +202,9 @@ function CommentBody({
   comment,
   editing,
   className,
+  revealCount = 0,
 }: {
+  revealCount?: number;
   comment: PullRequestComment;
   editing: CommentEditing;
   className?: string | undefined;
@@ -254,6 +230,7 @@ function CommentBody({
     <div className={cn("flex items-start gap-1", className)}>
       <PullRequestCommentBody
         key={comment.id}
+        revealCount={revealCount}
         expandedKey={`${editing.viewKey}:${comment.id}`}
         className="min-w-0 flex-1"
         text={comment.body}
@@ -302,98 +279,24 @@ function AddToChatButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-// Right-panel tabs unmount when switched away, so an opened card outlives the component.
-const openConversations = new LRUCache<boolean>(256, 64 * 1024);
-
-function CollapsedComment({
-  comment,
-  editing,
-  label,
-  body,
-  reactionBar,
-  resolveButton,
-  detail,
-  thread,
-  replyCount = 0,
-  replies = null,
-  moreReplies = null,
-  onAddToChat,
-  openKey,
-}: {
-  comment: PullRequestComment;
-  editing: CommentEditing;
-  label: string;
-  body: string | null;
-  reactionBar: ReactNode;
-  resolveButton: ReactNode;
-  detail: PullRequestDetailView;
-  thread: PullRequestConversationThread | undefined;
-  replyCount?: number;
-  replies?: ReactNode;
-  moreReplies?: ReactNode;
-  onAddToChat?: (() => void) | undefined;
-  openKey: string;
-}) {
+function AddToChatIconButton({ onClick }: { onClick: () => void }) {
   const gt = useGT();
-  const [open, setOpenState] = useState(() => openConversations.get(openKey) ?? false);
-  const setOpen = (next: boolean) => {
-    openConversations.set(openKey, next, 8 + openKey.length * 2);
-    setOpenState(next);
-  };
-  const statusTriggerRef = useRef<HTMLButtonElement>(null);
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <article className="group rounded-card border border-border surface-card [contain-intrinsic-block-size:44px] [content-visibility:auto]">
-        <div className="p-3">
-          <div className="flex flex-wrap items-baseline gap-2">
-            <CommentIdentity comment={comment} detail={detail} threadRef={editing.threadRef} />
-            {replyCount > 0 ? (
-              <span className="shrink-0 py-1 text-xs text-muted-foreground">
-                {gt`${plural(
-                  { count: replyCount },
-                  {
-                    one: part`${{ count: replyCount }} reply`,
-                    other: part`${{ count: replyCount }} replies`,
-                  },
-                )}`}
-              </span>
-            ) : null}
-            {/* Collapsed, the status label already says "Resolved". It goes before the
-                trigger so opening doesn't shift the trigger out from under the cursor. */}
-            {open ? resolveButton : null}
-            <CollapsibleTrigger ref={statusTriggerRef} variant="muted">
-              {label}
-              <ChevronDownIcon
-                aria-hidden
-                className={cn("size-3.5 transition-transform", open && "rotate-180")}
-              />
-            </CollapsibleTrigger>
-            {onAddToChat ? <AddToChatButton onClick={onAddToChat} /> : null}
-            {reactionBar}
-          </div>
-          <CommentLocation comment={comment} thread={thread} />
-          {!open && body ? (
-            <CollapsibleTrigger
-              className="mt-2 block w-full truncate text-left text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => statusTriggerRef.current?.focus({ preventScroll: true })}
-            >
-              {pullRequestCommentPreview(body, detail.provider)}
-            </CollapsibleTrigger>
-          ) : null}
-        </div>
-        <CollapsiblePanel>
-          {open ? (
-            <div className="px-3 pb-3">
-              {body === null && !editing.canEdit(comment) ? null : (
-                <CommentBody className="mt-2" comment={comment} editing={editing} />
-              )}
-              {replies ? <div className="mt-3">{replies}</div> : null}
-            </div>
-          ) : null}
-        </CollapsiblePanel>
-        {moreReplies ? <div className="px-3 pb-3">{moreReplies}</div> : null}
-      </article>
-    </Collapsible>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={gt`Add to chat`}
+            onClick={onClick}
+          />
+        }
+      >
+        <MessageSquarePlusIcon className="size-3" />
+      </TooltipTrigger>
+      <TooltipPopup>{gt`Add to chat`}</TooltipPopup>
+    </Tooltip>
   );
 }
 
@@ -407,7 +310,7 @@ export function PullRequestMetaRow({
   children: ReactNode;
 }) {
   return (
-    <div className="grid min-h-7 min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 text-xs sm:min-h-6">
+    <div className="grid min-h-7 min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 text-meta sm:min-h-6">
       <span className="flex items-center gap-1.5 text-muted-foreground">
         {icon}
         {label}
@@ -417,12 +320,11 @@ export function PullRequestMetaRow({
   );
 }
 
-// Right-panel tabs unmount when switched away, so section open state outlives the component.
-const openSections = new LRUCache<boolean>(256, 64 * 1024);
-
 export function PullRequestSection({
   title,
   name,
+  count,
+  meta,
   openKey,
   defaultOpen = true,
   keepMounted = false,
@@ -433,6 +335,10 @@ export function PullRequestSection({
   title: string;
   /** Stable key for links that reveal this section, since the title is translated. */
   name?: string;
+  /** A number beside the title, such as how many remarks the conversation holds. */
+  count?: number | undefined;
+  /** A quiet summary at the heading's far end. */
+  meta?: ReactNode;
   openKey?: string;
   defaultOpen?: boolean;
   keepMounted?: boolean;
@@ -443,13 +349,13 @@ export function PullRequestSection({
 }) {
   // A reveal opens at once: the opening animation would move what was just scrolled to.
   const [open, setOpen] = useState<boolean | "revealed">(() =>
-    openKey === undefined ? defaultOpen : (openSections.get(openKey) ?? defaultOpen),
+    openKey === undefined ? defaultOpen : (openSummaryParts.get(openKey) ?? defaultOpen),
   );
   const [seenRevealCount, setSeenRevealCount] = useState(0);
   if (revealCount !== seenRevealCount) {
     setSeenRevealCount(revealCount);
     if (revealCount > seenRevealCount) {
-      if (openKey !== undefined) openSections.set(openKey, true, 8 + openKey.length * 2);
+      if (openKey !== undefined) openSummaryParts.set(openKey, true, 8 + openKey.length * 2);
       setOpen("revealed");
     }
   }
@@ -470,7 +376,7 @@ export function PullRequestSection({
         if (target !== null) scroller.scrollTop = target;
       }
     }
-    if (openKey !== undefined) openSections.set(openKey, nextOpen, 8 + openKey.length * 2);
+    if (openKey !== undefined) openSummaryParts.set(openKey, nextOpen, 8 + openKey.length * 2);
     setOpen(nextOpen);
   };
   return (
@@ -482,10 +388,15 @@ export function PullRequestSection({
     >
       <div
         ref={headingRef}
-        className="sticky top-0 z-10 flex w-full items-center bg-background pr-4"
+        className="sticky top-0 z-10 flex w-full items-center bg-(--code-surface) pr-4"
       >
-        <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1.5 px-4 py-3 text-left text-xs font-medium text-muted-foreground hover:text-foreground">
+        <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1.5 px-4 py-3 text-left text-label text-foreground">
           <span>{title}</span>
+          {count !== undefined ? (
+            <span className="font-normal tabular-nums text-muted-foreground">
+              {count.toLocaleString()}
+            </span>
+          ) : null}
           <ChevronRightIcon
             aria-hidden
             className={cn(
@@ -494,6 +405,9 @@ export function PullRequestSection({
             )}
           />
         </CollapsibleTrigger>
+        {meta ? (
+          <span className="shrink-0 truncate text-meta text-muted-foreground">{meta}</span>
+        ) : null}
         {actions}
       </div>
       <CollapsiblePanel keepMounted={keepMounted} animate={open !== "revealed"}>
@@ -522,26 +436,26 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   revealUrl,
   onRevealSettled,
   scrollerRef,
+  readiness,
   environmentId,
   threadRef,
   reference,
   detail,
   observedAt,
   activityPending,
-  checksStale = false,
   activityError,
   pendingFinding,
   fixFindingLabel: requestedFixFindingLabel,
-  fixCheckLabel: requestedFixCheckLabel,
   onFixFinding,
   onAddToChat,
   onRefresh,
-  onRefreshChecks = onRefresh,
 }: {
   /** A clicked link to scroll to, until onRevealSettled reports it shown. */
   revealUrl?: string | undefined;
   onRevealSettled?: ((revealUrl: string) => void) | undefined;
-  scrollerRef: (node: HTMLDivElement | null) => void;
+  scrollerRef?: (node: HTMLDivElement | null) => void;
+  /** The readiness card: checks, reviews and conflicts over the merge. Built by the panel. */
+  readiness?: ReactNode;
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef | null;
   reference: PullRequestRef;
@@ -549,22 +463,17 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   /** When the detail was last read; the detail itself keeps its older stamp across refreshes. */
   observedAt: number | undefined;
   activityPending: boolean;
-  checksStale?: boolean;
   activityError: string | null;
   pendingFinding?: string | null;
   fixFindingLabel?: string;
-  fixCheckLabel?: string;
   onFixFinding?: (finding: PullRequestFinding) => void;
   /** Absent where there is no composer beside the panel to add a remark to. */
   onAddToChat?: (subject: PullRequestChatSubject) => void;
   onRefresh: () => void;
-  onRefreshChecks?: () => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
   const fixFindingLabel = requestedFixFindingLabel ?? gt`Fix in a thread`;
-  const fixCheckLabel =
-    requestedFixCheckLabel ?? gt({ context: "verb, fix a review finding" })`Fix`;
   const terminology = sourceControlClients.get(detail.provider).changeRequest;
   const viewKey = `${environmentId}:${detail.url}`;
   const rememberView = (patch: Partial<SummaryView>) => {
@@ -589,25 +498,78 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     DEFAULT_COMMENT_FILTER,
     CommentFilterSchema,
   );
+  const location = parsePullRequestAnchor(revealUrl);
+  const [linked, setLinked] = useState<{ url: string; anchor: string; count: number } | null>(null);
+  const [seenRevealUrl, setSeenRevealUrl] = useState<string | undefined>(undefined);
+  if (revealUrl !== seenRevealUrl) {
+    setSeenRevealUrl(revealUrl);
+    if (location?.kind === "timeline") {
+      setLinked({ url: detail.url, anchor: location.anchor, count: (linked?.count ?? 0) + 1 });
+    }
+  }
+  const linkedAnchor =
+    linked?.url === detail.url
+      ? resolvePullRequestReviewAnchor(
+          linked.anchor,
+          detail.comments,
+          pullRequestConversationThreads(detail),
+        )
+      : null;
+  const matchesLink = (url: string | null) =>
+    linkedAnchor !== null && pullRequestAnchorMatchesUrl(linkedAnchor, url);
+  const itemMatchesLink = (item: PullRequestConversationItem) =>
+    pullRequestConversationItemComments(item).some((comment) => matchesLink(comment.url));
   const items = pullRequestConversationItems(
     detail.comments,
     pullRequestConversationThreads(detail),
   );
-  const filteredItems = filterPullRequestConversationItems(items, commentFilter);
   const commentCount = items.reduce(
     (count, item) => count + pullRequestConversationItemComments(item).length,
     0,
   );
+  // Filter whole conversations before promoting open threads, keeping human replies to bots.
+  const filtered = new Set(filterPullRequestConversationItems(items, commentFilter));
+  const filteredItems = items.filter((item) => filtered.has(item) || itemMatchesLink(item));
   const filteredOutCount =
     commentCount -
     filteredItems.reduce(
       (count, item) => count + pullRequestConversationItemComments(item).length,
       0,
     );
-  const { shown: recentItems, hidden: hiddenConversationCount } = pagePullRequestConversationItems(
-    filteredItems,
-    shownConversations,
+  const conversation = pullRequestConversationSummary(detail);
+  const pinnedIds = new Set(conversation.changeRequests.map((entry) => entry.comment.id));
+  // A dismissed root belongs with the collapsed talk even if its thread is unresolved.
+  const openThreadIds = new Set(
+    filteredItems.flatMap((item) =>
+      item.kind === "thread" && !isPullRequestCommentFinished(item.root, item.thread)
+        ? [item.id]
+        : [],
+    ),
   );
+  const openThreads = conversation.openThreads.filter((thread) => openThreadIds.has(thread.id));
+  const promotedIds = new Set(openThreads.map((thread) => thread.id));
+  const talkItems = filteredItems.filter((item) =>
+    item.kind === "thread" ? !promotedIds.has(item.id) : !pinnedIds.has(item.id),
+  );
+  // Open threads lead, but share the same mounting budget as the remaining conversation.
+  const pagedOpenThreads = openThreads.slice(0, shownConversations);
+  const linkedOpenThread = openThreads.find((thread) =>
+    thread.comments.some((comment) => matchesLink(comment.url)),
+  );
+  const visibleOpenThreads =
+    linkedOpenThread && !pagedOpenThreads.includes(linkedOpenThread)
+      ? [...pagedOpenThreads, linkedOpenThread]
+      : pagedOpenThreads;
+  const page = pagePullRequestConversationItems(
+    talkItems,
+    Math.max(0, shownConversations - pagedOpenThreads.length),
+  );
+  const linkedTalkItem = talkItems.find(itemMatchesLink);
+  const extraLinkedItem =
+    linkedTalkItem && !page.shown.includes(linkedTalkItem) ? linkedTalkItem : null;
+  const recentItems = extraLinkedItem ? [...page.shown, extraLinkedItem] : page.shown;
+  const hiddenTalkCount = page.hidden - (extraLinkedItem ? 1 : 0);
+  const hiddenConversationCount = openThreads.length - visibleOpenThreads.length + hiddenTalkCount;
   const [commentOrder, setCommentOrder] = useState(
     () => summaryViewByScopeKey.get(viewKey)?.order ?? "newest",
   );
@@ -623,51 +585,39 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         {gt`${plural(
           { count: hiddenConversationCount },
           {
-            one: part`Show ${{ shown: Math.min(hiddenConversationCount, COMMENT_PAGE) }} older conversation (${{ count: hiddenConversationCount }} hidden)`,
-            other: part`Show ${{ shown: Math.min(hiddenConversationCount, COMMENT_PAGE) }} older conversations (${{ count: hiddenConversationCount }} hidden)`,
+            one: part`Show ${{ shown: Math.min(hiddenConversationCount, COMMENT_PAGE) }} more conversation (${{ count: hiddenConversationCount }} hidden)`,
+            other: part`Show ${{ shown: Math.min(hiddenConversationCount, COMMENT_PAGE) }} more conversations (${{ count: hiddenConversationCount }} hidden)`,
           },
         )}`}
       </Button>
     ) : null;
-  // Verdicts outside the visible comment window still count.
-  const reviewOutcomes = latestPullRequestReviewOutcomes(detail.comments, detail.commits);
-  // Host login casing varies; normalize to preserve verdicts and deduplicate reviewers.
-  const outcomeByLogin = new Map(
-    reviewOutcomes.flatMap((entry) =>
-      entry.actor ? [[reviewerKey(entry.actor.login), entry] as const] : [],
-    ),
-  );
-  // Hosts remove reviewed actors from requests; include submitted verdicts.
-  const reviewerEntries = [
-    ...detail.reviewers.map((actor) => ({
-      key: actor.login,
-      actor,
-      outcome: outcomeByLogin.get(reviewerKey(actor.login))?.outcome ?? null,
-      stale: outcomeByLogin.get(reviewerKey(actor.login))?.stale ?? false,
-    })),
-    ...reviewOutcomes
-      .filter(
-        (entry) =>
-          !detail.reviewers.some(
-            (actor) =>
-              entry.actor !== null && reviewerKey(actor.login) === reviewerKey(entry.actor.login),
-          ),
-      )
-      .map((entry) => ({
-        key: entry.key,
-        actor: entry.actor,
-        outcome: entry.outcome,
-        stale: entry.stale,
-      })),
-  ];
-
-  const openLink = useOpenLink(threadRef);
-  const openCheck = (url: string) => {
-    void openLink(url).catch((error: unknown) => {
-      console.error(error);
-      toastManager.add({ type: "error", title: m(msg("Unable to open check details")) });
-    });
+  const replyToThread = useAtomCommand(pullRequestEnvironment.replyToThread, {
+    reportFailure: false,
+  });
+  const setThreadResolution = useAtomCommand(pullRequestEnvironment.setThreadResolution, {
+    reportFailure: false,
+  });
+  const loadThreadComments = useAtomCommand(pullRequestEnvironment.threadComments, {
+    reportFailure: false,
+  });
+  const [threadPending, setThreadPending] = useState(false);
+  const runThreadCommand = async (
+    label: string,
+    run: () => Promise<{ readonly _tag: string }>,
+  ): Promise<boolean> => {
+    if (threadPending) return false;
+    setThreadPending(true);
+    const result = await run();
+    setThreadPending(false);
+    if (result._tag === "Failure") {
+      toastManager.add({ type: "error", title: label });
+      return false;
+    }
+    onRefresh();
+    return true;
   };
+  const canReplyToThreads = detail.capabilities.review.reply && detail.viewerPermissions.comment;
+  const canResolveThreads = detail.capabilities.review.resolve && detail.viewerPermissions.resolve;
 
   const update = useAtomCommand(pullRequestEnvironment.update, { reportFailure: false });
   const updateComment = useAtomCommand(pullRequestEnvironment.updateComment, {
@@ -695,7 +645,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const editingCommentId = commentScope?.pullRequest === detail.url ? commentScope.commentId : null;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const location = parsePullRequestAnchor(revealUrl);
   const nextChecksReveal = location?.kind === "checks" ? 1 : 0;
   const nextDescriptionReveal = location?.kind === "summary" && location.anchor !== "top" ? 1 : 0;
   const [reveals, setReveals] = useState(() => ({
@@ -732,6 +681,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     let target: HTMLElement | null | undefined;
     if (location?.kind === "checks") {
       target = root.querySelector<HTMLElement>('[data-pull-request-summary-section="checks"]');
+    } else if (location?.kind === "timeline") {
+      target = root.querySelector<HTMLElement>("[data-pr-link-target=true]");
     } else if (location?.kind === "summary") {
       if (location.anchor === "top") {
         stopHolding.current?.();
@@ -761,8 +712,19 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to a linked section, description or heading once it renders
   useEffect(() => {
     revealSummary();
+  }, [
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- retries once the description markdown renders, including after its editor closes
-  }, [revealUrl, description, checksReveals, descriptionReveals, editingDescription]);
+    revealUrl,
+    description,
+    checksReveals,
+    descriptionReveals,
+    editingDescription,
+    linked,
+    detail.comments,
+    detail.reviewThreads,
+    detail.overviewThreads,
+    activityPending,
+  ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Summary back at the scroll position it left, before paint
   useLayoutEffect(() => {
     const scrollTop = summaryViewByScopeKey.get(viewKey)?.scrollTop ?? 0;
@@ -833,7 +795,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
 
   const reactionBarFor = (comment: PullRequestComment) => (
     <PullRequestReactionBar
-      className="ml-auto justify-end"
+      className="justify-start"
       reactions={comment.reactions ?? []}
       canReact={canReactPullRequestComment(detail, comment)}
       subjectId={comment.id}
@@ -857,7 +819,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const renderCommentCard = (
     comment: PullRequestComment,
     thread: PullRequestConversationThread | undefined,
-    { reply = false }: { reply?: boolean } = {},
+    { reply = false, footer }: { reply?: boolean; footer?: ReactNode } = {},
   ) => {
     const body = visibleBody(comment.body);
     const outcome = pullRequestReviewOutcome(comment.reviewState);
@@ -876,10 +838,12 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     return (
       <article
         key={`${detail.url}:${comment.id}`}
-        className="group rounded-card border border-border surface-card [contain-intrinsic-block-size:160px] [content-visibility:auto]"
+        data-pr-link-target={matchesLink(comment.url) || undefined}
+        tabIndex={matchesLink(comment.url) ? -1 : undefined}
+        className="group data-[pr-link-target=true]:ring-1 data-[pr-link-target=true]:ring-inset data-[pr-link-target=true]:ring-primary/40 rounded-xl surface-panel py-2.5 [contain-intrinsic-block-size:160px] [content-visibility:auto]"
       >
-        <div className="flex flex-wrap items-baseline gap-2 rounded-t-card surface-selected-soft px-3 py-2.5">
-          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-1.5 px-3">
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-2 text-meta text-muted-foreground">
             <CommentIdentity comment={comment} detail={detail} threadRef={threadRef} />
             {outcome ? (
               <PullRequestReviewOutcomeBadge outcome={outcome} />
@@ -909,7 +873,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           {onAddToChat && chat !== null ? (
             <AddToChatButton onClick={() => onAddToChat(chat)} />
           ) : null}
-          {reactionBarFor(comment)}
         </div>
         {reply ? null : (
           <div className="px-3">
@@ -917,11 +880,194 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           </div>
         )}
         {body === null && !canEditPullRequestComment(detail, comment) ? null : (
-          <CommentBody className="px-3 py-3" comment={comment} editing={commentEditing} />
+          <CommentBody
+            revealCount={matchesLink(comment.url) ? (linked?.count ?? 0) : 0}
+            className="mt-2 px-3"
+            comment={comment}
+            editing={commentEditing}
+          />
         )}
+        <div className="mt-2 flex px-3">{reactionBarFor(comment)}</div>
+        {footer}
       </article>
     );
   };
+
+  const renderReview = (comment: PullRequestComment, footer?: ReactNode) => {
+    const body = visibleBody(comment.body);
+    const outcome = pullRequestReviewOutcome(comment.reviewState);
+    const finding: PullRequestFinding | null =
+      outcome === "approved" || body === null ? null : { kind: "comment", comment };
+    const chat = chatSubject(comment, undefined);
+    const reactions = comment.reactions ?? [];
+    const hasDetail = body !== null || commentEditing.canEdit(comment) || reactions.length > 0;
+    const actor = comment.author;
+    return (
+      <div
+        key={`${detail.url}:${comment.id}:${matchesLink(comment.url) ? linked?.count : 0}`}
+        data-pr-link-target={matchesLink(comment.url) || undefined}
+        tabIndex={matchesLink(comment.url) ? -1 : undefined}
+        className="data-[pr-link-target=true]:ring-1 data-[pr-link-target=true]:ring-inset data-[pr-link-target=true]:ring-primary/40"
+      >
+        <PullRequestReviewEntry
+          defaultOpen={matchesLink(comment.url)}
+          actor={actor}
+          profileUrl={
+            actor
+              ? sourceControlClients.get(detail.provider).authorProfileUrl(actor, detail.url)
+              : null
+          }
+          createdAt={comment.createdAt}
+          url={comment.url}
+          threadRef={threadRef}
+          outcome={outcome}
+          stateLabel={
+            comment.reviewState
+              ? reviewStateLabel(comment.reviewState, resolve).toLowerCase()
+              : gt({ context: "review state, lowercase, follows the reviewer's name" })`reviewed`
+          }
+          preview={body === null ? null : pullRequestBodyPreview(body)}
+          action={
+            <>
+              {onAddToChat && chat !== null ? (
+                <AddToChatIconButton onClick={() => onAddToChat(chat)} />
+              ) : null}
+              {onFixFinding && finding ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        aria-label={fixFindingLabel}
+                        disabled={pendingFinding !== null && pendingFinding !== undefined}
+                        onClick={() => onFixFinding(finding)}
+                      />
+                    }
+                  >
+                    <HammerIcon className="size-3" />
+                  </TooltipTrigger>
+                  <TooltipPopup>
+                    {pendingFinding === pullRequestFindingKey(finding)
+                      ? gt`Preparing...`
+                      : fixFindingLabel}
+                  </TooltipPopup>
+                </Tooltip>
+              ) : null}
+            </>
+          }
+        >
+          {hasDetail ? (
+            <>
+              {body === null && !commentEditing.canEdit(comment) ? null : (
+                <CommentBody
+                  revealCount={matchesLink(comment.url) ? (linked?.count ?? 0) : 0}
+                  comment={comment}
+                  editing={commentEditing}
+                />
+              )}
+              <div className="mt-2 flex">{reactionBarFor(comment)}</div>
+            </>
+          ) : null}
+        </PullRequestReviewEntry>
+        {footer}
+      </div>
+    );
+  };
+
+  const renderThreadCard = (thread: PullRequestReviewThread) => (
+    <ReviewThreadCard
+      // Named with the pull request too: a thread id is the host's own.
+      key={`${detail.url}:${thread.id}:${thread.comments.some((comment) => matchesLink(comment.url)) ? linked?.count : 0}`}
+      standalone
+      revealAnchor={linkedAnchor}
+      thread={thread}
+      workspaceRoot={detail.workspaceRoot}
+      completionScope={completionScope}
+      canReply={canReplyToThreads}
+      canResolve={canResolveThreads && canResolvePullRequestThread(detail, thread)}
+      canReact={detail.capabilities.reactions === true}
+      environmentId={environmentId}
+      threadRef={threadRef}
+      reference={reference}
+      pending={threadPending}
+      fixPending={pendingFinding === pullRequestFindingKey({ kind: "thread", thread })}
+      fixLabel={fixFindingLabel}
+      {...(onFixFinding ? { onFix: () => onFixFinding({ kind: "thread", thread }) } : {})}
+      onLoadMore={async (cursor): Promise<PullRequestThreadCommentsResult | null> => {
+        const result = await loadThreadComments({
+          environmentId,
+          input: { ...reference, threadId: thread.id, cursor },
+        });
+        if (result._tag === "Failure") {
+          toastManager.add({ type: "error", title: m(msg("More comments could not be loaded")) });
+          return null;
+        }
+        return result.value;
+      }}
+      onReply={(body) =>
+        runThreadCommand(m(msg("Reply could not be posted")), () =>
+          replyToThread({ environmentId, input: { ...reference, threadId: thread.id, body } }),
+        )
+      }
+      canEditComment={(comment) =>
+        canEditPullRequestComment(detail, {
+          author: comment.author,
+          kind: "review-comment",
+          canEdit: comment.canEdit,
+        })
+      }
+      onEditComment={(commentId, body) =>
+        runThreadCommand(m(msg("The comment could not be saved")), () =>
+          updateComment({
+            environmentId,
+            input: { ...reference, commentId, kind: "review-comment", body },
+          }),
+        )
+      }
+      onToggleResolved={() =>
+        void runThreadCommand(m(msg("The conversation could not be updated")), () =>
+          setThreadResolution({
+            environmentId,
+            input: { ...reference, threadId: thread.id, resolved: !thread.isResolved },
+          }),
+        )
+      }
+      onReacted={onRefresh}
+    />
+  );
+
+  const changeRequestCount = conversation.changeRequests.length;
+  const unresolvedCount = openThreads.length;
+  const conversationMeta =
+    activityPending || activityError ? null : (
+      <span className="flex flex-col items-end gap-0.5">
+        {[
+          changeRequestCount > 0
+            ? gt({ context: "reviews that requested changes" })`${plural(
+                { count: changeRequestCount },
+                {
+                  one: part`${{ count: changeRequestCount }} change request`,
+                  other: part`${{ count: changeRequestCount }} change requests`,
+                },
+              )}`
+            : null,
+          unresolvedCount > 0
+            ? gt({ context: "review threads" })`${plural(
+                { count: unresolvedCount },
+                {
+                  one: part`${{ count: unresolvedCount }} unresolved`,
+                  other: part`${{ count: unresolvedCount }} unresolved`,
+                },
+              )}`
+            : null,
+        ]
+          .filter(Boolean)
+          .map((fact) => (
+            <span key={fact}>{fact}</span>
+          ))}
+      </span>
+    );
 
   const renderItem = (item: PullRequestConversationItem) => {
     const comment = item.kind === "comment" ? item.comment : item.root;
@@ -936,32 +1082,41 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       item.kind === "thread" && item.hasMoreReplies ? (
         <PullRequestMoreReplies {...item} threadRef={threadRef} />
       ) : null;
-    if (isPullRequestCommentFinished(comment, thread)) {
-      const chat = chatSubject(comment, thread);
+    if (item.kind === "thread" && isPullRequestCommentFinished(comment, thread)) {
+      const chat = chatSubject(comment, item.thread);
       return (
-        <CollapsedComment
-          key={`${detail.url}:${item.kind}:${item.id}`}
-          comment={comment}
-          editing={commentEditing}
-          detail={detail}
-          thread={thread}
-          label={
-            thread?.isResolved
-              ? gt({ context: "review thread state" })`Resolved`
-              : gt`Review dismissed`
-          }
-          body={visibleBody(comment.body)}
-          replyCount={item.kind === "thread" ? item.replies.length + item.moreReplies : 0}
-          replies={replies}
-          moreReplies={moreReplies}
-          onAddToChat={onAddToChat && chat !== null ? () => onAddToChat(chat) : undefined}
-          reactionBar={reactionBarFor(comment)}
-          resolveButton={resolveButtonFor(thread)}
+        <PullRequestResolvedThreadRow
+          key={`${detail.url}:thread:${item.id}:${itemMatchesLink(item) ? linked?.count : 0}`}
+          defaultOpen={itemMatchesLink(item)}
           openKey={`${commentEditing.viewKey}:${item.kind}:${item.id}`}
-        />
+          path={item.thread.path}
+          line={item.thread.line}
+          outdated={item.thread.isOutdated}
+          dismissed={!item.thread.isResolved}
+          commentCount={item.thread.commentCount ?? item.replies.length + 1 + item.moreReplies}
+          action={
+            onAddToChat && chat !== null ? (
+              <AddToChatIconButton onClick={() => onAddToChat(chat)} />
+            ) : null
+          }
+        >
+          {item.thread.path === null ? (
+            <div className="space-y-2">
+              {renderCommentCard(comment, item.thread)}
+              {replies}
+              {moreReplies}
+            </div>
+          ) : (
+            renderThreadCard(item.thread)
+          )}
+        </PullRequestResolvedThreadRow>
       );
     }
-    if (item.kind === "comment") return renderCommentCard(comment, undefined);
+    if (item.kind === "comment") {
+      return comment.kind === "review"
+        ? renderReview(comment)
+        : renderCommentCard(comment, undefined);
+    }
     return (
       <div key={`${detail.url}:thread:${item.id}`} className="space-y-2">
         {renderCommentCard(comment, thread)}
@@ -971,11 +1126,13 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     );
   };
 
+  const attachments = pullRequestAttachments(detail.body);
+
   return (
     <div
       ref={(node) => {
         scrollRef.current = node;
-        scrollerRef(node);
+        scrollerRef?.(node);
       }}
       onScroll={(event) => {
         if (!restoringScroll.current) rememberView({ scrollTop: event.currentTarget.scrollTop });
@@ -985,110 +1142,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       className="h-full overflow-y-auto outline-none"
       data-pull-request-summary-scroll
     >
-      <section className="px-4 pt-2.5 pb-1">
-        <div className="space-y-2">
-          <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt`Reviewers`}>
-            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-              {reviewerEntries.length === 0 ? (
-                <span className="text-muted-foreground">
-                  <T context="no reviewers">None</T>
-                </span>
-              ) : (
-                <span className="flex items-center -space-x-1">
-                  {reviewerEntries.map((entry) => {
-                    const login = entry.actor?.login ?? "ghost";
-                    const named =
-                      entry.actor?.name && entry.actor.name !== login
-                        ? `${entry.actor.name} (@${login})`
-                        : login;
-                    return (
-                      <SharedTooltipTrigger
-                        key={entry.key}
-                        render={
-                          <span
-                            className={cn(
-                              "relative rounded-full hover:z-10",
-                              entry.outcome
-                                ? pullRequestReviewOutcomeRingClassName(entry.outcome, entry.stale)
-                                : undefined,
-                            )}
-                          />
-                        }
-                        label={
-                          entry.outcome
-                            ? `${named}: ${
-                                entry.stale
-                                  ? pullRequestReviewOutcomeStaleLabel(entry.outcome, resolve)
-                                  : pullRequestReviewOutcomeLabel(entry.outcome, resolve)
-                              }`
-                            : named
-                        }
-                        side="bottom"
-                      >
-                        <PullRequestActorLabel
-                          actor={entry.actor}
-                          tooltip={false}
-                          variant="avatar"
-                        />
-                        {entry.outcome ? (
-                          <>
-                            <PullRequestReviewOutcomeAvatarBadge
-                              outcome={entry.outcome}
-                              stale={entry.stale}
-                            />
-                            <span className="sr-only">
-                              {entry.stale
-                                ? pullRequestReviewOutcomeStaleLabel(entry.outcome, resolve)
-                                : pullRequestReviewOutcomeLabel(entry.outcome, resolve)}
-                            </span>
-                          </>
-                        ) : null}
-                      </SharedTooltipTrigger>
-                    );
-                  })}
-                </span>
-              )}
-              {/* Azure DevOps accepts reviewers but cannot list candidates. */}
-              {detail.capabilities.reviewers.request &&
-              detail.capabilities.reviewers.listCandidates ? (
-                <PullRequestReviewerPicker
-                  searchable={detail.capabilities.reviewers.searchCandidates === true}
-                  environmentId={environmentId}
-                  reference={reference}
-                  allowed={detail.viewerPermissions.requestReviewers}
-                />
-              ) : null}
-            </span>
-          </PullRequestMetaRow>
-          {detail.labels.length > 0 || detail.capabilities.labels === true ? (
-            <PullRequestMetaRow icon={<TagIcon className="size-3.5" />} label={gt`Labels`}>
-              <span className="flex min-w-0 flex-wrap items-center gap-1">
-                {detail.labels.length === 0 ? (
-                  <span className="text-muted-foreground">
-                    <T context="no labels">None</T>
-                  </span>
-                ) : (
-                  detail.labels.map((label) => (
-                    <PullRequestLabelChip
-                      key={label.name}
-                      label={label}
-                      size="default"
-                      className="max-w-48"
-                      focusable
-                    />
-                  ))
-                )}
-                {detail.capabilities.labels === true ? (
-                  <PullRequestLabelPicker
-                    environmentId={environmentId}
-                    reference={reference}
-                    allowed={detail.viewerPermissions.labels !== false}
-                  />
-                ) : null}
-              </span>
-            </PullRequestMetaRow>
-          ) : null}
-        </div>
+      {readiness ? <section className="px-4 pt-3.5 pb-1.5">{readiness}</section> : null}
+      <div className="px-4">
         <WorkflowRunsAbout
           environmentId={environmentId}
           item={{
@@ -1103,7 +1158,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             },
           }}
         />
-      </section>
+      </div>
 
       <PullRequestSection
         key={`description:${detail.url}`}
@@ -1143,7 +1198,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             />
           ) : (
             <div className="flex items-start gap-1" data-pr-description>
-              <PullRequestMarkdown
+              <PullRequestCommentBody
+                key={detail.url}
+                variant="description"
+                revealCount={descriptionReveals}
                 className="min-w-0 flex-1"
                 text={description.trim().length > 0 ? description : gt`_No description provided._`}
                 cwd={detail.workspaceRoot}
@@ -1160,82 +1218,77 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             </div>
           )}
         </div>
-      </PullRequestSection>
-
-      <PullRequestSection
-        key={`checks:${detail.url}`}
-        openKey={`${viewKey}:checks`}
-        title={gt({ context: "CI checks section" })`Checks`}
-        name="checks"
-        defaultOpen={false}
-        revealCount={checksReveals}
-      >
-        {checksStale ? (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>
-              <T>Check details are out of date.</T>
-            </span>
-            <Button size="xs" variant="ghost" onClick={onRefreshChecks}>
-              <T context="verb, button">Refresh</T>
-            </Button>
+        {/* Labels ride under the description, where the pull request says what it is about. The
+            row is shown empty only where a label could be put on it from here. */}
+        {detail.labels.length > 0 || detail.capabilities.labels === true ? (
+          <div className="mt-3 flex min-w-0 flex-wrap items-center gap-1 text-meta">
+            <TagIcon aria-hidden className="mr-0.5 size-3.5 text-muted-foreground" />
+            {detail.labels.map((label) => (
+              <PullRequestLabelChip
+                key={label.name}
+                label={label}
+                size="default"
+                className="max-w-48"
+                focusable
+              />
+            ))}
+            {detail.capabilities.labels === true ? (
+              <PullRequestLabelPicker
+                environmentId={environmentId}
+                reference={reference}
+                allowed={detail.viewerPermissions.labels !== false}
+              />
+            ) : null}
           </div>
-        ) : detail.checks.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            <T>No checks reported.</T>
-          </p>
-        ) : (
-          detail.checks.map(
-            (
-              check,
-              index,
-            ) => /* oxlint-disable react/no-array-index-key -- Check names and URLs can repeat; these status rows have no local state. */ {
-                const finding = { kind: "check", check } as const;
-                const failing = check.status === "failure" || check.status === "cancelled";
-                return (
-                  <div
-                    key={`${index}:${check.name}:${check.url ?? ""}`}
-                    className="group flex items-center gap-2 rounded-md pr-1 hover:surface-ghost-hover"
-                  >
-                    <button
-                      type="button"
-                      disabled={!check.url}
-                      onClick={() => check.url && openCheck(check.url)}
-                      className={cn(
-                        "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left text-xs leading-5 [&>svg]:mt-0.5",
-                        check.url ? "cursor-pointer" : "cursor-default",
-                      )}
-                    >
-                      <PullRequestCheckStatusIcon status={check.status} />
-                      <span className="min-w-0 flex-1 wrap-anywhere">{check.name}</span>
-                      <span className="shrink-0 text-muted-foreground">
-                        {pullRequestCheckStatusLabel(check, resolve)}
-                      </span>
-                    </button>
-                    {onFixFinding && failing ? (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        className="shrink-0"
-                        disabled={pendingFinding !== null && pendingFinding !== undefined}
-                        onClick={() => onFixFinding(finding)}
-                      >
-                        <HammerIcon className="size-3" />
-                        {pendingFinding === pullRequestFindingKey(finding)
-                          ? gt`Preparing...`
-                          : fixCheckLabel}
-                      </Button>
-                    ) : null}
-                  </div>
-                );
-              } /* oxlint-enable react/no-array-index-key */,
-          )
-        )}
+        ) : null}
       </PullRequestSection>
 
+      {attachments.length > 0 ? (
+        <PullRequestSection
+          key={`attachments:${detail.url}`}
+          openKey={`${viewKey}:attachments`}
+          title={gt`Attachments`}
+          count={attachments.length}
+        >
+          <ScrollArea
+            chainVerticalScroll
+            className="-mx-4 h-auto w-auto"
+            radius="none"
+            viewportTabIndex={0}
+          >
+            <div className="flex w-max min-w-full gap-3 px-4 pb-2" data-image-gallery>
+              {attachments.map((attachment) => (
+                <figure key={attachment.url} className="w-44 shrink-0">
+                  <div className="h-28 overflow-hidden rounded-xl border border-border/60 [&_img]:h-28 [&_img]:w-44 [&_img]:object-cover [&_video]:h-28 [&_video]:object-cover">
+                    <PullRequestMarkdown
+                      gallery={false}
+                      text={
+                        attachment.media === "image" ? `![](<${attachment.url}>)` : attachment.url
+                      }
+                      cwd={detail.workspaceRoot}
+                      environmentId={environmentId}
+                      threadRef={threadRef}
+                    />
+                  </div>
+                  <figcaption className="mt-2 truncate text-meta text-muted-foreground">
+                    {attachment.caption}
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          </ScrollArea>
+        </PullRequestSection>
+      ) : null}
+
       <PullRequestSection
-        key={`comments:${detail.url}`}
+        key={`conversation:${detail.url}`}
         openKey={`${viewKey}:comments`}
-        title={gt`Comments (${{ count: detail.commentCount }})`}
+        title={gt`Conversation`}
+        revealCount={linked?.url === detail.url ? linked.count : 0}
+        count={
+          activityPending || activityError ? undefined : Math.max(detail.commentCount, commentCount)
+        }
+        meta={conversationMeta}
         actions={
           <div className="flex shrink-0 items-center gap-1">
             <Menu>
@@ -1298,6 +1351,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           </div>
         }
       >
+        {linkedAnchor !== null && revealUrl === undefined && !items.some(itemMatchesLink) ? (
+          <p role="status" className="py-4 text-meta text-muted-foreground">
+            <T>The linked item is not in the loaded activity.</T>
+          </p>
+        ) : null}
         {activityPending ? (
           <PullRequestConversationGhost terminology={terminology} />
         ) : activityError ? (
@@ -1310,7 +1368,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         ) : (
           <>
             {detail.commentsTruncated ? (
-              <p className="mb-2 rounded-md border border-warning/30 bg-warning-surface px-2 py-1.5 text-xs">
+              <p className="mb-2 rounded-md border border-warning/30 bg-warning-surface px-2 py-1.5 text-meta">
                 {gt`${plural(
                   { count: commentCount },
                   {
@@ -1321,23 +1379,59 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               </p>
             ) : null}
             {items.length === 0 ? (
-              <p className="py-2 text-xs text-muted-foreground">
+              <p className="py-2 text-meta text-muted-foreground">
                 <T>No comments yet.</T>
-              </p>
-            ) : filteredItems.length === 0 ? (
-              <p className="py-2 text-xs text-muted-foreground">
-                {filteredOutCount === 1
-                  ? gt`The only comment is hidden by the filter.`
-                  : gt`${plural(
-                      { count: filteredOutCount },
-                      {
-                        one: part`All ${{ count: filteredOutCount }} comments are hidden by the filter.`,
-                        other: part`All ${{ count: filteredOutCount }} comments are hidden by the filter.`,
-                      },
-                    )}`}
               </p>
             ) : (
               <div className="space-y-3">
+                {conversation.changeRequests.map((entry) => (
+                  <div key={`pinned:${entry.comment.id}`}>
+                    {renderReview(
+                      entry.comment,
+                      entry.openThreadCount > 0 || entry.reRequestedAt ? (
+                        <div className="flex items-center gap-2 px-3 pt-0.5 text-meta text-muted-foreground">
+                          {entry.openThreadCount > 0 ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              <CornerDownRightIcon aria-hidden className="size-3.5" />
+                              {gt`${plural(
+                                { count: entry.openThreadCount },
+                                {
+                                  one: part`${{ count: entry.openThreadCount }} thread below`,
+                                  other: part`${{ count: entry.openThreadCount }} threads below`,
+                                },
+                              )}`}
+                            </span>
+                          ) : null}
+                          {entry.reRequestedAt ? (
+                            <span className="ml-auto inline-flex items-center gap-1.5">
+                              <RefreshCwIcon aria-hidden className="size-3" />
+                              <T context="followed by a relative time such as 5m ago">
+                                Re-requested{" "}
+                                <Var>
+                                  <RelativeTime timestamp={entry.reRequestedAt} />
+                                </Var>
+                              </T>
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null,
+                    )}
+                  </div>
+                ))}
+                {visibleOpenThreads.map(renderThreadCard)}
+                {filteredItems.length === 0 && filteredOutCount > 0 ? (
+                  <p className="py-2 text-meta text-muted-foreground">
+                    {filteredOutCount === 1
+                      ? gt`The only comment is hidden by the filter.`
+                      : gt`${plural(
+                          { count: filteredOutCount },
+                          {
+                            one: part`All ${{ count: filteredOutCount }} comments are hidden by the filter.`,
+                            other: part`All ${{ count: filteredOutCount }} comments are hidden by the filter.`,
+                          },
+                        )}`}
+                  </p>
+                ) : null}
                 {commentOrder === "oldest" ? showOldestCommentsButton : null}
                 {visibleItems.map(renderItem)}
                 {commentOrder === "newest" ? showOldestCommentsButton : null}

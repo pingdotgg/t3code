@@ -13,8 +13,10 @@ import type {
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
-import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
+import { LinkedThreadPane } from "./LinkedThreadPane";
+import { FolderX } from "lucide-react";
+import { FileSurfaceState } from "../files/fileSurfaceChrome";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
@@ -295,7 +297,15 @@ export function RightPanelSurfaceContent(props: {
     case "file": {
       const files = props.files;
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
-      if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
+      if (!attachment && (files.projectName === null || !files.workspaceRoot)) {
+        return (
+          <FileSurfaceState
+            icon={<FolderX />}
+            title={gt`No project folder`}
+            description={gt`This thread has no workspace folder, so there are no files to show.`}
+          />
+        );
+      }
       return (
         <Suspense fallback={null}>
           <FilePreviewPanel

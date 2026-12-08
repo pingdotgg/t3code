@@ -4,7 +4,10 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+// Importing the route also imports the diff viewer; its browser worker is unused by search.
+vi.mock("@pierre/diffs/worker/worker.js?worker", () => ({ default: vi.fn() }));
 
 import { Route as PullRequestsRoute } from "../../routes/_chat.pull-requests";
 
@@ -30,6 +33,8 @@ describe("pull requests route search", () => {
   it("keeps a q that is text, including quoted digits", () => {
     expect(matchedSearch("/pull-requests?q=fix")?.q).toBe("fix");
     expect(matchedSearch("/pull-requests?q=%224089%22")?.q).toBe("4089");
+    expect(matchedSearch("/pull-requests?q=")?.q).toBeUndefined();
+    expect(matchedSearch("/pull-requests?q=null")?.q).toBeUndefined();
   });
 
   it("keeps valid filters, sort, number, and ids", () => {

@@ -323,7 +323,7 @@ it.each([
       </div>
     </RegistryContext.Provider>,
   );
-  await userEvent.click(screen.getByText(path, { exact: true }));
+  await userEvent.click(screen.getByText(path, { exact: true }).first());
   const { activeSurfaceId } = selectThreadRightPanelState(
     useRightPanelStore.getState().byThreadKey,
     context.threadRef,
@@ -396,7 +396,7 @@ it.each([{ checkout: "the thread folder", repository: null }])(
         </div>
       </RegistryContext.Provider>,
     );
-    await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
+    await expect.element(screen.getByText(path, { exact: true }).first()).toBeVisible();
     const readsBeforeCommit = reads;
     // The commit leaves nothing uncommitted, and status says so.
     context.registry.set(status, dirty(0));
@@ -505,7 +505,8 @@ it("opens a tool call diff expanded and uses the path its agent recorded", async
   await expect
     .element(screen.getByRole("button", { name: "Collapse src/a.ts", exact: true }))
     .toHaveAttribute("aria-expanded", "true");
-  await userEvent.click(screen.getByText("src/a.ts", { exact: true }));
+  // A narrow header shows the redesign's basename, which carries the full path.
+  await userEvent.click(screen.getByText("a.ts", { exact: true }));
   await vi.waitFor(() =>
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
@@ -665,7 +666,7 @@ it("skips diff, patch, status, checkpoint, and ref queries while hidden and load
     useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
   });
 
-  await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
+  await expect.element(screen.getByText(path, { exact: true }).first()).toBeVisible();
   expect(previewReads).toBeGreaterThan(0);
   expect(patchReads).toBeGreaterThan(0);
   expect(statusReads).toBeGreaterThan(0);

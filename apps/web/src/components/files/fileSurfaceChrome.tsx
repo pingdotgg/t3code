@@ -1,3 +1,4 @@
+import { FileWarning, RotateCw } from "lucide-react";
 import {
   useEffect,
   useState,
@@ -9,15 +10,25 @@ import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments"
 
 import { T, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
+
 import { Spinner } from "~/components/ui/spinner";
 import { Button } from "~/components/ui/button";
 import { Toggle } from "~/components/ui/toggle";
+import { Toggle as ToggleGroupItem, ToggleGroup } from "~/components/ui/toggle-group";
 import { DIFF_SURFACE_THEME_UNSAFE_CSS } from "~/lib/diffRendering";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 export const FILE_SURFACE_SUBHEADER_CLASS =
-  "flex h-10 min-h-10 shrink-0 items-center gap-2 border-b border-divider bg-background px-3 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-divider";
+  "flex h-10 min-h-10 shrink-0 items-center gap-2 border-b border-divider bg-background ps-4 pe-3 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-divider";
 
 export const FILE_LINK_REVEAL_ATTRIBUTE = "data-file-link-reveal";
 
@@ -118,6 +129,63 @@ export function FileSurfaceAction(props: {
   );
 }
 
+export type FileRenderedMode = "markdown" | "mermaid" | "html" | "table";
+
+/**
+ * The Preview/Source switch for files that have a rendered view. Workspace
+ * files and attachments share it so both headers read the same.
+ */
+export function FileRenderedViewToggle(props: {
+  readonly mode: FileRenderedMode;
+  readonly rendered: boolean;
+  readonly onRenderedChange: (rendered: boolean) => void;
+}) {
+  const gt = useGT();
+  const { mode } = props;
+  return (
+    <ToggleGroup
+      aria-label={gt`File view`}
+      className="shrink-0"
+      value={[props.rendered ? "rendered" : "source"]}
+      onValueChange={(value) => {
+        const next = value[0];
+        if (next === "rendered" || next === "source") props.onRenderedChange(next === "rendered");
+      }}
+    >
+      <ToggleGroupItem
+        aria-label={
+          mode === "mermaid"
+            ? gt`Show rendered diagram`
+            : mode === "markdown"
+              ? gt`Show rendered markdown`
+              : mode === "table"
+                ? gt`Show table`
+                : gt`Show rendered page`
+        }
+        value="rendered"
+      >
+        {mode === "table"
+          ? gt({ context: "view mode, rendered table" })`Table`
+          : gt({ context: "view mode, rendered file" })`Preview`}
+      </ToggleGroupItem>
+      <ToggleGroupItem
+        aria-label={
+          mode === "mermaid"
+            ? gt`Show Mermaid source`
+            : mode === "markdown"
+              ? gt`Show markdown source`
+              : mode === "table"
+                ? gt`Show source`
+                : gt`Show HTML source`
+        }
+        value="source"
+      >
+        {gt({ context: "view mode, file source" })`Source`}
+      </ToggleGroupItem>
+    </ToggleGroup>
+  );
+}
+
 export function FileSurfaceNotice(props: { readonly children: ReactNode }) {
   return (
     <div
@@ -145,6 +213,32 @@ export function FileSurfaceLoading(props: { readonly className?: string }) {
   );
 }
 
+/**
+ * A centered state for a file surface with nothing to show: an empty tree, no
+ * search matches, a file without a preview, or a failed read. Same icon disc and
+ * title as the browser's empty and unreachable states.
+ */
+export function FileSurfaceState(props: {
+  readonly icon: ReactNode;
+  readonly title: string;
+  readonly description?: ReactNode;
+  readonly action?: ReactNode;
+  readonly role?: "status" | "alert";
+}) {
+  return (
+    <Empty size="compact" role={props.role ?? "status"} className="min-h-0">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">{props.icon}</EmptyMedia>
+        <EmptyTitle>{props.title}</EmptyTitle>
+        {props.description ? (
+          <EmptyDescription className="break-words">{props.description}</EmptyDescription>
+        ) : null}
+      </EmptyHeader>
+      {props.action ? <EmptyContent>{props.action}</EmptyContent> : null}
+    </Empty>
+  );
+}
+
 interface FileDownloadSize {
   readonly src?: string | undefined;
   readonly sizeBytes?: number | undefined;
@@ -165,42 +259,55 @@ function FilePreviewDownloadSize({ src, sizeBytes }: FileDownloadSize) {
   }, [src, sizeBytes]);
   const size = (sizeBytes || headerSize) ?? 0;
   return size > 0 ? (
-    <p className="text-muted-foreground tabular-nums">
-      {formatAttachmentSize(size, messages, locale)}
-    </p>
+    <p className="mt-1 tabular-nums">{formatAttachmentSize(size, messages, locale)}</p>
   ) : null;
 }
 
 export function FileSurfaceFailure(props: {
-  readonly message: string;
+  readonly message: ReactNode;
+  readonly title?: string;
   readonly onRetry?: (() => void) | undefined;
   readonly onLoadAnyway?: (() => void) | undefined;
   readonly downloadSize?: FileDownloadSize | undefined;
   readonly actions?: ReactNode;
 }) {
+  const gt = useGT();
   const action = props.onLoadAnyway ?? props.onRetry;
   return (
-    <div
+    <FileSurfaceState
       role="alert"
-      className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-xs leading-relaxed"
-    >
-      <div className="space-y-1">
-        <p className="text-error-foreground">{props.message}</p>
-        {props.onLoadAnyway && props.downloadSize ? (
-          <FilePreviewDownloadSize key={props.downloadSize.src} {...props.downloadSize} />
-        ) : null}
-      </div>
-      {action || props.actions ? (
-        <div className="flex items-center gap-1">
-          {action ? (
-            <Button type="button" size="xs" variant="secondary" onClick={action}>
-              {props.onLoadAnyway ? <T>Load anyway</T> : <T>Try again</T>}
-            </Button>
-          ) : null}
-          {props.actions}
-        </div>
-      ) : null}
-    </div>
+      icon={<FileWarning />}
+      title={props.title ?? gt`Can't open this file`}
+      description={
+        props.onLoadAnyway && props.downloadSize ? (
+          <>
+            <p>{props.message}</p>
+            <FilePreviewDownloadSize key={props.downloadSize.src} {...props.downloadSize} />
+          </>
+        ) : (
+          props.message
+        )
+      }
+      action={
+        action || props.actions ? (
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {action ? (
+              <Button type="button" variant="secondary" size="sm" onClick={action}>
+                {props.onLoadAnyway ? (
+                  <T>Load anyway</T>
+                ) : (
+                  <>
+                    <RotateCw />
+                    <T>Try again</T>
+                  </>
+                )}
+              </Button>
+            ) : null}
+            {props.actions}
+          </div>
+        ) : undefined
+      }
+    />
   );
 }
 

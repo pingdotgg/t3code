@@ -23,27 +23,24 @@ import { changeRequestTermKind } from "./changeRequestTerm";
 export function PullRequestTitleEditor({
   environmentId,
   reference,
-  pullRequestKey,
   detail,
   canWriteSourceControl,
+  value: titleDraft,
+  onValueChange,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
-  pullRequestKey: string;
   detail: PullRequestDetail;
   canWriteSourceControl: boolean;
+  value: string | null;
+  onValueChange: (value: string | null) => void;
 }) {
   const update = useAtomCommand(pullRequestEnvironment.update, { reportFailure: false });
-  const [titleScope, setTitleScope] = useState<{
-    readonly pullRequestKey: string;
-    readonly text: string;
-  } | null>(null);
-  const titleDraft = titleScope?.pullRequestKey === pullRequestKey ? titleScope.text : null;
   const gt = useGT();
   const [titleSaving, setTitleSaving] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const closeTitleEditor = () => {
-    flushSync(() => setTitleScope(null));
+    flushSync(() => onValueChange(null));
     editButtonRef.current?.focus({ preventScroll: true });
   };
 
@@ -60,7 +57,7 @@ export function PullRequestTitleEditor({
     const result = await update({ environmentId, input: { ...reference, title } });
     setTitleSaving(false);
     if (result._tag === "Failure") {
-      setTitleScope({ pullRequestKey, text: title });
+      onValueChange(title);
       toastManager.add({
         type: "error",
         title: m(msg("The title could not be saved")),
@@ -77,7 +74,7 @@ export function PullRequestTitleEditor({
       <PullRequestDetailTitleRow className="group gap-1">
         <SharedTooltipTrigger
           render={
-            <h1 className="min-w-0 flex-1 truncate text-base font-semibold leading-snug text-foreground">
+            <h1 className="min-w-0 flex-1 text-title leading-(--pr-title-leading) [--pr-title-leading:1.3] wrap-anywhere text-foreground [--type-title:0.9375rem]">
               {detail.title}
             </h1>
           }
@@ -87,7 +84,7 @@ export function PullRequestTitleEditor({
           <PullRequestEditButton
             ref={editButtonRef}
             aria-label={gt`Edit title`}
-            onClick={() => setTitleScope({ pullRequestKey, text: detail.title })}
+            onClick={() => onValueChange(detail.title)}
           />
         ) : null}
       </PullRequestDetailTitleRow>
@@ -118,7 +115,7 @@ export function PullRequestTitleEditor({
             other: "Pull request",
           },
         )} title`}
-        onChange={(event) => setTitleScope({ pullRequestKey, text: event.target.value })}
+        onChange={(event) => onValueChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") {

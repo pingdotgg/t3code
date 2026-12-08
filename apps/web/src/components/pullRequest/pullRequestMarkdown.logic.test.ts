@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
 import {
+  pullRequestAttachments,
   pullRequestCommentPreview,
   pullRequestFootnoteExtensions,
   pullRequestMarkdownExtensions,
@@ -122,5 +123,35 @@ describe("pullRequestCommentPreview", () => {
     ],
   ])("extracts readable text from %s", (body, expected, provider = "github") => {
     expect(pullRequestCommentPreview(body, provider)).toBe(expected);
+  });
+});
+
+describe("pullRequestAttachments", () => {
+  it("collects body media and image references once while leaving code alone", () => {
+    expect(
+      pullRequestAttachments(
+        [
+          "![Before](https://example.com/before.png)",
+          "![Again](https://example.com/before.png)",
+          "![After][result]",
+          "",
+          "[result]: https://example.com/after.png",
+          "",
+          "https://example.com/demo.mp4",
+          "",
+          "```md",
+          "![Code](https://example.com/code.png)",
+          "```",
+          "    ![Indented](https://example.com/indented.png)",
+          "![Unsafe](javascript:alert)",
+          '<img src="https://example.com/screenshot.png" alt="Screenshot" />',
+        ].join("\n"),
+      ),
+    ).toEqual([
+      { url: "https://example.com/before.png", media: "image", caption: "Image 1" },
+      { url: "https://example.com/after.png", media: "image", caption: "Image 2" },
+      { url: "https://example.com/demo.mp4", media: "video", caption: "Video 3" },
+      { url: "https://example.com/screenshot.png", media: "image", caption: "Image 4" },
+    ]);
   });
 });

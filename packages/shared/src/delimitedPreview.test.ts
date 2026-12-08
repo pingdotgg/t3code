@@ -1,7 +1,23 @@
 import { describe, expect, it } from "vite-plus/test";
-import { filePreviewDelimiter, parseDelimitedPreview } from "./delimitedPreview.ts";
+import {
+  delimitedColumnKinds,
+  filePreviewDelimiter,
+  parseDelimitedPreview,
+} from "./delimitedPreview.ts";
 
 describe("delimited file previews", () => {
+  it("classifies number, date and text columns from body cells", () => {
+    expect(
+      delimitedColumnKinds(
+        [
+          ["2026-09-20", "codex", "1,204,881", "$18.42", "", "12"],
+          ["2026-09-21T10:00:00Z", "claude", "640210", "-4.5%", "", "n/a"],
+        ],
+        6,
+      ),
+    ).toEqual(["date", "text", "number", "number", "text", "text"]);
+  });
+
   it("reads a CSV that Windows with Excel labels as an Excel sheet", () => {
     const mimeType = "application/vnd.ms-excel";
     expect(filePreviewDelimiter({ name: "report.csv", mimeType })).toBe(",");

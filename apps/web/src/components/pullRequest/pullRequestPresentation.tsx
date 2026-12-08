@@ -47,16 +47,19 @@ export function PullRequestLabelChip({
   className,
   focusable = false,
   children,
+  ...props
 }: {
   label: Pick<PullRequestLabel, "name" | "color" | "description">;
   size?: "sm" | "default";
   className?: string;
   focusable?: boolean;
   children?: ReactNode;
+  "data-row-label"?: string;
 }) {
   const color = pullRequestLabelColor(label.color);
   const badge = (
     <Badge
+      {...props}
       size={size}
       variant={color ? "label" : "secondary"}
       className={cn("min-w-0 max-w-40 shrink justify-start", className)}
@@ -325,6 +328,7 @@ export function pullRequestChecksState(
 const REVIEW_OUTCOME_PRESENTATION = {
   approved: {
     label: msg({ context: "review outcome" })`Approved`,
+    verb: msg({ context: "review outcome, shown after the reviewer's name" })`approved`,
     staleLabel: msg({
       context: "tooltip: this approval was given before the latest commits were pushed",
     })`Approved earlier changes`,
@@ -337,6 +341,7 @@ const REVIEW_OUTCOME_PRESENTATION = {
   },
   "changes-requested": {
     label: msg("Changes requested"),
+    verb: msg({ context: "review outcome, shown after the reviewer's name" })`requested changes`,
     staleLabel: msg({
       context:
         "tooltip: the reviewer requested changes on an older version, before the latest commits",
@@ -350,6 +355,9 @@ const REVIEW_OUTCOME_PRESENTATION = {
   },
   dismissed: {
     label: msg("Review dismissed"),
+    verb: msg({
+      context: "review outcome, shown after the pull request author's name",
+    })`had a review dismissed`,
     staleLabel: msg({
       context: "tooltip: a review of an older version, before the latest commits, was dismissed",
     })`Review dismissed earlier changes`,
@@ -365,6 +373,7 @@ const REVIEW_OUTCOME_PRESENTATION = {
   PullRequestReviewOutcome,
   {
     label: string | Msg;
+    verb: string | Msg;
     staleLabel: string | Msg;
     Icon: typeof CircleCheckIcon;
     toneClassName: string;
@@ -431,6 +440,13 @@ export function PullRequestReviewOutcomeAvatarBadge({
       )}
     />
   );
+}
+
+export function pullRequestReviewOutcomeVerb(
+  outcome: PullRequestReviewOutcome,
+  resolve: MessageResolver = m,
+): string {
+  return resolve(REVIEW_OUTCOME_PRESENTATION[outcome].verb);
 }
 
 export function pullRequestReviewOutcomeLabel(
@@ -569,18 +585,6 @@ export function PullRequestDiffStat({
   );
 }
 
-export function PullRequestMetaLine({
-  children,
-  className,
-}: {
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <span className={cn("flex min-w-0 flex-col items-start gap-1", className)}>{children}</span>
-  );
-}
-
 /** The short label beside the checks icon; null when every check passed. */
 export function pullRequestChecksCountLabel(
   checks: ReadonlyArray<PullRequestCheck>,
@@ -626,7 +630,6 @@ export function pullRequestChecksCountLabel(
   }
   return null;
 }
-
 export function summarizePullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
   resolve: MessageResolver = m,

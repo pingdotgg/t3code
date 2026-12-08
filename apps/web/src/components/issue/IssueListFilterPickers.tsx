@@ -7,7 +7,14 @@ import {
   type IssueListState,
   type ProjectId,
 } from "@t3tools/contracts";
-import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
+import {
+  FolderGit2Icon,
+  LayersIcon,
+  ListFilterIcon,
+  TagIcon,
+  UserIcon,
+  UsersRoundIcon,
+} from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
 import { useState, type ReactNode } from "react";
 
@@ -37,6 +44,7 @@ import {
   type PullRequestFilterOption,
 } from "../pullRequest/PullRequestListFilters";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
+import { IssueGlyph } from "./issuePresentation";
 import {
   issueFilterAssigneeChoices,
   issueFilterLabelChoices,
@@ -87,12 +95,14 @@ export function IssueFiltersMenu(props: {
       <MenuPopup align="end" side="bottom">
         <PullRequestFilterRadioSubmenu
           label={gt({ context: "issue state filter" })`State`}
+          icon={IssueGlyph.issue}
           value={props.state}
           options={props.stateOptions}
           onChange={props.onState}
         />
         <PullRequestFilterRadioSubmenu
           label={gt`Involvement`}
+          icon={UsersRoundIcon}
           value={props.involvement}
           options={props.involvementOptions}
           onChange={props.onInvolvement}
