@@ -1922,52 +1922,43 @@ describe("deleted thread worktrees", () => {
       ...overrides,
     });
 
-  it.effect.each([
-    "no subagents",
-    "native subagent",
-    "a scheduled thread in a subdirectory",
-  ] as const)("cleans up a deleted thread's worktree with %s", (scenario) =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(NOW_MS);
-      const fixture = yield* cleanupFixture({
-        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
-        worktreeAfterDays: null,
-        worktreeOnDelete: true,
-      });
-      const owner = parent(fixture.worktree);
-      fixture.setDeletedThreads([owner]);
-      const sharedSubdirectory = scenario === "a scheduled thread in a subdirectory";
-      const checkoutPath = `${fixture.worktree}/packages/app`;
-      if (sharedSubdirectory) {
-        yield* fixture.fs.makeDirectory(checkoutPath, { recursive: true });
-        yield* fixture.fs.writeFileString(`${checkoutPath}/app.txt`, "app\n");
-        yield* fixture.command(fixture.worktree, ["add", "packages/app"]);
-        yield* fixture.command(fixture.worktree, ["commit", "-m", "add app"]);
-        const id = ThreadId.make("scheduled-thread");
-        const taskThread = shell({
-          id,
-          worktreePath: checkoutPath,
-          lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
-          status: "completed",
+  it.effect.each(["no subagents", "native subagent", "a live thread in a subdirectory"] as const)(
+    "cleans up a deleted thread's worktree with %s",
+    (scenario) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeAfterDays: null,
+          worktreeOnDelete: true,
         });
-        fixture.setThreads([taskThread]);
-        fixture.setScheduledThreadIds([taskThread.id]);
-      } else {
-        fixture.setThreads(scenario === "native subagent" ? [subagent(owner)] : []);
-      }
-
-      const report = yield* fixture.service.runNow;
-      if (sharedSubdirectory) {
-        expect(yield* fixture.fs.exists(`${checkoutPath}/app.txt`)).toBe(true);
-        return;
-      }
-      expect(report.entries[0]).toMatchObject({
-        threadId: owner.id,
-        outcome: "removed",
-        reason: "Thread was deleted",
-      });
-      expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
-    }).pipe(Effect.provide(cleanupTestLayer)),
+        const owner = parent(fixture.worktree);
+        fixture.setDeletedThreads([owner]);
+        const shared = scenario === "a live thread in a subdirectory";
+        if (shared) {
+          const checkoutPath = `${fixture.worktree}/packages/app`;
+          yield* fixture.fs.makeDirectory(checkoutPath, { recursive: true });
+          yield* fixture.fs.writeFileString(`${checkoutPath}/app.txt`, "app\n");
+          yield* fixture.command(fixture.worktree, ["add", "packages/app"]);
+          yield* fixture.command(fixture.worktree, ["commit", "-m", "add app"]);
+          const id = ThreadId.make("subdirectory-thread");
+          fixture.setThreads([
+            shell({
+              id,
+              worktreePath: checkoutPath,
+              lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+            }),
+          ]);
+        } else {
+          fixture.setThreads(scenario === "native subagent" ? [subagent(owner)] : []);
+        }
+        const report = yield* fixture.service.runNow;
+        expect(report.entries.find((entry) => entry.threadId === owner.id)).toMatchObject({
+          outcome: shared ? "kept" : "removed",
+          reason: shared ? "Shared by 2 threads" : "Thread was deleted",
+        });
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(shared);
+      }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
   // Releases one stopped-session event after the startup sweep and returns the snapshot reads it caused.
