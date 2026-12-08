@@ -4220,6 +4220,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         // Relist on the current server once it is back rather than install the old server's rules
         // (or none, which would drop its denies).
         if (generation !== agentRulesGeneration || streamFailure !== undefined) {
+          yield* Effect.logInfo("Discarded OpenCode agent rules from a server being replaced.");
           if (streamFailure !== undefined) {
             yield* Deferred.await(reconnected).pipe(Effect.timeout(RECONNECT_WAIT), Effect.ignore);
             if (streamFailure !== undefined) return undefined;
@@ -4239,11 +4240,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       agents: ReadonlyArray<string>,
     ) => (known === undefined ? [] : agents.flatMap((agent) => known.get(agent) ?? []));
 
-    const rulesFor = Effect.fnUntraced(function* (
+    const rulesOnce = Effect.fnUntraced(function* (
       thread: Pick<ThreadState, "directory" | "agent" | "grants" | "subagent" | "parentSessionId">,
       policy: RulesPolicy,
       appThreadId: string | null,
-      registered: ReadonlyArray<{ readonly name: string }> = [],
+      registered: ReadonlyArray<{ readonly name: string }>,
     ) {
       const plan = policy.interactionMode === "plan";
       // Built-in subagents ship their own allows (explore allows any shell), so only root agents
@@ -4254,6 +4255,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         native || plan || policy.runtimeMode !== "full-access"
           ? yield* agentRulesIn(thread.directory)
           : undefined;
+      // The server these rules come from; agentRulesIn may already have crossed a reconnect.
+      const generation = agentRulesGeneration;
       const nativeRules = native ? rulesOfAgents(known, [thread.agent]) : [];
       const pathAgents = plan && thread.agent !== "plan" ? [thread.agent, "plan"] : [thread.agent];
       // Native rules already carry the agent's path allows in their own order; repeating them
@@ -4279,7 +4282,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           : yield* userMcpPrefixFor(appThreadId);
       const mcpServers =
         prefix === undefined ? [] : servers.map((server) => `${prefix}-${server.name}`);
-      return sessionRules(
+      const rules = sessionRules(
         policy,
         nativeRules,
         paths,
@@ -4293,6 +4296,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           disabledSkills: tools?.disabledSkills ?? [],
         },
       );
+      return { generation, rules };
+    });
+
+    const rulesFor = Effect.fnUntraced(function* (
+      thread: Pick<ThreadState, "directory" | "agent" | "grants" | "subagent" | "parentSessionId">,
+      policy: RulesPolicy,
+      appThreadId: string | null,
+      registered: ReadonlyArray<{ readonly name: string }> = [],
+    ) {
+      while (true) {
+        const { generation, rules } = yield* rulesOnce(thread, policy, appThreadId, registered);
+        // A reconnect while the MCP lookups waited may have replaced the server these native
+        // rules came from; recompute them for the current one before anything installs them.
+        if (generation === agentRulesGeneration) return rules;
+      }
     });
 
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {

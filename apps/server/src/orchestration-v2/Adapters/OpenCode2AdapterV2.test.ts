@@ -34,6 +34,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
@@ -3145,8 +3146,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("Auto relists native rules when a reconnect overtakes the agent list", () =>
-    Effect.gen(function* () {
+  it.effect("Auto relists native rules when a reconnect overtakes the agent list", () => {
+    // Logged when the adapter discards the old server's list.
+    let markDiscarded = () => {};
+    const discarded = new Promise<void>((resolve) => (markDiscarded = resolve));
+    return Effect.gen(function* () {
       const [build] = agentList.data;
       const allowed = { action: "shell", resource: "rm *", effect: "allow" };
       const denied = { action: "shell", resource: "rm *", effect: "deny" };
@@ -3182,14 +3186,15 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           beforeResponse: (path) =>
             Effect.gen(function* () {
               paths.push(path);
-              // Release the old server's list while the new server's stream is still opening, so
-              // the reply lands before the reconnect switches over, and yield so it is used first.
+              // Release the old server's list while the new server's stream is still opening, and
+              // switch over only once the adapter has discarded it, so the stream-loss check alone
+              // must catch it.
               if (
                 path.endsWith("/event") &&
                 paths.filter((p) => p.endsWith("/event")).length === 2
               ) {
                 yield* Deferred.succeed(reconnectDone, undefined);
-                for (let step = 0; step < 50; step++) yield* Effect.yieldNow;
+                yield* Effect.promise(() => discarded);
               }
               if (
                 path.endsWith("/agent") &&
@@ -3203,8 +3208,19 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
       yield* runtime.startTurn(turnInput(thread, bigPickle, "auto"));
       assert.equal((yield* Fiber.join(terminal))?.status, "completed", paths.join(" "));
-    }),
-  );
+    }).pipe(
+      Effect.provide(
+        Logger.layer(
+          [
+            Logger.make(({ message }) => {
+              if (String(message).includes("Discarded OpenCode agent rules")) markDiscarded();
+            }),
+          ],
+          { mergeWithExisting: true },
+        ),
+      ),
+    );
+  });
 
   it.effect("continues a reply still streaming at reconnect from the text already shown", () =>
     Effect.gen(function* () {
