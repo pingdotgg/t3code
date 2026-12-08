@@ -46,7 +46,7 @@ import {
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { latestUnheldRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
@@ -72,7 +72,11 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
-import { cancelledBeforeStart, latestRestartContinuation } from "./RestartBackgroundNote.ts";
+import {
+  cancelledBeforeStart,
+  latestRestartContinuation,
+  neverStarted,
+} from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -578,6 +582,7 @@ export interface ThreadManagementServiceShape {
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
   readonly streamStoredEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamStoredEventsFrom"];
   readonly streamDomainEvents: Orchestrator.OrchestratorV2["Service"]["streamDomainEvents"];
+  readonly streamDomainEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamDomainEventsFrom"];
 }
 
 export class ThreadManagementService extends Context.Service<
@@ -1183,8 +1188,8 @@ const make = Effect.gen(function* () {
       );
       // A run's work is its own tasks and the wakes they lead to, not what a message sent to the
       // thread after it started: that would hold it until the whole queue drains. A later run
-      // counts when it continues a counted run or received a counted run's task results; one a
-      // send or another run's results started does not. Notification wakes name no run and count.
+      // counts when it continues a counted run or wakes for one. Notifications without a source
+      // run still count when they start a run on their own.
       const laterRuns = all.runs
         .filter((run) => input.runId !== undefined && run.ordinal > selectedRun.ordinal)
         .toSorted((a, b) => a.ordinal - b.ordinal);
@@ -1197,17 +1202,34 @@ const make = Effect.gen(function* () {
             })).messages;
       const messagesByRun = Map.groupBy(laterMessages, (message) => message.runId);
       const dropped = new Set<RunId>();
+      // Work an earlier run left open is that run's, unless the selected run continues it.
+      if (input.runId !== undefined) {
+        const runsById = new Map(all.runs.map((run) => [run.id, run]));
+        const continued = new Set<RunId>();
+        for (
+          let ancestor = selectedRun.restartContinuationOfRunId;
+          ancestor !== undefined && !continued.has(ancestor);
+          ancestor = runsById.get(ancestor)?.restartContinuationOfRunId
+        ) {
+          continued.add(ancestor);
+        }
+        for (const run of all.runs) {
+          if (run.ordinal < selectedRun.ordinal && !continued.has(run.id)) dropped.add(run.id);
+        }
+      }
       for (const run of laterRuns) {
         if (run.restartContinuationOfRunId !== undefined) {
           if (dropped.has(run.restartContinuationOfRunId)) dropped.add(run.id);
           continue;
         }
         const own = messagesByRun.get(run.id) ?? [];
-        const wakes = own.flatMap((message) =>
-          message.delegatedCompletion === undefined
-            ? []
-            : [message.delegatedCompletion.parentRunId],
-        );
+        const wakes = own.flatMap((message) => {
+          if (message.delegatedCompletion !== undefined) {
+            return [message.delegatedCompletion.parentRunId];
+          }
+          const sourceRunId = message.notification?.sourceRunId;
+          return sourceRunId === undefined ? [] : [sourceRunId];
+        });
         if (wakes.some((parentRunId) => !dropped.has(parentRunId))) continue;
         if (wakes.length > 0 || own.some((message) => message.notification === undefined))
           dropped.add(run.id);
@@ -1233,14 +1255,19 @@ const make = Effect.gen(function* () {
       }
       if (progress.state !== "result_available" || progress.resultRun === undefined)
         return undefined;
-      // The thread-wide check would count the runs left out above.
+      // The thread-wide check would count the runs left out above, so check the kept runs from
+      // the result on, as that check does.
+      const resultRun = progress.resultRun;
       const pending =
         dropped.size === 0
           ? yield* orchestrator
               .delegatedTaskResultPending(input.threadId)
               .pipe(Effect.mapError(loadError))
-          : yield* orchestrator.restartContinuationPending(progress.resultRun);
-      return pending ? undefined : progress.resultRun;
+          : (yield* Effect.forEach(
+              records.runs.filter((run) => run.id === resultRun.id || runRanAfter(run, resultRun)),
+              orchestrator.restartContinuationPending,
+            )).includes(true);
+      return pending ? undefined : resultRun;
     });
     const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
@@ -1248,6 +1275,10 @@ const make = Effect.gen(function* () {
       const current = yield* outcome(runs);
       if (!current.settled || !untilDelegatedWorkSettled) {
         return { ...current, resultRun: undefined };
+      }
+      // A named run removed before it started has no work; another run's reply is not its answer.
+      if (input.runId !== undefined && neverStarted(current.run)) {
+        return { ...current, resultRun: current.run };
       }
       const resultRun = yield* delegatedWorkResult;
       return { ...current, settled: resultRun !== undefined, resultRun };
@@ -1566,6 +1597,20 @@ const make = Effect.gen(function* () {
             ["runs", "providerThreads"],
             { stopRunIds: [] },
           );
+          const limit = yield* DispatchModeLimit;
+          const exceeded =
+            limit === undefined ? undefined : exceededDispatchModeLimit(limit, records.thread);
+          if (limit !== undefined && exceeded !== undefined) {
+            if (limit.refused !== undefined) {
+              yield* Ref.set(limit.refused, {
+                threadId: input.threadId,
+                runtimeMode: records.thread.runtimeMode,
+                interactionMode: records.thread.interactionMode,
+                mode: exceeded,
+              });
+            }
+            return yield* new OrchestrationV2ForceStopThreadError({ threadId: input.threadId });
+          }
           // The run Force stop acts on: the active one, else the latest that started. Queued
           // follow-ups never ran, so they neither count as targets nor supersede the request.
           const target =
@@ -2152,6 +2197,7 @@ const make = Effect.gen(function* () {
     streamStoredEvents: orchestrator.streamStoredEvents,
     streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,
     streamDomainEvents: orchestrator.streamDomainEvents,
+    streamDomainEventsFrom: orchestrator.streamDomainEventsFrom,
   });
 });
 
