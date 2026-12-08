@@ -77,6 +77,11 @@ import { drawAlerts } from "./markdown/alerts.ts";
 import { preserveBareAnchorPlaceholders } from "./markdown/bareAnchors.ts";
 import { drawMath } from "./markdown/math.ts";
 import {
+  assignHeadingIds,
+  listenForFragmentLinks,
+  normalizeMarkdownFragmentId,
+} from "./markdown/fragments.ts";
+import {
   insightSource,
   markBlockquoteAlerts,
   mathSourceOffsets,
@@ -412,6 +417,25 @@ export function markdownFindText(markdown: string, footnotes?: FootnoteMode): st
   return collectFindRuns(root)
     .map((run) => run.text)
     .join("\n");
+}
+
+/**
+ * The fragment ids `markdown`'s headings get once drawn, without their sanitizer prefix, for a
+ * piece of a split file outside the DOM.
+ */
+export function markdownHeadingIds(markdown: string, footnotes?: FootnoteMode): Set<string> {
+  if (typeof document === "undefined") return new Set();
+  const template = document.createElement("template");
+  template.innerHTML = renderUncachedWordsHtml(markdown, false, false, true, false, false);
+  if (footnotes) applyFootnoteMode(template.content, footnotes);
+  drawMath(template.content);
+  assignHeadingIds(template.content);
+  return new Set(
+    Array.from(
+      template.content.querySelectorAll("h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]"),
+      (heading) => normalizeMarkdownFragmentId(heading.id),
+    ),
+  );
 }
 
 export function markdownPlainText(markdown: string, userMessage: boolean): string {
@@ -1470,6 +1494,7 @@ function renderMarkdown(
     );
     if (input.footnotes) applyFootnoteMode(template.content, input.footnotes);
     drawMath(template.content);
+    assignHeadingIds(template.content);
     drawAlerts(template.content, resolve);
     drawArtifactTemplates(template.content, resolve, handlers.useTemplates);
     // Ahead of images: a context reference written as an image is a chip, not a picture.
@@ -1652,6 +1677,7 @@ export const MountWordsMarkdown = Mount.make(
       if (typeof window !== "undefined" && "addEventListener" in node) {
         listenForImagePreview(node, ({ items, index }) => runFork(lightbox.show({ items, index })));
         listenForMarkdownCopy(node);
+        listenForFragmentLinks(node);
       }
       yield* Effect.forkScoped(highlighted());
       return yield* Stream.runForEach(withCodeRedraws(node, changes), (next) => {
@@ -1843,6 +1869,7 @@ const DrawChatMarkdown = Mount.makeStream(
           offer({ _tag: "gallery", gallery: { items, index }, hosts }),
         );
         listenForMarkdownCopy(node);
+        listenForFragmentLinks(node);
         // apps/web's onRetry re-signs a host video's URL; a web video's player just reloads it.
         node.addEventListener("requestedretry", (event) => {
           const request = videoRetryRequest(event.target);

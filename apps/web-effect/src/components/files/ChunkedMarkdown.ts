@@ -18,7 +18,13 @@ import { Html } from "effect/ui/html";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { ChatMarkdown, markdownFindText } from "../../lib/wordsMarkdown.ts";
+import {
+  findFragmentIn,
+  fragmentHrefOf,
+  isPlainClick,
+  normalizeMarkdownFragmentId,
+} from "../../lib/markdown/fragments.ts";
+import { ChatMarkdown, markdownFindText, markdownHeadingIds } from "../../lib/wordsMarkdown.ts";
 import { Spinner, VirtualList } from "../../ui/index.ts";
 import { selectAllWithin } from "./openXml/workerClient.ts";
 import { type FindRows, RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
@@ -40,6 +46,8 @@ interface Pieces {
   /** The file's lines, which estimate a piece's height before it is drawn. */
   readonly lines: number;
   readonly find: FindRows;
+  /** The first piece with a heading for this fragment, drawn or not. */
+  readonly headingPiece: (normalizedId: string) => number | null;
 }
 
 const PiecesSchema = Schema.declare(
@@ -76,11 +84,26 @@ function piecesOf(text: string): Pieces {
     findText[row] = shown;
     return shown;
   };
+  const headingIds: Array<ReadonlySet<string> | undefined> = [];
+  const headingPiece = (normalizedId: string) => {
+    for (const [row, chunk] of split.chunks.entries()) {
+      if (chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) continue;
+      let ids = headingIds[row];
+      if (ids === undefined) {
+        const prepared = prepareMarkdownChunk(chunk.text, row, split.definitions, split.footnotes);
+        ids = markdownHeadingIds(prepared.text, prepared.footnotesMode);
+        headingIds[row] = ids;
+      }
+      if (ids.has(normalizedId)) return row;
+    }
+    return null;
+  };
   const pieces: Pieces = {
     split,
     footnotes,
     lines: split.chunks.reduce((lines, chunk) => lines + chunk.lines, 0),
     find: { count: split.chunks.length + (footnotes === null ? 0 : 1), text: rowText },
+    headingPiece,
   };
   recentPieces.unshift({ text, pieces });
   recentPieces.length = Math.min(recentPieces.length, MAX_RECENT_PIECES);
@@ -104,13 +127,29 @@ function savePosition(key: string, position: Position) {
   }
 }
 
+/** The piece that draws the fragment `id`, a footnote's or a heading's. */
+function targetPiece(pieces: Pieces, id: string): number | null {
+  const footnotes = pieces.split.footnotes;
+  if (FOOTNOTE_TARGET_ID.test(id)) {
+    // Without shared footnotes each piece keeps its own section.
+    return footnotes && pieces.footnotes !== null ? pieces.split.chunks.length : null;
+  }
+  const refMatch = FOOTNOTE_REF_ID.exec(id);
+  if (refMatch) {
+    if (!footnotes) return null;
+    const occurrence = refMatch[2] ? Number(refMatch[2]) : 1;
+    return findFootnoteRefChunkIndex(footnotes, Number(refMatch[1]), occurrence);
+  }
+  return pieces.headingPiece(id);
+}
+
 const rowIndexOf = (row: Element) => Number(row.getAttribute("data-markdown-find-row"));
 
 /**
  * The scroller's own behaviour, as apps/web's ChunkedMarkdown: Cmd/Ctrl+A selects the file, and
- * copying all of it copies the whole file though only some pieces are drawn; a footnote link
- * jumps to its target in another piece; the reading position is kept for the next visit.
- * Emits the piece a footnote link needs drawn.
+ * copying all of it copies the whole file though only some pieces are drawn; a footnote or
+ * heading link jumps to its target in another piece; the reading position is kept for the next
+ * visit. Emits the piece a link needs drawn.
  */
 const MountChunkedScroller = Mount.makeStream(
   "ChunkedMarkdownScroller",
@@ -128,8 +167,6 @@ const MountChunkedScroller = Mount.makeStream(
         let restore = initial.restore;
         let fragment: string | null = null;
         let frame = 0;
-        const fragmentTarget = (id: string) =>
-          [...node.querySelectorAll<HTMLElement>("[id]")].find((element) => element.id === id);
 
         const settle = () => {
           frame = 0;
@@ -147,7 +184,7 @@ const MountChunkedScroller = Mount.makeStream(
             node.scrollTop += shift - restore.viewOffset;
             restore = null;
           }
-          const target = fragment === null ? undefined : fragmentTarget(fragment);
+          const target = fragment === null ? null : findFragmentIn(node, fragment);
           if (target) {
             fragment = null;
             target.scrollIntoView({ block: "start" });
@@ -192,42 +229,13 @@ const MountChunkedScroller = Mount.makeStream(
           event.clipboardData.setData("text/plain", joinMarkdownChunks(args.pieces.split.chunks));
         };
         const onClick = (event: MouseEvent) => {
-          const footnotes = args.pieces.split.footnotes;
-          // Without shared footnotes each piece keeps its own section.
-          if (
-            !footnotes ||
-            event.defaultPrevented ||
-            event.button !== 0 ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.shiftKey ||
-            event.altKey ||
-            !(event.target instanceof Element)
-          ) {
-            return;
-          }
-          const href = event.target.closest('a[href^="#"]')?.getAttribute("href");
-          if (!href) return;
-          const id = decodeURIComponent(href.slice(1));
-          const isFootnoteTarget = FOOTNOTE_TARGET_ID.test(id);
-          const refMatch = isFootnoteTarget ? null : FOOTNOTE_REF_ID.exec(id);
-          if (!isFootnoteTarget && !refMatch) return;
-          const local = fragmentTarget(id);
-          if (local) {
-            event.preventDefault();
-            event.stopPropagation();
-            local.scrollIntoView({ block: "start" });
-            return;
-          }
-          const index = isFootnoteTarget
-            ? args.pieces.footnotes === null
-              ? null
-              : args.pieces.split.chunks.length
-            : findFootnoteRefChunkIndex(
-                footnotes,
-                Number(refMatch?.[1]),
-                refMatch?.[2] ? Number(refMatch[2]) : 1,
-              );
+          const href = fragmentHrefOf(event);
+          if (href === null || !isPlainClick(event)) return;
+          const id = normalizeMarkdownFragmentId(href);
+          // A target already drawn is the piece's own to scroll to, as any Markdown's link.
+          const local = findFragmentIn(node, id);
+          if (local) return;
+          const index = targetPiece(args.pieces, id);
           if (index === null) return;
           event.preventDefault();
           event.stopPropagation();
@@ -270,7 +278,7 @@ const MountChunkedScroller = Mount.makeStream(
 );
 
 const ChunkedMarkdownMessage = UiSchema.TaggedEnum({
-  /** Find or a footnote link needs this piece drawn and scrolled to. */
+  /** Find or a footnote or heading link needs this piece drawn and scrolled to. */
   RequestedPiece: { index: Schema.Number },
 });
 

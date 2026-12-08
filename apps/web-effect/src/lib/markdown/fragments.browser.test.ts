@@ -1,0 +1,43 @@
+import { expect, it } from "vite-plus/test";
+
+import { renderWordsHtml } from "../wordsMarkdown.ts";
+import { assignHeadingIds, listenForFragmentLinks } from "./fragments.ts";
+
+const draw = (markdown: string) => {
+  const root = document.body.appendChild(document.createElement("div"));
+  root.innerHTML = renderWordsHtml(markdown);
+  assignHeadingIds(root);
+  listenForFragmentLinks(root);
+  return root;
+};
+
+it("gives headings apps/web's ids, keeping an id raw HTML wrote", () => {
+  const root = draw(
+    '# Intro\n\n## Intro\n\nPlan for today\nthen tomorrow\n===\n\n<h2 id="custom">Raw</h2>\n',
+  );
+  expect([...root.querySelectorAll("h1, h2")].map((heading) => heading.id)).toEqual([
+    "user-content-intro",
+    "user-content-intro-1",
+    "user-content-plan-for-todaythen-tomorrow",
+    "custom",
+  ]);
+  root.remove();
+});
+
+it("a plain click on a #heading link scrolls to the heading and leaves the URL alone", () => {
+  const root = draw(
+    `[Jump](#user-content-target) [Other](#target)\n\n${"filler\n\n".repeat(200)}# Target\n`,
+  );
+  const hash = location.hash;
+  const target = root.querySelector("h1");
+  let scrolled = 0;
+  if (target) target.scrollIntoView = () => void scrolled++;
+  for (const link of root.querySelectorAll("a")) {
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    link.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+  }
+  expect(scrolled).toBe(2);
+  expect(location.hash).toBe(hash);
+  root.remove();
+});

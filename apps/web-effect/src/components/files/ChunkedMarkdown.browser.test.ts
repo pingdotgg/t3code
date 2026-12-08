@@ -28,7 +28,7 @@ const HostMessage = UiSchema.TaggedEnum({ PressedFind: {} });
 // FilePreview's find shortcut, which bumps the request the preview passes down.
 const Preview = Html.component({
   name: "ChunkedMarkdownPreview",
-  props: Schema.Struct({ url: Schema.String }),
+  props: Schema.Struct({ url: Schema.String, text: Schema.String }),
   model: Schema.Number,
   message: HostMessage,
 }).make({
@@ -48,8 +48,8 @@ const Preview = Html.component({
           props: {
             url: h.props.url,
             name: "notes.md",
-            preview: text,
-            sizeBytes: text.length,
+            preview: h.props.text,
+            sizeBytes: h.props.text.length,
             theme: "light",
             wrap: false,
             delimiter: null,
@@ -62,7 +62,7 @@ const Preview = Html.component({
 
 const Host = Html.component({
   name: "ChunkedMarkdownHost",
-  props: Schema.Struct({ url: Schema.String }),
+  props: Schema.Struct({ url: Schema.String, text: Schema.String }),
   model: Schema.Null,
   message: Schema.Never,
 })
@@ -74,31 +74,37 @@ const Host = Html.component({
         props: {},
         view: () =>
           Toast.Provider(h, {
-            children: [Preview(h, { props: { url: h.props.url } })],
+            children: [Preview(h, { props: h.props })],
           }),
       }),
   })
   .pipe(Component.provide(ImageLightbox.layer));
 
+const mountPreview = Effect.fnUntraced(function* (text: string) {
+  const url = yield* Effect.acquireRelease(
+    Effect.sync(() => URL.createObjectURL(new Blob([text], { type: "text/markdown" }))),
+    (url) => Effect.sync(() => URL.revokeObjectURL(url)),
+  );
+  const container = yield* Effect.acquireRelease(
+    Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+    (container) => Effect.sync(() => container.remove()),
+  );
+  yield* Layer.build(BrowserHost.mount(Host, { url, text }, container));
+  const paragraph = (index: number) =>
+    [...container.querySelectorAll("p")].find((element) =>
+      element.textContent?.startsWith(`Paragraph ${index} `),
+    );
+  yield* Effect.promise(() =>
+    expectElement.poll(() => paragraph(0), { timeout: 20_000 }).toBeDefined(),
+  );
+  return { container, paragraph };
+});
+
+const TestLayer = Layer.merge(ThreadApiFixtures.layerMemory, DesktopShell.layerFor(undefined));
+
 it.live("draws a large Markdown file in pieces, and finds a word in a piece not drawn", () =>
   Effect.gen(function* () {
-    const url = yield* Effect.acquireRelease(
-      Effect.sync(() => URL.createObjectURL(new Blob([text], { type: "text/markdown" }))),
-      (url) => Effect.sync(() => URL.revokeObjectURL(url)),
-    );
-    const container = yield* Effect.acquireRelease(
-      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
-      (container) => Effect.sync(() => container.remove()),
-    );
-    yield* Layer.build(BrowserHost.mount(Host, { url }, container));
-
-    const paragraph = (index: number) =>
-      [...container.querySelectorAll("p")].find((element) =>
-        element.textContent?.startsWith(`Paragraph ${index} `),
-      );
-    yield* Effect.promise(() =>
-      expectElement.poll(() => paragraph(0), { timeout: 20_000 }).toBeDefined(),
-    );
+    const { paragraph, container } = yield* mountPreview(text);
     // Only the pieces in or near view are drawn: a few hundred of the file's paragraphs.
     const paragraphs = () => container.querySelectorAll("p").length;
     expect(paragraphs()).toBeLessThan(PARAGRAPHS / 10);
@@ -129,7 +135,44 @@ it.live("draws a large Markdown file in pieces, and finds a word in a piece not 
     yield* Effect.promise(() => expectElement.poll(activeInView, { timeout: 20_000 }).toBe(true));
     expect(paragraphs()).toBeLessThan(PARAGRAPHS / 10);
     expect(paragraph(NEAR)).toBeUndefined();
-  }).pipe(
-    Effect.provide(Layer.merge(ThreadApiFixtures.layerMemory, DesktopShell.layerFor(undefined))),
-  ),
+  }).pipe(Effect.provide(TestLayer)),
+);
+
+it.live("a #heading link scrolls to its heading, in a piece not drawn too, as apps/web", () =>
+  Effect.gen(function* () {
+    const headed = [
+      "# Contents\n\n- [Near section](#near-section)\n- [Far section](#far-section)\n\n",
+      ...Array.from(
+        { length: PARAGRAPHS },
+        (_, index) =>
+          `${index === NEAR ? "## Near section\n\n" : index === FAR ? "## Far section\n\n" : ""}Paragraph ${index} says nothing worth finding here.\n\n`,
+      ),
+    ].join("");
+    const { container } = yield* mountPreview(headed);
+    const hash = location.hash;
+    const heading = (name: string) =>
+      [...container.querySelectorAll("h2")].find((element) => element.textContent === name);
+    const atTop = (name: string) => {
+      const target = heading(name);
+      const scroller = target?.closest("[data-virtual-list-viewport]");
+      if (!target || !scroller) return false;
+      return (
+        Math.abs(target.getBoundingClientRect().top - scroller.getBoundingClientRect().top) < 4
+      );
+    };
+
+    yield* Effect.promise(() => userEvent.click(page.getByRole("link", { name: "Near section" })));
+    yield* Effect.promise(() => expectElement.poll(() => atTop("Near section")).toBe(true));
+    expect(heading("Near section")?.id).toBe("user-content-near-section");
+
+    // The far heading's piece is not drawn until the link asks for it.
+    expect(heading("Far section")).toBeUndefined();
+    heading("Near section")?.closest("[data-virtual-list-viewport]")?.scrollTo({ top: 0 });
+    yield* Effect.promise(() => userEvent.click(page.getByRole("link", { name: "Far section" })));
+    yield* Effect.promise(() =>
+      expectElement.poll(() => atTop("Far section"), { timeout: 20_000 }).toBe(true),
+    );
+    // The fragment never reaches the URL, where desktop keeps its route.
+    expect(location.hash).toBe(hash);
+  }).pipe(Effect.provide(TestLayer)),
 );
