@@ -161,9 +161,37 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
-  it("ends an unclosed file link destination where the next link starts", () => {
-    expect(collectComposerInlineTokens("（[a.md](a（[b.md](b.md)）")).toEqual([
-      { type: "mention", value: "b.md", source: "[b.md](b.md)", start: 10, end: 22 },
+  it("keeps raw full-width punctuation in file link paths", () => {
+    expect(collectComposerInlineTokens("[a.md](資料（[旧]/a.md) ")).toEqual([
+      {
+        type: "mention",
+        value: "資料（[旧]/a.md",
+        source: "[a.md](資料（[旧]/a.md)",
+        start: 0,
+        end: 19,
+      },
+    ]);
+    expect(collectComposerInlineTokens("[報告（~旧）.md](報告（~旧）.md) ")).toEqual([
+      {
+        type: "mention",
+        value: "報告（~旧）.md",
+        source: "[報告（~旧）.md](報告（~旧）.md)",
+        start: 0,
+        end: 22,
+      },
+    ]);
+  });
+
+  it("finds a file link after unclosed ones in full-width text", () => {
+    const unclosed = "（[a.md](aaaaaaaa".repeat(30_000);
+    expect(collectComposerInlineTokens(`${unclosed} （[b.md](b.md)）`)).toEqual([
+      {
+        type: "mention",
+        value: "b.md",
+        source: "[b.md](b.md)",
+        start: unclosed.length + 2,
+        end: unclosed.length + 14,
+      },
     ]);
   });
 
