@@ -605,6 +605,16 @@ describe("TwgJiraAuth", () => {
         .pipe(Effect.flip);
       expect(refused.detail).toBe("TWG could not read the issue's linked pull requests.");
       expect(JSON.stringify(refused)).not.toContain(mock.first);
+
+      mock.state.context = '{"data":{}}';
+      const missing = yield* (yield* operation())
+        .developmentPullRequests("10007")
+        .pipe(Effect.flip);
+      expect(missing.detail).toBe(refused.detail);
+
+      // A valid empty response can replace the invalid response immediately.
+      mock.state.context = '{"data":{"relationshipSummary":[]}}';
+      expect(yield* (yield* operation()).developmentPullRequests("10007")).toEqual([]);
     }),
   );
 

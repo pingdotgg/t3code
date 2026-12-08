@@ -66,7 +66,12 @@ const decodeContext = Schema.decodeUnknownOption(
       data: Schema.Struct({
         relationships: ContextRelationships,
         relationshipSummary: ContextRelationships,
-      }),
+      }).check(
+        Schema.makeFilter(
+          ({ relationships, relationshipSummary }) =>
+            relationships !== undefined || relationshipSummary !== undefined,
+        ),
+      ),
     }),
   ),
 );
