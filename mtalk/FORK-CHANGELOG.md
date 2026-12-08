@@ -321,6 +321,8 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
   - `apps/server/src/ws.ts`
   - `apps/web/src/components/CommandPalette.tsx`
   - `apps/web/src/components/Sidebar.tsx`
+  - `apps/web/src/components/ui/sidebar.tsx` (`hidden` passes through so the Threads list keeps its scroll while Workstreams shows)
+  - `apps/web/src/hooks/useHandleNewThread.ts` (clears a draft's workstream assignment when the draft is reused outside Workstreams)
   - `apps/web/src/i18n/translations/de.json`
   - `apps/web/src/i18n/translations/en.json`
   - `apps/web/src/i18n/translations/es.json`

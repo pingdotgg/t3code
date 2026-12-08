@@ -38,7 +38,7 @@ export function WorkstreamBrief({ workstream }: { workstream: Workstream }) {
       return {
         briefRechecks: new Map(s.briefRechecks).set(workstream.name, {
           remaining: 1,
-          nextAt: Date.now(),
+          nextAt: 0,
           staleOnly: true,
         }),
       };

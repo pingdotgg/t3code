@@ -85,8 +85,8 @@ export function WorkstreamEngine() {
         useWorkstreamState.setState((s) => {
           const machineStatuses = new Map(s.machineStatuses);
           for (const { id, result } of responses)
+            // A failed call keeps the last-known status; a machine that never answered stays absent.
             if (result._tag === "Success") machineStatuses.set(id, result.value);
-            else machineStatuses.delete(id);
           return { machineStatuses, ...machineState(machineStatuses, ids, permitted) };
         });
       });
@@ -297,8 +297,12 @@ export function WorkstreamEngine() {
             const result = await place({
               environmentId: organizer,
               input: {
-                threads: data.threads.filter((t) =>
-                  data.digests.some((d) => threadKey(d) === threadKey(t)),
+                // Placed threads stay as rule anchors and existing names even without a digest
+                // (moved-away sources, older machines); unplaced ones need one to be sorted.
+                threads: data.threads.filter(
+                  (t) =>
+                    readWorkstreamTag(t.tags) !== undefined ||
+                    data.digests.some((d) => threadKey(d) === threadKey(t)),
                 ),
                 accounts: data.accounts,
                 digests: data.digests.filter((d) => eligibleKeys.has(threadKey(d))),

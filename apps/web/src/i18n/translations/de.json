@@ -22538,6 +22538,7 @@
   "1b82ee50bfc5832c": [["work"], " Arbeit · ", ["personal"], " persönliche Chats"],
   "e7f9c79f008901fc": "Workstreams benötigt Luna, Haiku oder Hydrogen. Melde dich unter Einstellungen → Anbieter bei Codex, Claude oder Antigravity an.",
   "f6ce0f90b214fab8": "Anbieter öffnen",
+  "1e51c0120ff54600": "Dieses Gerät kann Workstreams ansehen, aber nicht sortieren.",
   "e7185921371f3c5b": "Sortierung pausiert: Kein verbundenes Gerät steht zum Sortieren von Workstreams zur Verfügung.",
   "7de6cc7b1fe0d9e6": "Threads",
   "2984f2fc750478b4": "Workstreams",
@@ -22558,7 +22559,7 @@
     " Threads geändert. Diese sind fehlgeschlagen:"
   ],
   "714e97c11019c8c9": "Namen müssen einschließlich Großschreibung genau übereinstimmen. Nur geladene Threads werden geändert.",
-  "450d9b1151cec1cb": "Verwende 1–60 Zeichen ohne Zeilenumbrüche. Der Name „-“ ist reserviert.",
+  "646a4efd39b99b5f": "Verwende 1–60 Zeichen, ohne Zeilenumbrüche und ohne / \\ ? # %. Die Namen „-“, „ungrouped“, „.“ und „..“ sind reserviert.",
   "e9fb95c5ad7f2673": "Mit diesem Arbeitsstrang zusammenführen? Verschiebe Threads zum Rückgängigmachen manuell zurück.",
   "a3d44916822298d9": "Der gespeicherte Überblick konnte nicht verschoben werden. Versuche es erneut, um die Umbenennung abzuschließen.",
   "36dd4b095721280a": "Aus Arbeitsstrang entfernen",

@@ -20,17 +20,17 @@ export async function moveWorkstreamThreads(
     const tags = options.tags(t);
     if (automatic && readWorkstreamTag(tags) !== undefined) continue;
     let ok = true;
-    let wrote = false;
     for (const change of workstreamTagChanges(tags, name, automatic)) {
       const r = await options.tag(t, change);
       if (r._tag !== "Success") {
         ok = false;
         break;
       }
-      wrote = true;
     }
+    // An owner action that needed no tag change still clears the organizer's record, so "Let
+    // the rules place it" re-asks a thread the model left ungrouped.
     if (!ok) failed.push(t);
-    else if (wrote) succeeded.push(t);
+    else succeeded.push(t);
   }
   if (!automatic && succeeded.length) await options.forget(succeeded).catch(() => undefined);
   return failed;

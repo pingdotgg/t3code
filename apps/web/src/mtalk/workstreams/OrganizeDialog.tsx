@@ -51,13 +51,14 @@ export function OrganizeDialog({
   const [failed, setFailed] = useState<readonly WorkstreamThread[] | null>(null);
   const [retryMerge, setRetryMerge] = useState(false);
   const [retryName, setRetryName] = useState<string | null | undefined>(undefined);
-  const apply = async (target: string | null | undefined, confirm = false) => {
+  // `confirm` answers the merge prompt; `retry` repeats the last operation on its failed threads only.
+  const apply = async (target: string | null | undefined, confirm = false, retry = false) => {
     target = typeof target === "string" ? target.trim() : target;
     if (typeof target === "string" && !validWorkstreamName(target)) return;
     const merging = renameMerge(
       target,
       confirm,
-      { name: retryName, merge: retryMerge },
+      retry ? { name: retryName, merge: retryMerge } : { name: undefined, merge: false },
       data.workstreams.some((w) => w.name === target && w.name !== rename),
     );
     if (
@@ -72,7 +73,7 @@ export function OrganizeDialog({
     setBusy(true);
     setRetryName(target);
     setRetryMerge(merging);
-    const moving = confirm && Object.is(target, retryName) ? (failed ?? []) : threads;
+    const moving = retry && Object.is(target, retryName) && failed?.length ? failed : threads;
     let missing: readonly Pick<WorkstreamThread, "environmentId" | "threadId" | "tags">[];
     let recordsMoved = true;
     if (rename && typeof target === "string" && target !== rename) {
@@ -100,7 +101,12 @@ export function OrganizeDialog({
           if (!merging || !goals[target]) goals[target] = goals[rename] ?? null;
           delete briefs[rename];
           delete goals[rename];
-          return { briefs, goals };
+          const briefMissing = new Map(s.briefMissing);
+          const sourceMissing = briefMissing.get(rename);
+          briefMissing.delete(rename);
+          if (briefs[target]) briefMissing.delete(target);
+          else if (!merging && sourceMissing !== undefined) briefMissing.set(target, sourceMissing);
+          return { briefs, goals, briefMissing };
         });
     } else missing = await move(moving, target);
     setRecordError(!recordsMoved);
@@ -139,6 +145,8 @@ export function OrganizeDialog({
             onChange={(e) => {
               setName(e.target.value);
               setRecordError(false);
+              setRetryName(undefined);
+              setRetryMerge(false);
               setMerge(false);
               setFailed(null);
             }}
@@ -159,6 +167,8 @@ export function OrganizeDialog({
               onClick={() => {
                 setName(similar.name);
                 setRecordError(false);
+                setRetryName(undefined);
+                setRetryMerge(false);
                 setFailed(null);
                 setMerge(false);
               }}
@@ -175,6 +185,8 @@ export function OrganizeDialog({
                 onClick={() => {
                   setName(w.name);
                   setRecordError(false);
+                  setRetryName(undefined);
+                  setRetryMerge(false);
                   setFailed(null);
                   setMerge(false);
                 }}
@@ -194,7 +206,7 @@ export function OrganizeDialog({
               <Button
                 disabled={busy || !canMove}
                 onClick={() => {
-                  void apply(retryName, true);
+                  void apply(retryName, true, true);
                 }}
               >
                 <T>Retry</T>
@@ -210,7 +222,7 @@ export function OrganizeDialog({
               <Button
                 disabled={busy || !canMove}
                 onClick={() => {
-                  void apply(retryName, true);
+                  void apply(retryName, true, true);
                 }}
               >
                 <T>Retry</T>

@@ -32,7 +32,7 @@ it("writes owner tags before forgetting and keeps a successful move when forgett
   }
 });
 
-it("forgets only successful tag writes, including letting rules place threads again", async () => {
+it("forgets every thread the owner action succeeded on, including ones needing no tag change", async () => {
   for (const name of ["New", undefined]) {
     const threads = ["ok", "failed"].map((id) => ({
       environmentId: EnvironmentId.make("a"),
@@ -63,7 +63,7 @@ it("forgets only successful tag writes, including letting rules place threads ag
       false,
       options,
     );
-    expect(forgotten).toEqual([]);
+    expect(forgotten).toEqual(["ok"]);
   }
 });
 it("finishes rename despite another machine failing, writes tags first, and preserves an organizer error and merge on Retry", async () => {
