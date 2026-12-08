@@ -428,10 +428,29 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.publishThread(CHILD_THREAD_ID);
       assert.equal(publications.length, 2);
 
-      yield* setChild({ pendingBackgroundTasks: [] });
+      // A newer mark behind the first one in the roster is a new wait and alerts again.
+      yield* setChild({
+        pendingBackgroundTasks: [
+          { ...login, needsUserAction: true, needsUserActionAt: "2026-09-04T12:00:10.000Z" },
+          {
+            taskId: "dev",
+            kind: "command",
+            awaited: true,
+            needsUserAction: true,
+            needsUserActionAt: "2026-09-04T12:00:20.000Z",
+          },
+        ],
+        updatedAt: DateTime.makeUnsafe("2026-09-04T12:02:00.000Z"),
+      });
       yield* relay.publishThread(CHILD_THREAD_ID);
       assert.equal(publications.length, 3);
-      assert.equal(publications[2]?.state?.phase, "running");
+      assert.equal(publications[2]?.state?.phase, "waiting_for_input");
+      assert.equal(publications[2]?.state?.updatedAt, "2026-09-04T12:02:00.000Z");
+
+      yield* setChild({ pendingBackgroundTasks: [] });
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      assert.equal(publications.length, 4);
+      assert.equal(publications[3]?.state?.phase, "running");
     }),
   );
 
