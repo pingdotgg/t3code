@@ -5,11 +5,13 @@ import {
   sessionGrantsScope,
   type SessionGrantInput,
 } from "@t3tools/contracts";
+import { request } from "../rpc/client.ts";
 import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
+import { graphemeCutIndex } from "@t3tools/shared/String";
 import { Atom } from "effect/reactivity";
 
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   connectionErrorText,
@@ -19,13 +21,18 @@ import {
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   canNavigateUp,
+  collapsePosixRoot,
   getBrowseDirectoryPath,
   getBrowseLeafPathSegment,
   getBrowseParentPath,
   hasTrailingPathSeparator,
   isFilesystemBrowseQuery,
 } from "./projects.ts";
-import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
+import {
+  createEnvironmentQueryAtomFamily,
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+} from "./runtime.ts";
 
 const BROWSE_IDLE_TTL_MS = 5_000;
 
@@ -39,7 +46,7 @@ export function resolveFilesystemReadAccess(
     readonly session: SessionGrantInput | null;
     readonly sessionError: string | null;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) {
   if (input.sessionError !== null) {
     return { canReadFiles: false, isPending: false, error: input.sessionError };
@@ -71,7 +78,7 @@ export function resolveFilesystemReadAccess(
 export function getFilesystemBrowsePath(query: string, platform = "", enabled = true) {
   const isBrowsing = enabled && isFilesystemBrowseQuery(query, platform);
   // A bare drive has no separator, so it would otherwise filter its own listing by "D:".
-  const browseQuery = /^[a-zA-Z]:$/.test(query) ? `${query}\\` : query;
+  const browseQuery = /^[a-zA-Z]:$/.test(query) ? `${query}\\` : collapsePosixRoot(query, platform);
   const directoryPath = isBrowsing ? getBrowseDirectoryPath(browseQuery) : "";
   const filterQuery =
     isBrowsing && !hasTrailingPathSeparator(browseQuery)
@@ -162,22 +169,65 @@ export function getFilesystemBrowseTabCompletion(
   const [first, ...rest] = prefixEntries;
   if (first === undefined) return null;
   if (rest.length === 0) return { name: first.name, isComplete: true };
-  let prefix = Array.from(first.name);
-  for (const entry of rest) {
-    const characters = Array.from(entry.name);
-    let length = 0;
-    while (
-      length < prefix.length &&
-      prefix[length]?.toLowerCase() === characters[length]?.toLowerCase()
+  const rawName = sharedNamePrefix(prefixEntries, lowerQuery, (entryName) => entryName);
+  if (rawName !== null) {
+    const lowerNormalizedRawName = rawName.normalize("NFC").toLowerCase();
+    if (
+      rawName.toLowerCase().startsWith(lowerQuery) ||
+      (lowerNormalizedRawName.length > lowerNormalizedQuery.length &&
+        lowerNormalizedRawName.startsWith(lowerNormalizedQuery))
     )
-      length += 1;
-    prefix = prefix.slice(0, length);
+      return { name: rawName, isComplete: false };
   }
-  const name = prefix.join("");
+  // A shared accented prefix spelled decomposed (macOS) and composed has no raw match;
+  // compare composed forms, which must still extend the composed query.
+  const composedName = sharedNamePrefix(prefixEntries, lowerNormalizedQuery, (entryName) =>
+    entryName.normalize("NFC"),
+  );
+  return composedName?.toLowerCase().startsWith(lowerNormalizedQuery)
+    ? { name: composedName, isComplete: false }
+    : null;
+}
+
+function sharedNamePrefix(
+  entries: ReadonlyArray<FilesystemBrowseEntry>,
+  lowerQuery: string,
+  spell: (name: string) => string,
+): string | null {
+  const [first, ...rest] = entries;
+  if (first === undefined) return null;
+  const firstCharacters = Array.from(spell(first.name));
+  const allCharacters = [firstCharacters];
+  let length = firstCharacters.length;
+  for (const entry of rest) {
+    const characters = Array.from(spell(entry.name));
+    allCharacters.push(characters);
+    let common = 0;
+    while (
+      common < length &&
+      firstCharacters[common]?.toLowerCase() === characters[common]?.toLowerCase()
+    )
+      common += 1;
+    length = common;
+    if (length === 0) return null;
+  }
+  let settled = false;
+  while (!settled && length > 0) {
+    settled = true;
+    for (const characters of allCharacters) {
+      const cut = graphemeCutIndex(characters, length);
+      if (cut < length) {
+        length = cut;
+        if (length === 0) return null;
+        settled = false;
+      }
+    }
+  }
+  const name = firstCharacters.slice(0, length).join("");
   const lowerName = name.toLowerCase();
   return lowerName.length > lowerQuery.length &&
-    prefixEntries.every((entry) => entry.name.toLowerCase().startsWith(lowerName))
-    ? { name, isComplete: false }
+    entries.every((entry) => spell(entry.name).toLowerCase().startsWith(lowerName))
+    ? name
     : null;
 }
 
@@ -214,6 +264,11 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       label: "environment-data:filesystem:get-metadata",
       tag: WS_METHODS.filesystemGetMetadata,
     }),
+    workspaceRecovery: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:filesystem:workspace-recovery",
+      execute: ({ path }: { readonly path: string; readonly failureKey: string }) =>
+        request(WS_METHODS.filesystemGetMetadata, { paths: [path] }),
+    }),
     browse: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:filesystem:browse",
       tag: WS_METHODS.filesystemBrowse,
@@ -243,6 +298,21 @@ export function createFilesystemEnvironmentAtoms<R, E>(
     addTaskFolderRepository: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:workspace:add-task-folder-repository",
       tag: WS_METHODS.workspaceAddTaskFolderRepository,
+    }),
+    /** A project's `worktreeLayout` commands as its `t3.json` holds them now, and whether each is approved. */
+    layoutCommands: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:workspace:layout-commands",
+      tag: WS_METHODS.workspaceLayoutCommands,
+      staleTimeMs: 0,
+    }),
+    /** The same read as a one-off, for a check made as a worktree thread is about to start. */
+    readLayoutCommands: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:workspace:read-layout-commands",
+      tag: WS_METHODS.workspaceLayoutCommands,
+    }),
+    approveLayoutCommands: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:workspace:approve-layout-commands",
+      tag: WS_METHODS.workspaceApproveLayoutCommands,
     }),
   };
 }

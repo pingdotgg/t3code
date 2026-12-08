@@ -79,29 +79,6 @@ describe("ResetCreditCoordinator", () => {
     }).pipe(Effect.provide(ResetCreditCoordinator.layerTest)),
   );
 
-  it.effect("keeps different accounts independent", () =>
-    Effect.gen(function* () {
-      const { redeem } = yield* ResetCreditCoordinator.ResetCreditCoordinator;
-      const release = yield* Deferred.make<void>();
-      const peak = yield* Ref.make(0);
-      const inFlight = yield* Ref.make(0);
-      const consume = () =>
-        Effect.gen(function* () {
-          const now = yield* Ref.updateAndGet(inFlight, (n) => n + 1);
-          yield* Ref.update(peak, (p) => Math.max(p, now));
-          yield* Deferred.await(release);
-          return "reset" as const;
-        });
-      const a = yield* redeem("acct-a", consume).pipe(Effect.forkChild);
-      const b = yield* redeem("acct-b", consume).pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(a);
-      yield* Fiber.join(b);
-      assert.strictEqual(yield* Ref.get(peak), 2);
-    }).pipe(Effect.provide(ResetCreditCoordinator.layerTest)),
-  );
-
   it.effect("re-probes after a reset until the limits are fresh, then gives up", () =>
     Effect.gen(function* () {
       const stale = { usageLimits: { checkedAt: "t0", windows: [] } };

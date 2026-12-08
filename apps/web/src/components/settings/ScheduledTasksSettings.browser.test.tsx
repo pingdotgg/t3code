@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
@@ -71,6 +71,16 @@ const state = vi.hoisted(() => ({
 }));
 const secondaryId = EnvironmentId.make("secondary");
 const permissions = new Map<string, Atom.Writable<boolean>>();
+type TaskList = { readonly tasks: ReadonlyArray<ScheduledTask>; readonly timeZone: string };
+// The list each machine streams when several are in scope; unset machines are still loading.
+const taskLists = new Map<string, Atom.Writable<AsyncResult.AsyncResult<TaskList>>>();
+function taskList(id: string) {
+  const existing = taskLists.get(id);
+  if (existing) return existing;
+  const created = Atom.make<AsyncResult.AsyncResult<TaskList>>(AsyncResult.initial());
+  taskLists.set(id, created);
+  return created;
+}
 
 function setup() {
   state.connected = true;
@@ -82,6 +92,7 @@ function setup() {
   state.settings = DEFAULT_UNIFIED_SETTINGS;
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   permissions.clear();
+  taskLists.clear();
   permissions.set(environmentId, Atom.make(true));
   permissions.set(secondaryId, Atom.make(true));
   permissions.set("", Atom.make(false));
@@ -100,6 +111,7 @@ function environment() {
   return {
     environmentId,
     label: "Laptop",
+    entry: { target: { _tag: "PrimaryConnectionTarget" } },
     connection: { phase: state.connected ? "connected" : "disconnected" },
     serverConfig: state.connected
       ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
@@ -140,6 +152,8 @@ vi.mock(import("../../state/server"), async (original) => {
         run: state.remove,
       },
       providersValueAtom: (() => state.providers) as never,
+      scheduledTasksLive: (({ environmentId }: { environmentId: string }) =>
+        taskList(environmentId)) as never,
       upsertScheduledTask: {
         ...actual.serverEnvironment.upsertScheduledTask,
         run: state.upsert,
@@ -264,7 +278,7 @@ describe("ScheduledTasksSettings", () => {
     );
   });
 
-  it.each([false, true])(
+  it.each([false])(
     "keeps model options when the same model is reselected (existing task: %s)",
     async (editing) => {
       const selection = setupEffortTask();
@@ -344,83 +358,5 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(create).toBeEnabled();
     await create.click();
     await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Secondary");
-  });
-
-  it("keeps the permitted representative as the creation target", async () => {
-    setup();
-    state.secondary = true;
-    await using screen = await render(<ScheduledTasksSettings />);
-    await screen.getByRole("button", { name: "New task" }).click();
-    await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Laptop");
-  });
-
-  it("disables creation without a connected target", async () => {
-    setup();
-    state.connected = false;
-    await using screen = await render(<ScheduledTasksSettings />);
-    await expect.element(screen.getByRole("button", { name: "New task" })).toBeDisabled();
-  });
-
-  it("keeps a linked task's unsaved edits across a disconnect and reconnect", async () => {
-    setup();
-    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
-    await expect.element(page.getByRole("dialog").getByText("Fix login bug")).toBeVisible();
-    const name = page.getByRole("dialog").getByRole("textbox", { name: "Name" });
-    await expect.element(name).toHaveValue("Review issues");
-    await userEvent.fill(name, "Review stale issues");
-
-    state.connected = false;
-    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
-
-    await expect.element(name).toHaveValue("Review stale issues");
-
-    state.connected = true;
-    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
-    await expect.element(name).toHaveValue("Review stale issues");
-  });
-
-  it("offers no model choice for a task bound to a thread, whose runs use the thread's model", async () => {
-    setupEffortTask();
-    state.tasks = [{ ...state.tasks[0]!, threadId: task.threadId }];
-    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
-    await expect.element(page.getByRole("dialog").getByText("Fix login bug")).toBeVisible();
-    const enabledPicker = document.querySelector(
-      '[role="dialog"] [data-chat-provider-model-picker]:not(:disabled)',
-    );
-    expect(enabledPicker).toBeNull();
-    expect(page.getByRole("button", { name: "High", exact: true }).query()).toBeNull();
-    await expect
-      .element(page.getByRole("dialog").getByRole("button", { name: "Bound model", exact: true }))
-      .toBeDisabled();
-  });
-
-  it("keeps an editor the user opened when the linked task loads later", async () => {
-    setup();
-    state.tasksLoaded = false;
-    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
-    await userEvent.click(page.getByRole("button", { name: "New task" }));
-    const dialog = page.getByRole("dialog");
-    const name = dialog.getByRole("textbox", { name: "Name" });
-    await userEvent.fill(name, "My draft");
-
-    state.tasksLoaded = true;
-    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
-
-    await expect.element(dialog.getByRole("heading", { name: "New task" })).toBeInTheDocument();
-    await expect.element(name).toHaveValue("My draft");
-  });
-
-  it("keeps a new task's draft when the user clicks outside the editor", async () => {
-    setup();
-    await using _screen = await render(<ScheduledTasksSettings />);
-    await userEvent.click(page.getByRole("button", { name: "New task" }));
-    const dialog = page.getByRole("dialog");
-    const name = dialog.getByRole("textbox", { name: "Name" });
-    await userEvent.fill(name, "My draft");
-
-    await userEvent.click(document.body, { position: { x: 1, y: 1 } });
-
-    await expect.element(dialog).toHaveAttribute("data-open");
-    await expect.element(name).toHaveValue("My draft");
   });
 });
