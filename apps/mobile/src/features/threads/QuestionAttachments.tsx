@@ -19,6 +19,18 @@ import { useThreadSelection } from "../../state/use-thread-selection";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { m } from "../../i18n/messages";
+import type { ComposerEditorSelection } from "../../components/ComposerEditor";
+import {
+  ComposerDictationCancelAction,
+  ComposerDictationError,
+  ComposerDictationPrimaryAction,
+  ComposerDictationStartAction,
+  ComposerDictationStatus,
+  ComposerDictationToolbar,
+  useDictationAccessibilityFocus,
+} from "../voice-input/ComposerDictationControl";
+import { useVoiceInputController } from "../voice-input/useVoiceInputController";
+import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { useServerConfigs } from "../../state/entities";
@@ -70,8 +82,8 @@ export function QuestionAttachments(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases keyboard ownership on unmount, since an unmounted native input never emits blur
   useEffect(() => () => releaseFocus(), []);
   // A controlled value makes Fabric rebuild the native text on every keystroke, which discards
-  // iOS's pending autocorrection. The input owns its text; the only outside write is an option
-  // selection clearing the draft.
+  // iOS's pending autocorrection. The input owns its text; the outside writes are an option
+  // selection clearing the draft and a dictation transcript.
   const inputRef = useRef<TextInputInstance>(null);
   const [initialText] = useState(props.value);
   const nativeText = useRef(props.value);
@@ -81,6 +93,38 @@ export function QuestionAttachments(props: {
     nativeText.current = "";
     inputRef.current?.clear();
   }, [props.value]);
+  // iOS Fabric has no command to set text, so the input is controlled only while its text is
+  // still the transcript; the next keystroke hands it back to the native input.
+  const [dictated, setDictated] = useState<string | null>(null);
+  const [selection, setSelection] = useState<ComposerEditorSelection>({ start: 0, end: 0 });
+  const voice = useVoiceInputController({
+    ownerKey: selectedThread
+      ? questionAttachmentDraftKey(
+          selectedThread.environmentId,
+          selectedThread.id,
+          props.requestId,
+          props.question.id,
+        )
+      : null,
+    label: selectedThread?.title || gt`Untitled thread`,
+    readDraftMessage: () => nativeText.current,
+    selection,
+    disabled: props.disabled,
+    onChangeDraftMessage: (text) => {
+      nativeText.current = text;
+      setDictated(text);
+      props.onChangeText(text);
+    },
+    onChangeSelection: setSelection,
+  });
+  const voicePresentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds);
+  const dictating = voicePresentation.statusKind === "active";
+  const {
+    startRef: dictationStartRef,
+    finishRef: dictationFinishRef,
+    focusStart,
+    focusFinish,
+  } = useDictationAccessibilityFocus();
   const append = (
     key: string,
     attachments: Parameters<typeof appendComposerDraftAttachments>[1],
@@ -192,29 +236,73 @@ export function QuestionAttachments(props: {
       />
       <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
       <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
-      <TextInputWrapper onPaste={paste}>
-        <TextInput
-          ref={inputRef}
-          defaultValue={initialText}
-          multiline={props.question.initialAnswer !== undefined}
-          submitBehavior={props.question.initialAnswer !== undefined ? "newline" : undefined}
-          editable={!props.disabled}
-          onChangeText={(text) => {
-            nativeText.current = text;
-            props.onChangeText(text);
-          }}
-          onFocus={() => {
-            focusedRef.current = true;
-            onInputFocusChange?.(true);
-          }}
-          onBlur={() => {
-            focusedRef.current = false;
-            onInputFocusChange?.(false);
-          }}
-          placeholder={gt`Or type a custom answer`}
-          className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground"
-        />
-      </TextInputWrapper>
+      <View className="flex-row items-center gap-1">
+        <TextInputWrapper onPaste={paste} style={{ flex: 1, minWidth: 0 }}>
+          <TextInput
+            ref={inputRef}
+            defaultValue={initialText}
+            value={dictated !== null && dictated === props.value ? dictated : undefined}
+            multiline={props.question.initialAnswer !== undefined}
+            submitBehavior={props.question.initialAnswer !== undefined ? "newline" : undefined}
+            readOnly={props.disabled || voice.freezesEditor}
+            onChangeText={(text) => {
+              nativeText.current = text;
+              props.onChangeText(text);
+            }}
+            onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
+            onFocus={() => {
+              focusedRef.current = true;
+              onInputFocusChange?.(true);
+            }}
+            onBlur={() => {
+              focusedRef.current = false;
+              onInputFocusChange?.(false);
+            }}
+            placeholder={gt`Or type a custom answer`}
+            className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground"
+          />
+        </TextInputWrapper>
+        {dictating ? null : (
+          <ComposerDictationStartAction
+            ref={dictationStartRef}
+            state={voice.state}
+            isAvailable={voice.isAvailable}
+            disabled={props.disabled}
+            onStart={voice.start}
+            onCancel={voice.cancel}
+          />
+        )}
+      </View>
+      <ComposerDictationError
+        error={voice.state.phase === "error" ? voice.state.error : null}
+        onDismiss={voice.cancel}
+      />
+      {dictating ? (
+        <ComposerDictationToolbar showsDictation onShown={focusFinish} onHidden={focusStart}>
+          <View className="h-11 flex-row items-center">
+            <ComposerDictationCancelAction
+              presentation={voicePresentation}
+              onCancel={voice.cancel}
+            />
+            <ComposerDictationStatus
+              audioLevels={voice.audioLevels}
+              elapsedSeconds={voice.elapsedSeconds}
+              phase={voice.state.phase}
+              presentation={voicePresentation}
+            />
+            <ComposerDictationPrimaryAction
+              ref={dictationFinishRef}
+              state={voice.state}
+              presentation={voicePresentation}
+              isAvailable={voice.isAvailable}
+              disabled={props.disabled}
+              onStart={voice.start}
+              onConfirm={voice.stop}
+              onCancel={voice.cancel}
+            />
+          </View>
+        </ComposerDictationToolbar>
+      ) : null}
     </View>
   );
 }
