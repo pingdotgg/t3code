@@ -17974,10 +17974,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   });
 
-  /**
-   * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
-   * subagents for a delete, side chats for an archive or unarchive.
-   */
   // Steers that a hold for editing kept out at their target's start join it once the hold ends.
   // Every running turn is checked: an edit can turn the released steer into a command, which
   // drops its target but no longer blocks the steers behind it.
@@ -18029,6 +18025,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
   );
 
+  /**
+   * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
+   * subagents for a delete, side chats for an archive or unarchive.
+   */
   const dispatchCommandWithReceipt = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: DispatchCommand,
     cascadeIds: ReadonlyArray<ThreadId> = [],
