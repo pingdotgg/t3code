@@ -235,20 +235,23 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     );
 
   if (platform === "win32") {
-    const shimPath = yield* findWindowsShim(input.launchedAs, versionsDir);
-    if (shimPath === undefined) return Option.none<string>();
-    const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    const quoted = Option.isSome(current) ? windowsShimTarget(current.value) : undefined;
-    if (quoted === undefined || !ownsTarget(quoted)) return Option.none<string>();
-    yield* remember(shimPath);
-    yield* fs
-      .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
-      .pipe(
-        Effect.mapError(
-          () => new CliUpdateError({ reason: `Could not rewrite the t3 launcher at ${shimPath}.` }),
-        ),
-      );
-    return Option.some(shimPath);
+    const repointed: Array<string> = [];
+    for (const shimPath of yield* findWindowsShims(input.launchedAs, versionsDir)) {
+      const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
+      const quoted = Option.isSome(current) ? windowsShimTarget(current.value) : undefined;
+      if (quoted === undefined || !ownsTarget(quoted)) continue;
+      yield* remember(shimPath);
+      yield* fs
+        .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
+        .pipe(
+          Effect.mapError(
+            () =>
+              new CliUpdateError({ reason: `Could not rewrite the t3 launcher at ${shimPath}.` }),
+          ),
+        );
+      repointed.push(shimPath);
+    }
+    return Option.fromNullishOr(repointed[0]);
   }
 
   // argv0 names the runtime, not the script that ran it, so repoint every one that runs it.
@@ -272,8 +275,8 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
   return Option.fromNullishOr(launchers[0]);
 });
 
-/** Windows executables see their own path, so locate the installer shim by matching its target. */
-export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(function* (
+/** Windows executables see their own path, so locate the installer shims by matching their target. */
+export const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
   executablePath: string,
   versionsDir?: string,
 ) {
@@ -299,7 +302,11 @@ export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(functio
       }
     }
   }
+  const shims: Array<string> = [];
+  const seen = new Set<string>();
   for (const { shimPath, parseTarget } of candidates) {
+    const key = path.resolve(shimPath).toLowerCase();
+    if (seen.has(key)) continue;
     const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
     if (Option.isNone(contents)) continue;
     const target = parseTarget(contents.value);
@@ -307,11 +314,16 @@ export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(functio
       target !== undefined &&
       path.resolve(target).toLowerCase() === path.resolve(executablePath).toLowerCase()
     ) {
-      return shimPath;
+      seen.add(key);
+      shims.push(shimPath);
     }
   }
-  return undefined;
+  return shims;
 });
+
+/** The first of {@link findWindowsShims}: the shim a user most likely ran. */
+export const findWindowsShim = (executablePath: string, versionsDir?: string) =>
+  findWindowsShims(executablePath, versionsDir).pipe(Effect.map((shims) => shims[0]));
 
 const updateFlags = {
   ...projectLocationFlags,
