@@ -117,6 +117,7 @@ const seedMcpSession = Effect.fn("CursorTest.seedMcpSession")(function* (
   options: {
     readonly browserToolsAvailable?: boolean;
     readonly capabilities?: ReadonlyArray<string>;
+    readonly configuredDelegationTarget?: boolean;
   } = {},
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -128,6 +129,7 @@ const seedMcpSession = Effect.fn("CursorTest.seedMcpSession")(function* (
     endpoint: "http://127.0.0.1:43123/mcp",
     authorizationHeader: "Bearer synthetic-cursor-token",
     browserToolsAvailable: options.browserToolsAvailable ?? true,
+    configuredDelegationTarget: options.configuredDelegationTarget ?? false,
     ...(options.capabilities === undefined
       ? {}
       : { capabilities: new Set(options.capabilities as ReadonlyArray<"device" | "preview">) }),
@@ -487,7 +489,10 @@ describe("CursorAdapter", () => {
       let outage = false;
 
       const setDeviceAccess = (device: boolean) =>
-        seedMcpSession(threadId, { capabilities: device ? ["device", "preview"] : [] });
+        seedMcpSession(threadId, {
+          capabilities: device ? ["device", "preview"] : [],
+          configuredDelegationTarget: true,
+        });
 
       const { harness, thread } = yield* openCursorHarness({
         threadId,
@@ -614,7 +619,12 @@ describe("CursorAdapter", () => {
       assert.deepEqual(yield* send(), told(false, true, true));
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* send(true);
-      assert.deepEqual(yield* send(), told(true, true, true), "compaction drops instructions");
+      assert.deepEqual(
+        yield* send(),
+        told(true, true, true),
+        "compaction drops what the conversation was told",
+      );
+      assert.include(sentMessages.at(-1)!, "Prefer `role` over an explicit `target`");
       yield* setDeviceAccess(false);
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* setDeviceAccess(true);
@@ -1840,133 +1850,6 @@ describe("CursorAdapter", () => {
           {},
         );
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
-  );
-
-  it.effect("propagates mcpSession.configuredDelegationTarget into the Cursor turn prompt", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const scratch = yield* fileSystem.realPath(
-        yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-delegation-" }),
-      );
-      const cwd = path.join(scratch, "workspace");
-      const home = path.join(scratch, "home");
-      yield* fileSystem.makeDirectory(cwd, { recursive: true });
-      yield* fileSystem.makeDirectory(home, { recursive: true });
-
-      const instanceId = ProviderInstanceId.make("cursor");
-      const threadId = ThreadId.make("cursor-delegation-thread");
-      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-      yield* mcpSessions.set({
-        environmentId: EnvironmentId.make("cursor-delegation-env"),
-        threadId,
-        providerSessionId: "cursor-delegation-session",
-        providerInstanceId: instanceId,
-        endpoint: "http://127.0.0.1:43123/mcp",
-        authorizationHeader: "Bearer synthetic-cursor-token",
-        browserToolsAvailable: false,
-        configuredDelegationTarget: true,
-      });
-
-      const modelSelection = { instanceId, model: "composer-2.5" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd,
-      });
-      const sentMessages: Array<string> = [];
-      const adapter = yield* makeCursorAdapterV2({
-        instanceId,
-        environment: { HOME: home, CURSOR_DATA_DIR: scratch },
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          assertComplete: Effect.void,
-          open: () =>
-            Effect.succeed({
-              agentId: "native-cursor-delegation",
-              listMessages: Effect.succeed([]),
-              close: Effect.void,
-              send: (sendInput) => {
-                sentMessages.push(
-                  typeof sendInput.message === "string"
-                    ? sendInput.message
-                    : sendInput.message.text,
-                );
-                return Effect.die("sent");
-              },
-            }),
-        }),
-        Effect.provide(TestProviderHost.layer({ cwd })),
-      );
-
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("cursor-delegation-session"),
-        modelSelection,
-        runtimePolicy,
-      });
-      const providerThread = yield* runtime
-        .ensureThread({ threadId, modelSelection, runtimePolicy })
-        .pipe(
-          Effect.provideService(HostProcess.HomeDirectory, home),
-          Effect.provideService(HostProcess.Environment, {}),
-        );
-      const now = yield* DateTime.now;
-      yield* runtime
-        .startTurn({
-          threadId,
-          providerThread,
-          modelSelection,
-          runtimePolicy,
-          runId: RunId.make("cursor-delegation-run"),
-          runOrdinal: 1,
-          providerTurnOrdinal: 1,
-          attemptId: RunAttemptId.make("cursor-delegation-attempt"),
-          rootNodeId: NodeId.make("cursor-delegation-root"),
-          appThread: {
-            id: threadId,
-            projectId: ProjectId.make("cursor-delegation-project"),
-            createdBy: "user",
-            creationSource: "web",
-            title: "Cursor delegation",
-            providerInstanceId: instanceId,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: providerThread.id,
-            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-          message: {
-            messageId: MessageId.make("cursor-delegation-message"),
-            createdBy: "user",
-            creationSource: "web",
-            text: "Delegate review.",
-            attachments: [],
-          },
-        })
-        .pipe(
-          Effect.exit,
-          Effect.provideService(HostProcess.HomeDirectory, home),
-          Effect.provideService(HostProcess.Environment, {}),
-        );
-
-      assert.include(sentMessages[0] ?? "", "Prefer `role` over an explicit `target`");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
   );
 
   it.effect(
