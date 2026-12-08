@@ -1036,7 +1036,10 @@ describe("UsageService", () => {
         yield* service.awaitPersisted;
         const restarted = yield* UsageService.make;
         yield* Effect.promise(() =>
-          NodeFSP.appendFile(file, encodeUnknownJsonString(call(5, "generation-b", 1_200, 60)) + "\n"),
+          NodeFSP.appendFile(
+            file,
+            encodeUnknownJsonString(call(5, "generation-b", 1_200, 60)) + "\n",
+          ),
         );
         assert.deepStrictEqual(
           fx(yield* restarted.readSummary(WINDOW)).map((bucket) => [

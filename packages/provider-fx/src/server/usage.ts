@@ -210,6 +210,8 @@ export const fxUsageReader: ProviderUsageReader<FxSettings, Path.Path> = {
     const platform = yield* HostProcess.Platform;
     const home = (platform === "win32" ? environment.USERPROFILE : environment.HOME) || hostHome;
     const profile = environment.FX_HOME?.trim() || path.join(home, ".fx");
-    return [{ dir: path.resolve(expandHomePath(profile, home), "sessions"), fileName: "log.jsonl" }];
+    return [
+      { dir: path.resolve(expandHomePath(profile, home), "sessions"), fileName: "log.jsonl" },
+    ];
   }),
 };

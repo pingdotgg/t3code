@@ -96,9 +96,9 @@ describe("FX usage accounting", () => {
       reportedCostUsd: null,
     });
     expect(later[1]?.model).toBe("google/other-test");
-    expect([...initial, ...later].reduce((sum, record) => sum + totalTokens(record.totals), 0)).toBe(
-      3_025,
-    );
+    expect(
+      [...initial, ...later].reduce((sum, record) => sum + totalTokens(record.totals), 0),
+    ).toBe(3_025);
     expect(fxUsageFormat.readMalformedRecords?.(resumed)).toEqual([]);
 
     const copied = initialFxScanState();
