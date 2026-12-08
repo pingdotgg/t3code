@@ -17547,7 +17547,6 @@
   "bb6cd3da051f9de8": "preview · desktop only",
   "1b183aaa62d2de13": "Commands that run in this project's checkout or its worktree, with optional shortcuts.",
   "ad1f1aefc728e522": "Different actions across checkouts",
-  "05cca2c86b13b183": "Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.",
   "90e03ca401b2b7cc": "t3.json is invalid",
   "29095c755b4a1320": "A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.",
   "df4cf566c6d08a4b": "Import scripts",
@@ -22744,5 +22743,53 @@
   "b04d07a7e53f477b": "The OpenRouter model that transcribes your dictation.",
   "e7099a2abf7a2773": "tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback",
   "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
-  "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment."
+  "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment.",
+  "f0e9487f0e42afb6": "Actions match across checkouts",
+  "0540f0fe7357a535": "Choose a checkout above to edit its actions and shortcuts. Adding an action here adds it to every selected checkout.",
+  "7d1f84713d93249b": "Copy actions between environments",
+  "81c1d42b51ac9c21": "Choose a source checkout to replace the action lists on this project's other connected environments.",
+  "12734e117bf25210": "Sync actions",
+  "78ee2949b3f9e682": "Actions synced",
+  "73bca2b2043edc9b": [
+    "Copied ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " action"],
+        "other": [["count"], " actions"]
+      }
+    ],
+    " to ",
+    [
+      "checkouts",
+      "plural",
+      {
+        "one": [["checkouts"], " checkout"],
+        "other": [["checkouts"], " checkouts"]
+      }
+    ],
+    "."
+  ],
+  "57aee58edc5da4b1": "Choose a checkout",
+  "576fd60086df6332": "This checkout has no actions. Syncing will clear the destination lists.",
+  "c08cd8b7e551c15f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " action"],
+        "other": [["count"], " actions"]
+      }
+    ],
+    ": ",
+    ["names"]
+  ],
+  "eda263afd955f1e6": [["checkout"], " (offline, skipped)"],
+  "f7e67a782bdb8b1b": [["checkout"], " (no permission to edit actions)"],
+  "0eb752742620a001": "Copy actions once to this project's checkouts on other connected environments. Their action lists will be replaced. Shortcuts aren't copied.",
+  "0d524ab8acf497c7": "Copy from",
+  "d98471210aa76a8b": "Copy to",
+  "90c192ce947a92b1": "Connect another environment with this project to sync its actions.",
+  "dac5a3488e43a6ba": ["Actions were already saved to ", ["checkouts"], ". Retry to finish."]
 }

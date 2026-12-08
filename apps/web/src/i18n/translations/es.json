@@ -17759,7 +17759,6 @@
   "bb6cd3da051f9de8": "vista previa · solo escritorio",
   "1b183aaa62d2de13": "Comandos que se ejecutan en el checkout de este proyecto o en su worktree, con atajos opcionales.",
   "ad1f1aefc728e522": "Acciones distintas entre checkouts",
-  "05cca2c86b13b183": "Limita la selección de arriba a un checkout para editar su lista. Añadir una acción aquí la añade a todos los checkouts seleccionados.",
   "90e03ca401b2b7cc": "t3.json no es válido",
   "29095c755b4a1320": "Existe un t3.json en este checkout, pero no se puede analizar, así que se ignoran todas las acciones e iconos que declara. Revisa la sintaxis JSON y los valores de los iconos.",
   "df4cf566c6d08a4b": "Importar scripts",
@@ -23030,5 +23029,57 @@
   "b04d07a7e53f477b": "El modelo de OpenRouter que transcribe tu dictado.",
   "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
-  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno."
+  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno.",
+  "f0e9487f0e42afb6": "Las acciones coinciden en los checkouts",
+  "0540f0fe7357a535": "Elige un checkout arriba para editar sus acciones y atajos. Añadir una acción aquí la añade a todos los checkouts seleccionados.",
+  "7d1f84713d93249b": "Copiar acciones entre entornos",
+  "81c1d42b51ac9c21": "Elige un checkout de origen para reemplazar las listas de acciones de este proyecto en los demás entornos conectados.",
+  "12734e117bf25210": "Sincronizar acciones",
+  "78ee2949b3f9e682": "Acciones sincronizadas",
+  "73bca2b2043edc9b": [
+    "Se copiaron ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " acción"],
+        "other": [["count"], " acciones"]
+      }
+    ],
+    " a ",
+    [
+      "checkouts",
+      "plural",
+      {
+        "one": [["checkouts"], " checkout"],
+        "other": [["checkouts"], " checkouts"]
+      }
+    ],
+    "."
+  ],
+  "57aee58edc5da4b1": "Elige un checkout",
+  "576fd60086df6332": "Este checkout no tiene acciones. La sincronización vaciará las listas de destino.",
+  "c08cd8b7e551c15f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " acción"],
+        "other": [["count"], " acciones"]
+      }
+    ],
+    ": ",
+    ["names"]
+  ],
+  "eda263afd955f1e6": [["checkout"], " (sin conexión, omitido)"],
+  "f7e67a782bdb8b1b": [["checkout"], " (sin permiso para editar acciones)"],
+  "0eb752742620a001": "Copia las acciones una vez a los checkouts de este proyecto en otros entornos conectados. Se reemplazarán sus listas de acciones. Los atajos no se copian.",
+  "0d524ab8acf497c7": "Copiar desde",
+  "d98471210aa76a8b": "Copiar a",
+  "90c192ce947a92b1": "Conecta otro entorno con este proyecto para sincronizar sus acciones.",
+  "dac5a3488e43a6ba": [
+    "Las acciones ya se guardaron en ",
+    ["checkouts"],
+    ". Reintenta para terminar."
+  ]
 }

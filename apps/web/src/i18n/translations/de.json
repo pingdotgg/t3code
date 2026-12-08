@@ -17842,7 +17842,6 @@
   "bb6cd3da051f9de8": "Vorschau · nur Desktop",
   "1b183aaa62d2de13": "Befehle, die im Checkout dieses Projekts oder seinem Worktree laufen, mit optionalen Tastenkürzeln.",
   "ad1f1aefc728e522": "Unterschiedliche Aktionen in den Checkouts",
-  "05cca2c86b13b183": "Grenze die Auswahl oben auf einen Checkout ein, um dessen Liste zu bearbeiten. Eine hier hinzugefügte Aktion wird jedem ausgewählten Checkout hinzugefügt.",
   "90e03ca401b2b7cc": "t3.json ist ungültig",
   "29095c755b4a1320": "In diesem Checkout gibt es eine t3.json, die sich nicht parsen lässt, daher werden alle darin deklarierten Aktionen und Symbole ignoriert. Prüfe die JSON-Syntax und die Symbolwerte.",
   "df4cf566c6d08a4b": "Skripte importieren",
@@ -23105,5 +23104,56 @@
   "b04d07a7e53f477b": "Das OpenRouter-Modell, das dein Diktat transkribiert.",
   "e7099a2abf7a2773": "tts text to speech sprachausgabe vorlesen sprechen stimme wiedergabe Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
-  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung."
+  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung.",
+  "f0e9487f0e42afb6": "Aktionen stimmen in allen Checkouts überein",
+  "0540f0fe7357a535": "Wähle oben einen Checkout, um seine Aktionen und Tastenkürzel zu bearbeiten. Eine hier hinzugefügte Aktion wird jedem ausgewählten Checkout hinzugefügt.",
+  "7d1f84713d93249b": "Aktionen zwischen Umgebungen kopieren",
+  "81c1d42b51ac9c21": "Wähle einen Quell-Checkout, um die Aktionslisten dieses Projekts in den anderen verbundenen Umgebungen zu ersetzen.",
+  "12734e117bf25210": "Aktionen synchronisieren",
+  "78ee2949b3f9e682": "Aktionen synchronisiert",
+  "73bca2b2043edc9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Aktion"],
+        "other": [["count"], " Aktionen"]
+      }
+    ],
+    " in ",
+    [
+      "checkouts",
+      "plural",
+      {
+        "one": [["checkouts"], " Checkout"],
+        "other": [["checkouts"], " Checkouts"]
+      }
+    ],
+    " kopiert."
+  ],
+  "57aee58edc5da4b1": "Checkout auswählen",
+  "576fd60086df6332": "Dieser Checkout hat keine Aktionen. Die Synchronisierung leert die Ziellisten.",
+  "c08cd8b7e551c15f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Aktion"],
+        "other": [["count"], " Aktionen"]
+      }
+    ],
+    ": ",
+    ["names"]
+  ],
+  "eda263afd955f1e6": [["checkout"], " (offline, übersprungen)"],
+  "f7e67a782bdb8b1b": [["checkout"], " (keine Berechtigung zum Bearbeiten von Aktionen)"],
+  "0eb752742620a001": "Kopiere Aktionen einmalig in die Checkouts dieses Projekts in anderen verbundenen Umgebungen. Deren Aktionslisten werden ersetzt. Tastenkürzel werden nicht kopiert.",
+  "0d524ab8acf497c7": "Kopieren von",
+  "d98471210aa76a8b": "Kopieren nach",
+  "90c192ce947a92b1": "Verbinde eine weitere Umgebung mit diesem Projekt, um seine Aktionen zu synchronisieren.",
+  "dac5a3488e43a6ba": [
+    "Aktionen wurden bereits in ",
+    ["checkouts"],
+    " gespeichert. Versuche es erneut, um den Vorgang abzuschließen."
+  ]
 }

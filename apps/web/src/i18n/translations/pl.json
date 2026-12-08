@@ -19188,7 +19188,6 @@
   "bb6cd3da051f9de8": "podgląd · tylko na pulpicie",
   "1b183aaa62d2de13": "Polecenia uruchamiane w checkoucie tego projektu lub jego worktree, z opcjonalnymi skrótami.",
   "ad1f1aefc728e522": "Różne akcje między checkoutami",
-  "05cca2c86b13b183": "Zawęż powyższy wybór do jednego checkoutu, aby edytować jego listę. Dodanie akcji tutaj dodaje ją do każdego wybranego checkoutu.",
   "90e03ca401b2b7cc": "t3.json jest nieprawidłowy",
   "29095c755b4a1320": "W tym checkoucie istnieje t3.json, ale nie daje się sparsować, więc każda zadeklarowana w nim akcja i ikona jest ignorowana. Sprawdź składnię JSON i wartości ikon.",
   "df4cf566c6d08a4b": "Zaimportuj skrypty",
@@ -24671,5 +24670,57 @@
   "b04d07a7e53f477b": "Model OpenRouter, który transkrybuje Twoje dyktowanie.",
   "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
-  "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska."
+  "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska.",
+  "f0e9487f0e42afb6": "Akcje są zgodne we wszystkich checkoutach",
+  "0540f0fe7357a535": "Wybierz checkout powyżej, aby edytować jego akcje i skróty. Dodanie akcji tutaj doda ją do każdego wybranego checkoutu.",
+  "7d1f84713d93249b": "Kopiuj akcje między środowiskami",
+  "81c1d42b51ac9c21": "Wybierz źródłowy checkout, aby zastąpić listy akcji tego projektu w innych połączonych środowiskach.",
+  "12734e117bf25210": "Synchronizuj akcje",
+  "78ee2949b3f9e682": "Zsynchronizowano akcje",
+  "73bca2b2043edc9b": [
+    "Skopiowano ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " akcję"],
+        "few": [["count"], " akcje"],
+        "many": [["count"], " akcji"],
+        "other": [["count"], " akcji"]
+      }
+    ],
+    " do ",
+    [
+      "checkouts",
+      "plural",
+      {
+        "one": [["checkouts"], " checkoutu"],
+        "other": [["checkouts"], " checkoutów"]
+      }
+    ],
+    "."
+  ],
+  "57aee58edc5da4b1": "Wybierz checkout",
+  "576fd60086df6332": "Ten checkout nie ma akcji. Synchronizacja wyczyści listy docelowe.",
+  "c08cd8b7e551c15f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " akcja"],
+        "few": [["count"], " akcje"],
+        "many": [["count"], " akcji"],
+        "other": [["count"], " akcji"]
+      }
+    ],
+    ": ",
+    ["names"]
+  ],
+  "eda263afd955f1e6": [["checkout"], " (offline, pominięty)"],
+  "f7e67a782bdb8b1b": [["checkout"], " (brak uprawnień do edycji akcji)"],
+  "0eb752742620a001": "Jednorazowo skopiuj akcje do checkoutów tego projektu w innych połączonych środowiskach. Ich listy akcji zostaną zastąpione. Skróty nie są kopiowane.",
+  "0d524ab8acf497c7": "Kopiuj z",
+  "d98471210aa76a8b": "Kopiuj do",
+  "90c192ce947a92b1": "Połącz inne środowisko zawierające ten projekt, aby zsynchronizować jego akcje.",
+  "dac5a3488e43a6ba": ["Akcje zapisano już w ", ["checkouts"], ". Spróbuj ponownie, aby zakończyć."]
 }
