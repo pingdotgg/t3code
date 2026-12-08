@@ -6,6 +6,7 @@ import {
   invalidateRefs,
   pngSize,
   resolveTarget,
+  stagehandTree,
 } from "./ServerBrowserPage.ts";
 import { runStagehandCode } from "./StagehandCode.ts";
 import { connectStagehandMcp } from "./StagehandMcp.ts";
@@ -84,7 +85,7 @@ export class StagehandBrowserPage {
             observing,
             connection: connectStagehandMcp(
               this.artifactRoot,
-              context,
+              page,
               cdp,
               lifetime.signal,
               observing,
@@ -108,8 +109,10 @@ export class StagehandBrowserPage {
         signal.addEventListener("abort", onAbort, { once: true });
         const release = async (invalidate = true) => {
           if (this.leases.get(context) === started) this.leases.delete(context);
-          if (invalidate) invalidateRefs(page);
-          started.lifetime.abort();
+          if (invalidate) {
+            invalidateRefs(page);
+            started.lifetime.abort();
+          }
           await started.connection.then((connection) => connection.close()).catch(() => undefined);
         };
         try {
@@ -186,7 +189,10 @@ export class StagehandBrowserPage {
       page,
       cdp,
       deadline,
-      (connection, signal) => this.text(connection, signal, "snapshot", { includeIframes }),
+      (connection, signal) =>
+        stagehandTree(page, cdp, includeIframes, (frames) =>
+          this.text(connection, signal, "snapshot", { includeIframes: frames }),
+        ),
       observing,
     );
   }

@@ -126,7 +126,7 @@ page.url = () => currentUrl;
 page.waitForSelector = async (selector, options) => {
   const target = page.locator(selector).first();
   await target.waitFor(options);
-  return target;
+  return options?.state === "hidden" || options?.state === "detached" ? null : target;
 };
 page.evaluate = (expression, argument) => invoke("page", "evaluate", [
   typeof expression === "function",

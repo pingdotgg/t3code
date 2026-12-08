@@ -8,6 +8,7 @@ import {
   type PreviewTabId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 
 import * as PreviewManager from "../../../preview/Manager.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -204,8 +205,10 @@ const run = Effect.fn("BrowserToolkit.run")(function* ({
       )
     : { tabId, value: opened ?? null };
   if (close === true) {
-    yield* invoke("close", {}, executed.tabId);
-    return { ...executed, closed: true as const };
+    const closeResult = yield* Effect.result(invoke("close", {}, executed.tabId));
+    return Result.isSuccess(closeResult)
+      ? { ...executed, closed: true as const }
+      : { ...executed, closed: false as const, closeError: closeResult.failure.message };
   }
   return executed;
 });
