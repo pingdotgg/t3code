@@ -2583,6 +2583,8 @@
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
+  "2f50aa20dc2b1bf0": "Thread-Gruppen",
+  "af6b4f3907152a1f": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Gruppen erstellst und bearbeitest du im Web oder auf dem Desktop.",
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
   "c7bf5f50c9f01bd4": "Lass Agenten auf einem Rechner auf deinen anderen Rechnern arbeiten und deren Agenten auf ihm. Schalte es für jeden Rechner ein. Solange es aus ist, startet nichts Neues über eine Verknüpfung; laufende Aufgaben werden beendet.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
@@ -4079,6 +4081,7 @@
     ]
   ],
   "46215f972e430c49": "Gast",
+  "31bba4f1e8eedc76": "Nachrichten werden synchronisiert…",
   "6852a074969dc277": "Noch keine Unterhaltung",
   "6b6c65f2ed1d5b86": "Bitte den Agenten, das Repository zu untersuchen, einen Befehl auszuführen oder den aktiven Thread fortzusetzen.",
   "f3867dc4375508d8": "Nebenchats",
@@ -7666,6 +7669,7 @@
     ["reason"],
     ")."
   ],
+  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung.",
   "60b223a4ed49fb07": "Der Schlüssel dieses Rechners hat sich geändert. Aktualisiere und vergleiche den Code erneut.",
   "93cd1976850fed52": ["Relay hat die Rechneranfrage abgelehnt (", ["reason"], ")."],
   "2bd26446508bc312": "Diese Rechneranfrage existiert nicht mehr.",
@@ -8251,6 +8255,7 @@
     ]
   ],
   "e9f7bbee69f6ff6b": [["items"], " und ", ["last"]],
+  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
   "6c9cb181dee397d3": ["Wartet · ", ["label"]],
   "d6e16bc660376879": ["Läuft · ", ["label"]],
   "82aeb2358dc16045": ["Wartet auf ", ["groups"]],
@@ -13437,7 +13442,6 @@
   "26e3b5867302b070": "Nachrichten nicht zwischengespeichert",
   "c090d9a671e29ce6": "Verbinde diese Umgebung erneut, um die Unterhaltung zu laden.",
   "b93a0fc300745519": "Nachrichten konnten nicht synchronisiert werden",
-  "31bba4f1e8eedc76": "Nachrichten werden synchronisiert…",
   "df4264a13829e7f0": "Nachrichten werden geladen…",
   "ed12ae36a17a12b7": [
     [

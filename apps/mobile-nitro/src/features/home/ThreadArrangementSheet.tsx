@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -42,7 +43,7 @@ import {
 import { pendingThreadOrderAtom, threadDropBusyAtom } from "../../state/threadOrder.ts";
 import {
   steadyNavigationThreadShellsAtom,
-  steadyShellsHoldingAtom,
+  steadyShellsHoldingEnvironmentIdsAtom,
   useLiveThreadRows,
 } from "../../state/threads.ts";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
@@ -204,7 +205,7 @@ export function ThreadArrangementSheet() {
   const threads = useAtomValue(steadyNavigationThreadShellsAtom);
   // Moves plan from the server's rows, so the sheet lists them as they come.
   useLiveThreadRows();
-  const holdingRows = useAtomValue(steadyShellsHoldingAtom);
+  const holdingEnvironmentIds = useAtomValue(steadyShellsHoldingEnvironmentIdsAtom);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
@@ -246,20 +247,24 @@ export function ThreadArrangementSheet() {
   const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled;
 
   const planners = useMemo(() => {
-    const planner = (section: "pinned" | "active") =>
-      createThreadMovePlanner({
+    const planner = (section: "pinned" | "active") => {
+      const reorderable =
+        section === "pinned"
+          ? listEnvironments.pinReorderEnvironmentIds
+          : activeAutoSorted
+            ? new Set<EnvironmentId>()
+            : listEnvironments.activeReorderEnvironmentIds;
+      return createThreadMovePlanner({
         ordered: sections[section],
         allThreads: threads,
         section,
-        reorderableEnvironmentIds:
-          section === "pinned"
-            ? listEnvironments.pinReorderEnvironmentIds
-            : activeAutoSorted
-              ? new Set()
-              : listEnvironments.activeReorderEnvironmentIds,
+        reorderableEnvironmentIds: new Set(
+          [...reorderable].filter((id) => !holdingEnvironmentIds.has(id)),
+        ),
       });
+    };
     return { pinned: planner("pinned"), active: planner("active") };
-  }, [sections, threads, listEnvironments, activeAutoSorted]);
+  }, [sections, threads, listEnvironments, activeAutoSorted, holdingEnvironmentIds]);
 
   const rows = useMemo(() => {
     const result: Row[] = [];
@@ -518,10 +523,10 @@ export function ThreadArrangementSheet() {
               const handleDisabled =
                 dropBusy ||
                 pendingOrder !== null ||
-                holdingRows ||
                 (thread !== undefined &&
-                  !listEnvironments.pinReorderEnvironmentIds.has(thread.environmentId) &&
-                  !listEnvironments.activeReorderEnvironmentIds.has(thread.environmentId));
+                  (holdingEnvironmentIds.has(thread.environmentId) ||
+                    (!listEnvironments.pinReorderEnvironmentIds.has(thread.environmentId) &&
+                      !listEnvironments.activeReorderEnvironmentIds.has(thread.environmentId))));
 
               return (
                 <ArrangementRow
@@ -655,7 +660,7 @@ export function ThreadArrangementSheet() {
               {visiblePreview.thread.title}
             </Text>
             {visiblePreview.destination?.section ? (
-              <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="core-text">
+              <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
                 {threadDragAction(
                   visiblePreview.sourceSection,
                   visiblePreview.destination.section,
