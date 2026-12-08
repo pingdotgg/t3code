@@ -10385,7 +10385,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("Send now releases a queued command held for editing", () =>
+  it.effect("Send now and a server start release a queued command held for editing", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make("runtime-layer-queued-edit-hold-send-now");
@@ -10445,6 +10445,20 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       );
       assert.equal(released?.status, "queued");
       assert.isUndefined(released?.editHeld);
+
+      // A hold whose editor went away with the server does not survive the next start.
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit-hold",
+        commandId: command("hold-again"),
+        threadId,
+        runId: queued.id,
+        held: true,
+      });
+      yield* orchestrator.releaseEditHolds;
+      const restarted = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.id === queued.id,
+      );
+      assert.isUndefined(restarted?.editHeld);
     }),
   );
 

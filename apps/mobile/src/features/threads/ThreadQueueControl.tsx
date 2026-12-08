@@ -152,7 +152,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   );
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
-  // Best effort: a server without edit holds keeps the old behavior.
   const holdForEdit = useAtomCommand(threadEnvironment.holdQueuedRunForEdit, {
     label: "hold queued message for edit",
     reportFailure: false,
@@ -186,9 +185,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       if (editBlockedReason !== null) return;
       const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
+      // The editor opens only once the server holds the message, so the queue cannot send the
+      // original text while it is being edited.
+      const hold = await holdForEdit({
+        ...target,
+        input: { threadId: target.threadId, runId, held: true },
+      });
+      if (hold._tag !== "Success" || !hold.value) return;
       const previous = getQueuedRunEdit(threadKey);
-      // Hold first: releasing the previous message may start the queue.
-      void holdForEdit({ ...target, input: { threadId: target.threadId, runId, held: true } });
+      // Released after the new hold: releasing first could let the queue start the new message.
       if (previous !== null && previous.runId !== runId) {
         void holdForEdit({
           ...target,
@@ -399,7 +404,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         })`Editing`}
                       </Text>
                     ) : run.editHeld === true ? (
-                      // Held by an edit open elsewhere or lost to a restart; Edit then Cancel releases it.
+                      // Held by an edit open on another client.
                       <Text className="shrink-0 text-2xs uppercase tracking-wide text-foreground-muted">
                         {gt({
                           context: "status badge on a queued message another edit holds back",

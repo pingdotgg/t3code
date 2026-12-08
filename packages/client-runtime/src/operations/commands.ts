@@ -1302,6 +1302,11 @@ export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(
   });
 });
 
+/**
+ * Succeeds with false only when the server refused the hold, as it does once the run has left
+ * the queue. Any other failure, such as an older server without edit holds, leaves editing as it
+ * was before holds existed.
+ */
 export const holdQueuedRunForEdit = Effect.fn("EnvironmentCommands.holdQueuedRunForEdit")(
   function* (input: HoldQueuedRunForEditInput) {
     return yield* dispatch({
@@ -1310,7 +1315,11 @@ export const holdQueuedRunForEdit = Effect.fn("EnvironmentCommands.holdQueuedRun
       threadId: input.threadId,
       runId: input.runId,
       held: input.held,
-    });
+    }).pipe(
+      Effect.as(true),
+      Effect.catchTags({ OrchestrationV2DispatchCommandError: () => Effect.succeed(false) }),
+      Effect.orElseSucceed(() => true),
+    );
   },
 );
 

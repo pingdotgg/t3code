@@ -178,20 +178,25 @@ export function useQueuedRunEditSaving(ref: ThreadRef): boolean {
   return useAtomValue(savingAtomFamily(threadKey(ref)));
 }
 
-// Best effort: a server without edit holds keeps the old behavior.
 function setEditHold(ref: ThreadRef, runId: RunId, held: boolean) {
-  void runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedRunForEdit, {
+  return runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedRunForEdit, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, runId, held },
   });
 }
 
-/** Opens a queued message in the composer; the server holds it until the edit ends. */
-export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
+/**
+ * Opens a queued message in the composer once the server holds it, so the queue cannot send the
+ * original text while it is being edited. Resolves false when the server refused the hold.
+ */
+export async function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit): Promise<boolean> {
+  const hold = await setEditHold(ref, edit.runId, true);
+  if (hold._tag !== "Success" || !hold.value) return false;
   const previous = queuedRunEdits.get(threadKey(ref));
-  // Hold first: releasing the previous message may start the queue.
-  setEditHold(ref, edit.runId, true);
-  if (previous !== null && previous.runId !== edit.runId) setEditHold(ref, previous.runId, false);
+  // Released after the new hold: releasing first could let the queue start the new message.
+  if (previous !== null && previous.runId !== edit.runId) {
+    void setEditHold(ref, previous.runId, false);
+  }
   queuedRunEdits.begin(threadKey(ref), edit, {
     runs: makeQueuedRunsAtom({
       threadId: ref.threadId,
@@ -203,12 +208,13 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     }),
     onRunLeftQueue: () => {},
   });
+  return true;
 }
 
 export function endQueuedRunEdit(ref: ThreadRef) {
   const edit = queuedRunEdits.get(threadKey(ref));
   queuedRunEdits.end(threadKey(ref));
-  if (edit !== null) setEditHold(ref, edit.runId, false);
+  if (edit !== null) void setEditHold(ref, edit.runId, false);
 }
 
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */

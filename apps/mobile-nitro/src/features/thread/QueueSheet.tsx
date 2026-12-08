@@ -105,7 +105,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           ),
         ],
       );
-      beginQueuedRunEdit(target, {
+      const begun = await beginQueuedRunEdit(target, {
         runId,
         messageId: entry.messageId,
         originalText,
@@ -115,6 +115,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
           : entry.run.modelSelection,
       });
+      if (!begun) return;
       loadComposerDraft(target, originalText);
       uikit().dismissSheet();
       return;

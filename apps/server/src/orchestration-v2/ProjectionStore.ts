@@ -215,6 +215,7 @@ export type ProjectionStoreV2Error = typeof ProjectionStoreV2Error.Type;
 
 export type ProjectionRecoveryKind =
   | "queued-runs"
+  | "edit-holds"
   | "runtime"
   | "restart-continuations"
   | "subagent-results"
@@ -6200,6 +6201,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ) {
         const candidates = (() => {
           switch (kind) {
+            case "edit-holds":
+              return sql`
+                SELECT thread_id FROM orchestration_v2_projection_runs
+                WHERE status = 'queued' AND json_extract(payload_json, '$.editHeld') IS 1
+              `;
             case "queued-runs":
               return sql`
                 SELECT thread_id FROM orchestration_v2_projection_runs

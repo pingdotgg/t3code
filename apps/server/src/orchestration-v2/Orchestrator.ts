@@ -453,6 +453,8 @@ export interface OrchestratorV2DispatchResult {
 export interface OrchestratorV2Shape {
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
+  /** Releases edit holds left by a server that stopped while a client was editing. */
+  readonly releaseEditHolds: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
     threadId: ThreadId,
     options?: { readonly sourceRunId?: RunId; readonly completedRunId?: RunId },
@@ -18795,6 +18797,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.forkScoped,
   );
 
+  const releaseEditHolds = Effect.gen(function* () {
+    const threadIds = yield* projectionStore.getRecoveryThreadIds("edit-holds");
+    const releasedAt = DateTime.toEpochMillis(yield* DateTime.now);
+    for (const threadId of threadIds) {
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      for (const run of runs) {
+        if (run.editHeld !== true) continue;
+        yield* dispatchWithReceiptEffect({
+          type: "queued-run.edit-hold",
+          commandId: CommandId.make(`command:system:release-edit-hold:${run.id}:${releasedAt}`),
+          threadId,
+          runId: run.id,
+          held: false,
+        });
+      }
+    }
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Failed to release stale edit holds", { cause }),
+    ),
+  );
+
   const recoverDelegatedTasks = Effect.gen(function* () {
     yield* projectionStore.getRecoveryThreadIds("subagent-results").pipe(
       Effect.tap((threadIds) =>
@@ -19070,6 +19096,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   return OrchestratorV2.of({
     resumeQueuedRuns,
     recoverDelegatedTasks,
+    releaseEditHolds,
     recoverDelegatedTask,
     cancelDelegatedTask,
     delegatedTaskResultPending,

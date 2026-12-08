@@ -392,7 +392,7 @@ export function QueuedRunsControl({
                     <T>Saving</T>
                   </span>
                 ) : null}
-                {/* Held by an edit open elsewhere or lost to a reload; Edit then Cancel releases it. */}
+                {/* Held by an edit open on another client. */}
                 {item.editHeld && !isEditing ? (
                   <span className="px-1">
                     <T>Held for editing</T>

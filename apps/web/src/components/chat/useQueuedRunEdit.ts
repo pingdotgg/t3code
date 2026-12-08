@@ -238,8 +238,6 @@ export function useQueuedRunEdit(input: {
   const editQueuedRunCommand = useEditQueuedRunCommand();
   const promoteQueuedRun = useAtomCommand(threadEnvironment.promoteQueuedRun);
   const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
-  // Best effort: a server without edit holds keeps the old behavior, and a run that left the
-  // queue meanwhile ends the edit through its exit watch.
   const holdQueuedRun = useAtomCommand(threadEnvironment.holdQueuedRunForEdit, {
     reportFailure: false,
   });
@@ -315,10 +313,16 @@ export function useQueuedRunEdit(input: {
     } else discardQueuedEditDraft(target);
   };
 
-  const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
+  const beginEdit = useStableCallback(async (request: EditQueuedRunRequest) => {
     if (activeThreadId === null) return;
-    // Hold first: releasing the previous message may start the queue.
-    setEditHold(activeThreadId, request.runId, true);
+    // The editor opens only once the server holds the message, so the queue cannot send the
+    // original text while it is being edited.
+    const hold = await holdQueuedRun({
+      environmentId,
+      input: { threadId: activeThreadId, runId: request.runId, held: true },
+    });
+    if (hold._tag !== "Success" || !hold.value) return;
+    // Released after the new hold: releasing first could let the queue start the new message.
     if (editing !== null && editing.runId !== request.runId) {
       clearEditDraft(editing.runId);
       setEditHold(editing.threadId, editing.runId, false);

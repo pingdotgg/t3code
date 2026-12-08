@@ -44,7 +44,8 @@ const mocks = await vi.hoisted(async () => {
     promoteCommand: {},
     cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     cancelCommand: {},
-    holdQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
+    holdQueuedRun:
+      vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success"; readonly value: boolean }>>(),
     holdCommand: {},
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
@@ -223,7 +224,7 @@ function setup() {
   mocks.editQueuedRun.mockReset();
   mocks.promoteQueuedRun.mockReset();
   mocks.cancelQueuedRun.mockReset();
-  mocks.holdQueuedRun.mockReset().mockResolvedValue({ _tag: "Success" });
+  mocks.holdQueuedRun.mockReset().mockResolvedValue({ _tag: "Success", value: true });
   useAttachmentUploadStore.setState({ uploadsByImageId: {} });
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   setRuns(THREAD_A, "queued");
@@ -320,6 +321,25 @@ describe("useQueuedRunEdit", () => {
       );
     },
   );
+
+  it("opens the editor only once the server holds the queued message", async () => {
+    const { hook } = setup();
+    const hold = Promise.withResolvers<{ readonly _tag: "Success"; readonly value: boolean }>();
+    mocks.holdQueuedRun.mockReturnValueOnce(hold.promise);
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    const begun = requireHook(hook).beginEdit({
+      runId: RUN,
+      messageId: MessageId.make("message-1"),
+      text: "original",
+      attachments: [],
+    });
+    await act(() => Promise.resolve());
+    expect(requireHook(hook).isEditing).toBe(false);
+    // The run left the queue before the hold reached the server, which refused it.
+    hold.resolve({ _tag: "Success", value: false });
+    await act(() => begun);
+    expect(requireHook(hook).isEditing).toBe(false);
+  });
 
   it("saves an edited code fragment with its first line's indentation", async () => {
     const { hook } = setup();
