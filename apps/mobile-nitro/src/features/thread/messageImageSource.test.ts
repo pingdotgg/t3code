@@ -75,7 +75,7 @@ it("keeps unsigned decoded and prepared reference images in their authored galle
     {
       text: "- ![One](https://example.com/one.png?a=1\\&amp;b=2)",
       href: "https://example.com/one.png?a=1\\&amp;b=2",
-      native: "https://example.com/one.png?a=1&b=2",
+      native: "https://example.com/one.png?a=1&amp;b=2",
     },
   ];
   for (const source of sources) {
@@ -111,6 +111,55 @@ it("composes prepared callback aliases with a signed image rewrite snapshot", ()
   const native = "https://signed.test/p.png?t=one&view=2#x%7Cy";
   const intermediate = document.imageHrefByUrl.get(native) ?? native;
   expect(rewritten.get(intermediate)).toBe("./plot.png");
+});
+
+it("preserves escaped entity text while decoding ordinary entities once", () => {
+  for (const [destination, expected] of [
+    ["https://example.com/a.png?q=\\&amp;b", "https://example.com/a.png?q=&amp;b"],
+    ["https://example.com/a.png?q=&amp;b", "https://example.com/a.png?q=&b"],
+    ["https://example.com/a.png?q=&amp;amp;b", "https://example.com/a.png?q=&amp;b"],
+    ["https://example.com/a.png?q=\\&#38;b", "https://example.com/a.png?q=&#38;b"],
+    ["https://example.com/a.png?q=&#00000038;b", "https://example.com/a.png?q=&#00000038;b"],
+    ["https://example.com/a.png?q=&#x00000026;b", "https://example.com/a.png?q=&#x00000026;b"],
+  ] as const) {
+    const document = nativeMarkdownDocument(`- ![x](${destination})`);
+    expect(document.imageHrefByUrl.get(expected)).toBe(destination);
+  }
+});
+
+it("deduplicates authored gallery URLs sharing the actual prepared native destination", () => {
+  const first = "https://example.com/p.png?q=a|b";
+  const second = "https://example.com/p.png?q=a%7Cb";
+  const outside = "https://example.com/outside.png";
+  const gallery = buildMessageImageGallery(
+    [
+      { url: first, alt: "First" },
+      { url: second, alt: "Second" },
+      { url: outside, alt: "Outside" },
+    ],
+    baseContext,
+    nativeMarkdownDocument(
+      `- Intro\n  | Plot |\n  | --- |\n  | ![First][p] |\n  | ![Second](${second}) |\n\n[p]: ${first}`,
+    ).imageUrlByHref,
+  );
+  expect(gallery.items).toHaveLength(2);
+  expect(gallery.indexByUrl.get(first)).toBe(0);
+  expect(gallery.indexByUrl.get(second)).toBe(0);
+  expect(gallery.indexByUrl.get(outside)).toBe(1);
+  expect(gallery.items[0]).toEqual({ title: "First", url: second });
+  const locals = buildMessageImageGallery(
+    [
+      { url: "./a.png", alt: "A" },
+      { url: "./b.png", alt: "B" },
+    ],
+    baseContext,
+    new Map([
+      ["./a.png", "same"],
+      ["./b.png", "same"],
+    ]),
+  );
+  expect(locals.items).toHaveLength(2);
+  expect(locals.indexByUrl.get("./b.png")).toBe(1);
 });
 
 describe("resolveMessageMedia", () => {

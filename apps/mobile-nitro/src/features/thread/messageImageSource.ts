@@ -191,19 +191,30 @@ export interface MessageImageGallery {
 export function buildMessageImageGallery(
   images: ReadonlyArray<MarkdownImage>,
   context: MessageImageContext,
+  imageUrlByHref?: ReadonlyMap<string, string>,
 ): MessageImageGallery {
   const items: ImageGalleryItem[] = [];
   const indexByUrl = new Map<string, number>();
+  const directIndexByUrl = new Map<string, number>();
 
   for (const image of images) {
     if (indexByUrl.has(image.url)) continue;
     const resolved = resolveMessageMedia(image.url, image.alt, context);
     if (resolved.kind === "direct-image") {
+      const nativeUrl = imageUrlByHref?.get(image.url) ?? resolved.uri;
+      if (resolved.forgeResource === undefined) {
+        const previous = directIndexByUrl.get(nativeUrl);
+        if (previous !== undefined) {
+          indexByUrl.set(image.url, previous);
+          continue;
+        }
+        directIndexByUrl.set(nativeUrl, items.length);
+      }
       indexByUrl.set(image.url, items.length);
       items.push(
         resolved.forgeResource
           ? { title: resolved.title, resource: resolved.forgeResource }
-          : { title: resolved.title, url: resolved.uri },
+          : { title: resolved.title, url: nativeUrl },
       );
     } else if (resolved.kind === "environment-image") {
       indexByUrl.set(image.url, items.length);

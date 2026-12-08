@@ -172,13 +172,51 @@ function fenceContainerWidth(prefix: string): number {
   return width;
 }
 
+function expandTabs(text: string): string {
+  if (!text.includes("\t")) return text;
+  let column = 0;
+  const expanded: string[] = [];
+  for (const char of text) {
+    const width = char === "\t" ? 4 - (column % 4) : 1;
+    expanded.push(char === "\t" ? " ".repeat(width) : char);
+    column += width;
+  }
+  return expanded.join("");
+}
+
+function quoteLayout(prefix: string) {
+  let content = expandTabs(prefix);
+  const indents: number[] = [];
+  let marker = content.indexOf(">");
+  while (marker >= 0) {
+    const indent = fenceContainerWidth(content.slice(0, marker));
+    if (indent < 0) return null;
+    indents.push(indent);
+    const end = marker + (content[marker + 1] === " " ? 2 : 1);
+    content = content.slice(0, indent) + content.slice(end);
+    marker = content.indexOf(">");
+  }
+  return { content, indents };
+}
+
+function quoteContent(text: string, indents: readonly number[]): string | null {
+  if (indents.length === 0) return text;
+  text = expandTabs(text);
+  for (const indent of indents) {
+    const marker = text.indexOf(">");
+    if (marker < indent || marker > indent + 3 || !/^ *$/.test(text.slice(0, marker))) return null;
+    const end = marker + (text[marker + 1] === " " ? 2 : 1);
+    text = text.slice(0, indent) + text.slice(end);
+  }
+  return text;
+}
+
 function isClosingFencePrefix(prefix: string | null, openingPrefix: string): boolean {
-  return (
-    prefix !== null &&
-    /^[ \t>]*$/.test(prefix) &&
-    prefix.split(">").length === openingPrefix.split(">").length &&
-    indentWidth(prefix) <= fenceContainerWidth(openingPrefix) + 3
-  );
+  if (prefix === null || !/^[ \t>]*$/.test(prefix)) return false;
+  const opening = quoteLayout(openingPrefix);
+  if (opening === null || prefix.split(">").length - 1 !== opening.indents.length) return false;
+  const closing = quoteContent(prefix, opening.indents);
+  return closing !== null && indentWidth(closing) <= fenceContainerWidth(opening.content) + 3;
 }
 
 function isEscaped(content: string, index: number): boolean {
@@ -202,19 +240,19 @@ function isFenceOpening(content: string, opening: RegExpExecArray, prefix: strin
 }
 
 function containerFenceEnd(content: string, opening: RegExpExecArray, prefix: string): number {
-  const indent = fenceContainerWidth(prefix);
-  if (indent === 0) return content.length;
-  const quotes = prefix.split(">").length - 1;
-  const containerPrefix = new RegExp(String.raw`^(?:[ \t]*>){${quotes}}[ \t]*`);
+  const openingLayout = quoteLayout(prefix);
+  if (openingLayout === null) return content.length;
+  const indent = fenceContainerWidth(openingLayout.content);
+  if (indent === 0 && openingLayout.indents.length === 0) return content.length;
   const lines = /(?:\r\n|[\r\n])([^\r\n]*)/g;
   lines.lastIndex = opening.index + opening[0].length;
   let next: RegExpExecArray | null;
   while ((next = lines.exec(content)) !== null) {
     const line = next[1]!;
     if (!line.trim()) continue;
-    const leading = containerPrefix.exec(line)?.[0];
-    if (leading?.length === line.length) continue;
-    if (leading === undefined || indentWidth(leading) < indent)
+    const body = quoteContent(line, openingLayout.indents);
+    if (body !== null && !body.trim()) continue;
+    if (body === null || indentWidth(/^[ \t]*/.exec(body)![0]) < indent)
       return next.index + next[0].length - line.length;
     const close = /^([ \t>]*)(`{3,}|~{3,})[ \t]*$/.exec(line);
     if (

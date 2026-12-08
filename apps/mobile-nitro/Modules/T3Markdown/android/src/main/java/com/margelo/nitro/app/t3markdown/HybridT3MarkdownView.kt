@@ -682,6 +682,8 @@ private constructor(
 
     private val ENTITY_RE = Regex("&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
 
+    private val IMAGE_DESTINATION_RE = Regex("${ESCAPE_RE.pattern}|${ENTITY_RE.pattern}")
+
     private fun decodeEntity(name: String): String? {
       if (!name.startsWith("#")) return ENTITIES[name]
       val hex = name.length > 1 && (name[1] == 'x' || name[1] == 'X')
@@ -1659,8 +1661,8 @@ private constructor(
             }
           }
           imgUrl != null -> {
-            val imageUrl = imgUrl.replace(ESCAPE_RE, "\$1").replace(ENTITY_RE) {
-              decodeEntity(it.groupValues[1]) ?: it.value
+            val imageUrl = imgUrl.replace(IMAGE_DESTINATION_RE) {
+              it.groups[1]?.value ?: decodeEntity(it.groupValues[2]) ?: it.value
             }
             // One wait per image and render, however often the document shows it.
             val bitmap = requestImage(imageUrl, if (context.awaited.add(imageUrl)) context.onImageLoaded else null)

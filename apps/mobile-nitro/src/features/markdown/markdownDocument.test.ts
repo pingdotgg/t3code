@@ -11,6 +11,72 @@ import {
 } from "./markdownDocument.ts";
 
 describe("markdownParts", () => {
+  it("keeps reference image syntax inside link titles and destinations literal", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const source = `[Guide](https://example.com/docs "![Plot][p]")${ending}${ending}[p]: https://example.com/p.png`;
+      expect(markdownForNativeRendering(source)).toBe(source);
+      expect(extractInlineMarkdownImageUrls(source)).toEqual([]);
+      const label = `[![Plot][p]](https://example.com/docs)${ending}${ending}[p]: https://example.com/p.png`;
+      expect(markdownForNativeRendering(label)).toContain(
+        "[![Plot](<https://example.com/p.png>)](https://example.com/docs)",
+      );
+    }
+  });
+
+  it("classifies tables after image destination rewrites without moving source image lines", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const source = [
+        "- Intro",
+        `  | <img src="https://example.com/head.png?q=a|b"> | Status |`,
+        "  | --- | --- |",
+        "  ![Plot](https://example.com/plot.png)",
+        "",
+        "![Outside](https://example.com/outside.png)",
+      ].join(ending);
+      const parts = markdownParts(source);
+      expect(parts.filter((part) => part.kind === "image")).toMatchObject([
+        { line: 5, image: { alt: "Outside" } },
+      ]);
+      const table = parts.find((part) => part.kind === "markdown");
+      if (table?.kind !== "markdown") throw new Error("Missing retained table");
+      expect(table.text).toContain("![Plot](https://example.com/plot.png)");
+      expect(markdownForNativeRendering(table.text)).toContain("head.png?q=a%7Cb");
+    }
+  });
+
+  it("retains quoted fence bodies with optional space after each quote marker", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      for (const [opener, body, closer] of [
+        ["> ", ">", "> "],
+        [">", "> ", ">"],
+        ["> > ", "> >", "> > "],
+        ["> - ", ">   ", ">   "],
+        ["- > ", "  >", "  > "],
+        ["> - > ", ">   >", ">   > "],
+      ]) {
+        const source = [
+          "<details>",
+          opener + "~~~md",
+          body + `<img src="https://example.com/example.png">`,
+          closer + "~~~",
+          "![Outside](./outside.png)",
+          "</details>",
+        ].join(ending);
+        expect(extractInlineMarkdownImageUrls(source)).toEqual(["./outside.png"]);
+        expect(markdownForNativeRendering(source)).not.toContain(
+          "![](<https://example.com/example.png>)",
+        );
+      }
+      const outdent = [
+        "<details>",
+        "> ~~~md",
+        `<img src="https://example.com/outside.png">`,
+        "</details>",
+      ].join(ending);
+      expect(extractInlineMarkdownImageUrls(outdent)).toEqual(["https://example.com/outside.png"]);
+    }
+  });
+
   it("leaves image-like tags in link titles and destinations literal", () => {
     for (const ending of ["\n", "\r\n", "\r"]) {
       const title = `[Guide](https://example.com/docs "<img src='https://example.com/p.png' alt='&quot;'>")`;

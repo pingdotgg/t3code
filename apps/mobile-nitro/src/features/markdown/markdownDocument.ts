@@ -193,18 +193,25 @@ export const markdownWithMultilineFileLinks = (markdown: string) =>
 /** Keeps native image destinations associated with their authored callback identity. */
 export const nativeMarkdownDocument = cached((markdown: string) => {
   const imageHrefByUrl = new Map<string, string>();
-  const text = markdownWithTableBreaks(
-    rewriteImageUrls(
-      markdownWithMultilineFileLinks(splitLeadingBom(markdown)[1]),
-      new Map(),
-      true,
-      (href, url, markdownUrl) => {
-        if (!imageHrefByUrl.has(url)) imageHrefByUrl.set(url, href);
-        if (!imageHrefByUrl.has(markdownUrl)) imageHrefByUrl.set(markdownUrl, href);
-      },
-    ),
+  const imageUrlByHref = new Map<string, string>();
+  const rewritten = multilineFileLinks(splitLeadingBom(markdown)[1]);
+  const tableSource = rewriteImageUrls(
+    rewritten.markdown,
+    new Map(),
+    true,
+    (href, url, markdownUrl) => {
+      if (!imageHrefByUrl.has(url)) imageHrefByUrl.set(url, href);
+      if (!imageHrefByUrl.has(markdownUrl)) imageHrefByUrl.set(markdownUrl, href);
+      if (!imageUrlByHref.has(href)) imageUrlByHref.set(href, url);
+    },
   );
-  return { text, imageHrefByUrl };
+  return {
+    text: markdownWithTableBreaks(tableSource),
+    tableSource,
+    lineBySourceLine: rewritten.lineBySourceLine,
+    imageHrefByUrl,
+    imageUrlByHref,
+  };
 });
 
 /** Both visible and prewarmed documents need paragraph starts for md4c tables. */
@@ -374,6 +381,13 @@ function parseHtmlImgTag(tag: string): MarkdownImage | null {
 
 function unescapeMarkdownText(value: string): string {
   return value.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "$1");
+}
+
+function decodeImageDestination(value: string): string {
+  return value.replace(
+    /\\([!-/:-@\[-`{-~])|&(?:#[0-9]{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});/gi,
+    (token, escaped: string | undefined) => escaped ?? decodeHtmlEntities(token),
+  );
 }
 
 function isEscapedAt(text: string, index: number): boolean {
@@ -546,7 +560,7 @@ const collectReferenceDefinitions = cached(markdownReferenceDefinitionUrls);
 const imageCodeRanges = cached(markdownCodeRanges);
 
 function codeSkipper(markdown: string) {
-  if (!/[`~\t<]| {4}/.test(markdown)) return (position: number) => position;
+  if (!/[`~\t<]| {4}|\]\(/.test(markdown)) return (position: number) => position;
   const ranges = imageCodeRanges(markdown);
   let index = 0;
   return (position: number) => {
@@ -668,8 +682,8 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(markdown)
     : new Map<string, string>();
-  const rewritten = multilineFileLinks(splitLeadingBom(markdown)[1]);
-  const tableLines = markdownTableLineRanges(rewritten.markdown);
+  const rewritten = nativeMarkdownDocument(markdown);
+  const tableLines = markdownTableLineRanges(rewritten.tableSource);
   let tableIndex = 0;
   const parts: MarkdownPart[] = [];
   let lines: string[] = [];
@@ -822,11 +836,7 @@ function rewriteImageUrls(
           );
           if (normalizeForNative || replacement !== undefined) {
             const destination = replacement ?? parsed.image.url;
-            onRewrittenImage?.(
-              parsed.image.url,
-              decodeHtmlEntities(unescapeMarkdownText(destination)),
-              destination,
-            );
+            onRewrittenImage?.(parsed.image.url, decodeImageDestination(destination), destination);
           }
           if (replacement !== undefined) {
             changed = true;
@@ -857,11 +867,7 @@ function rewriteImageUrls(
           );
           if (parsed !== null && replacement !== undefined) {
             changed = true;
-            onRewrittenImage?.(
-              parsed.url,
-              decodeHtmlEntities(unescapeMarkdownText(replacement)),
-              replacement,
-            );
+            onRewrittenImage?.(parsed.url, decodeImageDestination(replacement), replacement);
             const escapedAlt = parsed.alt.replace(/\r\n|[\r\n]/g, " ").replace(/[\\[\]|]/g, "\\$&");
             out += line.slice(cursor, pos);
             out += `![${escapedAlt}](<${replacement}>)`;

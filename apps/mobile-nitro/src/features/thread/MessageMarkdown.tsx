@@ -57,6 +57,7 @@ import {
   joinLinksJson,
   markdownLinkUrls,
   markdownParts,
+  nativeMarkdownDocument,
   rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
@@ -761,7 +762,11 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       }
     }
     return {
-      gallery: buildMessageImageGallery(images, mediaContext),
+      gallery: buildMessageImageGallery(
+        images,
+        mediaContext,
+        nativeMarkdownDocument(text).imageUrlByHref,
+      ),
       inlineAssets: nestedAssets,
     };
   }, [text, mediaContext]);
