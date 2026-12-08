@@ -79,6 +79,7 @@ const fastForwardOnlyProvider = (
   writes: Array<{ path: string; body: unknown; method?: string }>,
   mergeSettings: object = fastForwardOnlySettings,
   timeline: ReadonlyArray<{ type: string }> = [],
+  viewerReadable = true,
 ) =>
   ForgejoPullRequestProvider.make.pipe(
     Effect.provide(
@@ -97,7 +98,17 @@ const fastForwardOnlyProvider = (
           }
           switch (path) {
             case "user":
-              return reply({ login: "maria" });
+              return viewerReadable
+                ? reply({ login: "maria" })
+                : Effect.fail(
+                    new ForgejoCli.ForgejoCliError({
+                      command: "fj",
+                      cwd: input.cwd,
+                      httpStatus: 403,
+                      reason: "forbidden",
+                      detail: "token does not have at least one of required scope(s): [read:user]",
+                    }),
+                  );
             case "repos/maria/project":
               return reply({
                 full_name: "maria/project",
@@ -144,6 +155,17 @@ it.effect("offers a fast-forward merge on a repository that only allows fast-for
       (method) => detail.mergeCapabilities[method],
     );
     assert.deepStrictEqual(allowed, ["fast-forward"]);
+  }),
+);
+
+it.effect("opens a pull request with a token that cannot read the signed-in user", () =>
+  Effect.gen(function* () {
+    const provider = yield* fastForwardOnlyProvider([], fastForwardOnlySettings, [], false);
+    const detail = yield* provider.getChangeRequest(fastForwardOnly);
+    assert.strictEqual(detail.number, 3);
+    // Without knowing who is viewing, the author's own pull request must not offer approval.
+    assert.deepStrictEqual(detail.viewerPermissions.verdicts, ["comment"]);
+    yield* provider.getChangeRequestActivity(fastForwardOnly);
   }),
 );
 
