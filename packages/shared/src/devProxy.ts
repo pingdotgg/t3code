@@ -40,6 +40,6 @@ export function frontendProof(
   digest?: string,
 ) {
   return new TextEncoder().encode(
-    JSON.stringify(["t3code-frontend-v2", challenge, instance, url, status, type, digest]),
+    JSON.stringify(["t3code-frontend-v1", challenge, instance, url, status, type, digest]),
   );
 }
