@@ -73,7 +73,10 @@ import {
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
 import { flushThreadOutbox, threadOutboxManager } from "./thread-outbox";
-import { composerDraftEnvironmentId } from "../lib/composerAttachmentUploadQueue";
+import {
+  composerAttachmentUploadKey,
+  composerDraftEnvironmentId,
+} from "../lib/composerAttachmentUploadQueue";
 
 const COMPOSER_DRAFTS_SCHEMA_VERSION = 1;
 const COMPOSER_DRAFTS_DIRECTORY = "composer-drafts";
@@ -326,7 +329,7 @@ function withReferencedContextFiles(
 
 type ComposerDraftContextHistoryFiles = Map<
   string,
-  { attachment: FileBackedComposerAttachment; release: () => void }
+  { attachment: FileBackedComposerAttachment; uploads: Set<string>; release: () => void }
 >;
 // A native cut leaves its file only in undo history; a paste must still find it there.
 const contextHistoryFiles = new Set<ComposerDraftContextHistoryFiles>();
@@ -342,16 +345,27 @@ export function createComposerDraftContextHistory() {
         if (attachment.type !== "file") continue;
         const previous = files.get(attachment.id);
         files.delete(attachment.id);
-        if (previous?.attachment.fileUri === attachment.fileUri) {
-          previous.attachment = attachment;
-          files.set(attachment.id, previous);
+        let entry = previous;
+        if (entry?.attachment.fileUri === attachment.fileUri) {
+          entry.attachment = attachment;
         } else {
           previous?.release();
-          files.set(attachment.id, {
+          entry = {
             attachment,
+            uploads: new Set(),
             release: retainComposerAttachmentFileForPreview(attachment),
-          });
+          };
         }
+        files.set(attachment.id, entry);
+        // A chip on the clipboard keeps its upload id after undo restores the file without it,
+        // and the file may upload again under a new id before the paste.
+        if (attachment.uploadedAttachmentId && attachment.uploadEnvironmentId)
+          entry.uploads.add(
+            composerAttachmentUploadKey(
+              attachment.uploadEnvironmentId,
+              attachment.uploadedAttachmentId,
+            ),
+          );
       }
       const limit = Math.max(COMPOSER_CONTEXT_MAX_RECORDS, draft.attachments.length);
       while (files.size > limit) {
@@ -978,13 +992,10 @@ export function findLocalComposerClipboardAttachment(
     .flatMap((message) => message.attachments)
     .find((attachment) => attachment.id === id);
   if (queued) return queued;
+  const uploadKey = composerAttachmentUploadKey(environmentId, id);
   for (const files of contextHistoryFiles) {
-    for (const { attachment } of files.values()) {
-      if (
-        attachment.id === id ||
-        (attachment.uploadEnvironmentId === environmentId && attachment.uploadedAttachmentId === id)
-      )
-        return attachment;
+    for (const { attachment, uploads } of files.values()) {
+      if (attachment.id === id || uploads.has(uploadKey)) return attachment;
     }
   }
   return undefined;
