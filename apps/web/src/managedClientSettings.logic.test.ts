@@ -22,6 +22,29 @@ describe("applyManagedClientSettings", () => {
     expect(resolved.language).toBe("sv");
   });
 
+  it("presets the Plana sidebar row layout over a decoded, untouched layout", () => {
+    const resolved = applyManagedClientSettings({
+      // Settings read from storage hold their own `{}`, not the default's object.
+      persisted: { ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: {} },
+      persistedKeys: new Set(),
+      policy: undefined,
+      shell: "plana",
+    });
+    expect(resolved.sidebarRowLayout.top).toEqual(["title", "spacer", "time"]);
+    expect(resolved.sidebarRowLayout.hidden).toContain("branch");
+  });
+
+  it("keeps a sidebar row layout the user arranged in the Plana shell", () => {
+    const arranged = { top: ["title", "branch"], middle: [], bottom: [], hidden: [] };
+    const resolved = applyManagedClientSettings({
+      persisted: { ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: arranged },
+      persistedKeys: new Set(["sidebarRowLayout"]),
+      policy: undefined,
+      shell: "plana",
+    });
+    expect(resolved.sidebarRowLayout).toEqual(arranged);
+  });
+
   it("keeps user overrides over Plana and unlocked policy defaults, while enforcing locked values", () => {
     const policy: ManagedPolicySummary = {
       organization: "Acme Fastigheter",

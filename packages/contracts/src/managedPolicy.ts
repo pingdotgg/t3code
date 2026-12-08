@@ -118,6 +118,10 @@ export const ManagedPolicyUi = Schema.Struct({
   settingsSections: Schema.optionalKey(Schema.NonEmptyArray(TrimmedNonEmptyString)),
   /** Setting keys, such as `"chatWidth"`, whose Settings row and search entry are hidden. */
   hiddenSettings: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  /** Names the app in the window title and the Plana sidebar header instead of T3 Code. */
+  appName: Schema.optionalKey(TrimmedNonEmptyString),
+  /** An image shown in the Plana sidebar header and used as the favicon. */
+  logoUrl: Schema.optionalKey(HttpsUrl),
 });
 export type ManagedPolicyUi = typeof ManagedPolicyUi.Type;
 
@@ -354,6 +358,23 @@ export const PLANA_DEFAULT_CLIENT_SETTINGS: Partial<ClientSettings> = {
   language: "sv",
   // The web app bundles this face (apps/web/src/main.tsx).
   fontFamilySans: "Instrument Sans Variable",
+  // One line per conversation: its title and status. Ids are client-runtime's thread-row-layout.
+  sidebarRowLayout: {
+    top: ["title", "spacer", "time"],
+    middle: [],
+    bottom: [],
+    hidden: [
+      "projectIcon",
+      "projectName",
+      "environment",
+      "branch",
+      "terminals",
+      "pullRequest",
+      "issues",
+      "agents",
+      "subagents",
+    ],
+  },
 };
 
 const encodeClientSettingsSync = Schema.encodeSync(ClientSettingsSchema);
@@ -828,8 +849,10 @@ export function applyManagedClientSettings(input: {
     for (const [key, value] of Object.entries(PLANA_DEFAULT_CLIENT_SETTINGS)) {
       if (value === undefined || isExplicitlyPersistedKey(persistedKeys, key)) continue;
       if (
-        (persisted as Record<string, unknown>)[key] ===
-        (DEFAULT_CLIENT_SETTINGS as Record<string, unknown>)[key]
+        jsonValuesEqual(
+          (persisted as Record<string, unknown>)[key],
+          (DEFAULT_CLIENT_SETTINGS as Record<string, unknown>)[key],
+        )
       ) {
         addOverlay([key], value, false);
       }

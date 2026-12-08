@@ -72,7 +72,7 @@ Key constraints:
 
 ### App pages
 
-App pages show an MCP server's apps in the Plana sidebar, outside any thread. Add the server under `mcpServers` and name it in `mcpAppPages.server`. Write the entry in the form `settings.json` stores it, and put the token in an environment variable the header names, never in the policy:
+App pages show an MCP server's apps at the top of the sidebar, outside any thread. Add the server under `mcpServers` and name it in `mcpAppPages.server`. Write the entry in the form `settings.json` stores it, and put the token in an environment variable the header names, never in the policy:
 
 ```json
 {
@@ -175,21 +175,24 @@ A top-level `ui` block hides parts of the web and desktop interface that your us
   "ui": {
     "hidden": ["git", "dev"],
     "settingsSections": ["/settings/general", "/settings/appearance"],
-    "hiddenSettings": ["chatWidth"]
+    "hiddenSettings": ["chatWidth"],
+    "appName": "Example Assistant"
   }
 }
 ```
 
-- `hidden`: Any of `git` (branch, worktree, and pull request controls), `dev` (terminal, side panels, developer commands), `modelPicker`, `accessControls` (the permission mode picker), and `workspaceDetails` (the thread details card). Hidden surfaces also lose their keyboard shortcuts and command palette entries. In the `plana` shell, all five surfaces are hidden unless `ui.hidden` overrides the list (pass `[]` to show all).
+- `hidden`: Any of `git` (branch, worktree, and pull request controls), `dev` (terminal, side panels, developer commands), `modelPicker`, `accessControls` (the permission mode picker), and `workspaceDetails` (the thread details card). Hidden surfaces also lose their keyboard shortcuts and command palette entries. In the `plana` shell, all five surfaces are hidden unless `ui.hidden` replaces the list: list every surface to hide, or pass `[]` to show all.
 - `settingsSections`: Only these Settings pages are shown; any other Settings link opens the first one.
 - `hiddenSettings`: Settings keys whose rows disappear from Settings and its search, such as `chatWidth`. Hiding does not change the value; lock the setting too if users must not change it some other way. Only settings the Plana policy admin page offers can be hidden.
-- `shell`: `"plana"` shows Plana's property navigation; `"default"` (used when `shell` is left out) shows the T3 Code thread sidebar. A new policy drafted on the admin page starts with `"plana"` selected.
+- `shell`: `"plana"` hides all five surfaces above, as described under `hidden`, and sets the client defaults described under [Client settings](#client-settings). `"default"` (used when `shell` is left out) changes neither. Both use the same sidebar. A new policy drafted on the admin page starts with `"plana"` selected.
+- `appName`: Replaces "T3 Code" in the window title and at the top of the sidebar.
+- `logoUrl`: An `https://` image used as the favicon and at the top of the sidebar instead of the name.
 
 ## Client settings
 
 A top-level `clientSettings` map sets defaults or locks browser/client preferences (such as `language`, `toolCallVisibility`, or `sidebarThreadSortOrder`) using the same `{ "value": ..., "locked": true | false }` shape as `settings`. Locked values override local user preferences while the policy is active; removing the policy restores the user's saved preferences.
 
-In the `plana` shell, preferences a user has not set default to Swedish, compact tool calls, and Plana's interface font (`fontFamilySans`: `"Instrument Sans Variable"`). Set any of them here to choose a different default.
+In the `plana` shell, preferences a user has not set default to Swedish, compact tool calls, Plana's interface font (`fontFamilySans`: `"Instrument Sans Variable"`), and sidebar rows that show only each conversation's title and status (`sidebarRowLayout`). Set any of them here to choose a different default.
 
 ## Trace agents to Braintrust
 

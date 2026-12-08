@@ -29,11 +29,14 @@ scope: only shared code forces changes under `apps/mobile`.
 What the fork adds:
 
 - **Plana shell.** A policy setting (`ui.shell: "plana"`) hides upstream surfaces Plana's users
-  don't need (command palette rows, thread actions, shortcuts) and adds Plana's own screens.
+  don't need (command palette rows, thread actions, shortcuts, sidebar footer links) and presets
+  upstream's client settings, such as one-line sidebar rows. Plana uses upstream's sidebar; the
+  policy can rename and re-logo the app (`ui.appName`, `ui.logoUrl`).
 - **Policy from a URL.** The server reads managed policy from `T3CODE_POLICY_URL` and keeps
   polling it. Locks and per-provider environment pins reach the providers, Claude Code first.
-- **App pages outside threads.** Executor's MCP apps open as pages on upstream's MCP app frame.
-  An app can list sidebar records through its `<slug>.list_items` tool.
+- **App pages outside threads.** Executor's MCP apps open as pages on upstream's MCP app frame,
+  from a section at the top of upstream's sidebar. An app can list sidebar records through its
+  `<slug>.list_items` tool.
 - **Sandboxes.** `packages/sandbox-core`, `infra/plana` (the policy service and the sandbox wake
   Worker), and the relay's wake path for a user's sandbox.
 - **CI on Depot.** Upstream's CI under `.depot/`, using Plana's own task cache.
@@ -69,6 +72,12 @@ directory with `vp test run <file>`.
   `apps/web/src/components/CommandPalette.logic.test.ts`,
   `apps/web/src/components/threadActionMenu.logic.test.ts`, `apps/web/src/state/server.test.ts`,
   `apps/web/src/uiSurfaces.logic.test.ts`.
+- **The Plana shell presets upstream's client settings.** Preferences the user hasn't changed,
+  including the sidebar row layout, take Plana's defaults; a layout the user arranged stays.
+  `apps/web/src/managedClientSettings.logic.test.ts` ("presets the Plana sidebar row layout over
+  a decoded, untouched layout").
+- **Policy names the app.** `ui.appName` and `ui.logoUrl` replace T3 Code's name, sidebar mark
+  and favicon; without them the built-ins stay. `apps/web/src/branding.logic.test.ts`.
 - **App pages run on upstream's MCP app frame.** The host sends theme variables and control CSS,
   forwards `http(s)` and `ui://` links, and hands a running app a replacement call (input
   first) without reloading it. App page requests resolve only the app's own page tools.
@@ -125,8 +134,11 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   for a session, and where text generation (review guides) launches Claude.
 - **Client settings and themes.** The client-runtime projection of server config updates, and
   the web hooks that read settings and adopt a default theme.
-- **UI surfaces.** The builders for command palette items, the thread action menu and keyboard
-  shortcuts. The fork tags rows with a surface and filters out hidden surfaces.
+- **UI surfaces.** The builders for command palette items, the thread action menu, keyboard
+  shortcuts and the sidebar footer. The fork tags rows with a surface and filters out hidden
+  surfaces.
+- **Sidebar.** Upstream's sidebar and its chrome (brand mark, footer). The fork renders app pages
+  at the top and takes the brand mark from policy.
 - **MCP apps.** The client-runtime MCP app host (the postMessage bridge to an app's iframe),
   the web component that renders an app frame, and the server's MCP app request handlers.
 - **Relay.** The relay Worker's environment connector (where a client connects to an
