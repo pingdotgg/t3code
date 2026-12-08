@@ -145,7 +145,13 @@ describe("diff comment drafts", () => {
     await using screen = await render(view([original]), { container });
     await click("Comment on shared.ts");
     await typeComment("Keep this draft");
-    const refreshed = file("shared.ts", 2, "rename-pure", "old.ts");
+    const refreshed = file(
+      "shared.ts",
+      2,
+      "rename-pure",
+      "old.ts",
+      "@@ -1 +1 @@\n-old\n+refreshed\n",
+    );
     await screen.rerender(view([refreshed], "refreshed"));
     expect(editor().value).toBe("Keep this draft");
     expect(container.querySelector("mark")?.textContent).toBe("Line 1");
@@ -164,6 +170,7 @@ describe("diff comment drafts", () => {
       expect.objectContaining({
         filePath: "shared.ts",
         text: "Keep this draft",
+        diff: expect.stringContaining("+new"),
         selection: { ...range, endSide: "additions" },
       }),
     ]);
