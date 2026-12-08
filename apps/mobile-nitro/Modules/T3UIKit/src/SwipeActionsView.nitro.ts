@@ -1,0 +1,44 @@
+import { Android, iOS } from "nitro-core";
+import type { View } from "nitro-ui-renderer/hybrids";
+
+import type { MenuItem } from "./ContextMenuView.nitro";
+
+export * from "#nitro/SwipeActionsView";
+
+/**
+ * A trailing swipe action: a colored circle with an SF Symbol and a label under it. A non-empty
+ * `menu` opens a native menu on tap instead, and reports the chosen item's id. Colors are CSS
+ * strings (`#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`).
+ */
+export interface SwipeAction {
+  readonly id: string;
+  readonly title: string;
+  readonly accessibilityLabel: string;
+  readonly systemImage: string;
+  readonly fill: string;
+  readonly iconColor: string;
+  readonly menu: MenuItem[];
+  readonly menuTitle: string;
+}
+
+/**
+ * apps/mobile's thread row swipe: dragging its children left reveals `actions` (the first leads and
+ * fires on a full swipe, leaving the row slid out until `resetKey` changes or `close()`). One row is
+ * open at a time; a scroll or a tap on the row closes it. An empty `actions` disables swiping.
+ */
+@iOS({ language: "swift", implementation: { className: "HybridSwipeActionsView" } })
+@Android({ language: "kotlin", implementation: { className: "HybridSwipeActionsView" } })
+export declare class SwipeActionsView extends View {
+  public constructor();
+  actions: SwipeAction[];
+  /** Enables swipe recognition when actions are supplied lazily through `setActionProvider`. */
+  hasActions: boolean;
+  compact: boolean;
+  actionsBackground: string;
+  labelColor: string;
+  /** A change snaps the row closed without animation, e.g. a recycled cell showing another item. */
+  resetKey: string;
+  close(): void;
+  setActionProvider(provider: (() => SwipeAction[]) | undefined): void;
+  setOnAction(listener: ((id: string) => void) | undefined): void;
+}

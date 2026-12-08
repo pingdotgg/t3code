@@ -576,7 +576,7 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
         expect(detachedWork?.steps?.at(-1)?.text).toBe("detached marker 9001");
 
         // Verify AntigravityUsage aggregates both migrated slots under ONE scan rooted at sessions/.
-        const scans = yield* usage.scan({
+        const scanInput = {
           instances: [
             {
               instanceId,
@@ -587,7 +587,8 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
           ],
           unreadInstanceIds: [],
           windowStartMs: 0,
-        });
+        };
+        const scans = yield* usage.scan(scanInput);
         const sessionScans = scans.filter((entry) =>
           entry.dir.includes(`${path.sep}${ANTIGRAVITY_SESSIONS_DIR}`),
         );
@@ -596,6 +597,11 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
         expect(sessionScans[0]?.status).toBe("ok");
         expect(sessionScans[0]?.files).toHaveLength(2);
         expect(sessionScans[0]?.files?.reduce((sum, file) => sum + file.records.length, 0)).toBe(2);
+        const cached = (yield* usage.scan({ ...scanInput, fromMemory: true })).find(
+          (entry) => entry.dir === sessionScans[0]?.dir,
+        );
+        expect(cached?.refreshing).toBe(true);
+        expect(cached?.files).toEqual(sessionScans[0]?.files);
       }),
   );
 
@@ -643,8 +649,13 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
           Effect.provide(
             Layer.mock(AntigravityInstallation.AntigravityInstallation)({
               managedDirectory: root,
+              supported: true,
               state: Effect.succeed(noManagedRuntime),
               changes: Stream.make(noManagedRuntime),
+              latestVersion: Effect.succeed(null),
+              latestVersionChanges: Stream.make(null),
+              fetchChannelVersion: Effect.succeed(null),
+              checkForUpdate: Effect.void,
               invalidateUpdateCheck: Effect.void,
               compatibility: (version) =>
                 Effect.succeed(
