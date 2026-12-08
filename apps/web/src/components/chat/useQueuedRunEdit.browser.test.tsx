@@ -339,6 +339,36 @@ describe("useQueuedRunEdit", () => {
     hold.resolve({ _tag: "Success", value: false });
     await act(() => begun);
     expect(requireHook(hook).isEditing).toBe(false);
+
+    // A second Edit opened before the first one's hold is answered displaces it, hold included.
+    const other = RunId.make("run-2");
+    appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
+      { id: RUN, status: "queued" },
+      { id: other, status: "queued" },
+    ]);
+    const holds = [RUN, other].map(() =>
+      Promise.withResolvers<{ readonly _tag: "Success"; readonly value: boolean }>(),
+    );
+    for (const pending of holds) mocks.holdQueuedRun.mockReturnValueOnce(pending.promise);
+    const edits = [RUN, other].map((runId, index) =>
+      requireHook(hook).beginEdit({
+        runId,
+        messageId: MessageId.make(`message-${index + 1}`),
+        text: "original",
+        attachments: [],
+      }),
+    );
+    for (const pending of holds) pending.resolve({ _tag: "Success", value: true });
+    await act(() => Promise.all(edits));
+    await act(() => requireHook(hook).cancelEdit());
+    const released = mocks.holdQueuedRun.mock.calls
+      .map(
+        ([call]) =>
+          (call as { readonly input: { readonly runId: RunId; readonly held: boolean } }).input,
+      )
+      .filter((input) => !input.held)
+      .map((input) => input.runId);
+    expect(released.toSorted()).toEqual([RUN, other].toSorted());
   });
 
   it("saves an edited code fragment with its first line's indentation", async () => {

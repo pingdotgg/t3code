@@ -322,10 +322,12 @@ export function useQueuedRunEdit(input: {
       input: { threadId: activeThreadId, runId: request.runId, held: true },
     });
     if (hold._tag !== "Success" || !hold.value) return;
+    // Read after the wait: another Edit may have opened meanwhile, and its hold must not outlive it.
+    const displaced = queuedRunEdits.get(editKey);
     // Released after the new hold: releasing first could let the queue start the new message.
-    if (editing !== null && editing.runId !== request.runId) {
-      clearEditDraft(editing.runId);
-      setEditHold(editing.threadId, editing.runId, false);
+    if (displaced !== null && displaced.runId !== request.runId) {
+      clearEditDraft(displaced.runId);
+      setEditHold(displaced.threadId, displaced.runId, false);
     }
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
