@@ -2563,7 +2563,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         const onNavigated = (
           event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
         ) => {
-          if (event.isMainFrame) settle(null);
+          if (event.isMainFrame && !event.isSameDocument) settle(null);
         };
         const registerPickElement = Effect.fn("PreviewManager.registerPickElement")(function* () {
           // Atomically swap/cancel overlapping picks so another pick cannot claim a transient empty slot.
