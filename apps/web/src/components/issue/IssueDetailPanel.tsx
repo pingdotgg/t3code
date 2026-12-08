@@ -43,7 +43,7 @@ import { flushSync } from "react-dom";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
-
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -520,6 +520,7 @@ export function IssueDetailPanel({
       scrollRef.current?.style.removeProperty("padding-bottom");
     };
   };
+  const composerRef = useStableCallback(reserveComposerHeight);
 
   if (detail === null) {
     if (detailQuery.error !== null && !detailQuery.isPending) {
@@ -1079,7 +1080,7 @@ export function IssueDetailPanel({
 
       {detail.capabilities.comment ? (
         <IssueCommentComposer
-          ref={reserveComposerHeight}
+          ref={composerRef}
           environmentId={environmentId}
           reference={reference}
           issueUrl={detail.url}
