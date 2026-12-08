@@ -146,6 +146,7 @@ describe("HtmlRender", () => {
       for (const page of [
         "<style>main{min-height:100vh}</style>",
         "<style media=screen>main{height: calc(100dvh - 2rem)}",
+        '<style media="(width > 400px)">main{height:100vh}</style>',
         "<div style='top:.5svh'></div>",
         "<div style=height:100vh></div>",
         "<style>main{min-height:100vmax}</style>",
