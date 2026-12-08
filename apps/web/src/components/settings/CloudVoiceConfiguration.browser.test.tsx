@@ -266,3 +266,52 @@ it("shows a catalog transport failure instead of empty model controls", async ()
     await updateClientSettings({ readAloud: previous });
   }
 });
+
+it("updates the read-aloud missing-key warning after saving and removing a key", async () => {
+  let hasXaiKey = false;
+  const previous = getClientSettings().readAloud;
+  await updateClientSettings({
+    readAloud: { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "xai", environmentId: id },
+  });
+  try {
+    await withVoicePanel(
+      (url, request, init) => {
+        if (url.pathname === "/api/voice/cloud/keys")
+          return Promise.resolve(
+            Response.json({ openai: false, xai: hasXaiKey, openrouter: false, elevenlabs: false }),
+          );
+        if (url.pathname === "/api/voice/cloud/xai/key")
+          return new Request(request, init).json().then((body: { key: unknown }) => {
+            hasXaiKey = body.key !== null;
+            return new Response(null, { status: 204 });
+          });
+        if (url.pathname === "/api/voice/synthesis/xai/models")
+          return Promise.resolve(
+            Response.json({ ...EMPTY_SPEECH_SYNTHESIS_CATALOG, apiKeyProvider: "xai" }),
+          );
+        return null;
+      },
+      async (screen) => {
+        const missingKey = screen.getByText(
+          "Laptop has no xAI API key. Add one with the key button.",
+        );
+        const dialog = page.getByRole("dialog");
+        await expect.element(missingKey).toBeVisible();
+
+        await screen.getByRole("button", { name: "Manage read-aloud key" }).click();
+        await dialog.getByLabelText("xAI API key", { exact: true }).fill("xai-speech-key");
+        await dialog.getByRole("button", { name: "Save key" }).click();
+        await expect.element(dialog).not.toBeInTheDocument();
+        await expect.element(missingKey).not.toBeInTheDocument();
+
+        await screen.getByRole("button", { name: "Manage read-aloud key" }).click();
+        await dialog.getByRole("button", { name: "Remove key…" }).click();
+        await dialog.getByRole("button", { name: "Remove key" }).click();
+        await expect.element(dialog).not.toBeInTheDocument();
+        await expect.element(missingKey).toBeVisible();
+      },
+    );
+  } finally {
+    await updateClientSettings({ readAloud: previous });
+  }
+});

@@ -1,5 +1,7 @@
 import type { ReadAloudHighlight } from "@t3tools/client-runtime/read-aloud";
+import { fileLinkLabelParts } from "@t3tools/shared/fileLinks";
 import {
+  readAloudFileParts,
   readAloudSourceAtShown,
   spokenWordAt,
   type ReadAloudCue,
@@ -9,9 +11,14 @@ import { readAloudController } from "./readAloud";
 const BLOCK_HIGHLIGHT = "t3-read-aloud-block";
 const WORD_HIGHLIGHT = "t3-read-aloud-word";
 const HOVER_HIGHLIGHT = "t3-read-aloud-hover";
+/** On the root while a reply is read aloud; the `::highlight` rules match only under it. */
+const HIGHLIGHT_MARKER = "data-read-aloud-highlights";
 /** Text a listener never hears: controls, icons, labels the UI adds, and math markup. */
 const UNSPOKEN_SELECTOR =
   "svg, button, [role=button], [data-thread-find-ignore], [aria-hidden=true], .katex";
+/** A file chip. Read aloud says the ones marked spoken, as the name and lines in their label. */
+const FILE_CHIP_SELECTOR = ".chat-markdown-file-link";
+const FILE_LABEL_SELECTOR = "[data-slot=context-chip-label]";
 /** After the user scrolls, following waits this long and for the word to be back in view. */
 const FOLLOW_PAUSE_MS = 3_000;
 /** Following holds still this long after the pointer lands on a word, so a click hits that word. */
@@ -46,7 +53,8 @@ let readingRange: Range | null = null;
 let away: "above" | "below" | null = null;
 let tinted: HTMLElement[] = [];
 const awayListeners = new Set<() => void>();
-let reveal: ((id: string) => boolean) | null = null;
+// One per mounted timeline; each reveals only replies in its own thread.
+const revealers = new Set<(id: string) => boolean>();
 
 function setAway(next: typeof away) {
   if (next === away) return;
@@ -75,9 +83,9 @@ export function subscribeReadAloudAway(listener: () => void) {
 
 /** The timeline lends this a way to scroll a reply back in after virtualization dropped it. */
 export function setReadAloudRevealer(next: (id: string) => boolean) {
-  reveal = next;
+  revealers.add(next);
   return () => {
-    if (reveal === next) reveal = null;
+    revealers.delete(next);
   };
 }
 
@@ -85,8 +93,10 @@ export function setReadAloudRevealer(next: (id: string) => boolean) {
 export function returnToReadAloud() {
   if (!readingId) return;
   userScrolledAt = null;
-  if (readingRange?.startContainer.isConnected) follow(readingRange, true);
-  else reveal?.(readingId);
+  if (readingRange?.startContainer.isConnected) return follow(readingRange, true);
+  for (const reveal of revealers) {
+    if (reveal(readingId)) return;
+  }
 }
 
 const supported = () =>
@@ -108,6 +118,8 @@ export function readAloudHighlightRoot(id: string) {
       CSS.highlights.set(WORD_HIGHLIGHT, highlights.word);
       CSS.highlights.set(HOVER_HIGHLIGHT, highlights.hover);
       readAloudController.subscribeHighlight(paint);
+      readAloudController.subscribe(markReading);
+      markReading();
     }
     roots.set(id, element);
     paint();
@@ -145,6 +157,15 @@ function formulaAt(root: HTMLElement, start: number, end: number) {
       return formula;
   }
   return null;
+}
+
+/** The hover underline shows as soon as a reply is being read, before its first word is spoken. */
+function markReading() {
+  const { status } = readAloudController.getSnapshot();
+  document.documentElement.toggleAttribute(
+    HIGHLIGHT_MARKER,
+    status !== "idle" && status !== "error",
+  );
 }
 
 function paint() {
@@ -352,27 +373,51 @@ export function jumpReadAloudOnClick(id: string, markdown: string, event: MouseE
   return from === null ? null : readAloudController.jump(id, from);
 }
 
+/** The text cues are searched in, and the stretch of a text node behind each piece of it. */
 type SpokenText = {
   readonly value: string;
-  readonly nodes: ReadonlyArray<{ readonly node: Text; readonly at: number }>;
+  readonly nodes: ReadonlyArray<{
+    readonly node: Text;
+    readonly at: number;
+    readonly from: number;
+    readonly length: number;
+  }>;
 };
 
+/**
+ * The stretches of a text node that are spoken. A file's chip or path holds its name and lines
+ * among text that is not said, such as a folder or the chip's `L`, which no cue counts.
+ */
+function spokenParts(node: Text, block: HTMLElement) {
+  const parent = node.parentElement;
+  const chip = parent?.closest<HTMLElement>(FILE_CHIP_SELECTOR);
+  if (chip && block.contains(chip))
+    return "spokenFile" in chip.dataset && parent?.matches(FILE_LABEL_SELECTOR)
+      ? fileLinkLabelParts(node.data)
+      : [];
+  const unspoken = parent?.closest(UNSPOKEN_SELECTOR);
+  if (unspoken && block.contains(unspoken)) return [];
+  const path = parent?.localName === "code" && !parent.closest("pre");
+  return (path && readAloudFileParts(node.data)) || [{ start: 0, end: node.length }];
+}
+
 function spokenText(block: HTMLElement): SpokenText {
-  const nodes: Array<{ node: Text; at: number }> = [];
+  const nodes: Array<SpokenText["nodes"][number]> = [];
   let value = "";
   let previous: Element | null = null;
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (!(node instanceof Text)) continue;
-    const unspoken = node.parentElement?.closest(UNSPOKEN_SELECTOR);
-    if (unspoken && block.contains(unspoken)) continue;
-    // Table cells and blocks render apart but hold no whitespace between them, which would run
-    // "Edit" and "edit" together into one word no spoken word matches.
-    const container = node.parentElement?.closest(`td, th, ${SPEECH_BLOCK_SELECTOR}`) ?? null;
-    if (container !== previous && value && !/\s$/.test(value)) value += "\n";
-    previous = container;
-    nodes.push({ node, at: value.length });
-    value += node.data;
+    for (const [index, part] of spokenParts(node, block).entries()) {
+      // Table cells and blocks render apart but hold no whitespace between them, which would run
+      // "Edit" and "edit" together into one word no spoken word matches.
+      const container = node.parentElement?.closest(`td, th, ${SPEECH_BLOCK_SELECTOR}`) ?? null;
+      if (container !== previous && value && !/\s$/.test(value)) value += "\n";
+      else if (index) value += " ";
+      previous = container;
+      nodes.push({ node, at: value.length, from: part.start, length: part.end - part.start });
+      value += node.data.slice(part.start, part.end);
+    }
   }
   return { value, nodes };
 }
@@ -382,7 +427,8 @@ function textOffset(text: SpokenText, node: Node, offset: number) {
   const at = document.createRange();
   at.setStart(node, offset);
   for (const entry of text.nodes) {
-    if (entry.node === node) return entry.at + Math.min(offset, entry.node.length);
+    if (entry.node === node && offset <= entry.from + entry.length)
+      return entry.at + Math.max(offset - entry.from, 0);
     if (at.comparePoint(entry.node, 0) > 0) return entry.at;
   }
   return null;
@@ -401,7 +447,7 @@ function point(text: SpokenText, offset: number, end: boolean) {
   for (let index = text.nodes.length - 1; index >= 0; index--) {
     const entry = text.nodes[index];
     if (entry && (entry.at < offset || (!end && entry.at === offset)))
-      return { node: entry.node, offset: Math.min(offset - entry.at, entry.node.length) };
+      return { node: entry.node, offset: entry.from + Math.min(offset - entry.at, entry.length) };
   }
   return null;
 }

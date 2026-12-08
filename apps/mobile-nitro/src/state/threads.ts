@@ -2,8 +2,12 @@ import {
   type ActiveTurnComposerAction,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { useAtomMount } from "@effect/atom-react";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  createSteadyShellAtoms,
+  type EnvironmentProject,
+} from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -27,11 +31,14 @@ import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerCo
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { Atom } from "effect/reactivity";
 
+import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { serverEnvironment } from "./server.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
@@ -55,7 +62,97 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
+  threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
+
+// Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.
+let foregroundReturns = 0;
+const foregroundReturnsAtom = Atom.make((get) => {
+  const returned = createForegroundReturnTracker(currentAppState());
+  get.addFinalizer(
+    onAppStateChange((state) => {
+      if (!returned(state)) return;
+      foregroundReturns += 1;
+      get.setSelf(foregroundReturns);
+    }),
+  );
+  return foregroundReturns;
+}).pipe(Atom.keepAlive, Atom.withLabel("nitro:foreground-returns"));
+
+/**
+ * `flag` is true from the first mount of `mount` until its last unmount. The registry drops an
+ * unmounted atom one task later, so a view that hands over to another in one commit keeps it true.
+ */
+function mountedFlag(label: string) {
+  const flag = Atom.make(false).pipe(Atom.keepAlive, Atom.withLabel(label));
+  const mount = Atom.make((get) => {
+    const { registry } = get;
+    registry.set(flag, true);
+    // `get` is closed before finalizers run, so it cannot clear the flag.
+    get.addFinalizer(() => registry.set(flag, false));
+    return null;
+  }).pipe(Atom.withLabel(`${label}-mount`));
+  return { flag, mount };
+}
+const threadListOnScreen = mountedFlag("nitro:thread-list-on-screen");
+const liveThreadRowView = mountedFlag("nitro:live-thread-row-view");
+const noViewAtom = Atom.make(null).pipe(Atom.keepAlive, Atom.withLabel("nitro:no-view"));
+
+const steadyShells = createSteadyShellAtoms({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  snapshotAtom: threadEnvironment.snapshotAtom,
+  shellStateAtom: environmentShell.stateValueAtom,
+  rowActionsAtom: threadEnvironment.rowActionsAtom,
+  connectionStateAtom: environmentCatalog.stateAtom,
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
+  foregroundAtom: foregroundReturnsAtom,
+  onScreenAtom: Atom.make((get) => get(threadListOnScreen.flag) && !get(liveThreadRowView.flag)),
+});
+
+/**
+ * True while lists show older rows than the client holds. After the app returns or an
+ * environment reconnects, rows wait so that a list changes in one update, and once more for
+ * environments that miss it, not once per environment. Requests and removals do not wait.
+ */
+export const steadyShellsHoldingAtom = steadyShells.holdingAtom;
+/** Environments whose listed rows may be out of date, after a short delay; see client-runtime. */
+export const staleThreadRowEnvironmentIdsAtom = steadyShells.staleRowEnvironmentIdsAtom;
+/** The same, for hosts checking in rather than retrying: the header's syncing status. */
+export const syncingThreadsEnvironmentIdsAtom = steadyShells.syncingEnvironmentIdsAtom;
+/** The environment's socket has not answered since the app came back. */
+export const unconfirmedEnvironmentAtom = steadyShells.unconfirmedAtom;
+/** The environments `steadyShellsHoldingAtom` holds rows for. */
+export const steadyShellsHoldingEnvironmentIdsAtom = steadyShells.holdingEnvironmentIdsAtom;
+
+/** Shows every environment's latest rows now, for an action that plans from the list. */
+export function showLatestThreadRows() {
+  appAtomRegistry.update(steadyShells.latestRequestsAtom, (count) => count + 1);
+}
+
+/**
+ * Marks a thread list on screen. While none is, rows show as they come, so a list the user
+ * returns to shows the latest rows.
+ */
+export function useThreadListOnScreen(visible: boolean) {
+  useAtomMount(visible ? threadListOnScreen.mount : noViewAtom);
+}
+
+/**
+ * For a view that plans from the server's rows (Arrange): while it is mounted, rows show as they
+ * come, as with no list on screen. A replay still waits until its environment is live.
+ */
+export function useLiveThreadRows() {
+  useAtomMount(liveThreadRowView.mount);
+}
+
+/** The threads that lists arrange; see `steadyShellsHoldingAtom`. Search reads the live rows. */
+export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtoms({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  snapshotAtom: steadyShells.snapshotAtom,
+  hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
+  threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+}).navigationThreadShellsAtom;
 
 export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
