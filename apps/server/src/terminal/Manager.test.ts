@@ -434,6 +434,15 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
   }
 });
 
+it("resends a stripped query without the controls history already ran", () => {
+  const omitted: string[] = [];
+  expect(TerminalManager.sanitizeTerminalHistoryChunk("", "a\u001b[6\nnb", omitted)).toEqual({
+    visibleText: "a\nb",
+    pendingControlSequence: "",
+  });
+  expect(omitted).toEqual(["\u001b[6n"]);
+});
+
 it("stops holding a control sequence that outgrows its limit", () => {
   const limit = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
   // No final byte for a CSI and no terminator for a string.
@@ -1271,6 +1280,24 @@ it.layer(
 
         expect(ptyAdapter.processes[0]?.killed).toBe(killed);
       }),
+  );
+
+  it.effect("keeps a nested PowerShell running when its thread settles", () =>
+    Effect.gen(function* () {
+      const { manager } = yield* createManager(5, {
+        shellResolver: () => "powershell.exe",
+        processTable: Effect.succeed([
+          { pid: 9000, ppid: 1, name: "powershell.exe" },
+          { pid: 100, ppid: 9000, name: "powershell.exe" },
+        ]),
+      }).pipe(Effect.provide(layerWithHostPlatform("win32")));
+      const input = openInput();
+      yield* manager.open(input);
+
+      yield* manager.closeOnSettle({ threadId: input.threadId });
+
+      expect((yield* manager.listMetadata).map((terminal) => terminal.status)).toEqual(["running"]);
+    }),
   );
 
   it.effect("backs off polling a steady command and still sees it exit within five seconds", () =>
@@ -2755,6 +2782,109 @@ it.layer(
         const reopened = yield* manager.open(openInput());
         expect(reopened.history).toBe("NEW");
       }),
+  );
+
+  // Native mobile terminals answer queries with ordinary writes, not marked replies.
+  it.effect("does not resend a query another viewer answered with an unmarked write", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const input = openInput();
+      yield* manager.open(input);
+      const process = ptyAdapter.processes[0]!;
+      const query = "\u001b]11;?\u001b\\";
+      const emitAndWait = Effect.fnUntraced(function* (data: string) {
+        const seen = yield* Deferred.make<void>();
+        const stop = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === data
+            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData(data);
+        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+      });
+      const pullUntil = Effect.fnUntraced(function* <E>(
+        pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
+        done: (event: TerminalAttachStreamEvent) => boolean,
+      ) {
+        const events: TerminalAttachStreamEvent[] = [];
+        while (!events.some(done)) events.push(...(yield* pull));
+        return events;
+      });
+      const output = (text: string) => (event: TerminalAttachStreamEvent) =>
+        event.type === "output" && event.data.includes(text);
+
+      const mobile = yield* Stream.toPull(manager.attachOutputStream(input, "mobile"));
+      const web = yield* Stream.toPull(
+        manager.attachOutputStream({ ...input, maxHistoryBytes: 1024 }, "web"),
+      );
+      const snapshot = (event: TerminalAttachStreamEvent) => event.type === "snapshot";
+      yield* pullUntil(mobile, snapshot);
+      yield* pullUntil(web, snapshot);
+      yield* emitAndWait("hello\n");
+      yield* pullUntil(mobile, output("hello"));
+      yield* pullUntil(web, output("hello"));
+
+      yield* emitAndWait(query);
+      yield* pullUntil(mobile, output(query));
+      yield* manager.write(
+        {
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          data: "\u001b]11;rgb:0/0/0\u001b\\",
+        },
+        "mobile",
+      );
+      const flood = "x".repeat(1024 * 1024);
+      for (let chunk = 0; chunk < 9; chunk += 1) yield* emitAndWait(`${chunk}${flood}`);
+
+      const recovered = yield* pullUntil(web, snapshot);
+      yield* emitAndWait("done");
+      recovered.push(...(yield* pullUntil(web, output("done"))));
+      expect(recovered.some(output(query))).toBe(false);
+    }),
+  );
+
+  it.effect("does not resend queries a viewer missed while detached", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const input = openInput();
+      yield* manager.open(input);
+      const process = ptyAdapter.processes[0]!;
+      const emitAndWait = Effect.fnUntraced(function* (data: string) {
+        const seen = yield* Deferred.make<void>();
+        const stop = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === data
+            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData(data);
+        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+      });
+      const attach = Effect.fnUntraced(function* (
+        extra: { readonly afterSequence?: number; readonly sessionGeneration?: string } = {},
+      ) {
+        const events: TerminalAttachStreamEvent[] = [];
+        const stop = yield* manager.attachStream(
+          { ...input, ...extra },
+          (event) => Effect.sync(() => events.push(event)),
+          undefined,
+          "viewer",
+        );
+        stop();
+        return events;
+      });
+
+      yield* emitAndWait("hello\n");
+      const [first] = yield* attach();
+      if (first?.type !== "snapshot") throw new Error("Expected snapshot");
+      yield* emitAndWait("\u001b]11;?\u001b\\$ prompt");
+
+      const events = yield* attach({
+        afterSequence: first.snapshot.sequence!,
+        sessionGeneration: first.snapshot.sessionGeneration!,
+      });
+      expect(events.map((event) => event.type)).toEqual(["snapshot"]);
+    }),
   );
 
   it.effect(

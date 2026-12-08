@@ -324,8 +324,15 @@ export function readAloudSpeech(
         const space = SPACE.test(character);
         if (space && line.text.endsWith(" ")) continue;
         // Words put in for an emoji or address are padded with spaces; none goes before a comma.
+        // A space the reply itself has before the mark stays, as in `a ? b`, so each word is one
+        // it shows. Padding is spread over its node's source, so the mark's source decides.
         const next = index + 1 < lineEnd ? run.text.charAt(index + 1) : " ";
-        if (PAUSE.test(character) && SPACE.test(next) && line.text.endsWith(" ")) {
+        const source = run.sources[index] ?? ADDED;
+        const ownSpace =
+          source > 0 &&
+          markdown.charAt(source) === character &&
+          SPACE.test(markdown.charAt(source - 1));
+        if (PAUSE.test(character) && SPACE.test(next) && line.text.endsWith(" ") && !ownSpace) {
           line.text = line.text.slice(0, -1);
           line.sources.pop();
         }
@@ -537,8 +544,10 @@ export function readAloudPosition(
       ? { text, occurrence: occurrences(shown(block.spokenStart, start), text) }
       : undefined;
   };
-  // The block's outermost words with shown text, past any formula at either end.
-  const cues = [...speech.text.slice(block.spokenStart, block.spokenEnd).matchAll(/\S+/g)]
+  // The block's outermost words with shown text, past any formula at either end. A mark the reply
+  // sets apart at the end, as in "prêt ?", is in many blocks; the word before it finds this one.
+  const spoken = speech.text.slice(block.spokenStart, block.spokenEnd);
+  const cues = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)]
     .map((word) =>
       cue(block.spokenStart + word.index, block.spokenStart + word.index + word[0].length),
     )
