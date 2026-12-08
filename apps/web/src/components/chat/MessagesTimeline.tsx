@@ -161,6 +161,8 @@ import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
 import { useClientSettings } from "../../hooks/useSettings";
+import { useAtomValue } from "@effect/atom-react";
+import { serverEnvironment } from "../../state/server";
 
 function timelineListStateFor(identity: string): {
   readonly identity: string;
@@ -259,6 +261,7 @@ interface MessagesTimelineProps {
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
+  onAskAssistantTextInSideChat?: (citation: AssistantCitation) => void;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
@@ -286,7 +289,6 @@ interface MessagesTimelineProps {
   listRef: React.RefObject<LegendListRef | null>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
   latestRun: TimelineLatestRun | null;
-  usageLimitRunId?: RunId | null;
   /** The run the screen reader announcer follows; see announcedRun. */
   announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
   /** See isDetailBehindShell. */
@@ -397,6 +399,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   citationRequest = null,
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
+  onAskAssistantTextInSideChat,
   onReplyToResponse,
   isWorking,
   syncing = false,
@@ -424,7 +427,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   activeFindMatch = null,
   findNavigationId = 0,
   latestRun,
-  usageLimitRunId = null,
   announcedRun = null,
   detailBehindShell = false,
   runningRunId = null,
@@ -470,12 +472,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
   topFadeEnabled = false,
   historyControls,
 }: MessagesTimelineProps) {
+  const windowsHost =
+    useAtomValue(serverEnvironment.configValueAtom(activeThreadEnvironmentId))?.environment.platform
+      .os === "windows";
   const gt = useGT();
   const canvas = use(ChatCanvasTimelineContext);
   const previewEndInset = canvas?.previewEndInset;
   const contentInsetEndAdjustment =
     previewEndInset == null ? composerInsetEnd : Math.max(composerInsetEnd, previewEndInset);
   const listIdentityKey = displayThreadKey ?? routeThreadKey;
+  // LegendList keys its WeakMap size cache by keyExtractor; a per-mount instance lets
+  // unmounted timelines and their detached DOM be collected.
+  const [keyExtractor] = useState(createTimelineKeyExtractor);
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).
@@ -727,7 +735,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timelineEntries,
     pendingApprovalRequestIds,
     latestRun,
-    usageLimitRunId,
     runningRunId,
     expandedRunIds: visibleExpandedRunIds,
     expandedAttemptIds: visibleExpandedAttemptIds,
@@ -1329,6 +1336,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     markdownCwd,
     resolvedTheme,
     workspaceRoot,
+    windowsHost,
     skills,
     runs,
     activeThreadEnvironmentId,
@@ -1399,6 +1407,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       level={screenReaderAnnouncements}
       entries={screenReaderAnnouncements === "status" ? EMPTY_TIMELINE_ENTRIES : timelineEntries}
       workspaceRoot={workspaceRoot}
+      windowsHost={windowsHost}
     />
   );
   const listHeaderLeadingContent =
@@ -1702,12 +1711,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
             ref={attachTimelineViewportElement}
             className="relative h-full min-h-0"
             data-assistant-citation-viewport="true"
+            // Scopes the find ::highlight rules in index.css to a timeline that is searching.
+            data-thread-find-highlights={findActive ? "" : undefined}
           >
-            {(onCiteAssistantText || readFromHere) && citationThreadRef ? (
+            {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
+            citationThreadRef ? (
               <AssistantSelectionToolbar
                 viewport={timelineViewportElement}
                 threadRef={citationThreadRef}
                 {...(onCiteAssistantText ? { onCite: onCiteAssistantText } : {})}
+                {...(onAskAssistantTextInSideChat
+                  ? { onAskInSideChat: onAskAssistantTextInSideChat }
+                  : {})}
                 {...(readFromHere ? { readFromHere } : {})}
               />
             ) : null}
@@ -1917,8 +1932,8 @@ function timelineRowSpanIndices(
   return Array.from({ length: last - first + 1 }, (_, i) => first + i);
 }
 
-function keyExtractor(item: MessagesTimelineRow) {
-  return item.id;
+function createTimelineKeyExtractor() {
+  return (item: MessagesTimelineRow) => item.id;
 }
 
 // LegendList estimates unmeasured rows from their type's average. Long messages of equal length
@@ -2077,12 +2092,14 @@ function ContextCompactionTimelineRow({
             </T>
           )}
         </>
+      ) : row.failure ? (
+        <span className="shrink-0 whitespace-nowrap">{label}</span>
       ) : (
         label
       )}
       {row.failure ? (
         // oxlint-disable-next-line t3code/no-untranslated-copy -- separator before server-authored failure text
-        <span className="min-w-0 truncate opacity-80">&middot; {row.failure}</span>
+        <span className="min-w-0 opacity-80">&middot; {row.failure}</span>
       ) : null}
     </span>
   );
