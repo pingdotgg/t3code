@@ -604,8 +604,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       const profile = yield* prepareAntigravityProfile({
         profileDirectory: isolatedProfile,
         userHome,
-        includeUserConfig: false,
-        credentialSourceDirectory: sourceProfile,
+        isolatedFrom: sourceProfile,
       });
 
       expect(

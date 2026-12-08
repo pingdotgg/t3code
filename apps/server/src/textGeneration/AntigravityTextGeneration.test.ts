@@ -12,7 +12,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
-import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { type AcpError, AcpRequestError } from "effect-acp/errors";
@@ -20,11 +19,9 @@ import type * as AcpSchema from "effect-acp/compat";
 import { expect } from "vite-plus/test";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
 
 import {
   type AntigravityTextGenerationOptions,
-  isAntigravityTextGenerationAvailable,
   makeAntigravityTextGeneration,
 } from "./AntigravityTextGeneration.ts";
 
@@ -36,9 +33,6 @@ const modelSelection = {
   instanceId: ProviderInstanceId.make("antigravity-test"),
   model: "gemini-test",
 };
-const encodeMetadata = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.Struct({ cwd: Schema.String })),
-);
 
 interface PromptContext {
   readonly emit: (
@@ -68,16 +62,10 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-text-test-" });
-  const profileDirectory = path.join(root, "profile");
   const projectDirectory = path.join(root, "project");
-  const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
   const nativeSessionId = options.sessionId ?? SESSION_ID;
-  const sessionBase = path.join(conversations, SESSION_ID);
-  const brainDirectory = path.join(profileDirectory, "antigravity-acp", "brain", SESSION_ID);
   yield* fs.makeDirectory(projectDirectory, { recursive: true });
-  yield* fs.makeDirectory(conversations, { recursive: true });
   yield* fs.writeFileString(path.join(projectDirectory, "keep.txt"), "untouched");
-  yield* fs.writeFileString(path.join(conversations, "user-session.db"), "keep native history");
   const enteredPrompt = yield* Deferred.make<void>();
   const state = {
     workspaces: [] as Array<string>,
@@ -87,7 +75,6 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     selectedModes: [] as Array<string>,
     promptThinkingLevels: [] as Array<string>,
     thinkingUpdates: [] as Array<string>,
-    nativeFilesAtClose: [] as Array<boolean>,
     cancellations: 0,
     stop: undefined as Effect.Effect<void> | undefined,
   };
@@ -129,8 +116,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
       state.workspaces.push(cwd);
       expect(yield* fs.readDirectory(cwd).pipe(Effect.orDie)).toEqual([]);
       yield* Effect.addFinalizer(() =>
-        Effect.gen(function* () {
-          state.nativeFilesAtClose.push(yield* fs.exists(`${sessionBase}.db`).pipe(Effect.orDie));
+        Effect.sync(() => {
           state.closed.push(cwd);
         }),
       );
@@ -149,14 +135,6 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
                   .pipe(Effect.orDie);
               }
             }
-            yield* fs.makeDirectory(brainDirectory, { recursive: true }).pipe(Effect.orDie);
-            yield* fs.writeFileString(`${sessionBase}.db`, "helper session").pipe(Effect.orDie);
-            yield* fs.writeFileString(`${sessionBase}.db-wal`, "helper journal").pipe(Effect.orDie);
-            const metadata = yield* encodeMetadata({ cwd }).pipe(Effect.orDie);
-            yield* fs.writeFileString(`${sessionBase}.meta`, metadata).pipe(Effect.orDie);
-            yield* fs
-              .writeFileString(path.join(brainDirectory, "output.txt"), "helper artifact")
-              .pipe(Effect.orDie);
             return {
               sessionId: nativeSessionId,
               initializeResult: { protocolVersion: 1 },
@@ -290,7 +268,6 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     });
 
   const textGeneration = yield* makeAntigravityTextGeneration({
-    profileDirectory,
     makeRuntime,
     withProcess,
   });
@@ -300,22 +277,12 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     for (const workspace of state.workspaces) {
       expect(yield* fs.exists(workspace)).toBe(false);
     }
-    expect(yield* fs.exists(`${sessionBase}.db`)).toBe(false);
-    expect(yield* fs.exists(`${sessionBase}.db-wal`)).toBe(false);
-    expect(yield* fs.exists(`${sessionBase}.meta`)).toBe(false);
-    expect(yield* fs.exists(brainDirectory)).toBe(false);
     expect(yield* fs.readFileString(path.join(projectDirectory, "keep.txt"))).toBe("untouched");
-    expect(yield* fs.readFileString(path.join(conversations, "user-session.db"))).toBe(
-      "keep native history",
-    );
   });
   return {
     fs,
     path,
-    profileDirectory,
     projectDirectory,
-    sessionBase,
-    brainDirectory,
     state,
     incoming,
     enteredPrompt,
@@ -374,7 +341,6 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         });
         expect(new Set(fixture.state.workspaces).size).toBe(4);
         expect(fixture.state.workspaces).not.toContain(fixture.projectDirectory);
-        expect(fixture.state.nativeFilesAtClose).toEqual([true, true, true, true]);
         expect(fixture.state.selectedModes).toEqual(["default", "default", "default", "default"]);
         expect(fixture.state.selectedModels).toEqual(Array(4).fill(modelSelection.model));
         expect(fixture.state.prompts[0]?.prompt).toEqual([
@@ -500,34 +466,6 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       }),
   );
 
-  it.effect.each([
-    {
-      name: "hooks.json",
-      value: '{"default":{"PreInvocation":[{"command":"do-not-run"}]}}',
-      available: false,
-    },
-    {
-      name: "mcp_config.json",
-      value: '{"mcpServers":{"server":{"command":"do-not-run"}}}',
-      available: false,
-    },
-    { name: "hooks.json", value: "{}", available: true },
-  ])("checks $name before starting a helper, available=$available", ({ name, value, available }) =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture();
-      const configDirectory = fixture.path.join(fixture.profileDirectory, "config");
-      yield* fixture.fs.makeDirectory(configDirectory, { recursive: true });
-      yield* fixture.fs.writeFileString(fixture.path.join(configDirectory, name), value);
-      expect(yield* isAntigravityTextGenerationAvailable(fixture.profileDirectory)).toBe(available);
-      const result = yield* fixture.textGeneration
-        .generateThreadTitle(fixture.titleInput)
-        .pipe(Effect.exit);
-      expect(Exit.isSuccess(result)).toBe(available);
-      expect(fixture.state.workspaces.length).toBe(available ? 1 : 0);
-      yield* fixture.assertCleaned;
-    }),
-  );
-
   it.effect.each(["caller"] as const)("closes all helper resources when stopped by %s", (source) =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture({ prompt: () => Effect.never });
@@ -547,7 +485,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
     }),
   );
 
-  it.effect("refuses unsafe native session IDs without deleting other files", () =>
+  it.effect("refuses invalid native session IDs", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture({ sessionId: "../../user-session" });
       const error = yield* fixture.textGeneration
@@ -555,26 +493,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         .pipe(Effect.flip);
       expect(error.detail).toContain("invalid text helper session ID");
       expect(fixture.state.prompts).toEqual([]);
-      expect(yield* fixture.fs.readFileString(`${fixture.sessionBase}.db`)).toBe("helper session");
       expect(fixture.state.closed).toEqual(fixture.state.workspaces);
-    }),
-  );
-
-  it.effect("keeps native sessions whose metadata belongs to a different workspace", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture();
-      yield* fixture.fs.writeFileString(`${fixture.sessionBase}.db`, "keep this session");
-      const metadata = yield* encodeMetadata({ cwd: fixture.projectDirectory });
-      yield* fixture.fs.writeFileString(`${fixture.sessionBase}.meta`, metadata);
-      yield* removeAntigravitySessionFiles({
-        profileDirectory: fixture.profileDirectory,
-        sessionId: SESSION_ID,
-        cwd: "different-temporary-workspace",
-      });
-      expect(yield* fixture.fs.readFileString(`${fixture.sessionBase}.db`)).toBe(
-        "keep this session",
-      );
-      expect(yield* fixture.fs.readFileString(`${fixture.sessionBase}.meta`)).toBe(metadata);
     }),
   );
 });

@@ -451,8 +451,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
-  readonly includeUserConfig?: boolean;
-  readonly credentialSourceDirectory?: string;
+  /** Builds an isolated profile: only credentials come from this profile, and no global ~/.gemini config. */
+  readonly isolatedFrom?: string;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -569,11 +569,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
-  if (input.credentialSourceDirectory !== undefined) {
-    const sourceAcpDirectory = path.join(
-      path.resolve(input.credentialSourceDirectory),
-      "antigravity-acp",
-    );
+  if (input.isolatedFrom !== undefined) {
+    const sourceAcpDirectory = path.join(path.resolve(input.isolatedFrom), "antigravity-acp");
     for (const name of antigravityCredentialFiles) {
       const destination = path.join(acpDirectory, name);
       yield* fs.copyFile(path.join(sourceAcpDirectory, name), destination).pipe(
@@ -584,8 +581,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         ),
       );
     }
-  }
-  if (input.includeUserConfig !== false) {
+  } else {
     yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
     if (platform === "win32") {
       yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
@@ -600,6 +596,7 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly cwd: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
+  readonly logFile?: string | undefined;
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
     command: input.installation.executablePath,
@@ -610,6 +607,7 @@ export function buildAntigravityAcpSpawnInput(input: {
       "--app-data-dir",
       // The CLI joins this beneath gemini-dir, including when the value is absolute.
       "antigravity-acp",
+      ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
     ],
     cwd: input.cwd,
     env: antigravityEnvironment(

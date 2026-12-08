@@ -653,9 +653,7 @@ export const AntigravityDriver: ProviderDriver<
         baseEnv: processEnvironment,
         auth,
         userHome,
-        ...(options?.isolateProfile
-          ? { includeUserConfig: false, credentialSourceDirectory: profileDirectory }
-          : {}),
+        ...(options?.isolateProfile ? { isolatedFrom: profileDirectory } : {}),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
