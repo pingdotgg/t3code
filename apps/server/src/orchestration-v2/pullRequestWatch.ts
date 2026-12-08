@@ -212,6 +212,12 @@ export function evaluatePullRequestWatch(
           : [...new Set([...told, ...gateNames])];
   }
 
+  // Like a failed check, a conflict or rebase a push did not resolve is news for the new head.
+  const toldConflict = !headMoved && watch.conflicting;
+  // "unknown" is a host still computing after a push; only a clean answer clears a conflict.
+  const conflicting =
+    detail.mergeability === "unknown" ? toldConflict : detail.mergeability === "conflicting";
+
   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
   // push. CI can register late on any host, so every host waits, but running out of time is news
   // only where a host always reports checks: elsewhere an empty list can mean there are none.
@@ -222,7 +228,8 @@ export function evaluatePullRequestWatch(
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
   if (!unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
-    if (detail.capabilities.checksAlwaysReport === true) {
+    // A host starts no CI on a conflicting branch, and the conflict wake already said so.
+    if (detail.capabilities.checksAlwaysReport === true && !conflicting) {
       changes.push({ kind: "no-checks", minutes: Math.round(awaitedMs / 60_000) });
     }
     checksAwaitedSince = null;
@@ -252,9 +259,9 @@ export function evaluatePullRequestWatch(
     ...atLatest.map((remark) => remark.id),
   ];
 
-  // Like a failed check, a conflict or rebase a push did not resolve is news for the new head.
-  const toldConflict = !headMoved && watch.conflicting;
-  if (watch.awaitingBaseline !== "all" && detail.mergeability === "conflicting" && !toldConflict) {
+  // The baseline does not hide a conflict: GitHub starts no CI on a conflicting branch, so a
+  // conflict there when the watch starts would otherwise leave it waiting on checks that never come.
+  if (detail.mergeability === "conflicting" && !toldConflict) {
     changes.push({ kind: "conflicting" });
   }
   const toldRebase = !headMoved && watch.rebaseRequired === true;
@@ -262,9 +269,6 @@ export function evaluatePullRequestWatch(
     changes.push({ kind: "needs-rebase" });
   }
   const rebaseRequired = detail.rebaseRequired ?? watch.rebaseRequired;
-  // "unknown" is a host still computing after a push; only a clean answer clears a conflict.
-  const conflicting =
-    detail.mergeability === "unknown" ? toldConflict : detail.mergeability === "conflicting";
 
   // The queue's checks run on a commit of its own, so its head can stay green after the queue
   // drops it. After the first read, IDs avoid comparing the server clock with the host clock.

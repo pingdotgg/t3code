@@ -180,7 +180,7 @@ describe("evaluatePullRequestWatch", () => {
     }
   });
 
-  it("baselines existing failures and conflicts, then reports new ones", () => {
+  it("baselines existing failures but reports a conflict, then reports new ones", () => {
     const broken = detail({
       checks: [check("lint", "failure"), check("test", "pending")],
       mergeability: "conflicting",
@@ -191,7 +191,7 @@ describe("evaluatePullRequestWatch", () => {
       broken,
       noRemarks,
     );
-    assert.deepEqual(baseline.changes, []);
+    assert.deepEqual(baseline.changes, [{ kind: "conflicting" }]);
     assert.deepEqual(baseline.next.failedChecks, ["lint"]);
     assert.isFalse(baseline.next.passed);
     assert.isTrue(baseline.next.conflicting);
@@ -272,7 +272,7 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
-  it("reports remarks after the watch started while baselining checks and conflicts", () => {
+  it("reports remarks after the watch started while baselining checks", () => {
     const green = detail({
       checks: [check("test", "success")],
       mergeability: "conflicting",
@@ -282,10 +282,13 @@ describe("evaluatePullRequestWatch", () => {
       remark("reviewer", "2026-10-02T12:06:00Z"),
     ];
     const baseline = evaluatePullRequestWatch(watch({ awaitingBaseline: "all" }), green, comments);
-    assert.deepEqual(baseline.changes, [{ kind: "remarks", remarks: [comments[1]!] }]);
+    assert.deepEqual(baseline.changes, [
+      { kind: "remarks", remarks: [comments[1]!] },
+      { kind: "conflicting" },
+    ]);
     assert.isTrue(baseline.next.passed);
     assert.isTrue(baseline.next.conflicting);
-    assert.equal(baseline.next.wakes, 1);
+    assert.equal(baseline.next.wakes, 0);
     assert.deepEqual(evaluatePullRequestWatch(baseline.next, green, comments).changes, []);
   });
 
@@ -750,7 +753,13 @@ describe("evaluatePullRequestWatch", () => {
 
   it("reports a conflict once, until the branch is clean again", () => {
     const conflicting = detail({ mergeability: "conflicting" });
-    const first = evaluatePullRequestWatch(watch(), conflicting, noRemarks);
+    const computing = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all" }),
+      detail({ mergeability: "unknown" }),
+      noRemarks,
+    );
+    assert.deepEqual(computing.changes, []);
+    const first = evaluatePullRequestWatch(computing.next, conflicting, noRemarks);
     assert.deepEqual(first.changes, [{ kind: "conflicting" }]);
     const { headSha: _unreadHead, ...headUnread } = conflicting;
     const unread = evaluatePullRequestWatch(first.next, headUnread, noRemarks);
@@ -872,6 +881,14 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(
       anHourLater(watch({ awaitingBaseline: "all" }), detail({ checks: [] })).flat(),
       ["no-checks"],
+    );
+    // A host starts no CI on a conflicting branch, so the conflict wakes the watch at once.
+    assert.deepEqual(
+      anHourLater(
+        watch({ awaitingBaseline: "all" }),
+        detail({ checks: [], mergeability: "conflicting" }),
+      ).flat(),
+      ["conflicting"],
     );
   });
 });
