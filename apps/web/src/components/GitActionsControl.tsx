@@ -1195,11 +1195,17 @@ function CheckoutGitActionsControl({
           <TooltipPopup side="top">{changesBaseLabel}</TooltipPopup>
         </Tooltip>
       ) : null}
-      <span className="shrink-0 text-diff-addition">
-        +{formatDiffCount(changesTotals?.insertions ?? 0)}
-      </span>
-      <span className="shrink-0 text-diff-deletion">
-        -{formatDiffCount(changesTotals?.deletions ?? 0)}
+      <span
+        role="group"
+        aria-label={gt`${{ additions: changesTotals?.insertions ?? 0 }} additions, ${{ deletions: changesTotals?.deletions ?? 0 }} deletions`}
+        className="flex shrink-0 items-center gap-1"
+      >
+        <span aria-hidden="true" className="shrink-0 text-diff-addition">
+          +{formatDiffCount(changesTotals?.insertions ?? 0)}
+        </span>
+        <span aria-hidden="true" className="shrink-0 text-diff-deletion">
+          -{formatDiffCount(changesTotals?.deletions ?? 0)}
+        </span>
       </span>
     </span>
   );

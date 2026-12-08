@@ -23964,5 +23964,20 @@
   "9061c9db0c7c9863": "Byt namn på grupp",
   "67f766e89d72d0c8": "Dela upp gruppen",
   "fff4e0dabbb7668d": "Ny tråd i gruppen",
-  "3054a3b9fe618eeb": ["I gruppen ", ["name"]]
+  "3054a3b9fe618eeb": ["I gruppen ", ["name"]],
+  "636ff2633ab8e813": "Använd det medföljande gränssnittet",
+  "a00650204a67f954": "Bara en adress som T3 Connect hittat kan parkopplas direkt.",
+  "3706b4712aa54731": "Anslut till den här miljön innan du parkopplar direkt.",
+  "19ec7f443ee94399": "Uppdatera T3 Code i den här miljön för att parkoppla direkt.",
+  "2f27f3ecb9bf8c15": ["Miljön kunde inte utfärda en parkopplingskod: ", ["cause"]],
+  "fdf05ae83a79abfe": "Den här miljön är inte längre sparad.",
+  "515cd49a93147b17": "Den här enheten kunde inte signera parkopplingsbegäran.",
+  "1ed563e1ec14a8ef": "Parkoppla adressen så att den fortsätter fungera utan T3 Connect. Värden listar enheten under Delning och åtkomst.",
+  "621b9cb6cfa5b290": "Parkoppla direkt",
+  "4d46008614db6682": "Anslut till den här miljön via T3 Connect innan du parkopplar direkt.",
+  "392aee0f679754d8": "Du loggade ut från T3 Connect under parkopplingen.",
+  "7277ba8fdbec9bf4": "parkopplad direkt",
+  "cae9a2562d292fb2": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
+  "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
+  "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen."
 }
