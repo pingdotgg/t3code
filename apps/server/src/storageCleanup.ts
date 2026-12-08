@@ -2055,11 +2055,14 @@ const make = Effect.gen(function* () {
             });
             if (heads.exitCode !== 0) numbers.clear();
             for (const number of numbers) {
-              const { pullRequest: resolved } = yield* gitManager.resolvePullRequest({
-                cwd: worktreePath,
-                reference: number,
-              });
-              if (resolved.state !== "merged") continue;
+              // A remote no registered forge serves cannot say the pull request merged; keep it.
+              const resolved = yield* gitManager
+                .resolvePullRequest({ cwd: worktreePath, reference: number })
+                .pipe(
+                  Effect.map(({ pullRequest }) => pullRequest),
+                  Effect.orElseSucceed(() => null),
+                );
+              if (resolved?.state !== "merged") continue;
               const pullRequest = yield* gitManager.branchPullRequest(
                 { cwd: worktreePath, branch: resolved.headBranch },
                 { refresh: true, retryFailure: trigger === "manual", includeHeadRepository: true },

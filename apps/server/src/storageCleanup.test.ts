@@ -18,6 +18,7 @@ import * as Sqlite from "./persistence/Sqlite.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
+  GitManagerError,
   type WorktreeKeepWhen,
   type StorageCleanupSettings,
   type TerminalSummary,
@@ -509,11 +510,16 @@ const cleanupFixture = (
         branchPullRequest: (input: { branch: string }) =>
           Effect.sync(() => branchPullRequests[input.branch] ?? null),
         resolvePullRequest: (input: { reference: string }) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             const found = Object.values(branchPullRequests).find(
               (pullRequest) => String(pullRequest.number) === input.reference,
             );
-            if (found === undefined) throw new Error(`no pull request ${input.reference}`);
+            if (found === undefined)
+              return yield* new GitManagerError({
+                operation: "resolvePullRequest",
+                cwd: "",
+                detail: "No unknown source control provider is registered.",
+              });
             return {
               pullRequest: {
                 number: found.number,
@@ -1754,6 +1760,12 @@ describe("subagent worktree ownership", () => {
         });
         fixture.setThreads([review, parent]);
 
+        // A remote whose forge cannot be read keeps the worktree instead of failing the run.
+        const unreadable = yield* fixture.service.runNow;
+        expect(unreadable.entries.find((entry) => entry.threadId === review.id)).toMatchObject({
+          outcome: "kept",
+          reason: "Repository or branch changed",
+        });
         // A merged pull request whose head is another commit did not ship this one.
         fixture.setBranchPullRequests({ feature: mergedPullRequest(base) });
         const stale = yield* fixture.service.runNow;
