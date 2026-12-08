@@ -323,7 +323,7 @@ export const make = Effect.gen(function* () {
     },
   };
 
-  // Publishing opt-in, relay links and uptime change at runtime (also from the `t3 connect` CLI),
+  // Publishing opt-in, relay links and uptime change at runtime (also from the `ca-desktop connect` CLI),
   // so they are read per request. The descriptor is the clients' liveness probe: when file I/O
   // stalls, answer with the last values read and keep one shared read in flight instead of hanging.
   const scope = yield* Effect.scope;

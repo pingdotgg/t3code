@@ -548,6 +548,10 @@
       "types": "./src/hostClassification.ts",
       "import": "./src/hostClassification.ts"
     },
+    "./cliCommand": {
+      "types": "./src/cliCommand.ts",
+      "import": "./src/cliCommand.ts"
+    },
     "./cliRelease": {
       "types": "./src/cliRelease.ts",
       "import": "./src/cliRelease.ts"

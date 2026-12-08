@@ -20,7 +20,7 @@ const setup = Effect.gen(function* () {
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-install-" });
   const runtimeDir = path.join(root, ".t3/runtime");
-  const executable = path.join(runtimeDir, "versions", VERSION, "t3");
+  const executable = path.join(runtimeDir, "versions", VERSION, "ca-desktop");
   yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
   yield* fs.writeFileString(executable, "");
   const npmPackage = path.join(root, ".npm/_npx/abc/node_modules/t3");
@@ -44,17 +44,24 @@ const setup = Effect.gen(function* () {
         ...env,
       }),
     );
-  return { root, npmPackage, runtimeDir, executable, link: path.join(binDir, "t3"), provide };
+  return {
+    root,
+    npmPackage,
+    runtimeDir,
+    executable,
+    link: path.join(binDir, "ca-desktop"),
+    provide,
+  };
 });
 
-it.layer(NodeServices.layer)("t3 install", (it) => {
-  it.effect("installs the running runtime, records it, and never replaces another t3", () =>
+it.layer(NodeServices.layer)("ca-desktop install", (it) => {
+  it.effect("installs the running runtime, records it, and never replaces another ca-desktop", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { root, runtimeDir, executable, link, provide } = yield* setup;
 
-      const older = path.join(runtimeDir, "versions/0.0.1/t3");
+      const older = path.join(runtimeDir, "versions/0.0.1/ca-desktop");
       yield* fs.makeDirectory(path.dirname(link), { recursive: true });
       yield* fs.symlink(older, link);
       const installed = yield* provide(installCli());
@@ -66,21 +73,21 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       const alias = path.join(root, "alias");
       yield* fs.symlink(path.join(root, ".t3"), alias);
       yield* fs.remove(link);
-      yield* fs.symlink(path.join(alias, "runtime/versions", VERSION, "t3"), link);
+      yield* fs.symlink(path.join(alias, "runtime/versions", VERSION, "ca-desktop"), link);
       const onPath = yield* provide(installCli(), { PATH: `/usr/bin:${path.join(root, "bin")}/` });
       assert.isTrue(onPath.onPath);
-      // Another t3 earlier on PATH still runs first, so `t3` would not run this one.
+      // Another ca-desktop earlier on PATH still runs first, so `ca-desktop` would not run this one.
       const binDir = path.join(root, "bin");
       const otherBin = path.join(root, "other-bin");
       yield* fs.makeDirectory(otherBin);
-      yield* fs.writeFileString(path.join(otherBin, "t3"), "", { mode: 0o755 });
+      yield* fs.writeFileString(path.join(otherBin, "ca-desktop"), "", { mode: 0o755 });
       const installIn = (cwd: string, PATH: string) =>
         provide(installCli().pipe(Effect.provideService(HostProcess.WorkingDirectory, cwd)), {
           PATH,
         });
       const assertShadowed = (result: Effect.Success<ReturnType<typeof installCli>>) => {
         assert.isFalse(result.onPath);
-        assert.equal(result.shadowedBy, path.join(otherBin, "t3"));
+        assert.equal(result.shadowedBy, path.join(otherBin, "ca-desktop"));
         assert.isUndefined(result.pathCommand);
       };
       assertShadowed(yield* provide(installCli(), { PATH: `${otherBin}:${binDir}` }));
@@ -100,30 +107,30 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         assert.isUndefined(installedOnPath.shadowedBy);
       }
       yield* fs.remove(alias);
-      yield* fs.remove(path.join(otherBin, "t3"));
-      yield* fs.makeDirectory(path.join(otherBin, "t3"));
+      yield* fs.remove(path.join(otherBin, "ca-desktop"));
+      yield* fs.makeDirectory(path.join(otherBin, "ca-desktop"));
       const directory = yield* provide(installCli(), {
         PATH: `${otherBin}:${path.join(root, "bin")}`,
       });
       assert.isTrue(directory.onPath);
       assert.isUndefined(directory.shadowedBy);
       const recorded = yield* fs.readFileString(path.join(runtimeDir, "launchers"));
-      assert.equal(recorded, `\n${yield* fs.realPath(path.join(root, "bin"))}/t3\n`);
+      assert.equal(recorded, `\n${yield* fs.realPath(path.join(root, "bin"))}/ca-desktop\n`);
 
       yield* fs.remove(link);
       yield* fs.writeFileString(link, "#!/bin/sh\n");
       const error = yield* provide(installCli()).pipe(Effect.flip);
-      assert.include(error.message, "Another t3 is already at");
+      assert.include(error.message, "Another ca-desktop is already at");
       assert.equal(yield* fs.readFileString(link), "#!/bin/sh\n");
 
-      // Only `<version>/t3` is ours, not another program inside a version.
+      // Only `<version>/ca-desktop` is ours, not another program inside a version.
       yield* fs.remove(link);
       yield* fs.symlink(path.join(runtimeDir, "versions/0.0.1/node"), link);
       const sibling = yield* provide(installCli()).pipe(Effect.flip);
-      assert.include(sibling.message, "Another t3 is already at");
+      assert.include(sibling.message, "Another ca-desktop is already at");
       // This home's desktop launcher is replaced, as install.sh does.
       yield* fs.remove(link);
-      yield* fs.symlink(path.join(root, ".t3/bin/t3"), link);
+      yield* fs.symlink(path.join(root, ".t3/bin/ca-desktop"), link);
       yield* provide(installCli());
       assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
 
@@ -147,18 +154,18 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       assert.equal(yield* fs.readFileString(link), "#!/bin/sh\necho raced\n");
       yield* fs.remove(link);
 
-      // Windows writes a t3.cmd: only over its own, and only for paths cmd can run.
-      const shim = path.join(root, "bin", "t3.cmd");
+      // Windows writes a ca-desktop.cmd: only over its own, and only for paths cmd can run.
+      const shim = path.join(root, "bin", "ca-desktop.cmd");
       const windows = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         provide(effect.pipe(Effect.provideService(HostProcess.Platform, "win32")));
       const desktopShim =
         '@echo off\r\nrem Written by T3 Code\r\n"C:\\T3 Code\\T3 Code.exe" "x" %*\r\n';
       yield* fs.writeFileString(shim, desktopShim);
       const foreignShim = yield* windows(installCli()).pipe(Effect.flip);
-      assert.include(foreignShim.message, "Another t3 is already at");
+      assert.include(foreignShim.message, "Another ca-desktop is already at");
       assert.equal(yield* fs.readFileString(shim), desktopShim);
-      // A user's wrapper that also runs a managed t3.exe is still theirs.
-      const wrapper = `@echo off\r\nset FOO=1\r\n"${path.join(runtimeDir, "versions/0.0.1/t3.exe")}" %*`;
+      // A user's wrapper that also runs a managed ca-desktop.exe is still theirs.
+      const wrapper = `@echo off\r\nset FOO=1\r\n"${path.join(runtimeDir, "versions/0.0.1/ca-desktop.exe")}" %*`;
       yield* fs.writeFileString(shim, wrapper);
       yield* windows(installCli()).pipe(Effect.flip);
       assert.equal(yield* fs.readFileString(shim), wrapper);
@@ -171,7 +178,7 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       yield* fs.remove(shim);
       yield* fs.writeFileString(
         shim,
-        `@echo off\r\n"${path.join(runtimeDir, "versions/0.0.1/t3.exe")}" %*`,
+        `@echo off\r\n"${path.join(runtimeDir, "versions/0.0.1/ca-desktop.exe")}" %*`,
       );
       const windowsInstalled = yield* windows(installCli());
       assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
@@ -181,7 +188,7 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         installCli().pipe(
           Effect.provideService(
             HostProcess.ExecutablePath,
-            path.join(runtimeDir, "versions/100%/t3"),
+            path.join(runtimeDir, "versions/100%/ca-desktop"),
           ),
         ),
       ).pipe(Effect.flip);
@@ -189,124 +196,126 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
     }),
   );
 
-  it.effect("asks npx users without a t3 command once per minor release and installs on yes", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { root, npmPackage, runtimeDir, executable, link, provide } = yield* setup;
-      let asked = 0;
-      const offer = (
-        answer: boolean | undefined | Effect.Effect<boolean>,
-        options: {
-          readonly args?: ReadonlyArray<string>;
-          readonly env?: NodeJS.ProcessEnv;
-          readonly interactive?: boolean;
-          readonly foreground?: boolean;
-        } = {},
-      ) =>
-        provide(
-          offerCliInstall({
-            args: options.args ?? ["connect"],
-            interactive: options.interactive ?? true,
-            foreground: Effect.succeed(options.foreground ?? true),
-            confirm: Effect.andThen(
-              Effect.sync(() => (asked += 1)),
-              Effect.isEffect(answer) ? answer : Effect.succeed(answer),
-            ),
-          }),
-          options.env,
+  it.effect(
+    "asks npx users without a ca-desktop command once per minor release and installs on yes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, npmPackage, runtimeDir, executable, link, provide } = yield* setup;
+        let asked = 0;
+        const offer = (
+          answer: boolean | undefined | Effect.Effect<boolean>,
+          options: {
+            readonly args?: ReadonlyArray<string>;
+            readonly env?: NodeJS.ProcessEnv;
+            readonly interactive?: boolean;
+            readonly foreground?: boolean;
+          } = {},
+        ) =>
+          provide(
+            offerCliInstall({
+              args: options.args ?? ["connect"],
+              interactive: options.interactive ?? true,
+              foreground: Effect.succeed(options.foreground ?? true),
+              confirm: Effect.andThen(
+                Effect.sync(() => (asked += 1)),
+                Effect.isEffect(answer) ? answer : Effect.succeed(answer),
+              ),
+            }),
+            options.env,
+          );
+
+        // Scripts, CI, sudo, dumb terminals, background jobs, and help never ask.
+        yield* offer(false, { interactive: false });
+        yield* offer(false, { env: { CI: "true" } });
+        yield* offer(false, { env: { SUDO_USER: "theo" } });
+        yield* offer(false, { env: { TERM: "dumb" } });
+        yield* offer(false, { env: { npm_config_yes: "true" } });
+        yield* offer(false, { args: ["--completions", "zsh"] });
+        yield* offer(false, { foreground: false });
+        yield* offer(false, { args: ["connect", "--help"] });
+        yield* offer(false, { args: ["--log-level", "debug", "install"] });
+        yield* offer(false, { args: ["status", "--json"] });
+        yield* offer(false, { args: ["up", "--yes"] });
+        yield* offer(false, { args: ["status", "--json=true"] });
+        yield* offer(false, { args: ["auth", "session", "issue", "--token-only"] });
+        const globalBin = path.join(root, "global-bin");
+        yield* fs.makeDirectory(globalBin);
+        yield* fs.writeFileString(path.join(globalBin, "ca-desktop"), "");
+        yield* fs.chmod(path.join(globalBin, "ca-desktop"), 0o755);
+        yield* offer(false, { env: { PATH: globalBin } });
+        assert.equal(asked, 0);
+        assert.isFalse(yield* fs.exists(link));
+
+        // A directory or non-executable file named `ca-desktop` on PATH is not an installed ca-desktop.
+        const dirBin = path.join(root, "dir-bin");
+        yield* fs.makeDirectory(path.join(dirBin, "ca-desktop"), { recursive: true });
+        const nonExecBin = path.join(root, "non-exec-bin");
+        yield* fs.makeDirectory(nonExecBin);
+        yield* fs.writeFileString(path.join(nonExecBin, "ca-desktop"), "");
+        assert.isFalse(yield* offer(undefined, { env: { PATH: dirBin } }));
+        assert.equal(asked, 1);
+        assert.isFalse(yield* offer(undefined, { env: { PATH: nonExecBin } }));
+        assert.equal(asked, 2);
+        asked = 0;
+
+        // A runner's own .bin on PATH, even found through a bare launcher record, is not an installed ca-desktop.
+        const npxBin = path.join(npmPackage, "../.bin");
+        const pnpmBin = path.join(root, ".cache/pnpm/dlx/abc/node_modules/.bin");
+        for (const bin of [npxBin, pnpmBin]) {
+          yield* fs.makeDirectory(bin, { recursive: true });
+          yield* fs.writeFileString(path.join(bin, "ca-desktop"), "");
+          yield* fs.chmod(path.join(bin, "ca-desktop"), 0o755);
+        }
+        yield* fs.writeFileString(path.join(runtimeDir, "launchers"), "ca-desktop\n");
+        assert.isFalse(yield* offer(undefined, { env: { PATH: `${npxBin}:${pnpmBin}` } }));
+        assert.equal(asked, 1);
+        assert.isFalse(yield* fs.exists(path.join(runtimeDir, "install-prompt-declined")));
+        asked = 0;
+
+        // `service install` is not `ca-desktop install`; it still leaves the command unlinked.
+        yield* offer(false, { args: ["service", "install"] });
+        assert.equal(asked, 1);
+        yield* offer(false);
+        assert.equal(asked, 1);
+        assert.isFalse(yield* fs.exists(link));
+
+        yield* fs.writeFileString(path.join(runtimeDir, "install-prompt-declined"), "0.0\n");
+        yield* offer(true);
+        assert.equal(asked, 2);
+        assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+
+        yield* fs.remove(path.join(runtimeDir, "install-prompt-declined"));
+        yield* offer(true);
+        assert.equal(asked, 2);
+
+        // A yes that cannot install, and no answer at all, also wait for the next minor release.
+        const declined = path.join(runtimeDir, "install-prompt-declined");
+        yield* fs.remove(link);
+        yield* fs.remove(path.join(runtimeDir, "launchers"));
+        yield* fs.writeFileString(link, "#!/bin/sh\necho mine\n");
+        asked = 0;
+        assert.isTrue(yield* offer(true));
+        assert.equal(yield* fs.readFileString(link), "#!/bin/sh\necho mine\n");
+        assert.equal(
+          (yield* fs.readFileString(declined)).trim(),
+          VERSION.split(".").slice(0, 2).join("."),
         );
+        yield* offer(true);
+        assert.equal(asked, 1);
 
-      // Scripts, CI, sudo, dumb terminals, background jobs, and help never ask.
-      yield* offer(false, { interactive: false });
-      yield* offer(false, { env: { CI: "true" } });
-      yield* offer(false, { env: { SUDO_USER: "theo" } });
-      yield* offer(false, { env: { TERM: "dumb" } });
-      yield* offer(false, { env: { npm_config_yes: "true" } });
-      yield* offer(false, { args: ["--completions", "zsh"] });
-      yield* offer(false, { foreground: false });
-      yield* offer(false, { args: ["connect", "--help"] });
-      yield* offer(false, { args: ["--log-level", "debug", "install"] });
-      yield* offer(false, { args: ["status", "--json"] });
-      yield* offer(false, { args: ["up", "--yes"] });
-      yield* offer(false, { args: ["status", "--json=true"] });
-      yield* offer(false, { args: ["auth", "session", "issue", "--token-only"] });
-      const globalBin = path.join(root, "global-bin");
-      yield* fs.makeDirectory(globalBin);
-      yield* fs.writeFileString(path.join(globalBin, "t3"), "");
-      yield* fs.chmod(path.join(globalBin, "t3"), 0o755);
-      yield* offer(false, { env: { PATH: globalBin } });
-      assert.equal(asked, 0);
-      assert.isFalse(yield* fs.exists(link));
-
-      // A directory or non-executable file named `t3` on PATH is not an installed t3.
-      const dirBin = path.join(root, "dir-bin");
-      yield* fs.makeDirectory(path.join(dirBin, "t3"), { recursive: true });
-      const nonExecBin = path.join(root, "non-exec-bin");
-      yield* fs.makeDirectory(nonExecBin);
-      yield* fs.writeFileString(path.join(nonExecBin, "t3"), "");
-      assert.isFalse(yield* offer(undefined, { env: { PATH: dirBin } }));
-      assert.equal(asked, 1);
-      assert.isFalse(yield* offer(undefined, { env: { PATH: nonExecBin } }));
-      assert.equal(asked, 2);
-      asked = 0;
-
-      // A runner's own .bin on PATH, even found through a bare launcher record, is not an installed t3.
-      const npxBin = path.join(npmPackage, "../.bin");
-      const pnpmBin = path.join(root, ".cache/pnpm/dlx/abc/node_modules/.bin");
-      for (const bin of [npxBin, pnpmBin]) {
-        yield* fs.makeDirectory(bin, { recursive: true });
-        yield* fs.writeFileString(path.join(bin, "t3"), "");
-        yield* fs.chmod(path.join(bin, "t3"), 0o755);
-      }
-      yield* fs.writeFileString(path.join(runtimeDir, "launchers"), "t3\n");
-      assert.isFalse(yield* offer(undefined, { env: { PATH: `${npxBin}:${pnpmBin}` } }));
-      assert.equal(asked, 1);
-      assert.isFalse(yield* fs.exists(path.join(runtimeDir, "install-prompt-declined")));
-      asked = 0;
-
-      // `service install` is not `t3 install`; it still leaves the command unlinked.
-      yield* offer(false, { args: ["service", "install"] });
-      assert.equal(asked, 1);
-      yield* offer(false);
-      assert.equal(asked, 1);
-      assert.isFalse(yield* fs.exists(link));
-
-      yield* fs.writeFileString(path.join(runtimeDir, "install-prompt-declined"), "0.0\n");
-      yield* offer(true);
-      assert.equal(asked, 2);
-      assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
-
-      yield* fs.remove(path.join(runtimeDir, "install-prompt-declined"));
-      yield* offer(true);
-      assert.equal(asked, 2);
-
-      // A yes that cannot install, and no answer at all, also wait for the next minor release.
-      const declined = path.join(runtimeDir, "install-prompt-declined");
-      yield* fs.remove(link);
-      yield* fs.remove(path.join(runtimeDir, "launchers"));
-      yield* fs.writeFileString(link, "#!/bin/sh\necho mine\n");
-      asked = 0;
-      assert.isTrue(yield* offer(true));
-      assert.equal(yield* fs.readFileString(link), "#!/bin/sh\necho mine\n");
-      assert.equal(
-        (yield* fs.readFileString(declined)).trim(),
-        VERSION.split(".").slice(0, 2).join("."),
-      );
-      yield* offer(true);
-      assert.equal(asked, 1);
-
-      yield* fs.remove(declined);
-      yield* fs.remove(link);
-      const waiting = yield* Deferred.make<void>();
-      const unanswered = yield* offer(
-        Effect.andThen(Deferred.succeed(waiting, undefined), Effect.never),
-      ).pipe(Effect.forkChild);
-      yield* Deferred.await(waiting);
-      yield* TestClock.adjust("30 seconds");
-      assert.isTrue(yield* Fiber.join(unanswered));
-      assert.isTrue(yield* fs.exists(declined));
-      assert.isFalse(yield* fs.exists(link));
-    }),
+        yield* fs.remove(declined);
+        yield* fs.remove(link);
+        const waiting = yield* Deferred.make<void>();
+        const unanswered = yield* offer(
+          Effect.andThen(Deferred.succeed(waiting, undefined), Effect.never),
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(waiting);
+        yield* TestClock.adjust("30 seconds");
+        assert.isTrue(yield* Fiber.join(unanswered));
+        assert.isTrue(yield* fs.exists(declined));
+        assert.isFalse(yield* fs.exists(link));
+      }),
   );
 });

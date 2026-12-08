@@ -378,7 +378,7 @@ export const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedRe
             .writeFileString(
               files.failure,
               error._tag === "DatabaseInUseError"
-                ? "Another program kept the database open. Close other Context Agent apps and t3 commands on this machine, then try again."
+                ? "Another program kept the database open. Close other Context Agent apps and ca-desktop commands on this machine, then try again."
                 : error.message,
             )
             .pipe(
