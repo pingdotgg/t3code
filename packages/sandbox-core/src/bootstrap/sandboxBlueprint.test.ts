@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
-import * as Option from "effect/Option";
 import { CLOUDFLARED_VERSION } from "@t3tools/shared/relayClient";
 
 import {
@@ -9,8 +8,7 @@ import {
   SANDBOX_LOCAL_STATE_ROOT,
   SANDBOX_LOOPBACK_HOST,
   buildSandboxContainerEnv,
-  buildT3ConnectRequestArgv,
-  decodeConnectRequestOutput,
+  buildT3ConnectGrantArgv,
   planaSandboxInput,
   sandboxStateBaseDir,
 } from "./sandboxBlueprint.ts";
@@ -44,11 +42,11 @@ describe("sandbox blueprint", () => {
       PLANA_ORG_ID: "org_123",
     });
 
-    expect(buildT3ConnectRequestArgv({ environmentId, email: "owner@example.com" })).toEqual([
+    expect(buildT3ConnectGrantArgv({ environmentId, linkGrant: "grant-1" })).toEqual([
       "t3",
       "connect",
-      "--for",
-      "owner@example.com",
+      "--grant",
+      "grant-1",
       "--json",
       "--base-dir",
       "/var/lib/t3/env-user-sandbox-1",
@@ -71,33 +69,5 @@ describe("sandbox blueprint", () => {
         "t3.user_id": "user_123",
       },
     });
-  });
-
-  it("reads what t3 connect --for --json prints", () => {
-    // Pretty-printed, with fields the sandbox does not use.
-    const pending = JSON.stringify(
-      {
-        requestId: "hr_1",
-        status: "pending",
-        code: "ABCD-EFGH",
-        for: "o***@example.com",
-        expiresAt: "2026-12-15T00:00:00.000Z",
-        lastError: null,
-        service: "Background service not ready.",
-      },
-      null,
-      2,
-    );
-    expect(decodeConnectRequestOutput(`${pending}\n`)).toEqual(
-      Option.some({ requestId: "hr_1", status: "pending", code: "ABCD-EFGH" }),
-    );
-    expect(
-      decodeConnectRequestOutput(
-        JSON.stringify({ status: "already_linked", message: "Nothing changed." }),
-      ),
-    ).toEqual(Option.some({ status: "already_linked" }));
-    expect(decodeConnectRequestOutput("No T3 Connect request on this machine.")).toEqual(
-      Option.none(),
-    );
   });
 });

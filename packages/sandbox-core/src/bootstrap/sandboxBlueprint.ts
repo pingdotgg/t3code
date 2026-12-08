@@ -1,6 +1,5 @@
 import type * as DaytonaV2 from "@alchemy.run/daytona/v2";
 import type { EnvironmentId } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 
 export const SANDBOX_LOOPBACK_HOST = "127.0.0.1";
 export const SANDBOX_DEFAULT_PORT = 3773;
@@ -44,8 +43,9 @@ export function sandboxStateBaseDir(
 
 /**
  * Container environment for a Plana sandbox.
- * `t3` generates its own environment signing key inside the sandbox and asks to join the
- * account with `t3 connect --for`, so no tunnel, relay or account credentials are pre-seeded.
+ * `t3` generates its own environment signing key inside the sandbox and links with the grant
+ * the wake Worker passes to `t3 connect --grant`, so no tunnel, relay or account credentials are
+ * pre-seeded.
  */
 export function buildSandboxContainerEnv(
   input: SandboxContainerEnvInput,
@@ -65,32 +65,17 @@ export function buildSandboxContainerEnv(
   };
 }
 
-/** `t3 connect --for`: asks to add this sandbox to the account with `email`. */
-export function buildT3ConnectRequestArgv(input: {
+/** `t3 connect --grant`: links the sandbox's running server with a relay-issued grant. */
+export function buildT3ConnectGrantArgv(input: {
   readonly environmentId: EnvironmentId;
-  readonly email: string;
+  readonly linkGrant: string;
   readonly localStateRoot?: string;
 }): readonly [string, ...Array<string>] {
   return [
     "t3",
     "connect",
-    "--for",
-    input.email,
-    "--json",
-    "--base-dir",
-    sandboxStateBaseDir(input.environmentId, input.localStateRoot),
-  ];
-}
-
-export function buildT3ConnectRequestStatusArgv(input: {
-  readonly environmentId: EnvironmentId;
-  readonly localStateRoot?: string;
-}): readonly [string, ...Array<string>] {
-  return [
-    "t3",
-    "connect",
-    "request",
-    "status",
+    "--grant",
+    input.linkGrant,
     "--json",
     "--base-dir",
     sandboxStateBaseDir(input.environmentId, input.localStateRoot),
@@ -116,27 +101,6 @@ export function buildServerAnswersProbeArgv(input: {
     input.environmentId,
   ];
 }
-
-/** What `t3 connect --for --json` and `t3 connect request status --json` print. */
-const ConnectRequestOutput = Schema.Union([
-  Schema.Struct({ status: Schema.Literal("already_linked") }),
-  Schema.Struct({
-    requestId: Schema.String,
-    status: Schema.Literals([
-      "pending",
-      "approved",
-      "linked",
-      "rejected",
-      "cancelled",
-      "expired",
-      "failed",
-    ]),
-    code: Schema.String,
-  }),
-]);
-export const decodeConnectRequestOutput = Schema.decodeUnknownOption(
-  Schema.fromJsonString(ConnectRequestOutput),
-);
 
 /**
  * What `getOrCreate` creates an account's sandbox from, under the name `environmentId`. Every

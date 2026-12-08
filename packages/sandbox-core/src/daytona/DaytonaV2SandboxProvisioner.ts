@@ -4,14 +4,11 @@ import * as Alchemy from "alchemy";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
   buildServerAnswersProbeArgv,
-  buildT3ConnectRequestArgv,
-  buildT3ConnectRequestStatusArgv,
-  decodeConnectRequestOutput,
+  buildT3ConnectGrantArgv,
   planaSandboxInput,
 } from "../bootstrap/sandboxBlueprint.ts";
 import {
@@ -20,8 +17,8 @@ import {
   SandboxServerNotReady,
 } from "../wake/SandboxWakeWorker.ts";
 
-export class DaytonaV2ConnectRequestError extends Schema.TaggedError<DaytonaV2ConnectRequestError>()(
-  "DaytonaV2ConnectRequestError",
+export class DaytonaV2LinkError extends Schema.TaggedError<DaytonaV2LinkError>()(
+  "DaytonaV2LinkError",
   {
     sandboxId: Schema.String,
     detail: Schema.optionalKey(Schema.String),
@@ -30,14 +27,15 @@ export class DaytonaV2ConnectRequestError extends Schema.TaggedError<DaytonaV2Co
 ) {
   override get message(): string {
     const suffix = this.detail ? `: ${this.detail}` : "";
-    return `Daytona v2 sandbox '${this.sandboxId}' could not ask to join its account${suffix}`;
+    return `Daytona v2 sandbox '${this.sandboxId}' could not link to its account${suffix}`;
   }
 }
 
-const CONNECT_REQUEST_TIMEOUT = Duration.seconds(30);
+/** Covers the server's link proof, the relay's link and its tunnel provisioning. */
+const LINK_TIMEOUT = Duration.seconds(45);
 /**
  * A new sandbox's server migrates its database for a few seconds after Daytona reports it
- * running. With the create and both `t3 connect` calls, this fits the relay's 60 s ensure.
+ * running.
  */
 const SERVER_ANSWER_TIMEOUT = Duration.seconds(20);
 
@@ -48,48 +46,16 @@ export interface DaytonaV2Sandboxes {
 }
 
 /**
- * What a `t3 connect` call printed: a request waiting for approval, `null` when the sandbox is
- * linked or approved, or `"no_request"` when it has no live request.
- */
-const approvalFrom = (result: {
-  readonly exitCode: number;
-  readonly stdout: string;
-}): { readonly requestId: string; readonly code: string } | null | "no_request" => {
-  if (result.exitCode !== 0) return "no_request";
-  const output = decodeConnectRequestOutput(result.stdout);
-  if (Option.isNone(output)) return "no_request";
-  switch (output.value.status) {
-    case "already_linked":
-    case "approved":
-    case "linked":
-      return null;
-    case "pending":
-      return { requestId: output.value.requestId, code: output.value.code };
-    default:
-      return "no_request";
-  }
-};
-
-/**
- * Asks a running sandbox to join its account with `t3 connect --for`, once per request, after
- * its server answers. The sandbox's image runs `t3` on every boot with the env set at create, and
- * the server links once the account approves the request.
+ * Links a running sandbox with `t3 connect --grant` once its server answers. The sandbox's image
+ * runs `t3` on every boot with the env set at create, and the command links that server.
  */
 const linkable = (
   sandbox: DaytonaV2.ScopedDaytonaV2Sandbox,
   environmentId: EnvironmentId,
   provide: <A, E>(effect: Effect.Effect<A, E, Alchemy.RuntimeContext>) => Effect.Effect<A, E>,
 ): RunningSandbox => ({
-  requestLink: Effect.fn("DaytonaV2SandboxProvisioner.requestLink")(function* (email: string) {
-    const failed = (cause: unknown) =>
-      new DaytonaV2ConnectRequestError({ sandboxId: sandbox.sandboxId, cause });
-    // The command inherits the sandbox's env, which names the relay and the state dir.
-    const connect = (argv: readonly [string, ...Array<string>]) =>
-      provide(sandbox.exec(argv, { timeout: CONNECT_REQUEST_TIMEOUT })).pipe(
-        Effect.mapError(failed),
-      );
-
-    // `t3 connect` refuses while the server is still starting.
+  link: Effect.fn("DaytonaV2SandboxProvisioner.link")(function* (linkGrant: string) {
+    // `t3 connect --grant` needs the running server.
     yield* provide(
       sandbox.waitUntilReady(
         { command: buildServerAnswersProbeArgv({ environmentId }) },
@@ -104,20 +70,20 @@ const linkable = (
           }),
       ),
     );
-    // Fails while the sandbox has no request yet.
-    const saved = approvalFrom(yield* connect(buildT3ConnectRequestStatusArgv({ environmentId })));
-    if (saved !== "no_request") {
-      return saved;
-    }
-    const requested = yield* connect(buildT3ConnectRequestArgv({ environmentId, email }));
-    const approval = approvalFrom(requested);
-    if (approval === "no_request") {
-      return yield* new DaytonaV2ConnectRequestError({
+    // The command inherits the sandbox's env, which names the relay and the state dir.
+    const linked = yield* provide(
+      sandbox.exec(buildT3ConnectGrantArgv({ environmentId, linkGrant }), {
+        timeout: LINK_TIMEOUT,
+      }),
+    ).pipe(
+      Effect.mapError((cause) => new DaytonaV2LinkError({ sandboxId: sandbox.sandboxId, cause })),
+    );
+    if (linked.exitCode !== 0) {
+      return yield* new DaytonaV2LinkError({
         sandboxId: sandbox.sandboxId,
-        detail: `t3 connect --for exited with code ${requested.exitCode}: ${requested.stderr.trim()}`,
+        detail: `t3 connect --grant exited with code ${linked.exitCode}: ${linked.stderr.trim()}`,
       });
     }
-    return approval;
   }),
 });
 

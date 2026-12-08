@@ -83,7 +83,7 @@ describe("EnvironmentWakeClient.layerRpc", () => {
         ["user-binding-rejects", "rpc_failed"],
       ] as const) {
         const failed = yield* Effect.result(
-          sandboxes.ensureSandbox({ userId, linked: false, email: "owner@example.com" }),
+          sandboxes.ensureSandbox({ userId, linked: false, linkGrant: "grant-1" }),
         );
         expect(Result.isFailure(failed) && failed.failure.reason).toBe(reason);
       }
@@ -97,7 +97,7 @@ describe("EnvironmentWakeClient.layerRpc", () => {
         yield* sandboxes.ensureSandbox({
           userId: "user-1",
           linked: false,
-          email: "owner@example.com",
+          linkGrant: "grant-1",
         }),
       ).toEqual({
         status: "unavailable",
@@ -110,7 +110,7 @@ describe("EnvironmentWakeClient.layerRpc", () => {
       const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
       const ensure = yield* Effect.forkChild(
         Effect.result(
-          sandboxes.ensureSandbox({ userId: "user-1", linked: false, email: "owner@example.com" }),
+          sandboxes.ensureSandbox({ userId: "user-1", linked: false, linkGrant: "grant-1" }),
         ),
       );
       yield* TestClock.adjust("60 seconds");

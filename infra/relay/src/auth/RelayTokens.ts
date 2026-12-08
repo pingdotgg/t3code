@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import {
   RelayDpopAccessTokenScope,
   RelayEnvironmentConnectScope,
@@ -34,6 +35,8 @@ const LinkChallengeClaims = Schema.Struct({
   notificationsEnabled: Schema.Boolean,
   liveActivitiesEnabled: Schema.Boolean,
   managedTunnelsEnabled: Schema.Boolean,
+  /** Set on a link grant: only this environment may link with it, and without a bearer. */
+  environmentId: Schema.optionalKey(EnvironmentId),
 });
 export type LinkChallengeClaims = typeof LinkChallengeClaims.Type;
 
@@ -84,12 +87,18 @@ export class RelayTokens extends Context.Service<
       readonly jti: string;
       readonly issuedAtEpochSeconds: number;
       readonly expiresAtEpochSeconds: number;
+      readonly environmentId?: EnvironmentId;
     }) => Effect.Effect<string, RelayJwtError>;
     readonly verifyLinkChallenge: (input: {
       readonly token: string;
       readonly userId: string;
       readonly request: RelayEnvironmentLinkChallengeRequest;
     }) => Effect.Effect<LinkChallengeClaims | null>;
+    /** A challenge issued with an `environmentId`, for any account; `null` otherwise. */
+    readonly verifyLinkGrant: (input: {
+      readonly token: string;
+      readonly request: RelayEnvironmentLinkChallengeRequest;
+    }) => Effect.Effect<(LinkChallengeClaims & { readonly environmentId: EnvironmentId }) | null>;
     readonly issueDpopAccessToken: (input: {
       readonly userId: string;
       readonly proofKeyThumbprint: string;
@@ -124,34 +133,48 @@ const make = Effect.gen(function* () {
         iat: input.issuedAtEpochSeconds,
         exp: input.expiresAtEpochSeconds,
         ...input.request,
+        ...(input.environmentId === undefined ? {} : { environmentId: input.environmentId }),
       },
     });
   });
 
-  const verifyLinkChallenge: RelayTokens["Service"]["verifyLinkChallenge"] = Effect.fn(
-    "relay.tokens.verify_link_challenge",
-  )((input) =>
+  const verifiedChallenge = (token: string, request: RelayEnvironmentLinkChallengeRequest) =>
     mint
       .verify(LinkChallengeClaims, {
-        token: input.token,
+        token,
         typ: LINK_CHALLENGE_TYP,
         issuer,
         audience: issuer,
       })
       .pipe(
-        Effect.map((claims) => {
-          if (
-            claims.sub !== input.userId ||
-            (input.request.notificationsEnabled && claims.notificationsEnabled !== true) ||
-            (input.request.liveActivitiesEnabled && claims.liveActivitiesEnabled !== true) ||
-            (input.request.managedTunnelsEnabled && claims.managedTunnelsEnabled !== true)
-          ) {
-            return null;
-          }
-          return claims;
-        }),
+        Effect.map((claims) =>
+          (request.notificationsEnabled && claims.notificationsEnabled !== true) ||
+          (request.liveActivitiesEnabled && claims.liveActivitiesEnabled !== true) ||
+          (request.managedTunnelsEnabled && claims.managedTunnelsEnabled !== true)
+            ? null
+            : claims,
+        ),
         Effect.orElseSucceed(() => null),
+      );
+
+  const verifyLinkChallenge: RelayTokens["Service"]["verifyLinkChallenge"] = Effect.fn(
+    "relay.tokens.verify_link_challenge",
+  )((input) =>
+    verifiedChallenge(input.token, input.request).pipe(
+      Effect.map((claims) => (claims?.sub === input.userId ? claims : null)),
+    ),
+  );
+
+  const verifyLinkGrant: RelayTokens["Service"]["verifyLinkGrant"] = Effect.fn(
+    "relay.tokens.verify_link_grant",
+  )((input) =>
+    verifiedChallenge(input.token, input.request).pipe(
+      Effect.map((claims) =>
+        claims?.environmentId === undefined
+          ? null
+          : { ...claims, environmentId: claims.environmentId },
       ),
+    ),
   );
 
   const issueDpopAccessToken: RelayTokens["Service"]["issueDpopAccessToken"] = Effect.fn(
@@ -206,6 +229,7 @@ const make = Effect.gen(function* () {
     resolveDpopAccessTokenScopes,
     issueLinkChallenge,
     verifyLinkChallenge,
+    verifyLinkGrant,
     issueDpopAccessToken,
     verifyDpopAccessToken,
   });

@@ -241,7 +241,11 @@ const make = Effect.gen(function* () {
           managedTunnelsEnabled: input.request.managedTunnelsEnabled,
         },
       });
-      if (challenge === null) {
+      if (
+        challenge === null ||
+        (challenge.environmentId !== undefined &&
+          challenge.environmentId !== verified.environmentId)
+      ) {
         return yield* new EnvironmentLinkProofInvalid({
           userId: input.userId,
           environmentId: verified.environmentId,

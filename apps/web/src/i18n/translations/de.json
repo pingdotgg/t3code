@@ -7419,8 +7419,6 @@
   "99020a2649fd8ba8": "Gib uns einen Stern auf GitHub und lass es uns wissen!",
   "0bd1b8f50cb4b363": "Stern auf GitHub",
   "a9c009ddc444e832": "Verwerfen",
-  "fc6cf86984137861": "Arbeitsbereich konnte nicht hinzugefügt werden",
-  "d87189f4efe88d9a": "Versuche es gleich noch einmal.",
   "6df5a5badc04a75a": "Dieser Computer ist aus",
   "ae659281075cedc6": "Kein Computer verbunden",
   "3ad17519c118edf8": "Schalte ihn wieder ein oder verbinde einen anderen Computer.",
@@ -7428,21 +7426,6 @@
   "5ba39b13f1bfe4f5": "Deine Agenten laufen auf deinem Computer. Starte dort zuerst T3 Code.",
   "0e2f68b7c6915c72": "Umgebungen öffnen",
   "85f313cb85aaf771": "Dein Workspace wird geweckt…",
-  "de254b8a02094601": "Your workspace is being prepared",
-  "850bb8474b8512b7": [
-    "Füge ihn deinem Konto hinzu, um fertig zu werden. Bestätigungscode",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    "."
-  ],
-  "a1aa4502a86198d6": "Arbeitsbereich hinzufügen",
   "6b4bbecf3df324fa": "Anmeldung wiederholen",
   "83be7aade7ff6360": "Angemeldet",
   "ec21b232e0eacd4a": "Anmelden",
@@ -12221,6 +12204,7 @@
   "a4461ecfdea68985": "In deinem Konto sind noch keine anderen Umgebungen veröffentlicht. Veröffentliche eine von einem anderen Gerät, dann erscheint sie hier.",
   "f86e7e678621647e": "Rechner konnte nicht hinzugefügt werden",
   "8b883c038d6b98a6": "Rechner konnte nicht abgelehnt werden",
+  "d87189f4efe88d9a": "Versuche es gleich noch einmal.",
   "cd54512f1e4f9f95": "Rechner, die beitreten möchten",
   "d0f0ffdbc8828415": [
     "Gemeldet: ",

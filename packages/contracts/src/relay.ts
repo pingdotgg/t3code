@@ -1172,7 +1172,7 @@ const RelayClientGroup = HttpApiGroup.make("client")
       .annotate(OpenApi.Summary, "Ensure the account's cloud sandbox")
       .annotate(
         OpenApi.Description,
-        "Creates or wakes the signed-in account's own sandbox where the relay runs one, and approves the sandbox's own `t3 connect --for` request. `needs_approval` names that request only when the relay could not approve it, for the account to approve like any machine waiting to join; `starting` means ask again.",
+        "Creates or wakes the signed-in account's own sandbox where the relay runs one, and links a new one to the account with a link grant. `starting` means ask again.",
       ),
     HttpApiEndpoint.get("listHostRequests", "/v1/client/host-requests", {
       headers: RelayBearerRequestHeaders,
@@ -1380,6 +1380,16 @@ const RelayHostEnrollmentGroup = HttpApiGroup.make("hostEnrollment")
       OpenApi.Summary,
       "Claim an approval once and link the machine to the approving account",
     ),
+    HttpApiEndpoint.post("linkEnvironmentWithGrant", "/v1/host/environment-links", {
+      payload: RelayEnvironmentLinkRequest,
+      success: RelayEnvironmentLinkResponse,
+      error: RelayEnvironmentLinkErrors,
+    })
+      .annotate(OpenApi.Summary, "Link a machine with a grant the relay issued for it")
+      .annotate(
+        OpenApi.Description,
+        "The proof's challenge is a single-use link grant that names the account and the one environment it may link, so the machine needs no account credential. The relay issues grants only for sandboxes it provisions.",
+      ),
   )
   .annotate(OpenApi.Description, "Host enrollment without an account credential on the host.");
 

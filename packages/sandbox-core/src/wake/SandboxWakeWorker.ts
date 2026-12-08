@@ -59,17 +59,10 @@ export class SandboxServerNotReady extends Schema.TaggedError<SandboxServerNotRe
 /** An account's sandbox, running. */
 export interface RunningSandbox {
   /**
-   * Asks the sandbox to join the account with `email`, a verified address of it
-   * (`t3 connect --for`), unless it is linked or about to be. Answers the request that waits for
-   * approval, if any; repeated calls answer the same one. Fails with `SandboxServerNotReady` while
-   * the sandbox's server is still starting.
+   * Links the sandbox's server to the account with `linkGrant` (`t3 connect --grant`), once its
+   * server answers. Fails with `SandboxServerNotReady` while the server is still starting.
    */
-  readonly requestLink: (
-    email: string,
-  ) => Effect.Effect<
-    { readonly requestId: string; readonly code: string } | null,
-    SandboxServerNotReady | Error
-  >;
+  readonly link: (linkGrant: string) => Effect.Effect<void, SandboxServerNotReady | Error>;
 }
 
 /**
@@ -139,14 +132,11 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
           return { status: "ready" as const, environmentId };
         }
         // A server that never answers fails as link_failed, so the sign-up queue retries.
-        const approval = yield* sandbox
-          .requestLink(request.email)
+        yield* sandbox
+          .link(request.linkGrant)
           .pipe(Effect.mapError(failedFor(request.userId, "link_failed")));
-        if (approval === null) {
-          // Without the relay's link the server is still registering; the caller asks again.
-          return { status: "starting" as const, environmentId };
-        }
-        return { status: "needs_approval" as const, environmentId, ...approval };
+        // Linked; the relay answers ready once its tunnel registers. The caller asks again.
+        return { status: "starting" as const, environmentId };
       }),
       restartSandbox: Effect.fn("SandboxWakeWorker.restartSandbox")(function* (
         request: SandboxRestartRequest,

@@ -2,12 +2,14 @@ import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { TrimmedNonEmptyString } from "@t3tools/contracts";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
-import * as HostRequests from "./HostRequests.ts";
 
 export const SandboxEnsureJob = Schema.Struct({ userId: TrimmedNonEmptyString });
 export type SandboxEnsureJob = typeof SandboxEnsureJob.Type;
@@ -24,50 +26,38 @@ export class SandboxEnsureQueue extends Context.Service<
   }
 >()("t3code-relay/environments/SandboxEnsureQueue") {}
 
+/** How long a sandbox has to redeem its grant: the ensure that issues it waits on the redemption. */
+const SANDBOX_LINK_GRANT_TTL_SECONDS = 5 * 60;
+
 /**
- * Ensures an unlinked account's sandbox and approves the request it files to join the account.
- * The sandbox is the account's own, so nobody is asked to approve it; the sandbox's server then
- * links by itself. A request that can't be approved here is answered as is, for the account to
- * approve.
+ * Ensures an unlinked account's sandbox and links it. The sandbox is the account's own, so the
+ * relay hands it a single-use grant for its environment id and nobody is asked to approve it.
  */
 export const ensureUnlinkedSandbox = Effect.fn("relay.sandbox_ensure.ensure_unlinked")(function* (
   userId: string,
-  email: string,
 ) {
+  const relayTokens = yield* RelayTokens.RelayTokens;
+  const random = yield* SecureRandom.SecureRandom;
+  const now = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+  const linkGrant = yield* relayTokens.issueLinkChallenge({
+    userId,
+    environmentId: sandboxEnvironmentIdForUser(userId),
+    request: {
+      notificationsEnabled: true,
+      liveActivitiesEnabled: true,
+      managedTunnelsEnabled: true,
+    },
+    jti: yield* random.uuidV4(),
+    issuedAtEpochSeconds: now,
+    expiresAtEpochSeconds: now + SANDBOX_LINK_GRANT_TTL_SECONDS,
+  });
   const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
-  const result = yield* sandboxes.ensureSandbox({ userId, linked: false, email });
-  if (result.status !== "needs_approval") return result;
-  const hostRequests = yield* HostRequests.HostRequests;
-  return yield* Effect.gen(function* () {
-    // The request id comes from the sandbox itself; the environment check keeps any other host's
-    // request for this address waiting for the account.
-    const own = (yield* hostRequests.list(userId)).find(
-      (request) =>
-        request.requestId === result.requestId &&
-        request.environmentId === sandboxEnvironmentIdForUser(userId),
-    );
-    if (own === undefined) return result;
-    // The sandbox reports its request pending until its server's next poll picks up an approval.
-    if (own.status === "pending") {
-      yield* hostRequests.approve({
-        userId,
-        requestId: own.requestId,
-        hostKeyThumbprint: own.hostKeyThumbprint,
-      });
-    }
-    return { status: "starting" as const, environmentId: result.environmentId };
-  }).pipe(
-    Effect.catch((error) =>
-      Effect.logWarning("Could not approve the sandbox's own link request", {
-        errorTag: error._tag,
-      }).pipe(Effect.as(result)),
-    ),
-  );
+  return yield* sandboxes.ensureSandbox({ userId, linked: false, linkGrant });
 });
 
 /**
- * The app's own ensure for an account with no link yet, run ahead of its first launch. Both run
- * `ensureUnlinkedSandbox`, so whichever runs second finds the sandbox and its approved request.
+ * The app's own ensure for an account with no link yet, run ahead of its first launch. A second
+ * ensure that runs meanwhile links the same sandbox again with its own grant, which changes nothing.
  */
 const ensure = Effect.fn("relay.sandbox_ensure_queue.ensure")(function* (body: unknown) {
   const { userId } = yield* decodeJob(body);
@@ -75,10 +65,7 @@ const ensure = Effect.fn("relay.sandbox_ensure_queue.ensure")(function* (body: u
   yield* Effect.annotateCurrentSpan({ "relay.user_id": userId });
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   if ((yield* links.getForUser({ userId, environmentId })) !== null) return "linked";
-  const addresses = yield* HostRequests.AccountAddresses;
-  const email = yield* addresses.verifiedAddress(userId);
-  if (email === null) return "no_verified_address";
-  return (yield* ensureUnlinkedSandbox(userId, email)).status;
+  return (yield* ensureUnlinkedSandbox(userId)).status;
 });
 
 export const processMessage = Effect.fn("relay.sandbox_ensure_queue.process_message")(function* (

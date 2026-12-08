@@ -1,4 +1,3 @@
-import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { describe, expect, it } from "@effect/vitest";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
@@ -14,12 +13,12 @@ import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
+import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
-import * as HostRequests from "../environments/HostRequests.ts";
 import * as SandboxEnsureQueue from "../environments/SandboxEnsureQueue.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
@@ -122,7 +121,6 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
   it.effect("queues a new account's sandbox, which the consumer ensures once", () => {
     const queued: Array<unknown> = [];
     const ensured: Array<unknown> = [];
-    const approved: Array<unknown> = [];
     const outcomes: Array<string> = [];
     const state = { linked: false, ensureFails: false };
     const message = (body: unknown): Cloudflare.Queues.Message<unknown> => ({
@@ -144,11 +142,14 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
       expect(status).toBe(200);
       expect(queued).toEqual([{ userId: "user_new" }]);
 
-      // The sandbox is the account's own, so its join request is approved without the account.
+      // The sandbox is the account's own, so it links with a grant for its environment alone.
       yield* consume(queued[0]);
-      expect(ensured).toEqual([{ userId: "user_new", linked: false, email: "new@example.com" }]);
-      expect(approved).toEqual([
-        { userId: "user_new", requestId: "hr_1", hostKeyThumbprint: "thumb_1" },
+      expect(ensured).toEqual([
+        {
+          userId: "user_new",
+          linked: false,
+          linkGrant: `grant:user_new:${sandboxEnvironmentIdForUser("user_new")}`,
+        },
       ]);
       expect(outcomes).toEqual(["ack"]);
 
@@ -179,24 +180,10 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
                   : null;
               }),
           }),
-          Layer.mock(HostRequests.AccountAddresses, {
-            verifiedAddress: () => Effect.succeed("new@example.com"),
-          }),
-          Layer.mock(HostRequests.HostRequests, {
-            list: () =>
-              Effect.succeed([
-                {
-                  requestId: "hr_1",
-                  status: "pending",
-                  environmentId: sandboxEnvironmentIdForUser("user_new"),
-                  hostKeyThumbprint: "thumb_1",
-                } as RelayHostRequest,
-              ]),
-            approve: (input) =>
-              Effect.sync(() => {
-                approved.push(input);
-                return {} as RelayHostRequest;
-              }),
+          Layer.mock(RelayTokens.RelayTokens, {
+            resolveDpopAccessTokenScopes: () => null,
+            issueLinkChallenge: ({ userId, environmentId }) =>
+              Effect.succeed(`grant:${userId}:${environmentId}`),
           }),
           Layer.mock(EnvironmentWakeClient.SandboxEnsureClient, {
             ensureSandbox: (request) =>
@@ -207,14 +194,12 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
                       new EnvironmentWakeClient.SandboxEnsureError({ reason: "timed_out" }),
                     )
                   : Effect.succeed({
-                      status: "needs_approval" as const,
+                      status: "starting" as const,
                       environmentId: sandboxEnvironmentIdForUser("user_new"),
-                      requestId: "hr_1",
-                      code: "ABCD-EFGH",
                     });
               }),
           }),
-          Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
+          Mac.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)),
         ),
       ),
     );

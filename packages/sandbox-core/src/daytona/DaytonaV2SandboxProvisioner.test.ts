@@ -18,8 +18,8 @@ type GetOrCreateInput = Parameters<DaytonaV2.CreateSandboxClient["getOrCreate"]>
 
 /**
  * One Daytona project. A restart passes through `stopped`, where starting fails with Daytona's
- * 409; `getOrCreate` waits it out. The fake `t3 connect` keeps one request record like the real
- * one and refuses while the server starts; a `starting` server serves once something waits.
+ * 409; `getOrCreate` waits it out. The fake `t3 connect --grant` refuses while the server starts;
+ * a `starting` server serves once something waits.
  */
 const makeDaytona = () => {
   const state = {
@@ -27,10 +27,7 @@ const makeDaytona = () => {
     server: "serving" as "starting" | "serving" | "never",
     getOrCreates: [] as Array<{ name: string; input: GetOrCreateInput }>,
     restarts: 0,
-    linkedLocally: false,
-    request: null as { requestId: string; status: string; code: string } | null,
-    requestFails: false,
-    requests: 0,
+    linkFails: false,
     execs: [] as Array<ReadonlyArray<string>>,
     // Daytona v2 names aren't unique: two sandboxes can carry one name label.
     named: new Map<string, string>([
@@ -68,21 +65,8 @@ const makeDaytona = () => {
       Effect.sync(() => {
         state.execs.push(command);
         if (state.server !== "serving") return failed("T3 Code is still starting.");
-        if (command[2] === "request") {
-          return state.request === null
-            ? failed("No T3 Connect request on this machine.")
-            : ok(JSON.stringify(state.request, null, 2));
-        }
-        if (command[2] === "--for") {
-          if (state.requestFails) return failed("Could not reach T3 Connect.");
-          if (state.linkedLocally) return ok(JSON.stringify({ status: "already_linked" }));
-          state.requests += 1;
-          state.request = {
-            requestId: `hr_${state.requests}`,
-            status: "pending",
-            code: `CODE-000${state.requests}`,
-          };
-          return ok(JSON.stringify({ ...state.request, for: "o***@example.com" }, null, 2));
+        if (command[2] === "--grant") {
+          return state.linkFails ? failed("T3 Connect refused the link (HTTP 400).") : ok();
         }
         throw new Error(`unexpected exec ${command.join(" ")}`);
       }),
@@ -113,9 +97,7 @@ const makeDaytona = () => {
 
 const target = { userId: USER_ID, environmentId: ENVIRONMENT_ID };
 const ensure = SandboxProvisioner.pipe(Effect.flatMap((sandboxes) => sandboxes.ensure(target)));
-const requestLink = ensure.pipe(
-  Effect.flatMap((sandbox) => sandbox.requestLink("owner@example.com")),
-);
+const link = ensure.pipe(Effect.flatMap((sandbox) => sandbox.link("grant-1")));
 const restart = SandboxProvisioner.pipe(Effect.flatMap((sandboxes) => sandboxes.restart(target)));
 const remove = SandboxProvisioner.pipe(Effect.flatMap((sandboxes) => sandboxes.delete(target)));
 
@@ -166,47 +148,22 @@ describe("DaytonaV2SandboxProvisioner", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("asks to join the account with t3 connect --for on the sandbox's state dir", () => {
+  it.effect("links with t3 connect --grant on the sandbox's state dir", () => {
     const { state, layer } = makeDaytona();
     return Effect.gen(function* () {
-      expect(yield* requestLink).toEqual({ requestId: "hr_1", code: "CODE-0001" });
+      yield* link;
       expect(state.execs).toEqual([
-        ["t3", "connect", "request", "status", "--json", "--base-dir", BASE_DIR],
-        ["t3", "connect", "--for", "owner@example.com", "--json", "--base-dir", BASE_DIR],
+        ["t3", "connect", "--grant", "grant-1", "--json", "--base-dir", BASE_DIR],
       ]);
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect(
-    "answers the same request while it waits and files a new one only after it ends",
-    () => {
-      const { state, layer } = makeDaytona();
-      return Effect.gen(function* () {
-        expect(yield* requestLink).toEqual({ requestId: "hr_1", code: "CODE-0001" });
-        expect(yield* requestLink).toEqual({ requestId: "hr_1", code: "CODE-0001" });
-        expect(state.requests).toBe(1);
-
-        // Expired, rejected or cancelled: the sandbox asks again.
-        state.request = { ...state.request!, status: "expired" };
-        expect(yield* requestLink).toEqual({ requestId: "hr_2", code: "CODE-0002" });
-
-        // Approved: the server links by itself, so no approval is shown and nothing is filed.
-        state.request = { ...state.request!, status: "approved" };
-        expect(yield* requestLink).toBeNull();
-        state.request = null;
-        state.linkedLocally = true;
-        expect(yield* requestLink).toBeNull();
-        expect(state.requests).toBe(2);
-      }).pipe(Effect.provide(layer));
-    },
-  );
-
-  it.effect("waits for a starting server before it asks to join the account", () => {
+  it.effect("waits for a starting server before it links", () => {
     const { state, layer } = makeDaytona();
     state.server = "starting";
     return Effect.gen(function* () {
-      expect(yield* requestLink).toEqual({ requestId: "hr_1", code: "CODE-0001" });
-      expect(state.requests).toBe(1);
+      yield* link;
+      expect(state.execs).toHaveLength(1);
     }).pipe(Effect.provide(layer));
   });
 
@@ -214,7 +171,7 @@ describe("DaytonaV2SandboxProvisioner", () => {
     const { state, layer } = makeDaytona();
     state.server = "never";
     return Effect.gen(function* () {
-      const result = yield* Effect.result(requestLink);
+      const result = yield* Effect.result(link);
       expect(Result.isFailure(result) && result.failure).toMatchObject({
         _tag: "SandboxServerNotReady",
         sandboxId: "sbx_acme_1",
@@ -224,14 +181,14 @@ describe("DaytonaV2SandboxProvisioner", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("fails with the CLI's error when t3 connect --for fails", () => {
+  it.effect("fails with the CLI's error when t3 connect --grant fails", () => {
     const { state, layer } = makeDaytona();
-    state.requestFails = true;
+    state.linkFails = true;
     return Effect.gen(function* () {
-      const result = yield* Effect.result(requestLink);
+      const result = yield* Effect.result(link);
       expect(Result.isFailure(result) && result.failure).toMatchObject({
-        _tag: "DaytonaV2ConnectRequestError",
-        detail: "t3 connect --for exited with code 1: Could not reach T3 Connect.",
+        _tag: "DaytonaV2LinkError",
+        detail: "t3 connect --grant exited with code 1: T3 Connect refused the link (HTTP 400).",
       });
     }).pipe(Effect.provide(layer));
   });

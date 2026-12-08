@@ -324,10 +324,6 @@ export class AccountAddresses extends Context.Service<
     readonly verifiedDigests: (
       userId: string,
     ) => Effect.Effect<ReadonlyArray<string>, HostRequestDirectoryError>;
-    /** The primary address when verified, else the first verified one; `null` for none. */
-    readonly verifiedAddress: (
-      userId: string,
-    ) => Effect.Effect<string | null, HostRequestDirectoryError>;
   }
 >()("t3code-relay/environments/HostRequests/AccountAddresses") {}
 
@@ -335,30 +331,21 @@ export const layerClerkAccountAddresses = Layer.effect(
   AccountAddresses,
   Effect.gen(function* () {
     const config = yield* RelayConfiguration.RelayConfiguration;
-    const getUser = (userId: string) =>
-      Effect.tryPromise({
-        try: () =>
-          createClerkClient({
-            secretKey: Redacted.value(config.clerkSecretKey),
-            publishableKey: config.clerkPublishableKey,
-          }).users.getUser(userId),
-        catch: (cause) => new HostRequestDirectoryError({ cause }),
-      });
-    const verified = (user: Effect.Success<ReturnType<typeof getUser>>) =>
-      user.emailAddresses.filter((address) => address.verification?.status === "verified");
     return AccountAddresses.of({
       verifiedDigests: Effect.fn("AccountAddresses.verifiedDigests")(function* (userId) {
-        return verified(yield* getUser(userId)).map((address) =>
-          hostRequestAddressDigest(address.emailAddress),
-        );
-      }),
-      verifiedAddress: Effect.fn("AccountAddresses.verifiedAddress")(function* (userId) {
-        const user = yield* getUser(userId);
-        const addresses = verified(user);
-        const address =
-          addresses.find((candidate) => candidate.id === user.primaryEmailAddressId) ??
-          addresses[0];
-        return address?.emailAddress ?? null;
+        return yield* Effect.tryPromise({
+          try: async () => {
+            const client = createClerkClient({
+              secretKey: Redacted.value(config.clerkSecretKey),
+              publishableKey: config.clerkPublishableKey,
+            });
+            const user = await client.users.getUser(userId);
+            return user.emailAddresses
+              .filter((address) => address.verification?.status === "verified")
+              .map((address) => hostRequestAddressDigest(address.emailAddress));
+          },
+          catch: (cause) => new HostRequestDirectoryError({ cause }),
+        });
       }),
     });
   }),

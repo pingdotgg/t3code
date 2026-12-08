@@ -3,7 +3,6 @@ import {
   RelayClientAuth,
   RelayClientPrincipal,
   type RelayClientDeviceRecord,
-  type RelayHostRequest,
 } from "@t3tools/contracts/relay";
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
@@ -177,11 +176,8 @@ describe("device listing compatibility", () => {
 describe("sandbox ensure", () => {
   const ensureAs = (input: {
     readonly linkedEnvironmentIds?: ReadonlyArray<string>;
-    /** The account's verified address; `null` for none. */
-    readonly email?: string | null;
     readonly sandboxes: Layer.Layer<EnvironmentWakeClient.SandboxEnsureClient>;
     readonly sandboxWake?: SandboxWake.SandboxWake["Service"];
-    readonly hostRequests?: Partial<HostRequests.HostRequests["Service"]>;
   }) => {
     const layerHandlers = RelayHttpApi.layerClientApi.pipe(
       HttpRouter.provideRequest(
@@ -197,7 +193,11 @@ describe("sandbox ensure", () => {
         Layer.mergeAll(
           Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
           NodeCryptoLayer.layer,
-          Layer.mock(RelayTokens.RelayTokens, { resolveDpopAccessTokenScopes: () => null }),
+          Layer.mock(RelayTokens.RelayTokens, {
+            resolveDpopAccessTokenScopes: () => null,
+            issueLinkChallenge: ({ userId, environmentId }) =>
+              Effect.succeed(`grant:${userId}:${environmentId}`),
+          }),
           Layer.mock(EnvironmentLinker.EnvironmentLinker, {}),
           Layer.mock(EnvironmentLinks.EnvironmentLinks, {
             getForUser: ({ userId, environmentId }) => {
@@ -216,13 +216,7 @@ describe("sandbox ensure", () => {
           Layer.mock(Devices.Devices, {}),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
-          Layer.mock(HostRequests.HostRequests, input.hostRequests ?? {}),
-          Layer.mock(HostRequests.AccountAddresses, {
-            verifiedAddress: (userId) => {
-              expect(userId).toBe("user-1");
-              return Effect.succeed(input.email === undefined ? "owner@example.com" : input.email);
-            },
-          }),
+          Layer.mock(HostRequests.HostRequests, {}),
           input.sandboxes,
           Layer.succeed(
             SandboxWake.SandboxWake,
@@ -258,12 +252,8 @@ describe("sandbox ensure", () => {
             new Request("https://relay.example.test/v1/sandbox/ensure", {
               method: "POST",
               headers: { authorization: "Bearer test-token", "content-type": "application/json" },
-              // The account and its address are the bearer's; a body naming others changes nothing.
-              body: JSON.stringify({
-                userId: "user-2",
-                linked: true,
-                email: "attacker@example.com",
-              }),
+              // The account is the bearer's; a body naming another changes nothing.
+              body: JSON.stringify({ userId: "user-2", linked: true, linkGrant: "forged" }),
             }),
           ),
         ),
@@ -295,64 +285,25 @@ describe("sandbox ensure", () => {
     }),
   );
 
-  it.effect("asks for the bearer's own account and approves only its own sandbox's request", () =>
+  it.effect("ensures the bearer's own sandbox and links it with a grant for its environment", () =>
     Effect.gen(function* () {
       const environmentId = sandboxEnvironmentIdForUser("user-1");
-      const approval = {
-        status: "needs_approval" as const,
-        environmentId,
-        requestId: "hr_1",
-        code: "ABCD-EFGH",
-      };
       const seen: Array<unknown> = [];
-      const approved: Array<unknown> = [];
-      const requestFrom = (requestEnvironmentId: string, status = "pending") => ({
-        list: () =>
-          Effect.succeed([
-            {
-              requestId: "hr_1",
-              status,
-              environmentId: requestEnvironmentId,
-              hostKeyThumbprint: "thumb_1",
-            } as RelayHostRequest,
-          ]),
-        approve: (input: Parameters<HostRequests.HostRequests["Service"]["approve"]>[0]) =>
-          Effect.sync(() => {
-            approved.push(input);
-            return {} as RelayHostRequest;
-          }),
-      });
+      const starting = { status: "starting" as const, environmentId };
       expect(
-        yield* ensureAs({
-          sandboxes: layerRecordingSandboxes(seen, Effect.succeed(approval)),
-          hostRequests: requestFrom(environmentId),
-        }),
-      ).toEqual({ status: 200, body: { status: "starting", environmentId } });
-      expect(approved).toEqual([
-        { userId: "user-1", requestId: "hr_1", hostKeyThumbprint: "thumb_1" },
-      ]);
-      // Approved already, while the sandbox still reports it pending: nothing left to approve.
-      expect(
-        yield* ensureAs({
-          sandboxes: layerRecordingSandboxes(seen, Effect.succeed(approval)),
-          hostRequests: requestFrom(environmentId, "approved"),
-        }),
-      ).toEqual({ status: 200, body: { status: "starting", environmentId } });
-      expect(approved).toHaveLength(1);
-      // A request id naming some other environment's request stays for the account to approve,
-      // and a link to some other environment does not count as the sandbox's link.
+        yield* ensureAs({ sandboxes: layerRecordingSandboxes(seen, Effect.succeed(starting)) }),
+      ).toEqual({ status: 200, body: starting });
+      // A link to some other environment does not count as the sandbox's link.
       expect(
         yield* ensureAs({
           linkedEnvironmentIds: ["env-laptop"],
-          sandboxes: layerRecordingSandboxes(seen, Effect.succeed(approval)),
-          hostRequests: requestFrom("env-laptop"),
+          sandboxes: layerRecordingSandboxes(seen, Effect.succeed(starting)),
         }),
-      ).toEqual({ status: 200, body: approval });
-      expect(approved).toHaveLength(1);
+      ).toEqual({ status: 200, body: starting });
+      const linkGrant = `grant:user-1:${environmentId}`;
       expect(seen).toEqual([
-        { userId: "user-1", linked: false, email: "owner@example.com" },
-        { userId: "user-1", linked: false, email: "owner@example.com" },
-        { userId: "user-1", linked: false, email: "owner@example.com" },
+        { userId: "user-1", linked: false, linkGrant },
+        { userId: "user-1", linked: false, linkGrant },
       ]);
     }),
   );
@@ -388,19 +339,6 @@ describe("sandbox ensure", () => {
         environmentId,
         httpBaseUrl: "https://sandbox.example.test/",
       });
-    }),
-  );
-
-  it.effect("makes no sandbox for an account without a verified address", () =>
-    Effect.gen(function* () {
-      const seen: Array<unknown> = [];
-      expect(
-        yield* ensureAs({
-          email: null,
-          sandboxes: layerRecordingSandboxes(seen, Effect.die("unused")),
-        }),
-      ).toEqual({ status: 200, body: { status: "unavailable" } });
-      expect(seen).toEqual([]);
     }),
   );
 
@@ -1172,6 +1110,8 @@ describe("host request creation rate limiting", () => {
                 return false;
               }),
           }),
+          Layer.mock(RelayTokens.RelayTokens, { resolveDpopAccessTokenScopes: () => null }),
+          Layer.mock(EnvironmentLinker.EnvironmentLinker, {}),
         ),
       ),
     );
@@ -1208,4 +1148,102 @@ describe("host request creation rate limiting", () => {
       expect(createCalls).toBe(0);
     }).pipe(Effect.scoped);
   });
+});
+
+describe("link with a grant", () => {
+  const unsignedJwt = (payload: object) =>
+    [{ alg: "EdDSA", typ: "test" }, payload, "sig"]
+      .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+      .join(".");
+  const linkWithGrant = (grantFor: string | null, linked: Array<string>) => {
+    const layerHandlers = RelayHttpApi.layerHostEnrollmentApi.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
+          Layer.mock(HostRequests.HostRequests, {}),
+          Layer.mock(HostRequests.HostRequestRateLimiter, {}),
+          Layer.mock(RelayTokens.RelayTokens, {
+            resolveDpopAccessTokenScopes: () => null,
+            verifyLinkGrant: ({ token }) =>
+              Effect.sync(() => {
+                expect(token).toBe("the-grant");
+                return grantFor === null
+                  ? null
+                  : ({
+                      sub: grantFor,
+                      environmentId: EnvironmentId.make("env-sandbox"),
+                    } as RelayTokens.LinkChallengeClaims & { environmentId: EnvironmentId });
+              }),
+          }),
+          Layer.mock(EnvironmentLinker.EnvironmentLinker, {
+            link: ({ userId }) =>
+              Effect.sync(() => {
+                linked.push(userId);
+                return {
+                  environmentId: EnvironmentId.make("env-sandbox"),
+                  endpoint: {
+                    httpBaseUrl: "https://sandbox.example.test/",
+                    wsBaseUrl: "wss://sandbox.example.test/",
+                    providerKind: "cloudflare_tunnel" as const,
+                  },
+                  endpointRuntime: null,
+                  environmentCredential: "t3env_credential",
+                };
+              }),
+          }),
+        ),
+      ),
+    );
+    return Effect.acquireRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.hostEnrollment)).pipe(
+            Layer.provide(layerHandlers),
+            Layer.provide(HttpServer.layerServices),
+          ),
+          { disableLogger: true },
+        ),
+      ),
+      (app) => Effect.promise(() => app.dispose()),
+    ).pipe(
+      Effect.flatMap((app) =>
+        Effect.promise(async () => {
+          const response = await app.handler(
+            new Request("https://relay.example.test/v1/host/environment-links", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                proof: unsignedJwt({ challenge: "the-grant" }),
+                notificationsEnabled: true,
+                liveActivitiesEnabled: true,
+                managedTunnelsEnabled: true,
+              }),
+            }),
+          );
+          return { status: response.status, body: await response.json() };
+        }),
+      ),
+      Effect.scoped,
+    );
+  };
+
+  it.effect("links the account the grant names, with no bearer", () =>
+    Effect.gen(function* () {
+      const linked: Array<string> = [];
+      const result = yield* linkWithGrant("user-9", linked);
+      expect(result.status).toBe(200);
+      expect(result.body).toMatchObject({ cloudUserId: "user-9", environmentId: "env-sandbox" });
+      expect(linked).toEqual(["user-9"]);
+    }),
+  );
+
+  it.effect("refuses a challenge that is no grant before linking anything", () =>
+    Effect.gen(function* () {
+      const linked: Array<string> = [];
+      const result = yield* linkWithGrant(null, linked);
+      expect(result.status).toBe(400);
+      expect(result.body).toMatchObject({ reason: "challenge_invalid" });
+      expect(linked).toEqual([]);
+    }),
+  );
 });

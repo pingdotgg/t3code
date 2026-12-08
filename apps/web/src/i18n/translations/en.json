@@ -7216,8 +7216,6 @@
   "99020a2649fd8ba8": "Give us a star on GitHub to let us know!",
   "0bd1b8f50cb4b363": "Star on GitHub",
   "a9c009ddc444e832": "Dismiss",
-  "fc6cf86984137861": "Could not add workspace",
-  "d87189f4efe88d9a": "Try again in a moment.",
   "6df5a5badc04a75a": "This computer is off",
   "ae659281075cedc6": "No computer connected",
   "3ad17519c118edf8": "Turn it back on, or connect a different computer.",
@@ -7225,21 +7223,6 @@
   "5ba39b13f1bfe4f5": "Your agents run on your computer. Start T3 Code there first.",
   "0e2f68b7c6915c72": "Open Environments",
   "85f313cb85aaf771": "Waking your workspace…",
-  "de254b8a02094601": "Your workspace is being prepared",
-  "850bb8474b8512b7": [
-    "Add it to your account to finish. Verification code",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    "."
-  ],
-  "a1aa4502a86198d6": "Add workspace",
   "6b4bbecf3df324fa": "Retry sign-in",
   "83be7aade7ff6360": "Signed in",
   "ec21b232e0eacd4a": "Sign in",
@@ -11907,6 +11890,7 @@
   "a4461ecfdea68985": "No other environments are published to your account yet. Publish one from another device and it will show up here.",
   "f86e7e678621647e": "Could not add machine",
   "8b883c038d6b98a6": "Could not reject machine",
+  "d87189f4efe88d9a": "Try again in a moment.",
   "cd54512f1e4f9f95": "Machines waiting to join",
   "d0f0ffdbc8828415": [
     "Reported: ",

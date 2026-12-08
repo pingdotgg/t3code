@@ -31,6 +31,7 @@ import {
 import {
   connectRequestCommand,
   hostRequestFlags,
+  linkWithGrant,
   requestHostEnrollment,
 } from "./connectRequest.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
@@ -517,6 +518,9 @@ export const connectCommand = Command.make("connect", {
     runCloudCommand(
       flags,
       Effect.gen(function* () {
+        if (Option.isSome(flags.grant)) {
+          return yield* linkWithGrant({ grant: flags.grant.value, json: flags.json });
+        }
         if (Option.isSome(flags.for)) {
           return yield* requestHostEnrollment({
             baseDir: flags.baseDir,
@@ -527,7 +531,7 @@ export const connectCommand = Command.make("connect", {
         if (flags.json) {
           return yield* new CliError.UserError({
             cause: "connect",
-            userMessage: "--json needs --for.",
+            userMessage: "--json needs --for or --grant.",
           });
         }
         return yield* setUp({

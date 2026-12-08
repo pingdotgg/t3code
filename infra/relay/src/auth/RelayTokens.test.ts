@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
 import { signRelayJwt } from "@t3tools/shared/relayJwt";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
@@ -84,6 +85,34 @@ describe("RelayTokens", () => {
           },
         }),
       ).toBeNull();
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("verifies a link grant for its environment and no ordinary challenge as one", () =>
+    Effect.gen(function* () {
+      const relayTokens = yield* RelayTokens.RelayTokens;
+      const request = {
+        notificationsEnabled: true,
+        liveActivitiesEnabled: true,
+        managedTunnelsEnabled: true,
+      };
+      const issue = (environmentId?: EnvironmentId) =>
+        relayTokens.issueLinkChallenge({
+          userId: "user_123",
+          request,
+          jti: "grant-1",
+          issuedAtEpochSeconds: 100,
+          expiresAtEpochSeconds: 200,
+          ...(environmentId === undefined ? {} : { environmentId }),
+        });
+      yield* TestClock.setTime(150_000);
+
+      const grant = yield* issue(EnvironmentId.make("env-sandbox"));
+      expect(yield* relayTokens.verifyLinkGrant({ token: grant, request })).toMatchObject({
+        sub: "user_123",
+        environmentId: "env-sandbox",
+      });
+      expect(yield* relayTokens.verifyLinkGrant({ token: yield* issue(), request })).toBeNull();
     }).pipe(Effect.provide(layer)),
   );
 

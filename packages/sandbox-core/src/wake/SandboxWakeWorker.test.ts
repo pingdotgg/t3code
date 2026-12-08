@@ -50,7 +50,7 @@ describe("SandboxWakeWorker", () => {
         Layer.succeed(
           SandboxWakeWorker.SandboxProvisioner,
           SandboxWakeWorker.SandboxProvisioner.of({
-            ensure: () => Effect.succeed({ requestLink: () => Effect.succeed(null) }),
+            ensure: () => Effect.succeed({ link: () => Effect.void }),
             restart: ({ userId, environmentId }) =>
               userId === "user-1"
                 ? Effect.sync(() => void restarted.push(environmentId))
@@ -126,15 +126,12 @@ describe("SandboxWakeWorker", () => {
 
 const USER_ID = "user_1";
 const USER_ENVIRONMENT_ID = sandboxEnvironmentIdForUser(USER_ID);
-const EMAIL = "owner@example.com";
-const APPROVAL = { requestId: "hr_1", code: "ABCD-EFGH" };
+const GRANT = "grant-1";
 
 /** One Daytona project, where every account's ensures converge on its one named sandbox. */
 const makeEnsureHarness = (options: {
   readonly sandboxes?: ReadonlyArray<string>;
   readonly provisioning?: boolean;
-  /** The sandbox is linked or approved, so it needs no approval. */
-  readonly approved?: boolean;
   /** The sandbox runs, but its server has not answered yet. */
   readonly serverStarting?: boolean;
   readonly ensureFails?: boolean;
@@ -158,7 +155,7 @@ const makeEnsureHarness = (options: {
                 calls.push(`${sandboxes.has(userId) ? "wake" : "create"}:${environmentId}`);
                 sandboxes.add(userId);
                 return Effect.succeed({
-                  requestLink: (email) => {
+                  link: (linkGrant) => {
                     if (options.serverStarting) {
                       return Effect.fail(
                         new SandboxWakeWorker.SandboxServerNotReady({
@@ -167,8 +164,8 @@ const makeEnsureHarness = (options: {
                         }),
                       );
                     }
-                    calls.push(`link:${environmentId}:${email}`);
-                    return Effect.succeed(options.approved ? null : APPROVAL);
+                    calls.push(`link:${environmentId}:${linkGrant}`);
+                    return Effect.void;
                   },
                 });
               },
@@ -194,25 +191,23 @@ const makeEnsureHarness = (options: {
 };
 
 describe("SandboxWakeWorker.ensureSandbox", () => {
-  const needsApproval = {
-    status: "needs_approval",
-    environmentId: USER_ENVIRONMENT_ID,
-    ...APPROVAL,
-  };
-  const unlinked = { userId: USER_ID, linked: false, email: EMAIL } as const;
+  const unlinked = { userId: USER_ID, linked: false, linkGrant: GRANT } as const;
 
-  it.effect("creates the account's sandbox when it has none and asks to join the account", () =>
+  it.effect("creates the account's sandbox when it has none and links it with the grant", () =>
     Effect.gen(function* () {
       const { calls, ensure } = makeEnsureHarness({ sandboxes: ["user_2"] });
-      expect(yield* ensure(unlinked)).toEqual(needsApproval);
+      expect(yield* ensure(unlinked)).toEqual({
+        status: "starting",
+        environmentId: USER_ENVIRONMENT_ID,
+      });
       expect(calls).toEqual([
         `create:${USER_ENVIRONMENT_ID}`,
-        `link:${USER_ENVIRONMENT_ID}:${EMAIL}`,
+        `link:${USER_ENVIRONMENT_ID}:${GRANT}`,
       ]);
     }),
   );
 
-  it.effect("wakes a linked sandbox and answers ready without asking to join", () =>
+  it.effect("wakes a linked sandbox and answers ready without linking it again", () =>
     Effect.gen(function* () {
       const { calls, ensure } = makeEnsureHarness({ sandboxes: [USER_ID] });
       expect(yield* ensure({ userId: USER_ID, linked: true })).toEqual({
@@ -220,16 +215,6 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
         environmentId: USER_ENVIRONMENT_ID,
       });
       expect(calls).toEqual([`wake:${USER_ENVIRONMENT_ID}`]);
-    }),
-  );
-
-  it.effect("answers starting while an approved sandbox is not linked at the relay yet", () =>
-    Effect.gen(function* () {
-      const { ensure } = makeEnsureHarness({ sandboxes: [USER_ID], approved: true });
-      expect(yield* ensure(unlinked)).toEqual({
-        status: "starting",
-        environmentId: USER_ENVIRONMENT_ID,
-      });
     }),
   );
 

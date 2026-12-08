@@ -9,8 +9,7 @@ import {
 } from "./HostedEmptyState.logic";
 
 const environmentId = EnvironmentId.make("env-1");
-const approval = { requestId: "hr_1", code: "ABCD-EFGH" };
-const needsApproval = { status: "needs_approval" as const, environmentId, ...approval };
+const starting = { status: "starting" as const, environmentId };
 const stop = { state: INITIAL_SANDBOX_SETUP_STATE, askAgainInMs: null };
 
 describe("nextSandboxSetupStep", () => {
@@ -23,48 +22,32 @@ describe("nextSandboxSetupStep", () => {
   it("tries a failed first call three times, then stops without a card", () => {
     const first = nextSandboxSetupStep(INITIAL_SANDBOX_SETUP_STATE, null);
     expect(first).toEqual({
-      state: { card: null, initialFailures: 1 },
+      state: { starting: false, initialFailures: 1 },
       askAgainInMs: SANDBOX_SETUP_RETRY_INTERVAL_MS,
     });
     const second = nextSandboxSetupStep(first.state, null);
     expect(second.askAgainInMs).toBe(SANDBOX_SETUP_RETRY_INTERVAL_MS);
     expect(nextSandboxSetupStep(second.state, null)).toEqual({
-      state: { card: null, initialFailures: 3 },
+      state: { starting: false, initialFailures: 3 },
       askAgainInMs: null,
     });
     // A retry that succeeds goes on as a first call would.
-    expect(nextSandboxSetupStep(second.state, needsApproval).state.card).toEqual({ approval });
+    expect(nextSandboxSetupStep(second.state, starting).state.starting).toBe(true);
   });
 
-  it("shows the code and keeps asking until the sandbox is ready", () => {
-    const shown = nextSandboxSetupStep(INITIAL_SANDBOX_SETUP_STATE, needsApproval);
+  it("shows the card and keeps asking while the sandbox starts, until it is ready", () => {
+    const shown = nextSandboxSetupStep(INITIAL_SANDBOX_SETUP_STATE, starting);
     expect(shown).toEqual({
-      state: { card: { approval }, initialFailures: 0 },
+      state: { starting: true, initialFailures: 0 },
       askAgainInMs: SANDBOX_SETUP_POLL_INTERVAL_MS,
     });
-    // The same code keeps the same object, so a poll re-renders nothing.
-    expect(nextSandboxSetupStep(shown.state, needsApproval).state).toBe(shown.state);
-    expect(
-      nextSandboxSetupStep(shown.state, { ...needsApproval, requestId: "hr_2", code: "WXYZ-1234" })
-        .state.card,
-    ).toEqual({ approval: { requestId: "hr_2", code: "WXYZ-1234" } });
+    // A poll that changes nothing keeps the same object, so it re-renders nothing.
+    expect(nextSandboxSetupStep(shown.state, starting).state).toBe(shown.state);
     expect(nextSandboxSetupStep(shown.state, { status: "ready", environmentId })).toEqual(stop);
   });
 
-  it("shows the card without a code and keeps asking while the sandbox starts", () => {
-    const starting = nextSandboxSetupStep(INITIAL_SANDBOX_SETUP_STATE, {
-      status: "starting",
-      environmentId,
-    });
-    expect(starting).toEqual({
-      state: { card: { approval: null }, initialFailures: 0 },
-      askAgainInMs: SANDBOX_SETUP_POLL_INTERVAL_MS,
-    });
-    expect(nextSandboxSetupStep(starting.state, { status: "ready", environmentId })).toEqual(stop);
-  });
-
   it("keeps the card and asks again when a poll fails", () => {
-    const shown = nextSandboxSetupStep(INITIAL_SANDBOX_SETUP_STATE, needsApproval).state;
+    const shown = nextSandboxSetupStep(INITIAL_SANDBOX_SETUP_STATE, starting).state;
     expect(nextSandboxSetupStep(shown, null)).toEqual({
       state: shown,
       askAgainInMs: SANDBOX_SETUP_POLL_INTERVAL_MS,

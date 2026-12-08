@@ -124,12 +124,24 @@ directory with `vp test run <file>`.
 - **A new account's sandbox is made and linked before its first launch.** Where the relay runs
   sandboxes, Clerk's `user.created` webhook queues an ensure that a queue consumer runs, with
   retries and a dead-letter queue. Without a wake stack, `user.created` stays a no-op as
-  upstream's is. The sandbox is the account's own, so the relay approves its `t3 connect --for`
-  request itself, in the queue and in the app's ensure alike; a request from any other
-  environment still waits for the account. `infra/relay/src/accounts/AccountDeletion.test.ts`
-  ("queues a new account's sandbox, which the consumer ensures once", "records a deletion only
-  for a signed user.deleted event"), `infra/relay/src/http/Api.test.ts` ("asks for the bearer's
-  own account and approves only its own sandbox's request").
+  upstream's is. `infra/relay/src/accounts/AccountDeletion.test.ts` ("queues a new account's
+  sandbox, which the consumer ensures once", "records a deletion only for a signed user.deleted
+  event").
+- **A sandbox is born linked, with a grant instead of an approval.** The sandbox is the
+  account's own, so the relay's ensure (in the queue and in the app alike) issues a single-use,
+  five-minute link grant: upstream's link challenge with an `environmentId` claim, bound to the
+  account and the sandbox's environment. The wake Worker runs `t3 connect --grant` in the
+  sandbox, which links its running server through upstream's `linkProof` and `relayConfig`
+  endpoints and the relay's bearer-free `/v1/host/environment-links`. Nothing polls and nobody
+  approves. The linker refuses a grant for any other environment, and the bearer-free route
+  refuses any challenge without that claim. `infra/relay/src/environments/EnvironmentLinker.test.ts`
+  ("links with a grant only the environment the grant names"),
+  `infra/relay/src/auth/RelayTokens.test.ts` ("verifies a link grant for its environment and no
+  ordinary challenge as one"), `infra/relay/src/http/Api.test.ts` ("links the account the grant
+  names, with no bearer", "refuses a challenge that is no grant before linking anything",
+  "ensures the bearer's own sandbox and links it with a grant for its environment"),
+  `packages/sandbox-core/src/daytona/DaytonaV2SandboxProvisioner.test.ts` ("links with t3
+  connect --grant on the sandbox's state dir").
 - **Deleting an account deletes its sandbox.** Every pass of the relay's account deletion asks
   the wake Worker to delete the account's sandbox, after the relay's own data. Daytona deletes
   every sandbox carrying the name, and a missing one counts as deleted.
@@ -188,6 +200,10 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   environment), its HTTP API and its Worker entry. The fork binds a sandbox wake Worker there and
   adds a per-account Durable Object (`SandboxWakeObject`) next to upstream's hook inbox, and a
   sandbox ensure queue next to upstream's push delivery queues.
+- **Link grants.** The relay's link-challenge tokens, its environment linker and its host
+  enrollment API group, where the fork adds a grant's `environmentId` claim, its check and the
+  bearer-free grant route; and `t3 connect` in the server CLI, which gains `--grant` next to
+  upstream's `--for`.
 - **Clerk sign-in.** The web's cloud public config, the Clerk sign-in prompt and the relay
   token options. Editing the company policy signs in through them.
 - **Company policy edit mode.** Upstream's Settings layout, its row component and the scoped

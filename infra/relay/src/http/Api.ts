@@ -59,6 +59,7 @@ import {
   RelayHostRequestRateLimitedError,
 } from "@t3tools/contracts/relay";
 import {
+  decodeRelayJwt,
   normalizeRelayIssuer,
   RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
   verifyRelayJwt,
@@ -964,6 +965,8 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
     const config = yield* RelayConfiguration.RelayConfiguration;
     const hostRequests = yield* HostRequests.HostRequests;
     const rateLimiter = yield* HostRequests.HostRequestRateLimiter;
+    const relayTokens = yield* RelayTokens.RelayTokens;
+    const linker = yield* EnvironmentLinker.EnvironmentLinker;
     return handlers
       .handle(
         "createHostRequest",
@@ -1041,6 +1044,44 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
           mapErrorTags({ ...environmentLinkErrorCases, ...hostRequestErrorCases }),
           mapRelayCommonApiErrors("not_authorized"),
         ),
+      )
+      .handle(
+        "linkEnvironmentWithGrant",
+        Effect.fn("relay.api.host.linkEnvironmentWithGrant")(
+          function* ({ payload }) {
+            yield* appendRelayCredentialResponseHeaders;
+            // The grant names the account; the linker verifies the proof and binds the grant to
+            // the environment it was issued for.
+            const unverified = yield* decodeRelayJwt(payload.proof).pipe(Effect.option);
+            const challenge = Option.getOrUndefined(unverified)?.challenge;
+            const grant =
+              typeof challenge === "string"
+                ? yield* relayTokens.verifyLinkGrant({ token: challenge, request: payload })
+                : null;
+            if (grant === null) {
+              return yield* new EnvironmentLinker.EnvironmentLinkProofInvalid({
+                userId: "unknown",
+                environmentId: "unknown",
+                reason: "challenge_invalid",
+                stage: "verify_challenge",
+              });
+            }
+            const result = yield* linker.link({ userId: grant.sub, request: payload });
+            return {
+              ok: true,
+              cloudUserId: grant.sub,
+              environmentId: result.environmentId,
+              endpoint: result.endpoint,
+              endpointRuntime: result.endpointRuntime,
+              relayIssuer: config.relayIssuer,
+              environmentCredential: result.environmentCredential,
+              cloudMintPublicKey: config.cloudMintPublicKey,
+            };
+          },
+          Effect.tapError(appendCloudflareRetryAfter),
+          mapErrorTags(environmentLinkErrorCases),
+          mapRelayCommonApiErrors("not_authorized"),
+        ),
       );
   }),
 );
@@ -1061,7 +1102,6 @@ export const layerClientApi = HttpApiBuilder.group(
     const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
     const sandboxWake = yield* SandboxWake.SandboxWake;
     const hostRequests = yield* HostRequests.HostRequests;
-    const accountAddresses = yield* HostRequests.AccountAddresses;
     return handlers
       .handle(
         "ensureSandbox",
@@ -1084,12 +1124,10 @@ export const layerClientApi = HttpApiBuilder.group(
               }
               return { status: readiness.status, environmentId };
             }
-            // The sandbox asks to join this address, so only this account can approve it.
-            const email = yield* accountAddresses.verifiedAddress(userId);
-            if (email === null) return { status: "unavailable" as const };
-            return yield* SandboxEnsureQueue.ensureUnlinkedSandbox(userId, email).pipe(
+            return yield* SandboxEnsureQueue.ensureUnlinkedSandbox(userId).pipe(
               Effect.provideService(EnvironmentWakeClient.SandboxEnsureClient, sandboxes),
-              Effect.provideService(HostRequests.HostRequests, hostRequests),
+              Effect.provideService(RelayTokens.RelayTokens, relayTokens),
+              Effect.provideService(SecureRandom.SecureRandom, random),
             );
           },
           Effect.catchTags({
@@ -1097,10 +1135,7 @@ export const layerClientApi = HttpApiBuilder.group(
               Effect.logWarning("Sandbox ensure failed", { reason: error.reason }).pipe(
                 Effect.andThen(relayInternalErrorResponse("upstream_unavailable")),
               ),
-            HostRequestDirectoryError: () =>
-              Effect.logWarning("Sandbox ensure could not read the account's addresses").pipe(
-                Effect.andThen(relayInternalErrorResponse("upstream_unavailable")),
-              ),
+            RelayJwtError: () => relayInternalErrorResponse("internal_error"),
           }),
           mapRelayCommonApiErrors("not_authorized"),
         ),

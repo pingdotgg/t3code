@@ -5,6 +5,7 @@ import type {
   RelayEnvironmentLinkProofPayload,
   RelayEnvironmentLinkRequest,
 } from "@t3tools/contracts/relay";
+import { EnvironmentId } from "@t3tools/contracts";
 import { RELAY_LINK_PROOF_TYP } from "@t3tools/shared/relayJwt";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -59,56 +60,60 @@ function signTestJwt(payload: object, typ: string, privateKey: string): string {
   return `${signingInput}.${NodeCrypto.sign(null, Buffer.from(signingInput), privateKey).toString("base64url")}`;
 }
 
-const makeRequest = Effect.gen(function* () {
-  const now = yield* DateTime.now;
-  const expiresAt = DateTime.add(now, { minutes: 5 });
-  const relayTokens = yield* RelayTokens.RelayTokens;
-  const challenge = yield* relayTokens.issueLinkChallenge({
-    userId: "user_123",
-    request: {
-      notificationsEnabled: true,
-      liveActivitiesEnabled: true,
-      managedTunnelsEnabled: true,
-    },
-    jti: "challenge-jti",
-    issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
-    expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
-  });
-  const payload = {
-    iss: "t3-env:env-link-test",
-    aud: "https://relay.example.test",
-    sub: "env-link-test",
-    jti: "link-proof-jti",
-    iat: Math.floor(now.epochMilliseconds / 1_000),
-    exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
-    challenge,
-    environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
-    descriptor: {
+/** `grantFor`: the challenge is a link grant for that environment. */
+const makeRequestWith = (grantFor?: string) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const expiresAt = DateTime.add(now, { minutes: 5 });
+    const relayTokens = yield* RelayTokens.RelayTokens;
+    const challenge = yield* relayTokens.issueLinkChallenge({
+      userId: "user_123",
+      ...(grantFor === undefined ? {} : { environmentId: EnvironmentId.make(grantFor) }),
+      request: {
+        notificationsEnabled: true,
+        liveActivitiesEnabled: true,
+        managedTunnelsEnabled: true,
+      },
+      jti: "challenge-jti",
+      issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
+      expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
+    });
+    const payload = {
+      iss: "t3-env:env-link-test",
+      aud: "https://relay.example.test",
+      sub: "env-link-test",
+      jti: "link-proof-jti",
+      iat: Math.floor(now.epochMilliseconds / 1_000),
+      exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
+      challenge,
       environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
-      label: "Link Test Environment",
-      platform: { os: "darwin", arch: "arm64" },
-      serverVersion: "0.0.0-test",
-      capabilities: { repositoryIdentity: true },
-    },
-    environmentPublicKey: environmentKeyPair.publicKey.trim(),
-    endpoint: {
-      httpBaseUrl: "https://env.example.test/",
-      wsBaseUrl: "wss://env.example.test/",
-      providerKind: "manual",
-    },
-    origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-    scopes: ["agent_activity_notifications", "managed_tunnels"],
-  } satisfies RelayEnvironmentLinkProofPayload;
-  return {
-    request: {
-      proof: signTestJwt(payload, RELAY_LINK_PROOF_TYP, environmentKeyPair.privateKey),
-      notificationsEnabled: true,
-      liveActivitiesEnabled: true,
-      managedTunnelsEnabled: false,
-    } satisfies RelayEnvironmentLinkRequest,
-    payload,
-  };
-});
+      descriptor: {
+        environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
+        label: "Link Test Environment",
+        platform: { os: "darwin", arch: "arm64" },
+        serverVersion: "0.0.0-test",
+        capabilities: { repositoryIdentity: true },
+      },
+      environmentPublicKey: environmentKeyPair.publicKey.trim(),
+      endpoint: {
+        httpBaseUrl: "https://env.example.test/",
+        wsBaseUrl: "wss://env.example.test/",
+        providerKind: "manual",
+      },
+      origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+      scopes: ["agent_activity_notifications", "managed_tunnels"],
+    } satisfies RelayEnvironmentLinkProofPayload;
+    return {
+      request: {
+        proof: signTestJwt(payload, RELAY_LINK_PROOF_TYP, environmentKeyPair.privateKey),
+        notificationsEnabled: true,
+        liveActivitiesEnabled: true,
+        managedTunnelsEnabled: false,
+      } satisfies RelayEnvironmentLinkRequest,
+      payload,
+    };
+  });
+const makeRequest = makeRequestWith();
 
 function layerTest(input?: {
   readonly upsert?: EnvironmentLinks.EnvironmentLinks["Service"]["upsert"];
@@ -382,6 +387,25 @@ describe("EnvironmentLinker", () => {
         ),
       );
     },
+  );
+
+  it.effect("links with a grant only the environment the grant names", () =>
+    Effect.gen(function* () {
+      const linker = yield* EnvironmentLinker.EnvironmentLinker;
+      const own = yield* makeRequestWith("env-link-test");
+      const linked = yield* linker.link({ userId: "user_123", request: own.request });
+      expect(linked.environmentId).toBe("env-link-test");
+
+      const other = yield* makeRequestWith("env-other");
+      const result = yield* Effect.result(
+        linker.link({ userId: "user_123", request: other.request }),
+      );
+      expect(Result.isFailure(result) && result.failure).toMatchObject({
+        environmentId: "env-link-test",
+        reason: "challenge_invalid",
+        stage: "verify_challenge",
+      });
+    }).pipe(Effect.provide(layerTest())),
   );
 
   it.effect("rejects replayed JWT ids", () =>
