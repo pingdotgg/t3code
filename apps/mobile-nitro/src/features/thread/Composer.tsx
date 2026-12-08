@@ -640,6 +640,7 @@ export function Composer(props: {
     readonly key: string;
     readonly committed: boolean;
   } | null>(null);
+  const mounted = useRef(false);
   const dictation = useDictation({
     ownerKey: composerKey,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
@@ -652,6 +653,12 @@ export function Composer(props: {
       };
     },
     commit: (text, nextSelection) => {
+      // draftLoaders is last-writer-wins across mounts of one thread, so a still-mounted
+      // starting composer commits to itself; the loader and store cover a closed one.
+      if (mounted.current) {
+        latestReplaceDraft.current(text, nextSelection.end);
+        return;
+      }
       const loader = draftLoaders.get(composerKey);
       if (loader) loader(text, nextSelection.end);
       else setComposerDraftText(composerKey, text);
@@ -1155,9 +1162,11 @@ export function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
+        mounted.current = true;
         draftLoaders.set(composerKey, (text, caret) => latestReplaceDraft.current(text, caret));
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
+          mounted.current = false;
           draftLoaders.delete(composerKey);
           citationInserters.delete(composerKey);
         };
