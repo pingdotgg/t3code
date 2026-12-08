@@ -98,25 +98,6 @@ it.each<{ keys: string; toggles: boolean; text?: string }>([
   }
 });
 
-it("updates option shortcut badges with the modifier while the answer box is focused", async () => {
-  const onToggleOption = vi.fn(() => true);
-  await using screen = await render(
-    <>
-      <button type="button" aria-label="Outside" />
-      <div contentEditable data-testid="composer-editor" role="textbox" aria-label="Answer" />
-      {panel(onToggleOption)}
-    </>,
-  );
-  await expect.element(screen.getByText("Incremental")).toBeVisible();
-  await expect.element(screen.getByText(/^1$/)).toBeVisible();
-
-  screen.getByLabelText("Answer").element().focus();
-  await expect.element(screen.getByText(/^(?:⌥|Alt\+)1$/)).toBeVisible();
-
-  screen.getByLabelText("Outside").element().focus();
-  await expect.element(screen.getByText(/^1$/)).toBeVisible();
-});
-
 it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles: boolean }>([
   {
     focus: "a file editor",

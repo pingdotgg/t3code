@@ -162,12 +162,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     activeQuestion && !responseDisabled && !isCollapsed && !backgroundThread
       ? Math.min(activeQuestion.options.length, 9)
       : 0;
-  const composerEditorFocused = useComposerEditorFocused(shortcutOptionCount > 0);
-  const shortcutBadgePrefix = composerEditorFocused
-    ? isMacPlatform(navigator.platform)
-      ? "⌥"
-      : "Alt+"
-    : "";
+  const answerBoxFocused = useSyncExternalStore(subscribeToDocumentFocus, isAnswerBoxFocused);
+  const shortcutBadgePrefix =
+    shortcutOptionCount > 0 && answerBoxFocused
+      ? isMacPlatform(navigator.platform)
+        ? "⌥"
+        : "Alt+"
+      : "";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a document keydown listener for digit shortcuts while a question is answerable
   useEffect(() => {
@@ -407,72 +408,29 @@ function isComposerEditorElement(target: EventTarget | null): boolean {
   );
 }
 
-let composerEditorFocusedSnapshot = false;
-const composerEditorFocusListeners = new Set<() => void>();
-
-function notifyComposerEditorFocus(next: boolean) {
-  if (composerEditorFocusedSnapshot === next) return;
-  composerEditorFocusedSnapshot = next;
-  for (const listener of composerEditorFocusListeners) {
-    listener();
-  }
-}
-
-function handleDocumentFocusIn(event: FocusEvent) {
-  notifyComposerEditorFocus(isComposerEditorElement(event.target));
-}
-
-function handleDocumentFocusOut(event: FocusEvent) {
-  notifyComposerEditorFocus(isComposerEditorElement(event.relatedTarget));
-}
-
-function subscribeComposerEditorFocus(listener: () => void): () => void {
-  if (composerEditorFocusListeners.size === 0 && typeof document !== "undefined") {
-    composerEditorFocusedSnapshot = isComposerEditorElement(document.activeElement);
-    document.addEventListener("focusin", handleDocumentFocusIn);
-    document.addEventListener("focusout", handleDocumentFocusOut);
-  }
-  composerEditorFocusListeners.add(listener);
+function subscribeToDocumentFocus(onChange: () => void) {
+  document.addEventListener("focusin", onChange);
+  document.addEventListener("focusout", onChange);
   return () => {
-    composerEditorFocusListeners.delete(listener);
-    if (composerEditorFocusListeners.size === 0 && typeof document !== "undefined") {
-      document.removeEventListener("focusin", handleDocumentFocusIn);
-      document.removeEventListener("focusout", handleDocumentFocusOut);
-      composerEditorFocusedSnapshot = false;
-    }
+    document.removeEventListener("focusin", onChange);
+    document.removeEventListener("focusout", onChange);
   };
 }
 
-function subscribeNoop(): () => void {
-  return () => {};
+function isAnswerBoxFocused(): boolean {
+  return isComposerEditorElement(document.activeElement);
 }
 
-function getComposerEditorFocusedSnapshot(): boolean {
-  if (composerEditorFocusListeners.size === 0) {
-    return typeof document !== "undefined" && isComposerEditorElement(document.activeElement);
-  }
-  return composerEditorFocusedSnapshot;
-}
-
-function getFalseSnapshot(): boolean {
-  return false;
-}
-
-function useComposerEditorFocused(enabled: boolean): boolean {
-  return useSyncExternalStore(
-    enabled ? subscribeComposerEditorFocus : subscribeNoop,
-    enabled ? getComposerEditorFocusedSnapshot : getFalseSnapshot,
-    getFalseSnapshot,
-  );
-}
-
-// Option+digit everywhere, plus Control+digit on macOS. Mod+digit (Cmd on macOS, Ctrl elsewhere)
-// jumps between threads. Option rewrites event.key on macOS, so the digit comes from event.code.
+// Option+digit, plus Control+digit on macOS; the digit comes from event.code. Numpad is excluded
+// (Alt+numpad enters character codes on Windows). On macOS, Option+digit that types printable
+// ASCII (UK `#`, German `[`) keeps typing; AZERTY Alt+Digit1 reports `&` off macOS and still picks.
 function answerBoxShortcutDigit(event: globalThis.KeyboardEvent): number {
   if (event.metaKey || event.shiftKey) return Number.NaN;
+  const isMac = isMacPlatform(navigator.platform);
   const optionDigit = event.altKey && !event.ctrlKey;
-  const controlDigit = event.ctrlKey && !event.altKey && isMacPlatform(navigator.platform);
+  const controlDigit = event.ctrlKey && !event.altKey && isMac;
   if (!optionDigit && !controlDigit) return Number.NaN;
-  const match = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+  if (optionDigit && isMac && /^[!-/:-~]$/.test(event.key)) return Number.NaN;
+  const match = /^Digit([1-9])$/.exec(event.code);
   return match ? Number(match[1]) : Number.NaN;
 }
