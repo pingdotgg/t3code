@@ -248,30 +248,34 @@ export function ThreadRowsScreen() {
     lineTokens: ReadonlyArray<SidebarRowToken>,
   ): MenuItem[] => {
     const items: MenuItem[] = [];
+    // iOS shows each group as a section title; the untitled last group is a plain divider.
+    const formGroup = m(msg({ context: "menu section, how a thread row item is shown" })`Style`);
+    const orderGroup = m(msg({ context: "menu section, thread row item position" })`Order`);
+    const linesGroup = m(msg({ context: "menu section, thread row lines" })`Line`);
     const forms = sidebarRowItemForms(token.id);
     if (forms.length > 1) {
       for (const form of forms) {
         items.push({
           id: `form:${form}`,
           title: formLabel(form, m),
-          group: "form",
+          group: formGroup,
           on: (token.form ?? forms[0]) === form,
         });
       }
     }
     const position = lineTokens.findIndex((candidate) => candidate.key === token.key);
     if (position > 0) {
-      items.push({ id: "move:left", title: m(msg("Move left")), group: "order", on: false });
+      items.push({ id: "move:left", title: m(msg("Move left")), group: orderGroup, on: false });
     }
     if (position >= 0 && position < lineTokens.length - 1) {
-      items.push({ id: "move:right", title: m(msg("Move right")), group: "order", on: false });
+      items.push({ id: "move:right", title: m(msg("Move right")), group: orderGroup, on: false });
     }
     for (const targetLine of ["top", "middle", "bottom"] as const) {
       if (targetLine === line) continue;
       items.push({
         id: `line:${targetLine}`,
         title: m(msg`Move to ${{ line: lineLabels[targetLine] }}`),
-        group: "lines",
+        group: linesGroup,
         on: false,
       });
     }
@@ -279,7 +283,7 @@ export function ThreadRowsScreen() {
       items.push({
         id: "line:hidden",
         title: m(msg("Remove spacer")),
-        group: "remove",
+        group: "",
         destructive: true,
         on: false,
       });
@@ -287,7 +291,7 @@ export function ThreadRowsScreen() {
       items.push({
         id: "line:hidden",
         title: m(msg({ context: "verb, hide item from thread row" })`Hide`),
-        group: "remove",
+        group: "",
         on: false,
       });
     }
