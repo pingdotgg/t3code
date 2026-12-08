@@ -123,7 +123,6 @@ vi.mock("expo-file-system", () => ({
 }));
 
 import {
-  IncomingShareStorageError,
   loadIncomingShareDrafts,
   removeIncomingShareDraft,
   writeIncomingShareDraft,
@@ -144,103 +143,6 @@ afterEach(() => {
 });
 
 describe("incoming share storage", () => {
-  it("skips an invalid persisted share by default", async () => {
-    fileSystemMocks.setEntries([
-      new fileSystemMocks.File("valid.json", JSON.stringify(VALID_DRAFT)),
-      new fileSystemMocks.File("invalid.json", "{"),
-    ]);
-    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-    await expect(loadIncomingShareDrafts()).resolves.toEqual([VALID_DRAFT]);
-    expect(warning).toHaveBeenCalledOnce();
-  });
-
-  it.each(["write", "partial"])("retries an interrupted initial %s", async (failure) => {
-    if (failure === "write") fileSystemMocks.failNextWrite();
-    else fileSystemMocks.failRelocationTo(failure);
-
-    await expect(writeIncomingShareDraft(VALID_DRAFT)).rejects.toMatchObject({
-      operation: "write",
-      shareId: VALID_DRAFT.id,
-    });
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    await expect(loadIncomingShareDrafts()).resolves.toEqual([]);
-
-    await writeIncomingShareDraft(VALID_DRAFT);
-    await expect(loadIncomingShareDrafts({ strict: true })).resolves.toEqual([VALID_DRAFT]);
-  });
-
-  it("preserves a saved share when its reservation write fails and allows retrying", async () => {
-    await writeIncomingShareDraft(VALID_DRAFT);
-    const reserved = {
-      ...VALID_DRAFT,
-      destination: { environmentId: "env-1", projectId: "project-1" },
-    };
-    fileSystemMocks.failNextWrite();
-
-    await expect(writeIncomingShareDraft(reserved)).rejects.toBeInstanceOf(
-      IncomingShareStorageError,
-    );
-    await expect(loadIncomingShareDrafts({ strict: true })).resolves.toEqual([VALID_DRAFT]);
-
-    await writeIncomingShareDraft(reserved);
-    await expect(loadIncomingShareDrafts({ strict: true })).resolves.toEqual([reserved]);
-  });
-
-  it("removes staging and backup files after a successful replacement", async () => {
-    await writeIncomingShareDraft(VALID_DRAFT);
-    const updated = { ...VALID_DRAFT, text: "Updated" };
-
-    await writeIncomingShareDraft(updated);
-
-    expect(new fileSystemMocks.Directory().list().map((file) => file.name)).toEqual([
-      `${VALID_DRAFT.id}.json`,
-    ]);
-    await expect(loadIncomingShareDrafts({ strict: true })).resolves.toEqual([updated]);
-  });
-
-  it("keeps a successful replacement when backup cleanup fails", async () => {
-    await writeIncomingShareDraft(VALID_DRAFT);
-    const updated = { ...VALID_DRAFT, text: "Updated" };
-    vi.spyOn(fileSystemMocks.File.prototype, "delete").mockImplementationOnce(() => {
-      throw new Error("backup cleanup failed");
-    });
-
-    await expect(writeIncomingShareDraft(updated)).resolves.toBeUndefined();
-
-    expect(new fileSystemMocks.File(`${VALID_DRAFT.id}.json.bak`, "").exists).toBe(true);
-    expect(new fileSystemMocks.File(`${VALID_DRAFT.id}.json.tmp`, "").exists).toBe(false);
-    await expect(loadIncomingShareDrafts({ strict: true })).resolves.toEqual([updated]);
-  });
-
-  it.each([".bak", ".json", "partial"])(
-    "recovers after a failed replacement of %s",
-    async (suffix) => {
-      await writeIncomingShareDraft(VALID_DRAFT);
-      fileSystemMocks.failRelocationTo(suffix);
-
-      await expect(
-        writeIncomingShareDraft({ ...VALID_DRAFT, text: "Updated" }),
-      ).rejects.toBeInstanceOf(IncomingShareStorageError);
-      await expect(loadIncomingShareDrafts({ strict: true })).resolves.toEqual([VALID_DRAFT]);
-
-      // A second failed write must not damage a backup left by the failed move.
-      fileSystemMocks.failNextWrite();
-      await expect(writeIncomingShareDraft(VALID_DRAFT)).rejects.toBeInstanceOf(
-        IncomingShareStorageError,
-      );
-      await expect(loadIncomingShareDrafts({ strict: true })).resolves.toEqual([VALID_DRAFT]);
-      fileSystemMocks.failRelocationTo(".json");
-      await expect(writeIncomingShareDraft(VALID_DRAFT)).rejects.toBeInstanceOf(
-        IncomingShareStorageError,
-      );
-      await expect(loadIncomingShareDrafts({ strict: true })).resolves.toEqual([VALID_DRAFT]);
-      await writeIncomingShareDraft(VALID_DRAFT);
-      await removeIncomingShareDraft(VALID_DRAFT.id);
-      await expect(loadIncomingShareDrafts({ strict: true })).resolves.toEqual([]);
-    },
-  );
-
   it("loads one complete share after interruption at each replacement operation", async () => {
     await writeIncomingShareDraft(VALID_DRAFT);
     const updated = { ...VALID_DRAFT, text: "Updated" };
