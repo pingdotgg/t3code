@@ -1161,10 +1161,18 @@ export function VoiceModelsScreen() {
       <GroupedSection
         {...(modelsResult._tag === "Initial"
           ? { footer: m(msg("Loading models…")) }
-          : models.length === 0
+          : models.length === 0 && !AsyncResult.isFailure(modelsResult)
             ? { footer: m(msg("This environment has no models to list.")) }
             : {})}
       >
+        {AsyncResult.isFailure(modelsResult) && models.length === 0 ? (
+          <ActionRow
+            icon="arrow.clockwise"
+            title={m(msg("Could not load models · Retry"))}
+            disabled={modelsResult.waiting}
+            onPress={refreshModels}
+          />
+        ) : null}
         {models.map((model) => {
           const percent =
             model.state === "downloading" || model.state === "verifying"

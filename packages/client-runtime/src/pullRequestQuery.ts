@@ -235,23 +235,22 @@ export function applyPullRequestFilterChange(
   const shown = pullRequestMenuFilters(typed, menuFilters);
   const changed = (key: MenuQualifier) =>
     (key === "author" ? menuAuthor(next.author) : next[key]) !== shown[key];
-  const replaced = MENU_QUALIFIERS.filter((key) => typed[key] !== undefined && changed(key));
+  // Not just `typed`: two different typed authors parse to no author, yet still need replacing.
+  const replaced = MENU_QUALIFIERS.filter(changed);
   const removes = (token: string) => {
     const filters = parsePullRequestQuery(token).filters;
     return replaced.some((key) => filters[key] !== undefined);
   };
+  const cuts = [...query.matchAll(QUERY_TOKEN)].filter((match) => removes(match[0]));
   return {
     // Cut by source span so text the tokenizer skips, like an unclosed quote, stays as typed.
     query:
-      replaced.length === 0
+      cuts.length === 0
         ? query
-        : [...query.matchAll(QUERY_TOKEN)]
+        : cuts
             .reduceRight(
               (rest, match) =>
-                removes(match[0])
-                  ? rest.slice(0, match.index) +
-                    rest.slice(match.index + match[0].length).trimStart()
-                  : rest,
+                rest.slice(0, match.index) + rest.slice(match.index + match[0].length).trimStart(),
               query,
             )
             .trim(),
