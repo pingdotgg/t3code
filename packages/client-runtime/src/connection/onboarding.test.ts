@@ -33,6 +33,7 @@ import {
   AVAILABLE_CONNECTION_STATE,
   BearerConnectionTarget,
   ConnectionBlockedError,
+  type ConnectionTarget,
   type NetworkStatus,
   type PreparedConnection,
   PrimaryConnectionTarget,
@@ -699,6 +700,23 @@ describe("pairing directly over T3 Connect", () => {
       }),
     ),
   };
+  // Paired by hand, so its session is not T3 Connect's to hand out.
+  const MANUAL = {
+    target: new BearerConnectionTarget({
+      environmentId: PAIRED_ENVIRONMENT_ID,
+      label: "Paired environment",
+      connectionId: "bearer:manual",
+    }),
+    profile: Option.some(
+      new BearerConnectionProfile({
+        connectionId: "bearer:manual",
+        environmentId: PAIRED_ENVIRONMENT_ID,
+        label: "Paired environment",
+        httpBaseUrl: "https://paired.example.test/",
+        wsBaseUrl: "wss://paired.example.test/",
+      }),
+    ),
+  };
   const descriptor = (environmentId: string, sessionKeyPairing: boolean) => ({
     environmentId: EnvironmentId.make(environmentId),
     label: "Paired environment",
@@ -718,6 +736,8 @@ describe("pairing directly over T3 Connect", () => {
     /** The environment the found address answers as. */
     readonly answersAs?: string;
     readonly sessionKeyPairing?: boolean;
+    /** The route the live session uses; T3 Connect unless set. */
+    readonly activeTarget?: ConnectionTarget;
   }) =>
     Effect.gen(function* () {
       const entries = yield* SubscriptionRef.make<
@@ -726,7 +746,12 @@ describe("pairing directly over T3 Connect", () => {
         new Map([
           [
             PAIRED_ENVIRONMENT_ID,
-            { target: RELAY, profile: Option.none(), alternateRoutes: [LEARNED], enabled: true },
+            {
+              target: RELAY,
+              profile: Option.none(),
+              alternateRoutes: [LEARNED, MANUAL],
+              enabled: true,
+            },
           ],
         ]),
       );
@@ -741,7 +766,7 @@ describe("pairing directly over T3 Connect", () => {
             httpBaseUrl: "https://tunnel.example.test/",
             socketUrl: "wss://tunnel.example.test/ws",
             httpAuthorization: null,
-            target: RELAY,
+            target: options.activeTarget ?? RELAY,
             descriptor: descriptor("environment-paired", options.sessionKeyPairing ?? true),
           }),
         ),
@@ -860,6 +885,20 @@ describe("pairing directly over T3 Connect", () => {
         "https://tunnel.example.test/api/auth/pairing-links/revoke",
       ]);
       expect(calls[2]?.body).toEqual({ id: "link-1" });
+      expect(registered).toEqual([]);
+    }),
+  );
+
+  it.effect("mints nothing over a session T3 Connect did not issue", () =>
+    Effect.gen(function* () {
+      const calls: Array<{ readonly url: string; readonly body: unknown }> = [];
+      const registered: Array<ConnectionRegistration> = [];
+      const error = yield* run({ calls, registered, activeTarget: MANUAL.target }).pipe(
+        Effect.flip,
+      );
+
+      expect(error.message).toContain("through T3 Connect");
+      expect(calls).toEqual([]);
       expect(registered).toEqual([]);
     }),
   );

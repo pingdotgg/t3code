@@ -28,6 +28,7 @@ import {
   isPairedOverConnect,
   isRelayLearnedRoute,
   pendingRouteOrder,
+  signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
@@ -72,7 +73,9 @@ export function EnvironmentRoutesList({
   const pairDirectly = useAtomCommand(pairRouteDirectly, "Pair directly");
   // A code is minted over the live session, on a host that can bind it to this device.
   const canMintDirectPairing =
-    activeRouteId !== null &&
+    signsInThroughConnect(
+      routes.find((route) => connectionRouteId(route.target) === activeRouteId),
+    ) &&
     prepared._tag === "Some" &&
     ConnectionOnboarding.supportsDirectPairing(prepared.value.descriptor);
   const sensors = useSensors(

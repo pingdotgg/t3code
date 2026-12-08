@@ -13962,5 +13962,6 @@
   "ef47854ab3206640": "Association…",
   "38d7dab5d4d934bd": "Associer directement",
   "7bbcf4dd7749747d": "Associé via T3 Connect",
-  "587f85ead973409c": [["address"], " · associé via T3 Connect"]
+  "587f85ead973409c": [["address"], " · associé via T3 Connect"],
+  "4d46008614db6682": "Connectez-vous à cet environnement via T3 Connect avant de l’associer directement."
 }

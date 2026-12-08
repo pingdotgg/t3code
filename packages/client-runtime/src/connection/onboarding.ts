@@ -57,6 +57,7 @@ import {
   connectionRoutes,
   isRelayLearnedRoute,
   routeEntry,
+  signsInThroughConnect,
   sshTargetKey,
 } from "./routes.ts";
 
@@ -269,12 +270,10 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
   function* (input: DirectPairingInput) {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const saved = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
-    const route =
-      saved === undefined
-        ? undefined
-        : connectionRoutes(saved).find(
-            (candidate) => connectionRouteId(candidate.target) === input.routeId,
-          );
+    const savedRoutes = saved === undefined ? [] : connectionRoutes(saved);
+    const route = savedRoutes.find(
+      (candidate) => connectionRouteId(candidate.target) === input.routeId,
+    );
     const learned = route === undefined ? null : Option.getOrNull(route.profile);
     if (
       route === undefined ||
@@ -293,6 +292,14 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
           reason: "endpoint-unavailable",
           ...translatableDetail(msg("Connect to this environment before pairing directly.")),
         });
+      }
+      const active = savedRoutes.find(
+        (candidate) => connectionRouteId(candidate.target) === connectionRouteId(prepared.target),
+      );
+      if (!signsInThroughConnect(active)) {
+        return yield* directPairingError(
+          msg("Connect to this environment through T3 Connect before pairing directly."),
+        );
       }
       if (!supportsDirectPairing(prepared.descriptor)) {
         return yield* directPairingError(

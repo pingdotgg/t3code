@@ -10,6 +10,7 @@ import {
   isLearned,
   isPairedOverConnect,
   isRelayLearnedRoute,
+  signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -85,7 +86,7 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
   const refused = new Set(presentation?.refusedRouteIds ?? []);
   // A code is minted over the live session, on a host that can bind it to this device.
   const canMintDirectPairing =
-    activeId !== null &&
+    signsInThroughConnect(routes.find((route) => connectionRouteId(route.target) === activeId)) &&
     Option.isSome(prepared) &&
     ConnectionOnboarding.supportsDirectPairing(prepared.value.descriptor);
   const pairDirectly = (route: ConnectionRoute) => {

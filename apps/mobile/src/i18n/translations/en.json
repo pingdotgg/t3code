@@ -13702,5 +13702,6 @@
   "ef47854ab3206640": "Pairing…",
   "38d7dab5d4d934bd": "Pair directly",
   "7bbcf4dd7749747d": "Paired over T3 Connect",
-  "587f85ead973409c": [["address"], " · paired over T3 Connect"]
+  "587f85ead973409c": [["address"], " · paired over T3 Connect"],
+  "4d46008614db6682": "Connect to this environment through T3 Connect before pairing directly."
 }

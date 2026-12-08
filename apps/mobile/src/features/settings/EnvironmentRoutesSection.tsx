@@ -16,6 +16,7 @@ import {
   isPairedOverConnect,
   isRelayLearnedRoute,
   pendingRouteOrder,
+  signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
 import {
@@ -98,7 +99,9 @@ export function EnvironmentRoutesSection({
     connected && Option.isSome(prepared) ? connectionRouteId(prepared.value.target) : null;
   // A code is minted over the live session, on a host that can bind it to this device.
   const canMintDirectPairing =
-    activeRouteId !== null &&
+    signsInThroughConnect(
+      routes.find((route) => connectionRouteId(route.target) === activeRouteId),
+    ) &&
     Option.isSome(prepared) &&
     ConnectionOnboarding.supportsDirectPairing(prepared.value.descriptor);
 
