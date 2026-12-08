@@ -4,10 +4,7 @@ import * as Option from "effect/Option";
 
 const DATABASE_FILE_SUFFIXES = ["", "-wal", "-shm"] as const;
 
-/**
- * Strips group/other permissions from an existing SQLite database and any WAL/SHM sidecars.
- * Preserves owner bits (e.g. a user-chosen 0400) and skips files that are already owner-only.
- */
+/** Strips group/other bits on the database and WAL/SHM sidecars while keeping owner bits (e.g. 0400). */
 export const restrictDatabaseFilePermissions = Effect.fn(
   "Persistence.restrictDatabaseFilePermissions",
 )(function* (fs: FileSystem.FileSystem, dbPath: string) {
@@ -35,22 +32,22 @@ export const restrictDatabaseFilePermissions = Effect.fn(
 });
 
 /**
- * Ensures the main SQLite file exists with mode 0600 before opening so SQLite creates its
- * `-wal` and `-shm` sidecars with the same owner-only mode instead of the process umask default.
+ * Ensures the main SQLite file exists with mode 0600 before opening (following dangling symlinks
+ * the same way SQLite does) so SQLite creates its `-wal` and `-shm` sidecars owner-only too.
  */
 export const ensurePrivateDatabaseFiles = Effect.fn("Persistence.ensurePrivateDatabaseFiles")(
   function* (fs: FileSystem.FileSystem, dbPath: string) {
     if (dbPath === ":memory:") return;
-    yield* Effect.scoped(fs.open(dbPath, { flag: "wx", mode: 0o600 })).pipe(
-      Effect.asVoid,
-      Effect.catchIf(
-        (error) => error.reason._tag === "AlreadyExists",
-        () => Effect.void,
-      ),
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not pre-create private database file.", { path: dbPath, cause }),
-      ),
-    );
+    // Skip open when the target already exists (avoiding POSIX lock release on existing fds);
+    // `exists` follows symlinks so a dangling symlink still pre-creates its target with 0600.
+    if (!(yield* fs.exists(dbPath).pipe(Effect.orElseSucceed(() => false)))) {
+      yield* Effect.scoped(fs.open(dbPath, { flag: "a", mode: 0o600 })).pipe(
+        Effect.asVoid,
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not pre-create private database file.", { path: dbPath, cause }),
+        ),
+      );
+    }
     yield* restrictDatabaseFilePermissions(fs, dbPath);
   },
 );
