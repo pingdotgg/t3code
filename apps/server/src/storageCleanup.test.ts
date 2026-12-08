@@ -1485,6 +1485,73 @@ it.live("keeps unpushed submodule history after checkout and deinitialization", 
 );
 
 describe("subagent worktree ownership", () => {
+  it.effect.each(["merged", "merged-no-remote", "unchanged", "dirty", "unmerged"] as const)(
+    "checks a settled subagent against an ancestor's local feature branch (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeAfterDays: null,
+          worktreeSettledAfterDays: 7,
+          worktreeOnMerge: scenario !== "unchanged",
+          worktreeUnchanged: scenario === "unchanged",
+        });
+        const { repo, worktree, command, fs } = fixture;
+        if (scenario === "merged") {
+          const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+          yield* command(remote, ["init", "--bare", "-b", "main"]);
+          yield* command(repo, ["remote", "add", "origin", remote]);
+          yield* command(repo, ["push", "origin", "main"]);
+        }
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "subagent work\n");
+        yield* command(worktree, ["commit", "-am", "subagent work"]);
+        const head = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+        yield* command(repo, ["branch", "parent-feature", "main"]);
+        if (scenario !== "unmerged") {
+          yield* command(repo, ["switch", "parent-feature"]);
+          yield* command(repo, ["merge", "--no-ff", "-m", "merge subagent", "feature"]);
+          yield* command(repo, ["switch", "main"]);
+        }
+        if (scenario === "dirty")
+          yield* fs.writeFileString(`${worktree}/tracked.txt`, "uncommitted work\n");
+        const parent = shell({ branch: "parent-feature", settledAt: at(-DAY_MS) });
+        const intermediate = shell({
+          id: ThreadId.make("intermediate"),
+          branch: "missing-intermediate-branch",
+          lineage: {
+            parentThreadId: parent.id,
+            rootThreadId: parent.id,
+            relationshipToParent: "subagent",
+          },
+        });
+        const child = shell({
+          id: ThreadId.make("child"),
+          branch: "feature",
+          worktreePath: worktree,
+          latestRunCompletedAt: at(-2 * DAY_MS),
+          lineage: {
+            parentThreadId: intermediate.id,
+            rootThreadId: parent.id,
+            relationshipToParent: "subagent",
+          },
+        });
+        fixture.setThreads([child, intermediate, parent]);
+
+        const report = yield* fixture.service.runNow;
+        const entry = report.entries.find((item) => item.threadId === child.id);
+        const removed =
+          scenario === "merged" || scenario === "merged-no-remote" || scenario === "unchanged";
+        expect(entry?.outcome).toBe(removed ? "removed" : "kept");
+        if (removed) expect(entry?.reason).toBe("Work is on the parent branch");
+        if (scenario === "dirty") expect(entry?.reason).toBe("Has uncommitted changes (1 file)");
+        expect(yield* fs.exists(worktree)).toBe(!removed);
+        expect((yield* command(repo, ["rev-parse", "refs/heads/feature"])).stdout.trim()).toBe(
+          head,
+        );
+      }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
   it.effect.each([
     "child",
     "grandchild",
