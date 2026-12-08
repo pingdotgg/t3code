@@ -1121,6 +1121,8 @@ const layerMakeServer = Layer.unwrap(
           if (published) {
             hasPublished = true;
             lastPublishedFailure = failure;
+          } else {
+            hasPublished = false;
           }
           return published;
         });

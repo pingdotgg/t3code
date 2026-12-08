@@ -3,7 +3,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, type ServerDirectEndpoint } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type ServerDirectEndpoint,
+  type TailscaleServeFailure,
+} from "@t3tools/contracts";
 import { it as effectIt } from "@effect/vitest";
 import type * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
@@ -443,19 +447,16 @@ describe("DirectEndpoints Tailscale Serve", () => {
 
         let attempt = 0;
         let serveActive = false;
-        const firstDone = yield* Deferred.make<void>();
-        const secondDone = yield* Deferred.make<void>();
 
         const spawnerLayer = Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) =>
-            Effect.gen(function* () {
+            Effect.sync(() => {
               const args = command._tag === "StandardCommand" ? command.args : [];
               if (args[0] === "serve" && args[1] === "status") {
                 attempt += 1;
                 // Attempt 1: Tailscale daemon not up yet (reboot/login race).
                 if (attempt === 1) {
-                  yield* Deferred.succeed(firstDone, undefined);
                   return makeHandle({
                     exitCode: 1,
                     stderr: "failed to connect to local tailscaled: connection refused",
@@ -478,7 +479,6 @@ describe("DirectEndpoints Tailscale Serve", () => {
               if (args[0] === "serve" && args[1] === "--bg") {
                 // Attempt 2: permission denied (user not operator yet).
                 if (attempt === 2) {
-                  yield* Deferred.succeed(secondDone, undefined);
                   return makeHandle({
                     exitCode: 1,
                     stderr: "sending serve config: Access denied: serve config denied",
@@ -511,12 +511,18 @@ describe("DirectEndpoints Tailscale Serve", () => {
 
         const service = yield* DirectEndpoints.make.pipe(Effect.provide(baseLayer));
         const streamedEndpoints = yield* Queue.unbounded<ReadonlyArray<ServerDirectEndpoint>>();
+        const streamedFailures = yield* Queue.unbounded<TailscaleServeFailure | undefined>();
         yield* service.streamDirectEndpoints.pipe(
           Stream.runForEach((endpoints) => Queue.offer(streamedEndpoints, endpoints)),
           Effect.forkScoped,
         );
-        // Drain the initial empty emission before recovery.
+        yield* service.streamTailscaleServeFailure.pipe(
+          Stream.runForEach((failure) => Queue.offer(streamedFailures, failure)),
+          Effect.forkScoped,
+        );
+        // Drain the initial emissions before starting the Serve manager.
         expect(yield* Queue.take(streamedEndpoints)).toEqual([]);
+        expect(yield* Queue.take(streamedFailures)).toBeUndefined();
 
         const scope = yield* Scope.make("sequential");
         yield* manageTailscaleServe({
@@ -525,8 +531,10 @@ describe("DirectEndpoints Tailscale Serve", () => {
           onFailure: service.reportTailscaleServe,
         }).pipe(Scope.provide(scope), Effect.provide(baseLayer));
 
-        yield* Deferred.await(firstDone);
-        yield* TestClock.adjust("0 millis");
+        expect(yield* Queue.take(streamedFailures)).toEqual({
+          reason: "not-running",
+          servePort: 443,
+        });
         expect(yield* service.getTailscaleServeFailure).toEqual({
           reason: "not-running",
           servePort: 443,
@@ -534,8 +542,10 @@ describe("DirectEndpoints Tailscale Serve", () => {
 
         // First retry after 5s hits permission-denied and updates the failure reason.
         yield* TestClock.adjust("5 seconds");
-        yield* Deferred.await(secondDone);
-        yield* TestClock.adjust("0 millis");
+        expect(yield* Queue.take(streamedFailures)).toEqual({
+          reason: "permission-denied",
+          servePort: 443,
+        });
         expect(yield* service.getTailscaleServeFailure).toEqual({
           reason: "permission-denied",
           servePort: 443,
@@ -543,6 +553,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
 
         // Second retry after 10s succeeds, clears the failure, and publishes the endpoint.
         yield* TestClock.adjust("10 seconds");
+        expect(yield* Queue.take(streamedFailures)).toBeUndefined();
         const publishedEndpoints = yield* Queue.take(streamedEndpoints);
         expect(publishedEndpoints).toEqual([
           { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
@@ -590,6 +601,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
     () =>
       Effect.gen(function* () {
         let probeStatus = 502;
+        let probeCalls = 0;
         const staleProbeStarted = yield* Deferred.make<void>();
         const releaseStaleProbe = yield* Deferred.make<void>();
         let holdNextProbe = false;
@@ -604,6 +616,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
                 HttpClient.HttpClient,
                 HttpClient.make((request) =>
                   Effect.gen(function* () {
+                    probeCalls += 1;
                     if (holdNextProbe) {
                       holdNextProbe = false;
                       yield* Deferred.succeed(staleProbeStarted, undefined);
@@ -689,6 +702,41 @@ describe("DirectEndpoints Tailscale Serve", () => {
         // After takeover clears and identity verification succeeds, the URL is restored and failure cleared.
         yield* service.reportTailscaleServe(undefined);
         expect(yield* Queue.take(streamedEndpoints)).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
+        expect(yield* service.getTailscaleServeFailure).toBeUndefined();
+
+        // Healthy ticks with a cached URL and no recorded failure skip redundant HTTPS probes.
+        const probesBeforeHealthyTick = probeCalls;
+        yield* service.reportTailscaleServe(undefined);
+        expect(probeCalls).toBe(probesBeforeHealthyTick);
+
+        // A recorded non-takeover failure forces HTTPS re-verification even with a cached URL;
+        // if HTTPS returns 502, withdraw the cached URL and retain an unknown diagnostic.
+        yield* service.reportTailscaleServe({ reason: "not-running", servePort: 443 });
+        probeStatus = 502;
+        yield* service.reportTailscaleServe(undefined);
+        expect(yield* service.resolveAvailable()).toEqual([]);
+        expect(yield* service.getTailscaleServeFailure).toEqual({
+          reason: "unknown",
+          servePort: 443,
+        });
+        expect(yield* Queue.take(streamedEndpoints)).toEqual([]);
+
+        // Once HTTPS returns 200 again, recovery restores the URL and clears the failure.
+        probeStatus = 200;
+        yield* service.reportTailscaleServe(undefined);
+        expect(yield* Queue.take(streamedEndpoints)).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
+        expect(yield* service.getTailscaleServeFailure).toBeUndefined();
+
+        // Even when HTTPS is already 200 after a failure with a cached URL, re-verify before clearing.
+        yield* service.reportTailscaleServe({ reason: "not-running", servePort: 443 });
+        const probesBeforeReverify = probeCalls;
+        yield* service.reportTailscaleServe(undefined);
+        expect(probeCalls).toBe(probesBeforeReverify + 1);
+        expect(yield* service.resolveAvailable()).toEqual([
           { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
         ]);
         expect(yield* service.getTailscaleServeFailure).toBeUndefined();

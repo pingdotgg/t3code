@@ -274,14 +274,23 @@ export const make = Effect.gen(function* () {
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
     // Order by probe start time so a slower pre-recovery probe cannot clear a newer result.
-    if (probeSeq >= latestServeProbeSeq) {
-      latestServeProbeSeq = probeSeq;
-      const currentServed = yield* SubscriptionRef.get(servedEndpoint);
-      if (!sameServedEndpoint(currentServed, servedUrl)) {
-        yield* SubscriptionRef.set(servedEndpoint, servedUrl);
+    const applied = yield* SubscriptionRef.modify(servedEndpoint, (currentServed) => {
+      if (probeSeq < latestServeProbeSeq) {
+        return [false, currentServed] as const;
       }
+      latestServeProbeSeq = probeSeq;
+      return [
+        true,
+        sameServedEndpoint(currentServed, servedUrl) ? currentServed : servedUrl,
+      ] as const;
+    });
+    if (applied) {
       if (Option.isSome(servedUrl)) {
-        yield* recordTailscaleServeFailure(undefined);
+        yield* SubscriptionRef.modify(tailscaleServeFailure, (currentFailure) =>
+          probeSeq < latestServeProbeSeq
+            ? ([undefined, currentFailure] as const)
+            : ([undefined, undefined] as const),
+        );
       }
       return { applied: true, verified: Option.isSome(servedUrl) } as const;
     }
@@ -313,8 +322,8 @@ export const make = Effect.gen(function* () {
       yield* recordTailscaleServeFailure(undefined);
       return;
     }
-    if (Option.isSome(yield* SubscriptionRef.get(servedEndpoint))) {
-      yield* recordTailscaleServeFailure(undefined);
+    const currentFailure = yield* SubscriptionRef.get(tailscaleServeFailure);
+    if (currentFailure === undefined && Option.isSome(yield* SubscriptionRef.get(servedEndpoint))) {
       return;
     }
     // Verify the HTTPS route as this server before clearing failure state or advertising.

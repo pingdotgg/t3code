@@ -2180,7 +2180,11 @@ it.effect(
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolveAvailable: () => Effect.succeed(bound),
-          resolve: () => Deferred.await(finishDirect).pipe(Effect.as(endpoints)),
+          resolve: () =>
+            Deferred.await(finishDirect).pipe(
+              Effect.tap(() => SubscriptionRef.set(directEndpointsRef, endpoints)),
+              Effect.as(endpoints),
+            ),
           streamDirectEndpoints: SubscriptionRef.changes(directEndpointsRef),
           getTailscaleServeFailure: SubscriptionRef.get(tailscaleFailureRef),
           streamTailscaleServeFailure: SubscriptionRef.changes(tailscaleFailureRef),
@@ -2318,6 +2322,148 @@ it.effect(
         payload: { directEndpoints: recoveredEndpoints },
       });
       yield* acknowledge;
+
+      yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.fresh(layerConfigSources),
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+          Layer.mock(ServerBrowser.ServerBrowser)({}),
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "subscribeServerConfig does not let a stale settled discovery restore an endpoint already cleared on the live stream",
+  () =>
+    Effect.gen(function* () {
+      const streamObserved = yield* Deferred.make<void>();
+      const finishStaleDiscovery = yield* Deferred.make<void>();
+      const staleEndpoints: ReadonlyArray<ServerDirectEndpoint> = [
+        { kind: "tailnet" as const, httpBaseUrl: "https://stale.ts.net/" },
+      ];
+      const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const directEndpointsRef = yield* SubscriptionRef.make<ReadonlyArray<ServerDirectEndpoint>>(
+        [],
+      );
+      const tailscaleFailureRef = yield* SubscriptionRef.make<TailscaleServeFailure | undefined>(
+        undefined,
+      );
+      const configRpcServices = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          resolveAvailableEditors: () => Effect.succeed([]),
+          resolveSettledAvailableEditors: () => Effect.succeed([]),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+          resolveSettledFileManagerRevealKind: () => Effect.undefined,
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+          streamChanges: Stream.never,
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+          resolveTargets: () => Effect.succeed([]),
+          resolveSettledTargets: () => Effect.succeed([]),
+        }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          resolveAvailable: () => Effect.succeed([]),
+          resolve: () => Deferred.await(finishStaleDiscovery).pipe(Effect.as(staleEndpoints)),
+          streamDirectEndpoints: SubscriptionRef.changes(directEndpointsRef).pipe(
+            Stream.tap(() => Deferred.succeed(streamObserved, undefined)),
+          ),
+          getTailscaleServeFailure: SubscriptionRef.get(tailscaleFailureRef),
+          streamTailscaleServeFailure: SubscriptionRef.changes(tailscaleFailureRef),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: process.cwd(),
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("config-stale-settled-test"),
+            label: "Config stale settled test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "config-stale-settled-test-session",
+            }),
+        }),
+      );
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsSubscribeServerConfigRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Chunk"
+              ? Effect.forEach(response.values, (event) => Queue.offer(responses, event), {
+                  discard: true,
+                })
+              : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("config-stale-settled-test"),
+              subject: "config-stale-settled-test",
+              method: "browser-session-cookie",
+              scopes: [],
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(configRpcServices)),
+        ),
+      );
+      const requestId = RpcMessage.RequestId("config-stale-settled");
+      const acknowledge = server.write(0, { _tag: "Ack", requestId });
+      yield* server.write(0, {
+        _tag: "Request",
+        id: requestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: { discoveryDeltas: true },
+        headers: Headers.empty,
+      });
+
+      const snapshot = yield* Queue.take(responses);
+      if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+      assert.deepEqual(snapshot.config.directEndpoints, []);
+      yield* acknowledge;
+
+      // Live stream emits [] (matching the initial snapshot); flush one config event so mapAccum
+      // processes that stream observation before the slower settled discovery resolves with stale URL.
+      yield* Deferred.await(streamObserved);
+      yield* SubscriptionRef.set(tailscaleFailureRef, { reason: "not-running", servePort: 443 });
+      assert.deepEqual(yield* Queue.take(responses), {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { tailscaleServeFailure: { reason: "not-running", servePort: 443 } },
+      });
+      yield* acknowledge;
+
+      yield* Deferred.succeed(finishStaleDiscovery, undefined);
+
+      // Emit a subsequent failure update to flush the stream and prove the stale URL was dropped.
+      yield* SubscriptionRef.set(tailscaleFailureRef, { reason: "unknown", servePort: 443 });
+      const nextEvent = yield* Queue.take(responses);
+      assert.deepEqual(nextEvent, {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { tailscaleServeFailure: { reason: "unknown", servePort: 443 } },
+      });
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
     }).pipe(

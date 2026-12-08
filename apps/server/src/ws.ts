@@ -454,19 +454,19 @@ const withLateConfigDiscovery = <E, R>(
   );
 
   const lateDirectEndpoints = Stream.merge(
-    Stream.fromEffect(directEndpoints.resolve()).pipe(
-      Stream.catchCause(() => Stream.empty),
-      Stream.map((endpoints) => ({
-        type: "directEndpointsResolved" as const,
-        source: "settled" as const,
-        endpoints,
-      })),
-    ),
     directEndpoints.streamDirectEndpoints.pipe(
       Stream.catchCause(() => Stream.empty),
       Stream.map((endpoints) => ({
         type: "directEndpointsResolved" as const,
         source: "stream" as const,
+        endpoints,
+      })),
+    ),
+    Stream.fromEffect(directEndpoints.resolve()).pipe(
+      Stream.catchCause(() => Stream.empty),
+      Stream.map((endpoints) => ({
+        type: "directEndpointsResolved" as const,
+        source: "settled" as const,
         endpoints,
       })),
     ),
@@ -539,14 +539,14 @@ const withLateConfigDiscovery = <E, R>(
             ];
           }
           case "directEndpointsResolved": {
+            if (event.source === "stream") {
+              streamUpdatedDirectEndpoints = true;
+            }
             if (event.source === "settled" && streamUpdatedDirectEndpoints) {
               return [current, []];
             }
             if (JSON.stringify(current.directEndpoints ?? []) === JSON.stringify(event.endpoints)) {
               return [current, []];
-            }
-            if (event.source === "stream") {
-              streamUpdatedDirectEndpoints = true;
             }
             const next = { ...current, directEndpoints: event.endpoints };
             return [

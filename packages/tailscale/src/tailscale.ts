@@ -775,7 +775,6 @@ const classifyTailscaleServeError = (
 ): TailscaleServeFailure => {
   if (error._tag === "TailscaleServeHttpsDisabledError")
     return { reason: "https-disabled", servePort };
-  if (error._tag === "TailscaleCommandSpawnError") return { reason: "not-running", servePort };
   if (error._tag === "TailscaleCommandExitError") {
     switch (error.stderrDiagnostic) {
       case "permission-denied":
