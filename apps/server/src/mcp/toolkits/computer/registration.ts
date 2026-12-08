@@ -1,7 +1,7 @@
 import type { McpSchema } from "effect/ai";
 import type * as ComputerUse from "../../../computerUse/ComputerUse.ts";
 import type { NativeSnapshot } from "../../../computerUse/protocol.ts";
-import { formatChanges, formatSnapshot } from "../../../computerUse/snapshotTree.ts";
+import { changeLines, formatChanges, formatSnapshot } from "../../../computerUse/snapshotTree.ts";
 
 type Content = McpSchema.CallToolResult["content"][number];
 
@@ -21,6 +21,10 @@ const imageContent = (observation: ComputerUse.Observation): Content[] =>
       ]
     : [];
 const SENT_BACK = "The app came forward on its own and was sent back; the user's app is in front.";
+// macOS fires hover tracking (NSTrackingArea) only for the window under the real pointer, so
+// posted moves never reach it; Chromium and most controls depend on it.
+const UNSEEN_HOVER =
+  "Nothing changed after the hover. A background hover reaches only apps that accept posted pointer moves; Chrome, Electron apps and most Mac controls show hover effects only under the user's real pointer. To reveal a hover-only control, click the hover area if a click there is harmless, or use foreground: true while the app is in front.";
 
 const observationContent = (observation: ComputerUse.Observation): Content[] => [
   {
@@ -56,6 +60,13 @@ function actionContent(result: ComputerUse.ActResult, full: boolean): Content[] 
   if (result.error)
     lines.push(`Step ${result.completed.length + 1} stopped the batch: ${result.error.message}`);
   if (result.snapshotError) lines.push(`No fresh snapshot: ${result.snapshotError.message}`);
+  if (
+    result.postedHover &&
+    result.before &&
+    result.snapshot &&
+    changeLines(result.before, result.snapshot).length === 0
+  )
+    lines.push(UNSEEN_HOVER);
   return result.snapshot
     ? [
         {

@@ -205,6 +205,8 @@ export type ActResult = {
   readonly completed: ReadonlyArray<
     NonNullable<Extract<WorkerResponse, { ok: true }>["via"]> | "wait"
   >;
+  /** A hover reached the app as posted pointer moves, which only some apps act on. */
+  readonly postedHover?: true;
   /** Why the batch stopped early. Later steps did not run. */
   readonly error?: StepFailure;
   /** The app after the batch, viewed the same way as the snapshot it started from. */
@@ -461,6 +463,7 @@ const make = Effect.gen(function* () {
                 )
                   receipts.delete(id);
               const completed: ActResult["completed"][number][] = [];
+              let postedHover = false;
               let error: ComputerUseError | undefined;
               for (const step of steps) {
                 // Turning computer use off, or removing the app, stops the rest of a batch.
@@ -495,6 +498,11 @@ const make = Effect.gen(function* () {
                 const dropped = step.drop ?? (action.kind === "drag" ? step.screen?.to : undefined);
                 if (dropped) yield* cursor.point(caller, { kind: "move" }, dropped);
                 completed.push(outcome.success.via ?? "accessibility");
+                if (
+                  (action.kind === "move" || action.kind === "move_at") &&
+                  outcome.success.via === "pointer_event"
+                )
+                  postedHover = true;
               }
               const options = { ...receipt.options, offset: 0 };
               const includeImage = input.includeImage ?? false;
@@ -516,6 +524,7 @@ const make = Effect.gen(function* () {
               return {
                 total: steps.length,
                 completed,
+                ...(postedHover ? { postedHover: true as const } : {}),
                 ...(error ? { error: stepFailure(error) } : {}),
                 ...(Result.isSuccess(after)
                   ? {

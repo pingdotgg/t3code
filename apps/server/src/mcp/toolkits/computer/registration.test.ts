@@ -59,6 +59,8 @@ const layerComputerUse = (calls: WorkerRequest[], failingAction?: number) =>
               calls.filter((call) => call.kind === "action").length === failingAction
             )
               return { ok: false as const, code: "input_requires_foreground" as const };
+            if (request.kind === "action" && request.action.kind === "move")
+              return { ok: true as const, via: "pointer_event" as const };
             return request.kind !== "snapshot"
               ? { ok: true as const }
               : {
@@ -258,3 +260,36 @@ it.effect("tells the agent why a step stopped the batch, with the app as it is n
     Effect.provide(layerTest(calls, 2)),
   );
 });
+
+it.effect(
+  "says when a hover posted in the background changed nothing, and what to do instead",
+  () => {
+    const calls: WorkerRequest[] = [];
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const act = (snapshotText: string, steps: ReadonlyArray<Record<string, unknown>>) =>
+        server
+          .callTool({
+            name: "computer_action",
+            arguments: { snapshotId: /snapshotId=([\w-]+)/.exec(snapshotText)![1], steps },
+          })
+          .pipe(Effect.map((result) => (result.content[0] as { text: string }).text));
+      const shot = yield* server.callTool({
+        name: "computer_snapshot",
+        arguments: { app: "Calculator" },
+      });
+      const hovered = yield* act((shot.content[0] as { text: string }).text, [
+        { ref: 1, action: "hover" },
+      ]);
+      expect(hovered).toContain("No changes since the snapshot you acted on.");
+      expect(hovered).toContain("only under the user's real pointer");
+      // A click delivered through accessibility is not a hover, so it gets no note.
+      const clicked = yield* act(hovered, [{ ref: 1, action: "click" }]);
+      expect(clicked).not.toContain("real pointer");
+    }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+      Effect.provideService(McpSchema.McpServerClient, client),
+      Effect.provide(layerTest(calls)),
+    );
+  },
+);

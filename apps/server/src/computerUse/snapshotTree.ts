@@ -277,11 +277,7 @@ function parentRefs(elements: readonly ElementTarget[]) {
  * elements in tree order, then the refs that are gone, then refs that only moved or resized under
  * the same parent, so content reflowing a few pixels doesn't turn everything below into `~` lines.
  */
-export function formatChanges(
-  previous: NativeSnapshot,
-  snapshot: NativeSnapshot,
-  snapshotId: string,
-): string {
+export function changeLines(previous: NativeSnapshot, snapshot: NativeSnapshot): string[] {
   const before = new Map(previous.elements.map((element) => [element.ref, element]));
   const parentsBefore = parentRefs(previous.elements);
   const parentsAfter = parentRefs(snapshot.elements);
@@ -307,6 +303,15 @@ export function formatChanges(
   if (moved.length) lines.push(`moved: ${refRanges(moved)}`);
   const menus = snapshot.menus?.join(" | ") ?? "";
   if (menus !== (previous.menus?.join(" | ") ?? "")) lines.unshift(`menus: ${menus || "none"}`);
+  return lines;
+}
+
+export function formatChanges(
+  previous: NativeSnapshot,
+  snapshot: NativeSnapshot,
+  snapshotId: string,
+): string {
+  const lines = changeLines(previous, snapshot);
   return [
     header(snapshot, snapshotId),
     lines.length
