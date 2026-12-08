@@ -405,7 +405,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 }
 
 // Each mounted thread composer, so the queue sheet's Edit and quote actions can update its draft.
-const draftLoaders = new Map<string, (text: string) => void>();
+const draftLoaders = new Map<string, (text: string, caret?: number) => void>();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
@@ -653,11 +653,8 @@ export function Composer(props: {
     },
     commit: (text, nextSelection) => {
       const loader = draftLoaders.get(composerKey);
-      if (loader) {
-        replaceDraft(text, nextSelection.end);
-      } else {
-        setComposerDraftText(composerKey, text);
-      }
+      if (loader) loader(text, nextSelection.end);
+      else setComposerDraftText(composerKey, text);
     },
   });
   const phase = dictation.state.phase;
@@ -1110,6 +1107,15 @@ export function Composer(props: {
         enabled={canOperate}
       />
     );
+  const stopButton = (
+    <RoundButton
+      icon="stop.fill"
+      onPress={() => props.run?.onStop()}
+      filled
+      large={usesLargeControls}
+      tone="danger"
+    />
+  );
   const trailingControls = (
     <>
       {compactControl}
@@ -1126,13 +1132,7 @@ export function Composer(props: {
         />
       ) : null}
       {showStop ? (
-        <RoundButton
-          icon="stop.fill"
-          onPress={() => props.run?.onStop()}
-          filled
-          large={usesLargeControls}
-          tone="danger"
-        />
+        stopButton
       ) : showResume ? (
         <RoundButton
           icon="play"
@@ -1155,7 +1155,7 @@ export function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
+        draftLoaders.set(composerKey, (text, caret) => latestReplaceDraft.current(text, caret));
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
@@ -1446,7 +1446,9 @@ export function Composer(props: {
                       enabled={phase === "recording" && canSendWithoutContent}
                       loading={transcribing && isSendingDictation}
                     />
-                  ) : null}
+                  ) : (
+                    stopButton
+                  )}
                 </>
               ) : expanded ? null : (
                 <>
