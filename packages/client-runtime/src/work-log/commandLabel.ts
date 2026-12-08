@@ -1224,7 +1224,7 @@ function leadingPowerShellLiteral(command: string): string | null {
   let value = "";
   for (let index = 1; index < input.length; index += 1) {
     const character = input[index]!;
-    if (character === "`" && input[index + 1] !== undefined) {
+    if (quote === '"' && character === "`" && input[index + 1] !== undefined) {
       value += input[index + 1];
       index += 1;
       continue;
@@ -1243,7 +1243,7 @@ function leadingPowerShellLiteral(command: string): string | null {
 }
 
 function powerShellCallOperatorProgramName(command: string): string | null | undefined {
-  const match = command.match(/^\s*&\s+([\s\S]*)$/u);
+  const match = command.match(/^\s*&(?:\s+|(?=["']))([\s\S]*)$/u);
   return match ? leadingPowerShellLiteral(match[1]!) : undefined;
 }
 
