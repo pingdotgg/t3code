@@ -8,21 +8,17 @@ import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
-const { focusedWebContents, ownerWindow, showItemInFolder } = vi.hoisted(() => ({
+const { focusedWebContents, ownerWindow } = vi.hoisted(() => ({
   focusedWebContents: vi.fn(),
   ownerWindow: vi.fn(),
-  showItemInFolder: vi.fn(),
 }));
 vi.mock("electron", () => ({
   webContents: { getFocusedWebContents: focusedWebContents },
   BrowserWindow: { fromWebContents: ownerWindow },
-  shell: { showItemInFolder },
 }));
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
@@ -43,7 +39,6 @@ import {
   pickFolder,
   probeRemoteEditors,
   readMedia,
-  revealItemInFolder,
   syncHtmlFullscreen,
   toLocalBackendPath,
 } from "./window.ts";
@@ -392,95 +387,6 @@ describe("readMedia", () => {
         mimeType: "",
         data: new Uint8Array(),
       });
-    }),
-  );
-});
-
-describe("revealItemInFolder", () => {
-  const STOCK_VERB =
-    "\r\nHKEY_CLASSES_ROOT\\Directory\\shell\r\n    (Default)    REG_SZ    none\r\n\r\n";
-  // reg.exe's answer for Folder\shell on stock Windows, which has no default verb.
-  const STOCK_FOLDER_UNSET =
-    "\r\nHKEY_CLASSES_ROOT\\Folder\\shell\r\n    (Default)    REG_SZ    (value not set)\r\n\r\n";
-  const REPLACEMENT_VERB = "    (Default)    REG_SZ    openindopus\r\n";
-
-  const reveal = (
-    path: string,
-    input: { readonly replacedClass?: "Directory" | "Folder" } = {},
-  ) => {
-    const queried: string[] = [];
-    return Effect.sync(() => showItemInFolder.mockClear()).pipe(
-      Effect.andThen(revealItemInFolder.handler(path)),
-      Effect.map((revealed) => ({ revealed, queried })),
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-            platform: "win32",
-          } as DesktopEnvironment.DesktopEnvironment["Service"]),
-          FileSystem.layerNoop({ exists: () => Effect.succeed(true) }),
-          Layer.succeed(
-            ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make((command) => {
-              const key = command._tag === "StandardCommand" ? String(command.args[1]) : "";
-              queried.push(key);
-              const stdout =
-                key === `HKCR\\${input.replacedClass}\\shell`
-                  ? REPLACEMENT_VERB
-                  : key === "HKCR\\Folder\\shell"
-                    ? STOCK_FOLDER_UNSET
-                    : STOCK_VERB;
-              return Effect.succeed(
-                ChildProcessSpawner.makeHandle({
-                  pid: ChildProcessSpawner.ProcessId(1),
-                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-                  exitStatus: Effect.succeed({
-                    _tag: "Exited",
-                    code: ChildProcessSpawner.ExitCode(0),
-                  }),
-                  isRunning: Effect.succeed(false),
-                  kill: () => Effect.void,
-                  unref: Effect.succeed(Effect.void),
-                  stdin: Sink.drain,
-                  stdout: Stream.make(new TextEncoder().encode(stdout)),
-                  stderr: Stream.empty,
-                  all: Stream.empty,
-                  getInputFd: () => Sink.drain,
-                  getOutputFd: () => Stream.empty,
-                }),
-              );
-            }),
-          ),
-        ),
-      ),
-    );
-  };
-
-  it.effect("reveals a local file natively on stock Windows", () =>
-    Effect.gen(function* () {
-      const { revealed, queried } = yield* reveal("C:/Users/t3/my project/a,b.ts");
-
-      assert.isTrue(revealed);
-      assert.sameMembers(queried, ["HKCR\\Folder\\shell", "HKCR\\Directory\\shell"]);
-      assert.deepEqual(showItemInFolder.mock.calls, [["C:\\Users\\t3\\my project\\a,b.ts"]]);
-    }),
-  );
-
-  it.effect("checks the Drive class for a file at a drive root", () =>
-    Effect.gen(function* () {
-      const { revealed, queried } = yield* reveal("D:\\a.ts", { replacedClass: "Directory" });
-
-      assert.isTrue(revealed);
-      assert.sameMembers(queried, ["HKCR\\Folder\\shell", "HKCR\\Drive\\shell"]);
-      assert.deepEqual(showItemInFolder.mock.calls, [["D:\\a.ts"]]);
-    }),
-  );
-
-  it.effect("leaves the reveal to the server for a replacement file manager", () =>
-    Effect.gen(function* () {
-      const { revealed } = yield* reveal("C:\\repo\\a.ts", { replacedClass: "Folder" });
-
-      assert.isFalse(revealed);
-      assert.equal(showItemInFolder.mock.calls.length, 0);
     }),
   );
 });

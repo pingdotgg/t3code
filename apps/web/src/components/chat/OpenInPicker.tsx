@@ -17,7 +17,6 @@ import { editorLabelForPlatform } from "../../editorLabels";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   openRemoteEditorUrl,
-  revealInDesktopShell,
   useRemoteCapableEditors,
   useRemoteOpenHint,
   useRemoteOpenState,
@@ -138,17 +137,12 @@ export const OpenInPicker = memo(function OpenInPicker({
       return true;
     }
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
-    const reveal = fileManagerAction === "reveal" && editor === "file-manager";
-    if (reveal && (await revealInDesktopShell(environmentId, openInCwd))) {
-      setPreferredEditor(editor);
-      return true;
-    }
     const result = openInEditorMutation({
       environmentId,
       input: {
         cwd: openInCwd,
         editor,
-        ...(reveal ? { reveal: true } : {}),
+        ...(fileManagerAction === "reveal" && editor === "file-manager" ? { reveal: true } : {}),
       },
     });
     setPreferredEditor(editor);

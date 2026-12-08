@@ -2,13 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 
 import * as Cause from "effect/Cause";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-
-export type WindowsVerbatimSpawner = (
-  command: string,
-  args: ReadonlyArray<string>,
-) => Effect.Effect<void, Error>;
 
 /** Succeeds once a detached child has started and no longer holds this process open; fails if it cannot start. */
 export const awaitDetachedSpawn = (spawn: () => NodeChildProcess.ChildProcess) =>
@@ -26,17 +20,3 @@ export const awaitDetachedSpawn = (spawn: () => NodeChildProcess.ChildProcess) =
       resume(Effect.void);
     });
   });
-
-const spawnDetachedVerbatim: WindowsVerbatimSpawner = (command, args) =>
-  awaitDetachedSpawn(() =>
-    NodeChildProcess.spawn(command, args, {
-      detached: true,
-      stdio: "ignore",
-      windowsVerbatimArguments: true,
-    }),
-  );
-
-export const WindowsVerbatimSpawn = Context.Reference<WindowsVerbatimSpawner>(
-  "t3/process/WindowsVerbatimSpawn",
-  { defaultValue: () => spawnDetachedVerbatim },
-);

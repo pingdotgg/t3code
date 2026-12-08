@@ -26,8 +26,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
-import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as DesktopState from "../../app/DesktopState.ts";
 
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
@@ -491,65 +489,6 @@ export const writeClipboardPng = DesktopIpc.makeIpcMethod({
         }),
       ]),
     );
-  }),
-});
-
-const WINDOWS_DRIVE_PATH = /^[A-Za-z]:[\\/]/;
-
-const hasStockWindowsShellVerb = Effect.fn("desktop.ipc.window.hasStockWindowsShellVerb")(
-  function* (folderClass: "Directory" | "Drive" | "Folder") {
-    const env = yield* HostProcess.Environment;
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const handle = yield* spawner.spawn(
-      ChildProcess.make(
-        `${env.SYSTEMROOT || env.windir || String.raw`C:\Windows`}\\System32\\reg.exe`,
-        ["query", `HKCR\\${folderClass}\\shell`, "/ve"],
-        { stdin: "ignore", stderr: "ignore" },
-      ),
-    );
-    const [stdout, exitCode] = yield* Effect.all(
-      [handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
-      { concurrency: "unbounded" },
-    );
-    // Folder\shell has no default on stock Windows, which reg.exe prints as "(value not set)".
-    return exitCode === 0 && /REG_SZ[ \t]*(?:none|\(.*\))?[ \t]*$/im.test(stdout);
-  },
-  Effect.scoped,
-);
-
-// Same rule as the server's reveal: a replacement file manager may be registered under Folder or
-// the class of the folder being opened, and only the server reveal honors one.
-const isStockWindowsReveal = Effect.fn("desktop.ipc.window.isStockWindowsReveal")(
-  function* (path: string) {
-    // An item directly under a drive root opens the drive itself.
-    const parentClass = /^[A-Za-z]:\\[^\\]*\\?$/.test(path) ? "Drive" : "Directory";
-    const classes = ["Folder", parentClass] as const;
-    const stock = yield* Effect.forEach(classes, hasStockWindowsShellVerb, {
-      concurrency: "unbounded",
-    });
-    return stock.every(Boolean);
-  },
-  Effect.timeout("2 seconds"),
-  Effect.orElseSucceed(() => false),
-);
-
-// explorer.exe /select from another process opens its window in a new
-// `explorer.exe /factory,{75dff2b7-…} -Embedding` process that outlives the window, so the server
-// reveal leaves one behind per reveal. showItemInFolder opens it in the running Explorer instead.
-export const revealItemInFolder = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.REVEAL_ITEM_IN_FOLDER_CHANNEL,
-  payload: Schema.String,
-  result: Schema.Boolean,
-  handler: Effect.fn("desktop.ipc.window.revealItemInFolder")(function* (rawPath) {
-    const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    if (environment.platform !== "win32" || !WINDOWS_DRIVE_PATH.test(rawPath)) return false;
-    const path = rawPath.replaceAll("/", "\\");
-    // The server reports a missing file; showItemInFolder would silently do nothing.
-    const fileSystem = yield* FileSystem.FileSystem;
-    if (!(yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false)))) return false;
-    if (!(yield* isStockWindowsReveal(path))) return false;
-    Electron.shell.showItemInFolder(path);
-    return true;
   }),
 });
 

@@ -34,7 +34,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
-import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 export {
   ExternalLauncherError,
   ExternalLauncherBrowserSpawnError,
@@ -651,7 +650,14 @@ function buildFileManagerRevealPowerShellSource(target: string, parent: string):
   const literal = escapePowerShellStringLiteral(target);
   const folderClass = windowsFolderClass(parent);
   // Explorer's ordinary open/explore handlers may also be explicit defaults.
-  return String.raw`$ProgressPreference = 'SilentlyContinue'; $folderVerb = '${folderClass}', 'Folder' | ForEach-Object { $key = "Registry::HKEY_CLASSES_ROOT\$_\shell"; $verb = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).'(default)'; if ($verb -and $verb -ne 'none') { $handler = Get-ItemProperty -LiteralPath "$key\$verb\command" -ErrorAction SilentlyContinue; if ($handler.DelegateExecute -ne '{11dbb47c-a525-400b-9e80-a54615a090c0}' -and $handler.'(default)' -notmatch '^\s*"?(?:[^"]*[\\/])?explorer\.exe(?:["\s]|$)') { $verb } } }; if ($folderVerb) { Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(parent)} } else { Start-Process 'explorer.exe' -ArgumentList ('/select,"' + ${literal} + '"') }`;
+  return String.raw`$ProgressPreference = 'SilentlyContinue'; $folderVerb = '${folderClass}', 'Folder' | ForEach-Object { $key = "Registry::HKEY_CLASSES_ROOT\$_\shell"; $verb = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).'(default)'; if ($verb -and $verb -ne 'none') { $handler = Get-ItemProperty -LiteralPath "$key\$verb\command" -ErrorAction SilentlyContinue; if ($handler.DelegateExecute -ne '{11dbb47c-a525-400b-9e80-a54615a090c0}' -and $handler.'(default)' -notmatch '^\s*"?(?:[^"]*[\\/])?explorer\.exe(?:["\s]|$)') { $verb } } }; if ($folderVerb) { Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(parent)} } else { ${buildSelectItemPowerShellSource(literal)} }`;
+}
+
+// A process that starts explorer.exe /select gets its window from a new
+// `explorer.exe /factory,... -Embedding` process that outlives the window. The shell API opens
+// it in the running Explorer instead; the P/Invoke is emitted rather than compiled by Add-Type.
+function buildSelectItemPowerShellSource(literal: string): string {
+  return String.raw`$shell = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'T3Reveal'), 'Run').DefineDynamicModule('T3Reveal').DefineType('T3Reveal', 'Public,Class'); $shell.DefinePInvokeMethod('SHParseDisplayName', 'shell32.dll', 'Public,Static,PinvokeImpl', 'Standard', [int], [Type[]]@([string], [IntPtr], [IntPtr].MakeByRefType(), [uint32], [uint32].MakeByRefType()), 'Winapi', 'Unicode').SetImplementationFlags('PreserveSig'); $shell.DefinePInvokeMethod('SHOpenFolderAndSelectItems', 'shell32.dll', 'Public,Static,PinvokeImpl', 'Standard', [int], [Type[]]@([IntPtr], [uint32], [IntPtr], [uint32]), 'Winapi', 'Unicode').SetImplementationFlags('PreserveSig'); $shell = $shell.CreateType(); $pidl = [IntPtr]::Zero; $attributes = 0; if ($shell::SHParseDisplayName(${literal}, [IntPtr]::Zero, [ref]$pidl, 0, [ref]$attributes) -ne 0 -or $shell::SHOpenFolderAndSelectItems($pidl, 0, [IntPtr]::Zero, 0) -ne 0) { Start-Process 'explorer.exe' -ArgumentList ('/select,"' + ${literal} + '"') }`;
 }
 
 function powerShellFileManagerLaunch(
@@ -787,67 +793,8 @@ const tryRevealLinuxItem = Effect.fn("externalLauncher.tryRevealLinuxItem")(
   }),
 );
 
-const hasStockWindowsShellVerb = Effect.fn("externalLauncher.hasStockWindowsShellVerb")(function* (
-  systemRoot: string,
-  folderClass: string,
-) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const handle = yield* spawner.spawn(
-    ChildProcess.make(
-      `${systemRoot}\\System32\\reg.exe`,
-      ["query", `HKCR\\${folderClass}\\shell`, "/ve"],
-      { stdin: "ignore", stderr: "ignore" },
-    ),
-  );
-  const [stdout, exitCode] = yield* Effect.all(
-    [handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
-    { concurrency: "unbounded" },
-  );
-  // Folder\shell has no default on stock Windows, which reg.exe prints as a localized
-  // "(value not set)"; the PowerShell reveal treats that and an empty verb as stock too.
-  return exitCode === 0 && /REG_SZ[ \t]*(?:none|\(.*\))?[ \t]*$/im.test(stdout);
-}, Effect.scoped);
-
-// Stock Windows answers "none"; any other verb may be a replacement file manager, which only
-// the PowerShell reveal honors. Reading stdout is about 600 ms faster than spawner.string here.
-const stockWindowsFolderClasses = Effect.fn("externalLauncher.stockWindowsFolderClasses")(
-  function* () {
-    const systemRoot = resolveWindowsRoot(yield* readBrowserLaunchEnv);
-    const classes = ["Directory", "Drive", "Folder"];
-    const stock = yield* Effect.forEach(
-      classes,
-      (folderClass) => hasStockWindowsShellVerb(systemRoot, folderClass),
-      { concurrency: "unbounded" },
-    );
-    return new Set(classes.filter((_, index) => stock[index]));
-  },
-  Effect.timeout("2 seconds"),
-  Effect.orElseSucceed((): ReadonlySet<string> => new Set()),
-);
-
-// Explorer parses /select itself, so it needs the argument verbatim rather than Node's quoting.
-const revealWindowsItem = Effect.fn("externalLauncher.revealWindowsItem")(function* (
-  target: string,
-) {
-  const command = `${resolveWindowsRoot(yield* readBrowserLaunchEnv)}\\explorer.exe`;
-  const args = [`/select,"${normalizeWindowsFileManagerPath(target)}"`];
-  yield* (yield* WindowsVerbatimSpawn)(command, args).pipe(
-    Effect.mapError(
-      (cause) =>
-        new ExternalLauncherEditorSpawnError({
-          editor: "file-manager",
-          target,
-          command,
-          args,
-          cause,
-        }),
-    ),
-  );
-});
-
 const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   input: LaunchEditorInput,
-  stockFolderClasses: Effect.Effect<ReadonlySet<string>>,
 ) {
   // Clients send `~/` host paths as written, and launches run without a shell to expand them.
   const home = yield* HostProcess.HomeDirectory;
@@ -863,15 +810,6 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
       (yield* tryRevealLinuxItem(launch.target))
     ) {
       return;
-    }
-    if (platform === "win32") {
-      // Mirror the PowerShell reveal: Folder plus the class of the folder being opened.
-      const stock = yield* stockFolderClasses;
-      const path = yield* Path.Path.pipe(Effect.provide(NodePath.layerWin32));
-      const parent = path.dirname(normalizeWindowsFileManagerPath(launch.target));
-      if (stock.has("Folder") && stock.has(windowsFolderClass(parent))) {
-        return yield* revealWindowsItem(launch.target);
-      }
     }
   }
   yield* launchEditorProcess(launch);
@@ -1063,13 +1001,6 @@ export const make = Effect.gen(function* () {
     ),
     EDITOR_DISCOVERY_CACHE_TTL,
   );
-  const { read: cachedStockWindowsFolderClasses } = yield* makeStaleWhileRevalidate(
-    stockWindowsFolderClasses().pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    ),
-    EDITOR_DISCOVERY_CACHE_TTL,
-  );
-
   // Forwarders retain the underlying launcher and discovery spans.
   return ExternalLauncher.of({
     resolveAvailableEditors: Effect.fnUntraced(function* () {
@@ -1092,9 +1023,7 @@ export const make = Effect.gen(function* () {
     ),
     launchEditor: Effect.fnUntraced(
       function* (input) {
-        return yield* provideCommandResolutionServices(
-          launchEditor(input, cachedStockWindowsFolderClasses),
-        );
+        return yield* provideCommandResolutionServices(launchEditor(input));
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     ),

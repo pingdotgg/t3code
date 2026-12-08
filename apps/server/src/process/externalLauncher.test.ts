@@ -20,7 +20,6 @@ import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as ExternalLauncher from "./externalLauncher.ts";
-import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 
 // Windows drive letters break mocked POSIX PATH splitting; these tests also require /bin/sh stubs.
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
@@ -651,6 +650,7 @@ it.effect.skipIf(windowsHost)(
       const encodedCommand = String(spawned.args[spawned.args.length - 1] ?? "");
       const decodedCommand = Buffer.from(encodedCommand, "base64").toString("utf16le");
       assert.include(decodedCommand, "'Directory', 'Folder'");
+      assert.include(decodedCommand, "SHOpenFolderAndSelectItems");
       assert.include(
         decodedCommand,
         "Invoke-Item -LiteralPath '\\\\wsl.localhost\\Ubuntu-24.04\\home\\t3\\workspace [draft]\\author''s ‘‘$media'",
@@ -660,92 +660,6 @@ it.effect.skipIf(windowsHost)(
         "'\\\\wsl.localhost\\Ubuntu-24.04\\home\\t3\\workspace [draft]\\author''s ‘‘$media\\clip|draft.mp4'",
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-const STOCK_FOLDER_VERB =
-  "\r\nHKEY_CLASSES_ROOT\\Directory\\shell\r\n    (Default)    REG_SZ    none\r\n\r\n";
-// reg.exe's answer for Folder\shell on stock Windows, which has no default verb.
-const STOCK_FOLDER_UNSET =
-  "\r\nHKEY_CLASSES_ROOT\\Folder\\shell\r\n    (Default)    REG_SZ    (value not set)\r\n\r\n";
-const stockShellVerb = (command: ChildProcess.StandardCommand) => ({
-  stdout: command.args[1] === "HKCR\\Folder\\shell" ? STOCK_FOLDER_UNSET : STOCK_FOLDER_VERB,
-});
-
-it.effect.each([
-  ["selects the file with Explorer on stock Windows", undefined, true],
-  [
-    "keeps the PowerShell reveal for a replacement file manager",
-    { stdout: "    (Default)    REG_SZ    open\r\n" },
-    false,
-  ],
-  [
-    "keeps the PowerShell reveal for a replacement registered only under Folder",
-    { stdout: "    (Default)    REG_SZ    openindopus\r\n" },
-    false,
-    "Folder",
-  ],
-  ["keeps the PowerShell reveal when the registry lookup fails", { exitCode: 1 }, false],
-] as const)("%s", ([, registry, native, only]) =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
-    yield* fileSystem.writeFileString(path.join(binDir, "explorer.EXE"), "");
-    const spawned: ChildProcess.StandardCommand[] = [];
-    const verbatim: Array<readonly [string, ReadonlyArray<string>]> = [];
-    const exit = yield* Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      return yield* launcher
-        .launchEditor({
-          editor: "file-manager",
-          cwd: "C:/Users/t3/my project/a,b.ts",
-          reveal: true,
-        })
-        .pipe(Effect.exit);
-    }).pipe(
-      Effect.provideService(WindowsVerbatimSpawn, (command, args) =>
-        Effect.sync(() => verbatim.push([command, args])),
-      ),
-      Effect.provide(
-        layerTest({
-          platform: "win32",
-          env: { PATH: binDir, PATHEXT: ".COM;.EXE;.BAT;.CMD", SYSTEMROOT: "C:\\Windows" },
-          existingPaths: ["C:/Users/t3/my project/a,b.ts"],
-          onSpawn: (command) => spawned.push(command),
-          spawnResult: (command) =>
-            !command.command.endsWith("reg.exe")
-              ? undefined
-              : registry !== undefined &&
-                  (only === undefined || command.args[1] === `HKCR\\${only}\\shell`)
-                ? registry
-                : stockShellVerb(command),
-        }),
-      ),
-    );
-
-    assert.deepEqual(
-      spawned.map((command) => command.command),
-      Array(3).fill("C:\\Windows\\System32\\reg.exe"),
-    );
-    if (native) {
-      assert.isTrue(Exit.isSuccess(exit));
-      assert.deepEqual(verbatim, [
-        ["C:\\Windows\\explorer.exe", ['/select,"C:\\Users\\t3\\my project\\a,b.ts"']],
-      ]);
-    } else {
-      assert.deepEqual(verbatim, []);
-      // The PowerShell launch is reached; this host has no powershell.exe to run it.
-      assert.isTrue(Exit.isFailure(exit));
-      if (Exit.isFailure(exit)) {
-        const error = Cause.squash(exit.cause);
-        assert.instanceOf(error, ExternalLauncher.ExternalLauncherCommandNotFoundError);
-        assert.equal(
-          (error as ExternalLauncher.ExternalLauncherCommandNotFoundError).command,
-          "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-        );
-      }
-    }
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 for (const wsl of [false, true]) {
