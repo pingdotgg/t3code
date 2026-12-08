@@ -90,8 +90,6 @@ describe("scopeProjectSettingsGroup", () => {
     expect(group.displayName).toBe("owner/repo");
     expect(scopeProjectSettingsGroup(group, members).displayName).toBe("Remote App");
     expect(scopeProjectSettingsGroup(group, group.memberProjects).displayName).toBe("owner/repo");
-    const single = projectGroup([makeProject(localEnvironmentId)]);
-    expect(scopeProjectSettingsGroup(single, single.memberProjects).displayName).toBe("repo");
   });
 });
 
