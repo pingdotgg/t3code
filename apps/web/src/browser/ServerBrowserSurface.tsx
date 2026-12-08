@@ -32,6 +32,7 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
 
@@ -58,6 +59,8 @@ export interface ServerBrowserHandle {
 }
 
 const RESIZE_THROTTLE_MS = 150;
+// Shrink hysteresis avoids reconnecting the WS/CDP stream on small layout jitter.
+const CAP_SHRINK_HYSTERESIS = 0.85;
 // Reuse nearby probes when a slow link would return the tap's answer after it ends.
 const PROBE_REUSE_PX = 24;
 const PROBE_REUSE_MS = 10_000;
@@ -75,6 +78,14 @@ const MULTI_CLICK_SLOP_PX = 4;
 const WHEEL_LINE_PX = 16;
 // The server answers a new viewer with a still within seconds, so silence means Chromium is not painting.
 const NO_FRAME_TIMEOUT_MS = 10_000;
+
+const subscribeDocumentVisibility = (onStoreChange: () => void) => {
+  if (typeof document === "undefined") return () => {};
+  document.addEventListener("visibilitychange", onStoreChange);
+  return () => document.removeEventListener("visibilitychange", onStoreChange);
+};
+const getDocumentHidden = () => typeof document !== "undefined" && document.hidden;
+const getServerDocumentHidden = () => false;
 
 type MouseInput = Extract<PreviewStreamInput, { type: "mouse" }>;
 type WheelInput = Extract<PreviewStreamInput, { type: "wheel" }>;
@@ -100,6 +111,39 @@ interface TouchProbe {
   editable: boolean | null;
   answered: boolean;
   tapped: boolean;
+}
+
+interface DialogIdentity {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
+  readonly tabId: string;
+  readonly dialogId: string;
+}
+
+function sameDialogIdentity(left: DialogIdentity | null, right: DialogIdentity | null): boolean {
+  if (!left || !right) return false;
+  return (
+    left.environmentId === right.environmentId &&
+    left.threadId === right.threadId &&
+    left.tabId === right.tabId &&
+    left.dialogId === right.dialogId
+  );
+}
+
+function sameUnidentifiedDialog(
+  previous: PreviewStreamControl["dialog"],
+  next: PreviewStreamControl["dialog"],
+): boolean {
+  if (!previous || !next) return false;
+  return (
+    previous.dialogId === undefined &&
+    previous.authChallengeId === undefined &&
+    next.dialogId === undefined &&
+    next.authChallengeId === undefined &&
+    previous.type === next.type &&
+    previous.message === next.message &&
+    previous.defaultValue === next.defaultValue
+  );
 }
 
 const buttonOf = (button: number): PreviewStreamMouseButton =>
@@ -190,6 +234,8 @@ export function ServerBrowserSurface(props: {
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
   const hasFrameRef = useRef(false);
   const controlRef = useRef<PreviewStreamControl | null>(null);
+  // Persists across reconnects so an open dialog keeps its draft only for the same instance.
+  const dialogIdentityRef = useRef<DialogIdentity | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
   const [promptText, setPromptText] = useState("");
   const [password, setPassword] = useState("");
@@ -197,27 +243,44 @@ export function ServerBrowserSurface(props: {
   const [agentCursor, setAgentCursor] = useState<AgentCursorPlacement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
+  const [uploadingChooser, setUploadingChooser] = useState<PreviewStreamFileChooser | null>(null);
+  const fileChooserBusy = fileChooser !== null && uploadingChooser === fileChooser;
   const answerFileChooser = (files: ReadonlyArray<File>) => {
     const chooser = fileChooser;
-    if (!chooser) return;
-    setFileChooser(null);
-    void uploadPreviewStreamFiles(chooser, files).catch((cause: unknown) =>
-      toastManager.add({
-        type: "error",
-        title: gt`Could not send the files to the page`,
-        description: thrownErrorMessage(cause, m) ?? undefined,
-      }),
-    );
+    if (!chooser || fileChooserBusy) return;
+    setUploadingChooser(chooser);
+    // A rejected upload leaves the page's chooser open, so keep offering it until one succeeds.
+    void uploadPreviewStreamFiles(chooser, files)
+      .then(
+        () => setFileChooser((current) => (current === chooser ? null : current)),
+        (cause: unknown) =>
+          toastManager.add({
+            type: "error",
+            title: gt`Could not send the files to the page`,
+            description: thrownErrorMessage(cause, m) ?? undefined,
+          }),
+      )
+      .finally(() => setUploadingChooser((current) => (current === chooser ? null : current)));
   };
   const unauthorizedRef = useRef(0);
   const [accessDenied, setAccessDenied] = useState(false);
+  const connectedRef = useRef(false);
+  const noFrameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const documentHidden = useSyncExternalStore(
+    subscribeDocumentVisibility,
+    getDocumentHidden,
+    getServerDocumentHidden,
+  );
   const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
+  const [unavailable, setUnavailable] = useState<string | null>(null);
   const pendingMoveRef = useRef<MouseInput | null>(null);
   const pendingWheelRef = useRef<WheelInput | null>(null);
   const inputFrameRef = useRef<number | null>(null);
   const mouseButtonsRef = useRef(0);
   const mouseClicksRef = useRef({ left: 1, middle: 1, right: 1, none: 1 });
+  const lastMousePointRef = useRef<{ x: number; y: number } | null>(null);
+  const pressedKeysRef = useRef(new Map<string, { key: string; code: string; keyCode: number }>());
   const lastClickRef = useRef<{
     button: PreviewStreamMouseButton;
     time: number;
@@ -229,8 +292,17 @@ export function ServerBrowserSurface(props: {
   const probeRef = useRef<TouchProbe | null>(null);
   const lastProbeRef = useRef<{ x: number; y: number; editable: boolean; at: number } | null>(null);
   const firstFrame = useEffectEvent(() => onFirstFrame?.());
-  const noFrames = useEffectEvent(() => onNoFrames?.());
   const [framesStalled, setFramesStalled] = useState(false);
+  const syncNoFrameTimer = useEffectEvent((paused: boolean) => {
+    if (noFrameTimerRef.current !== null) clearTimeout(noFrameTimerRef.current);
+    noFrameTimerRef.current = null;
+    if (paused || !connectedRef.current || hasFrameRef.current) return;
+    noFrameTimerRef.current = setTimeout(() => {
+      noFrameTimerRef.current = null;
+      setFramesStalled(true);
+      onNoFrames?.();
+    }, NO_FRAME_TIMEOUT_MS);
+  });
   const viewportChanged = useEffectEvent((viewport: PreviewStreamViewport) =>
     onViewport?.(viewport),
   );
@@ -249,8 +321,10 @@ export function ServerBrowserSurface(props: {
     pendingMoveRef.current = pendingWheelRef.current = null;
     mouseButtonsRef.current = 0;
     mouseClicksRef.current = { left: 1, middle: 1, right: 1, none: 1 };
+    lastMousePointRef.current = null;
     lastClickRef.current = null;
     touchRef.current = probeRef.current = lastProbeRef.current = null;
+    pressedKeysRef.current.clear();
     keySentRef.current = false;
     if (inputRef.current) inputRef.current.value = INPUT_SENTINEL;
     inputRef.current?.blur();
@@ -265,6 +339,43 @@ export function ServerBrowserSurface(props: {
     pendingWheelRef.current = null;
     if (move) send(move);
     if (wheel) send(wheel);
+  };
+
+  const releaseHeldKeys = () => {
+    if (controlRef.current?.controller !== "you" || pressedKeysRef.current.size === 0) {
+      pressedKeysRef.current.clear();
+      return;
+    }
+    for (const { key, code, keyCode } of pressedKeysRef.current.values()) {
+      send({ type: "key", action: "up", key, code, keyCode, modifiers: 0 });
+    }
+    pressedKeysRef.current.clear();
+  };
+
+  const releaseHeldInput = () => {
+    if (controlRef.current?.controller !== "you") return;
+    let buttons = mouseButtonsRef.current;
+    if (buttons !== 0) {
+      flushInput();
+      const point = lastMousePointRef.current ?? { x: 0, y: 0 };
+      mouseButtonsRef.current = 0;
+      for (const bit of [1, 2, 4]) {
+        if (!(buttons & bit)) continue;
+        buttons ^= bit;
+        const button = pressedButtonOf(bit);
+        send({
+          type: "mouse",
+          action: "up",
+          x: point.x,
+          y: point.y,
+          button,
+          buttons,
+          clickCount: mouseClicksRef.current[button],
+          modifiers: 0,
+        });
+      }
+    }
+    releaseHeldKeys();
   };
 
   const scheduleFlush = () => {
@@ -340,27 +451,33 @@ export function ServerBrowserSurface(props: {
     [pdfUrl, send],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and grows the frame cap
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and updates the frame cap
   useEffect(() => {
     const element = canvasRef.current?.parentElement;
     if (!element) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let capTimer: ReturnType<typeof setTimeout> | null = null;
-    const growCap = () => {
+    const updateCap = () => {
       capTimer = null;
       const size = sizeRef.current;
       if (!size) return;
       const ratio = window.devicePixelRatio || 1;
-      const width = Math.round(size.width * ratio);
-      const height = Math.round(size.height * ratio);
-      setCap((current) =>
-        current !== null && current.width >= width && current.height >= height
+      const width = Math.max(1, Math.round(size.width * ratio));
+      const height = Math.max(1, Math.round(size.height * ratio));
+      setCap((current) => {
+        if (current === null) return { width, height };
+        const nextWidth =
+          width > current.width || width <= current.width * CAP_SHRINK_HYSTERESIS
+            ? width
+            : current.width;
+        const nextHeight =
+          height > current.height || height <= current.height * CAP_SHRINK_HYSTERESIS
+            ? height
+            : current.height;
+        return nextWidth === current.width && nextHeight === current.height
           ? current
-          : {
-              width: Math.max(width, current?.width ?? 0),
-              height: Math.max(height, current?.height ?? 0),
-            },
-      );
+          : { width: nextWidth, height: nextHeight };
+      });
     };
     const measure = () => {
       timer = null;
@@ -371,9 +488,9 @@ export function ServerBrowserSurface(props: {
       if (previous?.width === size.width && previous.height === size.height) return;
       sizeRef.current = size;
       if (followSize) clientRef.current?.send({ type: "resize", ...size });
-      // Growing the cap reconnects the stream; wait until resizing settles.
+      // Updating the cap reconnects the stream; wait until resizing settles.
       if (capTimer !== null) clearTimeout(capTimer);
-      capTimer = setTimeout(growCap, previous === null ? 0 : RESIZE_THROTTLE_MS * 2);
+      capTimer = setTimeout(updateCap, previous === null ? 0 : RESIZE_THROTTLE_MS * 2);
     };
     const stopObserving = observeResize(element, () => {
       if (timer !== null) return;
@@ -389,22 +506,25 @@ export function ServerBrowserSurface(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the preview stream client and paints its frames onto the canvas while visible
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!visible || accessDenied || hostSetup || !access || !cap || !canvas) return;
+    if (!visible || accessDenied || hostSetup || unavailable !== null || !access || !cap || !canvas)
+      return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    let noFrameTimer: ReturnType<typeof setTimeout> | null = null;
-    const clearNoFrameTimer = () => {
-      if (noFrameTimer !== null) clearTimeout(noFrameTimer);
-      noFrameTimer = null;
-    };
     const painter = createPreviewFramePainter(canvas, () => {
       if (hasFrameRef.current) return;
       hasFrameRef.current = true;
-      clearNoFrameTimer();
+      syncNoFrameTimer(true);
       setFramesStalled(false);
       firstFrame();
     });
     const client = createPreviewStreamClient(
-      { access, threadId, tabId, maxWidth: cap.width, maxHeight: cap.height },
+      {
+        access,
+        threadId,
+        tabId,
+        maxWidth: cap.width,
+        maxHeight: cap.height,
+        paused: getDocumentHidden(),
+      },
       {
         onFrame: (jpeg) => {
           unauthorizedRef.current = 0;
@@ -440,12 +560,24 @@ export function ServerBrowserSurface(props: {
           controlRef.current = next;
           setControl(next);
           controlChanged(next);
-          if (
-            next.dialog?.type !== previous?.dialog?.type ||
-            next.dialog?.authChallengeId !== previous?.dialog?.authChallengeId ||
-            next.dialog?.message !== previous?.dialog?.message ||
-            next.dialog?.defaultValue !== previous?.dialog?.defaultValue
-          ) {
+          const instanceId = next.dialog?.dialogId ?? next.dialog?.authChallengeId;
+          const nextDialogIdentity: DialogIdentity | null =
+            next.dialog && instanceId
+              ? {
+                  environmentId,
+                  threadId,
+                  tabId,
+                  dialogId: instanceId,
+                }
+              : null;
+          const sameDialog =
+            next.dialog === null
+              ? dialogIdentityRef.current === null && (previous?.dialog ?? null) === null
+              : nextDialogIdentity !== null
+                ? sameDialogIdentity(dialogIdentityRef.current, nextDialogIdentity)
+                : sameUnidentifiedDialog(previous?.dialog ?? null, next.dialog);
+          if (!sameDialog) {
+            dialogIdentityRef.current = nextDialogIdentity;
             setPromptText(next.dialog?.defaultValue ?? "");
             setPassword("");
           }
@@ -458,15 +590,12 @@ export function ServerBrowserSurface(props: {
           }
         },
         onConnectedChange: (connected) => {
-          clearNoFrameTimer();
+          connectedRef.current = connected;
           if (connected) {
-            if (!hasFrameRef.current)
-              noFrameTimer = setTimeout(() => {
-                setFramesStalled(true);
-                noFrames();
-              }, NO_FRAME_TIMEOUT_MS);
+            syncNoFrameTimer(getDocumentHidden());
             return;
           }
+          syncNoFrameTimer(true);
           setFileChooser(null);
           controlRef.current = null;
           setControl(null);
@@ -474,6 +603,7 @@ export function ServerBrowserSurface(props: {
           clearInput();
         },
         onHostSetup: setHostSetup,
+        onUnavailable: setUnavailable,
         onUnauthorized: () => {
           const refusals = ++unauthorizedRef.current;
           if (refusals >= MAX_UNAUTHORIZED_REFUSALS) {
@@ -491,7 +621,8 @@ export function ServerBrowserSurface(props: {
     clientRef.current = client;
     return () => {
       painter.stop();
-      clearNoFrameTimer();
+      connectedRef.current = false;
+      syncNoFrameTimer(true);
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
@@ -510,8 +641,19 @@ export function ServerBrowserSurface(props: {
     hostSetup,
     tabId,
     threadId,
+    unavailable,
     visible,
   ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses frame streaming while the document is hidden without detaching viewer presence
+  useEffect(() => {
+    if (documentHidden) {
+      releaseHeldInput();
+      clearInput();
+    }
+    clientRef.current?.setPaused(documentHidden);
+    syncNoFrameTimer(documentHidden);
+  }, [clearInput, documentHidden, releaseHeldInput]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
   useEffect(() => {
@@ -633,6 +775,7 @@ export function ServerBrowserSurface(props: {
         (cancelled || type === "pointerup" || previous !== 0 || event.buttons !== 0),
     );
     if (!point) return;
+    lastMousePointRef.current = { x: point.x, y: point.y };
     const at = { x: point.x, y: point.y, modifiers: previewStreamModifiers(event) };
     const mouse = (action: "down" | "up", button: PreviewStreamMouseButton, buttons: number) => {
       if (action === "down")
@@ -742,6 +885,18 @@ export function ServerBrowserSurface(props: {
         : event.key === "Enter"
           ? "\r"
           : undefined;
+    const keyId = event.code || event.key;
+    if (keyId) {
+      if (action === "down") {
+        pressedKeysRef.current.set(keyId, {
+          key: event.key,
+          code: event.code,
+          keyCode: event.keyCode,
+        });
+      } else {
+        pressedKeysRef.current.delete(keyId);
+      }
+    }
     send({
       type: "key",
       action,
@@ -850,6 +1005,7 @@ export function ServerBrowserSurface(props: {
           disabled={pdfUrl !== null || control?.controller !== "you"}
           defaultValue={INPUT_SENTINEL}
           onFocus={(event) => resetInput(event.currentTarget)}
+          onBlur={releaseHeldKeys}
           className="sr-only top-0 left-0 text-base"
           onKeyDown={(event) => handleKey("down", event)}
           onKeyUp={(event) => handleKey("up", event)}
@@ -935,10 +1091,19 @@ export function ServerBrowserSurface(props: {
               }}
             />
             <div className="flex justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={() => answerFileChooser([])}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={fileChooserBusy}
+                onClick={() => answerFileChooser([])}
+              >
                 <T>Cancel</T>
               </Button>
-              <Button size="sm" onClick={() => fileInputRef.current?.click()}>
+              <Button
+                size="sm"
+                disabled={fileChooserBusy}
+                onClick={() => fileInputRef.current?.click()}
+              >
                 {fileChooser.multiple ? <T>Choose files</T> : <T>Choose file</T>}
               </Button>
             </div>
@@ -1031,6 +1196,16 @@ export function ServerBrowserSurface(props: {
           </p>
           <CommandBlock command={hostSetup.command} className="w-full max-w-md text-left" />
           <Button variant="outline" size="sm" onClick={() => setHostSetup(null)}>
+            <T>Try again</T>
+          </Button>
+        </div>
+      ) : null}
+      {visible && unavailable !== null ? (
+        <div className="visible absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-background p-4 text-center">
+          <p role="alert" className="max-w-sm text-sm text-muted-foreground">
+            {unavailable}
+          </p>
+          <Button variant="outline" size="sm" onClick={() => setUnavailable(null)}>
             <T>Try again</T>
           </Button>
         </div>
