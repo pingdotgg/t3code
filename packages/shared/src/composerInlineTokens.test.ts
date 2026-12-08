@@ -244,5 +244,14 @@ describe("restoreTrailingTokenSpace", () => {
     expect(restoreTrailingTokenSpace("Review [package.json](package.json).", collect)).toBe(
       "Review [package.json](package.json). ",
     );
+    expect(restoreTrailingTokenSpace("Check **[a.md](a.md)**", collect)).toBe(
+      "Check **[a.md](a.md)** ",
+    );
+    expect(restoreTrailingTokenSpace("Check *[a.md](a.md)*", collect)).toBe(
+      "Check *[a.md](a.md)* ",
+    );
+    expect(restoreTrailingTokenSpace("Check ~~[a.md](a.md)~~", collect)).toBe(
+      "Check ~~[a.md](a.md)~~ ",
+    );
   });
 });

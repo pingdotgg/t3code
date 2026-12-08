@@ -3008,6 +3008,7 @@
     ["reason"],
     ")."
   ],
+  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente.",
   "60b223a4ed49fb07": "A chave desta máquina mudou. Atualize e compare o código novamente.",
   "93cd1976850fed52": ["O relay rejeitou a solicitação da máquina (", ["reason"], ")."],
   "2bd26446508bc312": "Esta solicitação de máquina não existe mais.",
@@ -3613,6 +3614,7 @@
     ]
   ],
   "e9f7bbee69f6ff6b": [["items"], " e ", ["last"]],
+  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
   "6c9cb181dee397d3": ["Aguardando · ", ["label"]],
   "d6e16bc660376879": ["Executando · ", ["label"]],
   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
@@ -9512,6 +9514,7 @@
   "9e1e62e0dcb6c4a6": "Citar a seleção no editor de mensagens",
   "3f14c9a413fb5094": "Encurtar seleção",
   "66181bbbc33b88fc": "Citar",
+  "b6b373dd217d8ca9": "Perguntar no chat paralelo",
   "a64fc1719e73c34e": "Ler a partir daqui",
   "b4e94c16db1d9373": "subagente",
   "a296bc3c238859b9": "comando",
@@ -9929,6 +9932,7 @@
   "ddb7e6f8ce99e657": "Somente quem pode executar agentes nesta máquina pode enviar ou recusar o relatório.",
   "03c1eb603c112f47": "Não enviar",
   "653405e4ed498d9f": "Enviar",
+  "f983c86e40757526": ["Linha ", ["lineStart"]],
   "a2d36524ccd2b5fb": ["Linhas ", ["lineStart"], "–", ["lineEnd"]],
   "f63fb71a692af97e": "Conteúdo do arquivo",
   "a74ff7b09cc64019": [
@@ -10509,7 +10513,6 @@
   "f89100d54ae622a7": "cancelado",
   "80c1884a08d542b2": "interrompido",
   "a004925201ea5f96": ["Trecho do terminal, ", ["label"]],
-  "f983c86e40757526": ["Linha ", ["lineStart"]],
   "5ab46cb99970414f": "Saída do terminal capturada",
   "557a3ede45db441c": ["Trecho do terminal, ", ["label"], ", expirado"],
   "ebd68575d384a0ee": [
@@ -12725,6 +12728,7 @@
   "21737fd15a710fa9": "Abrir arquivo",
   "25a3381da355603a": "Pesquisar arquivos…",
   "12e0b17270235916": "Abra um projeto para pesquisar os arquivos dele.",
+  "00599d4c3d46849e": "Localizar no arquivo",
   "6717e2e8af697d48": "Decodificação da imagem cancelada.",
   "3923e90b159dc12f": "Esta imagem demorou demais para decodificar.",
   "2f6d3ddf55da6c24": "Não foi possível carregar o decodificador de imagem.",
