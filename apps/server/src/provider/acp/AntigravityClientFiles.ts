@@ -8,12 +8,21 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 const CLIENT_FILE_MAX_BYTES = 8 * 1024 * 1024;
 
-function normalizeForCompare(value: string): string {
-  return HostProcess.Platform.defaultValue() === "win32" ? value.toLowerCase() : value;
+function normalizeForCompare(value: string, foldMacOs = false): string {
+  const platform = HostProcess.Platform.defaultValue();
+  return platform === "win32" || (foldMacOs && platform === "darwin") ? value.toLowerCase() : value;
 }
 
-function isInsideRoot(path: Path.Path, root: string, candidate: string): boolean {
-  const relative = path.relative(normalizeForCompare(root), normalizeForCompare(candidate));
+function isInsideRoot(
+  path: Path.Path,
+  root: string,
+  candidate: string,
+  foldMacOs = false,
+): boolean {
+  const relative = path.relative(
+    normalizeForCompare(root, foldMacOs),
+    normalizeForCompare(candidate, foldMacOs),
+  );
   return (
     relative === "" ||
     (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
@@ -92,7 +101,8 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
       if (Option.isNone(attachmentsRoot)) {
         return yield* outside;
       }
-      if (isInsideRoot(path, attachmentsRoot.value, real)) {
+      // Fold case on macOS too: Node's JS fs.realpath preserves caller casing on case-insensitive APFS.
+      if (isInsideRoot(path, attachmentsRoot.value, real, true)) {
         const allowed =
           input.isAllowedAttachment !== undefined && (yield* input.isAllowedAttachment(real));
         return allowed ? real : yield* outside;

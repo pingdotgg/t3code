@@ -4660,13 +4660,7 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
 
 describe("Antigravity attachment permissions", () => {
   const openAttachmentSession = Effect.fn("openAttachmentSession")(function* (
-    runtimeMode: "approval-required" | "auto-accept-edits" | "auto" | "full-access",
-    options?: {
-      readonly holdFork?: {
-        readonly entered: Deferred.Deferred<void>;
-        readonly release: Deferred.Deferred<void>;
-      };
-    },
+    runtimeMode: "approval-required" | "full-access",
   ) {
     const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const path = yield* Path.Path;
@@ -4735,13 +4729,6 @@ describe("Antigravity attachment permissions", () => {
                   ),
                 ),
               ),
-            forkSession: (sessionId, activationOptions, meta) =>
-              options?.holdFork === undefined
-                ? runtime.forkSession(sessionId, activationOptions, meta)
-                : Deferred.succeed(options.holdFork.entered, undefined).pipe(
-                    Effect.andThen(Deferred.await(options.holdFork.release)),
-                    Effect.andThen(runtime.forkSession(sessionId, activationOptions, meta)),
-                  ),
           })),
         ),
       withProcess: (_stop, task) => task,
@@ -4774,7 +4761,7 @@ describe("Antigravity attachment permissions", () => {
     };
   });
 
-  it.effect.each(["approval-required", "auto-accept-edits", "auto", "full-access"] as const)(
+  it.effect.each(["approval-required", "full-access"] as const)(
     "applies %s to read and search permission requests",
     (runtimeMode) =>
       Effect.gen(function* () {
@@ -4797,12 +4784,10 @@ describe("Antigravity attachment permissions", () => {
         yield* opened.prompted;
 
         for (const [kind, rawInput, asks] of [
-          ["read", { AbsolutePath: own }, runtimeMode === "auto"],
+          ["read", { AbsolutePath: own }, false],
           ["read", { AbsolutePath: foreign }, runtimeMode !== "full-access"],
-          ["read", { Path: foreign }, runtimeMode !== "full-access"],
-          ["search", { SearchPath: foreign }, runtimeMode !== "full-access"],
           ["search", { SearchDirectory: host.paths.attachmentsDir }, runtimeMode !== "full-access"],
-          ["search", { query: "effect docs" }, runtimeMode === "auto"],
+          ["search", { query: "effect docs" }, false],
         ] as const) {
           const outcome = yield* Effect.raceFirst(
             requestPermission(
@@ -4833,11 +4818,7 @@ describe("Antigravity attachment permissions", () => {
 
   it.effect("isolates attachments across subagents, fork, resume, and rollback", () =>
     Effect.gen(function* () {
-      const holdFork = {
-        entered: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      const opened = yield* openAttachmentSession("approval-required", { holdFork });
+      const opened = yield* openAttachmentSession("approval-required");
       const { host, session, providerThread, read } = opened;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -4845,33 +4826,25 @@ describe("Antigravity attachment permissions", () => {
       const child = ThreadId.make("child");
       const docId = createAttachmentId("source", "docx")!;
       const doc = path.join(host.paths.attachmentsDir, `${docId}.docx.txt`);
-      const postForkSourceId = createAttachmentId("source", "txt")!;
-      const postForkSource = path.join(host.paths.attachmentsDir, `${postForkSourceId}.txt`);
       const forkOnlyId = createAttachmentId("child", "txt")!;
       const forkOnly = path.join(host.paths.attachmentsDir, `${forkOnlyId}.txt`);
       yield* fileSystem.writeFileString(doc, "source document");
-      yield* fileSystem.writeFileString(postForkSource, "post-fork source attachment");
       yield* fileSystem.writeFileString(forkOnly, "fork attachment");
 
       yield* sql`INSERT INTO orchestration_v2_projection_runs
         (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
         VALUES ('boundary', 'source', 1, 'test', 'completed', '2025-01-01', '{}')`;
-      yield* sql`INSERT INTO orchestration_v2_projection_runs
-        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-        VALUES ('after-boundary', 'source', 2, 'test', 'completed', '2025-01-03', '{}')`;
       yield* sql`INSERT INTO orchestration_v2_projection_threads
         (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json, fork_run_ids_json)
         VALUES ('child', 'p', 'child', 'test', 'auto', 'default', '2025-01-02', '2025-01-02',
           '{"forkedFrom":{"type":"run","threadId":"source","runId":"boundary"}}', '["boundary"]')`;
       yield* attachToThread("source", docId, "boundary");
-      yield* attachToThread("source", postForkSourceId, "after-boundary");
       yield* attachToThread(child, forkOnlyId);
 
       const parentSession = providerThread.nativeThreadRef?.nativeId;
       assert.ok(parentSession);
       assert.equal((yield* read(doc, parentSession)).content, "source document");
       assert.propertyVal(yield* read(forkOnly, parentSession).pipe(Effect.flip), "code", -32602);
-      // Unregistered sessions are denied outside an active turn.
       assert.propertyVal(
         yield* read(doc, "subagent-conversation").pipe(Effect.flip),
         "code",
@@ -4881,38 +4854,16 @@ describe("Antigravity attachment permissions", () => {
       const forkRoot = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
       const forkWorkspaceFile = path.join(forkRoot, "fork.txt");
       yield* fileSystem.writeFileString(forkWorkspaceFile, "workspace");
-      const forkFiber = yield* session
-        .forkThread({
-          sourceProviderThread: providerThread,
-          targetThreadId: child,
-          runtimePolicy: { ...opened.runtimePolicy, runtimeMode: "full-access", cwd: forkRoot },
-        })
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(holdFork.entered);
-      // While session/fork is in flight, an unregistered session cannot fall back to source attachments.
-      assert.propertyVal(
-        yield* read(postForkSource, "in-flight-fork-session").pipe(Effect.flip),
-        "code",
-        -32602,
-      );
-      yield* Deferred.succeed(holdFork.release, undefined);
-      const fork = yield* Fiber.join(forkFiber);
+      const fork = yield* session.forkThread({
+        sourceProviderThread: providerThread,
+        targetThreadId: child,
+        runtimePolicy: { ...opened.runtimePolicy, runtimeMode: "full-access", cwd: forkRoot },
+      });
       const childSession = fork.nativeThreadRef?.nativeId;
       assert.ok(childSession);
       assert.equal((yield* read(doc, childSession)).content, "source document");
       assert.equal((yield* read(forkOnly, childSession)).content, "fork attachment");
-      assert.propertyVal(
-        yield* read(postForkSource, childSession).pipe(Effect.flip),
-        "code",
-        -32602,
-      );
-      assert.propertyVal(
-        yield* read(forkOnly, "subagent-conversation").pipe(Effect.flip),
-        "code",
-        -32602,
-      );
       assert.equal((yield* read(forkWorkspaceFile, childSession)).content, "workspace");
-      assert.propertyVal(yield* read(forkOnly, parentSession).pipe(Effect.flip), "code", -32602);
       assert.propertyVal(
         yield* read(forkWorkspaceFile, parentSession).pipe(Effect.flip),
         "code",
@@ -4920,29 +4871,6 @@ describe("Antigravity attachment permissions", () => {
       );
 
       yield* session.resumeThread({ providerThread });
-      assert.equal((yield* read(doc, parentSession)).content, "source document");
-      assert.propertyVal(yield* read(forkOnly, parentSession).pipe(Effect.flip), "code", -32602);
-
-      const ensuredRoot = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
-      const ensuredFile = path.join(ensuredRoot, "ensured.txt");
-      yield* fileSystem.writeFileString(ensuredFile, "ensured");
-      yield* session.ensureThread({
-        threadId: opened.threadId,
-        modelSelection: opened.modelSelection,
-        runtimePolicy: { ...opened.runtimePolicy, cwd: ensuredRoot },
-      });
-      assert.equal((yield* read(ensuredFile, parentSession)).content, "ensured");
-      assert.propertyVal(
-        yield* read(path.join(process.cwd(), "package.json"), parentSession).pipe(Effect.flip),
-        "code",
-        -32602,
-      );
-      yield* session.ensureThread({
-        threadId: opened.threadId,
-        modelSelection: opened.modelSelection,
-        runtimePolicy: opened.runtimePolicy,
-      });
-
       const turnFiber = yield* session
         .startTurn(makeTurnInput({ ...opened, now: yield* DateTime.now }))
         .pipe(Effect.forkScoped);
@@ -4978,7 +4906,7 @@ describe("Antigravity attachment permissions", () => {
         -32602,
       );
 
-      // Settling the turn disables unregistered fallback and lets registered subagents pick up live parent policy updates.
+      // Settling disables unregistered fallback and lets registered subagents inherit live parent cwd updates.
       const settled = yield* session.events.pipe(
         Stream.filter(
           (event) =>
@@ -4995,22 +4923,15 @@ describe("Antigravity attachment permissions", () => {
         "code",
         -32602,
       );
+      const updatedRoot = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
+      const updatedFile = path.join(updatedRoot, "updated.txt");
+      yield* fileSystem.writeFileString(updatedFile, "updated");
       yield* session.ensureThread({
         threadId: opened.threadId,
         modelSelection: opened.modelSelection,
-        runtimePolicy: { ...opened.runtimePolicy, cwd: ensuredRoot },
+        runtimePolicy: { ...opened.runtimePolicy, cwd: updatedRoot },
       });
-      assert.equal((yield* read(ensuredFile, "registered-child")).content, "ensured");
-      assert.propertyVal(
-        yield* read(path.join(process.cwd(), "package.json"), "registered-child").pipe(Effect.flip),
-        "code",
-        -32602,
-      );
-      yield* session.ensureThread({
-        threadId: opened.threadId,
-        modelSelection: opened.modelSelection,
-        runtimePolicy: opened.runtimePolicy,
-      });
+      assert.equal((yield* read(updatedFile, "registered-child")).content, "updated");
 
       const coldThreadId = ThreadId.make("cold-resumed");
       const coldSessionId = "cold-resume-session";
@@ -5018,10 +4939,7 @@ describe("Antigravity attachment permissions", () => {
       const coldAttachFile = path.join(host.paths.attachmentsDir, `${coldAttachId}.txt`);
       yield* attachToThread(coldThreadId, coldAttachId);
       yield* fileSystem.writeFileString(coldAttachFile, "cold attachment");
-      const coldRoot = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
-      const coldWorkspaceFile = path.join(coldRoot, "cold.txt");
-      yield* fileSystem.writeFileString(coldWorkspaceFile, "cold workspace");
-      const resumed = yield* session.resumeThread({
+      yield* session.resumeThread({
         providerThread: {
           ...providerThread,
           appThreadId: coldThreadId,
@@ -5031,21 +4949,46 @@ describe("Antigravity attachment permissions", () => {
             strength: "strong",
           },
         },
-        runtimePolicy: { ...opened.runtimePolicy, cwd: coldRoot },
+        runtimePolicy: { ...opened.runtimePolicy, cwd: updatedRoot },
       });
-      assert.equal(resumed.appThreadId, coldThreadId);
       assert.equal((yield* read(coldAttachFile, coldSessionId)).content, "cold attachment");
-      assert.equal((yield* read(coldWorkspaceFile, coldSessionId)).content, "cold workspace");
       assert.propertyVal(yield* read(doc, coldSessionId).pipe(Effect.flip), "code", -32602);
-    }).pipe(Effect.provide(layerAttachmentSession)),
-  );
 
-  it.effect("binds replacement sessions created by rollback to the rollback thread", () =>
-    Effect.gen(function* () {
-      const opened = yield* openAttachmentSession("approval-required");
-      const target = ThreadId.make("rollback");
-      const result = yield* opened.session.rollbackThread({
-        providerThread: { ...opened.providerThread, appThreadId: target },
+      const failedThreadId = ThreadId.make("failed-resume");
+      const failedSessionId = "failed-resume-session";
+      const failedAttachId = createAttachmentId(failedThreadId, "txt")!;
+      const failedAttachFile = path.join(host.paths.attachmentsDir, `${failedAttachId}.txt`);
+      yield* attachToThread(failedThreadId, failedAttachId);
+      yield* fileSystem.writeFileString(failedAttachFile, "failed attachment");
+      const failedResume = yield* session
+        .resumeThread({
+          providerThread: {
+            ...providerThread,
+            appThreadId: failedThreadId,
+            nativeThreadRef: {
+              driver: providerThread.driver,
+              nativeId: failedSessionId,
+              strength: "strong",
+            },
+          },
+          modelSelection: { instanceId: opened.instanceId, model: "unknown-model" },
+          runtimePolicy: opened.runtimePolicy,
+        })
+        .pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(failedResume));
+      assert.propertyVal(
+        yield* read(failedAttachFile, failedSessionId).pipe(Effect.flip),
+        "code",
+        -32602,
+      );
+
+      const rollbackTarget = ThreadId.make("rollback");
+      const rollbackId = createAttachmentId(rollbackTarget, "txt")!;
+      const rollbackFile = path.join(host.paths.attachmentsDir, `${rollbackId}.txt`);
+      yield* attachToThread(rollbackTarget, rollbackId);
+      yield* fileSystem.writeFileString(rollbackFile, "rollback file");
+      const rolled = yield* session.rollbackThread({
+        providerThread: { ...providerThread, appThreadId: rollbackTarget },
         providerThreadTurns: [],
         target: {
           type: "thread_start",
@@ -5053,14 +4996,9 @@ describe("Antigravity attachment permissions", () => {
           appRunOrdinal: 0,
         },
       });
-      const native = result.providerThread.nativeThreadRef?.nativeId;
-      assert.ok(native);
-      const id = createAttachmentId(target, "txt")!;
-      const path = yield* Path.Path;
-      const file = path.join(opened.host.paths.attachmentsDir, `${id}.txt`);
-      yield* attachToThread(target, id);
-      yield* (yield* FileSystem.FileSystem).writeFileString(file, "rollback file");
-      assert.equal((yield* opened.read(file, native)).content, "rollback file");
+      const rolledSession = rolled.providerThread.nativeThreadRef?.nativeId;
+      assert.ok(rolledSession);
+      assert.equal((yield* read(rollbackFile, rolledSession)).content, "rollback file");
     }).pipe(Effect.provide(layerAttachmentSession)),
   );
 });

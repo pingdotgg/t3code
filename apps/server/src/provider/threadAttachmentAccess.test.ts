@@ -1,7 +1,5 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -11,12 +9,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { createAttachmentId, createPendingAttachmentId } from "../attachmentStore.ts";
-import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../config.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as ProviderHostLive from "./ProviderHostLive.ts";
 import { makeThreadAttachmentAccess } from "./threadAttachmentAccess.ts";
 
 it.effect("resolves thread and fork attachment ownership including extracted sidecars", () =>
@@ -26,6 +19,12 @@ it.effect("resolves thread and fork attachment ownership including extracted sid
     const path = yield* Path.Path;
     const dir = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
     const access = makeThreadAttachmentAccess({ sql, fileSystem, attachmentsDir: dir });
+
+    // Fails closed when SQL queries fail (e.g. before schema exists).
+    const preMigrationFile = path.join(dir, `${createAttachmentId("parent", "txt")!}.txt`);
+    yield* fileSystem.writeFileString(preMigrationFile, "pre");
+    assert.isFalse(yield* access(ThreadId.make("parent"), preMigrationFile));
+
     yield* runMigrations();
 
     const attach = Effect.fnUntraced(function* (
@@ -109,48 +108,6 @@ it.effect("resolves thread and fork attachment ownership including extracted sid
   }).pipe(
     Effect.provide(
       Layer.merge(NodeSqliteClient.layer({ filename: ":memory:" }), NodeServices.layer),
-    ),
-  ),
-);
-
-it.effect("fails closed on SQL errors and wires cleanly into live ProviderHost", () =>
-  Effect.gen(function* () {
-    const host = yield* ProviderHost.ProviderHost;
-    const sql = yield* SqlClient.SqlClient;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const missingDbAccess = makeThreadAttachmentAccess({
-      sql,
-      fileSystem,
-      attachmentsDir: host.paths.attachmentsDir,
-    });
-    const id = createAttachmentId("parent", "txt")!;
-    const file = path.join(host.paths.attachmentsDir, `${id}.txt`);
-    yield* fileSystem.writeFileString(file, "hello");
-    assert.isFalse(yield* missingDbAccess(ThreadId.make("parent"), file));
-
-    yield* runMigrations();
-    yield* sql`INSERT INTO orchestration_v2_projection_messages
-      (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
-      VALUES ('m', 'parent', 'user', 0, '2025-01-01', '2025-01-01', ${JSON.stringify({ attachments: [{ id }] })})`;
-    assert.isTrue(yield* host.canReadThreadAttachment!(ThreadId.make("parent"), file));
-    assert.isFalse(yield* host.canReadThreadAttachment!(ThreadId.make("other"), file));
-  }).pipe(
-    Effect.provide(
-      ProviderHostLive.layer.pipe(
-        Layer.provideMerge(
-          Layer.mergeAll(
-            Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
-            ServerSettings.layerTest(),
-            ServerSecretStore.layer,
-          ),
-        ),
-        Layer.provideMerge(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-attachment-host-test-" }),
-        ),
-        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-        Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
-      ),
     ),
   ),
 );

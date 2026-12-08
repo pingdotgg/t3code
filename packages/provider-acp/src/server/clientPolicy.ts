@@ -282,20 +282,8 @@ export function acpReadTargetsInRoot(input: {
     const resolved = resolveAcpPermissionPath(expanded, input.cwd);
     if (resolved === undefined) return "unknown";
     const canonical = acpCanonicalPathForContainment(resolved);
-    if (canonical !== undefined) {
-      if (acpPathIsWithinRoot(canonicalRoot, canonical)) return "unknown";
-      if (acpPathIsWithinRoot(canonical, canonicalRoot)) targets.push(canonical);
-    } else {
-      const resolvedAbs = NodePath.resolve(resolved);
-      if (
-        acpPathIsWithinRoot(resolvedAbs, canonicalRoot) ||
-        acpPathIsWithinRoot(canonicalRoot, resolvedAbs) ||
-        acpPathIsWithinRoot(resolvedAbs, root) ||
-        acpPathIsWithinRoot(root, resolvedAbs)
-      ) {
-        return "unknown";
-      }
-    }
+    if (canonical === undefined || acpPathIsWithinRoot(canonicalRoot, canonical)) return "unknown";
+    if (acpPathIsWithinRoot(canonical, canonicalRoot)) targets.push(canonical);
   }
   return targets;
 }

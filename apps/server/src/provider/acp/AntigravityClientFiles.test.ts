@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -44,6 +45,13 @@ it.effect(
       assert.equal((yield* read(owned)).content, "attachment");
       assert.propertyVal(yield* read(unowned).pipe(Effect.flip), "code", -32602);
       assert.propertyVal(yield* read(unowned, [base]).pipe(Effect.flip), "code", -32602);
+      if (HostProcess.Platform.defaultValue() === "darwin") {
+        assert.propertyVal(
+          yield* read(path.join(base, "ATTACHMENTS", "unowned.txt"), [base]).pipe(Effect.flip),
+          "code",
+          -32602,
+        );
+      }
       assert.equal((yield* read(owned, [base])).content, "attachment");
       assert.equal((yield* read(path.join(workspace, "..notes"))).content, "notes");
 

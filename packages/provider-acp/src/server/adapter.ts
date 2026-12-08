@@ -8995,36 +8995,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           latestRuntimePolicy = runtimePolicy;
           sessionAccess.set(sessionId, { threadId, policy: runtimePolicy });
         };
-        const withSessionBinding = Effect.fnUntraced(function* <A, E, R>(
-          requestedSessionId: string,
-          providerThread: OrchestrationV2ProviderThread,
-          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
-          body: (bindActivated: (sessionId: string) => void) => Effect.Effect<A, E, R>,
-        ) {
-          const previousRuntimePolicy = latestRuntimePolicy;
-          const previousItemIdentityVersion = itemIdentityVersion;
-          const savedEntries = new Map<string, ReturnType<typeof sessionAccess.get>>();
-          const bind = (sessionId: string) => {
-            if (!savedEntries.has(sessionId)) {
-              savedEntries.set(sessionId, sessionAccess.get(sessionId));
-            }
-            setSessionAccess(sessionId, providerThread.appThreadId, runtimePolicy);
-          };
-          useProviderThreadIdentity(providerThread);
-          bind(requestedSessionId);
-          return yield* body(bind).pipe(
-            Effect.onError(() =>
-              Effect.sync(() => {
-                itemIdentityVersion = previousItemIdentityVersion;
-                latestRuntimePolicy = previousRuntimePolicy;
-                for (const [id, previous] of savedEntries) {
-                  if (previous === undefined) sessionAccess.delete(id);
-                  else sessionAccess.set(id, previous);
-                }
-              }),
-            ),
-          );
-        });
         // Post-settle background work retains the session's latest turn policy.
         const sessionPolicyFor = Effect.fnUntraced(function* (sessionId: string) {
           const turn = yield* Ref.get(activeTurn);
@@ -11610,6 +11580,87 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
         };
 
+        // load/resume can invoke client methods; bind policy and owner before activation, rolling back on error.
+        const activateBoundSession = Effect.fnUntraced(function* (options: {
+          readonly sessionId: string;
+          readonly appThreadId: ThreadId | null;
+          readonly providerThread: OrchestrationV2ProviderThread;
+          readonly modelSelection: ModelSelection;
+          readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+          readonly resetSnapshot?: boolean;
+          readonly reconfigureIfActive?: boolean;
+        }) {
+          const previousRuntimePolicy = latestRuntimePolicy;
+          const previousItemIdentityVersion = itemIdentityVersion;
+          const savedEntries = new Map<string, ReturnType<typeof sessionAccess.get>>();
+          const bind = (id: string) => {
+            if (!savedEntries.has(id)) savedEntries.set(id, sessionAccess.get(id));
+            setSessionAccess(id, options.appThreadId, options.runtimePolicy);
+          };
+          useProviderThreadIdentity(options.providerThread);
+          bind(options.sessionId);
+          return yield* Effect.gen(function* () {
+            const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
+              options.appThreadId,
+            );
+            if ((yield* Ref.get(activeSessionId)) !== options.sessionId || restartAfterInterrupt) {
+              if (options.resetSnapshot) yield* Ref.set(snapshot, emptySnapshotState());
+              const activated = yield* activateSession(options.sessionId, options.appThreadId);
+              bind(activated.sessionId);
+              yield* Ref.set(activeSessionId, activated.sessionId);
+              yield* Ref.set(loadingSessionId, null);
+              yield* setActiveSessionSetup(activated);
+              // An activation reply can lack a usable model list. After a failed configure, the
+              // next send activates again instead of reusing that list.
+              yield* configureSession(
+                activated,
+                options.modelSelection,
+                options.runtimePolicy,
+              ).pipe(Effect.onError(() => Ref.set(activeSessionId, null)));
+              yield* Ref.set(activeSelection, options.modelSelection);
+              yield* Ref.set(activeInteractionMode, options.runtimePolicy.interactionMode);
+              return activated.sessionId;
+            }
+            if (options.reconfigureIfActive) {
+              const configuredSelection = yield* Ref.get(activeSelection);
+              const configuredInteractionMode = yield* Ref.get(activeInteractionMode);
+              if (
+                configuredSelection === null ||
+                !modelSelectionsEqual(configuredSelection, options.modelSelection) ||
+                configuredInteractionMode !== options.runtimePolicy.interactionMode ||
+                (yield* Ref.get(configuredRuntimeMode)) !== options.runtimePolicy.runtimeMode
+              ) {
+                const currentSessionSetup = yield* Ref.get(activeSessionSetup);
+                if (currentSessionSetup === null) {
+                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver,
+                    detail: `ACP session ${options.sessionId} has no active setup metadata`,
+                  });
+                }
+                yield* configureSession(
+                  currentSessionSetup,
+                  options.modelSelection,
+                  options.runtimePolicy,
+                );
+                yield* Ref.set(activeSelection, options.modelSelection);
+                yield* Ref.set(activeInteractionMode, options.runtimePolicy.interactionMode);
+              }
+            }
+            return options.sessionId;
+          }).pipe(
+            Effect.onError(() =>
+              Effect.sync(() => {
+                itemIdentityVersion = previousItemIdentityVersion;
+                latestRuntimePolicy = previousRuntimePolicy;
+                for (const [id, previous] of savedEntries) {
+                  if (previous === undefined) sessionAccess.delete(id);
+                  else sessionAccess.set(id, previous);
+                }
+              }),
+            ),
+          );
+        });
+
         const startTurnUnlocked = Effect.fn("AcpAdapterV2.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) {
             yield* awaitRuntimeTeardown();
@@ -11621,69 +11672,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 reason: "previous_turn_active",
               });
             }
-            // load/resume can invoke client methods; bind policy and owner before activation.
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
-            yield* withSessionBinding(
-              requestedSessionId,
-              turnInput.providerThread,
-              turnInput.runtimePolicy,
-              (bindActivated) =>
-                Effect.gen(function* () {
-                  const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
-                    turnInput.threadId,
-                  );
-                  const needsSessionActivation =
-                    (yield* Ref.get(activeSessionId)) !== requestedSessionId ||
-                    restartAfterInterrupt;
-                  if (needsSessionActivation) {
-                    const activated = yield* activateSession(
-                      requestedSessionId,
-                      turnInput.threadId,
-                    );
-                    bindActivated(activated.sessionId);
-                    yield* Ref.set(activeSessionId, activated.sessionId);
-                    yield* Ref.set(loadingSessionId, null);
-                    yield* setActiveSessionSetup(activated);
-                    // An activation reply can lack a usable model list. After a failed configure, the
-                    // next send activates again instead of reusing that list.
-                    yield* configureSession(
-                      activated,
-                      turnInput.modelSelection,
-                      turnInput.runtimePolicy,
-                    ).pipe(Effect.onError(() => Ref.set(activeSessionId, null)));
-                    yield* Ref.set(activeSelection, turnInput.modelSelection);
-                    yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
-                  } else {
-                    const configuredSelection = yield* Ref.get(activeSelection);
-                    const configuredInteractionMode = yield* Ref.get(activeInteractionMode);
-                    if (
-                      configuredSelection === null ||
-                      !modelSelectionsEqual(configuredSelection, turnInput.modelSelection) ||
-                      configuredInteractionMode !== turnInput.runtimePolicy.interactionMode ||
-                      (yield* Ref.get(configuredRuntimeMode)) !==
-                        turnInput.runtimePolicy.runtimeMode
-                    ) {
-                      const currentSessionSetup = yield* Ref.get(activeSessionSetup);
-                      if (currentSessionSetup === null) {
-                        return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                          driver,
-                          detail: `ACP session ${requestedSessionId} has no active setup metadata`,
-                        });
-                      }
-                      yield* configureSession(
-                        currentSessionSetup,
-                        turnInput.modelSelection,
-                        turnInput.runtimePolicy,
-                      );
-                      yield* Ref.set(activeSelection, turnInput.modelSelection);
-                      yield* Ref.set(
-                        activeInteractionMode,
-                        turnInput.runtimePolicy.interactionMode,
-                      );
-                    }
-                  }
-                }),
-            );
+            yield* activateBoundSession({
+              sessionId: requestedSessionId,
+              appThreadId: turnInput.threadId,
+              providerThread: turnInput.providerThread,
+              modelSelection: turnInput.modelSelection,
+              runtimePolicy: turnInput.runtimePolicy,
+              reconfigureIfActive: true,
+            });
             // Checked after activation: a loaded session advertises its own commands.
             const compactionSetup = yield* Ref.get(activeSessionSetup);
             const sessionCommandNames =
@@ -12628,38 +12625,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     threadInput.runtimePolicy ??
                     sessionAccess.get(sessionId)?.policy ??
                     input.runtimePolicy;
-                  const finalSessionId = yield* withSessionBinding(
+                  const finalSessionId = yield* activateBoundSession({
                     sessionId,
-                    threadInput.providerThread,
-                    nextRuntimePolicy,
-                    (bindActivated) =>
-                      Effect.gen(function* () {
-                        const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
-                          threadInput.providerThread.appThreadId,
-                        );
-                        if (
-                          (yield* Ref.get(activeSessionId)) !== sessionId ||
-                          restartAfterInterrupt
-                        ) {
-                          yield* Ref.set(snapshot, emptySnapshotState());
-                          const activated = yield* activateSession(
-                            sessionId,
-                            threadInput.providerThread.appThreadId,
-                          );
-                          bindActivated(activated.sessionId);
-                          yield* Ref.set(activeSessionId, activated.sessionId);
-                          yield* Ref.set(loadingSessionId, null);
-                          yield* setActiveSessionSetup(activated);
-                          yield* configureSession(activated, nextSelection, nextRuntimePolicy).pipe(
-                            Effect.onError(() => Ref.set(activeSessionId, null)),
-                          );
-                          yield* Ref.set(activeSelection, nextSelection);
-                          yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);
-                          return activated.sessionId;
-                        }
-                        return sessionId;
-                      }),
-                  );
+                    appThreadId: threadInput.providerThread.appThreadId,
+                    providerThread: threadInput.providerThread,
+                    modelSelection: nextSelection,
+                    runtimePolicy: nextRuntimePolicy,
+                    resetSnapshot: true,
+                  });
                   const now = yield* DateTime.now;
                   const providerThread = {
                     ...threadInput.providerThread,
@@ -13285,20 +13258,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       snapshotInput.providerThread.appThreadId,
                     );
                     prepareTerminalEnvironment(mcpContext, sessionId);
+                    const previousSnapshotAccess = sessionAccess.get(sessionId);
+                    const snapshotPolicy = previousSnapshotAccess?.policy ?? input.runtimePolicy;
+                    sessionAccess.set(sessionId, {
+                      threadId: snapshotInput.providerThread.appThreadId,
+                      policy: snapshotPolicy,
+                    });
                     yield* Ref.set(loadingSessionId, sessionId);
                     const activated = yield* runtime
                       .loadSession(sessionId, acpMcpActivation(mcpContext))
-                      .pipe(Effect.onError(() => Ref.set(loadingSessionId, null)));
+                      .pipe(
+                        Effect.onError(() =>
+                          Ref.set(loadingSessionId, null).pipe(
+                            Effect.andThen(
+                              Effect.sync(() => {
+                                if (previousSnapshotAccess === undefined) {
+                                  sessionAccess.delete(sessionId);
+                                } else {
+                                  sessionAccess.set(sessionId, previousSnapshotAccess);
+                                }
+                              }),
+                            ),
+                          ),
+                        ),
+                      );
                     rememberTerminalEnvironment(
                       activated.sessionId,
                       yield* readMcpContext(snapshotInput.providerThread.appThreadId),
                     );
                     sessionAccess.set(activated.sessionId, {
                       threadId: snapshotInput.providerThread.appThreadId,
-                      policy:
-                        sessionAccess.get(activated.sessionId)?.policy ??
-                        sessionAccess.get(sessionId)?.policy ??
-                        input.runtimePolicy,
+                      policy: sessionAccess.get(activated.sessionId)?.policy ?? snapshotPolicy,
                     });
                     yield* Ref.update(providerThreadByNativeSessionId, (current) =>
                       new Map(current).set(activated.sessionId, snapshotInput.providerThread),

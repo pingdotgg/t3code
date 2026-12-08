@@ -469,6 +469,10 @@ describe("acpReadTargetsInRoot", () => {
         yield* fileSystem.writeFileString(NodePath.join(cwd, "a.txt"), "decoy");
         yield* fileSystem.symlink(root, NodePath.join(cwd, "linked"));
         yield* fileSystem.symlink(sub, NodePath.join(cwd, "sub-link"));
+        yield* fileSystem.symlink(
+          NodePath.join(root, "future.txt"),
+          NodePath.join(cwd, "dangling"),
+        );
 
         const extraPathKeys = ["AbsolutePath", "SearchPath", "TargetFile", "TargetDirectory"];
         const targets = (toolCall: Parameters<typeof acpReadTargetsInRoot>[0]["toolCall"]) =>
@@ -476,6 +480,7 @@ describe("acpReadTargetsInRoot", () => {
 
         assert.deepEqual(targets({ rawInput: { AbsolutePath: file } }), [file]);
         assert.deepEqual(targets({ locations: [{ path: "linked/a.txt" }] }), [file]);
+        assert.equal(targets({ rawInput: { path: "dangling" } }), "unknown");
         assert.deepEqual(targets({ rawInput: { path: "~/attachments/a.txt" } }), [file]);
         assert.deepEqual(targets({ rawInput: { path: "~/sub-link/../a.txt" } }), [file]);
         assert.equal(targets({ rawInput: { SearchPath: "~" } }), "unknown");
