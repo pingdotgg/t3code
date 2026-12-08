@@ -456,6 +456,13 @@ export function isSecretRequestActivityGroup(entry: ThreadFeedActivityGroup): bo
   );
 }
 
+export function isDesktopApprovalRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
+  return (
+    entry.activities.length === 1 &&
+    entry.activities[0]?.projectedItem.item.type === "desktop_approval_request"
+  );
+}
+
 export function isFeedbackRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return (
     entry.activities.length === 1 &&
@@ -518,6 +525,7 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
     item.type === "system_notice" ||
     item.type === "proposed_plan" ||
     item.type === "secret_request" ||
+    item.type === "desktop_approval_request" ||
     item.type === "feedback_request" ||
     item.type === "handoff_request" ||
     item.type === "link_request"
@@ -641,6 +649,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     case "thread_created":
       return "zap";
     case "secret_request":
+    case "desktop_approval_request":
       return "lock";
     case "feedback_request":
       return "message";
@@ -724,6 +733,8 @@ function itemSummary(
       return resolve(msg("Thread created"));
     case "secret_request":
       return item.label;
+    case "desktop_approval_request":
+      return item.targetProcess === undefined ? item.tool : `${item.tool} on ${item.targetProcess}`;
     case "feedback_request":
       return resolve(msg("Feedback for the T3 team"));
     case "handoff_request":
@@ -805,6 +816,8 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
     case "secret_request":
     case "link_request":
       return item.reason || null;
+    case "desktop_approval_request":
+      return item.summary || null;
     case "feedback_request":
       return item.preview.subject;
     case "handoff_request":

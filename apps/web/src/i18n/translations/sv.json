@@ -22936,5 +22936,11 @@
   "45899def80c3b038": "Sök konton",
   "c1c632ca27752449": "Filtrera efter fakturering",
   "b439b14319832df7": "Inga konton matchar filtren.",
-  "3fe9728594a7340c": "Rensa filter"
+  "3fe9728594a7340c": "Rensa filter",
+  "b18e3e588eda37c4": "Godkänd",
+  "9453aac4193addf4": ["Tillåt ", ["tool"], " på ", ["target"], "?"],
+  "6e01bf3c5a68f237": ["Tillåt ", ["tool"], "?"],
+  "3aaf9789466e98ec": ["Avböj ", ["action"]],
+  "42a55f96307940d6": ["Godkänn ", ["action"]],
+  "9458cc62b941284f": "Endast någon som kan köra agenter på den här datorn kan godkänna eller avböja skrivbordsåtgärder."
 }

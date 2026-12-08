@@ -13,6 +13,7 @@ import {
   AgentFeedbackRequestStatus,
   AgentFeedbackTrace,
 } from "./agentFeedback.ts";
+import { DesktopLevel } from "./desktopApprovalRequest.ts";
 import {
   GitRefName,
   CheckpointId,
@@ -2003,6 +2004,26 @@ const OrchestrationV2SecretRequestFields = {
   secretStatus: OrchestrationV2SecretRequestStatus,
 } as const;
 
+export const OrchestrationV2DesktopApprovalStatus = Schema.Literals([
+  "pending",
+  "approved",
+  "declined",
+  "timed_out",
+  "cancelled",
+]);
+export type OrchestrationV2DesktopApprovalStatus = typeof OrchestrationV2DesktopApprovalStatus.Type;
+
+const OrchestrationV2DesktopApprovalRequestFields = {
+  type: Schema.Literal("desktop_approval_request"),
+  tool: TrimmedNonEmptyString,
+  mode: Schema.optional(TrimmedNonEmptyString),
+  summary: Schema.String,
+  targetProcess: Schema.optional(TrimmedNonEmptyString),
+  floorRule: Schema.optional(TrimmedNonEmptyString),
+  level: DesktopLevel,
+  approvalStatus: OrchestrationV2DesktopApprovalStatus,
+} as const;
+
 export const OrchestrationV2LinkRequestStatus = Schema.Literals([
   "pending",
   "linked",
@@ -2283,6 +2304,10 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     ...OrchestrationV2SecretRequestFields,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2TurnItemBaseFields,
+    ...OrchestrationV2DesktopApprovalRequestFields,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3336,6 +3361,10 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     ...OrchestrationV2SecretRequestFields,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2TurnItemJsonBaseFields,
+    ...OrchestrationV2DesktopApprovalRequestFields,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -4450,6 +4479,22 @@ const OrchestrationV2InternalCommand = Schema.Union([
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     secretStatus: OrchestrationV2SecretRequestStatus,
+  }),
+  /** Internal so no client can mark a desktop action approved without answering a pending card. */
+  Schema.Struct({
+    type: Schema.Literal("desktop_approval_request.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    nodeId: NodeId,
+    turnItemId: TurnItemId,
+    tool: TrimmedNonEmptyString,
+    mode: Schema.optional(TrimmedNonEmptyString),
+    summary: Schema.String,
+    targetProcess: Schema.optional(TrimmedNonEmptyString),
+    floorRule: Schema.optional(TrimmedNonEmptyString),
+    level: DesktopLevel,
+    approvalStatus: OrchestrationV2DesktopApprovalStatus,
   }),
   /** Internal so no client can mark a report sent without it being stored and sent. */
   Schema.Struct({

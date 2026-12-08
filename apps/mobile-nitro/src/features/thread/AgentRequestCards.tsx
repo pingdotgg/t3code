@@ -1,5 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  desktopApprovalFailureMessage,
+  desktopApprovalLabel,
+  desktopApprovalPrompt,
+  desktopApprovalRequestDisplay,
+  type DesktopApprovalRequestItem,
+} from "@t3tools/client-runtime/desktop-approval-request";
+import {
   feedbackCardPreview,
   feedbackConversationHint,
   feedbackPreviewFields,
@@ -28,6 +35,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  isDesktopApprovalRequestActivityGroup,
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
   isLinkRequestActivityGroup,
@@ -37,6 +45,7 @@ import {
 import {
   type AgentFeedbackPreview,
   AuthProvidersManageScope,
+  type DesktopApprovalAnswer,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type SecretProviderId,
@@ -71,11 +80,12 @@ type ActivityGroup = Extract<ThreadFeedEntry, { type: "activity-group" }>;
 /** The feed entries apps/mobile draws as an agent's request card instead of work rows. */
 export const isAgentRequestActivityGroup = (entry: ActivityGroup) =>
   isSecretRequestActivityGroup(entry) ||
+  isDesktopApprovalRequestActivityGroup(entry) ||
   isFeedbackRequestActivityGroup(entry) ||
   isHandoffRequestActivityGroup(entry) ||
   isLinkRequestActivityGroup(entry);
 
-/** apps/mobile's SecretRequestCard, FeedbackRequestCard, HandoffRequestCard and LinkRequestCard. */
+/** apps/mobile's SecretRequestCard, DesktopApprovalRequestCard, FeedbackRequestCard, HandoffRequestCard and LinkRequestCard. */
 export function AgentRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
@@ -84,6 +94,11 @@ export function AgentRequestCard(props: {
   const content =
     projectedItem.item.type === "secret_request" ? (
       <SecretRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
+    ) : projectedItem.item.type === "desktop_approval_request" ? (
+      <DesktopApprovalRequestCard
+        environmentId={props.environmentId}
+        projectedItem={projectedItem}
+      />
     ) : projectedItem.item.type === "feedback_request" ? (
       <FeedbackRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
     ) : projectedItem.item.type === "handoff_request" ? (
@@ -347,6 +362,109 @@ function PendingSecretRequest(props: {
 }
 
 const FEEDBACK_TITLE = msg("Feedback for the T3 team");
+
+function DesktopApprovalRequestCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+}) {
+  const m = useMessages();
+  const { item, visibility } = props.projectedItem;
+  if (item.type !== "desktop_approval_request") return null;
+  const display = desktopApprovalRequestDisplay(item, visibility, m);
+  if (display.kind === "pending") {
+    return <PendingDesktopApprovalRequest environmentId={props.environmentId} item={item} />;
+  }
+  return (
+    <RequestOutcome
+      icon={
+        display.kind === "pending-elsewhere"
+          ? "lock"
+          : display.outcome === "approved"
+            ? "checkmark"
+            : "minus"
+      }
+      label={`${desktopApprovalLabel(item)} · ${display.label}`}
+    />
+  );
+}
+
+function PendingDesktopApprovalRequest(props: {
+  readonly environmentId: EnvironmentId;
+  readonly item: DesktopApprovalRequestItem;
+}) {
+  const { item } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const canAnswer = useAtomValue(
+    serverEnvironment.answerDesktopApprovalRequest.permissionAtom(props.environmentId),
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Two taps can land before a re-render; this guard is synchronous.
+  const inFlight = useRef(false);
+  const disabled = submitting || !canAnswer;
+
+  const send = async (reply: DesktopApprovalAnswer) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setError(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.answerDesktopApprovalRequest,
+      {
+        environmentId: props.environmentId,
+        input: {
+          threadId: item.threadId,
+          turnItemId: item.id,
+          answer: reply,
+        },
+      },
+      { reportFailure: false },
+    ).finally(() => {
+      inFlight.current = false;
+      setSubmitting(false);
+    });
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    setError(desktopApprovalFailureMessage(squashAtomCommandFailure(result), mNow));
+  };
+
+  return (
+    <Card>
+      <View layout={{ gap: 4 }}>
+        <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
+          {desktopApprovalPrompt(item, m)}
+        </Text>
+        {item.summary.length > 0 ? <RequestNote>{item.summary}</RequestNote> : null}
+      </View>
+      {error !== null ? (
+        <RequestError message={error} />
+      ) : !canAnswer ? (
+        <RequestNote>
+          {m(
+            msg(
+              "Only someone who can run agents on this machine can approve or decline desktop actions.",
+            ),
+          )}
+        </RequestNote>
+      ) : null}
+      <Button
+        label={m(msg("Approve"))}
+        tone="primary"
+        fullWidth
+        disabled={disabled}
+        onPress={() => void send("approve")}
+      />
+      <Button
+        label={m(msg("Decline"))}
+        tone="text"
+        fullWidth
+        disabled={disabled}
+        onPress={() => void send("decline")}
+      />
+    </Card>
+  );
+}
 
 function FeedbackRequestCard(props: {
   readonly environmentId: EnvironmentId;

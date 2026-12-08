@@ -132,6 +132,10 @@
       "types": "./src/secretRequest.ts",
       "default": "./src/secretRequest.ts"
     },
+    "./desktop-approval-request": {
+      "types": "./src/desktopApprovalRequest.ts",
+      "default": "./src/desktopApprovalRequest.ts"
+    },
     "./feedback-request": {
       "types": "./src/feedbackRequest.ts",
       "default": "./src/feedbackRequest.ts"
