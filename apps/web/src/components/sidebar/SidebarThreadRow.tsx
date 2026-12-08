@@ -95,6 +95,7 @@ import {
   animateSidebarLayoutChanges,
   hasUnseenCompletion,
   resolveSidebarRowAccessibility,
+  resolveSidebarRowTitle,
   type SidebarDropVerb,
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
@@ -596,6 +597,8 @@ type SidebarThreadRowProps = {
   // "folder-multiline" adds the card's environment and PR line under it;
   // "shelf" is a one-line status shelf row that keeps its project icon.
   variant: "card" | "slim" | "folder" | "folder-multiline" | "shelf";
+  /** Show the only linked pull request's title in place of the thread's. */
+  pullRequestTitle?: boolean | undefined;
   /** A folder row inside a folder of its project folder. */
   nested?: boolean | undefined;
   /** Dims the row a boring-sidebar drag started from, as a dragged project folder dims. */
@@ -747,6 +750,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     };
   };
   const isRegeneratingTitle = thread.titleRegeneration != null;
+  const displayTitle = resolveSidebarRowTitle(thread, props.pullRequestTitle === true);
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
@@ -1096,7 +1100,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ) : null;
 
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: displayTitle,
     statusLabel: pendingSync ? gt("Pending") : (topStatus?.label ?? null),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
@@ -1137,11 +1141,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       : "text-secondary-label/70",
               ),
       )}
-      dir={textDirection(thread.title)}
+      dir={textDirection(displayTitle)}
     >
-      {thread.title}
+      {displayTitle}
       {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+        <ActivityShimmerOverlay className="truncate">{displayTitle}</ActivityShimmerOverlay>
       ) : null}
     </span>
   );

@@ -525,6 +525,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "boring-sidebar",
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
+  {
+    id: "boring-sidebar-pull-request-titles",
+    title: msg("Pull request titles"),
+    to: "/settings/labs",
+    targetId: "boring-sidebar",
+    searchTerms: [msg("beta boring sidebar thread title name linked pull request pr")],
+  },
 
   {
     id: "tool-call-visibility",

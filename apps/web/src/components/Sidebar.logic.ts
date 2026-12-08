@@ -6,7 +6,10 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
+import {
+  threadPullRequestSearchTerms,
+  visibleThreadPullRequests,
+} from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -1053,6 +1056,16 @@ export function resolveSidebarFolderStatus(
 /** Whether the row shows Done: a ready thread whose latest run finished after the last visit. */
 export function isSidebarThreadDone(thread: ThreadStatusInput & SidebarThreadStatusInput): boolean {
   return resolveSidebarRowStatus(thread) === "ready" && hasUnseenCompletion(thread);
+}
+
+/** The title a boring-sidebar row shows: its only linked pull request's, once synced. */
+export function resolveSidebarRowTitle(
+  thread: Pick<SidebarThreadSummary, "title" | "pullRequests">,
+  preferPullRequestTitle: boolean,
+): string {
+  if (!preferPullRequestTitle) return thread.title;
+  const links = visibleThreadPullRequests(thread.pullRequests);
+  return (links.length === 1 ? links[0]?.snapshot?.title : undefined) ?? thread.title;
 }
 
 export const SIDEBAR_STATUS_SHELVES = ["running", "waiting", "limited", "done"] as const;

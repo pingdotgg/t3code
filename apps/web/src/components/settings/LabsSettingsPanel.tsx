@@ -76,6 +76,7 @@ function BoringSidebarRow() {
       {settings.boringSidebarEnabled ? (
         <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
           <BoringSidebarMultilineRow />
+          <BoringSidebarPullRequestTitlesRow />
         </div>
       ) : null}
     </SettingsRow>
@@ -102,6 +103,32 @@ function BoringSidebarMultilineRow() {
             updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
           }
           aria-label={gt("Two-line folder rows")}
+        />
+      }
+    />
+  );
+}
+
+function BoringSidebarPullRequestTitlesRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("boring-sidebar-pull-request-titles")}
+      devicePreference
+      className="px-0 py-2 sm:px-0"
+      description={gt(
+        "Show a thread linked to one pull request by that pull request's title. Hover a thread to see its own title.",
+      )}
+      control={
+        <Switch
+          checked={settings.boringSidebarPullRequestTitles}
+          onCheckedChange={(checked) =>
+            updateSettings({ boringSidebarPullRequestTitles: Boolean(checked) })
+          }
+          aria-label={gt("Pull request titles")}
         />
       }
     />

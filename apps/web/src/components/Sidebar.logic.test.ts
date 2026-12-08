@@ -45,6 +45,7 @@ import {
   isSidebarThreadDone,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
+  resolveSidebarRowTitle,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -54,7 +55,14 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { legacyProjectCwdPreferenceKey, resolveProjectExpanded } from "../uiStateStore";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type ThreadPullRequestLink,
+} from "@t3tools/contracts";
 
 import {
   DEFAULT_INTERACTION_MODE,
@@ -2039,5 +2047,59 @@ describe("filterSidebarProjectScopeItems", () => {
 
     expect(filter("")).toEqual([ADD_PROJECT_SCOPE_ITEM_VALUE, "all", "p1"]);
     expect(filter("project")).toEqual(["p1"]);
+  });
+});
+
+describe("resolveSidebarRowTitle", () => {
+  const link = (
+    number: number,
+    overrides: Partial<ThreadPullRequestLink> = {},
+  ): ThreadPullRequestLink => ({
+    host: "github.com",
+    repository: "pingdotgg/t3code",
+    number,
+    url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+    source: "manual",
+    linkedAt: "2026-12-01T00:00:00Z",
+    snapshot: {
+      state: "open",
+      title: `PR ${number}`,
+      headBranch: `branch-${number}`,
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: null,
+      syncedAt: "2026-12-01T00:00:00Z",
+    },
+    stack: null,
+    ...overrides,
+  });
+
+  it("shows the only linked pull request's title", () => {
+    expect(resolveSidebarRowTitle({ title: "Thread", pullRequests: [link(1)] }, true)).toBe("PR 1");
+  });
+
+  it("keeps the thread title when off, with several pull requests, or before a sync", () => {
+    expect(resolveSidebarRowTitle({ title: "Thread", pullRequests: [link(1)] }, false)).toBe(
+      "Thread",
+    );
+    expect(
+      resolveSidebarRowTitle({ title: "Thread", pullRequests: [link(1), link(2)] }, true),
+    ).toBe("Thread");
+    expect(
+      resolveSidebarRowTitle(
+        { title: "Thread", pullRequests: [link(1, { snapshot: null })] },
+        true,
+      ),
+    ).toBe("Thread");
+    expect(resolveSidebarRowTitle({ title: "Thread", pullRequests: [] }, true)).toBe("Thread");
+  });
+
+  it("ignores dismissed stack members", () => {
+    expect(
+      resolveSidebarRowTitle(
+        { title: "Thread", pullRequests: [link(1), link(2, { source: "stack-dismissed" })] },
+        true,
+      ),
+    ).toBe("PR 1");
   });
 });

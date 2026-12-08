@@ -1239,6 +1239,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
+  const pullRequestTitles = useClientSettings(
+    (settings) => settings.boringSidebarEnabled && settings.boringSidebarPullRequestTitles,
+  );
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
@@ -4095,6 +4098,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
+                          pullRequestTitle={pullRequestTitles}
                           nested={nested}
                           dragSource={
                             projectFolders !== null &&
