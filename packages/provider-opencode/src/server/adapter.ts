@@ -1260,9 +1260,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 ),
                 Effect.map((connected) => (connected ? tabs.browserName : undefined)),
                 Effect.catchCause((cause) =>
-                  Effect.logWarning("Could not add Chrome DevTools MCP to OpenCode.", cause).pipe(
-                    Effect.as(undefined),
-                  ),
+                  Effect.logWarning("Could not add Chrome DevTools MCP to OpenCode.", {
+                    errorTag: causeErrorTag(cause),
+                    reasonCount: cause.reasons.length,
+                  }).pipe(Effect.as(undefined)),
                 ),
               )
             : undefined;
