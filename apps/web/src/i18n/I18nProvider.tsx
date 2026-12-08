@@ -1,3 +1,5 @@
+import { DirectionProvider } from "@base-ui/react/direction-provider";
+import { localeDirection } from "@t3tools/client-runtime/locales";
 import { GTProvider } from "gt-react";
 import { useSyncExternalStore, type ReactNode } from "react";
 
@@ -10,5 +12,9 @@ export function useFormattingLocale(): string | undefined {
 export function I18nProvider({ children }: { readonly children: ReactNode }) {
   const { locale } = useSyncExternalStore(subscribeI18n, getI18nSnapshot);
   // GT loads each catalog itself; the runtime has it cached before it names the locale here.
-  return <GTProvider locale={locale}>{children}</GTProvider>;
+  return (
+    <DirectionProvider direction={localeDirection(locale)}>
+      <GTProvider locale={locale}>{children}</GTProvider>
+    </DirectionProvider>
+  );
 }

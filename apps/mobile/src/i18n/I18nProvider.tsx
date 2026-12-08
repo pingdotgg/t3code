@@ -1,4 +1,4 @@
-import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
+import { localeDirection, resolveLocaleSelection } from "@t3tools/client-runtime/locales";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getNativeLocales, GTProvider, initializeGT, useLocale } from "gt-react-native";
@@ -6,9 +6,9 @@ import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { mobilePreferencesAtom } from "../state/preferences";
+import { InterfaceDirectionContext } from "./direction";
 import { FormattingLocaleContext } from "./formattingLocale";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
-
 // Committed catalogs, so forks and offline installs never reach GT's CDN. English is the source.
 // Required on demand: Metro runs every statically imported module at startup, and only one
 // locale's catalog is ever used.
@@ -23,6 +23,7 @@ const CATALOGS: Readonly<Record<string, () => unknown>> = {
   pl: () => require("./translations/pl.json"),
   ru: () => require("./translations/ru.json"),
   sv: () => require("./translations/sv.json"),
+  he: () => require("./translations/he.json"),
 };
 
 initializeGT({
@@ -70,7 +71,12 @@ function DisplayedLocale(props: {
   if (displayedLocale === props.catalogLocale && formattingLocale !== props.formattingLocale) {
     setFormattingLocale(props.formattingLocale);
   }
+  const direction = localeDirection(displayedLocale);
   return (
-    <FormattingLocaleContext value={formattingLocale}>{props.children}</FormattingLocaleContext>
+    <InterfaceDirectionContext value={direction}>
+      <FormattingLocaleContext value={formattingLocale}>
+        <View style={{ flex: 1, direction }}>{props.children}</View>
+      </FormattingLocaleContext>
+    </InterfaceDirectionContext>
   );
 }

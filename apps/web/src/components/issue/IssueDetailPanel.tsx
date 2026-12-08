@@ -936,7 +936,7 @@ export function IssueDetailPanel({
           <PullRequestSection
             key={`linked:${detail.url}`}
             openKey={`${scrollKey}:linked`}
-            title={gt`Linked pull requests`}
+            title={gt({ context: "section heading in issue details" })`Linked pull requests`}
           >
             <div className="flex flex-col gap-1">
               {detail.linkedPullRequests.map((link) => (

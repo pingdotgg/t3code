@@ -15,6 +15,7 @@ import { useWorkspaceState } from "../../state/workspace";
 import { FabScrollContext, FabSuppressionContext, FabTopContext } from "./FabScrollContext";
 import { updateFabScroll } from "./fab-scroll";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { useEndSafeAreaInset, useStartSafeAreaInset } from "../../i18n/startSafeAreaInset";
 import {
   WorkspaceTabsContext,
   useWorkspaceTabControls,
@@ -35,6 +36,8 @@ import {
 export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidHomeFabLayout>) {
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const insets = useSafeAreaInsets();
+  const startInset = useStartSafeAreaInset();
+  const endInset = useEndSafeAreaInset();
   const { appearance } = useAppearancePreferences();
   const { fontScale } = useWindowDimensions();
   const [layoutWidth, setLayoutWidth] = useState<number | null>(null);
@@ -44,7 +47,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const enabledTabs = useEnabledNavigationTabs();
   const floatingWidth = props.paneWidth ?? layoutWidth;
   const barWidth =
-    floatingWidth === null ? undefined : floatingTabsBarWidth(floatingWidth, insets.left);
+    floatingWidth === null ? undefined : floatingTabsBarWidth(floatingWidth, startInset);
   const size = floatingTabsEnabled
     ? floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize, barWidth).height
     : fabSize;
@@ -82,7 +85,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     (!props.sidebar || floatingTabsEnabled) &&
     state.hasConnections;
   const showFab = fabActive && !keyboardVisible && floatingWidth !== null;
-  const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
+  const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar, endInset);
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size
     : Math.max(workspace?.bottomClearance ?? 0, fabPosition.bottom + size + 16);
@@ -123,7 +126,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
           className="absolute"
           style={
             floatingTabsEnabled
-              ? floatingTabsComposePosition(insets.bottom, size, props.paneWidth)
+              ? floatingTabsComposePosition(insets.bottom, size, props.paneWidth, endInset)
               : fabPosition
           }
         />

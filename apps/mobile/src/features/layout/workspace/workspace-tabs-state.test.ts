@@ -311,21 +311,21 @@ it("aligns split-view floating compose FAB with listPaneWidth and avoids doublin
   const fabContainer = mocks.renderedViews.find((view) => view.className === "absolute");
   expect(fabContainer?.style).toEqual({
     ...expectedPosition,
-    left: 0,
+    start: 0,
     width: paneWidth - FLOATING_TABS.edge,
     bottom: 24 + FLOATING_TABS.bottom,
     height: expectedMetrics.height,
   });
-  expect(fabContainer?.style.right).toBeUndefined();
+  expect(fabContainer?.style.end).toBeUndefined();
   expect(mocks.renderedPressables).toContainEqual(
     expect.objectContaining({
       accessibilityLabel: "New thread",
-      style: expect.objectContaining({ right: 0, width: expectedMetrics.height }),
+      style: expect.objectContaining({ end: 0, width: expectedMetrics.height }),
     }),
   );
   // Narrow split panes still keep enough outer width for the unscaled 56dp native FAB.
   expect(floatingTabsComposePosition(24, 48, 60)).toEqual({
-    left: 0,
+    start: 0,
     width: 56,
     bottom: 24 + FLOATING_TABS.bottom,
   });

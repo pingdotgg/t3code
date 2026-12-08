@@ -5,12 +5,17 @@ export function floatingTabsBarWidth(paneWidth: number, leftInset: number) {
   return paneWidth - (Math.max(leftInset, FLOATING_TABS.edge) - FLOATING_TABS.edge);
 }
 
-export function floatingTabsComposePosition(bottomInset: number, size: number, paneWidth?: number) {
+export function floatingTabsComposePosition(
+  bottomInset: number,
+  size: number,
+  paneWidth?: number,
+  endInset = 0,
+) {
   const bottom = bottomInset + FLOATING_TABS.bottom;
   return paneWidth === undefined
-    ? ({ right: FLOATING_TABS.edge, bottom } as const)
+    ? ({ end: Math.max(FLOATING_TABS.edge, endInset), bottom } as const)
     : ({
-        left: 0,
+        start: 0,
         width: Math.max(56, size, paneWidth - FLOATING_TABS.edge),
         bottom,
       } as const);
