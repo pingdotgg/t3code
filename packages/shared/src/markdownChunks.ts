@@ -1709,7 +1709,10 @@ function splitMarkdownBlocks(
             quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
           }
           const quotedProse =
-            quoted !== undefined && !inQuotedFence && !quotedMath && !BLANK_LINE.test(quotedContent);
+            quoted !== undefined &&
+            !inQuotedFence &&
+            !quotedMath &&
+            !BLANK_LINE.test(quotedContent);
           closedQuoteLeaf =
             quoted !== undefined &&
             !quotedMath &&
