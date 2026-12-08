@@ -156,6 +156,30 @@ export function clickNeedsPointer(
   );
 }
 
+// A native outline row (file dialogs, sidebars) is chosen by selecting it. Pressing the row or
+// the text in it does nothing, and a posted click only focuses a background window's list.
+const ROW_CONTENT = new Set(["table_cell", "text_field", "static_text", "image"]);
+
+/** The unselected native outline row a left click on `element` should select, if any. */
+async function rowToSelect(
+  element: Element,
+  elementInWeb: boolean | undefined,
+): Promise<Element | undefined> {
+  let current: Element | null = element;
+  for (let level = 0; current && level < 4; level++) {
+    // xa11y also names disclosure triangles tree_item; only AXRow is a row.
+    if (current.role === "tree_item" && current.raw.ax_role === "AXRow") {
+      if (current.selected) return undefined;
+      const inWeb =
+        level === 0 && elementInWeb !== undefined ? elementInWeb : await insideWebArea(current);
+      return inWeb ? undefined : current;
+    }
+    if (!ROW_CONTENT.has(current.role)) return undefined;
+    current = await current.parent();
+  }
+  return undefined;
+}
+
 async function insideWebArea(element: Element): Promise<boolean> {
   let ancestor = await element.parent();
   for (let level = 0; ancestor && level < 64; level++) {
@@ -1116,8 +1140,27 @@ async function act(
   }
   // foreground: true asks for the real pointer, so it skips accessibility shortcuts.
   const foreground = "foreground" in action && action.foreground === true;
-  const pointerOnly =
-    clickNeedsPointer(action, element.role, true) && (await insideWebArea(element));
+  const inWeb = clickNeedsPointer(action, element.role, true)
+    ? await insideWebArea(element)
+    : undefined;
+  const pointerOnly = inWeb === true;
+  if (
+    action.kind === "click" &&
+    action.button === "left" &&
+    action.count === 1 &&
+    !foreground &&
+    !pointerOnly
+  ) {
+    const row = await rowToSelect(element, inWeb);
+    if (row) {
+      try {
+        await row.select();
+        return { ok: true, via: "accessibility" };
+      } catch {
+        // A row xa11y cannot select still gets the press or posted click below.
+      }
+    }
+  }
   const background =
     foreground || pointerOnly ? undefined : backgroundAction(action, element.actions);
   if (background) {
