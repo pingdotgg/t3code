@@ -91,6 +91,10 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
       lineEnd += 1;
     }
     const line = markdown.slice(offset, lineEnd);
+    if (fence !== null && fenceSurvives(line, fence) === null) {
+      fencedRanges.push([fenceStart, offset]);
+      fence = null;
+    }
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
       if (marker !== undefined) {
@@ -232,7 +236,7 @@ const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
 const HTML_IMG_TAG = /<img\b([^>]*?)\/?>/gi;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 
-/** `indent` is the content column of the list item a fence opened in; its closing fence must reach it. */
+/** `indent` is the content column of the list item a fence opened in. */
 interface OpenFence {
   readonly marker: string;
   readonly indent: number;
@@ -245,6 +249,12 @@ function columnWidth(text: string): number {
   return column;
 }
 
+/** A nonblank line left of a list fence's content column ends its list item, and the fence with it. */
+function fenceSurvives(line: string, fence: OpenFence | null): OpenFence | null {
+  if (fence === null || fence.indent === 0 || line.trim().length === 0) return fence;
+  return columnWidth(/^[ \t]*/.exec(line)![0]) < fence.indent ? null : fence;
+}
+
 /** The fence `line` opens when none is open, or `fence` itself when `line` closes it. */
 function fenceMarker(line: string, fence: OpenFence | null): OpenFence | undefined {
   if (fence === null) {
@@ -255,7 +265,6 @@ function fenceMarker(line: string, fence: OpenFence | null): OpenFence | undefin
   }
   const close = CLOSING_FENCE.exec(line);
   return close !== null &&
-    close[1]!.length >= fence.indent &&
     close[1]!.length <= fence.indent + 3 &&
     close[2]![0] === fence.marker[0] &&
     close[2]!.length >= fence.marker.length
@@ -483,6 +492,7 @@ function collectReferenceDefinitions(lines: ReadonlyArray<string>): Map<string, 
   const definitions = new Map<string, string>();
   let fence: OpenFence | null = null;
   for (const line of lines) {
+    fence = fenceSurvives(line, fence);
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
       if (marker !== undefined) {
@@ -624,6 +634,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   };
   for (const [index, line] of rawLines.entries()) {
     if (lines.length === 0) start = index;
+    fence = fenceSurvives(line, fence);
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
       if (marker !== undefined) {
@@ -669,6 +680,7 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
   const seen = new Set<string>();
   let fence: OpenFence | null = null;
   for (const line of rawLines) {
+    fence = fenceSurvives(line, fence);
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
       if (marker !== undefined) {
@@ -708,6 +720,7 @@ export function rewriteInlineMarkdownImageUrls(
   let fence: OpenFence | null = null;
   let changed = false;
   const rewritten = rawLines.map((line) => {
+    fence = fenceSurvives(line, fence);
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
       if (marker !== undefined) {
