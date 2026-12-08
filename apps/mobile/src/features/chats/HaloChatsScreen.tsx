@@ -63,9 +63,7 @@ export function HaloChatsScreen() {
             project.archivedAt == null,
         );
   const bottomClearance = workspace?.bottomClearance ?? 0;
-  // The workspace's clearance already ends a small gap above the tab bar.
-  const barBottom = bottomClearance;
-  const barClearance = barBottom + CHAT_BAR_HEIGHT + 16;
+  const barClearance = bottomClearance + CHAT_BAR_HEIGHT + 16;
   const organizationTitles: Record<DrawerOrganization, string> = {
     priority: gt`Priority`,
     project: gt`By project`,
@@ -160,7 +158,8 @@ export function HaloChatsScreen() {
         <View
           pointerEvents="box-none"
           className="absolute inset-x-0 px-4"
-          style={{ bottom: barBottom }}
+          // The workspace's clearance already ends a small gap above the tab bar.
+          style={{ bottom: bottomClearance }}
         >
           <GlassSurface
             className="flex-row items-center gap-1 px-1.5"

@@ -59,7 +59,7 @@ export function HaloPhoneTabBar() {
             <View
               className={cn(
                 "h-10 w-16 items-center justify-center rounded-full",
-                active && "bg-grouped-card",
+                active && "bg-foreground/10",
               )}
             >
               <SymbolView
