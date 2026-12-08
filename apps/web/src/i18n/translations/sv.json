@@ -8839,6 +8839,7 @@
   "e0cbb5c79ac6b295": "Det gick inte att ta bort worktree:n",
   "3599d3336a5a308f": "Worktree:n togs bort, men Git-statusen kunde inte uppdateras",
   "172d26ad9ab3c6e3": ["Kunde inte ta bort ", ["path"], ". ", ["message"]],
+  "40308bddef7e99b0": ["Waking sandbox ", ["sandbox"], "…"],
   "397b79de870fa784": "Fäste 1 tråd",
   "f61766fb193b1c87": "Det gick inte att ångra lossningen",
   "94a54b6af4ff09a7": "Det gick inte att ångra markeringen som klar",
@@ -9129,7 +9130,6 @@
   "0183d11b858f703d": "Sandbox setup finished without returning connection details.",
   "412ac494dbd5262f": "Sandbox did not become ready with an S3 Code connection.",
   "a1c11aac73c0d7f7": ["Put sandbox ", ["sandbox"], " to sleep"],
-  "40308bddef7e99b0": ["Waking sandbox ", ["sandbox"], "…"],
   "913457ab1bf605d7": ["Reconnecting to ", ["sandbox"], "…"],
   "70c7288e5c393731": ["Could not reconnect to ", ["sandbox"], "."],
   "3ed712b3f567105b": ["Timed out waiting for ", ["sandbox"], " to wake and reconnect."],
@@ -15454,6 +15454,8 @@
   ],
   "095a31bac63ac346": "Det gick inte att uppdatera trådens pull request",
   "ab9278401b3b4279": "Could not open sandbox in S3 Code.",
+  "723b6f4ff6c104f9": ["[", ["sandbox"], "] Ansluten"],
+  "b8fadd4556c35e3f": ["[", ["sandbox"], "] Misslyckades: ", ["message"]],
   "823495f178791f81": [
     "Remove sandbox \"",
     ["sandbox"],
@@ -15461,6 +15463,22 @@
   ],
   "e29d14c037427951": ["Starting and connecting to ", ["sandbox"], "…"],
   "d45b12ad46830416": "Operation failed",
+  "8cef6779ef13db07": ["Väcker och ansluter ", ["count"], " sandlådor"],
+  "929fc5b8b5c6e43c": ["Ansluter ", ["count"], " sandlådor"],
+  "2f6cc5bbde6f6085": ["0 av ", ["total"], " klara…"],
+  "dac121a2d45ad7d5": [["completed"], " av ", ["totalCount"], " klara…"],
+  "65c1fd69e58bda57": ["Klart med ", ["failedCount"], " av ", ["totalCount"], " misslyckade"],
+  "dd03261554a58f71": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Anslöt ", ["count"], " sandlåda"],
+        "other": ["Anslöt ", ["count"], " sandlådor"]
+      }
+    ]
+  ],
+  "bd20debb3e9574ba": "Kunde inte ansluta sandlådan i S3 Code.",
   "8860f235e0ed67c1": "Could not sync shared sessions",
   "c6a1263ce3d33997": "Shared sessions are not enabled",
   "3557d1fa7d5da42f": "Enable the sessions plugin in your sbx config.",
@@ -15474,6 +15492,8 @@
     ["_gt_3"],
     "."
   ],
+  "074cf02d0b62da66": ["Väck och anslut alla (", ["count"], ")"],
+  "394899b54177029d": ["Anslut alla (", ["count"], ")"],
   "392542803d79332d": [["name"], " (", ["provider"], " · default)"],
   "a4750a3eb36ba966": "Auto-generated",
   "dedb66b5b364b6f6": "Install sbxctl and ensure the sbx executable is on your PATH on the host machine.",

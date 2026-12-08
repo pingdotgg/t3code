@@ -168,6 +168,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`clone into host folders`,
     "ghq",
   ],
+  SettingsSandboxes: [
+    "sbx",
+    "sbxctl",
+    msg({ context: "settings search keyword" })`sandbox`,
+    msg({ context: "settings search keyword" })`control plane`,
+    msg({ context: "settings search keyword" })`cloud machines`,
+    msg({ context: "settings search keyword" })`shared sessions`,
+  ],
   SettingsWorktrees: [
     msg({ context: "settings search keyword" })`worktree`,
     msg({ context: "settings search keyword" })`branch naming`,

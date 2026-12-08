@@ -38,6 +38,7 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { ProjectSandboxImageSection } from "../sandboxes/ProjectSandboxImageSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
@@ -454,6 +455,23 @@ function ProjectOverviewContent(props: {
             }
           />
         );
+      })}
+      {props.members.map((member) => {
+        const environment = props.environments.find(
+          (entry) => entry.environmentId === member.environmentId,
+        );
+        return environment ? (
+          <ProjectSandboxImageSection
+            key={`${member.environmentId}:${member.id}`}
+            member={member}
+            environment={environment}
+            title={
+              props.members.length === 1
+                ? gt`Sandbox image`
+                : gt`Sandbox image · ${{ environment: environment.label }}`
+            }
+          />
+        ) : null;
       })}
       <SettingsSection title={gt({ context: "section heading for destructive actions" })`Danger`}>
         <SettingsActionRow

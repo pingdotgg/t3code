@@ -1,0 +1,152 @@
+import { EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { describe, expect, it } from "vite-plus/test";
+
+import { BearerConnectionProfile, type ConnectionCatalogEntry } from "../connection/catalog.ts";
+import { BearerConnectionTarget, RelayConnectionTarget } from "../connection/model.ts";
+import {
+  findCatalogEnvironmentForSandboxConnection,
+  matchSandboxConnectedEnvironment,
+  sandboxNameProblem,
+} from "./sandboxLogic.ts";
+
+const relayEnv = EnvironmentId.make("env-relay");
+const pairedEnv = EnvironmentId.make("env-paired");
+
+function relayEntry(label: string, enabled = true): ConnectionCatalogEntry {
+  return {
+    target: new RelayConnectionTarget({ environmentId: relayEnv, label }),
+    profile: Option.none(),
+    enabled,
+  };
+}
+
+function pairedEntry(label: string, httpBaseUrl: string): ConnectionCatalogEntry {
+  return {
+    target: new BearerConnectionTarget({
+      environmentId: pairedEnv,
+      label,
+      connectionId: "conn-paired",
+    }),
+    profile: Option.some(
+      new BearerConnectionProfile({
+        connectionId: "conn-paired",
+        environmentId: pairedEnv,
+        label,
+        httpBaseUrl,
+        wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+      }),
+    ),
+    enabled: true,
+  };
+}
+
+const always = () => true;
+
+describe("sandboxNameProblem", () => {
+  it("accepts a blank name, since one is made up", () => {
+    expect(sandboxNameProblem("  ")).toBeNull();
+  });
+
+  it("accepts lowercase letters, digits and inner hyphens", () => {
+    expect(sandboxNameProblem("api-fix-2")).toBeNull();
+  });
+
+  it("rejects capitals, spaces and a hyphen at either end", () => {
+    expect(sandboxNameProblem("Api")).toBe("invalid");
+    expect(sandboxNameProblem("api fix")).toBe("invalid");
+    expect(sandboxNameProblem("-api")).toBe("invalid");
+    expect(sandboxNameProblem("api-")).toBe("invalid");
+  });
+
+  it("rejects a name longer than 63 characters before looking at its characters", () => {
+    expect(sandboxNameProblem("A".repeat(64))).toBe("too-long");
+  });
+});
+
+describe("findCatalogEnvironmentForSandboxConnection", () => {
+  it("finds a control-plane sandbox by the environment it reports", () => {
+    expect(
+      findCatalogEnvironmentForSandboxConnection({
+        connection: { kind: "relay", environmentId: relayEnv, sandboxWorkdir: "/work" },
+        sandboxName: "api-fix",
+        entries: new Map([[relayEnv, relayEntry("something else")]]),
+        usable: always,
+      }),
+    ).toBe(relayEnv);
+  });
+
+  it("does not reuse a relay sandbox that is switched off or not usable", () => {
+    const connection = { kind: "relay", environmentId: relayEnv, sandboxWorkdir: "/work" } as const;
+    expect(
+      findCatalogEnvironmentForSandboxConnection({
+        connection,
+        sandboxName: "api-fix",
+        entries: new Map([[relayEnv, relayEntry("api-fix", false)]]),
+        usable: always,
+      }),
+    ).toBeNull();
+    expect(
+      findCatalogEnvironmentForSandboxConnection({
+        connection,
+        sandboxName: "api-fix",
+        entries: new Map([[relayEnv, relayEntry("api-fix")]]),
+        usable: () => false,
+      }),
+    ).toBeNull();
+  });
+
+  it("finds a paired sandbox by its address, whatever it is labelled", () => {
+    expect(
+      findCatalogEnvironmentForSandboxConnection({
+        connection: {
+          kind: "pairing",
+          pairingUrl: "https://sandbox.example/pair#token=abc",
+          httpBaseUrl: "https://sandbox.example/",
+          sandboxWorkdir: "/work",
+          sshHost: null,
+        },
+        sandboxName: "api-fix",
+        entries: new Map([[pairedEnv, pairedEntry("renamed", "https://sandbox.example")]]),
+        usable: always,
+      }),
+    ).toBe(pairedEnv);
+  });
+
+  it("falls back to the label a pairing gives a sandbox", () => {
+    expect(
+      findCatalogEnvironmentForSandboxConnection({
+        connection: {
+          kind: "pairing",
+          pairingUrl: "https://new.example/pair#token=abc",
+          httpBaseUrl: "https://new.example",
+          sandboxWorkdir: "/work",
+          sshHost: null,
+        },
+        sandboxName: "api-fix",
+        entries: new Map([[pairedEnv, pairedEntry("sbx api-fix", "https://old.example")]]),
+        usable: always,
+      }),
+    ).toBe(pairedEnv);
+  });
+});
+
+describe("matchSandboxConnectedEnvironment", () => {
+  it("matches a relay sandbox registered under the sandbox's name", () => {
+    expect(
+      matchSandboxConnectedEnvironment(
+        { name: "api-fix", sshHost: null },
+        new Map([[relayEnv, relayEntry("api-fix")]]),
+      ),
+    ).toBe(relayEnv);
+  });
+
+  it("matches nothing for a sandbox this device never connected", () => {
+    expect(
+      matchSandboxConnectedEnvironment(
+        { name: "other", sshHost: "sbx-other" },
+        new Map([[relayEnv, relayEntry("api-fix")]]),
+      ),
+    ).toBeNull();
+  });
+});

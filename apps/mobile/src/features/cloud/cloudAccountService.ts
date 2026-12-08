@@ -12,8 +12,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 
+import { SANDBOX_CONTROL_PLANE_CLERK_TEMPLATE } from "@t3tools/client-runtime/state/sandbox";
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { setSandboxControlPlaneTokenReader } from "../../state/sandbox";
 import {
   getComposerCloudAccountId,
   restoreCloudComposerDrafts,
@@ -32,6 +34,7 @@ type ClerkInstance = ReturnType<typeof getClerkInstance>;
 export function deactivateCloudRelayAccount(): void {
   setAgentAwarenessRelayTokenProvider(null);
   setManagedRelaySession(appAtomRegistry, null);
+  setSandboxControlPlaneTokenReader(null);
 }
 
 export function activateCloudRelayAccount(
@@ -88,6 +91,7 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
   detach: () => {
     releaseAgentAwarenessRelayTokenProvider();
     setManagedRelaySession(appAtomRegistry, null);
+    setSandboxControlPlaneTokenReader(null);
   },
   // A not-yet-presented onboarding request belongs to the account that left.
   onSignOutTransition: clearConnectOnboardingRequest,
@@ -102,6 +106,12 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
   },
   activate: ({ source, accountId, isAccountTransition }) => {
     activateCloudRelayAccount(accountId, clerkTokenReader(source));
+    // An sbxctl control plane takes its own token, fetched fresh for each sandbox request.
+    setSandboxControlPlaneTokenReader(async () =>
+      source.session
+        ? await source.session.getToken({ template: SANDBOX_CONTROL_PLANE_CLERK_TEMPLATE })
+        : null,
+    );
     // Issued after cleanup so the sheet never lists the previous account's environments.
     if (isAccountTransition) requestConnectOnboarding(accountId);
   },

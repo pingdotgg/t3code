@@ -1,0 +1,643 @@
+import {
+  type ConnectionCatalogEntry,
+  RelayConnectionRegistration,
+  RelayConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { buildProjectCreateCommand } from "@t3tools/client-runtime/operations/projects";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  createSandboxEnvironmentAtoms,
+  normalizeSandboxControlPlaneUrl,
+} from "@t3tools/client-runtime/state/sandbox";
+import {
+  findCatalogEnvironmentForSandboxConnection,
+  matchSandboxConnectedEnvironment,
+} from "@t3tools/client-runtime/state/sandbox-logic";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  AuthOrchestrationOperateScope,
+  CommandId,
+  type EnvironmentId,
+  ProjectId,
+  type SandboxBuildBaseImageEvent,
+  type SandboxBuildBaseImageInput,
+  type SandboxConnectionInfo,
+  type SandboxControlPlane,
+  type SandboxEnsureEvent,
+  type SandboxEnsureInput,
+  type SandboxEntry,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-react-native";
+
+import { environmentCatalog } from "../connection/catalog";
+import { connectPairingUrl } from "../connection/onboarding";
+import { connectionAtomRuntime } from "../connection/runtime";
+import { m } from "../i18n/messages";
+import { uuidv4 } from "../lib/uuid";
+import { appAtomRegistry } from "./atom-registry";
+import { waitForProject } from "./entities";
+import { mobilePreferencesAtom, saveMobilePreferences } from "./preferences";
+import { createSandboxOperations, sandboxOperationAtom } from "./sandbox-operation";
+import { environmentProjects, projectEnvironment } from "./projects";
+import { relayEnvironmentDiscovery } from "./relay";
+import { serverEnvironment } from "./server";
+import { environmentSession, sessionHasScope } from "./session";
+import { environmentShell } from "./shell";
+import { environmentThreadShells } from "./threads";
+
+const SANDBOX_ENV_READY_TIMEOUT_MS = 30_000;
+const SANDBOX_PROJECT_WAIT_TIMEOUT_MS = 15_000;
+const CONNECT_ALL_CONCURRENCY = 3;
+
+function savedPreferences() {
+  const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences) ? preferences.value : {};
+}
+
+let readControlPlaneToken: (() => Promise<string | null>) | null = null;
+
+/** Set by the S3 account service when an account signs in, and cleared when it signs out. */
+export function setSandboxControlPlaneTokenReader(
+  reader: (() => Promise<string | null>) | null,
+): void {
+  readControlPlaneToken = reader;
+}
+
+/**
+ * What a sandbox request carries to use the control plane set in Settings: undefined when none
+ * is set. Fails when one is set and no S3 account is signed in.
+ */
+async function controlPlaneForRequest(): Promise<SandboxControlPlane | undefined> {
+  const url = normalizeSandboxControlPlaneUrl(savedPreferences().sandboxControlPlaneUrl);
+  if (url === null) return undefined;
+  const token = readControlPlaneToken ? await readControlPlaneToken().catch(() => null) : null;
+  if (!token) {
+    throw new Error(
+      m(msg`Sign in to your ${{ account: "S3 Account" }} to use the control plane at ${{ url }}.`),
+    );
+  }
+  return { url, token };
+}
+
+export const sandboxEnvironment = createSandboxEnvironmentAtoms(connectionAtomRuntime, {
+  controlPlane: controlPlaneForRequest,
+});
+
+export function invalidateSandboxStatus(environmentId: EnvironmentId, forceRefresh = false): void {
+  sandboxEnvironment.invalidateStatus(appAtomRegistry, environmentId, forceRefresh);
+}
+
+class SandboxCancelled extends Schema.TaggedError<SandboxCancelled>()("SandboxCancelled", {}) {}
+const isSandboxCancelled = Schema.is(SandboxCancelled);
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new SandboxCancelled({});
+}
+
+async function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise;
+  throwIfAborted(signal);
+  return Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) => {
+      const onAbort = () => reject(new SandboxCancelled({}));
+      signal.addEventListener("abort", onAbort, { once: true });
+      void promise.finally(() => signal.removeEventListener("abort", onAbort)).catch(() => {});
+    }),
+  ]);
+}
+
+function waitForAtom(atom: Atom.Atom<boolean>, timeoutMs: number): Promise<boolean> {
+  if (appAtomRegistry.get(atom)) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let unsubscribe: (() => void) | null = null;
+    const finish = (value: boolean) => {
+      clearTimeout(timeout);
+      unsubscribe?.();
+      resolve(value);
+    };
+    const timeout = setTimeout(() => finish(false), timeoutMs);
+    unsubscribe = appAtomRegistry.subscribe(atom, (value) => {
+      if (value) finish(true);
+    });
+    if (appAtomRegistry.get(atom)) finish(true);
+  });
+}
+
+function commandFailureMessage(
+  result: Parameters<typeof squashAtomCommandFailure>[0],
+  fallback: string,
+): string {
+  return thrownErrorMessage(squashAtomCommandFailure(result), m) ?? fallback;
+}
+
+/** The last event of a sandbox stream that reached `ready`, or a thrown reason it did not. */
+function settleSandboxStream<Event extends { readonly stage: string; readonly message: string }>(
+  result: AtomCommandResult<Option.Option<Event>, unknown>,
+  input: {
+    readonly signal: AbortSignal | undefined;
+    readonly ready: Event | null;
+    readonly last: Event | null;
+    readonly failed: string;
+    readonly incomplete: string;
+  },
+): Event {
+  if (result._tag === "Failure") {
+    if (isAtomCommandInterrupted(result) || input.signal?.aborted) throw new SandboxCancelled({});
+    throw new Error(commandFailureMessage(result, input.failed));
+  }
+  const event = input.ready ?? Option.getOrUndefined(result.value) ?? input.last;
+  if (!event) throw new Error(input.incomplete);
+  if (event.stage === "error") {
+    throw new Error((event as { readonly error?: string }).error ?? event.message);
+  }
+  if (input.ready === null) throw new Error(input.incomplete);
+  return event;
+}
+
+export async function streamSandboxEnsure(input: {
+  readonly environmentId: EnvironmentId;
+  readonly rpcInput: SandboxEnsureInput;
+  readonly onEvent?: (event: SandboxEnsureEvent) => void;
+  readonly signal?: AbortSignal;
+}): Promise<SandboxEnsureEvent & { readonly connection: SandboxConnectionInfo }> {
+  throwIfAborted(input.signal);
+  let ready: SandboxEnsureEvent | null = null;
+  let last: SandboxEnsureEvent | null = null;
+  const controlPlane = await controlPlaneForRequest();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    sandboxEnvironment.ensure,
+    {
+      environmentId: input.environmentId,
+      // A phone has no SSH of its own: the host bridges an SSH-only sandbox and pairs with it.
+      input: {
+        ...input.rpcInput,
+        preferServerSshBridge: true,
+        ...(controlPlane ? { controlPlane } : {}),
+      },
+      ...(input.signal ? { signal: input.signal } : {}),
+      onEvent: (event) => {
+        last = event;
+        if (event.stage === "ready" && event.connection) ready = event;
+        input.onEvent?.(event);
+      },
+    },
+    { label: sandboxEnvironment.ensure.label, reportFailure: false, reportDefect: true },
+  );
+  const event = settleSandboxStream(result, {
+    signal: input.signal,
+    ready,
+    last,
+    failed: m(msg("Could not start or connect to the sandbox.")),
+    incomplete: m(msg("The sandbox did not become ready with a connection.")),
+  });
+  invalidateSandboxStatus(input.environmentId, true);
+  if (!event.connection)
+    throw new Error(m(msg("The sandbox did not become ready with a connection.")));
+  return { ...event, connection: event.connection };
+}
+
+export async function streamSandboxBuildBaseImage(input: {
+  readonly environmentId: EnvironmentId;
+  readonly rpcInput: SandboxBuildBaseImageInput;
+  readonly onEvent?: (event: SandboxBuildBaseImageEvent) => void;
+  readonly signal?: AbortSignal;
+}): Promise<SandboxBuildBaseImageEvent & { readonly imageId: string }> {
+  throwIfAborted(input.signal);
+  let ready: SandboxBuildBaseImageEvent | null = null;
+  let last: SandboxBuildBaseImageEvent | null = null;
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    sandboxEnvironment.buildBaseImage,
+    {
+      environmentId: input.environmentId,
+      input: input.rpcInput,
+      ...(input.signal ? { signal: input.signal } : {}),
+      onEvent: (event) => {
+        last = event;
+        if (event.stage === "ready" && event.imageId) ready = event;
+        input.onEvent?.(event);
+      },
+    },
+    { label: sandboxEnvironment.buildBaseImage.label, reportFailure: false, reportDefect: true },
+  );
+  const event = settleSandboxStream(result, {
+    signal: input.signal,
+    ready,
+    last,
+    failed: m(msg("Could not build the sandbox image.")),
+    incomplete: m(msg("The image build finished without an image ID.")),
+  });
+  if (!event.imageId) throw new Error(m(msg("The image build finished without an image ID.")));
+  return { ...event, imageId: event.imageId };
+}
+
+function environmentIsLive(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentShell.statusAtom(environmentId)) === "live" &&
+    Option.isSome(appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)).snapshot) &&
+    appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) !== null
+  );
+}
+
+function normalizeWorkspaceRoot(path: string): string {
+  return path.replace(/\/+$/, "") || "/";
+}
+
+function projectTitleFromWorkdir(workdir: string, sandboxName: string): string {
+  const segment = workdir.replace(/\/+$/, "").split("/").findLast(Boolean);
+  return !segment || segment === "work" ? sandboxName : segment;
+}
+
+async function rememberSandboxEnvironment(
+  environmentId: EnvironmentId,
+  sandboxName: string,
+): Promise<void> {
+  if (savedPreferences().sandboxEnvironments?.[environmentId] === sandboxName) return;
+  await runAtomCommand(
+    appAtomRegistry,
+    saveMobilePreferences,
+    {
+      transform: (current) => ({
+        sandboxEnvironments: { ...current.sandboxEnvironments, [environmentId]: sandboxName },
+      }),
+    },
+    { label: "sandbox:remember-environment", reportFailure: false, reportDefect: false },
+  );
+}
+
+export interface PreparedSandboxWorkspace {
+  readonly environmentId: EnvironmentId;
+  readonly project: EnvironmentProject;
+  readonly sandboxName: string;
+}
+
+/**
+ * Saves and connects the environment a ready sandbox reports, waits for it to sync, and opens
+ * its workspace as a project.
+ */
+async function connectAndPrepareSandboxEnvironment(input: {
+  readonly connection: SandboxConnectionInfo;
+  readonly sandboxName: string;
+  readonly signal?: AbortSignal;
+  readonly onStage?: (message: string) => void;
+}): Promise<PreparedSandboxWorkspace> {
+  const { connection, sandboxName, signal } = input;
+  throwIfAborted(signal);
+  input.onStage?.(m(msg`Connecting to ${{ sandbox: sandboxName }}…`));
+
+  const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
+  let environmentId = findCatalogEnvironmentForSandboxConnection({
+    connection,
+    sandboxName,
+    entries,
+    usable: environmentIsLive,
+  });
+  if (environmentId === null) {
+    if (connection.kind === "relay") {
+      // Made by a control plane and linked to this S3 account: reached through S3 Connect.
+      await runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined, {
+        label: "sandbox:relay-discovery-refresh",
+        reportFailure: false,
+        reportDefect: false,
+      });
+      const registered = await raceWithAbort(
+        runAtomCommand(
+          appAtomRegistry,
+          environmentCatalog.register,
+          new RelayConnectionRegistration({
+            target: new RelayConnectionTarget({
+              environmentId: connection.environmentId as EnvironmentId,
+              label: sandboxName,
+            }),
+          }),
+          { label: "sandbox:connect-relay", reportFailure: false, reportDefect: true },
+        ),
+        signal,
+      );
+      if (registered._tag !== "Success") {
+        throw new Error(
+          commandFailureMessage(
+            registered,
+            m(msg`Could not connect to the sandbox through ${{ connect: "S3 Connect" }}.`),
+          ),
+        );
+      }
+      environmentId = connection.environmentId as EnvironmentId;
+    } else if (connection.kind === "pairing") {
+      const paired = await raceWithAbort(
+        runAtomCommand(
+          appAtomRegistry,
+          connectPairingUrl,
+          { pairingUrl: connection.pairingUrl },
+          { label: connectPairingUrl.label, reportFailure: false, reportDefect: true },
+        ),
+        signal,
+      );
+      if (paired._tag !== "Success") {
+        throw new Error(commandFailureMessage(paired, m(msg("Could not pair with the sandbox."))));
+      }
+      environmentId = paired.value;
+    } else {
+      throw new Error(
+        m(msg("This sandbox is reachable only over SSH, which needs the desktop app.")),
+      );
+    }
+  }
+
+  const connectedEnvironmentId = environmentId;
+  await rememberSandboxEnvironment(connectedEnvironmentId, sandboxName);
+  throwIfAborted(signal);
+
+  const readyAtom = Atom.make(
+    (get) =>
+      get(environmentShell.statusAtom(connectedEnvironmentId)) === "live" &&
+      Option.isSome(get(environmentShell.stateValueAtom(connectedEnvironmentId)).snapshot) &&
+      get(serverEnvironment.configValueAtom(connectedEnvironmentId)) !== null &&
+      sessionHasScope(
+        get(environmentSession.sessionStateAtom(connectedEnvironmentId)),
+        AuthOrchestrationOperateScope,
+      ),
+  );
+  if (!(await raceWithAbort(waitForAtom(readyAtom, SANDBOX_ENV_READY_TIMEOUT_MS), signal))) {
+    throw new Error(m(msg`Timed out waiting for ${{ sandbox: sandboxName }} to finish syncing.`));
+  }
+
+  input.onStage?.(m(msg`Opening the workspace in ${{ sandbox: sandboxName }}…`));
+  const workdir = normalizeWorkspaceRoot(connection.sandboxWorkdir);
+  const findProject = () =>
+    appAtomRegistry
+      .get(environmentProjects.projectsAtom)
+      .find(
+        (project) =>
+          project.environmentId === connectedEnvironmentId &&
+          normalizeWorkspaceRoot(project.workspaceRoot) === workdir,
+      );
+  const existing = findProject();
+  if (existing) return { environmentId: connectedEnvironmentId, project: existing, sandboxName };
+
+  const projectId = ProjectId.make(uuidv4());
+  const created = await raceWithAbort(
+    runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.create,
+      {
+        environmentId: connectedEnvironmentId,
+        input: {
+          ...buildProjectCreateCommand({
+            commandId: CommandId.make(uuidv4()),
+            projectId,
+            workspaceRoot: connection.sandboxWorkdir,
+          }),
+          title: projectTitleFromWorkdir(connection.sandboxWorkdir, sandboxName),
+          createWorkspaceRootIfMissing: false,
+        },
+      },
+      { label: projectEnvironment.create.label, reportFailure: false, reportDefect: true },
+    ),
+    signal,
+  );
+  if (created._tag !== "Success") {
+    // Another device can open the same workspace first.
+    const raced = findProject();
+    if (raced) return { environmentId: connectedEnvironmentId, project: raced, sandboxName };
+    throw new Error(
+      commandFailureMessage(created, m(msg("Could not open the workspace inside the sandbox."))),
+    );
+  }
+  const project = await raceWithAbort(
+    waitForProject(
+      { environmentId: connectedEnvironmentId, projectId },
+      SANDBOX_PROJECT_WAIT_TIMEOUT_MS,
+    ),
+    signal,
+  );
+  if (project === null) {
+    throw new Error(m(msg("The sandbox workspace has not reached this device yet.")));
+  }
+  return { environmentId: connectedEnvironmentId, project, sandboxName };
+}
+
+/**
+ * A sandbox that is already connected and synced, with the project to open in it: its `/work`
+ * checkout when there is one. Null means it has to be woken or connected first.
+ */
+export function findLiveSandboxWorkspace(
+  sandbox: Pick<SandboxEntry, "name" | "sshHost">,
+): PreparedSandboxWorkspace | null {
+  const environmentId = sandboxConnectedEnvironmentId(sandbox);
+  if (environmentId === null || !environmentIsLive(environmentId)) return null;
+  const projects = appAtomRegistry
+    .get(environmentProjects.projectsAtom)
+    .filter((project) => project.environmentId === environmentId && project.archivedAt == null);
+  const project =
+    projects.find((candidate) => candidate.workspaceRoot.startsWith("/work")) ?? projects[0];
+  return project ? { environmentId, project, sandboxName: sandbox.name } : null;
+}
+
+/** The saved environment that reaches a sandbox: the one remembered for it, else one that matches. */
+export function findSandboxEnvironmentId(input: {
+  readonly sandbox: Pick<SandboxEntry, "name" | "sshHost">;
+  readonly entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly sandboxEnvironments: Readonly<Record<string, string>>;
+}): EnvironmentId | null {
+  const remembered = Object.entries(input.sandboxEnvironments).find(
+    ([environmentId, name]) =>
+      name === input.sandbox.name && input.entries.has(environmentId as EnvironmentId),
+  );
+  return remembered
+    ? (remembered[0] as EnvironmentId)
+    : matchSandboxConnectedEnvironment(input.sandbox, input.entries);
+}
+
+function sandboxConnectedEnvironmentId(
+  sandbox: Pick<SandboxEntry, "name" | "sshHost">,
+): EnvironmentId | null {
+  return findSandboxEnvironmentId({
+    sandbox,
+    entries: appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries,
+    sandboxEnvironments: savedPreferences().sandboxEnvironments ?? {},
+  });
+}
+
+export { sandboxOperationAtom };
+
+const sandboxOperations = createSandboxOperations(appAtomRegistry);
+export const cancelSandboxOperation = sandboxOperations.cancel;
+export const dismissSandboxOperation = sandboxOperations.dismiss;
+
+function failureText(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message.length > 0 ? error.message : fallback;
+}
+
+/**
+ * Creates a sandbox, or wakes an existing one, then connects it and opens its workspace. Returns
+ * null when another operation is running, it was cancelled, or it failed (the failure stays in
+ * `sandboxOperationAtom`).
+ */
+export async function openSandbox(input: {
+  readonly hostEnvironmentId: EnvironmentId;
+  readonly rpcInput: SandboxEnsureInput;
+}): Promise<PreparedSandboxWorkspace | null> {
+  const creating = input.rpcInput.mode === "new";
+  const name = input.rpcInput.name ?? null;
+  const operation = sandboxOperations.begin({
+    kind: creating ? "create" : "open",
+    sandboxName: name,
+    message: creating ? m(msg("Creating sandbox…")) : m(msg`Waking ${{ sandbox: name ?? "" }}…`),
+  });
+  if (operation === null) return null;
+  try {
+    const ready = await streamSandboxEnsure({
+      environmentId: input.hostEnvironmentId,
+      rpcInput: input.rpcInput,
+      signal: operation.signal,
+      onEvent: (event) => {
+        operation.stage(event.message);
+        operation.log(event.logLine);
+      },
+    });
+    const prepared = await connectAndPrepareSandboxEnvironment({
+      connection: ready.connection,
+      sandboxName: ready.sandboxName ?? name ?? m(msg("sandbox")),
+      signal: operation.signal,
+      onStage: operation.stage,
+    });
+    operation.finish();
+    return prepared;
+  } catch (error) {
+    operation.finish(
+      isSandboxCancelled(error)
+        ? undefined
+        : failureText(error, m(msg("Could not open the sandbox."))),
+    );
+    return null;
+  }
+}
+
+/** Wakes and connects each sandbox this device has no connection for, a few at a time. */
+export async function connectAllSandboxes(input: {
+  readonly hostEnvironmentId: EnvironmentId;
+  readonly sandboxes: ReadonlyArray<Pick<SandboxEntry, "name" | "profile">>;
+}): Promise<void> {
+  const total = input.sandboxes.length;
+  const operation = sandboxOperations.begin({
+    kind: "connect-all",
+    sandboxName: null,
+    message: m(msg`Connecting ${{ count: total }} sandboxes…`),
+  });
+  if (operation === null) return;
+  const queue = [...input.sandboxes];
+  let completed = 0;
+  let failed = 0;
+  const worker = async () => {
+    for (let sandbox = queue.shift(); sandbox; sandbox = queue.shift()) {
+      if (operation.signal.aborted) return;
+      try {
+        const ready = await streamSandboxEnsure({
+          environmentId: input.hostEnvironmentId,
+          rpcInput: { mode: "existing", name: sandbox.name, profile: sandbox.profile },
+          signal: operation.signal,
+        });
+        await connectAndPrepareSandboxEnvironment({
+          connection: ready.connection,
+          sandboxName: sandbox.name,
+          signal: operation.signal,
+        });
+        operation.log(m(msg`[${{ sandbox: sandbox.name }}] Connected`));
+      } catch (error) {
+        if (isSandboxCancelled(error)) return;
+        failed += 1;
+        operation.log(
+          m(
+            msg`[${{ sandbox: sandbox.name }}] Failed: ${{ message: failureText(error, m(msg("unknown error"))) }}`,
+          ),
+        );
+      }
+      completed += 1;
+      operation.stage(m(msg`${{ completed }} of ${{ total }} connected…`));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONNECT_ALL_CONCURRENCY, total) }, worker));
+  invalidateSandboxStatus(input.hostEnvironmentId, true);
+  operation.finish(
+    failed > 0 && !operation.signal.aborted
+      ? m(msg`${{ failed }} of ${{ total }} sandboxes could not be connected.`)
+      : undefined,
+  );
+}
+
+/** Builds or bakes a sandbox image on the host; resolves its image ID, or null as `openSandbox`. */
+export async function buildSandboxBaseImage(input: {
+  readonly hostEnvironmentId: EnvironmentId;
+  readonly rpcInput: SandboxBuildBaseImageInput;
+}): Promise<string | null> {
+  const operation = sandboxOperations.begin({
+    kind: "build",
+    sandboxName: null,
+    message: input.rpcInput.mode === "bake" ? m(msg("Baking image…")) : m(msg("Building image…")),
+  });
+  if (operation === null) return null;
+  try {
+    const ready = await streamSandboxBuildBaseImage({
+      environmentId: input.hostEnvironmentId,
+      rpcInput: input.rpcInput,
+      signal: operation.signal,
+      onEvent: (event) => {
+        operation.stage(event.message);
+        operation.log(event.logLine);
+      },
+    });
+    operation.finish();
+    return ready.imageId;
+  } catch (error) {
+    operation.finish(
+      isSandboxCancelled(error)
+        ? undefined
+        : failureText(error, m(msg("Could not build the sandbox image."))),
+    );
+    return null;
+  }
+}
+
+/**
+ * After a sandbox is removed: drops its saved environment when no chats would be lost with it,
+ * and stops tracking it. One that still holds chats stays, so they remain readable.
+ */
+export async function forgetRemovedSandbox(
+  sandbox: Pick<SandboxEntry, "name" | "sshHost">,
+): Promise<void> {
+  const environmentId = sandboxConnectedEnvironmentId(sandbox);
+  if (environmentId === null) return;
+  const threadCount = appAtomRegistry.get(
+    environmentThreadShells.environmentThreadIndexAtom(environmentId),
+  ).size;
+  if (threadCount > 0) return;
+  await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId, {
+    label: "sandbox:forget-environment",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  await runAtomCommand(
+    appAtomRegistry,
+    saveMobilePreferences,
+    {
+      transform: (current) => ({
+        sandboxEnvironments: Object.fromEntries(
+          Object.entries(current.sandboxEnvironments ?? {}).filter(([id]) => id !== environmentId),
+        ),
+      }),
+    },
+    { label: "sandbox:forget-environment", reportFailure: false, reportDefect: false },
+  );
+}

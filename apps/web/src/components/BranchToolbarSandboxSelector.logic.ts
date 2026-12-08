@@ -1,21 +1,27 @@
-import type {
-  EnvironmentId,
-  EnvironmentMachineKind,
-  SandboxEntry,
-  SandboxProfileInfo,
-} from "@t3tools/contracts";
+import type { EnvironmentId, EnvironmentMachineKind, SandboxEntry } from "@t3tools/contracts";
+import {
+  normalizeRepoIdentifier,
+  rankSandboxesForProject,
+  repoMatchesSandbox,
+  resolveEffectiveProfile,
+  sandboxNameProblem,
+} from "@t3tools/client-runtime/state/sandbox-logic";
 import { msg } from "gt-react";
 
 import type { DraftSandboxTarget } from "../composerDraftStore";
 import { m, type MessageResolver } from "../i18n/messages";
 import type { SandboxDispatchMode, SandboxDispatchPhase } from "./chat/SandboxSetupBanner";
 
+export {
+  normalizeRepoIdentifier,
+  rankSandboxesForProject,
+  repoMatchesSandbox,
+  resolveEffectiveProfile,
+};
+
 const DEFAULT_DRAFT_SANDBOX_TARGET: DraftSandboxTarget = {
   mode: "local",
 };
-
-const SANDBOX_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
-const MAX_SANDBOX_NAME_LENGTH = 63;
 
 export function normalizeDraftSandboxTarget(
   target: DraftSandboxTarget | undefined,
@@ -27,116 +33,16 @@ export function validateDraftSandboxName(
   name: string,
   resolve: MessageResolver = m,
 ): string | null {
-  const trimmed = name.trim();
-  if (trimmed.length === 0) {
-    return null;
-  }
-  if (trimmed.length > MAX_SANDBOX_NAME_LENGTH) {
+  const problem = sandboxNameProblem(name);
+  if (problem === "too-long") {
     return resolve(msg("Sandbox name must be 63 characters or fewer."));
   }
-  if (!SANDBOX_NAME_PATTERN.test(trimmed)) {
+  if (problem === "invalid") {
     return resolve(
       msg("Use lowercase letters, numbers, and hyphens (start and end with a letter or number)."),
     );
   }
   return null;
-}
-
-export function normalizeRepoIdentifier(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim().replace(/\/+$/, "");
-  if (trimmed.length === 0) return null;
-
-  // SSH SCP-like syntax: git@github.com:owner/repo(.git)
-  const scpMatch = /^[^@/\s]+@[^:/\s]+:(.+)$/.exec(trimmed);
-  if (scpMatch?.[1]) {
-    return scpMatch[1]
-      .replace(/\.git$/i, "")
-      .replace(/^\/+/, "")
-      .toLowerCase();
-  }
-
-  // URL syntax: https://github.com/owner/repo(.git) or ssh://...
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
-    try {
-      const parsed = new URL(trimmed);
-      const path = parsed.pathname.replace(/^\/+/, "").replace(/\.git$/i, "");
-      return path.length > 0 ? path.toLowerCase() : null;
-    } catch {
-      return trimmed.replace(/\.git$/i, "").toLowerCase();
-    }
-  }
-
-  return trimmed
-    .replace(/\.git$/i, "")
-    .replace(/^\/+/, "")
-    .toLowerCase();
-}
-
-export function repoMatchesSandbox(
-  sandboxRepo: string | null | undefined,
-  projectRepoUrl: string | null | undefined,
-): boolean {
-  const left = normalizeRepoIdentifier(sandboxRepo);
-  const right = normalizeRepoIdentifier(projectRepoUrl);
-  if (!left || !right) return false;
-  if (left === right) return true;
-  // Also match owner/repo against bare repo name if either side lacks an owner slash
-  if (!left.includes("/") || !right.includes("/")) {
-    const leftBase = left.split("/").pop();
-    const rightBase = right.split("/").pop();
-    return Boolean(leftBase && rightBase && leftBase === rightBase);
-  }
-  return false;
-}
-
-export function resolveEffectiveProfile(
-  profiles: ReadonlyArray<SandboxProfileInfo>,
-  defaultProfile: string | null,
-  selectedProfile?: string,
-): string | null {
-  if (selectedProfile && profiles.some((profile) => profile.name === selectedProfile)) {
-    return selectedProfile;
-  }
-  if (defaultProfile && profiles.some((profile) => profile.name === defaultProfile)) {
-    return defaultProfile;
-  }
-  return profiles.find((profile) => profile.isDefault)?.name ?? profiles[0]?.name ?? null;
-}
-
-export function rankSandboxesForProject(input: {
-  readonly sandboxes: ReadonlyArray<SandboxEntry>;
-  readonly projectRepoUrl?: string | null | undefined;
-  readonly preferredProfile?: string | null | undefined;
-  readonly preferredSandboxName?: string | null | undefined;
-}): ReadonlyArray<SandboxEntry> {
-  const { sandboxes, projectRepoUrl, preferredProfile, preferredSandboxName } = input;
-  const preferredName = preferredSandboxName?.trim() || null;
-  return [...sandboxes].toSorted((left, right) => {
-    if (preferredName) {
-      const leftPreferredScore = left.name === preferredName ? 0 : 1;
-      const rightPreferredScore = right.name === preferredName ? 0 : 1;
-      if (leftPreferredScore !== rightPreferredScore) {
-        return leftPreferredScore - rightPreferredScore;
-      }
-    }
-
-    const leftRepoScore = repoMatchesSandbox(left.repo, projectRepoUrl) ? 0 : 1;
-    const rightRepoScore = repoMatchesSandbox(right.repo, projectRepoUrl) ? 0 : 1;
-    if (leftRepoScore !== rightRepoScore) return leftRepoScore - rightRepoScore;
-
-    if (preferredProfile) {
-      const leftProfileScore = left.profile === preferredProfile ? 0 : 1;
-      const rightProfileScore = right.profile === preferredProfile ? 0 : 1;
-      if (leftProfileScore !== rightProfileScore) return leftProfileScore - rightProfileScore;
-    }
-
-    const leftStatusScore = left.status === "awake" ? 0 : 1;
-    const rightStatusScore = right.status === "awake" ? 0 : 1;
-    if (leftStatusScore !== rightStatusScore) return leftStatusScore - rightStatusScore;
-
-    return left.name.localeCompare(right.name);
-  });
 }
 
 export function resolveDefaultRunTargetPanelView(input: {

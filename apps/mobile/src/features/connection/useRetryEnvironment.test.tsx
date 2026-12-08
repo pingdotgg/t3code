@@ -21,6 +21,14 @@ const fixture = vi.hoisted(() => ({
         "entries" | "retryNow" | "setEnabled"
       >
     | undefined,
+  wokenSandboxes: [] as string[],
+}));
+
+vi.mock("../sandboxes/wakeSandboxEnvironment", () => ({
+  wakeSandboxEnvironment: async (id: string) => {
+    fixture.wokenSandboxes.push(id);
+    return false;
+  },
 }));
 
 vi.mock("../../connection/runtime", async () => {
@@ -60,6 +68,7 @@ describe("useRetryEnvironment", () => {
         ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
       >(new Map([[environmentId, { target, profile: Option.none(), enabled }]]));
       let retryCount = 0;
+      fixture.wokenSandboxes = [];
       fixture.environment = {
         entries,
         retryNow: () =>
@@ -103,6 +112,8 @@ describe("useRetryEnvironment", () => {
 
       const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
       expect({ enabled: entry?.enabled, retries: retryCount }).toEqual({ enabled: true, retries });
+      // A retry also asks the sandbox's host to wake it; switching an environment on does not.
+      expect(fixture.wokenSandboxes).toEqual(enabled ? [environmentId] : []);
     }),
   );
 });

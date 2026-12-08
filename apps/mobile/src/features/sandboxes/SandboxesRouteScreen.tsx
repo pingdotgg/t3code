@@ -1,0 +1,439 @@
+import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
+import { selectDisconnectedConnectableSandboxes } from "@t3tools/client-runtime/state/sandbox-logic";
+import type { EnvironmentId, SandboxEntry, SandboxProfileInfo } from "@t3tools/contracts";
+import { part, plural, T, useGT, useMessages } from "gt-react-native";
+import { useState } from "react";
+import { Pressable, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import * as Dialog from "../../components/ui/Dialog";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { ListRow } from "../../components/ui/ListRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
+import { Menu } from "../../components/ui/Menu";
+import { RefreshControl } from "../../components/ui/RefreshControl";
+import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { useSearchToolbarInset } from "../../components/ui/useBarInset";
+import { environmentCatalog } from "../../connection/catalog";
+import { useThreadShells } from "../../state/entities";
+import type { EnvironmentPresentation } from "../../state/environments";
+import { saveMobilePreferences } from "../../state/preferences";
+import { useEnvironmentQuery } from "../../state/query";
+import {
+  connectAllSandboxes,
+  invalidateSandboxStatus,
+  sandboxEnvironment,
+} from "../../state/sandbox";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
+import { SettingsRow } from "../settings/components/SettingsRow";
+import { SettingsScreen } from "../settings/components/SettingsScreen";
+import { SettingsSection } from "../settings/components/SettingsSection";
+import { SandboxOperationCard } from "./SandboxOperationCard";
+import {
+  filterSandboxes,
+  sandboxSourceLabel,
+  sandboxStatusLabel,
+  sandboxStatusProblem,
+  type SandboxStatusFilter,
+} from "./sandbox-presentation";
+import { useSandboxActions, useSandboxConnections } from "./useSandboxActions";
+import { useSandboxHost, useSandboxPreferences } from "./useSandboxHost";
+
+export function SandboxesRouteScreen() {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const { host, candidates } = useSandboxHost();
+  if (host === null) {
+    return (
+      <SettingsScreen title={gt`Sandboxes`}>
+        <View className="flex-1 justify-center px-5">
+          <EmptyState
+            title={gt`No environment connected`}
+            detail={gt`Sandboxes are managed through a connected environment. Connect your computer, then come back here.`}
+            actionLabel={gt`Environments`}
+            onAction={() => navigation.navigate("SettingsEnvironments")}
+          />
+        </View>
+      </SettingsScreen>
+    );
+  }
+  return <HostSandboxes key={host.environmentId} host={host} candidates={candidates} />;
+}
+
+function HostSandboxes(props: {
+  readonly host: EnvironmentPresentation;
+  readonly candidates: ReadonlyArray<EnvironmentPresentation>;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const hostId = props.host.environmentId;
+  const status = useEnvironmentQuery(
+    sandboxEnvironment.status({ environmentId: hostId, input: {} }),
+  );
+  const actions = useSandboxActions(hostId);
+  const connectionOf = useSandboxConnections();
+  const { controlPlaneUrl } = useSandboxPreferences();
+  const controlPlane = normalizeSandboxControlPlaneUrl(controlPlaneUrl);
+  const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
+  const threadShells = useThreadShells();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const syncSessions = useAtomCommand(sandboxEnvironment.syncSessions, {
+    label: "sandbox sync sessions",
+    reportFailure: false,
+  });
+  const [filter, setFilter] = useState<SandboxStatusFilter>("all");
+  const [query, setQuery] = useState("");
+  const [syncing, setSyncing] = useState(false);
+  const search = {
+    value: query,
+    onChangeText: setQuery,
+    placeholder: gt`Search sandboxes`,
+    clearAccessibilityLabel: gt`Clear sandbox search`,
+  };
+  const searchInset = useSearchToolbarInset(search);
+
+  const sandboxes = status.data?.sandboxes ?? [];
+  const problem = status.data ? sandboxStatusProblem(status.data) : null;
+  const visible = filterSandboxes({ sandboxes, filter, query });
+  const unconnected = selectDisconnectedConnectableSandboxes({
+    sandboxes,
+    catalogEntries,
+    hostEnvironmentId: hostId,
+  }).filter((sandbox) => connectionOf(sandbox).environmentId === null);
+  const chatCount = (environmentId: EnvironmentId | null) =>
+    environmentId === null
+      ? 0
+      : threadShells.filter(
+          (thread) => thread.environmentId === environmentId && thread.archivedAt === null,
+        ).length;
+
+  const refresh = () => invalidateSandboxStatus(hostId, true);
+  const runSyncSessions = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    const result = await syncSessions({ environmentId: hostId, input: {} });
+    setSyncing(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        Dialog.alert(gt`Could not sync sessions`, String(squashAtomCommandFailure(result)));
+      }
+      return;
+    }
+    const synced = result.value;
+    Dialog.alert(
+      gt`Shared sessions`,
+      !synced.enabled
+        ? gt`Shared sessions are not turned on for ${{ host: props.host.label }}.`
+        : (synced.message ??
+            gt`Uploaded ${{ uploaded: synced.uploaded.length }}, downloaded ${{ downloaded: synced.downloaded.length }}, reloaded ${{ reloaded: synced.reloaded.length }}.`),
+    );
+  };
+
+  const menuItems: AppBarMenuItem[] = [
+    {
+      id: "host",
+      title: gt`Managed through ${{ host: props.host.label }}`,
+      items: props.candidates.map((candidate) => ({
+        id: `host:${candidate.environmentId}`,
+        title: candidate.label,
+        subtitle: candidate.displayUrl ?? undefined,
+        selected: candidate.environmentId === hostId,
+        onPress: () => void savePreferences({ sandboxHostEnvironmentId: candidate.environmentId }),
+      })),
+    },
+    {
+      id: "connect-all",
+      title: unconnected.some((sandbox) => sandbox.status === "asleep")
+        ? gt`Wake & connect all (${{ count: unconnected.length }})`
+        : gt`Connect all (${{ count: unconnected.length }})`,
+      disabled: unconnected.length === 0 || actions.busy || !actions.canOperate,
+      onPress: () =>
+        void connectAllSandboxes({ hostEnvironmentId: hostId, sandboxes: unconnected }),
+    },
+    {
+      id: "sync-sessions",
+      title: gt`Sync shared sessions`,
+      disabled: syncing || !actions.canOperate,
+      onPress: () => void runSyncSessions(),
+    },
+  ];
+
+  return (
+    <SettingsScreen
+      title={gt`Sandboxes`}
+      search={search}
+      refresh={{
+        accessibilityLabel: gt`Refresh sandboxes`,
+        disabled: status.isPending,
+        onPress: refresh,
+      }}
+      actions={[
+        {
+          accessibilityLabel: gt`New sandbox`,
+          icon: "plus",
+          disabled: problem === "unavailable" || !actions.canOperate,
+          onPress: () => navigation.navigate("SettingsSandboxNew"),
+        },
+      ]}
+      menus={[{ title: gt`Sandbox options`, icon: "ellipsis", items: menuItems }]}
+    >
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+        className="flex-1"
+        contentContainerClassName="gap-5 px-5 pt-4"
+        contentContainerStyle={{ paddingBottom: searchInset + Math.max(insets.bottom, 18) + 18 }}
+        refreshControl={<RefreshControl refreshing={status.isPending} onRefresh={refresh} />}
+      >
+        <SandboxOperationCard />
+
+        {status.error ? (
+          <EmptyState
+            title={gt`Could not load sandboxes`}
+            detail={status.error}
+            actionLabel={gt`Retry`}
+            onAction={refresh}
+          />
+        ) : !status.data ? (
+          <Text className="px-2 text-base text-foreground-muted">
+            <T>Loading sandboxes…</T>
+          </Text>
+        ) : problem === "unavailable" ? (
+          <EmptyState
+            title={gt`${{ host: props.host.label }} has no sbxctl`}
+            detail={gt`Install sbxctl there, manage sandboxes through another environment, or set a control plane below.`}
+            actionLabel={gt`Check again`}
+            onAction={refresh}
+          />
+        ) : (
+          <>
+            {problem === "error" && status.data.error ? (
+              <Text className="px-2 text-base text-danger-foreground">{status.data.error}</Text>
+            ) : null}
+            <SegmentedControl
+              options={[
+                { value: "all", label: gt`All` },
+                { value: "awake", label: gt`Awake` },
+                { value: "asleep", label: gt`Asleep` },
+              ]}
+              selected={filter}
+              onSelect={setFilter}
+            />
+            <SettingsSection
+              title={gt`Sandboxes`}
+              footer={
+                controlPlane
+                  ? gt`From the control plane at ${{ url: controlPlane }}, through ${{ host: props.host.label }}.`
+                  : gt`From sbxctl on ${{ host: props.host.label }}.`
+              }
+            >
+              {visible.length === 0 ? (
+                <Text className="p-4 text-base text-foreground-muted">
+                  {sandboxes.length === 0
+                    ? gt`No sandboxes yet. Create one with the plus button.`
+                    : gt`No sandboxes match.`}
+                </Text>
+              ) : (
+                visible.map((sandbox, index) => {
+                  const connection = connectionOf(sandbox);
+                  const chats = chatCount(connection.environmentId);
+                  return (
+                    <SandboxRow
+                      key={sandbox.name}
+                      first={index === 0}
+                      sandbox={sandbox}
+                      detail={[
+                        sandboxStatusLabel(sandbox, m),
+                        ...(connection.connected ? [gt`Connected`] : []),
+                        ...(chats > 0
+                          ? [
+                              gt`${plural(
+                                { count: chats },
+                                {
+                                  one: part`${{ count: chats }} chat`,
+                                  other: part`${{ count: chats }} chats`,
+                                },
+                              )}`,
+                            ]
+                          : []),
+                      ].join(" · ")}
+                      connected={connection.connected}
+                      disabled={!actions.canOperate || actions.busy}
+                      onOpenDetail={() =>
+                        navigation.navigate("SettingsSandboxDetail", { name: sandbox.name })
+                      }
+                      onOpen={() => void actions.open(sandbox)}
+                      onSleep={() => void actions.sleep(sandbox)}
+                      onRemove={() => actions.remove(sandbox)}
+                      onCopySshCommand={() => actions.copySshCommand(sandbox)}
+                    />
+                  );
+                })
+              )}
+            </SettingsSection>
+            {status.data.profiles.length > 0 ? (
+              <SettingsSection title={gt`Profiles`}>
+                {status.data.profiles.map((profile) => (
+                  <ProfileRow
+                    key={profile.name}
+                    profile={profile}
+                    isDefault={profile.isDefault || profile.name === status.data?.defaultProfile}
+                    onPress={
+                      controlPlane
+                        ? () =>
+                            navigation.navigate("SettingsSandboxProfile", {
+                              profile: profile.name,
+                            })
+                        : undefined
+                    }
+                  />
+                ))}
+              </SettingsSection>
+            ) : null}
+          </>
+        )}
+
+        <SettingsSection
+          footer={gt`A control plane makes and runs sandboxes for your team, so no machine of yours needs sbxctl or cloud credentials.`}
+        >
+          <SettingsRow
+            icon="cloud"
+            label={gt`Control plane`}
+            value={controlPlane ?? gt`Not set`}
+            valuePosition="below"
+            onPress={() => navigation.navigate("SettingsSandboxControlPlane")}
+          />
+        </SettingsSection>
+      </ScrollView>
+    </SettingsScreen>
+  );
+}
+
+function SandboxRow(props: {
+  readonly sandbox: SandboxEntry;
+  readonly first: boolean;
+  readonly detail: string;
+  readonly connected: boolean;
+  readonly disabled: boolean;
+  readonly onOpenDetail: () => void;
+  readonly onOpen: () => void;
+  readonly onSleep: () => void;
+  readonly onRemove: () => void;
+  readonly onCopySshCommand: () => void;
+}) {
+  const gt = useGT();
+  const { sandbox } = props;
+  const awake = sandbox.status === "awake";
+  const source = sandboxSourceLabel(sandbox);
+  return (
+    <View
+      className={
+        props.first
+          ? "flex-row items-center gap-1 py-3 pl-4 pr-1"
+          : "flex-row items-center gap-1 border-t border-border-subtle py-3 pl-4 pr-1"
+      }
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[sandbox.name, source, props.detail].filter(Boolean).join(", ")}
+        onPress={props.onOpenDetail}
+        className="min-w-0 flex-1 flex-row items-center gap-3 active:opacity-70"
+      >
+        <ConnectionStatusDot state={awake ? "connected" : "connecting"} pulse={false} />
+        <View className="min-w-0 flex-1 gap-1">
+          <Text textRole="body" className="text-foreground" numberOfLines={1}>
+            {sandbox.name}
+          </Text>
+          {source ? (
+            <Text className="text-sm text-foreground-muted" numberOfLines={1}>
+              {source}
+            </Text>
+          ) : null}
+          <Text className="text-sm text-foreground-muted" numberOfLines={1}>
+            {props.detail}
+          </Text>
+        </View>
+      </Pressable>
+      <Menu
+        actions={[
+          {
+            id: "open",
+            title: props.connected ? gt`New thread` : awake ? gt`Connect & open` : gt`Wake & open`,
+            attributes: { disabled: props.disabled },
+          },
+          ...(awake
+            ? [{ id: "sleep", title: gt`Sleep`, attributes: { disabled: props.disabled } }]
+            : []),
+          ...(sandbox.sshHost ? [{ id: "copy-ssh", title: gt`Copy SSH command` }] : []),
+          {
+            id: "remove",
+            title: gt`Remove`,
+            attributes: { destructive: true, disabled: props.disabled },
+          },
+        ]}
+        onPressAction={({ nativeEvent }) => {
+          const action = nativeEvent.event;
+          if (action === "open") props.onOpen();
+          else if (action === "sleep") props.onSleep();
+          else if (action === "copy-ssh") props.onCopySshCommand();
+          else if (action === "remove") props.onRemove();
+        }}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Actions for ${{ sandbox: sandbox.name }}`}
+          className="h-11 w-11 items-center justify-center"
+        >
+          <SymbolView
+            name="ellipsis"
+            size={18}
+            tintColorClassName="accent-icon"
+            type="monochrome"
+          />
+        </Pressable>
+      </Menu>
+    </View>
+  );
+}
+
+function ProfileRow(props: {
+  readonly profile: SandboxProfileInfo;
+  readonly isDefault: boolean;
+  readonly onPress: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const { profile } = props;
+  const count = profile.sandboxCount;
+  const content = {
+    label: profile.name,
+    description: [
+      profile.provider,
+      gt`${plural(
+        { count },
+        { one: part`${{ count }} sandbox`, other: part`${{ count }} sandboxes` },
+      )}`,
+      ...(profile.error ? [profile.error] : []),
+    ].join(" · "),
+    detail: props.isDefault ? gt`Default` : undefined,
+  };
+  return props.onPress ? (
+    <ListRow {...content} onPress={props.onPress} />
+  ) : (
+    <ListRowLayout {...content} />
+  );
+}

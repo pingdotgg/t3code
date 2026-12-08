@@ -173,6 +173,12 @@ export interface Preferences {
   readonly workingShelfEnabled?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
+  /** An sbxctl control plane to manage sandboxes through, in place of a host's own `sbx`. */
+  readonly sandboxControlPlaneUrl?: string;
+  /** The environment whose server sandbox requests go through. Unset picks a connected one. */
+  readonly sandboxHostEnvironmentId?: string;
+  /** Saved environments known to be sandboxes, by environment id, with each sandbox's name. */
+  readonly sandboxEnvironments?: Readonly<Record<string, string>>;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
   readonly modelFavorites?: ReadonlyArray<{
@@ -272,6 +278,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     workingShelfEnabled?: boolean;
     workflowQuestionKind?: string;
+    sandboxControlPlaneUrl?: string;
+    sandboxHostEnvironmentId?: string;
+    sandboxEnvironments?: Readonly<Record<string, string>>;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
@@ -442,6 +451,19 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.workflowQuestionKind === "string") {
     preferences.workflowQuestionKind = parsed.workflowQuestionKind;
+  }
+  if (typeof parsed.sandboxControlPlaneUrl === "string") {
+    preferences.sandboxControlPlaneUrl = parsed.sandboxControlPlaneUrl;
+  }
+  if (typeof parsed.sandboxHostEnvironmentId === "string") {
+    preferences.sandboxHostEnvironmentId = parsed.sandboxHostEnvironmentId;
+  }
+  if (typeof parsed.sandboxEnvironments === "object" && parsed.sandboxEnvironments !== null) {
+    preferences.sandboxEnvironments = Object.fromEntries(
+      Object.entries(parsed.sandboxEnvironments).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0,
+      ),
+    );
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;

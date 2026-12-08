@@ -8315,6 +8315,7 @@
   "e0cbb5c79ac6b295": "워크트리를 삭제하지 못했습니다",
   "3599d3336a5a308f": "워크트리를 삭제했지만 Git 상태를 새로 고치지 못했습니다",
   "172d26ad9ab3c6e3": [["path"], "을(를) 제거할 수 없습니다. ", ["message"]],
+  "40308bddef7e99b0": ["Waking sandbox ", ["sandbox"], "…"],
   "397b79de870fa784": "스레드 1개 고정함",
   "f61766fb193b1c87": "고정 해제를 실행 취소하지 못했습니다",
   "94a54b6af4ff09a7": "정리를 실행 취소하지 못했습니다",
@@ -8593,7 +8594,6 @@
   "0183d11b858f703d": "Sandbox setup finished without returning connection details.",
   "412ac494dbd5262f": "Sandbox did not become ready with an S3 Code connection.",
   "a1c11aac73c0d7f7": ["Put sandbox ", ["sandbox"], " to sleep"],
-  "40308bddef7e99b0": ["Waking sandbox ", ["sandbox"], "…"],
   "913457ab1bf605d7": ["Reconnecting to ", ["sandbox"], "…"],
   "70c7288e5c393731": ["Could not reconnect to ", ["sandbox"], "."],
   "3ed712b3f567105b": ["Timed out waiting for ", ["sandbox"], " to wake and reconnect."],
@@ -14678,6 +14678,8 @@
   ],
   "095a31bac63ac346": "스레드 풀 리퀘스트를 업데이트할 수 없습니다",
   "ab9278401b3b4279": "Could not open sandbox in S3 Code.",
+  "723b6f4ff6c104f9": ["[", ["sandbox"], "] 연결됨"],
+  "b8fadd4556c35e3f": ["[", ["sandbox"], "] 실패: ", ["message"]],
   "823495f178791f81": [
     "Remove sandbox \"",
     ["sandbox"],
@@ -14685,6 +14687,22 @@
   ],
   "e29d14c037427951": ["Starting and connecting to ", ["sandbox"], "…"],
   "d45b12ad46830416": "Operation failed",
+  "8cef6779ef13db07": ["샌드박스 ", ["count"], "개 깨우고 연결하는 중"],
+  "929fc5b8b5c6e43c": ["샌드박스 ", ["count"], "개 연결 중"],
+  "2f6cc5bbde6f6085": [["total"], "개 중 0개 완료…"],
+  "dac121a2d45ad7d5": [["totalCount"], "개 중 ", ["completed"], "개 완료…"],
+  "65c1fd69e58bda57": ["완료, ", ["totalCount"], "개 중 ", ["failedCount"], "개 실패"],
+  "dd03261554a58f71": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["샌드박스 ", ["count"], "개 연결됨"],
+        "other": ["샌드박스 ", ["count"], "개 연결됨"]
+      }
+    ]
+  ],
+  "bd20debb3e9574ba": "S3 Code에서 샌드박스를 연결할 수 없습니다.",
   "8860f235e0ed67c1": "Could not sync shared sessions",
   "c6a1263ce3d33997": "Shared sessions are not enabled",
   "3557d1fa7d5da42f": "Enable the sessions plugin in your sbx config.",
@@ -14698,6 +14716,8 @@
     ["_gt_3"],
     "."
   ],
+  "074cf02d0b62da66": ["모두 깨우고 연결(", ["count"], ")"],
+  "394899b54177029d": ["모두 연결(", ["count"], ")"],
   "392542803d79332d": [["name"], " (", ["provider"], " · default)"],
   "a4750a3eb36ba966": "Auto-generated",
   "dedb66b5b364b6f6": "Install sbxctl and ensure the sbx executable is on your PATH on the host machine.",

@@ -22,6 +22,10 @@ import {
   derivePhysicalProjectKeyFromPath,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  findCatalogEnvironmentForSandboxConnection,
+  matchSandboxConnectedEnvironment,
+} from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
@@ -103,6 +107,8 @@ const controlPlaneEffect = <T extends object>(input: T) =>
 const SANDBOX_ENV_READY_TIMEOUT_MS = 30_000;
 const SANDBOX_PROJECT_WAIT_TIMEOUT_MS = 15_000;
 const SANDBOX_PROVIDER_SETTLE_TIMEOUT_MS = 8_000;
+
+export { matchSandboxConnectedEnvironment };
 
 export class SandboxCancelledError extends Schema.TaggedError<SandboxCancelledError>()(
   "SandboxCancelledError",
@@ -639,116 +645,23 @@ export async function streamSandboxEnsure(input: {
   return finalEvent;
 }
 
-function normalizeOrigin(url: string): string {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return url.trim().replace(/\/+$/, "");
-  }
-}
-
 function normalizeWorkspaceRoot(path: string): string {
   return path.replace(/\/+$/, "") || "/";
-}
-
-function entryMatchesSshHost(entry: ConnectionCatalogEntry, sshHost: string): boolean {
-  const routes = [entry.profile, ...(entry.alternateRoutes?.map((route) => route.profile) ?? [])];
-  for (const maybeProfile of routes) {
-    if (Option.isNone(maybeProfile)) continue;
-    const profile = maybeProfile.value;
-    if (
-      profile._tag === "SshConnectionProfile" &&
-      (profile.target.alias === sshHost || profile.target.hostname === sshHost)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function entryMatchesHttpOrigin(entry: ConnectionCatalogEntry, httpBaseUrl: string): boolean {
-  const targetOrigin = normalizeOrigin(httpBaseUrl);
-  const routes = [entry.profile, ...(entry.alternateRoutes?.map((route) => route.profile) ?? [])];
-  for (const maybeProfile of routes) {
-    if (Option.isNone(maybeProfile)) continue;
-    const profile = maybeProfile.value;
-    if (
-      profile._tag === "BearerConnectionProfile" &&
-      normalizeOrigin(profile.httpBaseUrl) === targetOrigin
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function matchSandboxConnectedEnvironment(
-  sandbox: Pick<SandboxEntry, "name" | "sshHost">,
-  entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
-): EnvironmentId | null {
-  for (const [environmentId, entry] of entries) {
-    if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
-    if (sandbox.sshHost && entryMatchesSshHost(entry, sandbox.sshHost)) {
-      return environmentId;
-    }
-  }
-  for (const [environmentId, entry] of entries) {
-    if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
-    if (entry.target._tag === "PrimaryConnectionTarget") continue;
-    const expectedPairedLabel = `sbx ${sandbox.name}`;
-    if (entry.target.label === sandbox.name || entry.target.label === expectedPairedLabel) {
-      return environmentId;
-    }
-    if (
-      Option.isSome(entry.profile) &&
-      (entry.profile.value.label === sandbox.name ||
-        entry.profile.value.label === expectedPairedLabel)
-    ) {
-      return environmentId;
-    }
-  }
-  return null;
 }
 
 function findReusableEnvironmentForConnection(
   connection: SandboxConnectionInfo,
   sandboxName: string,
 ): EnvironmentId | null {
-  const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
-  const isReadyAndLive = (environmentId: EnvironmentId) =>
-    appAtomRegistry.get(environmentShell.statusAtom(environmentId)) === "live" &&
-    Option.isSome(appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)).snapshot) &&
-    appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) !== null;
-
-  if (connection.kind === "relay") {
-    const environmentId = connection.environmentId as EnvironmentId;
-    return entries.get(environmentId)?.enabled && isReadyAndLive(environmentId)
-      ? environmentId
-      : null;
-  }
-
-  for (const [environmentId, entry] of entries) {
-    if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
-    if (connection.kind === "pairing") {
-      const matched =
-        entryMatchesHttpOrigin(entry, connection.httpBaseUrl) ||
-        (connection.sshHost ? entryMatchesSshHost(entry, connection.sshHost) : false);
-      if (matched && isReadyAndLive(environmentId)) {
-        return environmentId;
-      }
-    } else if (entryMatchesSshHost(entry, connection.sshHost) && isReadyAndLive(environmentId)) {
-      return environmentId;
-    }
-  }
-
-  const labelFallback = matchSandboxConnectedEnvironment(
-    { name: sandboxName, sshHost: connection.sshHost ?? null },
-    entries,
-  );
-  if (labelFallback !== null && isReadyAndLive(labelFallback)) {
-    return labelFallback;
-  }
-  return null;
+  return findCatalogEnvironmentForSandboxConnection({
+    connection,
+    sandboxName,
+    entries: appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries,
+    usable: (environmentId) =>
+      appAtomRegistry.get(environmentShell.statusAtom(environmentId)) === "live" &&
+      Option.isSome(appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)).snapshot) &&
+      appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) !== null,
+  });
 }
 
 function throwIfAborted(signal: AbortSignal | undefined): void {

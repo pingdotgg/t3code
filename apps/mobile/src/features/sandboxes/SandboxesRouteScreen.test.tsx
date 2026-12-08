@@ -1,0 +1,378 @@
+import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentId, type SandboxEntry, type SandboxStatusResult } from "@t3tools/contracts";
+import { AtomRegistry } from "effect/reactivity";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+const { Children, mocks } = vi.hoisted(() => ({
+  Children: ({ children }: { children?: ReactNode }) => children,
+  mocks: {
+    navigate: vi.fn(),
+    selectDetail: vi.fn(),
+    alert: vi.fn(),
+    openSandbox: vi.fn(),
+    connectAll: vi.fn(),
+    sleep: vi.fn(),
+    remove: vi.fn(),
+    forget: vi.fn(),
+    live: null as { environmentId: string; project: { id: string } } | null,
+    host: null as { environmentId: string; label: string; displayUrl: string | null } | null,
+    status: { data: null as unknown, error: null as string | null, isPending: false },
+  },
+}));
+
+vi.mock("react-native", () => ({
+  View: Children,
+  Pressable: ({ children, onPress }: { children?: ReactNode; onPress?: () => void }) => (
+    <button onClick={onPress}>{children}</button>
+  ),
+}));
+vi.mock("@react-navigation/native", () => ({
+  useNavigation: () => ({ navigate: mocks.navigate }),
+}));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+vi.mock("../../components/ui/Dialog", () => ({ alert: mocks.alert }));
+vi.mock("../../components/ui/EmptyState", () => ({
+  EmptyState: (props: {
+    title: string;
+    detail: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  }) => (
+    <section>
+      {props.title}
+      {props.detail}
+      {props.actionLabel ? <button onClick={props.onAction}>{props.actionLabel}</button> : null}
+    </section>
+  ),
+}));
+vi.mock("../../components/ui/ListRow", () => ({
+  ListRow: (props: { label: string; description?: string; onPress: () => void }) => (
+    <button onClick={props.onPress}>
+      {props.label} {props.description}
+    </button>
+  ),
+}));
+vi.mock("../../components/ui/ListRowLayout", () => ({
+  ListRowLayout: (props: { label: string; description?: string; detail?: string }) => (
+    <p>
+      {props.label} {props.description} {props.detail}
+    </p>
+  ),
+}));
+vi.mock("../../components/ui/Menu", () => ({
+  Menu: ({
+    actions,
+    onPressAction,
+  }: {
+    actions: readonly { id: string; title: string }[];
+    onPressAction: (event: { nativeEvent: { event: string } }) => void;
+  }) =>
+    actions.map(({ id, title }) => (
+      <button key={id} onClick={() => onPressAction({ nativeEvent: { event: id } })}>
+        {title}
+      </button>
+    )),
+}));
+vi.mock("../../components/ui/RefreshControl", () => ({ RefreshControl: () => null }));
+vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
+vi.mock("../../components/ui/SegmentedControl", () => ({
+  SegmentedControl: ({
+    options,
+    onSelect,
+  }: {
+    options: readonly { value: string; label: string }[];
+    onSelect: (value: string) => void;
+  }) =>
+    options.map(({ value, label }) => (
+      <button key={value} onClick={() => onSelect(value)}>
+        Show {label}
+      </button>
+    )),
+}));
+vi.mock("../../components/ui/useBarInset", () => ({ useSearchToolbarInset: () => 0 }));
+vi.mock("../../connection/catalog", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { environmentCatalog: { catalogValueAtom: Atom.make({ entries: new Map() }) } };
+});
+vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: vi.fn() }));
+vi.mock("../../lib/uuid", () => ({ uuidv4: () => "request" }));
+vi.mock("../../state/entities", () => ({ useThreadShells: () => [] }));
+vi.mock("../../state/environments", () => ({
+  useEnvironments: () => ({ presentationById: new Map() }),
+}));
+vi.mock("../../state/preferences", () => ({ saveMobilePreferences: { run: vi.fn() } }));
+vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => mocks.status }));
+vi.mock("../../state/sandbox", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    connectAllSandboxes: mocks.connectAll,
+    findLiveSandboxWorkspace: () => mocks.live,
+    findSandboxEnvironmentId: () => null,
+    forgetRemovedSandbox: mocks.forget,
+    invalidateSandboxStatus: vi.fn(),
+    openSandbox: mocks.openSandbox,
+    sandboxOperationAtom: Atom.make(null),
+    sandboxEnvironment: {
+      status: () => ({}),
+      sleep: { run: mocks.sleep },
+      remove: { run: mocks.remove },
+      syncSessions: { run: vi.fn() },
+    },
+  };
+});
+vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (command: { run: unknown }) => command.run,
+}));
+vi.mock("../connection/ConnectionStatusDot", () => ({ ConnectionStatusDot: () => null }));
+vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
+  useSelectWorkspaceDetail: () => mocks.selectDetail,
+}));
+vi.mock("../settings/components/SettingsRow", () => ({
+  SettingsRow: (props: { label: string; value?: string }) => (
+    <p>
+      {props.label}: {props.value}
+    </p>
+  ),
+}));
+vi.mock("../settings/components/SettingsScreen", () => ({
+  SettingsScreen: (props: {
+    children: ReactNode;
+    actions?: readonly { accessibilityLabel: string; disabled?: boolean; onPress: () => void }[];
+    menus?: readonly {
+      items: readonly { title?: string; disabled?: boolean; onPress?: () => void }[];
+    }[];
+  }) => (
+    <main>
+      {props.actions?.map((action) => (
+        <button key={action.accessibilityLabel} disabled={action.disabled} onClick={action.onPress}>
+          {action.accessibilityLabel}
+        </button>
+      ))}
+      {props.menus?.flatMap((menu) =>
+        menu.items.map((item) => (
+          <button key={item.title} disabled={item.disabled} onClick={item.onPress}>
+            {item.title}
+          </button>
+        )),
+      )}
+      {props.children}
+    </main>
+  ),
+}));
+vi.mock("../settings/components/SettingsSection", () => ({
+  SettingsSection: (props: { title?: string; footer?: string; children: ReactNode }) => (
+    <section>
+      {props.title}
+      {props.children}
+      {props.footer}
+    </section>
+  ),
+}));
+vi.mock("./SandboxOperationCard", () => ({ SandboxOperationCard: () => null }));
+vi.mock("./useSandboxHost", () => ({
+  useSandboxHost: () => ({ host: mocks.host, candidates: mocks.host ? [mocks.host] : [] }),
+  useSandboxPreferences: () => ({
+    controlPlaneUrl: "",
+    hostEnvironmentId: undefined,
+    sandboxEnvironments: {},
+  }),
+}));
+
+import { SandboxesRouteScreen } from "./SandboxesRouteScreen";
+
+const hostId = EnvironmentId.make("mac");
+
+function sandbox(overrides: Partial<SandboxEntry> & Pick<SandboxEntry, "name">): SandboxEntry {
+  return {
+    profile: "team",
+    status: "awake",
+    since: null,
+    owner: null,
+    repo: null,
+    branch: null,
+    kind: null,
+    sshHost: null,
+    hasT3Plugin: true,
+    hasSshPlugin: false,
+    ...overrides,
+  };
+}
+
+function status(overrides: Partial<SandboxStatusResult> = {}): SandboxStatusResult {
+  return {
+    available: true,
+    sbxPath: "/usr/local/bin/sbx",
+    defaultProfile: "team",
+    untrustedRepoConfig: null,
+    profiles: [
+      {
+        name: "team",
+        provider: "modal",
+        sandboxCount: 2,
+        plugins: [],
+        isDefault: true,
+        source: null,
+        shared: true,
+        hasT3Plugin: true,
+        hasSshPlugin: false,
+        hasTailscalePlugin: false,
+      },
+    ],
+    sandboxes: [
+      sandbox({ name: "api-fix", since: "2h", repo: "https://github.com/acme/api.git" }),
+      sandbox({ name: "docs", status: "asleep" }),
+    ],
+    error: null,
+    ...overrides,
+  };
+}
+
+describe("SandboxesRouteScreen", () => {
+  let root: Root;
+  let container: HTMLElement;
+  const registry = AtomRegistry.make();
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.clearAllMocks();
+    mocks.live = null;
+    mocks.host = { environmentId: hostId, label: "MacBook", displayUrl: null };
+    mocks.status = { data: status(), error: null, isPending: false };
+    mocks.sleep.mockResolvedValue({ _tag: "Success", value: { ok: true, message: "" } });
+    mocks.remove.mockResolvedValue({ _tag: "Success", value: { ok: true, message: "" } });
+    container = document.createElement("div");
+    root = createRoot(container);
+  });
+
+  afterEach(() => act(() => root.unmount()));
+
+  const render = () =>
+    act(async () =>
+      root.render(
+        <RegistryContext value={registry}>
+          <SandboxesRouteScreen />
+        </RegistryContext>,
+      ),
+    );
+  const press = (label: string, index = 0) =>
+    act(async () => {
+      const buttons = [...container.querySelectorAll("button")].filter(
+        (button) => button.textContent === label,
+      );
+      buttons[index]!.click();
+    });
+
+  it("asks for a connected environment before anything else", async () => {
+    mocks.host = null;
+    await render();
+    expect(container.textContent).toContain("No environment connected");
+    await press("Environments");
+    expect(mocks.navigate).toHaveBeenCalledWith("SettingsEnvironments");
+  });
+
+  it("lists each sandbox with where it comes from and its state", async () => {
+    await render();
+    expect(container.textContent).toContain("api-fix");
+    expect(container.textContent).toContain("team · acme/api");
+    expect(container.textContent).toContain("Awake · 2h");
+    expect(container.textContent).toContain("Asleep");
+    expect(container.textContent).toContain("From sbxctl on MacBook.");
+    expect(container.textContent).toContain("modal · 2 sandboxes");
+  });
+
+  it("narrows the list to the chosen state", async () => {
+    await render();
+    await press("Show Asleep");
+    expect(container.textContent).toContain("docs");
+    expect(container.textContent).not.toContain("api-fix");
+  });
+
+  it("wakes a sleeping sandbox through the host, then opens a new thread in it", async () => {
+    mocks.openSandbox.mockResolvedValue({
+      environmentId: "sandbox-env",
+      project: { id: "sandbox-project" },
+      sandboxName: "docs",
+    });
+    await render();
+    await press("Wake & open");
+    expect(mocks.openSandbox).toHaveBeenCalledWith({
+      hostEnvironmentId: hostId,
+      rpcInput: { mode: "existing", name: "docs", profile: "team" },
+    });
+    expect(mocks.selectDetail).toHaveBeenCalledWith({
+      name: "Thread",
+      params: {
+        draft: { requestId: "request", environmentId: "sandbox-env", projectId: "sandbox-project" },
+      },
+    });
+  });
+
+  it("opens a thread in a connected sandbox without waking it again", async () => {
+    mocks.live = { environmentId: "sandbox-env", project: { id: "sandbox-project" } };
+    await render();
+    await press("Connect & open");
+    expect(mocks.openSandbox).not.toHaveBeenCalled();
+    expect(mocks.selectDetail).toHaveBeenCalledOnce();
+  });
+
+  it("offers sleep only for an awake sandbox and sends it to the host", async () => {
+    await render();
+    expect(
+      [...container.querySelectorAll("button")].filter((b) => b.textContent === "Sleep"),
+    ).toHaveLength(1);
+    await press("Sleep");
+    expect(mocks.sleep).toHaveBeenCalledWith({ environmentId: hostId, input: { name: "api-fix" } });
+  });
+
+  it("removes a sandbox only after it is confirmed", async () => {
+    await render();
+    await press("Remove");
+    expect(mocks.remove).not.toHaveBeenCalled();
+    const buttons = mocks.alert.mock.calls[0]?.[2] as { text: string; onPress?: () => void }[];
+    expect(buttons.map((button) => button.text)).toEqual(["Cancel", "Remove"]);
+    await act(async () => buttons[1]!.onPress?.());
+    expect(mocks.remove).toHaveBeenCalledWith({
+      environmentId: hostId,
+      input: { name: "api-fix", force: true },
+    });
+    expect(mocks.forget).toHaveBeenCalledWith(expect.objectContaining({ name: "api-fix" }));
+  });
+
+  it("opens the form for a new sandbox", async () => {
+    await render();
+    await press("New sandbox");
+    expect(mocks.navigate).toHaveBeenCalledWith("SettingsSandboxNew");
+  });
+
+  it("connects every sandbox this device has no connection for", async () => {
+    await render();
+    await press("Wake & connect all (2)");
+    expect(mocks.connectAll).toHaveBeenCalledWith({
+      hostEnvironmentId: hostId,
+      sandboxes: [
+        expect.objectContaining({ name: "api-fix" }),
+        expect.objectContaining({ name: "docs" }),
+      ],
+    });
+  });
+
+  it("explains a host without sbxctl and still offers the control plane", async () => {
+    mocks.status = {
+      data: status({ available: false, sandboxes: [], profiles: [] }),
+      error: null,
+      isPending: false,
+    };
+    await render();
+    expect(container.textContent).toContain("MacBook has no sbxctl");
+    expect(container.textContent).toContain("Control plane: Not set");
+    expect(
+      [...container.querySelectorAll("button")].find((b) => b.textContent === "New sandbox")
+        ?.disabled,
+    ).toBe(true);
+  });
+});
