@@ -111,13 +111,15 @@ export function AppBar(props: AppBarProps) {
     usesNativeMailSearchToolbar;
   const trailingMenus = compactSearch ? (menus?.slice(1) ?? []) : (menus ?? []);
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
-  // and a Live Activity pushes them down further. More than one tool shares one menu there.
+  // and a Live Activity pushes them down further. More than one tool shares one menu there, and a
+  // menu-only action needs that menu to show at all.
   const groupTrailing =
     usesNativeWorkspaceColumns &&
     isDuoDevice(deviceType) &&
     props.onClose === undefined &&
-    (props.actions?.length ?? 0) + trailingMenus.length > 1;
-  const actions = groupTrailing ? [] : (props.actions ?? []);
+    ((props.actions?.length ?? 0) + trailingMenus.length > 1 ||
+      props.actions?.some((action) => action.menuOnly) === true);
+  const actions = groupTrailing ? [] : (props.actions ?? []).filter((action) => !action.menuOnly);
   const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
     ? [
         {

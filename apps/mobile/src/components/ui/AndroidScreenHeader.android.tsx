@@ -25,6 +25,7 @@ export interface AndroidHeaderAction {
   readonly destructive?: boolean;
   readonly iconScale?: number;
   readonly overflowOnly?: boolean;
+  readonly menuOnly?: boolean;
 }
 
 export function AndroidHeaderIconButton(props: {
