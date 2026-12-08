@@ -228,7 +228,11 @@ describe("mobile PR scan and filters", () => {
         {
           environmentId: "desktop",
           head: {
-            viewers: { "github.com": "alice", "dev.azure.com": "alice@example.com" },
+            viewers: {
+              "github.com": "alice",
+              "dev.azure.com": "alice@example.com",
+              "legacy.visualstudio.com": "legacy@example.com",
+            },
             providers: [
               {
                 host: "github.com",
@@ -237,9 +241,18 @@ describe("mobile PR scan and filters", () => {
                 projectCount: 3,
                 configured: true,
                 detail: null,
+                projectIds: ["desktop-errored-1" as PullRequestListEntry["projectId"]],
               },
               {
                 host: "dev.azure.com",
+                kind: SourceControlProviderKind.make("azure-devops"),
+                searchesOnHost: false,
+                projectCount: 1,
+                configured: true,
+                detail: null,
+              },
+              {
+                host: "legacy.visualstudio.com",
                 kind: SourceControlProviderKind.make("azure-devops"),
                 searchesOnHost: false,
                 projectCount: 1,
@@ -266,7 +279,7 @@ describe("mobile PR scan and filters", () => {
         {
           id: "desktop-errored-1",
           environmentId: "desktop",
-          repositoryIdentity: { canonicalKey: "github.com/org/errored" },
+          repositoryIdentity: { canonicalKey: "github-work/org/errored" },
         },
         {
           id: "desktop-errored-2",
@@ -277,6 +290,11 @@ describe("mobile PR scan and filters", () => {
           id: "desktop-azure",
           environmentId: "desktop",
           repositoryIdentity: { canonicalKey: "dev.azure.com/org-a/project/_git/web" },
+        },
+        {
+          id: "desktop-azure-legacy",
+          environmentId: "desktop",
+          repositoryIdentity: { canonicalKey: "legacy.visualstudio.com/project/_git/web" },
         },
         {
           id: "laptop-only",
@@ -306,6 +324,15 @@ describe("mobile PR scan and filters", () => {
           host: "dev.azure.com",
           repository: "web",
           url: "https://dev.azure.com/org-b/project/_git/web/pullrequest/6",
+        }),
+        environmentId: "laptop",
+      },
+      {
+        ...entry(7, {
+          provider: SourceControlProviderKind.make("azure-devops"),
+          host: "legacy.visualstudio.com",
+          repository: "web",
+          url: "https://legacy.visualstudio.com/project/_git/web/pullrequest/7",
         }),
         environmentId: "laptop",
       },

@@ -198,16 +198,32 @@ export function pullRequestListCoveredRepositories(
   const covered = new Map<string, Set<string>>();
   for (const source of answeredHeads) {
     if (!connectedEnvironmentIds.has(source.environmentId)) continue;
+    const resolveProject = (project: (typeof projects)[number]) => {
+      const rawCanonicalKey = project.repositoryIdentity?.canonicalKey?.toLowerCase();
+      if (!rawCanonicalKey) return null;
+      const slash = rawCanonicalKey.indexOf("/");
+      if (slash <= 0) return null;
+      const rawHost = rawCanonicalKey.slice(0, slash);
+      const rawPath = rawCanonicalKey.slice(slash + 1);
+      const provider =
+        source.head.providers.find((item) => item.projectIds?.some((id) => id === project.id)) ??
+        source.head.providers.find((item) => item.host.toLowerCase() === rawHost);
+      const host = provider ? provider.host.toLowerCase() : rawHost;
+      return {
+        key: sourceControlClients.canonicalRepositoryKey(`${host}/${rawPath}`),
+        provider,
+        host,
+      };
+    };
     const failedProjectIds = new Set<string>(source.head.errors.map((error) => error.projectId));
     // The server reads each repository once through the first project that holds it, so an error
     // carries only that project's id; suppress coverage for every checkout of that repository.
-    const failedCanonicalKeys = new Set<string>();
+    const failedRepositoryKeys = new Set<string>();
     for (const project of projects) {
       if (project.environmentId !== source.environmentId || !failedProjectIds.has(project.id))
         continue;
-      const canonicalKey = project.repositoryIdentity?.canonicalKey?.toLowerCase();
-      if (canonicalKey)
-        failedCanonicalKeys.add(sourceControlClients.canonicalRepositoryKey(canonicalKey));
+      const resolved = resolveProject(project);
+      if (resolved) failedRepositoryKeys.add(resolved.key);
     }
     const viewersByHost = new Map(
       Object.entries(source.head.viewers).map(([host, viewer]) => [
@@ -220,26 +236,14 @@ export function pullRequestListCoveredRepositories(
       if (source.projectId !== undefined && project.id !== source.projectId) continue;
       if (source.projectIds !== undefined && !source.projectIds.includes(project.id)) continue;
       if (failedProjectIds.has(project.id)) continue;
-      const rawCanonicalKey = project.repositoryIdentity?.canonicalKey?.toLowerCase();
-      if (!rawCanonicalKey) continue;
-      const canonicalKey = sourceControlClients.canonicalRepositoryKey(rawCanonicalKey);
-      if (failedCanonicalKeys.has(canonicalKey)) continue;
-      const slash = canonicalKey.indexOf("/");
-      if (slash <= 0) continue;
-      const keyHost = canonicalKey.slice(0, slash);
-      const repoPath = canonicalKey.slice(slash + 1);
-      const provider =
-        source.head.providers.find((item) => item.projectIds?.some((id) => id === project.id)) ??
-        source.head.providers.find((item) => item.host.toLowerCase() === keyHost);
-      if (!provider?.configured) continue;
-      const providerHost = provider.host.toLowerCase();
-      const key = sourceControlClients.canonicalRepositoryKey(`${providerHost}/${repoPath}`);
-      let viewers = covered.get(key);
+      const resolved = resolveProject(project);
+      if (!resolved?.provider?.configured || failedRepositoryKeys.has(resolved.key)) continue;
+      let viewers = covered.get(resolved.key);
       if (viewers === undefined) {
         viewers = new Set();
-        covered.set(key, viewers);
+        covered.set(resolved.key, viewers);
       }
-      const viewer = viewersByHost.get(providerHost);
+      const viewer = viewersByHost.get(resolved.host);
       if (viewer) viewers.add(viewer);
     }
   }
