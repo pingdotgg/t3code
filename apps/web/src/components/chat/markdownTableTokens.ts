@@ -9,7 +9,7 @@ type HastNode = {
 const WRAP_ATTRIBUTE = "dataMarkdownWrapAnywhere";
 // Matches MarkdownExternalLink.tsx so short labels and code such as `fix/table` stay whole.
 const LONG_TOKEN_LENGTH = 16;
-// Replaces the removed 24rem cell cap for long opaque tokens (hashes, base64/JWT) without breaking German compounds.
+// Long enough for opaque tokens (base64, JWT) yet short enough to leave German compounds whole.
 const OPAQUE_TOKEN_LENGTH = 48;
 const HEX_HASH = /^[0-9a-f]{32,}$/i;
 // Path separators, underscores, Rust/C++ `::`, or an internal dot (excludes trailing sentence periods).

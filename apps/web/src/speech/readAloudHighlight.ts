@@ -427,14 +427,9 @@ function spokenParts(node: Text, block: HTMLElement) {
       : [];
   const unspoken = parent?.closest(UNSPOKEN_SELECTOR);
   if (unspoken && block.contains(unspoken)) return [];
-  const code =
-    parent?.localName === "code"
-      ? parent
-      : parent?.hasAttribute("data-markdown-wrap-anywhere") &&
-          parent.parentElement?.localName === "code"
-        ? parent.parentElement
-        : null;
-  const path = code !== null && code.textContent === node.data && !code.closest("pre");
+  // Table cells wrap long code tokens in a span, so match the whole code element's text.
+  const code = parent?.closest("code");
+  const path = code?.textContent === node.data && !code.closest("pre");
   return (path && readAloudFileParts(node.data)) || [{ start: 0, end: node.length }];
 }
 
