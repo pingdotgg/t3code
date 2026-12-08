@@ -434,7 +434,14 @@ function readContainedFootnotes(lines: readonly string[], start: number) {
   let tree;
   try {
     // Parse as the preview does, so quoted display math stays math.
-    tree = parseMarkdownWithMath(lines.join("\n"));
+    // remark-math ends a note at `$$x$$ text`, which the preview keeps in the note as a paragraph.
+    const parsed = lines.map((line) => {
+      const prefix = CONTAINED_PREFIX.exec(line)![0];
+      return INLINE_MATH_LINE.test(line.slice(prefix.length))
+        ? prefix + line.slice(prefix.length).replace(/\$/, "x")
+        : line;
+    });
+    tree = parseMarkdownWithMath(parsed.join("\n"));
   } catch {
     // Deeply nested containers can exhaust the parser's stack; those definitions stay local.
     return found;
@@ -1163,7 +1170,12 @@ function splitMarkdownBlocks(
       const nextLine = sourceLines[next];
       if (nextLine === undefined) break;
       if (next === end) {
-        if (!CONTAINER_MARKERS.test(nextLine) && opensNonParagraph(nextLine, math)) break;
+        if (
+          !CONTAINER_MARKERS.test(nextLine) &&
+          !INLINE_MATH_LINE.test(nextLine) &&
+          opensNonParagraph(nextLine, math)
+        )
+          break;
       } else if (!(CONTAINER_MARKERS.test(nextLine) || /^[ \t]/.test(nextLine))) {
         // After blank lines only indented or container lines can continue it.
         break;
