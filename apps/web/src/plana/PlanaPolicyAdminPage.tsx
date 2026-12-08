@@ -1,15 +1,15 @@
+import { useAuth, useClerk, useOrganizationList } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   PLANA_DEFAULT_CLIENT_SETTINGS,
-  PLANA_DEFAULT_HIDDEN_SURFACES,
-  type ClientSettingsPatch,
   type ManagedPolicySetting,
   type RuntimeMode,
   type UiShell,
   type UiSurface,
 } from "@t3tools/contracts";
+import { T, useGT, Var } from "gt-react";
 import {
   CheckIcon,
   CopyIcon,
@@ -23,14 +23,17 @@ import {
   ShieldCheckIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
+import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/publicConfig";
+import { useT3ConnectAuthPrompt } from "../components/clerk/useT3ConnectAuthPrompt";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../components/ui/select";
 import { Separator } from "../components/ui/separator";
+import { Spinner } from "../components/ui/spinner";
 import { Switch } from "../components/ui/switch";
 import { globalManagedPolicyAtom } from "../state/server";
 import {
@@ -38,26 +41,124 @@ import {
   MANAGED_CLIENT_SETTING_ROWS,
   MANAGED_SERVER_SETTING_ROWS,
   RUNTIME_MODE_OPTIONS,
-  controlPlaneTargetKey,
   copyTextToClipboard,
   createInitialPolicyDraft,
   deleteControlPlaneSecret,
   draftToPolicyDocument,
   fetchControlPlaneState,
-  isAllowedControlPlaneApiUrl,
   publishControlPlaneState,
+  resolvePolicyApiUrl,
   resolvePreviewRows,
   saveControlPlaneSecret,
   validatePolicyDraft,
   withDraftSetting,
   withSettingHidden,
+  type ControlPlaneConnection,
   type ManagedSettingRow,
   type PolicyAdminDraft,
-  type PolicyAdminScope,
   type PolicyAdminTab,
   type RemoteAuditRow,
   type RemoteSecretMeta,
 } from "./planaPolicyAdmin.logic";
+
+// Clerk's built-in admin role; the policy service requires it in the token.
+const CLERK_ORG_ADMIN_ROLE = "org:admin";
+
+interface AdminOrganization {
+  readonly id: string;
+  readonly name: string;
+}
+
+function AdminNotice(props: { readonly children: ReactNode }): ReactNode {
+  return (
+    <SettingsPageContainer>
+      <div className="flex flex-col items-start gap-3 rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
+        {props.children}
+      </div>
+    </SettingsPageContainer>
+  );
+}
+
+export function PlanaPolicyAdminPage(): ReactNode {
+  const apiUrl = resolvePolicyApiUrl();
+  if (apiUrl === null || !hasCloudPublicConfig()) {
+    return (
+      <AdminNotice>
+        <T>Organization admin is not set up in this build.</T>
+      </AdminNotice>
+    );
+  }
+  return <ClerkPolicyAdminPage apiUrl={apiUrl} />;
+}
+
+/** Finds the organizations the signed-in user administers; the console manages one of them. */
+function ClerkPolicyAdminPage(props: { readonly apiUrl: string }): ReactNode {
+  const clerk = useClerk();
+  const { isLoaded, isSignedIn, orgId: activeOrgId } = useAuth();
+  const { userMemberships } = useOrganizationList({
+    userMemberships: { infinite: true, pageSize: 100 },
+  });
+  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  const [pickedOrgId, setPickedOrgId] = useState<string | null>(null);
+  const { hasNextPage, isFetching, isLoading, fetchNext } = userMemberships;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pages through Clerk's membership list until every organization is loaded
+  useEffect(() => {
+    if (hasNextPage && !isFetching) fetchNext?.();
+  }, [hasNextPage, isFetching, fetchNext]);
+
+  if (!isLoaded || (isSignedIn && (isLoading || hasNextPage))) {
+    return (
+      <AdminNotice>
+        <Spinner />
+      </AdminNotice>
+    );
+  }
+  if (!isSignedIn) {
+    return (
+      <AdminNotice>
+        <T>Sign in to manage your organization.</T>
+        <Button onClick={openAuthPrompt} size="sm" type="button">
+          <T>Sign in</T>
+        </Button>
+      </AdminNotice>
+    );
+  }
+  const organizations: ReadonlyArray<AdminOrganization> = (userMemberships.data ?? [])
+    .filter((membership) => membership.role === CLERK_ORG_ADMIN_ROLE)
+    .map((membership) => ({ id: membership.organization.id, name: membership.organization.name }));
+  const organization =
+    organizations.find((org) => org.id === pickedOrgId) ??
+    organizations.find((org) => org.id === activeOrgId) ??
+    organizations[0];
+  if (organization === undefined) {
+    return (
+      <AdminNotice>
+        <T>
+          Only organization admins can manage an organization's policy. Ask an admin of your
+          organization to give you the admin role.
+        </T>
+      </AdminNotice>
+    );
+  }
+
+  const getBearerToken = async () => {
+    if (!clerk.session) return null;
+    // Clerk JS ignores `organizationId` for template tokens, so the token carries the active one.
+    if (clerk.organization?.id !== organization.id) {
+      await clerk.setActive({ organization: organization.id });
+    }
+    return (await clerk.session?.getToken(resolveRelayClerkTokenOptions())) ?? null;
+  };
+  return (
+    <PolicyAdminConsole
+      conn={{ apiUrl: props.apiUrl, orgId: organization.id, getBearerToken }}
+      key={organization.id}
+      onPickOrganization={setPickedOrgId}
+      organization={organization}
+      organizations={organizations}
+    />
+  );
+}
 
 /* oxlint-disable t3code/no-untranslated-copy -- Plana organization admin console */
 
@@ -65,16 +166,14 @@ function ManagedSettingRowView(props: {
   readonly row: ManagedSettingRow;
   readonly entry: ManagedPolicySetting | undefined;
   readonly currentValue: unknown;
-  readonly disabled: boolean;
   readonly onChange: (value: unknown) => void;
-  /** Org scope only: set or clear the org rule. */
-  readonly onOrgChange: ((entry: ManagedPolicySetting | undefined) => void) | undefined;
-  readonly onUserReset: (() => void) | undefined;
-  /** Org scope only, for rows with a Settings row to hide. */
+  /** Sets or clears the org rule. */
+  readonly onOrgChange: (entry: ManagedPolicySetting | undefined) => void;
+  /** For rows with a Settings row to hide. */
   readonly hidden: boolean;
   readonly onHiddenChange: ((hidden: boolean) => void) | undefined;
 }): ReactNode {
-  const { row, entry, currentValue, disabled } = props;
+  const { row, entry, currentValue } = props;
   const control = row.control;
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2.5">
@@ -103,12 +202,10 @@ function ManagedSettingRowView(props: {
         {control._tag === "switch" ? (
           <Switch
             checked={Boolean(currentValue)}
-            disabled={disabled}
             onCheckedChange={(checked) => props.onChange(Boolean(checked))}
           />
         ) : (
           <Select
-            disabled={disabled}
             onValueChange={(value) => {
               if (value) props.onChange(value);
             }}
@@ -130,10 +227,10 @@ function ManagedSettingRowView(props: {
           </Select>
         )}
 
-        {props.onOrgChange && entry ? (
+        {entry ? (
           <>
             <Button
-              onClick={() => props.onOrgChange?.({ value: entry.value, locked: !entry.locked })}
+              onClick={() => props.onOrgChange({ value: entry.value, locked: !entry.locked })}
               size="xs"
               type="button"
               variant={entry.locked ? "secondary" : "outline"}
@@ -143,7 +240,7 @@ function ManagedSettingRowView(props: {
             </Button>
             <Button
               aria-label={`Reset ${row.label}`}
-              onClick={() => props.onOrgChange?.(undefined)}
+              onClick={() => props.onOrgChange(undefined)}
               size="icon-xs"
               type="button"
               variant="ghost"
@@ -165,39 +262,25 @@ function ManagedSettingRowView(props: {
             {props.hidden ? "Hidden" : "Shown"}
           </Button>
         ) : null}
-
-        {props.onUserReset ? (
-          <Button
-            aria-label={`Reset ${row.label}`}
-            onClick={props.onUserReset}
-            size="icon-xs"
-            type="button"
-            variant="ghost"
-          >
-            <RotateCcwIcon className="size-3" />
-          </Button>
-        ) : null}
       </div>
     </div>
   );
 }
 
-export function PlanaPolicyAdminPage(): ReactNode {
+function PolicyAdminConsole(props: {
+  readonly conn: ControlPlaneConnection;
+  readonly organization: AdminOrganization;
+  readonly organizations: ReadonlyArray<AdminOrganization>;
+  readonly onPickOrganization: (orgId: string) => void;
+}): ReactNode {
+  const { conn, organization } = props;
   const activePolicy = useAtomValue(globalManagedPolicyAtom);
+  const gt = useGT();
 
-  const [scope, setScope] = useState<PolicyAdminScope>("org");
   const [tab, setTab] = useState<PolicyAdminTab>("ui");
-
-  // Optional live connection to `infra/plana/` Cloudflare Worker API.
-  const [apiUrl, setApiUrl] = useState("");
-  const [orgId, setOrgId] = useState("acme");
-  const [adminToken, setAdminToken] = useState("");
-  const [previewUserId, setPreviewUserId] = useState("anna@acme.se");
-
   const [draft, setDraft] = useState<PolicyAdminDraft>(() =>
     createInitialPolicyDraft(activePolicy),
   );
-  const [userOverrides, setUserOverrides] = useState<ClientSettingsPatch>({});
   const [secrets, setSecrets] = useState<ReadonlyArray<RemoteSecretMeta>>([]);
   const [auditEntries, setAuditEntries] = useState<ReadonlyArray<RemoteAuditRow>>([]);
 
@@ -209,30 +292,15 @@ export function PlanaPolicyAdminPage(): ReactNode {
   const [newSecretRef, setNewSecretRef] = useState("");
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [loadedTargetKey, setLoadedTargetKey] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(true);
   const [copied, setCopied] = useState(false);
   const loadSeqRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const trimmedApiUrl = apiUrl.trim().replace(/\/+$/, "");
-  const isApiUrlValid = trimmedApiUrl.length === 0 || isAllowedControlPlaneApiUrl(trimmedApiUrl);
-  const isRemoteConfigured =
-    isAllowedControlPlaneApiUrl(trimmedApiUrl) && adminToken.trim().length > 0;
-  const validationError = !isApiUrlValid
-    ? "Policy Worker URL must use https:// before sending tokens or secrets."
-    : validatePolicyDraft(draft);
-  const previewRows = resolvePreviewRows({ draft, userOverrides });
+  const validationError = validatePolicyDraft(draft);
+  const previewRows = resolvePreviewRows(draft);
   const policyDocument = draftToPolicyDocument(draft);
-
-  const conn = {
-    apiUrl: trimmedApiUrl,
-    orgId,
-    adminToken,
-    userId: previewUserId,
-  };
-  const currentTargetKey = controlPlaneTargetKey(conn, scope);
-  const isTargetLoaded = loadedTargetKey === currentTargetKey;
 
   const clearSecretForm = () => {
     setNewSecretName("");
@@ -242,118 +310,66 @@ export function PlanaPolicyAdminPage(): ReactNode {
     setNewSecretRef("");
   };
 
-  const changeScope = (nextScope: PolicyAdminScope) => {
-    if (nextScope !== scope) clearSecretForm();
-    setScope(nextScope);
-  };
-
-  const changeApiUrl = (nextApiUrl: string) => {
-    if (nextApiUrl !== apiUrl) clearSecretForm();
-    setApiUrl(nextApiUrl);
-  };
-
-  const changeOrgId = (nextOrgId: string) => {
-    if (nextOrgId !== orgId) clearSecretForm();
-    setOrgId(nextOrgId);
-  };
-
-  const changePreviewUserId = (nextUserId: string) => {
-    if (nextUserId !== previewUserId) clearSecretForm();
-    setPreviewUserId(nextUserId);
-  };
-
-  const loadFromControlPlane = async (options?: { readonly preserveStatusMessage?: boolean }) => {
-    if (!isRemoteConfigured) {
-      setStatusMessage(
-        !isApiUrlValid
-          ? "Policy Worker URL must use https:// before connecting."
-          : "Enter an https:// Policy API URL and Admin Token to connect live.",
-      );
-      return;
-    }
+  const fetchState = async (options?: { readonly preserveStatusMessage?: boolean }) => {
     const seq = loadSeqRef.current + 1;
     loadSeqRef.current = seq;
-    setBusy(true);
-    if (!options?.preserveStatusMessage) setStatusMessage(null);
-    const result = await fetchControlPlaneState(conn, scope);
+    const result = await fetchControlPlaneState(conn);
     if (loadSeqRef.current !== seq) return;
     setBusy(false);
     if (!result.ok) {
-      setLoadedTargetKey(null);
-      setStatusMessage(`Could not load control plane state: ${result.error}`);
+      setStatusMessage(`Could not load the organization policy: ${result.error}`);
       return;
     }
     setDraft(result.draft);
-    setUserOverrides(result.userOverrides);
     setSecrets(result.secrets);
     setAuditEntries(result.auditEntries);
-    setLoadedTargetKey(result.targetKey);
-    if (!options?.preserveStatusMessage) {
-      setStatusMessage(
-        result.policyExists
-          ? `Loaded live state for org "${orgId}".`
-          : `No policy exists yet for org "${orgId}". Ready to create one.`,
-      );
+    setLoaded(true);
+    if (!options?.preserveStatusMessage && !result.policyExists) {
+      setStatusMessage(`${organization.name} has no policy yet. Save to create one.`);
     }
   };
 
-  const publishToControlPlane = async () => {
-    if (scope === "defaults") {
-      setStatusMessage("Plana Defaults is read-only. Switch to Org or User scope to publish.");
-      return;
-    }
+  const load = async (options?: { readonly preserveStatusMessage?: boolean }) => {
+    setBusy(true);
+    if (!options?.preserveStatusMessage) setStatusMessage(null);
+    await fetchState(options);
+  };
+
+  const loadOnOpen = useEffectEvent(() => void fetchState());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the organization's policy from the policy service when the console opens
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- State changes only after the response arrives.
+    loadOnOpen();
+  }, []);
+
+  const publish = async () => {
     if (validationError) {
       setStatusMessage(validationError);
-      return;
-    }
-    if (!isRemoteConfigured) {
-      setStatusMessage(
-        "Offline preview mode: copy policy.json or connect an https:// Policy API URL.",
-      );
-      return;
-    }
-    if (!isTargetLoaded) {
-      setStatusMessage(
-        `Load live state for org "${orgId}" and user "${previewUserId}" before publishing so another target's draft is not overwritten.`,
-      );
       return;
     }
     setBusy(true);
     setStatusMessage(null);
     const result = await publishControlPlaneState({
       conn,
-      scope,
       policyDocument,
       expectedEtag: draft.baseEtag,
-      userOverrides,
     });
     if (!result.ok) {
       setBusy(false);
-      setStatusMessage(`Publish failed: ${result.error}`);
+      setStatusMessage(`Save failed: ${result.error}`);
       return;
     }
-    setStatusMessage(result.message);
-    await loadFromControlPlane({ preserveStatusMessage: true });
+    setStatusMessage(`Saved the policy for ${organization.name}.`);
+    await load({ preserveStatusMessage: true });
   };
 
   const saveSecret = async () => {
     const name = newSecretName.trim();
     if (!name) return;
-    if (!isRemoteConfigured) {
-      setStatusMessage("Connect the Policy API URL + Admin Token to store encrypted secrets.");
-      return;
-    }
-    if (!isTargetLoaded) {
-      setStatusMessage(
-        `Reload live state for org "${orgId}" (${scope} scope) before modifying secrets.`,
-      );
-      return;
-    }
     setBusy(true);
     setStatusMessage(null);
     const result = await saveControlPlaneSecret({
       conn,
-      scope,
       name,
       kind: newSecretKind,
       value: newSecretValue,
@@ -367,26 +383,19 @@ export function PlanaPolicyAdminPage(): ReactNode {
     }
     clearSecretForm();
     setStatusMessage(`Stored ${newSecretKind} secret "${name}".`);
-    await loadFromControlPlane({ preserveStatusMessage: true });
+    await load({ preserveStatusMessage: true });
   };
 
   const deleteSecret = async (name: string) => {
-    if (!isRemoteConfigured) return;
-    if (!isTargetLoaded) {
-      setStatusMessage(
-        `Reload live state for org "${orgId}" (${scope} scope) before deleting secrets.`,
-      );
-      return;
-    }
     setBusy(true);
-    const result = await deleteControlPlaneSecret({ conn, scope, name });
+    const result = await deleteControlPlaneSecret({ conn, name });
     if (!result.ok) {
       setBusy(false);
       setStatusMessage(`Could not remove secret: ${result.error}`);
       return;
     }
     setStatusMessage(`Removed secret "${name}".`);
-    await loadFromControlPlane({ preserveStatusMessage: true });
+    await load({ preserveStatusMessage: true });
   };
 
   const copyPolicyJson = async () => {
@@ -416,139 +425,116 @@ export function PlanaPolicyAdminPage(): ReactNode {
   const hiddenProps = (row: ManagedSettingRow) => ({
     hidden: draft.hiddenSettings.includes(row.key),
     onHiddenChange:
-      scope === "org" && row.rowId !== null
+      row.rowId !== null
         ? (hidden: boolean) => setDraft((prev) => withSettingHidden(prev, row.key, hidden))
         : undefined,
   });
 
+  const organizationPicker =
+    props.organizations.length > 1 ? (
+      <Select
+        disabled={busy}
+        onValueChange={(value) => {
+          if (value) props.onPickOrganization(value);
+        }}
+        value={organization.id}
+      >
+        <SelectTrigger aria-label={gt`Organization`} className="w-auto min-w-40">
+          <span>{organization.name}</span>
+        </SelectTrigger>
+        <SelectPopup>
+          {props.organizations.map((org) => (
+            <SelectItem key={org.id} value={org.id}>
+              {org.name}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+    ) : (
+      <Badge size="sm" variant="secondary">
+        {organization.name}
+      </Badge>
+    );
+
+  const header = (
+    <header className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <ShieldCheckIcon className="size-4 text-muted-foreground" />
+          <h1 className="text-lg font-semibold text-foreground">
+            Organization Policy &amp; Settings
+          </h1>
+          {organizationPicker}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Manage Plana UI surfaces, client defaults/locks, server limits, and encrypted secrets for
+          your organization.
+        </p>
+      </div>
+      <div className="flex items-center gap-2">
+        <Button
+          aria-label={gt`Reload from the policy service`}
+          disabled={busy}
+          onClick={() => void load()}
+          size="icon-sm"
+          type="button"
+          variant="outline"
+        >
+          <RefreshCwIcon className="size-3.5" />
+        </Button>
+        <Button
+          disabled={!loaded}
+          onClick={() => void copyPolicyJson()}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
+          {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+          {copied ? "Copied policy.json" : "Copy policy.json"}
+        </Button>
+        <Button
+          disabled={busy || !loaded || validationError !== undefined}
+          onClick={() => void publish()}
+          size="sm"
+          type="button"
+        >
+          Save &amp; Push Live
+        </Button>
+      </div>
+    </header>
+  );
+
+  const status =
+    (statusMessage ?? (loaded ? validationError : undefined)) ? (
+      <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">
+        {statusMessage ?? validationError}
+      </p>
+    ) : null;
+
+  if (!loaded) {
+    return (
+      <SettingsPageContainer>
+        <div className="flex flex-col gap-5">
+          {header}
+          {busy ? (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Spinner />
+              <T>
+                Loading the policy for <Var>{organization.name}</Var>…
+              </T>
+            </div>
+          ) : (
+            status
+          )}
+        </div>
+      </SettingsPageContainer>
+    );
+  }
+
   return (
     <SettingsPageContainer>
       <div className="flex flex-col gap-5">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2">
-              <ShieldCheckIcon className="size-4 text-muted-foreground" />
-              <h1 className="text-lg font-semibold text-foreground">
-                Organization Policy &amp; Settings
-              </h1>
-              <Badge size="sm" variant={isRemoteConfigured ? "info" : "secondary"}>
-                {isRemoteConfigured ? "Control plane" : "Local preview"}
-              </Badge>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Manage Plana UI surfaces, client defaults/locks, server limits, and encrypted org/user
-              secrets from one schema-validated console.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button onClick={() => void copyPolicyJson()} size="sm" type="button" variant="outline">
-              {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-              {copied ? "Copied policy.json" : "Copy policy.json"}
-            </Button>
-            <Button
-              disabled={busy || validationError !== undefined || scope === "defaults"}
-              onClick={() => void publishToControlPlane()}
-              size="sm"
-              type="button"
-            >
-              {isRemoteConfigured ? "Save & Push Live" : "Validate Draft"}
-            </Button>
-          </div>
-        </header>
-
-        {/* Control-plane connection bar (optional — works offline too) */}
-        <section className="grid gap-2.5 rounded-lg border border-border bg-card p-3 sm:grid-cols-4">
-          <div className="flex flex-col gap-1 sm:col-span-2">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="plana-api-url">
-              Policy Worker URL (infra/plana)
-            </label>
-            <Input
-              id="plana-api-url"
-              onChange={(event) => changeApiUrl(event.target.value)}
-              placeholder="https://plana-policy-api.workers.dev"
-              value={apiUrl}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="plana-org-id">
-              Org ID
-            </label>
-            <Input
-              id="plana-org-id"
-              onChange={(event) => changeOrgId(event.target.value)}
-              placeholder="acme"
-              value={orgId}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="plana-token">
-              Admin Token
-            </label>
-            <div className="flex gap-1.5">
-              <Input
-                id="plana-token"
-                onChange={(event) => setAdminToken(event.target.value)}
-                placeholder="Bearer token"
-                type="password"
-                value={adminToken}
-              />
-              <Button
-                aria-label="Load from control plane"
-                disabled={busy}
-                onClick={() => void loadFromControlPlane()}
-                size="icon"
-                type="button"
-                variant="outline"
-              >
-                <RefreshCwIcon className="size-3.5" />
-              </Button>
-            </div>
-          </div>
-        </section>
-
-        {/* Scope switcher breadcrumb */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div
-            className="flex flex-wrap items-center gap-1.5"
-            role="group"
-            aria-label="Policy scope"
-          >
-            <Button
-              onClick={() => changeScope("defaults")}
-              size="sm"
-              type="button"
-              variant={scope === "defaults" ? "secondary" : "ghost"}
-            >
-              Plana Defaults
-            </Button>
-            <span className="text-xs text-muted-foreground">→</span>
-            <Button
-              onClick={() => changeScope("org")}
-              size="sm"
-              type="button"
-              variant={scope === "org" ? "secondary" : "ghost"}
-            >
-              Org: {draft.organization || orgId}
-            </Button>
-            <span className="text-xs text-muted-foreground">→</span>
-            <Button
-              onClick={() => changeScope("user")}
-              size="sm"
-              type="button"
-              variant={scope === "user" ? "secondary" : "ghost"}
-            >
-              User: {previewUserId}
-            </Button>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Input
-              aria-label="Preview user ID"
-              onChange={(event) => changePreviewUserId(event.target.value)}
-              placeholder="anna@acme.se"
-              value={previewUserId}
-            />
-          </div>
-        </div>
+        {header}
 
         {/* Section tabs */}
         <div className="flex flex-wrap gap-1 border-b border-border pb-2" role="tablist">
@@ -574,161 +560,110 @@ export function PlanaPolicyAdminPage(): ReactNode {
           ))}
         </div>
 
-        {(statusMessage ?? validationError) ? (
-          <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">
-            {statusMessage ?? validationError}
-          </p>
-        ) : null}
+        {status}
 
         <div className="grid gap-5 lg:grid-cols-3">
           {/* Left 2 columns: editor */}
           <div className="flex flex-col gap-4 lg:col-span-2">
             {tab === "ui" ? (
               <>
-                {scope !== "user" ? (
-                  <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <h2 className="text-sm font-medium text-foreground">
-                          Organization &amp; Shell
-                        </h2>
-                        <p className="text-xs text-muted-foreground">
-                          Controls the shell and hidden developer surfaces for this organization.
-                        </p>
+                <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <h2 className="text-sm font-medium text-foreground">
+                        Organization &amp; Shell
+                      </h2>
+                      <p className="text-xs text-muted-foreground">
+                        Controls the shell and hidden developer surfaces for this organization.
+                      </p>
+                    </div>
+                    <div className="w-44 shrink-0">
+                      <Select
+                        onValueChange={(value) => {
+                          if (value === "plana" || value === "default") {
+                            setDraft((prev) => ({ ...prev, shell: value as UiShell }));
+                          }
+                        }}
+                        value={draft.shell}
+                      >
+                        <SelectTrigger aria-label="App shell">
+                          <span>{draft.shell === "plana" ? "Plana" : "Default T3 Code"}</span>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value="plana">Plana</SelectItem>
+                          <SelectItem value="default">Default T3 Code</SelectItem>
+                        </SelectPopup>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <Input
+                      aria-label="Organization name"
+                      onChange={(event) =>
+                        setDraft((prev) => ({ ...prev, organization: event.target.value }))
+                      }
+                      placeholder="Organization name"
+                      value={draft.organization}
+                    />
+                    <Input
+                      aria-label="Support URL"
+                      onChange={(event) =>
+                        setDraft((prev) => ({ ...prev, supportUrl: event.target.value }))
+                      }
+                      placeholder="Support URL (optional)"
+                      value={draft.supportUrl}
+                    />
+                  </div>
+
+                  <Separator />
+
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      Hidden UI surfaces (removes controls, palette items, and shortcuts)
+                    </span>
+                    {ALL_UI_SURFACES.map((surface) => (
+                      <div
+                        className="flex items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2"
+                        key={surface.id}
+                      >
+                        <div className="flex flex-col">
+                          <span className="text-sm text-foreground">{surface.label}</span>
+                          <span className="font-mono text-xs text-muted-foreground">
+                            ui.hidden: {surface.id}
+                          </span>
+                        </div>
+                        <Switch
+                          checked={draft.hidden.includes(surface.id)}
+                          onCheckedChange={() => toggleSurfaceHidden(surface.id)}
+                        />
                       </div>
-                      <div className="w-44 shrink-0">
-                        <Select
-                          disabled={scope === "defaults"}
-                          onValueChange={(value) => {
-                            if (value === "plana" || value === "default") {
-                              setDraft((prev) => ({ ...prev, shell: value as UiShell }));
-                            }
-                          }}
-                          value={scope === "defaults" ? "plana" : draft.shell}
-                        >
-                          <SelectTrigger aria-label="App shell">
-                            <span>
-                              {(scope === "defaults" ? "plana" : draft.shell) === "plana"
-                                ? "Plana"
-                                : "Default T3 Code"}
-                            </span>
-                          </SelectTrigger>
-                          <SelectPopup>
-                            <SelectItem value="plana">Plana</SelectItem>
-                            <SelectItem value="default">Default T3 Code</SelectItem>
-                          </SelectPopup>
-                        </Select>
-                      </div>
-                    </div>
-
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      <Input
-                        aria-label="Organization name"
-                        disabled={scope === "defaults"}
-                        onChange={(event) =>
-                          setDraft((prev) => ({ ...prev, organization: event.target.value }))
-                        }
-                        placeholder="Organization name"
-                        value={draft.organization}
-                      />
-                      <Input
-                        aria-label="Support URL"
-                        disabled={scope === "defaults"}
-                        onChange={(event) =>
-                          setDraft((prev) => ({ ...prev, supportUrl: event.target.value }))
-                        }
-                        placeholder="Support URL (optional)"
-                        value={draft.supportUrl}
-                      />
-                    </div>
-
-                    <Separator />
-
-                    <div className="flex flex-col gap-2">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        Hidden UI surfaces (removes controls, palette items, and shortcuts)
-                      </span>
-                      {ALL_UI_SURFACES.map((surface) => {
-                        const hidden =
-                          scope === "defaults"
-                            ? PLANA_DEFAULT_HIDDEN_SURFACES.includes(surface.id)
-                            : draft.hidden.includes(surface.id);
-                        return (
-                          <div
-                            className="flex items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2"
-                            key={surface.id}
-                          >
-                            <div className="flex flex-col">
-                              <span className="text-sm text-foreground">{surface.label}</span>
-                              <span className="font-mono text-xs text-muted-foreground">
-                                ui.hidden: {surface.id}
-                              </span>
-                            </div>
-                            <Switch
-                              checked={hidden}
-                              disabled={scope === "defaults"}
-                              onCheckedChange={() => toggleSurfaceHidden(surface.id)}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ) : null}
+                    ))}
+                  </div>
+                </section>
 
                 <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
                   <div>
-                    <h2 className="text-sm font-medium text-foreground">
-                      {scope === "user"
-                        ? `User overrides (${previewUserId})`
-                        : "Managed Client Settings"}
-                    </h2>
+                    <h2 className="text-sm font-medium text-foreground">Managed Client Settings</h2>
                     <p className="text-xs text-muted-foreground">
-                      {scope === "user"
-                        ? "Stored for this user. Clients do not apply user overrides yet; only the org policy reaches devices."
-                        : "Set org defaults (unlocked) or enforce locked values on Web and Desktop."}
+                      Set org defaults (unlocked) or enforce locked values on Web and Desktop.
                     </p>
                   </div>
 
                   {MANAGED_CLIENT_SETTING_ROWS.map((row) => {
                     const orgEntry = draft.clientSettings[row.key];
-                    const userValue = (userOverrides as Record<string, unknown>)[row.key];
                     const defaultValue =
                       (PLANA_DEFAULT_CLIENT_SETTINGS as Record<string, unknown>)[row.key] ??
                       (DEFAULT_CLIENT_SETTINGS as Record<string, unknown>)[row.key];
-                    const isLockedByOrg = orgEntry?.locked === true;
                     return (
                       <ManagedSettingRowView
-                        currentValue={
-                          scope === "defaults"
-                            ? defaultValue
-                            : scope === "user"
-                              ? (userValue ?? orgEntry?.value ?? defaultValue)
-                              : (orgEntry?.value ?? defaultValue)
-                        }
-                        disabled={scope === "defaults" || (scope === "user" && isLockedByOrg)}
+                        currentValue={orgEntry?.value ?? defaultValue}
                         entry={orgEntry}
                         key={row.key}
-                        onChange={(value) => {
-                          if (scope === "user") {
-                            setUserOverrides((prev) => ({ ...prev, [row.key]: value }));
-                          } else {
-                            updateOrgSetting(row, { value, locked: isLockedByOrg });
-                          }
-                        }}
-                        onOrgChange={
-                          scope === "org" ? (entry) => updateOrgSetting(row, entry) : undefined
+                        onChange={(value) =>
+                          updateOrgSetting(row, { value, locked: orgEntry?.locked === true })
                         }
-                        onUserReset={
-                          scope === "user" && userValue !== undefined
-                            ? () =>
-                                setUserOverrides((prev) => {
-                                  const next = { ...prev } as Record<string, unknown>;
-                                  delete next[row.key];
-                                  return next as ClientSettingsPatch;
-                                })
-                            : undefined
-                        }
+                        onOrgChange={(entry) => updateOrgSetting(row, entry)}
                         row={row}
                         {...hiddenProps(row)}
                       />
@@ -740,44 +675,34 @@ export function PlanaPolicyAdminPage(): ReactNode {
 
             {tab === "limits" ? (
               <>
-                {scope === "user" ? null : (
-                  <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
-                    <div>
-                      <h2 className="text-sm font-medium text-foreground">
-                        Managed Server Settings
-                      </h2>
-                      <p className="text-xs text-muted-foreground">
-                        Applied by each user's environment. Locked values refuse changes there.
-                      </p>
-                    </div>
+                <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
+                  <div>
+                    <h2 className="text-sm font-medium text-foreground">Managed Server Settings</h2>
+                    <p className="text-xs text-muted-foreground">
+                      Applied by each user's environment. Locked values refuse changes there.
+                    </p>
+                  </div>
 
-                    {MANAGED_SERVER_SETTING_ROWS.map((row) => {
-                      const orgEntry = draft.settings[row.key];
-                      const defaultValue = (DEFAULT_SERVER_SETTINGS as Record<string, unknown>)[
-                        row.key
-                      ];
-                      return (
-                        <ManagedSettingRowView
-                          currentValue={
-                            scope === "defaults" ? defaultValue : (orgEntry?.value ?? defaultValue)
-                          }
-                          disabled={scope === "defaults"}
-                          entry={orgEntry}
-                          key={row.key}
-                          onChange={(value) =>
-                            updateOrgSetting(row, { value, locked: orgEntry?.locked === true })
-                          }
-                          onOrgChange={
-                            scope === "org" ? (entry) => updateOrgSetting(row, entry) : undefined
-                          }
-                          onUserReset={undefined}
-                          row={row}
-                          {...hiddenProps(row)}
-                        />
-                      );
-                    })}
-                  </section>
-                )}
+                  {MANAGED_SERVER_SETTING_ROWS.map((row) => {
+                    const orgEntry = draft.settings[row.key];
+                    const defaultValue = (DEFAULT_SERVER_SETTINGS as Record<string, unknown>)[
+                      row.key
+                    ];
+                    return (
+                      <ManagedSettingRowView
+                        currentValue={orgEntry?.value ?? defaultValue}
+                        entry={orgEntry}
+                        key={row.key}
+                        onChange={(value) =>
+                          updateOrgSetting(row, { value, locked: orgEntry?.locked === true })
+                        }
+                        onOrgChange={(entry) => updateOrgSetting(row, entry)}
+                        row={row}
+                        {...hiddenProps(row)}
+                      />
+                    );
+                  })}
+                </section>
                 <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
                   <h2 className="text-sm font-medium text-foreground">Server-Enforced Limits</h2>
                   <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2.5">
@@ -788,7 +713,6 @@ export function PlanaPolicyAdminPage(): ReactNode {
                       </div>
                     </div>
                     <Select
-                      disabled={scope === "defaults"}
                       onValueChange={(value) =>
                         setDraft((prev) => ({
                           ...prev,
@@ -842,7 +766,6 @@ export function PlanaPolicyAdminPage(): ReactNode {
                       </div>
                       <Switch
                         checked={draft[key]}
-                        disabled={scope === "defaults"}
                         onCheckedChange={(checked) =>
                           setDraft((prev) => ({ ...prev, [key]: Boolean(checked) }))
                         }
@@ -857,11 +780,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
               <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h2 className="text-sm font-medium text-foreground">
-                      {scope === "user"
-                        ? `User Secrets (${previewUserId})`
-                        : `Organization Secrets (${orgId})`}
-                    </h2>
+                    <h2 className="text-sm font-medium text-foreground">Organization Secrets</h2>
                     <p className="text-xs text-muted-foreground">
                       Write-only AES-256-GCM encrypted rows in PlanetScale, or external 1Password
                       SecretReferences. Plaintext values are never returned to clients.
@@ -933,16 +852,9 @@ export function PlanaPolicyAdminPage(): ReactNode {
                   </div>
                 </div>
 
-                {isRemoteConfigured && !isTargetLoaded ? (
+                {secrets.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    Target or scope changed. Click refresh above to load secrets for{" "}
-                    {scope === "user" ? previewUserId : orgId}.
-                  </p>
-                ) : secrets.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    {isRemoteConfigured
-                      ? "No secrets stored in this scope yet."
-                      : "Connect the Policy Worker URL above to list and rotate encrypted secrets."}
+                    No secrets stored for this organization yet.
                   </p>
                 ) : (
                   <div className="flex flex-col gap-2">
@@ -985,9 +897,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
                 </h2>
                 {auditEntries.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    {isRemoteConfigured
-                      ? "No audit events recorded for this organization yet."
-                      : "Connect the Policy Worker URL above to inspect org audit history."}
+                    No audit events recorded for this organization yet.
                   </p>
                 ) : (
                   auditEntries.map((entry) => (
@@ -1015,7 +925,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
           <aside className="flex min-w-0 flex-col gap-3 self-start rounded-lg border border-border bg-card p-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="shrink-0 text-sm font-medium text-foreground">Effective Preview</h2>
-              <span className="truncate text-xs text-muted-foreground">{previewUserId}</span>
+              <span className="truncate text-xs text-muted-foreground">What a new user gets</span>
             </div>
             <div className="flex flex-col gap-2.5 text-xs">
               <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-1.5">

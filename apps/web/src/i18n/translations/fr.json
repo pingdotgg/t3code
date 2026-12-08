@@ -9218,6 +9218,20 @@
   "9de7e13a8be95c82": "Scratch project",
   "3dd7d473c7744b71": "This environment has no project to start the thread in.",
   "ff6c392262a3629b": "Start thread",
+  "479399190a553894": "Organisation",
+  "d1f9bf1b1afbeafa": "Recharger depuis le service de stratégies",
+  "4238972b1b125fca": "L’administration de l’organisation n’est pas configurée dans cette version.",
+  "2d905015db2f1e9a": "Connectez-vous pour gérer votre organisation.",
+  "c332b9c564569495": "Seuls les administrateurs d’une organisation peuvent gérer sa stratégie. Demandez à un administrateur de votre organisation de vous attribuer le rôle d’administrateur.",
+  "28d0539fbd7b513a": [
+    "Chargement de la stratégie de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "7f29eb59d50e5246": "Connectez-vous pour gérer cette organisation.",
   "76711c22a3f59fcb": "L’API Presse-papiers n’est pas disponible pour copier le rapport d’erreur.",
   "7a679c7892b828b7": "Impossible de copier le rapport d’erreur dans le presse-papiers.",
   "207c38a9d85f6d9a": "Une erreur de routage inattendue s’est produite.",
@@ -19604,7 +19618,6 @@
   "a468efeb1dea3419": "Inspectez les processus, l’utilisation des ressources et les journaux de cet environnement.",
   "87cd79254ab0a7e9": "Inspectez les processus, l’utilisation des ressources et les journaux d’un environnement à la fois.",
   "191fbce0f977ee6b": "App",
-  "479399190a553894": "Organisation",
   "515276a96c03e6f4": [
     "Cet environnement est géré par ",
     ["organization"],

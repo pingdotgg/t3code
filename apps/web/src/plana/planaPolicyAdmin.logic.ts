@@ -9,15 +9,17 @@ import {
   resolveUiShell,
   validateManagedClientSettings,
   validateManagedServerSettings,
-  type ClientSettings,
-  type ClientSettingsPatch,
   type ManagedPolicySetting,
   type ManagedPolicySummary,
   type UiShell,
 } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import { PLANA_THEME } from "@t3tools/shared/themePalettes";
+import { msg } from "gt-react";
+
+import { m } from "../i18n/messages";
 
 import {
   PLANA_DEFAULT_CLIENT_SETTINGS,
@@ -30,7 +32,6 @@ import {
   type AdminSettingRow,
 } from "./policyAdminSettings";
 
-export type PolicyAdminScope = "defaults" | "org" | "user";
 export type PolicyAdminTab = "ui" | "limits" | "secrets" | "audit";
 
 export type ManagedSettingScope = "server" | "client";
@@ -248,12 +249,7 @@ export function validatePolicyDraft(draft: PolicyAdminDraft): string | undefined
   return undefined;
 }
 
-export type EffectiveOriginLabel =
-  | "Builtin"
-  | "Plana default"
-  | "Org default"
-  | "User"
-  | "Locked by org";
+export type EffectiveOriginLabel = "Builtin" | "Plana default" | "Org default" | "Locked by org";
 
 export interface PreviewResolutionRow {
   readonly key: string;
@@ -262,43 +258,31 @@ export interface PreviewResolutionRow {
   readonly locked: boolean;
 }
 
-export function resolvePreviewRows(input: {
-  readonly draft: PolicyAdminDraft;
-  readonly userOverrides: ClientSettingsPatch;
-}): ReadonlyArray<PreviewResolutionRow> {
+/** What a user of the organization gets for each client setting before changing anything. */
+export function resolvePreviewRows(draft: PolicyAdminDraft): ReadonlyArray<PreviewResolutionRow> {
   const summary: ManagedPolicySummary = {
-    organization: input.draft.organization.trim() || "Plana",
+    organization: draft.organization.trim() || "Plana",
     lockedSettings: [],
-    clientSettings: input.draft.clientSettings,
-    ui: { shell: input.draft.shell, hidden: [...input.draft.hidden] },
+    clientSettings: draft.clientSettings,
+    ui: { shell: draft.shell, hidden: [...draft.hidden] },
   };
-  const persisted: ClientSettings = {
-    ...DEFAULT_CLIENT_SETTINGS,
-    ...input.userOverrides,
-  };
-  const persistedKeys = new Set(Object.keys(input.userOverrides));
   const resolved = applyManagedClientSettings({
-    persisted,
-    persistedKeys,
+    persisted: DEFAULT_CLIENT_SETTINGS,
+    persistedKeys: new Set(),
     policy: summary,
-    shell: input.draft.shell,
+    shell: draft.shell,
   });
 
   return MANAGED_CLIENT_SETTING_ROWS.map((field) => {
-    const orgEntry = input.draft.clientSettings[field.key];
-    const hasUser = field.key in input.userOverrides;
-    const hasPlanaDefault =
-      input.draft.shell === "plana" && field.key in PLANA_DEFAULT_CLIENT_SETTINGS;
-    let origin: EffectiveOriginLabel = "Builtin";
-    if (orgEntry?.locked) {
-      origin = "Locked by org";
-    } else if (hasUser) {
-      origin = "User";
-    } else if (orgEntry) {
-      origin = "Org default";
-    } else if (hasPlanaDefault) {
-      origin = "Plana default";
-    }
+    const orgEntry = draft.clientSettings[field.key];
+    const hasPlanaDefault = draft.shell === "plana" && field.key in PLANA_DEFAULT_CLIENT_SETTINGS;
+    const origin: EffectiveOriginLabel = orgEntry?.locked
+      ? "Locked by org"
+      : orgEntry
+        ? "Org default"
+        : hasPlanaDefault
+          ? "Plana default"
+          : "Builtin";
     return {
       key: field.key,
       value: (resolved as Readonly<Record<string, unknown>>)[field.key],
@@ -346,40 +330,44 @@ export interface RemoteAuditRow {
   readonly createdAt: string;
 }
 
+/** The policy service's origin, from `VITE_PLANA_POLICY_URL`; null when this build has none. */
+export function resolvePolicyApiUrl(): string | null {
+  return normalizeSecureRelayUrl(
+    (import.meta.env.VITE_PLANA_POLICY_URL as string | undefined) ?? "",
+  );
+}
+
 export interface ControlPlaneConnection {
+  /** The policy service origin, from `resolvePolicyApiUrl`. */
   readonly apiUrl: string;
+  /** The Clerk organization id; the policy service only accepts a token for this organization. */
   readonly orgId: string;
-  readonly adminToken: string;
-  readonly userId: string;
+  /** The signed-in admin's Clerk token for `orgId`, or null when nobody is signed in. */
+  readonly getBearerToken: () => Promise<string | null>;
 }
 
-const makeAuthHeaders = (adminToken: string): Record<string, string> => ({
-  authorization: `Bearer ${adminToken.trim()}`,
-  "content-type": "application/json",
-  "x-actor": "plana-admin-ui",
-});
+type ControlPlaneResult<A extends object = {}> =
+  | ({ readonly ok: true } & A)
+  | { readonly ok: false; readonly error: string };
 
-export function isAllowedControlPlaneApiUrl(rawUrl: string): boolean {
-  const trimmed = rawUrl.trim();
-  if (trimmed.length === 0) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
+const signedOutError = () => m(msg("Sign in to manage this organization."));
 
-export function controlPlaneTargetKey(
-  conn: {
-    readonly apiUrl: string;
-    readonly orgId: string;
-    readonly userId: string;
-  },
-  scope: PolicyAdminScope,
-): string {
-  return `${conn.apiUrl}|${conn.orgId.trim()}|${conn.userId.trim()}|${scope}`;
-}
+const makeAuthHeaders = async (
+  conn: ControlPlaneConnection,
+): Promise<Record<string, string> | null> => {
+  const token = (await conn.getBearerToken())?.trim();
+  if (!token) return null;
+  return {
+    authorization: `Bearer ${token}`,
+    "content-type": "application/json",
+    "x-actor": "plana-admin-ui",
+  };
+};
+
+const orgUrl = (conn: ControlPlaneConnection, path: string) =>
+  `${conn.apiUrl}/v1/orgs/${encodeURIComponent(conn.orgId)}${path}`;
+
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
@@ -390,46 +378,24 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-export async function fetchControlPlaneState(
-  conn: ControlPlaneConnection,
-  scope: PolicyAdminScope,
-): Promise<
-  | {
-      readonly ok: true;
-      readonly targetKey: string;
-      readonly policyExists: boolean;
-      readonly draft: PolicyAdminDraft;
-      readonly userOverrides: ClientSettingsPatch;
-      readonly secrets: ReadonlyArray<RemoteSecretMeta>;
-      readonly auditEntries: ReadonlyArray<RemoteAuditRow>;
-    }
-  | { readonly ok: false; readonly error: string }
+export async function fetchControlPlaneState(conn: ControlPlaneConnection): Promise<
+  ControlPlaneResult<{
+    readonly policyExists: boolean;
+    readonly draft: PolicyAdminDraft;
+    readonly secrets: ReadonlyArray<RemoteSecretMeta>;
+    readonly auditEntries: ReadonlyArray<RemoteAuditRow>;
+  }>
 > {
   try {
-    if (!isAllowedControlPlaneApiUrl(conn.apiUrl)) {
-      return {
-        ok: false,
-        error: "Policy API URL must use https:// before sending bearer tokens.",
-      };
-    }
-    const encodedOrg = encodeURIComponent(conn.orgId.trim() || "acme");
-    const encodedUser = encodeURIComponent(conn.userId.trim() || "default");
-    const headers = makeAuthHeaders(conn.adminToken);
-    const [policyRes, userRes, secretsRes, auditRes] = await Promise.all([
-      fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/policy`, { headers, redirect: "error" }),
-      fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/users/${encodedUser}/settings`, {
-        headers,
-        redirect: "error",
-      }),
-      fetch(
-        `${conn.apiUrl}/v1/orgs/${encodedOrg}/secrets${scope === "user" ? `?userId=${encodedUser}` : ""}`,
-        { headers, redirect: "error" },
-      ),
-      fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/audit`, { headers, redirect: "error" }),
+    const headers = await makeAuthHeaders(conn);
+    if (headers === null) return { ok: false, error: signedOutError() };
+    const [policyRes, secretsRes, auditRes] = await Promise.all([
+      fetch(orgUrl(conn, "/policy"), { headers, redirect: "error" }),
+      fetch(orgUrl(conn, "/secrets"), { headers, redirect: "error" }),
+      fetch(orgUrl(conn, "/audit"), { headers, redirect: "error" }),
     ]);
 
     for (const [label, res] of [
-      ["user settings", userRes],
       ["secrets", secretsRes],
       ["audit log", auditRes],
     ] as const) {
@@ -442,71 +408,38 @@ export async function fetchControlPlaneState(
     }
 
     const policyExists = policyRes.ok;
-    const baseEtag = policyExists ? (policyRes.headers.get("etag") ?? null) : null;
     const draft = policyExists
       ? {
           ...policyDocumentToDraft((await policyRes.json()) as ManagedPolicyDocument),
-          baseEtag,
+          baseEtag: policyRes.headers.get("etag") ?? null,
         }
       : { ...createInitialPolicyDraft(undefined), baseEtag: null };
-    const userOverrides =
-      ((await userRes.json()) as { settings?: ClientSettingsPatch }).settings ?? {};
     const secrets =
       ((await secretsRes.json()) as { secrets?: ReadonlyArray<RemoteSecretMeta> }).secrets ?? [];
     const auditEntries =
       ((await auditRes.json()) as { entries?: ReadonlyArray<RemoteAuditRow> }).entries ?? [];
 
-    return {
-      ok: true,
-      targetKey: controlPlaneTargetKey(conn, scope),
-      policyExists,
-      draft,
-      userOverrides,
-      secrets,
-      auditEntries,
-    };
+    return { ok: true, policyExists, draft, secrets, auditEntries };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: errorMessage(error) };
   }
 }
 
 export async function publishControlPlaneState(input: {
   readonly conn: ControlPlaneConnection;
-  readonly scope: PolicyAdminScope;
   readonly policyDocument: ManagedPolicyDocument;
   readonly expectedEtag?: string | null | undefined;
-  readonly userOverrides: ClientSettingsPatch;
-}): Promise<
-  { readonly ok: true; readonly message: string } | { readonly ok: false; readonly error: string }
-> {
+}): Promise<ControlPlaneResult> {
   try {
-    if (!isAllowedControlPlaneApiUrl(input.conn.apiUrl)) {
-      return {
-        ok: false,
-        error: "Policy API URL must use https:// before sending bearer tokens.",
-      };
-    }
-    const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
-    const headers = makeAuthHeaders(input.conn.adminToken);
-    if (input.scope === "user") {
-      const encodedUser = encodeURIComponent(input.conn.userId.trim() || "default");
-      const res = await fetch(
-        `${input.conn.apiUrl}/v1/orgs/${encodedOrg}/users/${encodedUser}/settings`,
-        { method: "PUT", headers, body: JSON.stringify(input.userOverrides), redirect: "error" },
-      );
-      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-      return {
-        ok: true,
-        message: `Saved user overrides for ${input.conn.userId}. Clients do not apply them yet.`,
-      };
-    }
+    const headers = await makeAuthHeaders(input.conn);
+    if (headers === null) return { ok: false, error: signedOutError() };
     const preconditionHeaders: Record<string, string> =
       input.expectedEtag === null
         ? { "if-none-match": "*" }
         : input.expectedEtag !== undefined
           ? { "if-match": input.expectedEtag }
           : {};
-    const res = await fetch(`${input.conn.apiUrl}/v1/orgs/${encodedOrg}/policy`, {
+    const res = await fetch(orgUrl(input.conn, "/policy"), {
       method: "PUT",
       headers: { ...headers, ...preconditionHeaders },
       body: JSON.stringify(input.policyDocument),
@@ -516,51 +449,36 @@ export async function publishControlPlaneState(input: {
       const errBody = (await res.json().catch(() => ({}))) as { error?: string };
       return { ok: false, error: errBody.error ?? `HTTP ${res.status}` };
     }
-    return {
-      ok: true,
-      message: `Published org policy for "${input.conn.orgId}".`,
-    };
+    return { ok: true };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: errorMessage(error) };
   }
 }
 
 export async function saveControlPlaneSecret(input: {
   readonly conn: ControlPlaneConnection;
-  readonly scope: PolicyAdminScope;
   readonly name: string;
   readonly kind: "encrypted" | "reference";
   readonly value: string;
   readonly provider: string;
   readonly reference: string;
-}): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+}): Promise<ControlPlaneResult> {
   try {
-    if (!isAllowedControlPlaneApiUrl(input.conn.apiUrl)) {
-      return {
-        ok: false,
-        error: "Policy API URL must use https:// before sending secrets.",
-      };
-    }
-    const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
-    const headers = makeAuthHeaders(input.conn.adminToken);
+    const headers = await makeAuthHeaders(input.conn);
+    if (headers === null) return { ok: false, error: signedOutError() };
     const body =
       input.kind === "reference"
         ? {
             name: input.name,
             kind: "reference",
-            userId: input.scope === "user" ? input.conn.userId.trim() : null,
+            userId: null,
             providerRef: {
               provider: input.provider.trim(),
               reference: input.reference.trim(),
             },
           }
-        : {
-            name: input.name,
-            kind: "encrypted",
-            userId: input.scope === "user" ? input.conn.userId.trim() : null,
-            value: input.value,
-          };
-    const res = await fetch(`${input.conn.apiUrl}/v1/orgs/${encodedOrg}/secrets`, {
+        : { name: input.name, kind: "encrypted", userId: null, value: input.value };
+    const res = await fetch(orgUrl(input.conn, "/secrets"), {
       method: "PUT",
       headers,
       body: JSON.stringify(body),
@@ -569,32 +487,25 @@ export async function saveControlPlaneSecret(input: {
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     return { ok: true };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: errorMessage(error) };
   }
 }
 
 export async function deleteControlPlaneSecret(input: {
   readonly conn: ControlPlaneConnection;
-  readonly scope: PolicyAdminScope;
   readonly name: string;
-}): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+}): Promise<ControlPlaneResult> {
   try {
-    if (!isAllowedControlPlaneApiUrl(input.conn.apiUrl)) {
-      return {
-        ok: false,
-        error: "Policy API URL must use https:// before sending bearer tokens.",
-      };
-    }
-    const encodedOrg = encodeURIComponent(input.conn.orgId.trim() || "acme");
-    const userQuery =
-      input.scope === "user" ? `&userId=${encodeURIComponent(input.conn.userId.trim())}` : "";
-    const res = await fetch(
-      `${input.conn.apiUrl}/v1/orgs/${encodedOrg}/secrets?name=${encodeURIComponent(input.name)}${userQuery}`,
-      { method: "DELETE", headers: makeAuthHeaders(input.conn.adminToken), redirect: "error" },
-    );
+    const headers = await makeAuthHeaders(input.conn);
+    if (headers === null) return { ok: false, error: signedOutError() };
+    const res = await fetch(orgUrl(input.conn, `/secrets?name=${encodeURIComponent(input.name)}`), {
+      method: "DELETE",
+      headers,
+      redirect: "error",
+    });
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     return { ok: true };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: errorMessage(error) };
   }
 }

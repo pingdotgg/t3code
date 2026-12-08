@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   MANAGED_CLIENT_SETTING_ROWS,
   MANAGED_SERVER_SETTING_ROWS,
   createInitialPolicyDraft,
+  deleteControlPlaneSecret,
   draftToPolicyDocument,
   policyDocumentToDraft,
   resolvePreviewRows,
@@ -32,7 +33,7 @@ describe("planaPolicyAdmin.logic", () => {
     expect(doc.settings).toEqual({ defaultTheme: { value: "plana", locked: false } });
   });
 
-  it("computes effective preview origins across Plana defaults, org rules, and user overrides", () => {
+  it("computes effective preview origins across Plana defaults and org rules", () => {
     const draft = {
       ...createInitialPolicyDraft(undefined),
       clientSettings: {
@@ -40,22 +41,14 @@ describe("planaPolicyAdmin.logic", () => {
         language: { value: "sv", locked: true },
       },
     };
-    const rows = resolvePreviewRows({
-      draft,
-      userOverrides: {
-        toolCallVisibility: "hideSuccessful",
-        language: "en",
-      },
-    });
-    const toolRow = rows.find((row) => row.key === "toolCallVisibility");
-    const langRow = rows.find((row) => row.key === "language");
-    expect(toolRow).toEqual({
+    const rows = resolvePreviewRows(draft);
+    expect(rows.find((row) => row.key === "toolCallVisibility")).toEqual({
       key: "toolCallVisibility",
-      value: "hideSuccessful",
-      origin: "User",
+      value: "zen",
+      origin: "Org default",
       locked: false,
     });
-    expect(langRow).toEqual({
+    expect(rows.find((row) => row.key === "language")).toEqual({
       key: "language",
       value: "sv",
       origin: "Locked by org",
@@ -132,6 +125,34 @@ describe("planaPolicyAdmin.logic", () => {
           ]);
         }
       }
+    }
+  });
+});
+
+describe("control plane auth", () => {
+  const conn = {
+    apiUrl: "https://policy.plana.test",
+    orgId: "org_genova",
+    getBearerToken: () => Promise.resolve("clerk-jwt"),
+  };
+
+  it("sends the signed-in admin's Clerk token for the organization", async () => {
+    const requests: Array<{ url: string; authorization: string | null }> = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      requests.push({ url, authorization: new Headers(init?.headers).get("authorization") });
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    try {
+      const result = await deleteControlPlaneSecret({ conn, name: "API_KEY" });
+      expect(result.ok).toBe(false);
+      expect(requests).toEqual([
+        {
+          url: "https://policy.plana.test/v1/orgs/org_genova/secrets?name=API_KEY",
+          authorization: "Bearer clerk-jwt",
+        },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

@@ -102,6 +102,11 @@ directory with `vp test run <file>`.
   upstream bumps cloudflared in `relayClient`, move the new table there.
   `packages/sandbox-core/src/bootstrap/sandboxBlueprint.test.ts` ("bakes in the cloudflared
   release the server pins"), `packages/shared/src/relayClient.test.ts`.
+- **Only an organization's admins manage it.** The admin page sends the signed-in admin's
+  Clerk token for the organization it manages, made active first. The policy service takes the
+  organization from the token and refuses members and other organizations.
+  `apps/web/src/plana/planaPolicyAdmin.logic.test.ts` ("control plane auth"),
+  `infra/plana/src/clerkAuth.test.ts`.
 - **Plana's own packages keep passing.** These packages don't exist upstream, so an upstream
   change can only break them through shared code. Run the tests in `infra/plana` and
   `packages/sandbox-core`.
@@ -127,6 +132,8 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
 - **Relay.** The relay Worker's environment connector (where a client connects to an
   environment), its HTTP API and its Worker entry. The fork binds a sandbox wake Worker there and
   adds a per-account Durable Object (`SandboxWakeObject`) next to upstream's hook inbox.
+- **Clerk sign-in.** The web's cloud public config, the Clerk sign-in prompt and the relay
+  token options. The organization admin page signs in through them.
 - **Translations.** Each locale catalog in `apps/web/src/i18n/translations` carries the fork's
   strings next to upstream's.
 

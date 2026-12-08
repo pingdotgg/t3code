@@ -9199,6 +9199,20 @@
   "9de7e13a8be95c82": "Scratch project",
   "3dd7d473c7744b71": "This environment has no project to start the thread in.",
   "ff6c392262a3629b": "Start thread",
+  "479399190a553894": "Organização",
+  "d1f9bf1b1afbeafa": "Recarregar do serviço de políticas",
+  "4238972b1b125fca": "A administração da organização não está configurada nesta versão.",
+  "2d905015db2f1e9a": "Entre para gerenciar sua organização.",
+  "c332b9c564569495": "Somente administradores da organização podem gerenciar a política dela. Peça a um administrador da sua organização para dar a você a função de administrador.",
+  "28d0539fbd7b513a": [
+    "Carregando a política de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "7f29eb59d50e5246": "Entre para gerenciar esta organização.",
   "76711c22a3f59fcb": "A API da área de transferência não está disponível ao copiar o relatório de erro.",
   "7a679c7892b828b7": "Falha ao copiar o relatório de erro para a área de transferência.",
   "207c38a9d85f6d9a": "Ocorreu um erro inesperado no roteador.",
@@ -19530,7 +19544,6 @@
   "a468efeb1dea3419": "Inspecione processos, uso de recursos e logs neste ambiente.",
   "87cd79254ab0a7e9": "Inspecione processos, uso de recursos e logs em um ambiente por vez.",
   "191fbce0f977ee6b": "App",
-  "479399190a553894": "Organização",
   "515276a96c03e6f4": [
     "Este ambiente é gerenciado por ",
     ["organization"],
