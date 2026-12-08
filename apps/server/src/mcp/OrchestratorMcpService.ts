@@ -2021,7 +2021,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const inspectTask = Effect.fn("OrchestratorMcpService.readTask")(function* (
+  const inspectTask = Effect.fn("OrchestratorMcpService.inspectTask")(function* (
     scope: McpThreadInvocationScope,
     taskId: NodeId,
     waitTimedOut = false,
@@ -2278,16 +2278,8 @@ const make = Effect.gen(function* () {
     return { result: response, hasStoppableChildWork };
   });
 
-  const readTask = (
-    scope: McpThreadInvocationScope,
-    taskId: NodeId,
-    waitTimedOut = false,
-    acknowledgeTerminal = false,
-    acknowledgementOperation = "task-status-acknowledge",
-  ) =>
-    inspectTask(scope, taskId, waitTimedOut, acknowledgeTerminal, acknowledgementOperation).pipe(
-      Effect.map(({ result }) => result),
-    );
+  const readTask = (...args: Parameters<typeof inspectTask>) =>
+    inspectTask(...args).pipe(Effect.map(({ result }) => result));
 
   /**
    * Blocks for `mode=wait`. A wait that ends without a terminal result, including an

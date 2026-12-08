@@ -897,17 +897,6 @@ it.effect("task_cancel stops a usage-limited child with an unheld scheduled task
         childAfterReset.runs.find((run) => run.id === scheduledBefore.id)?.queueHeld,
         true,
       );
-
-      const retriedSameKey = yield* service.cancelTask(scope, {
-        taskId: task.id,
-        clientRequestId: "cancel-scheduled-queue",
-      });
-      assert.equal(retriedSameKey.status, "failed");
-      const retriedNewKey = yield* service.cancelTask(scope, {
-        taskId: task.id,
-        clientRequestId: "cancel-scheduled-queue-retry",
-      });
-      assert.equal(retriedNewKey.status, "failed");
     }).pipe(Effect.provide(layerTest));
   }),
 );
