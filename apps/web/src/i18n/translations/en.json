@@ -22790,5 +22790,13 @@
   "cae9a2562d292fb2": "Removed when you sign out of T3 Connect or switch accounts.",
   "d26940b4c84bc412": "Could not pair directly",
   "cf60d69dc03bf548": "This route changed or was removed while pairing.",
-  "7fb949a3145125c8": "Pairing…"
+  "7fb949a3145125c8": "Pairing…",
+  "d1f5354a78226035": "This thread is in its own window",
+  "8f854df0cff4fba4": "Bring back here",
+  "42b160509203f90d": "Show window",
+  "4e4aef4304d3d46b": "Return to main window",
+  "fdce7a834dd0dc4e": "Pop out into window",
+  "3c308ae0ad70a2b1": "Right-click a thread to open it in its own window.",
+  "d5955ff43dc976f4": "Thread pop-out windows",
+  "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window"
 }

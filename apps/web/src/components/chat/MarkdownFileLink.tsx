@@ -29,6 +29,7 @@ import {
 } from "./MarkdownFileLink.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
+import { focusedClipboard } from "../../threadPopoutStore";
 
 interface MarkdownFileLinkProps {
   environmentId: EnvironmentId | null;
@@ -216,7 +217,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const handleCopy = (resolveValue: () => Promise<string>, title: string) => {
     const failureTitle =
       title === "Relative path" ? gt`Failed to copy relative path` : gt`Failed to copy full path`;
-    if (typeof window === "undefined" || !navigator.clipboard?.writeText) {
+    if (typeof window === "undefined" || !focusedClipboard()?.writeText) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
@@ -230,13 +231,13 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     const value = resolveValue().then((text) => formatFilePathForClipboard(text, targetPath));
     // Start the write before workspace lookup finishes so Safari retains the user gesture.
     const write =
-      typeof navigator.clipboard.write === "function" && typeof ClipboardItem !== "undefined"
-        ? navigator.clipboard.write([
+      typeof focusedClipboard().write === "function" && typeof ClipboardItem !== "undefined"
+        ? focusedClipboard().write([
             new ClipboardItem({
               "text/plain": value.then((text) => new Blob([text], { type: "text/plain" })),
             }),
           ])
-        : value.then((text) => navigator.clipboard.writeText(text));
+        : value.then((text) => focusedClipboard().writeText(text));
     void Promise.all([write, value]).catch((error) => {
       reportMarkdownActionFailure(
         { operation: "copy-file-path", target: targetPath, copyTarget: title },

@@ -81,11 +81,11 @@ function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null 
 }
 
 /**
- * The text ChatMarkdown shows for `markdown`, one line per block, as find reads it from the DOM.
- * File chips are included; other labels that components add are missing, and a mounted piece's
- * own count corrects that.
+ * The text ChatMarkdown shows for `markdown`, as find reads it from the DOM. Blocks are joined by
+ * "\0", not whitespace, so query spaces never match across blocks. File chips are included; other
+ * labels components add are missing, and a mounted piece's own count corrects that.
  */
-function renderedMarkdownText(
+export function renderedMarkdownText(
   markdown: string,
   math: boolean,
   base: LinkBase,
@@ -160,7 +160,7 @@ function renderedMarkdownText(
   };
   visit(root, false);
   flush();
-  return blocks.join("\n");
+  return blocks.join("\0");
 }
 
 // A piece's shown text for find, parsed once. Splitting a file again makes new chunk and

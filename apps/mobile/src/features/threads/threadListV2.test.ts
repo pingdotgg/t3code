@@ -840,6 +840,40 @@ describe("pending mobile thread moves", () => {
     );
     expect(layout(settled, pending)).toEqual(layout(settled, null));
   });
+
+  it("moves a pinned group member up past the visible row above it", () => {
+    const group = { id: "g", name: "Group" };
+    const modelSelection = makeRawThreadShell({}).modelSelection;
+    const pinned = { modelSelection, pinnedAt: NOW };
+    const rows = [
+      makeThread({ ...pinned, id: ThreadId.make("A"), title: "A", group, pinOrderKey: "a" }),
+      makeThread({ ...pinned, id: ThreadId.make("C"), title: "C", pinOrderKey: "b" }),
+      makeThread({ ...pinned, id: ThreadId.make("B"), title: "B", group, pinOrderKey: "c" }),
+    ];
+    const ordered = getThreadListV2OrderedSection({ threads: rows, section: "pinned", now: NOW });
+    const movedId = `${environmentId}:B`;
+    const assignments = createThreadMovePlanner({
+      ordered,
+      allThreads: rows,
+      section: "pinned",
+      reorderableEnvironmentIds: new Set([environmentId]),
+    })(movedId, "up")!;
+    const pending = createPendingThreadOrder({
+      section: "pinned",
+      ordered,
+      movedId,
+      direction: "up",
+      assignments,
+    });
+    const saved = rows.map((row) => ({
+      ...row,
+      pinOrderKey:
+        assignments.find((a) => a.id === `${row.environmentId}:${row.id}`)?.orderKey ??
+        row.pinOrderKey,
+    }));
+    expect(layout(rows, pending)).toEqual(["B", "A", "C"]);
+    expect(layout(saved, null)).toEqual(["B", "A", "C"]);
+  });
 });
 
 describe("thread drag destinations", () => {
