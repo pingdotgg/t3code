@@ -1,8 +1,9 @@
 import {
   standalonePullRequestLink,
+  standalonePullRequestTextMedia,
   type PullRequestAttachment,
 } from "@t3tools/client-runtime/pull-request-markdown";
-import type { Element, ElementContent, Root } from "hast";
+import type { Element, ElementContent, Root, Text } from "hast";
 
 declare module "hast" {
   interface ElementData {
@@ -65,9 +66,32 @@ function trimParagraphEdge(children: ElementContent[], atEnd: boolean) {
 // Media inside these is part of them; a wrapper such as <div> or <details> is searched instead.
 const OWNING_ELEMENTS = new Set(["a", "code", "pre", "table", "template", "textarea", "video"]);
 
+/**
+ * Raw HTML text has no link nodes or source positions, so media lines are found in its value.
+ * A line must end inside the text; one that touches a tag shares its line with that tag.
+ */
+function liftTextMedia(text: Text): ElementContent[] {
+  const { value } = text;
+  const nodes: ElementContent[] = [];
+  let cursor = 0;
+  for (const media of standalonePullRequestTextMedia(value, 0, value.length)) {
+    if (media.start === 0 || media.end === value.length) continue;
+    if (media.start > cursor) nodes.push({ type: "text", value: value.slice(cursor, media.start) });
+    nodes.push(attachmentNode(media.segment));
+    cursor = media.end;
+  }
+  if (cursor === 0) return [text];
+  if (cursor < value.length) nodes.push({ type: "text", value: value.slice(cursor) });
+  return nodes;
+}
+
 function liftMedia(blocks: ElementContent[], source: string): ElementContent[] {
   const children: ElementContent[] = [];
   for (const block of blocks) {
+    if (block.type === "text") {
+      children.push(...liftTextMedia(block));
+      continue;
+    }
     if (block.type !== "element" || OWNING_ELEMENTS.has(block.tagName)) {
       children.push(block);
       continue;

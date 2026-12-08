@@ -53,7 +53,7 @@ it.each(["gitlab"])("%s joins a single newline", async (host) => {
   expect(screen.container.querySelectorAll("p br")).toHaveLength(0);
 });
 
-it.each(["markdown link", "video tag", "fold"])(
+it.each(["markdown link", "video tag", "fold", "tight fold"])(
   "loads a %s in the pull request's repository",
   async (kind) => {
     setup();
@@ -66,7 +66,9 @@ it.each(["markdown link", "video tag", "fold"])(
           ? `<video src="${video}"></video>`
           : kind === "fold"
             ? `<details open>\n<summary>Videos</summary>\n\n${video}\n\n</details>`
-            : video
+            : kind === "tight fold"
+              ? `<details open>\n<summary>Videos</summary>\n${video}\n</details>`
+              : video
       }`,
     });
     await vi.waitFor(() =>

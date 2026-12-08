@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
-import type { Definition, PhrasingContent, Root } from "mdast";
+import type { Definition, PhrasingContent, Root, RootContent } from "mdast";
 import { toMarkdown } from "mdast-util-to-markdown";
 import type { DefaultTreeAdapterMap } from "parse5";
 import remarkGfm from "remark-gfm";
@@ -170,6 +170,15 @@ export function standalonePullRequestLink(
   return range && segment ? { ...range, linkEnd: end, segment } : null;
 }
 
+/** Media URLs alone on their lines of raw HTML text, where no Markdown link node marks them. */
+export function standalonePullRequestTextMedia(source: string, start: number, end: number) {
+  return [...source.slice(start, end).matchAll(/https?:\/\/[^\s<>"']+/giu)].flatMap((match) => {
+    const from = start + match.index;
+    const media = standalonePullRequestLink(source, from, from + match[0].length, match[0], "");
+    return media === null ? [] : [media];
+  });
+}
+
 function videoAttachment(
   video: HtmlElement,
   { defaultTreeAdapter }: MarkdownHtmlParser,
@@ -298,51 +307,61 @@ function mediaRanges(
 ) {
   const htmlRanges: SourceRange[] = [];
   const linkRanges: MediaRange[] = [];
-  for (const node of tree.children) {
-    const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-    if (start === undefined || end === undefined) continue;
-    if (node.type === "html") htmlRanges.push({ start, end });
-    if (node.type !== "paragraph") continue;
-    let opaqueThrough = start;
-    for (const child of node.children) {
-      const start = child.position?.start.offset;
-      const end = child.position?.end.offset;
+  const visitBlocks = (nodes: ReadonlyArray<RootContent>, topLevel: boolean) => {
+    for (const node of nodes) {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
       if (start === undefined || end === undefined) continue;
-      if (child.type === "html") {
-        let htmlStart = start;
-        // An unquoted HTML attribute can contain "=" even when CommonMark rejects the opener.
-        if (/^<\/video[\t >]/iu.test(child.value)) {
-          const opener = videoOpeningLine(source, opaqueThrough, start);
-          opaqueThrough = end;
-          if (
-            opener !== undefined &&
-            standalonePullRequestMediaRange(source, opener, end) !== null
-          ) {
-            let first = htmlRanges.length;
-            while (first > 0 && htmlRanges[first - 1]!.start >= opener) first -= 1;
-            // A matching line inside another raw HTML node is that node's content.
-            if (first === 0 || htmlRanges[first - 1]!.end <= opener) {
-              htmlStart = opener;
-              htmlRanges.length = first;
+      if (node.type === "html" && topLevel) htmlRanges.push({ start, end });
+      // A media line inside a list item or quote stands alone just as it would at the top level.
+      if (node.type === "list" || node.type === "listItem" || node.type === "blockquote") {
+        visitBlocks(node.children, false);
+        continue;
+      }
+      if (node.type !== "paragraph") continue;
+      let opaqueThrough = start;
+      for (const child of node.children) {
+        const start = child.position?.start.offset;
+        const end = child.position?.end.offset;
+        if (start === undefined || end === undefined) continue;
+        if (child.type === "html") {
+          let htmlStart = start;
+          // An unquoted HTML attribute can contain "=" even when CommonMark rejects the opener.
+          if (/^<\/video[\t >]/iu.test(child.value)) {
+            const opener = videoOpeningLine(source, opaqueThrough, start);
+            opaqueThrough = end;
+            if (
+              opener !== undefined &&
+              standalonePullRequestMediaRange(source, opener, end) !== null
+            ) {
+              let first = htmlRanges.length;
+              while (first > 0 && htmlRanges[first - 1]!.start >= opener) first -= 1;
+              // A matching line inside another raw HTML node is that node's content.
+              if (first === 0 || htmlRanges[first - 1]!.end <= opener) {
+                htmlStart = opener;
+                htmlRanges.length = first;
+              }
             }
           }
+          htmlRanges.push({ start: htmlStart, end });
+        } else if (child.type !== "text" && child.type !== "link") {
+          opaqueThrough = end;
         }
-        htmlRanges.push({ start: htmlStart, end });
-      } else if (child.type !== "text" && child.type !== "link") {
-        opaqueThrough = end;
+        if (child.type !== "link" && child.type !== "linkReference") continue;
+        const url = child.type === "link" ? child.url : definitions.get(child.identifier)?.url;
+        if (url === undefined) continue;
+        const label = source[start] === "[" ? linkLabel(child).trim() : "";
+        const attachment = standalonePullRequestLink(source, start, end, url, label);
+        if (attachment !== null) linkRanges.push(attachment);
       }
-      if (child.type !== "link" && child.type !== "linkReference") continue;
-      const url = child.type === "link" ? child.url : definitions.get(child.identifier)?.url;
-      if (url === undefined) continue;
-      const label = source[start] === "[" ? linkLabel(child).trim() : "";
-      const attachment = standalonePullRequestLink(source, start, end, url, label);
-      if (attachment !== null) linkRanges.push(attachment);
     }
-  }
+  };
+  visitBlocks(tree.children, true);
   if (
     htmlRanges.length === 0 ||
-    (linkRanges.length === 0 && !mayContainPullRequestHtmlMedia(source))
+    (linkRanges.length === 0 &&
+      !mayContainPullRequestHtmlMedia(source) &&
+      !htmlRanges.some(({ start, end }) => /https?:\/\//iu.test(source.slice(start, end))))
   )
     return linkRanges;
   const firstContainer = htmlRanges.find(({ start, end }) =>
@@ -367,8 +386,16 @@ function mediaRanges(
   const visit = (nodes: ReturnType<typeof parseMarkdownHtmlRanges>) => {
     for (const node of nodes) {
       const location = node.sourceCodeLocation;
-      if (node.nodeName === "#text" || !location) continue;
+      if (!location) continue;
       const { startOffset: start, endOffset: end } = location;
+      if (defaultTreeAdapter.isTextNode(node)) {
+        for (const media of standalonePullRequestTextMedia(source, start, end)) {
+          if (!linkRanges.some((link) => link.start < media.end && link.end > media.start)) {
+            ranges.push(media);
+          }
+        }
+        continue;
+      }
       if (!defaultTreeAdapter.isElementNode(node)) {
         owned.push({ start, end });
         continue;

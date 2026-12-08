@@ -372,13 +372,30 @@ describe("media on custom hosts", () => {
 
   it("lifts a standalone video out of an HTML wrapper such as a fold", () => {
     const url = "https://example.org/demo.mp4";
-    for (const video of [url, `<video src="${url}"></video>`]) {
+    // Without blank lines the wrapper is one raw HTML block, with no Markdown link in it.
+    for (const [video, gap] of [
+      [url, "\n\n"],
+      [`<video src="${url}"></video>`, "\n\n"],
+      [url, "\n"],
+    ]) {
       expect(
-        splitPullRequestBody(`<details open>\n<summary>Videos</summary>\n\n${video}\n\n</details>`),
+        splitPullRequestBody(
+          `<details open>\n<summary>Videos</summary>${gap}${video}${gap}</details>`,
+        ),
       ).toMatchObject([
         { kind: "markdown", text: "<details open>\n<summary>Videos</summary>" },
         { kind: "attachment", url, media: "video" },
         { kind: "markdown", text: "</details>" },
+      ]);
+    }
+  });
+
+  it("lifts a media line written inside a list item", () => {
+    const url = "https://example.org/demo.mp4";
+    for (const body of [`- Before:\n\n  ${url}`, `1. Before:\n   ${url}`]) {
+      expect(splitPullRequestBody(body)).toMatchObject([
+        { kind: "markdown" },
+        { kind: "attachment", url, media: "video" },
       ]);
     }
   });
