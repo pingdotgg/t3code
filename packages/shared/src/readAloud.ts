@@ -540,8 +540,10 @@ export function readAloudPosition(
       ? { text, occurrence: occurrences(shown(block.spokenStart, start), text) }
       : undefined;
   };
-  // The block's outermost words with shown text, past any formula at either end.
-  const cues = [...speech.text.slice(block.spokenStart, block.spokenEnd).matchAll(/\S+/g)]
+  // The block's outermost words with shown text, past any formula at either end. A mark the reply
+  // sets apart at the end, as in "prêt ?", is in many blocks; the word before it finds this one.
+  const spoken = speech.text.slice(block.spokenStart, block.spokenEnd);
+  const cues = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)]
     .map((word) =>
       cue(block.spokenStart + word.index, block.spokenStart + word.index + word[0].length),
     )
