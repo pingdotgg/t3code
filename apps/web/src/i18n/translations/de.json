@@ -23168,5 +23168,9 @@
   "cae9a2562d292fb2": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
-  "7fb949a3145125c8": "Wird gekoppelt…"
+  "7fb949a3145125c8": "Wird gekoppelt…",
+  "54604e3f4e62f601": ["Gruppe „", ["name"], "“ loslösen?"],
+  "a7c968e6e1d16e87": "Dadurch werden die Threads der Gruppe aus deinem Bereich „Angeheftet“ entfernt.",
+  "e63f39d2dec63ede": "Gruppe loslösen",
+  "9f574222c0dc9b59": "Gruppe anheften"
 }
