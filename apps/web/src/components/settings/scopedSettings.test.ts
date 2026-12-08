@@ -951,6 +951,25 @@ describe("listScopedDelegateRoles", () => {
     ]);
     expect(scoped.every(({ missingFromSomeTarget }) => !missingFromSomeTarget)).toBe(true);
   });
+
+  it("tolerates prototype-named roles and null prompts", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const env = environment("Proto", {
+      settings: {
+        delegateRoles: {
+          constructor: { modelSelection: { instanceId, model: "gpt-5.4" } },
+          reviewer: { prompt: null },
+        },
+      },
+    });
+    const target = { settings: env.serverConfig!.settings };
+    const scoped = listScopedDelegateRoles(target, [target]);
+    expect(scoped.find(({ role }) => role.id === "constructor")?.role.modelSelection).toEqual({
+      instanceId,
+      model: "gpt-5.4",
+    });
+    expect(scoped.find(({ role }) => role.id === "reviewer")?.role.prompt).toBeNull();
+  });
 });
 
 describe("delegateRoles patches at environment and project scope", () => {

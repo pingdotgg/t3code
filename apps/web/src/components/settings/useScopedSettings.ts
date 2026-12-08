@@ -27,6 +27,7 @@ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeConte
 import {
   createScopedSettingsWriter,
   pendingScopedWritesAtom,
+  planDelegateRoleModelReset,
   planProjectOverridesClear,
   planScopedSettingsClear,
   planScopedSettingsPatch,
@@ -65,7 +66,7 @@ function useRunScopedPlan() {
     environments: Parameters<typeof writeScopedSettings>[0],
     planner: Parameters<typeof writeScopedSettings>[1],
     onFailed?: () => void,
-  ) => {
+  ): Promise<boolean> => {
     const plan = planner(environments);
     if (plan.unavailableReason) {
       toastManager.add({
@@ -74,7 +75,7 @@ function useRunScopedPlan() {
         description: plan.unavailableReason,
       });
       onFailed?.();
-      return;
+      return Promise.resolve(false);
     }
     const save = {};
     const settle = (environmentId: EnvironmentId, saved?: ServerSettings) =>
@@ -90,7 +91,7 @@ function useRunScopedPlan() {
       ...writes,
       ...plan.serverWrites.map((write) => ({ ...write, save, plan: planner })),
     ]);
-    void writeScopedSettings(
+    return writeScopedSettings(
       environments,
       planner,
       async (request) => {
@@ -122,7 +123,7 @@ function useRunScopedPlan() {
       },
       persistClientSettingsPatch,
     ).then(({ failedEnvironments, savedEnvironments, savedEnvironmentCount }) => {
-      if (failedEnvironments.length === 0) return;
+      if (failedEnvironments.length === 0) return true;
       onFailed?.();
       toastManager.add({
         type: "error",
@@ -143,6 +144,7 @@ function useRunScopedPlan() {
             : []),
         ].join("\n"),
       });
+      return false;
     });
   };
 }
@@ -157,6 +159,13 @@ export function useUpdateScopedSettings() {
       (current) => planScopedSettingsPatch(scope, current, patch, { deviceOnly }),
       options?.onFailed,
     );
+}
+
+export function useResetDelegateRoleModel() {
+  const { scope, environments } = useSettingsScope();
+  const run = useRunScopedPlan();
+  return (roleId: string) =>
+    run(environments, (current) => planDelegateRoleModelReset(scope, current, roleId));
 }
 
 export function useClearScopedSettings() {

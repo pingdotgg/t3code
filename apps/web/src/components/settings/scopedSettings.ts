@@ -347,7 +347,6 @@ function forDestination(previous: ServerSettings, patch: ServerSettingsPatch): S
 function mergeScopedDelegateRoles(
   currentOverride: unknown,
   patchValue: Record<string, unknown>,
-  base: unknown,
   environmentRoles: ServerSettings["delegateRoles"] | undefined,
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = isPlainObject(currentOverride)
@@ -366,7 +365,6 @@ function mergeScopedDelegateRoles(
     if (!isPlainObject(roleValue)) continue;
     const mergedRole = Object.hasOwn(merged, role) ? merged[role] : undefined;
     const nextRole: Record<string, unknown> = isPlainObject(mergedRole) ? { ...mergedRole } : {};
-    const baseRole = isPlainObject(base) && Object.hasOwn(base, role) ? base[role] : undefined;
 
     if (roleValue.enabled !== undefined) nextRole.enabled = roleValue.enabled;
     if (roleValue.description !== undefined) nextRole.description = roleValue.description;
@@ -376,27 +374,7 @@ function mergeScopedDelegateRoles(
         // Explicit inheritance blocks an environment role model, including one added later.
         nextRole.modelSelection = null;
       } else if (isPlainObject(roleValue.modelSelection)) {
-        const existingModel = isPlainObject(nextRole.modelSelection)
-          ? nextRole.modelSelection
-          : isPlainObject(baseRole) && isPlainObject(baseRole.modelSelection)
-            ? baseRole.modelSelection
-            : undefined;
-        if (
-          roleValue.modelSelection.instanceId !== undefined ||
-          roleValue.modelSelection.model !== undefined
-        ) {
-          nextRole.modelSelection = existingModel
-            ? {
-                instanceId: existingModel.instanceId,
-                model: existingModel.model,
-                ...roleValue.modelSelection,
-              }
-            : roleValue.modelSelection;
-        } else {
-          nextRole.modelSelection = existingModel
-            ? { ...existingModel, ...roleValue.modelSelection }
-            : roleValue.modelSelection;
-        }
+        nextRole.modelSelection = roleValue.modelSelection;
       }
     }
     merged[role] = nextRole;
@@ -463,16 +441,11 @@ export function planScopedSettingsPatch(
                   delete next[key];
                   continue;
                 }
-                const base: unknown = effective[key as keyof ServerSettings];
                 if (key === "delegateRoles" && isPlainObject(value)) {
-                  next[key] = mergeScopedDelegateRoles(
-                    current[key],
-                    value,
-                    base,
-                    settings.delegateRoles,
-                  );
+                  next[key] = mergeScopedDelegateRoles(current[key], value, settings.delegateRoles);
                   continue;
                 }
+                const base: unknown = effective[key as keyof ServerSettings];
                 // A new model must not inherit the previous model's options.
                 if (
                   isPlainObject(value) &&
@@ -693,13 +666,94 @@ export function planProjectOverridesClear(
   };
 }
 
-function writeWasDropped(value: unknown, before: unknown, saved: unknown): boolean {
+/**
+ * Resets a role's model override only on targets where the role exists, so a
+ * mixed custom role is never created on targets that do not define it.
+ */
+export function planDelegateRoleModelReset(
+  scope: ResolvedSettingsScope,
+  environments: readonly ScopedSettingsEnvironment[],
+  roleId: string,
+) {
+  const builtin = isBuiltinDelegateRole(roleId);
+  const { connectedEnvironments } = selectScopedSettingsEnvironments(scope, environments, null);
+  let serverWrites: ScopedServerWrite[];
+  if (scope.kind === "project" || scope.kind === "checkout") {
+    const byId = new Map(
+      environments.map((environment) => [environment.environmentId, environment]),
+    );
+    const writes = new Map<EnvironmentId, ScopedServerWrite>();
+    for (const member of scope.members) {
+      const environment = byId.get(member.environmentId);
+      if (!environment?.serverConfig || environment.connection.phase !== "connected") continue;
+      const settings = environment.serverConfig.settings;
+      const effective = resolveProjectSettings(settings, member.id).settings;
+      if (!builtin && !Object.hasOwn(effective.delegateRoles, roleId)) continue;
+      const current = settings.projectSettingsOverrides[member.id] ?? {};
+      const entry: ProjectSettingsOverrides = {
+        ...current,
+        delegateRoles: mergeScopedDelegateRoles(
+          current.delegateRoles,
+          { [roleId]: { modelSelection: null } },
+          settings.delegateRoles,
+        ) as ProjectSettingsOverrides["delegateRoles"],
+      };
+      const existing = writes.get(member.environmentId);
+      writes.set(member.environmentId, {
+        environmentId: member.environmentId,
+        label: environment.label,
+        previous: settings,
+        patch: {
+          projectSettingsOverrides: {
+            ...existing?.patch.projectSettingsOverrides,
+            [member.id]: entry,
+          },
+        },
+      });
+    }
+    serverWrites = [...writes.values()];
+  } else {
+    serverWrites = connectedEnvironments.flatMap((environment) => {
+      const settings = environment.serverConfig.settings;
+      if (!builtin && !Object.hasOwn(settings.delegateRoles, roleId)) return [];
+      return [
+        {
+          environmentId: environment.environmentId,
+          label: environment.label,
+          previous: settings,
+          patch: { delegateRoles: { [roleId]: { modelSelection: null } } },
+        },
+      ];
+    });
+  }
+  return {
+    clientPatch: {} as ClientSettingsPatch,
+    hasClientWrite: false,
+    serverWrites,
+    unavailableReason:
+      connectedEnvironments.length > 0
+        ? null
+        : m(msg("Connect the selected environments to change these settings.")),
+  };
+}
+
+function writeWasDropped(
+  value: unknown,
+  before: unknown,
+  saved: unknown,
+  currentKey?: string,
+  parentKey?: string,
+): boolean {
   if (value === null) return before != null && Equal.equals(saved, before);
   if (isPlainObject(value) && !Array.isArray(before) && !Array.isArray(saved)) {
+    const entries = Object.entries(value);
+    if (parentKey === "delegateRoles" && entries.length === 0) {
+      return before === undefined && saved === undefined;
+    }
     const field = (source: unknown, key: string) =>
-      isPlainObject(source) ? source[key] : undefined;
-    return Object.entries(value).some(([key, next]) =>
-      writeWasDropped(next, field(before, key), field(saved, key)),
+      isPlainObject(source) && Object.hasOwn(source, key) ? source[key] : undefined;
+    return entries.some(([key, next]) =>
+      writeWasDropped(next, field(before, key), field(saved, key), key, currentKey),
     );
   }
   const unchanged =
@@ -735,6 +789,7 @@ function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | un
       value,
       write.previous[key as keyof ServerSettings],
       saved[key as keyof ServerSettings],
+      key,
     )
       ? [key]
       : [];

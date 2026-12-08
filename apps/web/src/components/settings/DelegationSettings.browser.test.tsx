@@ -12,6 +12,7 @@ import {
   type UnifiedSettings,
 } from "@t3tools/contracts";
 import type { ProjectSettingSource, ProjectSettingSources } from "@t3tools/shared/projectSettings";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -110,7 +111,8 @@ const state = vi.hoisted(() => ({
   mixedKeys: new Set<string>(),
   rejectWithReason: null as string | null,
   rejectAfterSelectChecks: 0,
-  updateSettings: vi.fn<(patch: ScopedSettingsPatch) => void>(),
+  updateSettings: vi.fn<(patch: ScopedSettingsPatch) => Promise<boolean>>(),
+  resetRoleModel: vi.fn<(roleId: string) => Promise<boolean>>(),
   clearScopedSettings: vi.fn<(keys: readonly string[]) => void>(),
   toastAdd: vi.fn(),
 }));
@@ -130,6 +132,7 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
     state.scopeKind === "project" ? "project" : "environment") as never,
   useScopedSettingsWriteAllowed: () => true,
   useUpdateScopedSettings: (() => state.updateSettings) as never,
+  useResetDelegateRoleModel: (() => state.resetRoleModel) as never,
   useClearScopedSettings: (() => state.clearScopedSettings) as never,
   useClearProjectOverrides: (() => vi.fn()) as never,
 }));
@@ -336,39 +339,20 @@ async function setup(options?: {
   state.updateSettings.mockReset();
   state.updateSettings.mockImplementation((patch) => {
     if ("defaultDelegateModelSelection" in patch) {
-      state.settings = {
-        ...state.settings,
-        defaultDelegateModelSelection: patch.defaultDelegateModelSelection ?? null,
-      };
       state.mixedKeys.delete("defaultDelegateModelSelection");
     }
-    if (patch.delegateRoles !== undefined) {
-      const next = { ...state.settings.delegateRoles };
-      for (const [role, value] of Object.entries(patch.delegateRoles)) {
-        if (value === null || value === undefined) {
-          delete next[role];
-        } else {
-          const existing = Object.hasOwn(next, role) ? { ...next[role] } : {};
-          if (value.enabled !== undefined) existing.enabled = value.enabled;
-          if (value.description !== undefined) {
-            if (value.description === null) delete existing.description;
-            else existing.description = value.description;
-          }
-          if (value.prompt !== undefined) {
-            if (value.prompt === null || value.prompt.trim() === "") delete existing.prompt;
-            else existing.prompt = value.prompt;
-          }
-          if (value.modelSelection !== undefined) {
-            if (value.modelSelection === null) delete existing.modelSelection;
-            else existing.modelSelection = value.modelSelection;
-          }
-          next[role] = existing;
-        }
-      }
-      state.settings = { ...state.settings, delegateRoles: next };
-    }
+    state.settings = {
+      ...state.settings,
+      ...applyServerSettingsPatch(state.settings, patch),
+    };
     rerenderState();
+    return Promise.resolve(true);
   });
+
+  state.resetRoleModel.mockReset();
+  state.resetRoleModel.mockImplementation((roleId) =>
+    state.updateSettings({ delegateRoles: { [roleId]: { modelSelection: null } } }),
+  );
 
   state.clearScopedSettings.mockReset();
   state.clearScopedSettings.mockImplementation((keys) => {
@@ -654,27 +638,5 @@ describe("DelegationSettings", () => {
     await expect
       .element(implRow.getByRole("switch", { name: "Enable Implementer role" }))
       .toHaveAttribute("aria-checked", "true");
-  });
-
-  it("tolerates null prompts and prototype-named roles", async () => {
-    await using _screen = await setup({
-      delegateRoles: {
-        constructor: { modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" } },
-        reviewer: { prompt: null },
-      },
-    });
-
-    const reviewerRow = page.elementLocator(document.getElementById("delegate-role-reviewer")!);
-    await expect
-      .element(reviewerRow.getByRole("button", { name: "Reviewer model" }))
-      .toHaveTextContent("Inherit from default");
-
-    const protoRow = page.elementLocator(document.getElementById("delegate-role-constructor")!);
-    await expect
-      .element(protoRow.getByRole("button", { name: "constructor model" }))
-      .toHaveTextContent("GPT-5.4");
-
-    await userEvent.click(reviewerRow.getByRole("button", { name: "Edit Reviewer instructions" }));
-    await expect.element(reviewerRow.getByLabelText("Reviewer prompt")).toHaveValue("");
   });
 });
