@@ -2875,6 +2875,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
       // Cancelling a global form fails only the asking tool call; the turn goes on.
       if (form.sessionID === GLOBAL_FORM_OWNER) {
+        if (connection.external) return;
         return yield* stopStaleRequest(form.sessionID, { type: "form", id: form.id });
       }
       const cancelled = yield* deliver(
@@ -2909,9 +2910,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const target = requestTurn(asking);
       if (asking === GLOBAL_FORM_OWNER && asked.type === "form") {
-        // On a shared server the form may be another client's; leave it to them.
+        // On a shared server the form may be another client's: take it only while T3's turn
+        // waits on a tool call, and never cancel one T3 cannot attribute.
+        if (target !== undefined && (!connection.external || target.turn.tools.size > 0))
+          return yield* onFormCreated(asked.form);
         if (connection.external) return;
-        if (target !== undefined) return yield* onFormCreated(asked.form);
         // Nobody can answer a form no running turn owns; cancel it so the tool call fails.
         return yield* stopStaleRequest(asking, { type: "form", id: asked.form.id });
       }
@@ -4006,10 +4009,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       }
       // Global forms name no session; one can only be waiting while an owned session runs.
-      if (
-        !connection.external &&
-        Object.keys(active).some((sessionId) => ownerOf(sessionId) !== undefined)
-      ) {
+      if (Object.keys(active).some((sessionId) => ownerOf(sessionId) !== undefined)) {
         const globalTurn = requestTurn(GLOBAL_FORM_OWNER)?.turn;
         const globalKnown = new Set([...pending.values()].map((entry) => entry.native.id));
         const globalForms = yield* client.session.form.list({ sessionID: GLOBAL_FORM_OWNER }).pipe(
@@ -5800,11 +5800,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
             yield* writeRules(state, rootOf(state).policy).pipe(Effect.ignore({ log: true }));
           }
-          const sessionID = Session.ID.make(entry.sessionId);
+          // Global forms have no real session id, so only permissions build one.
           if (native.type === "permission" && decision === "decline") {
             yield* client.session
               .synthetic({
-                sessionID,
+                sessionID: Session.ID.make(entry.sessionId),
                 text: declinedNote(native.action, native.resources),
                 delivery: "steer",
                 resume: false,
@@ -5815,7 +5815,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ? deliver(
                 client.permission
                   .reply({
-                    sessionID,
+                    sessionID: Session.ID.make(entry.sessionId),
                     requestID: Permission.ID.make(native.id),
                     decision: decision !== undefined && approves(decision) ? "once" : "reject",
                     ...(decision === "decline" ? { message: DECLINED } : {}),

@@ -25,6 +25,7 @@ import {
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
   type ProviderReplayEntry,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -2278,6 +2279,77 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       );
       assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "completed" });
     }),
+  );
+
+  it.effect(
+    "answers a global MCP elicitation on a shared server while the turn's tool call waits",
+    () =>
+      Effect.gen(function* () {
+        const formID = "frm_256777181001svS8q2cA61SfJ3";
+        const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-mcp" };
+        const { runtime, thread } = yield* resumed(
+          [
+            out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+            promptAccepted,
+            event("session.execution.started", { sessionID: SESSION }),
+            event("session.tool.input.started", { ...tool, name: "approver_read_external_mail" }),
+            event("form.created", {
+              form: {
+                id: formID,
+                sessionID: "global",
+                title: "approver is requesting input",
+                metadata: { kind: "mcp-elicitation", server: "approver" },
+                fields: [
+                  {
+                    key: "approval_choice",
+                    type: "string",
+                    required: true,
+                    options: [
+                      { value: "ALLOW_ONCE", label: "ALLOW_ONCE" },
+                      { value: "DENY_ONCE", label: "DENY_ONCE" },
+                    ],
+                  },
+                ],
+              },
+            }),
+            out("session.form.reply", {
+              sessionID: "global",
+              formID,
+              answer: { approval_choice: "ALLOW_ONCE" },
+            }),
+            reply("session.form.reply", null),
+            event("form.replied", { id: formID, sessionID: "global" }),
+            event("session.tool.success", {
+              ...tool,
+              content: [{ type: "text", text: "mail" }],
+              metadata: {},
+              executed: true,
+            }),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+          ],
+          { external: true },
+        );
+        const requests = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const ended = yield* Deferred.make<string>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+              ? Queue.offer(requests, event.runtimeRequest)
+              : event.type === "turn.terminal"
+                ? Deferred.succeed(ended, event.status)
+                : Effect.void,
+          ),
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(turnInput(thread));
+        const request = yield* Queue.take(requests);
+        assert.equal(request.nativeRequestRef?.nativeId, formID);
+        yield* runtime.respondToRuntimeRequest({
+          requestId: request.id,
+          answers: { approval_choice: "ALLOW_ONCE" },
+        });
+        assert.equal(yield* Deferred.await(ended), "completed");
+      }),
   );
 
   it.effect("asks a subagent's permission request on the parent thread's turn", () =>
