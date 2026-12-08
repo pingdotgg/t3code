@@ -17,6 +17,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
+import { prodOrgPolicyUrl } from "./api.ts";
+
 /** Every sandbox this worker wakes lives in the Daytona project its API key belongs to. */
 const PROVIDER_INSTANCE_ID = "plana-daytona";
 
@@ -27,9 +29,6 @@ const SANDBOX_PROCESS_ENV_NAMES = [
   "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
   "T3CODE_HOSTED_APP_URL",
   "T3CODE_WORKSPACE_MCP_TOKEN",
-  // The org's policy endpoint and an org-scoped read token; without them the sandbox runs unmanaged.
-  "T3CODE_POLICY_URL",
-  "T3CODE_POLICY_TOKEN",
   // Demo defaults: one shared Claude key, and a tailnet key so the sandbox reaches Executor.
   "ANTHROPIC_API_KEY",
   "PLANA_TAILSCALE_AUTHKEY",
@@ -40,6 +39,7 @@ const SANDBOX_PROCESS_ENV_NAMES = [
 /**
  * Creates an account's sandbox on sign-in when `PLANA_SANDBOX_PROVISIONING` is `on` and
  * `T3CODE_RELAY_URL` names the relay the sandbox links to. Otherwise the worker only wakes.
+ * Every sandbox it creates polls `PLANA_SANDBOX_ORG_ID`'s policy from the production policy API.
  */
 const makeProvisionerLayer = Effect.gen(function* () {
   const provisioning = yield* Config.option(Config.String("PLANA_SANDBOX_PROVISIONING"));
@@ -52,10 +52,19 @@ const makeProvisionerLayer = Effect.gen(function* () {
     return Layer.empty;
   }
   const image = yield* Config.option(Config.NonEmptyString("PLANA_SANDBOX_IMAGE"));
-  const orgId = yield* Config.NonEmptyString("PLANA_SANDBOX_ORG_ID").pipe(
-    Config.withDefault("plana"),
-  );
-  const processEnv: Record<string, string> = {};
+  const orgId = yield* Config.option(Config.NonEmptyString("PLANA_SANDBOX_ORG_ID"));
+  // The org's read token from PLANA_POLICY_ORG_TOKENS, never PLANA_POLICY_READ_TOKEN, which
+  // reads every org's policy.
+  const policyToken = yield* Config.option(Config.Redacted("PLANA_SANDBOX_POLICY_TOKEN"));
+  if (Option.isNone(orgId) || Option.isNone(policyToken)) {
+    return yield* Effect.die(
+      "PLANA_SANDBOX_PROVISIONING is on, so set PLANA_SANDBOX_ORG_ID and PLANA_SANDBOX_POLICY_TOKEN (that org's read token from PLANA_POLICY_ORG_TOKENS); without them new sandboxes would run unmanaged",
+    );
+  }
+  const processEnv: Record<string, string> = {
+    T3CODE_POLICY_URL: prodOrgPolicyUrl(orgId.value),
+    T3CODE_POLICY_TOKEN: Redacted.value(policyToken.value),
+  };
   for (const name of SANDBOX_PROCESS_ENV_NAMES) {
     const value = yield* Config.option(Config.Redacted(name));
     if (Option.isSome(value)) {
@@ -64,7 +73,7 @@ const makeProvisionerLayer = Effect.gen(function* () {
   }
   return DaytonaV2SandboxBootstrap.layerProvisioner({
     providerInstanceId: PROVIDER_INSTANCE_ID,
-    orgId,
+    orgId: orgId.value,
     relayUrl: relayUrl.value,
     processEnv,
     ...(Option.isSome(image) ? { image: image.value } : {}),

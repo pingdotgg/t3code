@@ -13,6 +13,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import { makeClerkTokenVerifier } from "./clerkAuth.ts";
 import * as PlanaDbResources from "./db.ts";
 import { layer as policyHttpLayer, type OrgScopedTokens } from "./http.ts";
+import { POLICY_PROD_DOMAIN } from "./api.ts";
 import { PlanaDb, PolicyKek, layerPostgres } from "./service.ts";
 
 export class PolicyApi extends Cloudflare.Worker<PolicyApi, {}>()("PlanaPolicyApi") {}
@@ -55,7 +56,7 @@ export const layer = PolicyApi.make(
       name: stage === "prod" ? "plana-policy-api" : `plana-policy-api-${stage}`,
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
-      ...(stage === "prod" ? { domain: "policy.planasolutions.ai", workersDev: false } : {}),
+      ...(stage === "prod" ? { domain: POLICY_PROD_DOMAIN, workersDev: false } : {}),
     })),
   ),
   Effect.gen(function* () {
