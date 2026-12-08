@@ -70,10 +70,16 @@ const SHELL_AND_INTERPRETER_EXECUTABLES = new Set<string>([
   "powershell_ise",
   "wt",
   "conhost",
+  "openconsole",
+  "pyw",
+  "sh",
+  "git-bash",
+  "mintty",
 ]);
 
-// Versioned interpreters such as python3 or python3.14w.
-const VERSIONED_PYTHON_RE = /^pythonw?\d+(?:\.\d+)*w?$/;
+// Versioned interpreters and WSL distro launchers: python3.14t, py3, ubuntu2204, kali.
+const VERSIONED_INTERPRETER_RE =
+  /^(?:(?:pythonw?|pyw?)\d+(?:\.\d+)*[wt]?|(?:ubuntu|debian|kali)\d*(?:\.\d+)*)$/;
 
 // Windows runs these through a shell or script host even with shell=False.
 const SCRIPT_EXTENSIONS = new Set<string>([
@@ -90,9 +96,13 @@ const SCRIPT_EXTENSIONS = new Set<string>([
   "hta",
 ]);
 
-// Start Menu display names of shells, terminals and interpreters.
+// Whole Start Menu names of shells, terminals and interpreters: refused.
 const SHELL_APP_NAME_RE =
-  /\b(?:command prompt|cmd|powershell|pwsh|terminal|python\d*(?:\.\d+)*|node(?:\.js)?|bash|wsl|ubuntu|debian|kali|git bash)\b/i;
+  /^(?:command prompt|cmd|(?:windows )?powershell(?: ise)?(?: \d+(?:\.\d+)*)?(?: \((?:x86|x64)\))?|pwsh|(?:windows )?terminal(?: preview)?|python(?: \d+(?:\.\d+)*)?(?: \([^)]*\))?|idle(?: \([^)]*\))?|node(?:\.js)?(?: command prompt)?|git bash|bash|wsl|ubuntu(?: \d+(?:\.\d+)*)?(?: lts)?|debian|kali(?: linux)?|anaconda (?:powershell )?prompt(?: \([^)]*\))?|developer (?:command prompt|powershell) for vs(?: \d+)?)$/i;
+
+// Names that only mention one: asked, so ordinary apps like "Python Docs" stay usable.
+const SHELL_LIKE_APP_NAME_RE =
+  /\b(?:prompt|cmd|powershell|pwsh|terminal|console|shell|python|idle|node|bash|wsl|ubuntu|debian|kali)/i;
 
 // Windows-MCP's flags are `bool | str`; only an explicit false-like value turns one off.
 const FALSE_FLAG_STRINGS = new Set<string>(["", "false", "0", "no", "off"]);
@@ -147,9 +157,9 @@ const stripQuotes = (value: string): string => {
   return trimmed;
 };
 
-// Windows ignores trailing dots and spaces, so `cmd.exe.` still runs cmd.exe.
+// Windows ignores trailing dots and spaces (`cmd.exe.`) and accepts drive-relative paths (`C:cmd.exe`).
 const basename = (value: string): string => {
-  const cleaned = stripQuotes(value);
+  const cleaned = stripQuotes(value).replace(/^[a-z]:/i, "");
   const slashIndex = Math.max(cleaned.lastIndexOf("/"), cleaned.lastIndexOf("\\"));
   const base = slashIndex >= 0 ? cleaned.slice(slashIndex + 1) : cleaned;
   return base.replace(/[. ]+$/, "");
@@ -209,7 +219,8 @@ function isFlagOn(value: unknown): boolean {
 
 function isShellOrInterpreter(executable: string): boolean {
   const name = normalizeExecutableBaseName(executable);
-  if (SHELL_AND_INTERPRETER_EXECUTABLES.has(name) || VERSIONED_PYTHON_RE.test(name)) return true;
+  if (SHELL_AND_INTERPRETER_EXECUTABLES.has(name) || VERSIONED_INTERPRETER_RE.test(name))
+    return true;
   const base = basename(executable).toLowerCase();
   const dotIndex = base.lastIndexOf(".");
   return dotIndex > 0 && SCRIPT_EXTENSIONS.has(base.slice(dotIndex + 1));
@@ -230,7 +241,7 @@ function classifyCall(tool: string, args: Record<string, unknown>): RiskClass {
     return "unknown";
   }
   if (tool === "App") {
-    const mode = stringArg(args, "mode")?.toLowerCase();
+    const mode = stringArg(args, "mode")?.toLowerCase() ?? "launch";
     if (mode === "switch" || mode === "resize" || mode === "launch") return "launch";
     if (mode === "launch_executable") return "floor-only";
     return "unknown";
@@ -283,13 +294,28 @@ export function decide(rawInput: DecideInput): Decision {
   }
 
   // Rule 6 also covers App(mode=launch), which resolves `name` through the Start Menu.
-  const appName = input.tool === "App" ? stringArg(input.args, "name") : undefined;
-  if (appName !== undefined && (isShellOrInterpreter(appName) || SHELL_APP_NAME_RE.test(appName))) {
+  // Windows-MCP matches that name fuzzily, so D3 must resolve the real target before calling here.
+  const launchAppName =
+    input.tool === "App" && (mode ?? "launch") === "launch"
+      ? stringArg(input.args, "name")?.trim()
+      : undefined;
+  if (
+    launchAppName !== undefined &&
+    (isShellOrInterpreter(launchAppName) || SHELL_APP_NAME_RE.test(launchAppName))
+  ) {
     return {
       kind: "refuse",
       class: riskClass,
       floorRule: "shell_or_interpreter",
-      reason: `Launching shell or interpreter "${normalizeExecutableBaseName(appName)}" is refused.`,
+      reason: `Launching shell or interpreter "${launchAppName}" is refused.`,
+    };
+  }
+  if (launchAppName !== undefined && SHELL_LIKE_APP_NAME_RE.test(launchAppName)) {
+    return {
+      kind: "ask",
+      class: riskClass,
+      floorRule: "shell_like_app",
+      reason: `"${launchAppName}" may be a shell or interpreter and requires approval.`,
     };
   }
 

@@ -412,16 +412,83 @@ describe("vanator/policy/classify", () => {
       "page.hta",
       "C:\\Windows\\System32\\cmd.exe.",
       "powershell.exe . ",
+      "C:cmd.exe",
+      "E:python.exe",
+      "C:\\Windows\\pyw.exe",
+      "C:\\Python314\\python3.14t.exe",
+      "C:\\Program Files\\Git\\git-bash.exe",
+      "C:\\Program Files\\Git\\usr\\bin\\sh.exe",
+      "ubuntu.exe",
+      "ubuntu2204.exe",
+      "kali.exe",
     ] as const;
 
     const refusedLaunchNames = [
       "cmd",
       "Command Prompt",
       "Windows PowerShell",
+      "Windows PowerShell ISE",
       "Terminal",
+      "Windows Terminal",
       "Python 3.14",
+      "Python 3.14 (64-bit)",
+      "IDLE (Python 3.14 64-bit)",
+      "Node.js command prompt",
       "Ubuntu",
+      "Ubuntu 22.04 LTS",
+      "Git Bash",
+      "Developer Command Prompt for VS 2022",
     ] as const;
+
+    const askedLaunchNames = [
+      "Terminal Server Client",
+      "Node-RED",
+      "Python Docs",
+      "Python 3.14 Manuals (64-bit)",
+    ] as const;
+
+    it.each(askedLaunchNames)(
+      "rule 6: App(mode=launch, name=%j) that only mentions a shell asks at full",
+      (name) => {
+        const result = decide(
+          base({
+            tool: "App",
+            args: { mode: "launch", name },
+            target: { processName: "explorer" },
+            level: "full",
+          }),
+        );
+        expect(result.kind).toBe("ask");
+        expect(result.floorRule).toBe("shell_like_app");
+      },
+    );
+
+    it.each(["switch", "resize"])(
+      "rule 6: App(mode=%s) on a shell-named window is not refused",
+      (mode) => {
+        const result = decide(
+          base({
+            tool: "App",
+            args: { mode, name: "index.js" },
+            target: { processName: "code" },
+            level: "full",
+          }),
+        );
+        expect(result.kind).toBe("allow");
+      },
+    );
+
+    it("rule 6: App with no mode defaults to launch, as in Windows-MCP", () => {
+      const result = decide(
+        base({
+          tool: "App",
+          args: { name: "cmd" },
+          target: { processName: "explorer" },
+          level: "full",
+        }),
+      );
+      expect(result.kind).toBe("refuse");
+    });
 
     it.each(refusedLaunchNames)("rule 6: App(mode=launch, name=%j) is refused at full", (name) => {
       const result = decide(

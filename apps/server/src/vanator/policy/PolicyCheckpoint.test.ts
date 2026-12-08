@@ -471,6 +471,34 @@ describe("PolicyCheckpoint", () => {
         expect(result.allowed).toBe(false);
         const statuses = (yield* Ref.get(harness.dispatched)).map((entry) => entry.approvalStatus);
         expect(statuses).toEqual(["pending", "cancelled"]);
+
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<{ readonly approver: string; readonly outcome: string }>`
+          SELECT approver, outcome FROM desktop_actions
+        `;
+        expect(rows).toEqual([{ approver: "none", outcome: "declined" }]);
+      }).pipe(Effect.provide(harness.fullLayer));
+    }),
+  );
+
+  it.effect("names the executable on a launch_executable card", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      yield* Effect.gen(function* () {
+        const checkpoint = yield* PolicyCheckpoint.PolicyCheckpoint;
+        const fiber = yield* checkpoint
+          .authorize({
+            threadId: THREAD_ID,
+            runId: RUN_ID,
+            nodeId: NODE_ID,
+            tool: "app",
+            args: { mode: "launch_executable", executable: "C:\\Tools\\viewer.exe" },
+          })
+          .pipe(Effect.forkChild);
+
+        const card = yield* Deferred.await(harness.pendingSignal);
+        expect(card.summary).toContain("C:\\Tools\\viewer.exe");
+        yield* Fiber.interrupt(fiber);
       }).pipe(Effect.provide(harness.fullLayer));
     }),
   );

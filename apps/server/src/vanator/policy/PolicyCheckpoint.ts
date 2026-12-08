@@ -78,14 +78,15 @@ function nonEmptyString(value: unknown): string | undefined {
 /** Builds a card summary that never exposes typed or clipboard text (character count only). */
 function buildApprovalSummary(tool: string, args: Record<string, unknown>, reason: string): string {
   const mode = nonEmptyString(args.mode)?.toLowerCase();
+  const toolName = tool.toLowerCase();
   if (
-    (tool === "Type" || (tool === "Clipboard" && mode === "set")) &&
+    (toolName === "type" || (toolName === "clipboard" && mode === "set")) &&
     typeof args.text === "string"
   ) {
     const count = args.text.length;
     return `${reason} (${count} ${count === 1 ? "character" : "characters"})`;
   }
-  const executable = tool === "App" ? nonEmptyString(args.executable) : undefined;
+  const executable = toolName === "app" ? nonEmptyString(args.executable) : undefined;
   return executable === undefined ? reason : `${reason} (${executable})`;
 }
 
