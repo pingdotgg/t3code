@@ -788,6 +788,115 @@ describe("OrchestratorMcpService", () => {
       }),
   );
 
+  it.effect("cancels a task that task_status reports running on an unheld queued run", () =>
+    Effect.gen(function* () {
+      const parentThreadId = ThreadId.make("thread:mcp-pending-queued-parent");
+      const childThreadId = ThreadId.make("thread:mcp-pending-queued-child");
+      const taskId = NodeId.make("node:mcp-pending-queued-task");
+      const queuedRunId = RunId.make("run:mcp-pending-queued-scheduled");
+      const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+      const parentProjection = {
+        thread: { id: parentThreadId },
+        runs: [],
+        contextTransfers: [],
+        subagents: [
+          {
+            id: taskId,
+            threadId: parentThreadId,
+            origin: "app_owned",
+            childThreadId,
+            driver: "codex",
+            model: "gpt-5.6-terra",
+            status: "running",
+            result: null,
+            completionDelivery: { state: "pending" },
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+      // The task's own run failed; a scheduled task's run, not the task's, waits unheld behind it.
+      const childProjection = {
+        thread: { id: childThreadId, title: "Child" },
+        runs: [
+          {
+            id: RunId.make("run:mcp-pending-queued-child"),
+            ordinal: 1,
+            status: "failed",
+            startedAt: DateTime.makeUnsafe("2026-10-03T10:00:00Z"),
+            completedAt: DateTime.makeUnsafe("2026-10-03T10:05:00Z"),
+          },
+          { id: queuedRunId, ordinal: 2, status: "queued", startedAt: null },
+        ],
+        contextTransfers: [],
+        messages: [],
+        subagents: [],
+        providerThreads: [],
+        providerTurns: [],
+        runtimeRequests: [],
+        turnItems: [],
+      } as unknown as OrchestrationV2ThreadProjection;
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: (threadId) =>
+            Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
+          getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+          listAppOwnedChildThreadIds: () => Effect.succeed([]),
+          delegatedTaskResultPending: () => Effect.succeed(false),
+          stopDelegatedTasks: () => Effect.void,
+          cancelDelegatedTask: ({ command }) =>
+            Ref.update(dispatched, (commands) => [...commands, command]),
+          dispatch: (command) =>
+            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+              Effect.as({} as never),
+            ),
+        }),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      const scope: McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:mcp-pending-queued"),
+        requestNamespace: "provider-session:mcp-pending-queued",
+        thread: {
+          threadId: parentThreadId,
+          providerSessionId: "provider-session:mcp-pending-queued",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const status = yield* service.taskStatus(scope, taskId);
+        assert.equal(status.status, "running");
+        assert.isTrue(status.hasPendingChildRuns);
+
+        const cancelled = yield* service
+          .cancelTask(scope, { taskId, clientRequestId: "cancel-pending-queued" })
+          .pipe(Effect.result);
+        assert.isTrue(
+          Result.isSuccess(cancelled),
+          Result.isFailure(cancelled) ? cancelled.failure.message : undefined,
+        );
+        assert.deepEqual(
+          (yield* Ref.get(dispatched)).flatMap((command) =>
+            command.type === "thread.stop" ? [command.threadId] : [],
+          ),
+          [childThreadId],
+        );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+    }),
+  );
+
   it.effect("returns cancel requested when post-stop disposal fails", () =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-cancel-dispose-failed-parent");
