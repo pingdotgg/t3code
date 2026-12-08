@@ -81,7 +81,8 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
                 hidden,
               )
         }
-        selectedColor={colors["--color-primary"]}
+        // Halo's iPhone bar marks the open tab with its glass pill, like the system apps.
+        selectedColor={colors[HALO_PHONE_TABS ? "--color-foreground" : "--color-primary"]}
         appearance={colorScheme}
         showsCompose={onCompose !== undefined}
         compact={compact}

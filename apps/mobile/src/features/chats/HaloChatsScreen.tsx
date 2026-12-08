@@ -3,7 +3,7 @@ import { CommonActions, useNavigation } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
-import { Pressable, type TextInputInstance, View } from "react-native";
+import { Pressable, type TextInputInstance, useWindowDimensions, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -43,6 +43,7 @@ export function HaloChatsScreen() {
   // Hidden for the whole keyboard animation, since the workspace's clearance follows the keyboard.
   const keyboardShown = useKeyboardState((keyboard) => keyboard.height > 0);
   const barInset = useBarInset();
+  const { width } = useWindowDimensions();
   const projects = useProjects();
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -135,6 +136,8 @@ export function HaloChatsScreen() {
         value={workspace ? { ...workspace, bottomClearance: barClearance } : null}
       >
         <WorkspaceThreadSidebar
+          // The phone layout has no list pane width, and the column sizes itself from this.
+          width={width}
           visible
           showProjectGroups
           phoneDrawer
