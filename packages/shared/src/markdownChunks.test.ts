@@ -421,6 +421,30 @@ describe("chunked Markdown footnotes", () => {
     expect(findFootnoteRefChunkIndex(footnotes!, 1, 3)).toBeNull();
   });
 
+  it("keeps a footnote line that starts with inline double-dollar math in its definition", () => {
+    const filler = "Filler words here. ".repeat(300);
+    const text = `Body ref[^1].\n\n${filler}\n\n[^1]: Footnote one\n$$x = 1$$ continues the note.\n`;
+
+    const { chunks, definitions, footnotes } = splitMarkdown(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes!.definitions).toBe("[^1]: Footnote one\n$$x = 1$$ continues the note.");
+    expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toContain(
+      "$$x = 1$$ continues the note.",
+    );
+  });
+
+  it.each(["[^1]: # Heading", "[^1]: Footnote one\n    # Heading"])(
+    "leaves an inline double-dollar math paragraph after a footnote ending in a heading in the body: %j",
+    (definition) => {
+      const filler = "Filler words. ".repeat(500);
+      const text = `Body ref[^1].\n\n${filler}\n\n${definition}\n$$x = 1$$ body reference[^2].\n\n[^2]: Second note.\n`;
+
+      const { footnotes } = splitMarkdown(text);
+      expect(footnotes!.chunkRefs).toEqual([["1"], ["2"]]);
+      expect(footnotes!.definitions).toBe(`${definition}\n\n[^2]: Second note.`);
+    },
+  );
+
   it("keeps task list offsets exact when footnote seed prefix is prepended", () => {
     const filler = Array.from({ length: 40 }, (_, i) => `Section ${i} ${"x".repeat(120)}`).join(
       "\n\n",
