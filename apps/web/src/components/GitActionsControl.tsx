@@ -1516,20 +1516,26 @@ function CheckoutGitActionsControl({
                   {changesBaseLabel}
                 </SharedTooltipTrigger>
               ) : null}
-              <span className="ms-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums">
+              <span
+                role="group"
+                aria-label={gt`${{ additions: changesTotals.insertions }} additions, ${{ deletions: changesTotals.deletions }} deletions`}
+                className="ms-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums"
+              >
                 <span
+                  aria-hidden="true"
                   className={
-                    changesTotals?.insertions ? "text-diff-addition" : "text-muted-foreground"
+                    changesTotals.insertions ? "text-diff-addition" : "text-muted-foreground"
                   }
                 >
-                  +{formatDiffCount(changesTotals?.insertions ?? 0)}
+                  +{formatDiffCount(changesTotals.insertions)}
                 </span>
                 <span
+                  aria-hidden="true"
                   className={
-                    changesTotals?.deletions ? "text-diff-deletion" : "text-muted-foreground"
+                    changesTotals.deletions ? "text-diff-deletion" : "text-muted-foreground"
                   }
                 >
-                  -{formatDiffCount(changesTotals?.deletions ?? 0)}
+                  -{formatDiffCount(changesTotals.deletions)}
                 </span>
               </span>
             </span>

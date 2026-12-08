@@ -417,7 +417,6 @@ it("names the Changes row's line counts in words for screen readers", async () =
 
   await using _screen = await render(<Panel fixture={fixture} isGitRepo />);
 
-  await page.getByRole("button", { name: "Git action options" }).click();
-  const changes = page.getByRole("menuitem", { name: /^View changes/ });
+  const changes = page.getByRole("button", { name: /^Changes/ });
   await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
 });
