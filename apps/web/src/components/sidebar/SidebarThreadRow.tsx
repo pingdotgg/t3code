@@ -254,6 +254,9 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
 // The compact provider's instance badge hangs 0.1875rem past the icon's right and bottom edges.
 // A clipped line ending in it keeps that much room past its right edge without moving its items.
 const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
+// A wrapped title grows its line downward, so the other items center on its first line, as they
+// do on a one-line title's h-5 line.
+const WRAPPED_TITLE_LINE_CLASS_NAME = "items-start *:min-h-5 *:content-center";
 
 function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
@@ -1753,7 +1756,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         LINE_BADGE_ROOM_CLASS_NAME,
         titleLine === "bottom" &&
           !inFolderVariant &&
-          (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
+          (titleWraps ? cn(titleGrows ? "min-h-5" : "h-10", WRAPPED_TITLE_LINE_CLASS_NAME) : "h-5"),
       )}
     >
       {renderLine("bottom", tokensFor("bottom"))}
@@ -2138,8 +2141,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 the card. */}
             <div
               className={cn(
-                "flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip",
+                "flex min-w-0 flex-1 gap-1.5 overflow-x-clip",
                 LINE_BADGE_ROOM_CLASS_NAME,
+                titleWraps && titleLine === "top" ? WRAPPED_TITLE_LINE_CLASS_NAME : "items-center",
               )}
             >
               {draftIndicator}
@@ -2254,9 +2258,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 "mt-1 flex min-w-0 gap-1.5 overflow-hidden",
                 LINE_BADGE_ROOM_CLASS_NAME,
                 titleWraps && titleLine === "middle"
-                  ? titleGrows
-                    ? "min-h-5 items-start"
-                    : "h-10 items-start"
+                  ? cn(titleGrows ? "min-h-5" : "h-10", WRAPPED_TITLE_LINE_CLASS_NAME)
                   : "h-5 items-center",
               )}
             >
