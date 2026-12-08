@@ -478,6 +478,13 @@ export default defineConfig(({ command, mode }) => {
       tsconfigPaths: true,
       dedupe: ["react", "react-dom"],
     },
+    // Dev Oxc defaults to esnext, so `using` in CommandPalette.tsx reaches Safari
+    // as syntax it cannot parse. The production build already lowers it against
+    // Vite's baseline-widely-available target; use that same list here.
+    // chrome111 is the entry that drops explicit resource management.
+    oxc: {
+      target: ["chrome111", "edge111", "firefox114", "safari16.4", "ios16.4"],
+    },
     experimental: {
       bundledDev,
     },
