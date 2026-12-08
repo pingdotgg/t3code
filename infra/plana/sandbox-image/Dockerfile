@@ -15,7 +15,8 @@ RUN apt-get update \
   && chmod +x "$CLOUDFLARED_PATH" \
   && mkdir -p "$T3_STATE_ROOT"
 COPY t3.tgz /tmp/t3.tgz
-RUN npm install -g /tmp/t3.tgz @anthropic-ai/claude-code @openai/codex \
+# Pinned, so an image rebuild never moves a provider CLI; bump these on purpose.
+RUN npm install -g /tmp/t3.tgz @anthropic-ai/claude-code@2.1.332 @openai/codex@0.174.0 \
   && rm -rf /tmp/t3.tgz /root/.npm
 COPY profile.d/ /etc/profile.d/
 # Daytona runs this on every boot with the sandbox's env, which names everything per sandbox.
