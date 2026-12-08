@@ -868,6 +868,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
     );
   };
+  const canonicalDirectory = (directory: string) =>
+    fs.realPath(directory).pipe(Effect.orElseSucceed(() => directory));
   const isHomeOrAbove = (directory: string) => homeDir !== "" && isInside(directory, homeDir);
   // The nearest enclosing repository below home, else the directory itself.
   const projectRoot = Effect.fn("cloud.boot_service.projectRoot")(function* (directory: string) {
@@ -897,30 +899,28 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }),
   );
   // During an update, the running CLI and a PATH inherited from the service name the runtime
-  // being replaced, possibly through the physical path of a symlinked T3 home. The service and
+  // being replaced, possibly through another spelling of a symlinked T3 home. The service and
   // its agent shells should find the runtime it starts.
-  const realVersionsDir = yield* fs
-    .realPath(versionsDir)
-    .pipe(Effect.orElseSucceed(() => versionsDir));
-  const environmentPath = Array.from(
-    new Set(
-      [
-        ...xmlSafeInstallerDirectories,
-        path.dirname(host.execPath),
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "/usr/bin",
-        "/bin",
-        "/usr/sbin",
-        "/sbin",
-      ].map((directory) =>
-        launcherOwnsVersionsDir(path, versionsDir, directory) ||
-        launcherOwnsVersionsDir(path, realVersionsDir, directory)
-          ? runtimePaths.versionDir
-          : directory,
-      ),
-    ),
-  ).join(":");
+  const realVersionsDir = yield* canonicalDirectory(versionsDir);
+  const pathDirectories = yield* Effect.forEach(
+    [
+      ...xmlSafeInstallerDirectories,
+      path.dirname(host.execPath),
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      "/bin",
+      "/usr/sbin",
+      "/sbin",
+    ],
+    Effect.fn(function* (directory) {
+      return launcherOwnsVersionsDir(path, versionsDir, directory) ||
+        launcherOwnsVersionsDir(path, realVersionsDir, yield* canonicalDirectory(directory))
+        ? runtimePaths.versionDir
+        : directory;
+    }),
+  );
+  const environmentPath = Array.from(new Set(pathDirectories)).join(":");
 
   const windowsVariable = (name: string) =>
     platform === "win32" ? Config.String(name).pipe(Config.withDefault("")) : Config.succeed("");
