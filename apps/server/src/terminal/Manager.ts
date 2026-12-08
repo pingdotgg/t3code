@@ -4332,9 +4332,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             stop();
             detach();
           })),
-      input.afterSequence !== undefined && input.sessionGeneration !== undefined
-        ? { sequence: input.afterSequence, generation: input.sessionGeneration }
-        : undefined,
     ).pipe(
       Effect.map((stop) => () => {
         stop();
@@ -4408,10 +4405,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     // Advanced only by events this stream hands to the socket, so output the queue dropped on
     // overflow stays undelivered and its queries are resent after the resync snapshot.
-    let delivered: DeliveredOutput | undefined =
-      input.afterSequence !== undefined && input.sessionGeneration !== undefined
-        ? { sequence: input.afterSequence, generation: input.sessionGeneration }
-        : undefined;
+    // Not seeded from a reattach cursor: queries a client missed while away are stale by the
+    // time it returns, and a reply would be typed into whatever then reads the PTY.
+    let delivered: DeliveredOutput | undefined;
     // The queries a snapshot resends follow it in the queue, so it counts once the next event
     // leaves; an overflow before then drops them and the next resync sends them again.
     let snapshotted: DeliveredOutput | undefined;

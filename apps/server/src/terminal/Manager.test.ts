@@ -2784,6 +2784,49 @@ it.layer(
       }),
   );
 
+  it.effect("does not resend queries a viewer missed while detached", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const input = openInput();
+      yield* manager.open(input);
+      const process = ptyAdapter.processes[0]!;
+      const emitAndWait = Effect.fnUntraced(function* (data: string) {
+        const seen = yield* Deferred.make<void>();
+        const stop = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === data
+            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData(data);
+        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+      });
+      const attach = Effect.fnUntraced(function* (
+        extra: { readonly afterSequence?: number; readonly sessionGeneration?: string } = {},
+      ) {
+        const events: TerminalAttachStreamEvent[] = [];
+        const stop = yield* manager.attachStream(
+          { ...input, ...extra },
+          (event) => Effect.sync(() => events.push(event)),
+          undefined,
+          "viewer",
+        );
+        stop();
+        return events;
+      });
+
+      yield* emitAndWait("hello\n");
+      const [first] = yield* attach();
+      if (first?.type !== "snapshot") throw new Error("Expected snapshot");
+      yield* emitAndWait("\u001b]11;?\u001b\\$ prompt");
+
+      const events = yield* attach({
+        afterSequence: first.snapshot.sequence!,
+        sessionGeneration: first.snapshot.sessionGeneration!,
+      });
+      expect(events.map((event) => event.type)).toEqual(["snapshot"]);
+    }),
+  );
+
   it.effect(
     "replays only missed output for incremental attach and observe, falling back on reset or eviction",
     () =>
