@@ -902,6 +902,8 @@ function* all(
     else if (!skip.includes(child.name)) yield* all(child, name, skip);
   }
 }
+// Word shows only a field's result; a field nested before its parent's `separate` is part of the
+// parent's code, so its cached result is never displayed either.
 function omitWordFieldCodes(story: XmlNode) {
   const boundaries = [...HIDDEN, "txbxContent"];
   for (const box of all(story, "txbxContent", boundaries)) omitWordFieldCodes(box);
