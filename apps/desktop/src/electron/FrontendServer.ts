@@ -156,6 +156,59 @@ export const openDevFrontend = Effect.fn("desktop.protocol.openDevFrontend")(fun
   };
 });
 
+const proxySigned = Effect.fnUntraced(function* (
+  request: Request,
+  targetUrl: URL,
+  identity: ServerIdentity,
+) {
+  const challenge = NodeCrypto.randomBytes(16).toString("hex");
+  const response = yield* fetchWithTransientRetry(targetUrl.href, {
+    ...frontendRequest,
+    headers: {
+      [DESKTOP_FRONTEND_HEADER]: challenge,
+      accept: request.headers.get("accept") ?? "*/*",
+    },
+  });
+  const { instance, key } = identity;
+  const type = response.headers.get("content-type") ?? "";
+  const signature = response.headers.get(DESKTOP_FRONTEND_PROOF);
+  if (
+    response.redirected ||
+    response.headers.get(DESKTOP_FRONTEND_HEADER) !== instance ||
+    !signature
+  ) {
+    yield* Effect.promise(() => response.body?.cancel().catch(() => {}) ?? Promise.resolve());
+    return new Response(null, { status: 503 });
+  }
+  const bytes = yield* readLimited(response.body);
+  if (!bytes) return new Response(null, { status: 502 });
+  const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+  const proof = frontendProof(
+    challenge,
+    instance,
+    targetUrl.pathname + targetUrl.search,
+    response.status,
+    type,
+    digest,
+  );
+  if (!NodeCrypto.verify(null, proof, key, Buffer.from(signature, "base64url"))) {
+    return new Response(null, { status: 503 });
+  }
+  const viteClient =
+    targetUrl.pathname === "/@vite/client" || targetUrl.pathname === "/bundledDevClient.mjs";
+  const body =
+    viteClient && response.ok
+      ? desktopViteClient(new TextDecoder().decode(bytes), targetUrl)
+      : bytes;
+  return new Response(response.body === null ? null : body, {
+    status: response.status,
+    headers: {
+      "Content-Type": type,
+      "Cache-Control": "no-store",
+    },
+  });
+});
+
 export const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function* (
   request: Request,
   source: ProxySource,
@@ -178,54 +231,7 @@ export const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function*
     ) {
       return new Response(null, { status: 404 });
     }
-    const challenge = NodeCrypto.randomBytes(16).toString("hex");
-    const response = yield* withDeadline(
-      fetchWithTransientRetry(targetUrl.href, {
-        ...frontendRequest,
-        headers: {
-          [DESKTOP_FRONTEND_HEADER]: challenge,
-          accept: request.headers.get("accept") ?? "*/*",
-        },
-      }),
-    );
-    const { instance, key } = source.identity;
-    const type = response.headers.get("content-type") ?? "";
-    const signature = response.headers.get(DESKTOP_FRONTEND_PROOF);
-    if (
-      response.redirected ||
-      response.headers.get(DESKTOP_FRONTEND_HEADER) !== instance ||
-      !signature
-    ) {
-      yield* Effect.promise(() => response.body?.cancel().catch(() => {}) ?? Promise.resolve());
-      return new Response(null, { status: 503 });
-    }
-    const bytes = yield* withDeadline(readLimited(response.body));
-    if (!bytes) return new Response(null, { status: 502 });
-    const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-    const proof = frontendProof(
-      challenge,
-      instance,
-      targetUrl.pathname + targetUrl.search,
-      response.status,
-      type,
-      digest,
-    );
-    if (!NodeCrypto.verify(null, proof, key, Buffer.from(signature, "base64url"))) {
-      return new Response(null, { status: 503 });
-    }
-    const viteClient =
-      targetUrl.pathname === "/@vite/client" || targetUrl.pathname === "/bundledDevClient.mjs";
-    const body =
-      viteClient && response.ok
-        ? desktopViteClient(new TextDecoder().decode(bytes), targetUrl)
-        : bytes;
-    return new Response(response.body === null ? null : body, {
-      status: response.status,
-      headers: {
-        "Content-Type": type,
-        "Cache-Control": "no-store",
-      },
-    });
+    return yield* withDeadline(proxySigned(request, targetUrl, source.identity));
   }
 
   const headers = new Headers(request.headers);
