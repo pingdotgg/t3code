@@ -65,6 +65,7 @@ import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as BoardService from "../board/BoardService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
@@ -325,12 +326,15 @@ const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
 const layerThreadImportProvided = ThreadImportService.layer.pipe(
   Layer.provide(Layer.merge(layerEventSink, layerThreadManagementProvided)),
 );
+const layerThreadIssueProvided = ThreadIssueService.layer.pipe(
+  Layer.provide(layerOrchestratorProvided),
+);
 const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerThreadLaunchProvided,
       layerThreadManagementProvided,
-      ThreadIssueService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
+      layerThreadIssueProvided,
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
   // Layers memoize by reference, so these are the links Settings and agents use.
@@ -342,6 +346,15 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 // Cards are shown from /mcp and answered over WebSocket; one instance serializes both.
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
+);
+const layerBoardProvided = BoardService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+      layerThreadIssueProvided,
+    ).pipe(Layer.provideMerge(layerProjectService)),
+  ),
 );
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
@@ -458,6 +471,7 @@ export const layerProduction = Layer.mergeAll(
   layerThreadLaunchProvided,
   layerThreadImportProvided,
   layerScheduledTaskProvided,
+  layerBoardProvided,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,

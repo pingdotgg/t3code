@@ -25,6 +25,8 @@ const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
 const NESTED_LIST_MARKER = /([-*+]|\d{1,9}[.)])([ \t]+|(?=\r?$))/gy;
 const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
+// `$$x$$ text` is a paragraph that starts with inline math, not a display math block.
+const INLINE_MATH_LINE = /^ {0,3}(\${2,})[^$\r\n].*?(?<!\$)\1(?!\$)(?=[ \t]*[^ \t\r\n])/;
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|\r?$)/i, /<\/(?:script|pre|style|textarea)>/i],
@@ -486,6 +488,11 @@ const TABLE_HTML_OPEN_TAG =
   /<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>/y;
 const TABLE_HTML_CLOSE_TAG = /<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>/y;
 const TABLE_HTML_DECLARATION = /<![A-Za-z][^>]*>/y;
+const INLINE_HTML_SPANS = [
+  ["<!--", "-->"],
+  ["<?", "?>"],
+  ["<![CDATA[", "]]>"],
+] as const;
 
 function isAsciiDigit(ch: string | undefined): boolean {
   return ch !== undefined && ch >= "0" && ch <= "9";
@@ -572,7 +579,7 @@ interface TableMathScanState {
   bracketFailedUntil: number;
 }
 
-function matchTableTexMathEnd(
+function matchTexMathEnd(
   text: string,
   start: number,
   next: "(" | "[",
@@ -648,7 +655,7 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
     if (ch === "\\") {
       const next = text[i + 1];
       if (next === "(" || next === "[") {
-        const closed = matchTableTexMathEnd(text, i, next, mathState);
+        const closed = matchTexMathEnd(text, i, next, mathState);
         if (closed !== -1) {
           i = closed;
           continue;
@@ -766,7 +773,7 @@ function splitTableCells(line: string, math: boolean): string[] {
     if (ch === "\\") {
       const next = trimmed[i + 1];
       if (math && (next === "(" || next === "[") && !isInLiteralRange(i)) {
-        const closed = matchTableTexMathEnd(trimmed, i, next, mathState);
+        const closed = matchTexMathEnd(trimmed, i, next, mathState);
         if (closed !== -1) {
           i = closed;
           continue;
@@ -816,7 +823,7 @@ function indexDollarMathClosers(text: string, singleLine: boolean): ReadonlyMap<
   return closers;
 }
 
-/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML tags and comments, link destinations, and URI autolinks. */
+/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, raw HTML (tags, comments, processing instructions, CDATA, declarations), link destinations, and URI autolinks. */
 function extractFootnoteRefs(
   text: string,
   definedKeys: ReadonlySet<string>,
@@ -827,16 +834,17 @@ function extractFootnoteRefs(
   const refs: string[] = [];
   let dollarMathClosers: ReadonlyMap<number, number> | undefined;
   let texMathState: Pick<TableMathScanState, "parenFailedUntil" | "bracketFailedUntil"> | undefined;
-  let commentUnclosed = false;
+  const unclosedHtmlOpeners = new Set<string>();
+  let lastCloseAngle: number | undefined;
   // Unmatched `[`; a `](` without one is literal text, not the start of a destination.
   let openBrackets = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === "\\") {
       const next = text[i + 1];
-      if (math && tableCell && (next === "(" || next === "[")) {
+      if (math && (next === "(" || next === "[")) {
         texMathState ??= { parenFailedUntil: 0, bracketFailedUntil: 0 };
-        const end = matchTableTexMathEnd(text, i, next, texMathState);
+        const end = matchTexMathEnd(text, i, next, texMathState);
         if (end !== -1) {
           i = end;
           continue;
@@ -892,13 +900,21 @@ function extractFootnoteRefs(
         i = end - 1;
         continue;
       }
-      if (!commentUnclosed && text.startsWith("<!--", i)) {
-        const close = text.indexOf("-->", i + 2);
+      const span = INLINE_HTML_SPANS.find(([open]) => text.startsWith(open, i));
+      if (span && !unclosedHtmlOpeners.has(span[0])) {
+        const close = text.indexOf(span[1], i + 2);
         if (close !== -1) {
-          i = close + 2;
+          i = close + span[1].length - 1;
           continue;
         }
-        commentUnclosed = true;
+        unclosedHtmlOpeners.add(span[0]);
+      }
+      if (!span && i < (lastCloseAngle ??= text.lastIndexOf(">"))) {
+        end = matchStickyAt(TABLE_HTML_DECLARATION, text, i);
+        if (end !== -1) {
+          i = end - 1;
+          continue;
+        }
       }
     }
     if (ch === "[" && text[i + 1] !== "^") openBrackets++;
@@ -1642,7 +1658,7 @@ function splitMarkdownBlocks(
             !skippedContainedFootnote &&
             !BLANK_LINE.test(line) &&
             !QUOTED_BLANK_LINE.test(line) &&
-            !isSpanningBlockOpen(line)
+            (!isSpanningBlockOpen(line) || INLINE_MATH_LINE.test(line))
           ) {
             isBodyLine[lineIndex] =
               ATX_HEADING.test(line) || thematicBreak || setextHeading

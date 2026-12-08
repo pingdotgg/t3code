@@ -1,13 +1,24 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
-import type {
-  EnvironmentId,
-  IssueInvolvement,
-  IssueListState,
-  ProjectId,
+import {
+  ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
+  type EnvironmentId,
+  type IssueInvolvement,
+  type IssueListState,
+  type ProjectId,
 } from "@t3tools/contracts";
-import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
-import { T, useGT, plural, part } from "gt-react";
+import {
+  AtSignIcon,
+  FolderGit2Icon,
+  LayersIcon,
+  ListFilterIcon,
+  PenLineIcon,
+  TagIcon,
+  UserCheckIcon,
+  UserIcon,
+  UsersIcon,
+} from "lucide-react";
+import { msg, T, useGT, plural, part } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -25,7 +36,9 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
+import type { Unresolved } from "~/i18n/messages";
 import { useIssueFilterCandidates } from "~/state/issues";
+import { useDebouncedValue } from "~/state/queries";
 
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 
@@ -41,11 +54,20 @@ import {
   matchesIssueFilterQuery,
 } from "./IssueListFilterPickers.logic";
 
+export const INVOLVEMENT_TABS = [
+  { value: "all", label: msg({ context: "issue filter" })`Everyone`, Icon: UsersIcon },
+  { value: "assigned", label: msg("Assigned to me"), Icon: UserCheckIcon },
+  { value: "authored", label: msg("Opened by me"), Icon: PenLineIcon },
+  { value: "mentioned", label: msg("Mentioning me"), Icon: AtSignIcon },
+] as const satisfies ReadonlyArray<Unresolved<PullRequestFilterOption<IssueInvolvement>>>;
+
 /** Every issue list filter behind one button, as the pull request page keeps its own. */
 export function IssueFiltersMenu(props: {
-  state: IssueListState;
-  stateOptions: ReadonlyArray<PullRequestFilterOption<IssueListState>>;
-  onState: (state: IssueListState) => void;
+  state?: {
+    readonly value: IssueListState;
+    readonly options: ReadonlyArray<PullRequestFilterOption<IssueListState>>;
+    readonly onChange: (state: IssueListState) => void;
+  };
   involvement: IssueInvolvement;
   involvementOptions: ReadonlyArray<PullRequestFilterOption<IssueInvolvement>>;
   onInvolvement: (involvement: IssueInvolvement) => void;
@@ -54,16 +76,18 @@ export function IssueFiltersMenu(props: {
   onLabels: (labels: ReadonlyArray<string>) => void;
   assignee: string | undefined;
   onAssignee: (assignee: string | undefined) => void;
-  projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
-  hiddenProjects: ReadonlySet<string>;
-  onHiddenProjects: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
+  projects?: {
+    readonly all: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
+    readonly hidden: ReadonlySet<string>;
+    readonly onHidden: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
+  };
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const count = [
-    props.state !== "open",
+    props.state !== undefined && props.state.value !== "open",
     props.involvement !== "all",
-    props.hiddenProjects.size > 0,
+    (props.projects?.hidden.size ?? 0) > 0,
     props.assignee,
     ...props.labels,
   ].filter(Boolean).length;
@@ -83,34 +107,37 @@ export function IssueFiltersMenu(props: {
         ) : null}
       </MenuTrigger>
       <MenuPopup align="end" side="bottom">
-        <PullRequestFilterRadioSubmenu
-          label={gt({ context: "issue state filter" })`State`}
-          value={props.state}
-          options={props.stateOptions}
-          onChange={props.onState}
-        />
+        {props.state === undefined ? null : (
+          <PullRequestFilterRadioSubmenu
+            label={gt({ context: "issue state filter" })`State`}
+            value={props.state.value}
+            options={props.state.options}
+            onChange={props.state.onChange}
+          />
+        )}
         <PullRequestFilterRadioSubmenu
           label={gt`Involvement`}
           value={props.involvement}
           options={props.involvementOptions}
           onChange={props.onInvolvement}
         />
-        {props.projects.length > 0 || props.hiddenProjects.size > 0 ? (
-          <ProjectsSubmenu searchable={props.projects.length > PROJECT_SEARCH_THRESHOLD}>
+        {props.projects !== undefined &&
+        (props.projects.all.length > 0 || props.projects.hidden.size > 0) ? (
+          <ProjectsSubmenu searchable={props.projects.all.length > PROJECT_SEARCH_THRESHOLD}>
             <MenuSubTrigger>
               <FolderGit2Icon aria-hidden className="size-3.5" />
               <span className="flex-1">{gt`Projects`}</span>
               <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
-                {props.hiddenProjects.size === 0
+                {props.projects.hidden.size === 0
                   ? gt`All projects`
-                  : gt`${{ hidden: props.hiddenProjects.size }} hidden`}
+                  : gt`${{ hidden: props.projects.hidden.size }} hidden`}
               </span>
             </MenuSubTrigger>
             <MenuSubPopup>
               <ProjectChoices
-                projects={props.projects}
-                hidden={props.hiddenProjects}
-                onChange={props.onHiddenProjects}
+                projects={props.projects.all}
+                hidden={props.projects.hidden}
+                onChange={props.projects.onHidden}
               />
             </MenuSubPopup>
           </ProjectsSubmenu>
@@ -313,13 +340,33 @@ function AssigneeChoices(props: {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const known = useIssueFilterCandidates(props.scopes);
-  const visible = issueFilterAssigneeChoices(known.assignees, props.value, query);
+  const trimmed = query.trim();
+  const searchQuery = trimmed.length <= ISSUE_CANDIDATES_QUERY_MAX_LENGTH ? trimmed : "";
+  const debouncedQuery = useDebouncedValue(searchQuery, 250);
+  const searched = useIssueFilterCandidates(
+    searchQuery.length > 0 && debouncedQuery.length > 0
+      ? known.assigneeSearch.map((target) => ({
+          ...target,
+          input: { ...target.input, query: debouncedQuery },
+        }))
+      : [],
+  );
+  const current = searchQuery.length > 0 && searchQuery === debouncedQuery;
+  const visible = issueFilterAssigneeChoices(
+    known.assignees,
+    props.value,
+    query,
+    current ? searched.assignees : [],
+  );
+  const searching =
+    searchQuery.length > 0 && known.assigneeSearch.length > 0 && (!current || searched.isPending);
+  const error = known.error ?? (current ? searched.error : null);
   return (
     <>
       <MenuSearchInput
         autoFocus
         render={<MenuPrimitive.Input />}
-        busy={known.isPending}
+        busy={known.isPending || searching}
         value={query}
         onChange={(event) => setQuery(event.currentTarget.value)}
         placeholder={gt`Search people`}
@@ -345,7 +392,7 @@ function AssigneeChoices(props: {
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
-        {visible.length === 0 && !known.isPending && known.error !== null ? (
+        {visible.length === 0 && !known.isPending && !searching && error !== null ? (
           <MenuItem disabled>
             <T>The people could not be read</T>
           </MenuItem>

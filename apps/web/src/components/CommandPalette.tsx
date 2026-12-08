@@ -75,6 +75,7 @@ import {
   FolderPlusIcon,
   MessageSquareDashedIcon,
   LinkIcon,
+  KanbanIcon,
   MessageSquareIcon,
   PaletteIcon,
   RotateCcwIcon,
@@ -1890,6 +1891,28 @@ function OpenCommandPaletteDialog(props: {
       icon: <IssueGlyph.issue className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/issues", search: readIssueListPreferences() });
+      },
+    });
+  }
+
+  if (
+    environments.some(
+      (environment) => environment.serverConfig?.environment.capabilities.issues === true,
+    )
+  ) {
+    actionItems.push({
+      kind: "action",
+      value: "action:board",
+      searchTerms: ["board", "kanban"],
+      title: gt`Open board`,
+      icon: <KanbanIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/board",
+          search: activeThread
+            ? { environmentId: activeThread.environmentId, projectId: activeThread.projectId }
+            : {},
+        });
       },
     });
   }
