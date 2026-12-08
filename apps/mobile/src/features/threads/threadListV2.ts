@@ -379,7 +379,8 @@ export function getThreadListV2OrderedSection(input: {
     input.pendingOrder?.section === input.section
       ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
       : null;
-  return applyPendingThreadOrder(ordered, input.section, pending);
+  // Moves plan against the visible order, which keeps group members together.
+  return [...adjacentGroupMembers(applyPendingThreadOrder(ordered, input.section, pending))];
 }
 
 export interface ThreadListV2Item {

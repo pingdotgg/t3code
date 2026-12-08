@@ -57,7 +57,55 @@ export type OrderRow = Pick<
   | "createdAt"
   | "unsettledAt"
   | "pinnedAt"
->;
+> &
+  Partial<Pick<EnvironmentThreadShell, "group">>;
+
+/**
+ * The list keeps a group's members together at its first member's place, so
+ * Move up and Move down step over a whole group instead of one of its rows.
+ */
+function resolveStep(
+  ordered: readonly OrderRow[],
+  movedId: string,
+  direction: ThreadMoveDestination,
+  index = ordered.findIndex((row) => rowId(row) === movedId),
+): { readonly movedId: string; readonly destination: ThreadMoveDestination } | null {
+  if (typeof direction !== "string") return { movedId, destination: direction };
+  if (index < 0) return null;
+  const groupAt = (at: number) => ordered[at]?.group?.id;
+  const lead = (at: number) => {
+    let start = at;
+    while (groupAt(start) !== undefined && groupAt(start - 1) === groupAt(start)) start -= 1;
+    return start;
+  };
+  const group = groupAt(index);
+  if (direction === "up") {
+    if (index === 0) return null;
+    const above = group !== undefined && groupAt(index - 1) === group ? index - 1 : lead(index - 1);
+    const targetId = rowId(ordered[above]!);
+    return above === index - 1
+      ? { movedId, destination: "up" }
+      : { movedId, destination: { targetId, placement: "before" } };
+  }
+  const next = ordered[index + 1];
+  if (next === undefined) return null;
+  if (group !== undefined) {
+    // The group stays at its first member's place: a row moving into the lead takes it.
+    if (groupAt(index + 1) === group)
+      return lead(index) === index
+        ? { movedId: rowId(next), destination: "up" }
+        : { movedId, destination: "down" };
+    return {
+      movedId: rowId(next),
+      destination: { targetId: rowId(ordered[lead(index)]!), placement: "before" },
+    };
+  }
+  let last = index + 1;
+  while (groupAt(last) !== undefined && groupAt(last + 1) === groupAt(last)) last += 1;
+  return last === index + 1
+    ? { movedId, destination: "down" }
+    : { movedId, destination: { targetId: rowId(ordered[last]!), placement: "after" } };
+}
 
 export interface PendingThreadOrder {
   readonly section: "pinned" | "active";
@@ -104,9 +152,11 @@ export function createThreadMovePlanner(input: {
   );
   return (movedId: string, direction: ThreadMoveDestination) => {
     if (!writableIds.has(movedId)) return null;
-    const nextIds = threadOrderAfterMove(orderedIds, movedId, direction);
+    const step = resolveStep(input.ordered, movedId, direction);
+    if (step === null) return null;
+    const nextIds = threadOrderAfterMove(orderedIds, step.movedId, step.destination);
     if (nextIds === null) return null;
-    const assignments = planPinnedReorder({ orderedIds: nextIds, keysById, movedId });
+    const assignments = planPinnedReorder({ orderedIds: nextIds, keysById, movedId: step.movedId });
     return assignments === null ||
       assignments.length === 0 ||
       assignments.some((assignment) => !writableIds.has(assignment.id))
@@ -193,6 +243,16 @@ export function computeThreadMoveAvailability(input: {
     }
     return writes > 0 && unwritableWrites === 0;
   };
+  // Steps over a group write other rows, so they are planned in full; groups are few.
+  const grouped = rows.some((row) => row.group);
+  let planGroupStep: ReturnType<typeof createThreadMovePlanner> | undefined;
+  const groupStepAvailable = (movedId: string, index: number, direction: "up" | "down") => {
+    if (!grouped) return null;
+    const step = resolveStep(rows, movedId, direction, index);
+    if (step !== null && step.movedId === movedId && step.destination === direction) return null;
+    planGroupStep ??= createThreadMovePlanner(input);
+    return planGroupStep(movedId, direction) !== null;
+  };
   for (const row of rows) {
     const movedId = rowId(row);
     const denied = { canMoveUp: false, canMoveDown: false };
@@ -206,6 +266,8 @@ export function computeThreadMoveAvailability(input: {
       continue;
     }
     const adjacentAvailable = (towardUp: boolean): boolean => {
+      const viaGroup = groupStepAvailable(movedId, index, towardUp ? "up" : "down");
+      if (viaGroup !== null) return viaGroup;
       const shifted = index + (towardUp ? -1 : 1);
       if (shifted < 0 || shifted >= orderedIds.length) return false;
       const beforeIndex = towardUp ? index - 2 : index + 1;
@@ -235,8 +297,10 @@ export function createPendingThreadOrder(input: {
   readonly direction: ThreadMoveDestination;
   readonly assignments: readonly { readonly id: string; readonly orderKey: string }[];
 }): PendingThreadOrder {
-  const orderedIds = threadOrderAfterMove(input.ordered.map(rowId), input.movedId, input.direction);
-  if (orderedIds === null) throw new Error("Cannot begin an invalid thread move");
+  const step = resolveStep(input.ordered, input.movedId, input.direction);
+  const orderedIds =
+    step && threadOrderAfterMove(input.ordered.map(rowId), step.movedId, step.destination);
+  if (!orderedIds) throw new Error("Cannot begin an invalid thread move");
   return {
     section: input.section,
     orderedIds,
