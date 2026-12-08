@@ -151,8 +151,9 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
     const rowId = scope.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id");
     if (!rowId) continue;
     for (const run of collectFindRuns(scope)) {
-      for (const offset of findThreadSearchOccurrences(run.text, query)) {
-        const range = findRunRange(run, offset, query.length);
+      const lengths: number[] = [];
+      for (const [index, offset] of findThreadSearchOccurrences(run.text, query, lengths).entries()) {
+        const range = findRunRange(run, offset, lengths[index]!);
         if (!range) continue;
         const occurrence = occurrenceByRowId.get(rowId) ?? 0;
         ranges.push({ rowId, occurrence, range });
