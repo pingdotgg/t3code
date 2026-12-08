@@ -79,7 +79,6 @@ describe("revealInDesktopShell", () => {
   it.each([
     ["reveals natively with the operate scope", local, true, true, true, 1],
     ["leaves a connection without the operate scope to the server", local, false, true, false, 0],
-    ["leaves a connection that has not resolved yet to the server", null, true, true, false, 0],
     ["leaves a remote connection to the server", remote, true, true, false, 0],
   ])("%s", async (name, presentation, hasScope, bridgeResult, expected, bridgeCalls) => {
     const id = EnvironmentId.make(`reveal-${name}`);

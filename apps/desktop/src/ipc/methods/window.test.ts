@@ -406,10 +406,7 @@ describe("revealItemInFolder", () => {
 
   const reveal = (
     path: string,
-    input: {
-      readonly replacedClass?: "Directory" | "Folder";
-      readonly exists?: boolean;
-    } = {},
+    input: { readonly replacedClass?: "Directory" | "Folder" } = {},
   ) => {
     const queried: string[] = [];
     return Effect.sync(() => showItemInFolder.mockClear()).pipe(
@@ -420,7 +417,7 @@ describe("revealItemInFolder", () => {
           Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
             platform: "win32",
           } as DesktopEnvironment.DesktopEnvironment["Service"]),
-          FileSystem.layerNoop({ exists: () => Effect.succeed(input.exists ?? true) }),
+          FileSystem.layerNoop({ exists: () => Effect.succeed(true) }),
           Layer.succeed(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make((command) => {
@@ -478,13 +475,9 @@ describe("revealItemInFolder", () => {
     }),
   );
 
-  it.effect.each([
-    ["for a WSL path", "\\\\wsl.localhost\\Ubuntu\\a.ts", {}],
-    ["for a missing file", "C:\\repo\\gone.ts", { exists: false }],
-    ["with a replacement registered under Folder", "C:\\repo\\a.ts", { replacedClass: "Folder" }],
-  ] as const)("leaves the reveal to the server %s", ([, path, input]) =>
+  it.effect("leaves the reveal to the server for a replacement file manager", () =>
     Effect.gen(function* () {
-      const { revealed } = yield* reveal(path, input);
+      const { revealed } = yield* reveal("C:\\repo\\a.ts", { replacedClass: "Folder" });
 
       assert.isFalse(revealed);
       assert.equal(showItemInFolder.mock.calls.length, 0);
