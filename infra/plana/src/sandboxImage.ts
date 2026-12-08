@@ -1,5 +1,5 @@
 import * as Daytona from "@alchemy.run/daytona";
-import { SANDBOX_REGION } from "@t3tools/sandbox-core/bootstrap/sandboxBlueprint";
+import { SANDBOX_IMAGE_REGION } from "@t3tools/sandbox-core/bootstrap/sandboxBlueprint";
 import { planaSandboxImageBuildArgs } from "@t3tools/sandbox-core/bootstrap/sandboxImage";
 
 /**
@@ -9,5 +9,5 @@ import { planaSandboxImageBuildArgs } from "@t3tools/sandbox-core/bootstrap/sand
 export const PlanaSandboxImage = Daytona.Image("PlanaSandboxImage", {
   context: `${import.meta.dirname}/../sandbox-image`,
   build: { args: planaSandboxImageBuildArgs() },
-  regionId: SANDBOX_REGION,
+  regionId: SANDBOX_IMAGE_REGION,
 });
