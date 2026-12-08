@@ -22839,5 +22839,10 @@
   "dbda6ae6084ee85b": "Computer use is on, but Cua Driver could not restart. Try Setup again.",
   "143cde2e0b8d2e7c": "Setup",
   "3abca8abdc50c25b": "cua driver apps desktop screen click type agents control mac linux windows",
-  "a0809e01f812ef4f": "The save failed. Try again."
+  "a0809e01f812ef4f": "The save failed. Try again.",
+  "30befc98db5c22b7": "Using your computer",
+  "f624d18fa6181f60": "Stop",
+  "e08615e08e925ba9": "Floating computer use preview",
+  "8ee720af9d54a762": "Preview unavailable",
+  "7d057a319b98d72b": "Waiting for the agent…"
 }

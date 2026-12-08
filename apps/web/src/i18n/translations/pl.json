@@ -24766,5 +24766,10 @@
   "dbda6ae6084ee85b": "Sterowanie komputerem jest włączone, ale nie udało się ponownie uruchomić Cua Driver. Spróbuj ponownie przez Konfigurację.",
   "143cde2e0b8d2e7c": "Konfiguracja",
   "3abca8abdc50c25b": "cua driver aplikacje pulpit ekran klikanie pisanie agenci sterowanie komputer mac linux windows",
-  "a0809e01f812ef4f": "Zapisywanie nie powiodło się. Spróbuj ponownie."
+  "a0809e01f812ef4f": "Zapisywanie nie powiodło się. Spróbuj ponownie.",
+  "30befc98db5c22b7": "Agent używa twojego komputera",
+  "f624d18fa6181f60": "Zatrzymaj",
+  "e08615e08e925ba9": "Pływający podgląd sterowania komputerem",
+  "8ee720af9d54a762": "Podgląd niedostępny",
+  "7d057a319b98d72b": "Czekanie na agenta…"
 }

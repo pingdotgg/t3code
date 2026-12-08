@@ -22974,5 +22974,10 @@
   "dbda6ae6084ee85b": "Datoranvändning är på, men Cua Driver kunde inte startas om. Öppna konfigurationen igen.",
   "143cde2e0b8d2e7c": "Konfiguration",
   "3abca8abdc50c25b": "cua driver appar skrivbord skärm klicka skriva agenter styrning datoranvändning mac linux windows",
-  "a0809e01f812ef4f": "Det gick inte att spara. Försök igen."
+  "a0809e01f812ef4f": "Det gick inte att spara. Försök igen.",
+  "30befc98db5c22b7": "Använder din dator",
+  "f624d18fa6181f60": "Stoppa",
+  "e08615e08e925ba9": "Svävande förhandsvisning av datoranvändning",
+  "8ee720af9d54a762": "Förhandsvisning är inte tillgänglig",
+  "7d057a319b98d72b": "Väntar på agenten…"
 }
