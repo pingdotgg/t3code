@@ -195,7 +195,7 @@ export function SidebarThreadGroup(props: {
   canSettle: boolean;
   canPin: boolean;
   /** Pins the threads under the heading, or in Pinned unpins every pinned thread of the group. */
-  onPin: () => void;
+  onPin: (outlineId: string) => void;
   /** Dragging the heading moves the group. */
   draggable: boolean;
   /** The drag left the list, so the heading stays in place. */
@@ -390,7 +390,7 @@ export function SidebarThreadGroup(props: {
           )}
           <MenuSeparator />
           {pinnable ? (
-            <MenuItem disabled={!props.canPin} onClick={props.onPin}>
+            <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
               {section === "pinned" ? <PinOffIcon /> : <PinIcon />}
               {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}
             </MenuItem>
