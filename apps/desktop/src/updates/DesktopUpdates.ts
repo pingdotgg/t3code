@@ -1010,7 +1010,15 @@ export const make = Effect.gen(function* () {
             { concurrency: "unbounded" },
           );
           const reaped = yield* strayAppReaper.reap.pipe(
-            Effect.onInterrupt(() => restartInstallBackends),
+            Effect.onInterrupt(() =>
+              restartInstallBackends.pipe(
+                Effect.flatMap((restartExit) =>
+                  Exit.isFailure(restartExit)
+                    ? logUpdaterError("Cancelled desktop update could not restart every backend.")
+                    : Effect.void,
+                ),
+              ),
+            ),
           );
           if (reaped.outcome === "survivors") {
             return yield* new DesktopUpdateBlockedByStrayAppsError({
