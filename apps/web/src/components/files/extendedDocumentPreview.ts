@@ -111,7 +111,12 @@ function odfStyleHidden(
   return undefined;
 }
 // Writer saves bold, italic, underline and strikethrough as character or paragraph style properties, like RTF's \b, \i, \ul and \strike.
-function odfStyleMarks(styles: Map<string, XmlNode>, family: "text" | "paragraph", name = "") {
+// Impress keeps a shape's text formatting in its drawing (graphic) style, such as the bold Shapes style.
+function odfStyleMarks(
+  styles: Map<string, XmlNode>,
+  family: "text" | "paragraph" | "graphic",
+  name = "",
+) {
   const found: Partial<Record<string, string>> = {};
   let style = styles.get(`auto\n${family}\n${name}`) ?? styles.get(`common\n${family}\n${name}`);
   for (const seen = new Set<XmlNode>(); style && !seen.has(style);) {
@@ -280,6 +285,7 @@ async function odfHtml(
           .join(" ")
       : "";
   let children = "";
+  const runs: [string, boolean][] = [];
   const paragraph = node.name === "text:p" || node.name === "text:h";
   const childHidden =
     node.name === "text:span" || paragraph
@@ -314,7 +320,9 @@ async function odfHtml(
   const style =
     node.name === "text:span" || paragraph
       ? odfStyleMarks(listStyles, paragraph ? "paragraph" : "text", node.attrs["text:style-name"])
-      : undefined;
+      : node.name.startsWith("draw:") && node.attrs["draw:style-name"]
+        ? odfStyleMarks(listStyles, "graphic", node.attrs["draw:style-name"])
+        : undefined;
   // A paragraph in a frame inside raised text sits at its own style's position.
   const childScript = style?.script !== undefined ? style.script : paragraph ? null : script;
   const childDecorations = style
@@ -339,6 +347,12 @@ async function odfHtml(
       childDecorations,
     );
     children += html;
+    // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
+    // it around them, so frames sit outside the anchor paragraph's marks.
+    const frame = paragraph && child.name.startsWith("draw:");
+    const last = runs.at(-1);
+    if (last && last[1] === frame) last[0] += html;
+    else if (html) runs.push([html, frame]);
   }
   if (paragraph && childHidden && !children) return "";
   const tags: Record<string, string> = {
@@ -356,16 +370,24 @@ async function odfHtml(
   const level = node.name === "text:h" ? Number(node.attrs["text:outline-level"]) : NaN;
   const tag =
     Number.isSafeInteger(level) && level >= 1 ? `h${Math.min(level, 6)}` : tags[node.name];
-  if (!tag || (tag === "span" && childHidden)) return children;
+  if (tag === "span" && childHidden) return children;
   const { marks, normalWeight, normalStyle } = style ?? {
     marks: [],
     normalWeight: false,
     normalStyle: false,
   };
   // Writer's heading styles are bold; a <strong> inside an already bold heading would render heavier.
-  const content = marks
-    .filter((mark) => mark === "em" || (mark === "strong" && node.name !== "text:h"))
-    .reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, children);
+  const wrap = (inner: string) =>
+    marks
+      .filter((mark) => mark === "em" || (mark === "strong" && node.name !== "text:h"))
+      .reduceRight((value, mark) => `<${mark}>${value}</${mark}>`, inner);
+  const content = runs.length
+    ? runs.map(([html, frame]) => (frame ? html : wrap(html))).join("")
+    : wrap(children);
+  if (!tag) {
+    reserveMarkup(content.length - children.length);
+    return content;
+  }
   const count =
     tag === "tr"
       ? repeat(node.attrs["table:number-rows-repeated"], TABLE_PREVIEW_MAX_ROWS)
@@ -611,7 +633,10 @@ export async function openDocument(
   ])
     for (const style of find(part, "style:style", "office:body")) {
       const family = style.attrs["style:family"];
-      if ((family === "text" || family === "paragraph") && style.attrs["style:name"])
+      if (
+        (family === "text" || family === "paragraph" || family === "graphic") &&
+        style.attrs["style:name"]
+      )
         listStyles.set(`${prefix}\n${family}\n${style.attrs["style:name"]}`, style);
     }
   const rendered = [];
