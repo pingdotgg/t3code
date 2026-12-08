@@ -212,6 +212,7 @@ const makeLayer = (input: {
     ),
     Layer.provide(
       Layer.succeed(TextGeneration.TextGeneration, {
+        generateWorkstreamJson: () => Effect.die("unused"),
         generateReviewGuide: input.generate,
       } as unknown as TextGeneration.TextGeneration["Service"]),
     ),

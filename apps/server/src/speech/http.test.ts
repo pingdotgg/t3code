@@ -64,6 +64,7 @@ const dependencies = Layer.mergeAll(
       generatePrContent: () => Effect.die("not used"),
       generateBranchName: () => Effect.die("not used"),
       generateThreadTitle: () => Effect.die("not used"),
+      generateWorkstreamJson: () => Effect.die("unused"),
       generateReviewGuide: () => Effect.die("not used"),
       generateTranscriptionPostProcessing: () => Effect.die("not used"),
     }),
@@ -411,6 +412,7 @@ effectIt.effect("tells the client why transcript cleanup failed", () =>
           generatePrContent: () => Effect.die("not used"),
           generateBranchName: () => Effect.die("not used"),
           generateThreadTitle: () => Effect.die("not used"),
+          generateWorkstreamJson: () => Effect.die("unused"),
           generateReviewGuide: () => Effect.die("not used"),
           generateTranscriptionPostProcessing: () =>
             Effect.fail(

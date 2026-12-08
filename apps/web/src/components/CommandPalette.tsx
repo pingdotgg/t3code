@@ -1,3 +1,4 @@
+import { useWorkstreamPaletteGroups } from "../mtalk/workstreams/palette";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -2084,10 +2085,8 @@ function OpenCommandPaletteDialog(props: {
     existingThreadKeys,
     enabled: !isLinkedThreadSearch,
   });
-  const filteredGroups =
-    fleetPaletteGroups.length > 0
-      ? [...baseFilteredGroups, ...fleetPaletteGroups]
-      : baseFilteredGroups;
+  const workstreamPaletteGroups = useWorkstreamPaletteGroups(threadSearchQuery);
+  const filteredGroups = [...baseFilteredGroups, ...fleetPaletteGroups, ...workstreamPaletteGroups];
 
   function captureProjectViewCurrent(): () => boolean {
     const palette = useCommandPaletteStore.getState();

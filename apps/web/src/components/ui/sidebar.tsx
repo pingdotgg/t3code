@@ -821,12 +821,15 @@ function SidebarFooter({ className, ...props }: React.ComponentProps<"div">) {
 function SidebarContent({
   className,
   fixedHeader,
+  concealed,
   ...props
 }: React.ComponentProps<"div"> & {
   fixedHeader?: React.ReactNode;
+  /** Hide without unmounting, so the list keeps its state while another view shows. */
+  concealed?: boolean;
 }) {
   return (
-    <>
+    <div className={concealed ? "hidden" : "contents"}>
       {fixedHeader ? <div className="w-full shrink-0">{fixedHeader}</div> : null}
       <ScrollArea
         hideScrollbars
@@ -848,7 +851,7 @@ function SidebarContent({
           {...props}
         />
       </ScrollArea>
-    </>
+    </div>
   );
 }
 

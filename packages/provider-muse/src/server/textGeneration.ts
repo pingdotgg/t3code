@@ -399,6 +399,8 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generatePrContent,
     generateBranchName,
     generateThreadTitle,
+    generateWorkstreamJson: () =>
+      Effect.fail(investigationUnsupported("generateWorkstreamJson", "Muse Code")),
     generateReviewGuide,
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;

@@ -202,6 +202,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
   });
 
   return {
+    generateWorkstreamJson: (input) => run({ ...input, operation: "generateWorkstreamJson" }),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

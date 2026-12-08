@@ -1,3 +1,4 @@
+import { WorkstreamSwitch, WorkstreamSidebar } from "../mtalk/workstreams/Chrome";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
@@ -1002,6 +1003,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const workstreamsEnabled = useClientSettings((s) => s.workstreamsEnabled);
+  const sidebarView = useUiStateStore((s) => s.sidebarView);
+  const showingWorkstreams = workstreamsEnabled && sidebarView === "workstreams";
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
@@ -3249,9 +3253,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      <WorkstreamSwitch />
+      {showingWorkstreams ? <WorkstreamSidebar onNewThread={() => handleNewThreadClick()} /> : null}
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
+        concealed={showingWorkstreams}
         fixedHeader={
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader

@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./mtalk/workstreamPlacement": {
+      "types": "./src/mtalk/workstreamPlacement.ts",
+      "import": "./src/mtalk/workstreamPlacement.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

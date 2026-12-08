@@ -301,3 +301,57 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
   version/connection-time tests and the real WebSocket version-forwarding fixture pass; About and
   incremental Expo config tests pass; other providers still open segment popovers; check:mtalk
   reports no violations.
+
+## Workstreams
+
+- **What it does:** a second sidebar view groups named work across machines, sorts unplaced threads with Luna/Haiku/Hydrogen, and provides live lanes, decisions, messages and briefs. A per-device Settings switch disables the feature. Organizer state is isolated in `workstreams.sqlite`.
+- **Upstream files touched:**
+  - `apps/server/src/auth/RpcAuthorization.ts`
+  - `apps/server/src/git/GitManager.test.ts`
+  - `apps/server/src/observability/RpcInstrumentation.ts`
+  - `apps/server/src/orchestration-v2/ProviderEventIngestor.test.ts`
+  - `apps/server/src/provider/Drivers/CodexManagedProvider.ts`
+  - `apps/server/src/provider/providerMaintenanceRunner.test.ts`
+  - `apps/server/src/pullRequest/PullRequestReviewGuideService.test.ts`
+  - `apps/server/src/server.ts`
+  - `apps/server/src/speech/http.test.ts`
+  - `apps/server/src/textGeneration/CodexTextGeneration.test.ts`
+  - `apps/server/src/textGeneration/CodexTextGeneration.ts`
+  - `apps/server/src/textGeneration/TextGeneration.ts`
+  - `apps/server/src/ws.ts`
+  - `apps/web/src/components/CommandPalette.tsx`
+  - `apps/web/src/components/Sidebar.tsx`
+  - `apps/web/src/i18n/translations/de.json`
+  - `apps/web/src/i18n/translations/en.json`
+  - `apps/web/src/i18n/translations/es.json`
+  - `apps/web/src/i18n/translations/fr.json`
+  - `apps/web/src/i18n/translations/ja.json`
+  - `apps/web/src/i18n/translations/ko.json`
+  - `apps/web/src/i18n/translations/pl.json`
+  - `apps/web/src/i18n/translations/pt-BR.json`
+  - `apps/web/src/i18n/translations/ru.json`
+  - `apps/web/src/i18n/translations/sv.json`
+  - `apps/web/src/i18n/translations/zh.json`
+  - `apps/web/src/routeTree.gen.ts`
+  - `apps/web/src/routes/_chat.settings.general.tsx`
+  - `apps/web/src/routes/_chat.workstreams.tsx`
+  - `apps/web/src/routes/_chat.workstreams_.$workstream.tsx`
+  - `apps/web/src/routes/_chat.workstreams_.ungrouped.tsx`
+  - `apps/web/src/uiStateStore.test.ts`
+  - `apps/web/src/uiStateStore.ts`
+  - `packages/client-runtime/package.json`
+  - `packages/contracts/src/clientRpcPermissions.ts`
+  - `packages/contracts/src/index.ts`
+  - `packages/contracts/src/rpc.ts`
+  - `packages/contracts/src/settings.ts`
+  - `packages/provider-core/src/server/textGeneration.ts`
+  - `packages/provider-core/src/server/textGenerationOperations.ts`
+  - `packages/provider-fx/src/server/driver.ts`
+  - `packages/provider-kiro/src/server/driver.ts`
+  - `packages/provider-muse/src/server/textGeneration.ts`
+  - `packages/provider-opencode/src/server/driver.ts`
+  - `packages/provider-opencode/src/server/textGeneration.ts`
+  - `packages/shared/package.json`
+- **Fork-only implementation:** `apps/server/src/mtalk/workstreams/`, `apps/web/src/mtalk/workstreams/`, `packages/contracts/src/mtalk/workstream*`, `packages/client-runtime/src/mtalk/workstream*`, `packages/shared/src/mtalk/workstreamPlacement.ts`.
+- **On conflict:** preserve the reserved tag format, strict cheap-model allowlist, isolated store, client-only triggers and per-device off gate. Reapply registrations without importing upstream grouping machinery.
+- **Still works when:** focused workstream tests, package typechecks, translation catalogs, `vp run check:mtalk`, and `vp run check:changed` pass. Real-app proof remains with the briefing session.

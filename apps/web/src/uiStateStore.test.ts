@@ -17,6 +17,7 @@ import {
 
 function makeUiState(overrides: Partial<UiState> = {}): UiState {
   return {
+    sidebarView: "threads",
     projectExpandedById: {},
     projectOrder: [],
     sidebarProjectScopeKeys: [],

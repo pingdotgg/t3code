@@ -431,6 +431,14 @@
       "types": "./src/state/sourceControl.ts",
       "default": "./src/state/sourceControl.ts"
     },
+    "./mtalk/workstreams": {
+      "types": "./src/mtalk/workstreams.ts",
+      "default": "./src/mtalk/workstreams.ts"
+    },
+    "./mtalk/workstreamRpc": {
+      "types": "./src/mtalk/workstreamRpc.ts",
+      "default": "./src/mtalk/workstreamRpc.ts"
+    },
     "./mtalk/fleet": {
       "types": "./src/mtalk/fleet.ts",
       "default": "./src/mtalk/fleet.ts"
