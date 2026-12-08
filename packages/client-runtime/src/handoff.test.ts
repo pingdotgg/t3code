@@ -49,6 +49,32 @@ describe("pending context handoff", () => {
     expect(resolvePendingHandoff(projection, { instanceId: from, model: "source" }, [])).toBeNull();
     expect(resolvePendingHandoff(projection, { instanceId: from, model: "other" }, [])).toBeNull();
   });
+
+  it("is none for a fresh session until its run starts", () => {
+    const selection = { instanceId: to, model: "first" };
+    // Armed by /clear, before the send.
+    expect(resolvePendingHandoff(projection, selection, [], true)).toBeNull();
+    const fresh = {
+      ...run("fresh", 2, to, "first"),
+      status: "starting",
+      contextHandoffId: null,
+      startedAt: null,
+      freshContext: true,
+    };
+    const sent = {
+      ...projection,
+      runs: [...projection.runs, fresh],
+    } as unknown as typeof projection;
+    expect(resolvePendingHandoff(sent, selection, [])).toBeNull();
+    // Once it starts, a switch away from it hands its conversation off as usual.
+    const started = {
+      ...projection,
+      runs: [...projection.runs, { ...fresh, startedAt: "2026-10-11T00:01:00Z" }],
+    } as unknown as typeof projection;
+    expect(resolvePendingHandoff(started, { instanceId: from, model: "source" }, [])?.from).toEqual(
+      [{ instanceId: to, model: "first" }],
+    );
+  });
 });
 
 describe("model switch change", () => {
