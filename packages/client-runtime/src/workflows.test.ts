@@ -430,6 +430,9 @@ describe("workflowOneLine", () => {
       "Fixed foo_bar and see x now.",
     );
     expect(workflowOneLine("#4512 is merged.\nTests pass.")).toBe("#4512 is merged.");
+    expect(workflowOneLine("Ran `vp test run a.ts b.ts` and `echo hi! done` once. More.")).toBe(
+      "Ran vp test run a.ts b.ts and echo hi! done once.",
+    );
     expect(workflowOneLine("> ## Summary\n\nAll good.")).toBe("All good.");
     expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
     expect(workflowOneLine("我修复了这个错误。测试全部通过。")).toBe("我修复了这个错误。");
