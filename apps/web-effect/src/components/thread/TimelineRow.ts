@@ -276,6 +276,8 @@ export const TimelineRowProps = Schema.Struct({
   windowsHost: Schema.optional(Schema.Boolean),
   /** Model display names by slug, which a model divider names its models by. */
   modelNames: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** False when Read Aloud is off: skips per-reply ReadAloudButton/ReadAloudRoot mounts. */
+  readAloudEnabled: Schema.optional(Schema.Boolean),
 });
 type TimelineRowProps = typeof TimelineRowProps.Type;
 
@@ -1738,25 +1740,27 @@ function renderAssistantMessage(
       ? m(msg`(empty response)`)
       : row.text;
   const meta = assistantShowsMeta(row);
+  const readAloudEnabled = props.readAloudEnabled !== false;
   const speechId = readAloudId(readAloudThreadKey(props), row.messageId);
+  const bodyRoot = readAloudEnabled
+    ? h.div.onMount(
+        ReadAloudRoot({ id: speechId, markdown: row.text }).pipe(
+          Mount.map((error) => TimelineRowMessage.FailedReadAloud({ id: speechId, error })),
+        ),
+      )
+    : h.div;
   return h.div
     .attr("data-timeline-row", "assistant")
     .attr("data-timeline-row-id", row.id)
     .class("group min-w-0 px-1 py-0.5")
     .children(
-      h.div
-        .onMount(
-          ReadAloudRoot({ id: speechId, markdown: row.text }).pipe(
-            Mount.map((error) => TimelineRowMessage.FailedReadAloud({ id: speechId, error })),
-          ),
-        )
-        .children(
-          citationSource(
-            h,
-            row.messageId,
-            markdown(h, text, props, { findText: true, insights: true }),
-          ),
+      bodyRoot.children(
+        citationSource(
+          h,
+          row.messageId,
+          markdown(h, text, props, { findText: true, insights: true }),
         ),
+      ),
       !meta &&
         row.status === "interrupted" &&
         h.div.class("mt-1.5 flex").children(statusBadge(h, row.status)),
@@ -1798,6 +1802,7 @@ function renderAssistantMessage(
               .attr("title", m(msg("Reply to this response")))
               .children(ThreadIcons.reply(h, 12)),
           !empty &&
+            readAloudEnabled &&
             ReadAloudButton(h, {
               key: "read-aloud",
               props: { id: speechId, text: row.text },

@@ -3138,6 +3138,7 @@ const ThreadViewBase = Html.component({
     subscriptions: ({ props, model, queries }) => {
       const snapshot = snapshotOf(queries.thread);
       const keybindings = keybindingsOf(queries.config);
+      const onScreen = props.onScreen !== false;
       return [
         Subscription.make("floating-device", threadKeyOf(props), (key) =>
           Stream.unwrap(
@@ -3174,38 +3175,43 @@ const ThreadViewBase = Html.component({
             ).pipe(Effect.map((granted) => ThreadViewMessage.ReceivedOperateAccess({ granted }))),
           ).pipe(Stream.catchCause(() => Stream.empty)),
         ),
-        Subscription.make("shortcut-context", props.threadId, (threadId) =>
-          Stream.unwrap(
-            Effect.map(ThreadShortcutContext, (context) =>
-              context
-                .watch(threadId)
-                .pipe(Stream.map((values) => ThreadViewMessage.ChangedShortcutContext({ values }))),
+        onScreen &&
+          Subscription.make("shortcut-context", props.threadId, (threadId) =>
+            Stream.unwrap(
+              Effect.map(ThreadShortcutContext, (context) =>
+                context
+                  .watch(threadId)
+                  .pipe(
+                    Stream.map((values) => ThreadViewMessage.ChangedShortcutContext({ values })),
+                  ),
+              ),
             ),
           ),
-        ),
         // apps/web's getShortcutContext: the chat's terminal drawer, right panel and turn, which the
         // composer's and panels' shortcuts read too.
-        (() => {
-          const threadId = props.threadId;
-          const values = threadShortcutValues(props, snapshot);
-          return Subscription.make(
-            "shortcut-publish",
-            `${threadId}:${shortcutValuesKey(values)}`,
-            () =>
-              Stream.unwrap(
-                Effect.map(ThreadShortcutContext, (context) =>
-                  context.publish(threadId, "thread", values),
+        onScreen &&
+          (() => {
+            const threadId = props.threadId;
+            const values = threadShortcutValues(props, snapshot);
+            return Subscription.make(
+              "shortcut-publish",
+              `${threadId}:${shortcutValuesKey(values)}`,
+              () =>
+                Stream.unwrap(
+                  Effect.map(ThreadShortcutContext, (context) =>
+                    context.publish(threadId, "thread", values),
+                  ),
                 ),
-              ),
-          );
-        })(),
-        Subscription.make("citation-location", props.threadId, () =>
-          citationLocations.pipe(
-            Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location)),
+            );
+          })(),
+        onScreen &&
+          Subscription.make("citation-location", props.threadId, () =>
+            citationLocations.pipe(
+              Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location)),
+            ),
           ),
-        ),
         // Kept thread views stay bound while another is shown; only the one on screen takes the keys.
-        props.onScreen !== false &&
+        onScreen &&
           HtmlSubscription.onDocument("keydown", (press) => {
             if (press.defaultPrevented || press.repeat || press.composing) return undefined;
             // apps/web useChatShortcuts: Escape closes find from anywhere in the thread, after
@@ -3243,7 +3249,8 @@ const ThreadViewBase = Html.component({
                 return undefined;
             }
           }),
-        snapshot?.meta.contextUsage?.driver === "claudeAgent" &&
+        onScreen &&
+          snapshot?.meta.contextUsage?.driver === "claudeAgent" &&
           Subscription.make("idle-clock", props.threadId, () =>
             Stream.tick("1 minute").pipe(
               Stream.mapEffect(() => Clock.currentTimeMillis),
@@ -3306,6 +3313,13 @@ const ThreadViewBase = Html.component({
       const timestampFormat = Option.getOrElse(
         Option.map(AsyncResult.value(h.queries.settings), (settings) => settings.timestampFormat),
         (): TimestampFormat => "locale",
+      );
+      const readAloudEnabled = Option.getOrElse(
+        Option.map(
+          AsyncResult.value(h.queries.settings),
+          (settings) => settings.readAloud.provider !== "off",
+        ),
+        () => false,
       );
       const detail = snapshot?.detail ?? null;
       const heldModel = appliedHeldModel(model.heldModel, snapshot, h.props.fallbackThread);
@@ -3857,6 +3871,9 @@ const ThreadViewBase = Html.component({
                                                     },
                                                   }),
                                               timestampFormat,
+                                              ...(!readAloudEnabled
+                                                ? { readAloudEnabled: false }
+                                                : {}),
                                               modelNames: modelNamesOf(
                                                 Option.getOrNull(
                                                   AsyncResult.value(h.queries.config),

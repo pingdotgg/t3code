@@ -9406,6 +9406,7 @@ export const ComposerNoDeps = ComposerDef.make({
   },
   subscriptions: ({ props, model: stored, queries }) => {
     const model = withData(stored, queries);
+    const onScreen = props.onScreen !== false;
     return [
       persistDraftContext(model.replacing === null ? storageKeyOf(props) : null, {
         annotations: model.annotations,
@@ -9489,8 +9490,8 @@ export const ComposerNoDeps = ComposerDef.make({
             ),
           ),
       ),
-      // apps/web's SnapShotCoordinator: desktop window captures land in the main draft, not a side chat pane's.
-      props.sideChat !== true && Subscription.make("snap-shots", snapShotMessages),
+      // apps/web's SnapShotCoordinator: desktop window captures land in the active main draft.
+      onScreen && props.sideChat !== true && Subscription.make("snap-shots", snapShotMessages),
       props.threadId !== undefined &&
         Subscription.make("preview-deliveries", props.threadId, (threadId) =>
           Stream.unwrap(
@@ -9824,7 +9825,7 @@ export const ComposerNoDeps = ComposerDef.make({
         : previewFileSubscriptions(props.previewFiles, previewFileTarget(stored, props))),
       // apps/web reads the composer for every chat shortcut, and the chat's panels for the
       // composer's: each side publishes its part under the chat's scope.
-      ...shortcutScopeSubscriptions(props, composerShortcutValues(model, props)),
+      ...(onScreen ? shortcutScopeSubscriptions(props, composerShortcutValues(model, props)) : []),
     ];
   },
   view: (h, stored) => {
@@ -10050,7 +10051,10 @@ export const ComposerNoDeps = ComposerDef.make({
                 open: model.panel === "stash",
                 pulseKey: model.stashPulse,
               }),
-              ReadAloudBar(h, { key: "read-aloud", props: {} }),
+              (Option.getOrNull(AsyncResult.value(h.queries.settings))?.readAloud.provider ??
+                "off") !== "off"
+                ? ReadAloudBar(h, { key: "read-aloud", props: {} })
+                : null,
             )?.key("banners"),
             h.div
               .key("surface")
