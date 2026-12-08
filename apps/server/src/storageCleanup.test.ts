@@ -1119,19 +1119,28 @@ it.live.each([
 const mergedTaskFolderWithNestedCheckout = (
   unregisteredGitlinkFiles: boolean,
   withTeardown?: "gitlink" | "ignored checkout",
+  deleteWhileEdited = false,
 ) =>
   runCleanupTest(
     Effect.gen(function* () {
       const ignoredNestedCheckout = withTeardown === "ignored checkout";
-      const { service, fs, repo, command, setTaskFolders, setThreads, setBranchPullRequests } =
-        yield* cleanupFixture({
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
-          ...(ignoredNestedCheckout ? { worktreeKeepWhen: "tracked-changes" } : {}),
-          worktreeOnMerge: true,
-          worktreeOnDelete: true,
-          worktreeAfterDays: null,
-          worktreeSettledAfterDays: null,
-        });
+      const {
+        service,
+        fs,
+        repo,
+        command,
+        setTaskFolders,
+        setThreads,
+        setDeletedThreads,
+        setBranchPullRequests,
+      } = yield* cleanupFixture({
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        ...(ignoredNestedCheckout ? { worktreeKeepWhen: "tracked-changes" } : {}),
+        worktreeOnMerge: true,
+        worktreeOnDelete: true,
+        worktreeAfterDays: null,
+        worktreeSettledAfterDays: null,
+      });
       const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
       yield* command(remote, ["init", "--bare", "-b", "main"]);
       yield* command(repo, ["remote", "add", "origin", remote]);
@@ -1211,6 +1220,22 @@ if (operation === "create") {
       // Git status cannot see files inside a gitlink directory without its own repository.
       if (unregisteredGitlinkFiles)
         yield* fs.writeFileString(`${projectCheckout}/other/precious.txt`, "local\n");
+      if (deleteWhileEdited) {
+        setTaskFolders(taskFolders);
+        setThreads([]);
+        setDeletedThreads([
+          shell({ branch: "task", worktreePath: projectCheckout, deletedAt: at(-DAY_MS) }),
+        ]);
+        yield* fs.writeFileString(`${projectCheckout}/tracked.txt`, "uncommitted\n");
+        yield* service.runNow;
+        expect(yield* fs.readFileString(`${projectCheckout}/tracked.txt`)).toBe("uncommitted\n");
+        expect(yield* fs.exists(`${projectCheckout}/nested`)).toBe(false);
+
+        yield* command(projectCheckout, ["restore", "tracked.txt"]);
+        yield* service.runNow;
+        expect(yield* fs.exists(root)).toBe(false);
+        return;
+      }
       yield* fs.writeFileString(`${projectCheckout}/tracked.txt`, "shipped\n");
       yield* command(projectCheckout, ["commit", "-m", "ship", "--", "tracked.txt"]);
       yield* command(projectCheckout, ["push", "origin", "task"]);
@@ -1271,6 +1296,10 @@ it.live(
 it.live.each(["gitlink", "ignored checkout"] as const)(
   "runs the approved layout teardown before removing a merged nested checkout (%s)",
   (layout) => mergedTaskFolderWithNestedCheckout(false, layout),
+);
+
+it.live("finishes deleting a task folder after edits in the outer checkout are reverted", () =>
+  mergedTaskFolderWithNestedCheckout(false, undefined, true),
 );
 
 it.live("removes clean submodules recursively, including deinitialized repositories", () =>
@@ -1922,8 +1951,8 @@ describe("deleted thread worktrees", () => {
       ...overrides,
     });
 
-  it.effect.each(["no subagents", "native subagent"] as const)(
-    "removes a deleted thread's worktree with %s",
+  it.effect.each(["no subagents", "native subagent", "a live thread in a subdirectory"] as const)(
+    "cleans up a deleted thread's worktree with %s",
     (scenario) =>
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
@@ -1934,14 +1963,30 @@ describe("deleted thread worktrees", () => {
         });
         const owner = parent(fixture.worktree);
         fixture.setDeletedThreads([owner]);
-        fixture.setThreads(scenario === "native subagent" ? [subagent(owner)] : []);
+        const shared = scenario === "a live thread in a subdirectory";
+        if (shared) {
+          const checkoutPath = `${fixture.worktree}/packages/app`;
+          yield* fixture.fs.makeDirectory(checkoutPath, { recursive: true });
+          yield* fixture.fs.writeFileString(`${checkoutPath}/app.txt`, "app\n");
+          yield* fixture.command(fixture.worktree, ["add", "packages/app"]);
+          yield* fixture.command(fixture.worktree, ["commit", "-m", "add app"]);
+          const id = ThreadId.make("subdirectory-thread");
+          fixture.setThreads([
+            shell({
+              id,
+              worktreePath: checkoutPath,
+              lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+            }),
+          ]);
+        } else {
+          fixture.setThreads(scenario === "native subagent" ? [subagent(owner)] : []);
+        }
         const report = yield* fixture.service.runNow;
-        expect(report.entries[0]).toMatchObject({
-          threadId: owner.id,
-          outcome: "removed",
-          reason: "Thread was deleted",
+        expect(report.entries.find((entry) => entry.threadId === owner.id)).toMatchObject({
+          outcome: shared ? "kept" : "removed",
+          reason: shared ? "Shared by 2 threads" : "Thread was deleted",
         });
-        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(shared);
       }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
