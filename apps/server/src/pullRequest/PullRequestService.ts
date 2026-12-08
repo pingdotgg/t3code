@@ -1679,6 +1679,10 @@ export const make = Effect.gen(function* () {
     for (const result of viewerResults) {
       if (result.viewer !== null) viewers[result.host] = result.viewer;
     }
+    // A provider answers "" for a host it can read without knowing who is signed in.
+    const namedViewers = Object.fromEntries(
+      Object.entries(viewers).filter(([, viewer]) => viewer.trim().length > 0),
+    ) as PullRequestListResult["viewers"];
 
     const providers: ReadonlyArray<PullRequestProviderSummary> = [
       ...viewerResults.map((result) => {
@@ -1721,7 +1725,7 @@ export const make = Effect.gen(function* () {
       }));
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {
-        viewers: viewers as PullRequestListResult["viewers"],
+        viewers: namedViewers,
         providers,
         entries: [],
         errors: unreadable,
@@ -1995,7 +1999,7 @@ export const make = Effect.gen(function* () {
     }
 
     return {
-      viewers: viewers as PullRequestListResult["viewers"],
+      viewers: namedViewers,
       providers,
       entries,
       errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
