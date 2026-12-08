@@ -229,6 +229,16 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
               onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "floating")}
               className="size-full"
             />
+            {loadFailed ? (
+              <div className="absolute inset-0 z-10 overflow-hidden rounded-[inherit]">
+                <PreviewUnreachable
+                  url={loadFailed.url}
+                  code={loadFailed.code}
+                  description={loadFailed.description}
+                  onReload={() => serverSurfaceRef.current?.reload()}
+                />
+              </div>
+            ) : null}
           </div>
         ) : (
           <>
