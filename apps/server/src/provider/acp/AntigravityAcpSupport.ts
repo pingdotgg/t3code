@@ -638,8 +638,8 @@ const terminalProfileMcpStatuses = new Set([
   "MCP_SERVER_STATUS_DISABLED_BY_ADMIN",
 ]);
 
-// agy registers profile and plugin MCP tools asynchronously. The language server in this process knows
-// which servers have settled; the shared schema cache belongs to the whole profile.
+// agy registers profile and plugin MCP tools asynchronously. The language server in this process
+// knows which servers have settled; the shared schema cache belongs to the whole profile.
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
   function* (profileDirectory: string, logFile: string) {
     const fs = yield* FileSystem.FileSystem;
