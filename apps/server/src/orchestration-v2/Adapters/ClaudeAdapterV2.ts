@@ -16648,14 +16648,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const fail = (detail: string) => new ProviderMcpSignInError({ server, detail });
               const couldNotStart = () => fail(`Claude couldn't start the sign-in to ${server}.`);
               const liveQuery = yield* liveQueryForThread(providerThread);
-              // Claude answers "Server not found" for a server saved after this process started;
-              // the next turn reopens the query with it.
+              // Claude answers "Server not found" for a server saved after this session opened.
+              // An attached thread keeps its MCP snapshot across turns; only a new session reads it.
               const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
                 Effect.mapError(couldNotStart),
               );
               if (!statuses.some((status) => status.name === server)) {
                 return yield* fail(
-                  `Claude hasn't loaded ${server} yet. Send a message, then sign in again.`,
+                  `Claude hasn't loaded ${server} in this thread. Start a new thread to sign in to it.`,
                 );
               }
               const authorizationUrl = yield* liveQuery.query

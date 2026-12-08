@@ -6164,7 +6164,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         unloaded,
         new ProviderMcpSignInError({
           server: "marked",
-          detail: "Claude hasn't loaded marked yet. Send a message, then sign in again.",
+          detail:
+            "Claude hasn't loaded marked in this thread. Start a new thread to sign in to it.",
         }),
       );
       assert.deepEqual(yield* mcpSignIn.start({ providerThread, server: "linear" }), {
