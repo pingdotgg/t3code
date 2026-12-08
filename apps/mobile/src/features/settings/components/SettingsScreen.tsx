@@ -49,10 +49,7 @@ export function SettingsScreen(
         guardBack={props.guardBack}
         hideBottomBorder
       />
-      {/* Clears the floating tab dock; phones use the drawer and have no dock. */}
-      <ScreenScrollViewBottomInset
-        value={deviceType === "pad" || (compactTabs && deviceType !== "phone") ? 80 : 0}
-      >
+      <ScreenScrollViewBottomInset value={deviceType === "pad" || compactTabs ? 80 : 0}>
         <ScreenScrollViewSurface value={surfaceClassName}>
           <SettingsScreenContent>{props.children}</SettingsScreenContent>
         </ScreenScrollViewSurface>

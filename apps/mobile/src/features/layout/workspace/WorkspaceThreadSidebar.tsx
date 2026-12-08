@@ -47,7 +47,6 @@ export function WorkspaceThreadSidebar(
   props: {
     readonly width?: number;
     readonly visible?: boolean;
-    readonly onNavigate?: () => void;
     readonly showProjectGroups?: boolean;
     readonly expandedProjects?: ReadonlySet<string>;
     readonly onToggleProject?: (key: string) => void;
@@ -68,10 +67,8 @@ export function WorkspaceThreadSidebar(
   const selectDetail = useSelectWorkspaceDetail();
   const openThreadPullRequests = useOpenThreadPullRequests();
   const selectedThread = useNavigationState(selectedThreadKey);
-  const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) => {
+  const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>
     selectDetail({ name: "Thread", params });
-    props.onNavigate?.();
-  };
   const { openPendingTask } = usePendingTaskListActions(selectThreadRoute);
   // A retained Android tab pane keeps this list mounted while another tab is shown.
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
@@ -83,26 +80,13 @@ export function WorkspaceThreadSidebar(
       organization={props.organization}
       phoneDrawer={props.phoneDrawer}
       listBottomInset={props.listBottomInset}
-      onNewChatInProject={
-        props.showProjectGroups
-          ? (project) => {
-              props.onNavigate?.();
-              startNewTaskIn(project);
-            }
-          : undefined
-      }
+      onNewChatInProject={props.showProjectGroups ? startNewTaskIn : undefined}
       width={props.width ?? layout.listPaneWidth ?? 0}
       visible={(props.visible ?? panes.primarySidebarVisible) && tabActive}
       onRequestVisibility={revealPrimarySidebar}
       selectedThreadKey={selectedThread}
-      onOpenSettings={() => {
-        props.onNavigate?.();
-        openWorkspaceTab("settings");
-      }}
-      onOpenEnvironmentSettings={() => {
-        props.onNavigate?.();
-        openSettings(navigation, "SettingsEnvironments");
-      }}
+      onOpenSettings={() => openWorkspaceTab("settings")}
+      onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
       onNewThreadInProject={(project: EnvironmentProject) =>
         selectThreadRoute({
           draft: {
@@ -133,7 +117,6 @@ export function WorkspaceThreadSidebar(
       }
       onOpenThread={selectThreadRoute}
       onOpenThreadPullRequests={(thread, pr) => {
-        props.onNavigate?.();
         openThreadPullRequests(thread, pr);
       }}
       onSearchQueryChange={setPrimarySidebarSearchQuery}

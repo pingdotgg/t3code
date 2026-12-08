@@ -44,7 +44,7 @@ export interface HaloThreadNavigationSidebarProps {
   readonly showProjectGroups?: boolean;
   readonly expandedProjects?: ReadonlySet<string>;
   readonly onToggleProject?: (key: string) => void;
-  /** How the iPhone drawer lists conversations; defaults to inside their projects. */
+  /** How the iPhone Chat tab lists conversations; defaults to inside their projects. */
   readonly organization?: DrawerOrganization;
   readonly phoneDrawer?: boolean;
   readonly onNewChatInProject?: (project: HomeProjectScope) => void;
@@ -58,10 +58,10 @@ interface HaloSidebarHostProps extends HaloThreadNavigationSidebarProps {
   readonly searchQuery: string;
 }
 
-/** Halo's drawer adds project, date, and history rows to upstream's sidebar list. */
+/** Halo's iPhone chat list adds project, date, and history rows to upstream's sidebar list. */
 type HaloSidebarListItem = SidebarListItem | DrawerProjectItem;
 
-/** A thread row the phone drawer lists inside a project folder is indented under it. */
+/** A thread row the iPhone chat list shows inside a project folder is indented under it. */
 export interface HaloSidebarRenderInfo {
   readonly item: SidebarListItem;
   readonly placement?: "project";
@@ -73,7 +73,7 @@ function isOriginalSidebarListItem(item: HaloSidebarListItem): item is SidebarLi
 
 export const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = [];
 
-/** Hidden drawers stop their live activity animations. */
+/** A hidden list stops its live activity animations. */
 export function HaloThreadNavigationSidebarColumn(props: {
   readonly width: number;
   readonly visible: boolean;
@@ -90,7 +90,7 @@ export function HaloThreadNavigationSidebarColumn(props: {
   );
 }
 
-/** The phone drawer always lists every environment and project, whatever the saved filter. */
+/** The iPhone chat list always lists every environment and project, whatever the saved filter. */
 export function useHaloDrawerListOptions(
   availableEnvironmentIds: ReadonlySet<EnvironmentId>,
   props: HaloThreadNavigationSidebarProps,
@@ -104,7 +104,7 @@ export function useHaloDrawerListOptions(
   return { ...listOptions, options };
 }
 
-/** Browsing the drawer lists every chat in its project or date, with no shelves to open. */
+/** Browsing the iPhone chat list shows every chat in its project or date, with no shelves to open. */
 export function haloDrawerThreadListInput(
   props: HaloSidebarHostProps,
   shelves: {
@@ -217,7 +217,7 @@ function drawerItemsAreEqual(previous: HaloSidebarListItem, item: HaloSidebarLis
   return false;
 }
 
-/** Everything the phone drawer adds to upstream's sidebar: its rows, state, and list hooks. */
+/** Everything the iPhone chat list adds to upstream's sidebar: its rows, state, and list hooks. */
 export function useHaloThreadNavigationDrawer(input: {
   readonly props: HaloSidebarHostProps;
   readonly listItems: readonly SidebarListItem[];
