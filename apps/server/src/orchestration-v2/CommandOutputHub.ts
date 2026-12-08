@@ -147,6 +147,7 @@ export const make = Effect.gen(function* () {
         chunk,
       );
       if (replace && finished.has(key)) {
+        tails.delete(key);
         setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
         return wakeAll(key, chunk, replace);
       }

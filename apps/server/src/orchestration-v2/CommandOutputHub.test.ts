@@ -268,7 +268,7 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
-  it.effect.each(["unchanged", "cleared after finish"] as const)(
+  it.effect.each(["unchanged", "cleared after finish", "cleared after late output"] as const)(
     "an interrupted command ends with its retained output (%s)",
     (mode) =>
       Effect.gen(function* () {
@@ -281,8 +281,13 @@ layer("CommandOutputHub", (it) => {
         yield* TestClock.adjust("1 second");
         // Some providers omit stopped-command output; the live tail is released before the settled item persists.
         yield* hub.finish({ threadId, itemId: ITEM_ID });
-        if (mode === "cleared after finish") {
+        if (mode !== "unchanged") {
+          if (mode === "cleared after late output") {
+            yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "late output\n" });
+          }
           yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "", replace: true });
+        }
+        if (mode === "cleared after finish") {
           for (let index = 0; index < 64; index++) {
             yield* hub.append({
               threadId,
