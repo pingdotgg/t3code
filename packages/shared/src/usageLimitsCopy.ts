@@ -23,7 +23,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 const CURSOR_USAGE_WINDOW_COPY: Readonly<
-  Record<string, { readonly label: string | Msg; readonly description: string }>
+  Record<string, { readonly label: string | Msg; readonly description: string | Msg }>
 > = {
   totalPercentUsed: {
     label: msg({ context: "usage limit covering the whole plan" })`Overall`,
@@ -36,6 +36,10 @@ const CURSOR_USAGE_WINDOW_COPY: Readonly<
   apiPercentUsed: {
     label: msg("Other Models"),
     description: msg("Usage allowance for third-party models such as Claude, GPT, and Gemini."),
+  },
+  spendLimit: {
+    label: msg("Spend"),
+    description: msg`Spending this billing cycle against your ${{ provider: "Grok Build" }} spend limit.`,
   },
 };
 
