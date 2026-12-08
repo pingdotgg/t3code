@@ -41,6 +41,7 @@ import {
 import {
   projectScriptCwd,
   projectScriptRuntimeEnv,
+  clientClosesOnSuccess,
   projectScriptTerminalInput,
   resolveProjectScripts,
 } from "@t3tools/shared/projectScripts";
@@ -1148,7 +1149,10 @@ function ThreadRouteContent(
         worktreePath: preferredWorktreePath,
         env,
         initialInput: projectScriptTerminalInput(script.command, {
-          closeOnSuccess: script.closeOnSuccess,
+          closeOnSuccess: clientClosesOnSuccess(
+            script,
+            routeEnvironmentRuntime?.serverConfig?.environment.platform.os,
+          ),
         }),
         stopOnSettle: script.stopOnSettle ?? false,
       },

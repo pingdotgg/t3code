@@ -177,15 +177,18 @@ describe("ProjectSetupScriptRunner", () => {
   );
 
   it.effect.each([
-    ["/bin/zsh", " vp i && exit\r"],
-    ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", " vp i && exit\r"],
-    ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", " vp i\r"],
+    ["/bin/zsh", "vp i", " vp i && exit\r"],
+    ["/bin/zsh", "vp i; ", " vp i && exit\r"],
+    ["/bin/zsh", "cat <<EOF\nok\nEOF\n", " cat <<EOF\nok\nEOF\n\r"],
+    ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "vp i", " vp i && exit\r"],
+    ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "vp i", " vp i\r"],
   ] as const)(
-    "closes an unobserved %s run on success only where the shell accepts &&",
-    ([shell, input]) =>
+    "closes an unobserved %s run of %j on success only where the input allows &&",
+    ([shell, command, input]) =>
       Effect.gen(function* () {
         const { start, writes, emit } = yield* makeHarness({
           shell,
+          command,
           closeOnSuccess: true,
           unobserved: true,
         });

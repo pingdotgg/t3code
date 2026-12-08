@@ -1,4 +1,9 @@
-import type { ProjectId, ProjectScript, ServerSettings } from "@t3tools/contracts";
+import type {
+  ExecutionEnvironmentPlatformOs,
+  ProjectId,
+  ProjectScript,
+  ServerSettings,
+} from "@t3tools/contracts";
 
 type ProjectScriptSettings = Pick<
   ServerSettings,
@@ -75,8 +80,21 @@ export function projectScriptTerminalInput(
 /**
  * The shell exiting ends the session, and clients close a terminal whose shell exits.
  * A trailing `;` would leave `; && exit`, which shells reject. A trailing comment
- * swallows the exit, so that terminal just stays open.
+ * swallows the exit, and multiline commands are left alone because a heredoc delimiter
+ * must stay alone on its line, so those terminals just stay open.
  */
 export function closeOnSuccessCommand(command: string): string {
-  return `${command.replace(/[\s;]+$/, "")} && exit`;
+  const trimmed = command.replace(/[\s;]+$/, "");
+  return /[\r\n]/.test(trimmed) ? command : `${trimmed} && exit`;
+}
+
+/**
+ * Clients cannot see which shell a Windows host picked, and Windows PowerShell 5.1 and cmd
+ * reject `&&`. The server setup runner knows the shell and decides for itself.
+ */
+export function clientClosesOnSuccess(
+  script: Pick<ProjectScript, "closeOnSuccess">,
+  hostOs: ExecutionEnvironmentPlatformOs | null | undefined,
+): boolean {
+  return script.closeOnSuccess === true && (hostOs === "darwin" || hostOs === "linux");
 }

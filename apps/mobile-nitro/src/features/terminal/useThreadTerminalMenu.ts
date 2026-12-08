@@ -8,6 +8,7 @@ import {
 import {
   projectScriptCwd,
   projectScriptRuntimeEnv,
+  clientClosesOnSuccess,
   projectScriptTerminalInput,
   resolveProjectScripts,
 } from "@t3tools/shared/projectScripts";
@@ -64,7 +65,8 @@ export function useThreadTerminalMenu(input: {
   const project = useAtomValue(
     projectAtomOrNone(environmentId, shell?.projectId ?? thread?.projection.thread.projectId),
   );
-  const settings = useAtomValue(serverEnvironment.configValueAtom(environmentId))?.settings;
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const settings = serverConfig?.settings;
   const { sessions } = useKnownTerminalSessions({ environmentId, threadId });
   const workspaceRoot = project?.workspaceRoot ?? null;
   if (workspaceRoot === null || project === null || (!canRead && !canOperate)) return [];
@@ -111,7 +113,7 @@ export function useThreadTerminalMenu(input: {
         worktreePath,
         env: projectScriptRuntimeEnv({ project: { cwd: workspaceRoot }, worktreePath }),
         initialInput: projectScriptTerminalInput(script.command, {
-          closeOnSuccess: script.closeOnSuccess,
+          closeOnSuccess: clientClosesOnSuccess(script, serverConfig?.environment.platform.os),
         }),
         stopOnSettle: script.stopOnSettle ?? false,
       },
