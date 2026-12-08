@@ -560,7 +560,7 @@ export function cuaToolPresentation(input: {
     : resolveApp(
         input.threadId,
         targetArgs,
-        tool !== "bring_to_front" && input.status !== "failed",
+        tool !== "bring_to_front" && input.status === "completed",
       );
   const appName = app?.name ?? (app?.bundleId ? humanizeBundleId(app.bundleId) : undefined);
   const reference = app ? nativeApp(app) : undefined;

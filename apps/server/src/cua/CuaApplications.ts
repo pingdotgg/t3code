@@ -65,7 +65,7 @@ export const make = Effect.fn("CuaApplications.make")(function* (
           }),
           (client) =>
             Effect.promise(() => client.shutdown()).pipe(
-              Effect.ignore,
+              Effect.ignoreCause,
               Effect.andThen(Effect.sync(() => client.uniffiDestroy())),
             ),
         );
