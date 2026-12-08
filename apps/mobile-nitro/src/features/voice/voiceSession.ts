@@ -21,7 +21,7 @@ import { m as mNow } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import { getNativeVoice, voiceGrantAtom, voiceRouteAtom } from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -209,9 +209,15 @@ class GlobalVoiceSession {
 
   private ensureController(): VoiceInputController {
     if (this.controller !== null) return this.controller;
-    this.unsubscribeRoute = appAtomRegistry.subscribe(voiceRouteAtom, () => {
+    // The route also changes on every reconnect, which must not discard a dictation.
+    const unmountRoute = appAtomRegistry.mount(voiceRouteAtom);
+    const unsubscribeGrant = appAtomRegistry.subscribe(voiceGrantAtom, () => {
       this.controller?.cancel();
     });
+    this.unsubscribeRoute = () => {
+      unmountRoute();
+      unsubscribeGrant();
+    };
     this.unsubscribeAppState = onAppStateChange((state) => {
       if (state === "background") {
         void this.controller?.appMovedToBackground();
@@ -219,6 +225,7 @@ class GlobalVoiceSession {
     });
     this.controller = new VoiceInputController({
       resolve: mNow,
+      retryFailedRecording: true,
       recorder: this.recorder,
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);
