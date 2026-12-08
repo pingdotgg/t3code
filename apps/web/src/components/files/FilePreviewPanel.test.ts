@@ -556,11 +556,19 @@ describe("document preview contents", () => {
         '@import "base.css" layer(base);\n@import "grid.css" layer supports(display: grid) screen;',
       )
       .file("base.css", "p{color:navy}")
-      .file("grid.css", "p{display:grid}");
+      .file("grid.css", '@import "cell.css" print;p{display:grid}')
+      .file("cell.css", "p{margin:0}");
     const page = await (await openEpub(archive)).page(0);
     expect(page.styles).toEqual([
       { css: "@layer base{p{color:navy}}", media: "" },
-      { css: "@layer{@supports (display: grid){p{display:grid}}}", media: "screen" },
+      {
+        css: "@supports (display: grid){@layer --t3-epub-anonymous-0{@media print{p{margin:0}}}}",
+        media: "screen",
+      },
+      {
+        css: "@supports (display: grid){@layer --t3-epub-anonymous-0{p{display:grid}}}",
+        media: "screen",
+      },
     ]);
   });
 

@@ -259,9 +259,15 @@ function cssUnescape(value: string) {
 }
 
 // An @import condition is an optional layer, an optional supports() and a media query list.
-function importCondition(condition: string): { layer?: string; supports?: string; media: string } {
-  const layer = /^layer(?:\(\s*([^()]*?)\s*\))?(?![\w-])\s*/i.exec(condition);
-  if (layer) return { ...importCondition(condition.slice(layer[0].length)), layer: layer[1] ?? "" };
+function importCondition(condition: string) {
+  const layer = /^layer(?:\(\s*([^\s(){};]+)\s*\))?(?![\w(-])\s*/i.exec(condition);
+  return {
+    layer: layer ? (layer[1] ?? "") : undefined,
+    ...supportsCondition(condition.slice(layer?.[0].length ?? 0)),
+  };
+}
+
+function supportsCondition(condition: string): { supports?: string; media: string } {
   if (!/^supports\(/i.test(condition)) return { media: condition };
   let depth = 0;
   for (let i = 8; i < condition.length; i++) {
@@ -731,6 +737,7 @@ export async function openEpub(archive: JSZip) {
     const styles: { css: string; media: string }[] = [];
     const stylePaths = new Set<string>();
     let styleBytes = 0;
+    let anonymousLayers = 0;
     // Media queries cannot be joined with "and" ("screen and print" is invalid), so an import's
     // media under an outer query, and any supports(), nest as blocks around the imported sheet.
     async function addStyle(
@@ -759,9 +766,13 @@ export async function openEpub(archive: JSZip) {
           const imported = await archive.file(target)!.async("string");
           await addStyle(imported, target, query || media, depth + 1, [
             ...nested,
-            ...(layer === undefined ? [] : [layer ? `@layer ${layer}` : "@layer"]),
             ...(supports === undefined ? [] : [`@supports (${supports})`]),
             ...(query && media ? [`@media ${media}`] : []),
+            // Innermost, so the layer is only declared when the conditions match. A sheet with its own
+            // imports is emitted in several blocks, and each bare `@layer{}` would be a separate layer.
+            ...(layer === undefined
+              ? []
+              : [`@layer ${layer || `--t3-epub-anonymous-${anonymousLayers++}`}`]),
           ]);
           stylePaths.delete(target);
         }
