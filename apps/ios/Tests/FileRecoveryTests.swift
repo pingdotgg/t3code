@@ -37,19 +37,20 @@ final class FileRecoveryTests: XCTestCase {
         await fulfillment(of: [opened], timeout: 3)
 
         let button = FileRecoveryButton(chat: chat)
+        let resume = try XCTUnwrap(button.arrangedSubviews.first { $0.accessibilityIdentifier == "files.resume" })
         // A pending draft notification can replace the first directory read.
         let listed = keyValueObservingExpectation(for: button, keyPath: "hidden", expectedValue: false)
         button.update()
         await fulfillment(of: [listed], timeout: 3)
         XCTAssertFalse(button.isHidden)
-        XCTAssertTrue(button.accessibilityLabel?.contains("other.swift") == true)
+        XCTAssertTrue(resume.accessibilityLabel?.contains("other.swift") == true)
         let comparison = AppearanceObserver()
         await comparison.waitForAppearance(in: self) { tools.pushViewController(comparison, animated: false) }
         XCTAssertFalse(button.isHidden)
-        XCTAssertTrue(button.accessibilityLabel?.contains("other.swift") == true)
+        XCTAssertTrue(resume.accessibilityLabel?.contains("other.swift") == true)
         await withCheckedContinuation { done in tools.dismiss(animated: false) { done.resume() } }
         XCTAssertFalse(button.isHidden)
-        XCTAssertTrue(button.accessibilityLabel?.contains("Tests/main.swift") == true)
+        XCTAssertTrue(resume.accessibilityLabel?.contains("Tests/main.swift") == true)
         try await FileEdits.shared.remove(environment: environment.id)
     }
 }
