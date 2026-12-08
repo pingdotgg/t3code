@@ -246,12 +246,21 @@ const canOpenTcp = (host: string, port: number) =>
     return Effect.sync(() => socket.destroy());
   });
 
+/** Turning T3 Connect off and on stores the same config again but starts a new connector. */
+export interface CheckedTunnel {
+  readonly configured: boolean;
+  readonly connectorPid: number | null;
+}
+
 export class ConnectReachability extends Context.Service<
   ConnectReachability,
   {
     /** Runs a check now. The server also runs one when the tunnel's readiness changes. */
     readonly check: Effect.Effect<EnvironmentConnectReachability>;
-    readonly latest: Effect.Effect<Option.Option<EnvironmentConnectReachability>>;
+    /** The last result, if it was checked against the tunnel the caller sees running now. */
+    readonly latest: (
+      tunnel: CheckedTunnel,
+    ) => Effect.Effect<Option.Option<EnvironmentConnectReachability>>;
   }
 >()("t3/cloud/ConnectReachability") {}
 
@@ -260,11 +269,10 @@ const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const httpClient = yield* HttpClient.HttpClient;
   // `order` ranks checks by start, so a slow older one cannot replace a newer result.
-  // `config` is the tunnel config the check ran against; a replaced tunnel has no result yet.
   const latestRef = yield* Ref.make(
     Option.none<{
       readonly order: number;
-      readonly config: string | null;
+      readonly tunnel: CheckedTunnel;
       readonly result: EnvironmentConnectReachability;
     }>(),
   );
@@ -370,15 +378,10 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  const readConfig = secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG).pipe(
-    Effect.map(
-      Option.match({ onNone: () => null, onSome: (bytes) => new TextDecoder().decode(bytes) }),
-    ),
-    Effect.orElseSucceed(() => null),
-  );
-
-  const gatherFacts = Effect.fnUntraced(function* (config: string | null) {
-    const managedTunnelConfigured = config !== null;
+  const gatherFacts = Effect.gen(function* () {
+    const managedTunnelConfigured = Option.isSome(
+      yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG).pipe(Effect.orElseSucceed(Option.none)),
+    );
     const connector = managedTunnelConfigured ? yield* runtime.inspectConnector : null;
     const endpoint =
       connector?.hostname && connector.readyConnections !== 0
@@ -485,8 +488,11 @@ const make = Effect.gen(function* () {
 
   const check: Effect.Effect<EnvironmentConnectReachability> = Effect.gen(function* () {
     const order = yield* Ref.updateAndGet(checkCounter, (count) => count + 1);
-    const config = yield* readConfig;
-    const facts = yield* gatherFacts(config);
+    const facts = yield* gatherFacts;
+    const tunnel: CheckedTunnel = {
+      configured: facts.managedTunnelConfigured,
+      connectorPid: facts.connector?.pid ?? null,
+    };
     const result = classifyReachability(facts, DateTime.formatIso(yield* DateTime.now));
     if (result.status === "reachable") {
       yield* Ref.update(lastHealthyOrder, (healthy) => Math.max(healthy, order));
@@ -499,7 +505,7 @@ const make = Effect.gen(function* () {
     const previous = yield* Ref.modify(latestRef, (current) =>
       Option.isSome(current) && current.value.order > order
         ? [null, current]
-        : [current, Option.some({ order, config, result })],
+        : [current, Option.some({ order, tunnel, result })],
     );
     if (previous === null) return result;
     const started = yield* restartDeadConnector(facts, result, order);
@@ -551,11 +557,13 @@ const make = Effect.gen(function* () {
 
   return ConnectReachability.of({
     check,
-    latest: Effect.gen(function* () {
-      const latest = yield* Ref.get(latestRef);
-      if (Option.isNone(latest)) return Option.none();
-      const config = yield* readConfig;
-      return latest.value.config === config ? Option.some(latest.value.result) : Option.none();
+    latest: Effect.fn("ConnectReachability.latest")(function* (tunnel) {
+      return Option.flatMap(yield* Ref.get(latestRef), (latest) =>
+        latest.tunnel.configured === tunnel.configured &&
+        latest.tunnel.connectorPid === tunnel.connectorPid
+          ? Option.some(latest.result)
+          : Option.none(),
+      );
     }),
   });
 });

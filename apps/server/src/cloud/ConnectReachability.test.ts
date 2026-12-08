@@ -78,7 +78,6 @@ const reachabilityLayer = (
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly resolveExecutable?: SpawnExecutableResolver;
     readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
-    readonly runtimeConfig?: () => Option.Option<Uint8Array>;
   } = {},
 ) =>
   ConnectReachability.layer.pipe(
@@ -90,7 +89,7 @@ const reachabilityLayer = (
           restartConnector,
         }),
         Layer.mock(ServerSecretStore.ServerSecretStore)({
-          get: () => Effect.sync(options.runtimeConfig ?? (() => Option.some(new Uint8Array()))),
+          get: () => Effect.succeedSome(new Uint8Array()),
           set: () => Effect.void,
         }),
         options.httpClient ??
@@ -179,25 +178,26 @@ describe("ConnectReachability stale connector recovery", () => {
 });
 
 describe("ConnectReachability latest result", () => {
-  it.effect("hides a result checked against a tunnel config that has since been replaced", () =>
+  // Turning T3 Connect off and on stores the same config but starts a new connector.
+  it.effect("hides a result checked against a connector that has since been replaced", () =>
     Effect.gen(function* () {
       using _connect = mockEdgeConnect();
-      let config = Option.some(new TextEncoder().encode("old tunnel"));
-      const layer = reachabilityLayer(
-        Effect.succeed({ status: 200, body: "" }),
-        () => Effect.succeed(false),
-        { runtimeConfig: () => config },
+      const layer = reachabilityLayer(Effect.succeed({ status: 200, body: "" }), () =>
+        Effect.succeed(false),
       );
       yield* Effect.gen(function* () {
         const reachability = yield* ConnectReachability.ConnectReachability;
         yield* reachability.check;
-        expect(Option.isSome(yield* reachability.latest)).toBe(true);
-
-        config = Option.some(new TextEncoder().encode("new tunnel"));
-        expect(Option.isNone(yield* reachability.latest)).toBe(true);
-
-        yield* reachability.check;
-        expect(Option.isSome(yield* reachability.latest)).toBe(true);
+        const running = { configured: true, connectorPid: connected.pid };
+        expect(Option.isSome(yield* reachability.latest(running))).toBe(true);
+        expect(
+          Option.isNone(yield* reachability.latest({ configured: true, connectorPid: null })),
+        ).toBe(true);
+        expect(
+          Option.isNone(
+            yield* reachability.latest({ configured: true, connectorPid: connected.pid + 1 }),
+          ),
+        ).toBe(true);
       }).pipe(Effect.provide(layer));
     }),
   );
