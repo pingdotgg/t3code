@@ -315,7 +315,7 @@ it.effect(
     }),
 );
 
-it.effect("reads capabilities from the loaded adapter when the driver does not supply them", () =>
+it.effect("reads capabilities from the loaded adapter once it has loaded", () =>
   Effect.gen(function* () {
     let loadAttempts = 0;
     const loadedCapabilities: OrchestrationV2ProviderCapabilities = {
@@ -343,5 +343,26 @@ it.effect("reads capabilities from the loaded adapter when the driver does not s
     assert.deepStrictEqual(yield* adapter.getCapabilities(), loadedCapabilities);
     assert.deepStrictEqual(yield* adapter.getCapabilities(), loadedCapabilities);
     assert.strictEqual(loadAttempts, 1);
+
+    // Supplied capabilities only stand in until a session loads the adapter, which may learn
+    // more from the live runtime (OpenCode's native goals come from the connected version).
+    const withStatic = yield* makeLazyProviderAdapterV2({
+      instanceId: INSTANCE_ID,
+      driver: DRIVER,
+      getCapabilities: () => Effect.succeed(CAPABILITIES),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      load: Effect.succeed(
+        ProviderAdapterV2.of({
+          instanceId: INSTANCE_ID,
+          driver: DRIVER,
+          getCapabilities: () => Effect.succeed(loadedCapabilities),
+          planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+          openSession: () => Effect.succeed({} as ProviderAdapterV2SessionRuntime),
+        }),
+      ),
+    });
+    assert.deepStrictEqual(yield* withStatic.getCapabilities(), CAPABILITIES);
+    yield* withStatic.openSession(OPEN_INPUT);
+    assert.deepStrictEqual(yield* withStatic.getCapabilities(), loadedCapabilities);
   }).pipe(Effect.scoped),
 );

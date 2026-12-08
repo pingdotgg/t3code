@@ -40,7 +40,9 @@ export interface LazyProviderAdapterV2Options<E, R> {
   readonly driver: ProviderDriverKind;
   readonly checksVersionAtHandshake?: boolean;
   readonly retired?: Effect.Effect<void>;
-  /** Omit when capabilities depend on the loaded adapter; the adapter then loads on first call. */
+  /**
+   * Capabilities reported until the adapter loads. Omit to load the adapter on the first call.
+   */
   readonly getCapabilities?: () => Effect.Effect<
     OrchestrationV2ProviderCapabilities,
     ProviderAdapterV2Error
@@ -90,15 +92,17 @@ export const makeLazyProviderAdapterV2 = Effect.fn("ProviderAdapter.makeLazy")(f
       ? {}
       : { checksVersionAtHandshake: options.checksVersionAtHandshake }),
     ...(options.retired === undefined ? {} : { retired: options.retired }),
-    getCapabilities:
-      options.getCapabilities ??
-      (() =>
-        Cache.get(cache, "adapter").pipe(
-          Effect.mapError(
-            (cause) => new ProviderAdapterCapabilitiesError({ driver: options.driver, cause }),
-          ),
-          Effect.flatMap((adapter) => adapter.getCapabilities()),
-        )),
+    // Once loaded, the adapter is authoritative: it can learn capabilities from the live runtime.
+    getCapabilities: Effect.fn("ProviderAdapter.lazyGetCapabilities")(function* () {
+      if (loaded !== undefined) return yield* loaded.getCapabilities();
+      if (options.getCapabilities !== undefined) return yield* options.getCapabilities();
+      const adapter = yield* Cache.get(cache, "adapter").pipe(
+        Effect.mapError(
+          (cause) => new ProviderAdapterCapabilitiesError({ driver: options.driver, cause }),
+        ),
+      );
+      return yield* adapter.getCapabilities();
+    }),
     planSelectionTransition: options.planSelectionTransition,
     ...(options.hasNeedsOwnTurn
       ? {
