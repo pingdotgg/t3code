@@ -13739,7 +13739,6 @@
   ],
   "172bd168010e1783": "Nenhum modelo de voz corresponde.",
   "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
-  "172840d0f1bef435": "Fechar configurações da thread",
   "5963543c7c6a2c47": "Resposta tátil",
   "b5db608b982cf547": "Resposta tátil ao transmitir",
   "83b0225b2d79b155": "Vibrar enquanto as respostas chegam.",
@@ -13941,5 +13940,12 @@
   "56ef974c72b05473": "Tirar foto",
   "b3e9819921187846": "Não foi possível abrir a câmera.",
   "ee904ce2d9eb12e8": "Não foi possível carregar esta imagem.",
-  "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes."
+  "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes.",
+  "de533f3b7a625f7b": "Modelo indisponível",
+  "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
+  "92482884b20a2264": "Cancelar configurações da thread",
+  "6981a79a41fb2188": "Salvar",
+  "58ca2fa0558f5710": "Concluído",
+  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
+  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente."
 }

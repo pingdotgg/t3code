@@ -145,7 +145,6 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 import { m } from "../i18n/messages";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 
-// Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
 const SideThreadPane = lazy(() => import("./chat/SideThreadPane"));
 const LinkedThreadPane = lazy(() =>
   import("./chat/LinkedThreadPane").then((module) => ({ default: module.LinkedThreadPane })),

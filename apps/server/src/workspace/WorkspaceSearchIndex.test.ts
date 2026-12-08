@@ -410,7 +410,13 @@ it.live("finds indexed whole-word hits past the line preview", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-long-line-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "long.ts"),
-      `${" ".repeat(600)}needle\n${" ".repeat(600)}needleSuffix\n`,
+      [
+        `${" ".repeat(600)}needle`,
+        `${" ".repeat(600)}needleSuffix`,
+        // The preview is cut right after these hits, and inside the é.
+        `${" ".repeat(505)}needle\u00e9`,
+        `${" ".repeat(506)}needle ${"x".repeat(100)}`,
+      ].join("\n"),
     );
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
@@ -419,9 +425,9 @@ it.live("finds indexed whole-word hits past the line preview", () =>
         .searchContents({ query: "needle", limit: 10, caseSensitive: true, ...options })
         .pipe(Effect.map((result) => result.matches.map((match) => match.lineNumber)));
 
-    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual([1, 2]);
-    expect(yield* search({ wholeWord: true, useRegex: false })).toEqual([1]);
-    expect(yield* search({ wholeWord: true, useRegex: true })).toEqual([1]);
+    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual([1, 2, 3, 4]);
+    expect(yield* search({ wholeWord: true, useRegex: false })).toEqual([1, 4]);
+    expect(yield* search({ wholeWord: true, useRegex: true })).toEqual([1, 4]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 

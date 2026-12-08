@@ -26063,5 +26063,9 @@
         "other": ["Zaimportuj ", ["count"], " projektów i ich wątki"]
       }
     ]
-  ]
+  ],
+  "b6b373dd217d8ca9": "Zapytaj w czacie bocznym",
+  "00599d4c3d46849e": "Znajdź w pliku",
+  "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
+  "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska."
 }
