@@ -254,6 +254,9 @@ export const TerminalOpenInput = Schema.Struct({
   env: Schema.optional(TerminalEnvSchema),
   providerInstanceId: Schema.optional(ProviderInstanceId),
   stopOnSettle: Schema.optional(Schema.Boolean),
+  // Restart a live shell whose current directory is no longer `cwd`. Linux and macOS servers
+  // can read it; others leave the shell as it is.
+  restartIfMoved: Schema.optional(Schema.Boolean),
 });
 export type TerminalOpenInput = typeof TerminalOpenInput.Type;
 
@@ -303,8 +306,6 @@ export const TerminalWriteInput = Schema.Struct({
   reply: Schema.optionalKey(Schema.Boolean),
   // Reject the write if the process that owns the paste has gone.
   expectedPid: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-  // A project action's command, which leaves the shell reusable by later actions.
-  projectScript: Schema.optionalKey(Schema.Boolean),
 }).check(
   Schema.makeFilter(({ data, plainWrite }) => (plainWrite === "abort") === (data.length === 0)),
 );
@@ -393,9 +394,6 @@ export const TerminalSummary = Schema.Struct({
   hasRunningSubprocess: Schema.Boolean,
   // The shell's prompt may hold text someone typed but did not submit.
   hasPendingInput: Schema.optional(Schema.Boolean),
-  // The shell ran a line since launch and its cwd is not known to match the launch directory.
-  // Only Linux and macOS servers can verify it again.
-  cwdChanged: Schema.optional(Schema.Boolean),
   label: Schema.String.check(Schema.isMaxLength(128)),
   updatedAt: Schema.String,
 });

@@ -62,12 +62,12 @@ describe("findReusableProjectScriptTerminal", () => {
       expected: "term-2",
     },
     {
-      name: "skips a changed terminal: someone typed into it, or it left its starting directory",
+      name: "skips a terminal with unsubmitted text at its prompt",
       drawerTerminalIds: ["term-1", "term-2"],
       activeTerminalId: "term-1",
       panelTerminalIds: [],
       runningTerminalIds: [],
-      changedTerminalIds: ["term-1"],
+      pendingInputTerminalIds: ["term-1"],
       expected: "term-2",
     },
   ])(
@@ -75,7 +75,7 @@ describe("findReusableProjectScriptTerminal", () => {
     ({
       panelTerminalIds,
       closingTerminalIds = [],
-      changedTerminalIds = [],
+      pendingInputTerminalIds = [],
       expected,
       ...input
     }) => {
@@ -84,7 +84,7 @@ describe("findReusableProjectScriptTerminal", () => {
           ...input,
           panelTerminalIds: new Set(panelTerminalIds),
           closingTerminalIds,
-          changedTerminalIds,
+          pendingInputTerminalIds,
         }),
       ).toBe(expected);
     },

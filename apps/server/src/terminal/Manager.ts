@@ -372,8 +372,6 @@ interface TerminalSessionState {
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
   hasPendingInput: boolean;
-  // Set by any line the shell ran, until a live cwd read matches the launch directory.
-  cwdChanged: boolean;
   childCommandLabel: string | null;
   runtimeEnv: Record<string, string> | null;
   /** Inherited variables the shell must not see, such as an instance secret that did not resolve. */
@@ -599,7 +597,6 @@ function summary(session: TerminalSessionState): TerminalSummary {
     exitSignal: session.exitSignal,
     hasRunningSubprocess: session.hasRunningSubprocess,
     hasPendingInput: session.hasPendingInput,
-    cwdChanged: session.cwdChanged,
     label: terminalWireLabel(session),
     updatedAt: session.updatedAt,
   };
@@ -2262,6 +2259,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 Effect.orElseSucceed(() => null),
               )
           : Effect.succeed(null));
+  // Linux reports a deleted directory with a suffix, so it never matches the launch path.
+  const shellMoved = (session: TerminalSessionState) =>
+    session.pid === null || session.status !== "running"
+      ? Effect.succeed(false)
+      : shellCwd(session.pid).pipe(
+          Effect.flatMap((current) =>
+            current === null
+              ? Effect.succeed(false)
+              : fileSystem.realPath(session.cwd).pipe(
+                  Effect.map((launch) => current !== launch),
+                  Effect.orElseSucceed(() => false),
+                ),
+          ),
+        );
   const foregroundProcessGroup =
     options.foregroundProcessGroup ??
     ((terminalPid: number) =>
@@ -3565,7 +3576,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             yield* modifyManagerState((state) => {
               session.process = ptyProcess;
               session.hasPendingInput = false;
-              session.cwdChanged = false;
               session.shell = spawnResult.shell;
               session.pid = processPid;
               session.status = "running";
@@ -3722,33 +3732,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       : STEADY_SUBPROCESS_SNAPSHOT_EVERY_TICKS;
   };
 
-  const checkShellCwd = Effect.fn("terminal.checkShellCwd")(function* (
-    session: TerminalSessionState & { pid: number },
-  ) {
-    const { process, inputCount } = session;
-    const current = yield* shellCwd(session.pid);
-    if (current === null) return;
-    // Linux reports a deleted directory with a suffix, so it never matches the launch path.
-    const changed = yield* fileSystem.realPath(session.cwd).pipe(
-      Effect.map((launch) => current !== launch),
-      Effect.orElseSucceed(() => session.cwdChanged),
-    );
-    if (
-      changed === session.cwdChanged ||
-      session.process !== process ||
-      session.inputCount !== inputCount ||
-      session.status !== "running"
-    ) {
-      return;
-    }
-    session.cwdChanged = changed;
-    enqueueMetadataChange({
-      type: "changed",
-      threadId: session.threadId,
-      terminalId: session.terminalId,
-    });
-  });
-
   const pollSubprocessActivity = Effect.fn("terminal.pollSubprocessActivity")(function* () {
     const state = yield* readManagerState;
     const runningSessions = [...state.sessions.values()]
@@ -3772,14 +3755,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return { snapshotSucceeded: true, queryElapsedMs: 0 };
     }
     skippedQuietTicks = 0;
-    // A foreground program cannot move the shell; it is verified once the program exits.
-    const unverifiedSessions = runningSessions.filter(
-      ({ session }) => session.cwdChanged && !session.hasRunningSubprocess,
-    );
-    yield* Effect.forEach(unverifiedSessions, ({ session }) => checkShellCwd(session), {
-      concurrency: "unbounded",
-      discard: true,
-    });
 
     const { inspector, snapshotSucceeded, queryElapsedMs } = yield* acquireSubprocessInspector(
       PROCESS_TABLE_QUERY_TIMEOUT,
@@ -4025,7 +4000,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         unsubscribeExit: null,
         hasRunningSubprocess: false,
         hasPendingInput: false,
-        cwdChanged: false,
         childCommandLabel: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
         runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
@@ -4072,6 +4046,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       input.worktreePath !== undefined ? (input.worktreePath ?? null) : liveSession.worktreePath;
     const launchContextChanged =
       liveSession.cwd !== input.cwd ||
+      (input.restartIfMoved === true && (yield* shellMoved(liveSession))) ||
       runtimeEnvChanged ||
       liveSession.worktreePath !== nextWorktreePath;
 
@@ -4666,14 +4641,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           const focusReport = data === "\x1b[I" || data === "\x1b[O";
           // Keys sent while a program runs reach that program, not the shell's prompt.
           const atPrompt = !input.reply && !focusReport && !session.hasRunningSubprocess;
-          const hasPendingInput =
-            atPrompt && !input.projectScript
-              ? !/[\r\n\x03\x04]$/.test(data)
-              : session.hasPendingInput;
-          const cwdChanged = session.cwdChanged || (atPrompt && /[\r\n]/.test(data));
-          if (hasPendingInput !== session.hasPendingInput || cwdChanged !== session.cwdChanged) {
+          // Enter submits the line; Ctrl+C and Ctrl+D discard it.
+          const hasPendingInput = atPrompt
+            ? !/[\r\n\x03\x04]$/.test(data)
+            : session.hasPendingInput;
+          if (hasPendingInput !== session.hasPendingInput) {
             session.hasPendingInput = hasPendingInput;
-            session.cwdChanged = cwdChanged;
             enqueueMetadataChange({ type: "changed", threadId: input.threadId, terminalId });
           }
         },

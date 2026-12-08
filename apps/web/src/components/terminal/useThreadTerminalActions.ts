@@ -90,6 +90,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     readonly location?: TerminalLaunchLocation | null;
     readonly extraEnv?: Record<string, string>;
     readonly stopOnSettle?: boolean;
+    readonly restartIfMoved?: boolean;
     readonly size?: { readonly cols: number; readonly rows: number };
   }) => {
     if (!threadRef || !canWrite() || !project) return null;
@@ -111,6 +112,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         }),
         ...input.size,
         ...(input.stopOnSettle !== undefined ? { stopOnSettle: input.stopOnSettle } : {}),
+        ...(input.restartIfMoved ? { restartIfMoved: true } : {}),
       },
     });
     return { terminalId, result };
@@ -136,11 +138,11 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     });
   };
 
-  const writeProjectScript = (terminalId: string, data: string) => {
+  const writeToTerminal = (terminalId: string, data: string) => {
     if (!threadRef || !canWrite()) return null;
     return writeTerminal({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, terminalId, data, projectScript: true },
+      input: { threadId: threadRef.threadId, terminalId, data },
     });
   };
 
@@ -149,6 +151,6 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     allocateTerminalId: useStableCallback(allocateTerminalId),
     launchTerminal: useStableCallback(launchTerminal),
     closeTerminalSession: useStableCallback(closeTerminalSession),
-    writeProjectScript: useStableCallback(writeProjectScript),
+    writeToTerminal: useStableCallback(writeToTerminal),
   };
 }
