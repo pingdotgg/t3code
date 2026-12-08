@@ -7,6 +7,7 @@ import {
 } from "./markdownLinks.ts";
 
 import {
+  INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
@@ -135,6 +136,7 @@ describe("extractMarkdownLinkHrefs", () => {
     ["[a [b](x) [c \\[d](y) [e\\]](z)", ["x", "y", "z"]],
     ["[literal](\n\n./old/a.ts)\n\n[actual](./new/a.ts)", ["./new/a.ts"]],
     ["[a]( \n \n<./old/a.ts>) [b](\n./new/a.ts)", ["./new/a.ts"]],
+    ["- run `vp\n- [shared.ts](./a/shared.ts) or `b`", ["./a/shared.ts"]],
     [`See ${serializeComposerFileLink("pages/posts/[id].tsx")} now`, ["pages/posts/%5Bid%5D.tsx"]],
     ["[a](</tmp/one/a.ts >) [b]( /tmp/two/b.ts )", ["/tmp/one/a.ts ", "/tmp/two/b.ts"]],
   ])("extracts links from incomplete and nested text", (markdown, hrefs) => {
@@ -208,5 +210,24 @@ describe("resolveMarkdownFileLinkTarget", () => {
         "/D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx#L69",
       ),
     ).toBe("D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx:69");
+  });
+});
+
+describe("INLINE_CODE_FILE_LINK_REGEX", () => {
+  // iOS compiles the source with ICU, which reads a bare `[` inside a class as a nested set and
+  // rejects the pattern: no inline code path was a file link in either iOS app.
+  it("has no unescaped bracket inside a character class", () => {
+    const source = INLINE_CODE_FILE_LINK_REGEX.source;
+    let inClass = false;
+    const nested: number[] = [];
+    for (let index = 0; index < source.length; index += 1) {
+      const char = source[index];
+      if (char === "\\") index += 1;
+      else if (char === "[" && inClass) nested.push(index);
+      else if (char === "[") inClass = true;
+      else if (char === "]") inClass = false;
+    }
+    expect(nested).toEqual([]);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("routes/[id]/+page.svelte")).toBe(true);
   });
 });

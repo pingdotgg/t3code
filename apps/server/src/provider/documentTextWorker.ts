@@ -700,6 +700,8 @@ function xml(
       (isCompatibilityChoice && parent.hasSelectedChoice)
     ) {
       parent.children.pop();
+      if (wordRunHidden)
+        parent.children.push(...children(node).filter((c) => c.name === "fldChar"));
       return;
     }
     if (
@@ -899,6 +901,33 @@ function* all(
     if (typeof name === "string" ? child.name === name : name.includes(child.name)) yield child;
     else if (!skip.includes(child.name)) yield* all(child, name, skip);
   }
+}
+// Word shows only a field's result; a field nested before its parent's `separate` is part of the
+// parent's code, so its cached result is never displayed either.
+function omitWordFieldCodes(story: XmlNode) {
+  const boundaries = [...HIDDEN, "txbxContent"];
+  for (const box of all(story, "txbxContent", boundaries)) omitWordFieldCodes(box);
+  const starts: XmlNode[] = [];
+  const paired = new Set<XmlNode>();
+  for (const marker of all(story, "fldChar", boundaries))
+    if (marker.attrs.fldCharType === "begin") starts.push(marker);
+    else if (marker.attrs.fldCharType === "end" && starts.length) paired.add(starts.pop()!);
+  if (!paired.size) return;
+  const code: boolean[] = [];
+  const keep = (child: XmlNode | string): boolean => {
+    const visible = !code.at(-1);
+    if (typeof child === "string") return visible;
+    if (boundaries.includes(child.name)) return visible || child.name === "pPr";
+    if (child.name === "fldChar") {
+      if (paired.has(child)) code.push(true);
+      else if (child.attrs.fldCharType === "separate") code.fill(code.at(-2) ?? false, -1);
+      else if (child.attrs.fldCharType === "end") code.pop();
+      return false;
+    }
+    child.children = child.children.filter(keep);
+    return visible || child.children.some((c) => typeof c === "string" || c.name !== "pPr");
+  };
+  story.children = story.children.filter(keep);
 }
 function* text(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN.has(node.name)) return;
@@ -1919,6 +1948,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const styles = has(stylesPath) ? read(stylesPath, "definitions") : undefined;
       const styleRunHidden = styles && wordStyleVisibility(styles);
       const doc = readText(main, styleRunHidden);
+      omitWordFieldCodes(doc);
       let notesCut = false;
       // Footnotes and endnotes live in their own parts; put each inline where it is referenced.
       for (const kind of ["footnote", "endnote"]) {
@@ -1929,6 +1959,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const notes = readText(notePath, styleRunHidden);
         notesCut ||= notes.truncated === true;
         for (const note of all(notes, kind)) {
+          omitWordFieldCodes(note);
           const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
             [...text(paragraph)].filter((part) => typeof part === "string").join(""),
           )
@@ -2012,6 +2043,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             yield* table(part);
             continue;
           }
+          // Impress saves a slide number field in a slide shape as the placeholder "<number>".
+          for (const field of all(part, "page-number"))
+            if (field.children.join("") === "<number>") field.children = [String(index)];
           const notes = children(part).find((child) => child.name === "notes");
           yield* paragraphs({
             ...part,
@@ -2165,6 +2199,12 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         }
         const name = NodePath.posix.resolve(`/${presentationDir}`, target).slice(1);
         const slidePart = readText(name);
+        // LibreOffice saves a slide number field with the same placeholder as in ODP.
+        for (const field of all(slidePart, "fld"))
+          if (field.attrs.type === "slidenum")
+            for (const run of children(field))
+              if (run.name === "t" && run.children.join("") === "<number>")
+                run.children = [String(index)];
         yield* paragraphs(slidePart);
         endIfCut(slidePart);
         const slideRels = partRels(name);

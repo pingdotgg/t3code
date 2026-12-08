@@ -59,6 +59,7 @@ import {
   type EnvironmentPullRequestListEntry,
   pullRequestListInput,
   pullRequestListKey,
+  pullRequestListNotices,
 } from "./pullRequestList.ts";
 import { PullRequestListFilters, usePullRequestListFilters } from "./PullRequestListFilters.tsx";
 import {
@@ -356,10 +357,11 @@ export function PullRequestsScreen() {
     ],
   );
   const notices = useMemo(
-    () => [
-      ...(list.loadMoreError === null && listing !== null ? list.failures : []),
-      ...(listing?.errors.map((error) => error.message) ?? []),
-    ],
+    () =>
+      pullRequestListNotices(
+        list.loadMoreError === null && listing !== null ? list.failures : [],
+        listing?.errors ?? [],
+      ),
     [list.failures, list.loadMoreError, listing],
   );
 
@@ -462,6 +464,7 @@ export function PullRequestsScreen() {
         <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
           <NavigationBar
             title={forgeTitle}
+            railCompose
             search={{
               debounceMs: 180,
               placeholder: m(msg`Search, or ${{ example: "author:me label:bug" }}`),
