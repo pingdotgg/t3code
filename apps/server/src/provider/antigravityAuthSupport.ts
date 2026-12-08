@@ -275,10 +275,8 @@ export const resolveAntigravityCaBundle = Effect.fn("resolveAntigravityCaBundle"
 });
 
 /**
- * When `home` is provided (profile-local token file), isolates `agy usage` under that private home
- * so it reads only the copied file token. When omitted, keeps the user's real home (and strips
- * `SSH_CONNECTION`) so `agy usage` can read an OS keyring sign-in (matching `agy acp` when
- * authenticated via the keyring).
+ * `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`. With `home` it reads
+ * the instance's copied token file; without it, the real home's keyring sign-in.
  */
 export function antigravityUsageEnvironment(
   baseEnv: NodeJS.ProcessEnv,

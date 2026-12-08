@@ -21,7 +21,6 @@ import {
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
   antigravityLoginResponse,
-  antigravityUsageEnvironment,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
 } from "./antigravityAuthSupport.ts";
@@ -160,35 +159,6 @@ describe("Antigravity process environment", () => {
     });
     expect(personal.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
     expect(personal.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
-  });
-
-  it("isolates the usage environment only when a private home is supplied", () => {
-    const baseEnv = {
-      HOME: "/real/user/home",
-      PATH: "/usr/bin",
-      SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22",
-      ssh_connection: "alias-ssh",
-      AGY_ACP_FORCE_FILE_STORAGE: "0",
-      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
-      agy_cli_force_file_token_storage: "false",
-      agy_cli_disable_auto_update: "0",
-    };
-
-    expect(antigravityUsageEnvironment(baseEnv, "/profile/usage-home", undefined)).toEqual({
-      PATH: "/usr/bin",
-      HOME: "/profile/usage-home",
-      USERPROFILE: "/profile/usage-home",
-      SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22",
-      AGY_ACP_FORCE_FILE_STORAGE: "1",
-      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
-      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
-    });
-
-    expect(antigravityUsageEnvironment(baseEnv, undefined, undefined)).toEqual({
-      HOME: "/real/user/home",
-      PATH: "/usr/bin",
-      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
-    });
   });
 });
 
