@@ -128,7 +128,7 @@ const ProbeToolkit = Toolkit.make(
     ...probe,
     parameters: Schema.Struct({ threadId: Schema.optional(ThreadId) }),
   }),
-  Tool.make("organizes_threads", {
+  Tool.make("groups_threads", {
     ...probe,
     parameters: Schema.Struct({ threadId: Schema.optional(ThreadId) }),
   }),
@@ -153,7 +153,7 @@ const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
     (input) => [input.threadId],
     () => ran,
   ),
-  organizes_threads: McpToolAccess.organizesThreads(
+  groups_threads: McpToolAccess.groupsThreads(
     (input) => [input.threadId],
     () =>
       Effect.gen(function* () {
@@ -204,7 +204,7 @@ export const refusedAtCompileTime = () => {
       writes: unchecked,
       writes_with_capability: unchecked,
       writes_threads: unchecked,
-      organizes_threads: unchecked,
+      groups_threads: unchecked,
       starts_threads: unchecked,
       writes_environment: unchecked,
       writes_owner_work: unchecked,
@@ -324,11 +324,11 @@ it.effect.each([
   ],
   ["writes_threads", supervised, { threadId: "thread:missing" }, "ran"],
 
-  ["organizes_threads", readOnlyClient, { threadId: supervisedThreadId }, "capability_denied"],
-  ["organizes_threads", ended, { threadId: supervisedThreadId }, "parent_not_active"],
-  ["organizes_threads", supervised, { threadId: fullAccessThreadId }, "ran"],
-  ["organizes_threads", plan, { threadId: supervisedThreadId }, "ran"],
-  ["organizes_threads", supervisedClient, { threadId: fullAccessThreadId }, "ran"],
+  ["groups_threads", readOnlyClient, { threadId: supervisedThreadId }, "capability_denied"],
+  ["groups_threads", ended, { threadId: supervisedThreadId }, "parent_not_active"],
+  ["groups_threads", supervised, { threadId: fullAccessThreadId }, "ran"],
+  ["groups_threads", plan, { threadId: supervisedThreadId }, "ran"],
+  ["groups_threads", supervisedClient, { threadId: fullAccessThreadId }, "ran"],
 
   ["starts_threads", supervised, {}, "approval-required/default"],
   ["starts_threads", supervised, { runtimeMode: "full-access" }, "runtime_mode_escalation_denied"],

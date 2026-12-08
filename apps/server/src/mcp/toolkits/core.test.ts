@@ -490,13 +490,14 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
     expect(pinned.isError).toBe(false);
     expect(pinned.structuredContent).toMatchObject({ sequence: 7 });
 
-    const aboveCeilingPin = yield* call(
+    const aboveCeiling = yield* call(
       "t3_thread_organize",
       { action: "pin", threadId: "other-project-thread" },
       clientScope("approval-required"),
     );
-    expect(aboveCeilingPin.isError).toBe(false);
-    expect(aboveCeilingPin.structuredContent).toMatchObject({ sequence: 7 });
+    expect(declaredFailure(aboveCeiling)).toMatchObject({
+      code: "runtime_mode_escalation_denied",
+    });
 
     const aboveCeilingGroup = yield* call(
       "t3_thread_group",
@@ -509,24 +510,6 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
     );
     expect(aboveCeilingGroup.isError).toBe(false);
     expect(aboveCeilingGroup.structuredContent).toMatchObject({ sequence: 7 });
-
-    const aboveCeilingSettle = yield* call(
-      "t3_thread_organize",
-      { action: "settle", threadId: "other-project-thread" },
-      clientScope("approval-required"),
-    );
-    expect(declaredFailure(aboveCeilingSettle)).toMatchObject({
-      code: "runtime_mode_escalation_denied",
-    });
-
-    const aboveCeilingArchive = yield* call(
-      "t3_thread_organize",
-      { action: "archive", threadId: "other-project-thread" },
-      clientScope("approval-required"),
-    );
-    expect(declaredFailure(aboveCeilingArchive)).toMatchObject({
-      code: "runtime_mode_escalation_denied",
-    });
 
     const forked = yield* call(
       "t3_thread_transfer",

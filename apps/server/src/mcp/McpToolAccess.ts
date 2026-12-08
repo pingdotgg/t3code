@@ -275,10 +275,11 @@ export const writesThreads = <P, A, E, R>(
   );
 
 /**
- * Changes sidebar organization metadata without starting work or raising permissions,
- * so it skips mode-escalation checks while keeping write access and link fencing.
+ * Updates sidebar group metadata only (`thread.group.set`), with no execution, terminal,
+ * script, or continuation side effects. Keeps active-writer and link-fencing checks while
+ * skipping target runtime/interaction mode-escalation limits.
  */
-export const organizesThreads = <P, A, E, R>(
+export const groupsThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) =>
