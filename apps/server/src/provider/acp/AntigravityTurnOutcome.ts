@@ -305,6 +305,14 @@ interface PromptBaseline {
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
 const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
 
+// The agent appends its error report to the reply as "\n⚠ <error>\n", without a message id.
+const ERROR_REPORT = "\n\u26a0 ";
+
+export function withoutAntigravityErrorReport(reply: string): string {
+  const start = reply.lastIndexOf(ERROR_REPORT);
+  return start === -1 ? reply : reply.slice(0, start);
+}
+
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
  * session log ends that turn with an error step, so the check reads only steps the

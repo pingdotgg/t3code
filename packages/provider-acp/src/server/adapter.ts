@@ -476,6 +476,11 @@ export interface AcpAdapterV2Flavor {
     sessionId: string,
     turnStart?: AcpPromptOutcomeCheck,
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
+  /**
+   * Removes the agent's own chat report of a failure `watchPromptOutcome` found from the
+   * end of its last reply, since the failed turn already shows that failure.
+   */
+  readonly withoutFailureReport?: (reply: string) => string;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
@@ -4289,6 +4294,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const lastAssistantReply = (context: ActiveAcpTurn): ActiveTextSegment | null =>
           context.assistant.current ?? context.closingAssistantSegments.at(-1) ?? null;
+
+        const dropFailureReport = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          const segment = lastAssistantReply(context);
+          if (segment === null || flavor.withoutFailureReport === undefined) return;
+          const text = flavor.withoutFailureReport(segment.text);
+          if (text === segment.text) return;
+          segment.text = text;
+          // An open segment emits its final text when the turn closes it.
+          if (context.assistant.current !== segment) {
+            yield* textEmissionPermit.withPermit(
+              writeTextSegment(context, "assistant", segment, true),
+            );
+          }
+        });
 
         const closeTextStreams = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           yield* closeTextStream(context, "user");
@@ -11358,6 +11377,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   if (hiddenFailure !== undefined) {
                     yield* requireRuntimeRestart;
+                    yield* dropFailureReport(context);
                   }
                   const failure =
                     hiddenFailure?.failure ??

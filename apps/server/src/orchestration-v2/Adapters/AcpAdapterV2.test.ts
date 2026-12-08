@@ -86,6 +86,7 @@ import {
 } from "@t3tools/provider-acp/server/adapter";
 
 import { appendUserInputAttachmentPaths } from "../../provider/userInputAttachments.ts";
+import { withoutAntigravityErrorReport } from "../../provider/acp/AntigravityTurnOutcome.ts";
 
 import {
   acpRegistryPromptFailure,
@@ -1699,7 +1700,20 @@ describe("AcpAdapterV2", () => {
                     sessionId,
                     update: {
                       sessionUpdate: "agent_message_chunk",
-                      messageId: "error-chat",
+                      content: { type: "text", text: "Launching the threads." },
+                    },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "notification",
+                  method: "session/update",
+                  params: {
+                    sessionId,
+                    update: {
+                      sessionUpdate: "agent_message_chunk",
                       content: { type: "text", text: errorChat },
                     },
                   },
@@ -1723,6 +1737,7 @@ describe("AcpAdapterV2", () => {
           flavor: {
             driver: ACP_TEST_DRIVER,
             capabilities: AcpProviderCapabilitiesV2,
+            withoutFailureReport: withoutAntigravityErrorReport,
             watchPromptOutcome: () =>
               Effect.succeed(() =>
                 Effect.succeed({
@@ -1784,9 +1799,7 @@ describe("AcpAdapterV2", () => {
             finalMessages.set(event.message.id, event.message.text);
           }
         }
-        for (const text of finalMessages.values()) {
-          assert.notInclude(text, "INVALID_ARGUMENT (code 400)");
-        }
+        assert.deepEqual([...finalMessages.values()], ["Launching the threads."]);
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
