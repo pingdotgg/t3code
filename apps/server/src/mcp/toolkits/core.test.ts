@@ -510,6 +510,15 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
     expect(aboveCeilingGroup.isError).toBe(false);
     expect(aboveCeilingGroup.structuredContent).toMatchObject({ sequence: 7 });
 
+    const aboveCeilingSettle = yield* call(
+      "t3_thread_organize",
+      { action: "settle", threadId: "other-project-thread" },
+      clientScope("approval-required"),
+    );
+    expect(declaredFailure(aboveCeilingSettle)).toMatchObject({
+      code: "runtime_mode_escalation_denied",
+    });
+
     const aboveCeilingArchive = yield* call(
       "t3_thread_organize",
       { action: "archive", threadId: "other-project-thread" },

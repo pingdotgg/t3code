@@ -655,7 +655,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
   );
 
   it.effect(
-    "an auto agent can group and organize a full-access thread, while archive and link fencing stay enforced",
+    "an auto agent can group and organize a full-access thread, while settle, archive, and link fencing stay enforced",
     () =>
       Effect.gen(function* () {
         const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -725,8 +725,8 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
           threadId: fullTarget,
           action: "settle",
         });
-        assert.equal(settled.isError, false, JSON.stringify(settled.content));
-        assert.equal((yield* projections.getThreadShell(fullTarget))?.settledOverride, "settled");
+        assert.equal(failureCode(settled), "runtime_mode_escalation_denied");
+        assert.equal((yield* projections.getThreadShell(fullTarget))?.settledOverride, null);
 
         const archived = yield* call(callerScope, "t3_thread_organize", {
           threadId: fullTarget,

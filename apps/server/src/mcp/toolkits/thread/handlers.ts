@@ -434,22 +434,30 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   t3_thread_organize: McpToolAccess.either(
-    (input) => input.action === "archive" || input.action === "unarchive",
+    // Archive revokes shares/credentials and settle closes terminals and runs settle scripts.
+    (input) =>
+      input.action === "archive" || input.action === "unarchive" || input.action === "settle",
     writesThread((input) =>
-      dispatch(input.threadId, (common) => ({
-        ...common,
-        type: input.action === "archive" ? "thread.archive" : "thread.unarchive",
-      })),
+      input.action === "settle"
+        ? Effect.gen(function* () {
+            const { threads, projection, caller } = yield* readThread(input.threadId);
+            return yield* threads
+              .settleThread({
+                commandId: yield* newCommandId(),
+                threadId: projection.thread.id,
+                byOwnAgent: caller?.id === projection.thread.id,
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+          })
+        : dispatch(input.threadId, (common) => ({
+            ...common,
+            type: input.action === "archive" ? "thread.archive" : "thread.unarchive",
+          })),
     ),
     organizesThread((input) =>
       Effect.gen(function* () {
-        const { threads, projection, caller } = yield* readThread(input.threadId);
+        const { threads, projection } = yield* readThread(input.threadId);
         const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-        if (input.action === "settle") {
-          return yield* threads
-            .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
-            .pipe(Effect.mapError(dispatchFailure));
-        }
         let command: OrchestrationV2Command;
         switch (input.action) {
           case "snooze":
