@@ -81,15 +81,31 @@ function foldCarried(
   carried: ReadonlySet<string>,
   height: (index: number) => number | undefined,
 ) {
+  // A heading whose listed members all leave folds away with them.
+  const leaving = (item: SidebarListItem) =>
+    item.kind === "thread" && (item.key === activeKey || carried.has(item.key));
+  const emptied = new Set(
+    items.flatMap((item) => {
+      if (item.kind !== "group") return [];
+      const members = items.filter(
+        (other) =>
+          other.kind === "thread" && other.group === item.group && other.section === item.section,
+      );
+      return members.length > 0 && members.every(leaving) ? [item.key] : [];
+    }),
+  );
+  const folds = (item: SidebarListItem) =>
+    (item.kind === "thread" && carried.has(item.key)) ||
+    (item.kind === "group" && emptied.has(item.key));
   let first = -1;
   let room = 0;
   for (const [index, item] of items.entries()) {
     if (item.kind !== "marker" && item.key === activeKey) break;
-    if (item.kind !== "thread" || !carried.has(item.key)) continue;
+    if (!folds(item)) continue;
     if (first < 0) first = index;
     room += (height(index) ?? 0) + 1;
   }
-  return { first, room };
+  return { first, room, folds };
 }
 
 export function restrictBelowSidebarLabel(
@@ -120,19 +136,22 @@ export function createSidebarCollisionDetection(
   let previousTop: number | undefined;
   let section: "pinned" | "active" | undefined;
   type Rects = Parameters<CollisionDetection>[0]["droppableRects"];
-  let folded: { from: Rects; to: Rects } | undefined;
+  let folded: { from: Rects; to: Rects; hidden: ReadonlySet<string> } | undefined;
   // Targets are measured where the strategy shows them, so the slot follows what is under the row.
   const fold = (rects: Rects, activeKey: string) => {
-    if (!items || !carried || folded?.from === rects) return folded?.to ?? rects;
+    if (!items || !carried) return { rects, hidden: new Set<string>() };
+    if (folded?.from === rects) return { rects: folded.to, hidden: folded.hidden };
     const height = (index: number) => rects.get(sidebarListItemId(items[index]!))?.height;
-    const { first, room } = foldCarried(items, activeKey, carried, height);
+    const { first, room, folds } = foldCarried(items, activeKey, carried, height);
     const to = new Map(rects);
+    const hidden = new Set<string>();
     let before = 0;
     for (const [index, item] of items.entries()) {
       if (isShelfHeader(item)) break;
       const id = sidebarListItemId(item);
       const rect = rects.get(id);
-      if (item.kind === "thread" && carried.has(item.key)) {
+      if (folds(item)) {
+        hidden.add(id);
         before += (rect?.height ?? 0) + 1;
         continue;
       }
@@ -140,20 +159,22 @@ export function createSidebarCollisionDetection(
       if (rect && offset !== 0)
         to.set(id, { ...rect, top: rect.top + offset, bottom: rect.bottom + offset });
     }
-    folded = { from: rects, to };
-    return to;
+    folded = { from: rects, to, hidden };
+    return { rects: to, hidden };
   };
   return (input) => {
+    const shown =
+      carried && carried.size > 0 ? fold(input.droppableRects, String(input.active.id)) : null;
     const args =
-      carried && carried.size > 0
-        ? {
+      shown === null
+        ? input
+        : {
             ...input,
-            droppableRects: fold(input.droppableRects, String(input.active.id)),
+            droppableRects: shown.rects,
             droppableContainers: input.droppableContainers.filter(
-              (container) => !carried.has(String(container.id)),
+              (container) => !shown.hidden.has(String(container.id)),
             ),
-          }
-        : input;
+          };
     const { active, pointerCoordinates: pointer, droppableRects: rects, collisionRect } = args;
     const source = items?.find(
       (item): item is Row => item.kind !== "marker" && item.key === active.id,
@@ -196,7 +217,7 @@ export function createSidebarCollisionDetection(
         let distance = Infinity;
         for (let i = from; i < to; i++) {
           const id = sidebarListItemId(items[i]!);
-          if (carried?.has(id)) continue;
+          if (shown?.hidden.has(id)) continue;
           const rect = rects.get(id);
           if (!rect) continue;
           const next = Math.abs(rect.top + rect.height / 2 - y);

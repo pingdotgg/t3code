@@ -859,6 +859,19 @@ describe("Working shelf (beta)", () => {
           expect(listedByKeys(keys, groups)).toEqual(target.activeOrder);
         });
 
+        it("keeps a group in place when it takes the group's first member to its top", () => {
+          const { target, keys } = plan("c", "g2", ["g1"]);
+          expect(target.group).toBe("G");
+          expect(target.activeOrder).toEqual(["a", "g1", "c", "g2", "b", "h1"]);
+          const groups = new Map([
+            ["g1", "G"],
+            ["c", "G"],
+            ["g2", "G"],
+            ["h1", "H"],
+          ]);
+          expect(listedByKeys(keys, groups)).toEqual(target.activeOrder);
+        });
+
         it("keys every pin when a pin made from the menu has no key", () => {
           const pins: readonly SidebarListItem[] = [
             marker("pinned-header"),

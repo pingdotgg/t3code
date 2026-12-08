@@ -399,7 +399,6 @@ type SidebarOptimisticDrop = {
   readonly threads: ReadonlyMap<string, SidebarDroppedThread>;
   readonly section: "pinned" | "active" | "settled";
   readonly occurredAt: string;
-  readonly clearsSnooze: boolean;
   readonly order: readonly string[] | null;
   readonly keysAtDrop: ReadonlyMap<string, string | null>;
   readonly assignedKeys: ReadonlyMap<string, string>;
@@ -407,6 +406,8 @@ type SidebarOptimisticDrop = {
 
 type SidebarDroppedThread = {
   readonly sourceSection: SidebarSection;
+  /** True when the drop's commands clear the thread's snooze, even one that already woke. */
+  readonly clearsSnooze: boolean;
   /** Set when the drop moves the thread to another group (`to`), or out of its group. */
   readonly group?: { readonly from: string | null; readonly to: ThreadGroup | null };
 };
@@ -731,7 +732,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
             const grouped = dropped.group ? { ...projected, group: dropped.group.to } : projected;
             return {
               section,
-              thread: optimisticDrop.clearsSnooze
+              thread: dropped.clearsSnooze
                 ? grouped
                 : { ...grouped, snoozedAt: thread.snoozedAt, snoozedUntil: thread.snoozedUntil },
             };
@@ -822,13 +823,13 @@ function isOptimisticDropReleased(input: {
       if (
         section !== optimisticDrop.section ||
         thread.pinnedAt != null ||
-        (optimisticDrop.clearsSnooze && thread.snoozedUntil != null)
+        (expected.clearsSnooze && thread.snoozedUntil != null)
       )
         return false;
       continue;
     }
     if (section !== optimisticDrop.section) return false;
-    if (optimisticDrop.clearsSnooze && thread.snoozedUntil != null) return false;
+    if (expected.clearsSnooze && thread.snoozedUntil != null) return false;
   }
   if (optimisticDrop.order === null) return true;
   const destinationKeys = optimisticDrop.section === "pinned" ? pinnedKeys : activeKeys;
@@ -2240,8 +2241,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               !item.hidden &&
               item.key !== activeKey &&
               item.section !== "working" &&
-              selected.has(item.key) &&
-              reorderableKeys.has(item.key)
+              selected.has(item.key)
                 ? [item.key]
                 : [],
             )
@@ -2545,9 +2545,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : { target, moves, assignments: [] };
     }
     const pinned = target.section === "pinned";
+    const members = new Set(moves.map(({ key }) => key));
     const assignments = planSidebarSelectionMove({
-      members: moves.map(({ key }) => key),
-      target,
+      members: [...members],
+      // Unpinned members of pinned groups list under Pinned but take no pin key.
+      target: {
+        ...target,
+        pinnedOrder: target.pinnedOrder.filter(
+          (key) => members.has(key) || threadByKey.get(key)?.pinnedAt != null,
+        ),
+      },
       keysById: pinned ? pinnedKeysById : activeKeysById,
       reorderableKeys,
     });
@@ -2612,12 +2619,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threads: new Map(
         moves.map(({ key, source, group }) => [
           key,
-          { sourceSection: source, ...(group ? { group } : {}) },
+          {
+            sourceSection: source,
+            clearsSnooze:
+              target.section === "active" ? source === "snoozed" : source !== target.section,
+            ...(group ? { group } : {}),
+          },
         ]),
       ),
       section: target.section,
       occurredAt: new Date().toISOString(),
-      clearsSnooze: true,
       order:
         target.section === "settled"
           ? null
@@ -2774,14 +2785,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return;
     const drop: SidebarOptimisticDrop = {
       threads: new Map([
-        [activeKey, { sourceSection: planned.source, ...(group ? { group } : {}) }],
+        [
+          activeKey,
+          {
+            sourceSection: planned.source,
+            clearsSnooze:
+              plan.kind === "pin" ||
+              plan.kind === "settle" ||
+              (plan.kind === "move-active" && plan.unsnooze),
+            ...(group ? { group } : {}),
+          },
+        ],
       ]),
       section: target.section,
       occurredAt: new Date().toISOString(),
-      clearsSnooze:
-        plan.kind === "pin" ||
-        plan.kind === "settle" ||
-        (plan.kind === "move-active" && plan.unsnooze),
       order:
         plan.kind === "settle"
           ? null
@@ -4326,6 +4343,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
+                    // A section empties when every row in it is the grabbed one or carried along.
+                    const empties = (keys: readonly string[]) =>
+                      keys.length > 0 &&
+                      dragTargetSection !== null &&
+                      keys.every(
+                        (key) => key === dragState?.activeKey || dragState?.carried.has(key),
+                      );
                     const items: ReactNode[] = [
                       <SidebarDraftBlock
                         key="draft-sessions"
@@ -4510,10 +4534,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               showHint={
                                 from !== null &&
                                 (activeThreads.length === 0 ||
-                                  (from === "active" &&
-                                    activeThreads.length === 1 &&
-                                    dragTargetSection !== null &&
-                                    dragTargetSection !== "active"))
+                                  (dragTargetSection !== "active" && empties(activeKeys)))
                               }
                               isDropTarget={dragTargetSection === "active"}
                             />,
@@ -4577,10 +4598,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               showHint={
                                 from !== null &&
                                 (renderedSettledThreads.length === 0 ||
-                                  (from === "settled" &&
-                                    renderedSettledThreads.length === 1 &&
-                                    dragTargetSection !== null &&
-                                    dragTargetSection !== "settled"))
+                                  (dragTargetSection !== "settled" &&
+                                    empties(renderedSettledThreads.map(threadShellKey))))
                               }
                               isDropTarget={dragTargetSection === "settled"}
                             />,

@@ -425,6 +425,11 @@ export function resolveSidebarDropTarget(
         return [{ id: sidebarListItemId(rest[index + 1]!), from: first.key }];
       })
     : [];
+  // At the top of a group, the group's first member before the drop bounds the run, even when
+  // the selection carries it: later members' keys can sort after the next unit.
+  const top = before?.kind === "group" ? items[items.indexOf(before) + 1] : undefined;
+  const groupTop =
+    joins && group !== null && inGroup(top, group) ? sidebarListItemId(top!) : undefined;
   return {
     ...(heir === undefined ? {} : { heir }),
     ...(heirs.length === 0 ? {} : { heirs }),
@@ -439,9 +444,7 @@ export function resolveSidebarDropTarget(
             before:
               joins && before?.kind === "thread" ? before.key : lead(at - (joins ? 2 : 1), -1),
             after: joins
-              ? inGroup(after, group)
-                ? sidebarListItemId(after!)
-                : null
+              ? (groupTop ?? (inGroup(after, group) ? sidebarListItemId(after!) : null))
               : lead(at + block.length, 1),
           },
         }
