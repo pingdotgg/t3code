@@ -62,30 +62,23 @@ export const SAMPLE_REMOTE_ENVIRONMENT_LABEL = msg({
   context: "sample machine name",
 })`Example Mac`;
 
-/**
- * Picks the remote environment for a preview row marked `remote`, preferring the user's real
- * linked remote environments before falling back to an unmistakably sample placeholder.
- */
+// Real linked environments come first so the preview never invents a device the user lacks.
 export function resolvePreviewRemoteEnvironment(input: {
   readonly remoteEnvironments: ReadonlyArray<{
     readonly label: string | null | undefined;
-    readonly machine?: EnvironmentMachineKind;
+    readonly machine: EnvironmentMachineKind;
   }>;
   readonly index: number;
   readonly resolve?: M;
 }): PreviewRemoteEnvironment {
   const real = input.remoteEnvironments.flatMap((environment) => {
     const label = environment.label?.trim();
-    return label ? [{ label, machine: environment.machine ?? ("server" as const) }] : [];
+    return label ? [{ label, machine: environment.machine }] : [];
   });
-  if (real.length > 0) {
-    return real[input.index % real.length]!;
-  }
+  const picked = real[input.index % Math.max(real.length, 1)];
+  if (picked) return picked;
   const resolve = input.resolve ?? mFallback;
-  return {
-    label: resolve(SAMPLE_REMOTE_ENVIRONMENT_LABEL),
-    machine: "laptop",
-  };
+  return { label: resolve(SAMPLE_REMOTE_ENVIRONMENT_LABEL), machine: "laptop" };
 }
 
 const TITLES = [

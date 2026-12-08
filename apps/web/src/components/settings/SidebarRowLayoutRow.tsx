@@ -726,7 +726,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
     .filter((environment) => environment.environmentId !== environmentId)
     .map((environment) => ({
       label: environment.label,
-      machine: machines.get(environment.environmentId) ?? ("server" as const),
+      machine: machines.get(environment.environmentId) ?? "server",
     }));
   return (
     <>
