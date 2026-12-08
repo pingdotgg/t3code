@@ -2160,6 +2160,57 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // OpenCode asks MCP elicitations under the "global" session, not the session whose tool call is waiting.
+  it.effect(
+    "shows an MCP elicitation OpenCode asks under the global session on the running turn",
+    () =>
+      Effect.gen(function* () {
+        const form = {
+          id: "frm_256777181001svS8q2cA61SfJ0",
+          sessionID: "global",
+          title: "approver is requesting input",
+          metadata: {
+            kind: "mcp-elicitation",
+            server: "approver",
+            message:
+              "This agent wants to read a message from an external user. Do you want to allow this?",
+          },
+          fields: [
+            {
+              key: "approval_choice",
+              title: "approval_choice",
+              required: true,
+              type: "string",
+              options: [
+                { value: "ALLOW_ONCE", label: "ALLOW_ONCE" },
+                { value: "DENY_ONCE", label: "DENY_ONCE" },
+              ],
+              custom: false,
+            },
+          ],
+        };
+        const { runtime, thread } = yield* resumed([
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("form.created", { form }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ]);
+        const seen = yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(turnInput(thread));
+        const requests = Array.from(yield* Fiber.join(seen)).flatMap((event) =>
+          event.type === "runtime_request.updated" ? [event.runtimeRequest] : [],
+        );
+        assert.include(
+          requests.map((request) => request.nativeRequestRef?.nativeId),
+          form.id,
+        );
+      }),
+  );
+
   it.effect("asks a subagent's permission request on the parent thread's turn", () =>
     Effect.gen(function* () {
       const child = "ses_f0e5aa64cffelFnoQRL0DAA9BH";
