@@ -58,6 +58,9 @@ describe("vibeTurnFailure", () => {
     const failure = vibeTurnFailure({ code: -32603, message: "boom" });
     expect(failure?.class).toBe("provider_error");
     expect(failure?.message).toBe("Vibe turn failed.");
+    expect(
+      vibeTurnFailure({ code: "model_stream_failed", details: { httpStatus: 503 } })?.message,
+    ).toBe("Mistral's API is unavailable (HTTP 503). Try again later.");
   });
 
   it("reports a dropped model connection without exposing the raw provider response", () => {

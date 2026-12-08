@@ -229,8 +229,14 @@ export function vibeTurnFailure(error: unknown): ReturnType<typeof makeProviderF
     });
   }
   const rateLimited = code === "rate_limit" || code === "usage_limit";
+  const httpStatus = details?.["httpStatus"];
+  const unavailable = typeof httpStatus === "number" && httpStatus >= 500;
   return makeProviderFailure({
-    message: rateLimited ? "Vibe usage limit reached." : "Vibe turn failed.",
+    message: rateLimited
+      ? "Vibe usage limit reached."
+      : unavailable
+        ? `Mistral's API is unavailable (HTTP ${httpStatus}). Try again later.`
+        : "Vibe turn failed.",
     class: rateLimited ? "usage_limit" : "provider_error",
     code: typeof code === "number" || typeof code === "string" ? String(code) : null,
   });
