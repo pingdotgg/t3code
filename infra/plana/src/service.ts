@@ -1,9 +1,9 @@
+import { settingsHoldCredential } from "@t3tools/client-runtime/settings-credentials";
+import { ManagedPolicyDocument, type SecretReference } from "@t3tools/contracts";
 import {
-  ManagedPolicyDocument,
   validateManagedClientSettings,
   validateManagedServerSettings,
-  type SecretReference,
-} from "@t3tools/contracts";
+} from "@t3tools/shared/managedPolicySettings";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { EffectPgDatabase } from "drizzle-orm/effect-postgres";
 import * as Cause from "effect/Cause";
@@ -161,6 +161,7 @@ export const validateOrgPolicyDocument = Effect.fn("PolicyControlPlane.validateO
     const serverValidation = validateManagedServerSettings(
       document.settings ?? {},
       document.limits?.maxRuntimeMode,
+      { hasCredential: settingsHoldCredential },
     );
     if (serverValidation._tag === "Invalid") {
       return yield* new PolicyValidationError({ message: serverValidation.reason });

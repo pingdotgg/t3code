@@ -1,17 +1,19 @@
 import {
   DEFAULT_SERVER_SETTINGS,
-  DERIVED_SERVER_SETTING_KEYS,
-  ENVIRONMENT_OVERRIDDEN_SERVER_SETTING_KEYS,
   isRuntimeModeAbove,
   type ManagedPolicySetting,
   ProjectSettingsOverrides,
   type RuntimeMode,
   ServerSettings,
+  withIdleCompaction,
+} from "@t3tools/contracts";
+import {
+  DERIVED_SERVER_SETTING_KEYS,
+  ENVIRONMENT_OVERRIDDEN_SERVER_SETTING_KEYS,
   UNMANAGEABLE_SERVER_SETTING_KEYS,
   validateManagedServerSettings,
   type ValidatedManagedSettingEntry,
-  withIdleCompaction,
-} from "@t3tools/contracts";
+} from "@t3tools/shared/managedPolicySettings";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 

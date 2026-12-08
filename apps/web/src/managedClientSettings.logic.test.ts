@@ -1,8 +1,5 @@
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  validateManagedClientSettings,
-  type ManagedPolicySummary,
-} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type ManagedPolicySummary } from "@t3tools/contracts";
+import { validateManagedClientSettings } from "@t3tools/shared/managedPolicySettings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

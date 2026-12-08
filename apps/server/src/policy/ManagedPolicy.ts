@@ -4,11 +4,8 @@
  */
 import * as NodeModule from "node:module";
 
-import {
-  ManagedPolicyDocument,
-  validateManagedClientSettings,
-  type ManagedPolicySummary,
-} from "@t3tools/contracts";
+import { ManagedPolicyDocument, type ManagedPolicySummary } from "@t3tools/contracts";
+import { validateManagedClientSettings } from "@t3tools/shared/managedPolicySettings";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";

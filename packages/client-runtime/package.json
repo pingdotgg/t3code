@@ -772,6 +772,10 @@
       "types": "./src/providerClients.ts",
       "default": "./src/providerClients.ts"
     },
+    "./settings-credentials": {
+      "types": "./src/settingsCredentials.ts",
+      "default": "./src/settingsCredentials.ts"
+    },
     "./provider-instance-ids": {
       "types": "./src/providerInstanceIds.ts",
       "default": "./src/providerInstanceIds.ts"

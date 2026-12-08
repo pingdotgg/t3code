@@ -16,8 +16,10 @@
     "@alchemy.run/planetscale": "catalog:",
     "@clerk/backend": "catalog:",
     "@effect/sql-pg": "catalog:",
+    "@t3tools/client-runtime": "workspace:*",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/sandbox-core": "workspace:*",
+    "@t3tools/shared": "workspace:*",
     "alchemy": "catalog:",
     "drizzle-orm": "1.0.0-rc.5",
     "effect": "catalog:"

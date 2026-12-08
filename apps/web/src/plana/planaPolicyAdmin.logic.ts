@@ -6,14 +6,17 @@ import {
   RuntimeMode,
   ServerSettings,
   UiSurface,
-  validateManagedClientSettings,
-  validateManagedServerSettings,
   type ManagedPolicySetting,
   type ManagedPolicySummary,
   type UiShell,
 } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import { settingsHoldCredential } from "@t3tools/client-runtime/settings-credentials";
+import {
+  validateManagedClientSettings,
+  validateManagedServerSettings,
+} from "@t3tools/shared/managedPolicySettings";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import { PLANA_THEME } from "@t3tools/shared/themePalettes";
 import { msg } from "gt-react";
@@ -233,6 +236,7 @@ export function validatePolicyDraft(draft: PolicyAdminDraft): string | undefined
   const serverCheck = validateManagedServerSettings(
     document.settings ?? {},
     document.limits?.maxRuntimeMode,
+    { hasCredential: settingsHoldCredential },
   );
   if (serverCheck._tag === "Invalid") {
     return serverCheck.reason;

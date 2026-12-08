@@ -277,6 +277,24 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     });
     assert.equal(unmanageableServerSetting.status, 400);
 
+    // Sandboxes reject a policy holding a credential, so the service must too.
+    const credentialSetting = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: "Bearer acme-admin-secret" },
+      body: {
+        schemaVersion: 1,
+        organization: "Acme",
+        settings: {
+          providerInstances: {
+            value: { gemini: { driver: "antigravity", config: { apiKey: "corp-key" } } },
+            locked: true,
+          },
+        },
+      },
+    });
+    assert.equal(credentialSetting.status, 400);
+
     const unheldOverridePair = yield* runRequest({
       method: "PUT",
       url: "/v1/orgs/acme/policy",

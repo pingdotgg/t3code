@@ -60,12 +60,11 @@ import {
   primaryServerSettingsAtom,
   serverEnvironment,
 } from "~/state/server";
+import { isManagedClientSettingPath, type ManagedPolicySummary } from "@t3tools/contracts";
 import {
   applyManagedClientSettings,
   filterUnlockedClientSettingsPatch,
-  isManagedClientSettingPath,
-  type ManagedPolicySummary,
-} from "@t3tools/contracts";
+} from "~/managedClientSettings.logic";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTheme } from "./useTheme";
