@@ -106,7 +106,7 @@ export const usageRingTouchHandlers = {
   },
 };
 
-/** The chat feed's `scrollsToTop`: off while a ring tap could still reach the bar. */
+/** Whether the chat may scroll to top: off while a ring tap could still reach the bar. */
 export function useFeedScrollsToTop(): boolean {
   return !useSyncExternalStore(subscribeRingTouch, () => ringTouched);
 }
