@@ -18,6 +18,14 @@ on:
         description: "Version to release, such as 0.1.15. Tags v<version> on the selected branch."
         required: true
         type: string
+      mac_runner:
+        description: "GitHub-hosted macOS arm64 runner. Pick the other one when a run waits for a runner and is cancelled."
+        required: false
+        default: macos-26
+        type: choice
+        options:
+          - macos-26
+          - macos-15
 
 permissions:
   contents: read
@@ -161,7 +169,7 @@ jobs:
       clerk_cli_oauth_client_id: ${{ needs.preflight.outputs.clerk_cli_oauth_client_id }}
       relay_url: ${{ needs.preflight.outputs.relay_url }}
       label: macOS arm64
-      runner: macos-15
+      runner: ${{ inputs.mac_runner || 'macos-26' }}
       platform: mac
       target: dmg
       arch: arm64
