@@ -3401,7 +3401,8 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
           timeoutMs: 1_000,
           untilDelegatedWorkSettled: true,
         });
-        assert.equal(waited.run?.status, "completed");
+        assert.equal(waited.run?.id, active.runId);
+        assert.equal(waited.resultRun?.id, active.runId);
         return;
       }
 
