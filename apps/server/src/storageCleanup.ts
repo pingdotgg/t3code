@@ -844,25 +844,6 @@ const make = Effect.gen(function* () {
     return branch !== undefined && name !== branch ? ("changed" as const) : ("unchanged" as const);
   });
 
-  // The branch a detached HEAD was detached from in place, which may name its pull request.
-  const detachedFromBranch = Effect.fn("StorageCleanup.detachedFromBranch")(function* (
-    cwd: string,
-    headSha: string,
-  ) {
-    const entry = yield* git.execute({
-      operation: "StorageCleanup.detachedFromBranch",
-      cwd,
-      args: ["reflog", "-n", "2", "--format=%H %gs", "HEAD", "--"],
-      allowNonZeroExit: true,
-    });
-    if (entry.exitCode !== 0) return null;
-    const [latest, previous] = entry.stdout.trim().split(/\r?\n/);
-    // Ref names hold no spaces; the previous entry shows HEAD did not move when it detached.
-    const match = /^([0-9a-f]+) checkout: moving from (\S+) to \S+$/.exec(latest ?? "");
-    if (match?.[1] !== headSha || previous?.split(" ", 1)[0] !== headSha) return null;
-    return match[2] ?? null;
-  });
-
   // Nothing watches an idle worktree, so its threads still record the branch it left.
   // Record the checked-out one so the next sweep can apply the rules to it.
   const followBranch = Effect.fn("StorageCleanup.followBranch")(
@@ -2027,21 +2008,45 @@ const make = Effect.gen(function* () {
             });
             if (eligible) removalReason = "pull request was merged";
           }
-          // A review checkout detached at a pull request head names it by the branch it left.
-          if (!eligible && detached) {
-            const from = yield* detachedFromBranch(worktreePath, head.commitSha);
-            if (from !== null && from !== thread.branch) {
+          // A detached review checkout is often on no branch once its pull request merged, but the
+          // forge keeps the head as refs/pull/<n>/head, which names the pull request to check.
+          if (!eligible && detached && remote !== null) {
+            const heads = yield* git.execute({
+              operation: "StorageCleanup.pullRequestHeads",
+              cwd: repositoryCwd,
+              args: ["ls-remote", "--", remote, "refs/pull/*/head"],
+              timeoutMs: 20_000,
+              allowNonZeroExit: true,
+            });
+            const numbers =
+              heads.exitCode === 0
+                ? heads.stdout.split(/\r?\n/).flatMap((line) => {
+                    const match = /^([0-9a-f]{40,64})\trefs\/pull\/(\d+)\/head$/.exec(line);
+                    return match?.[1] === head.commitSha && match[2] !== undefined
+                      ? [match[2]]
+                      : [];
+                  })
+                : [];
+            for (const number of numbers) {
+              const { pullRequest: resolved } = yield* gitManager.resolvePullRequest({
+                cwd: worktreePath,
+                reference: number,
+              });
+              if (resolved.state !== "merged") continue;
               const pullRequest = yield* gitManager.branchPullRequest(
-                { cwd: worktreePath, branch: from },
+                { cwd: worktreePath, branch: resolved.headBranch },
                 { refresh: true, retryFailure: trigger === "manual", includeHeadRepository: true },
               );
               eligible = storageCleanupPullRequestMerged(pullRequest, {
-                branch: from,
+                branch: resolved.headBranch,
                 defaultBranch: branch,
                 headSha: head.commitSha,
                 integrated,
               });
-              if (eligible) removalReason = "pull request was merged";
+              if (eligible) {
+                removalReason = "pull request was merged";
+                break;
+              }
             }
           }
           // Squash and rebase merges leave a subagent's commits off the default branch, so

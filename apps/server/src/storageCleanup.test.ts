@@ -508,6 +508,23 @@ const cleanupFixture = (
         invalidateStatus: () => Effect.void,
         branchPullRequest: (input: { branch: string }) =>
           Effect.sync(() => branchPullRequests[input.branch] ?? null),
+        resolvePullRequest: (input: { reference: string }) =>
+          Effect.sync(() => {
+            const found = Object.values(branchPullRequests).find(
+              (pullRequest) => String(pullRequest.number) === input.reference,
+            );
+            if (found === undefined) throw new Error(`no pull request ${input.reference}`);
+            return {
+              pullRequest: {
+                number: found.number,
+                title: found.title,
+                url: found.url,
+                baseBranch: found.baseRef,
+                headBranch: found.headRef,
+                state: found.state,
+              },
+            };
+          }),
       } as unknown as GitManager.GitManager["Service"]),
       Effect.provideService(TerminalManager.TerminalManager, {
         listMetadata: Effect.sync(() => terminals),
@@ -1680,8 +1697,10 @@ describe("subagent worktree ownership", () => {
         const prHead = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
         // The forge keeps the head as refs/pull/<n>/head after the branch is deleted.
         yield* command(worktree, ["push", "origin", "HEAD:refs/pull/7/head"]);
-        // The review checkout sits on the PR head with a detached HEAD.
-        yield* command(worktree, ["checkout", "--detach"]);
+        // The review worktree starts on its own branch, then detaches at the fetched PR head.
+        yield* command(worktree, ["checkout", "-b", "t3/review-7", "main"]);
+        yield* command(worktree, ["fetch", "origin", "refs/pull/7/head"]);
+        yield* command(worktree, ["checkout", "--detach", "FETCH_HEAD"]);
         yield* command(repo, ["merge", "--squash", "feature"]);
         yield* command(repo, ["commit", "-m", "squash pull request"]);
         yield* command(repo, ["push", "origin", "main"]);
