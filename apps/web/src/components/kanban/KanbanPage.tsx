@@ -23,6 +23,14 @@ import { cn } from "../../lib/utils";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
@@ -403,93 +411,116 @@ function CardEditor(props: {
       });
     }
   };
+  const kindLabels = useCardKindLabels();
   return (
-    <form
-      className="flex flex-col gap-2 rounded-md border bg-background p-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        save();
-      }}
-      onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes("Files")) return;
-        event.preventDefault();
-        event.stopPropagation();
-      }}
-      onDrop={(event) => {
-        const files = imageFilesOf(event.dataTransfer);
-        if (files.length === 0) return;
-        event.preventDefault();
-        event.stopPropagation();
-        attach(files);
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) props.onDone();
       }}
     >
-      <Input
-        autoFocus
-        value={title}
-        placeholder={gt`Title`}
-        onChange={(event) => setTitle(event.target.value)}
-      />
-      <Textarea
-        value={notes}
-        rows={5}
-        placeholder={gt`Description, such as a Trello card pasted here. Paste or drop images too.`}
-        onChange={(event) => setNotes(event.target.value)}
-        onPaste={(event) => {
-          const files = imageFilesOf(event.clipboardData);
-          if (files.length === 0) return;
-          event.preventDefault();
-          attach(files);
-        }}
-      />
-      <UrlInput
-        value={trelloUrl}
-        invalid={parsedTrelloUrl === undefined}
-        placeholder={gt`Trello card link (optional)`}
-        onChange={setTrelloUrl}
-      />
-      <UrlInput
-        value={mergeRequestUrl}
-        invalid={parsedMergeRequestUrl === undefined}
-        placeholder={gt`Merge request link (optional)`}
-        onChange={setMergeRequestUrl}
-      />
-      {images.length > 0 || pendingImages > 0 ? (
-        <div className="flex flex-wrap gap-1.5">
-          {images.map((image) => (
-            <span key={image.id} className="relative">
-              <img
-                src={image.dataUrl}
-                alt={image.name}
-                className="size-14 rounded-sm border object-cover"
+      <DialogPopup className="sm:max-w-xl">
+        <form
+          className="flex min-h-0 flex-col"
+          onSubmit={(event) => {
+            event.preventDefault();
+            save();
+          }}
+          onDragOver={(event) => {
+            if (!event.dataTransfer.types.includes("Files")) return;
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onDrop={(event) => {
+            const files = imageFilesOf(event.dataTransfer);
+            if (files.length === 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            attach(files);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {props.card
+                ? gt`Edit card`
+                : props.kind
+                  ? gt`New card: ${{ kind: kindLabels[props.kind] }}`
+                  : gt`New card`}
+            </DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <div className="flex flex-col gap-2">
+              <Input
+                autoFocus
+                value={title}
+                placeholder={gt`Title`}
+                onChange={(event) => setTitle(event.target.value)}
               />
-              <button
-                type="button"
-                aria-label={gt`Remove image`}
-                onClick={() =>
-                  setImages((current) => current.filter((entry) => entry.id !== image.id))
-                }
-                className="absolute -end-1.5 -top-1.5 flex size-4 items-center justify-center rounded-full border bg-background text-muted-foreground hover:text-foreground"
-              >
-                <XIcon className="size-3" />
-              </button>
-            </span>
-          ))}
-          {pendingImages > 0 ? (
-            <span className="flex size-14 items-center justify-center rounded-sm border text-muted-foreground">
-              <ImageIcon className="size-4 animate-pulse" aria-hidden />
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-      <div className="flex justify-end gap-1">
-        <Button type="button" size="xs" variant="ghost" onClick={props.onDone}>
-          <T>Cancel</T>
-        </Button>
-        <Button type="submit" size="xs" disabled={!canSave}>
-          <T>Save</T>
-        </Button>
-      </div>
-    </form>
+              <Textarea
+                value={notes}
+                rows={10}
+                placeholder={gt`Description, such as a Trello card pasted here. Paste or drop images too.`}
+                onChange={(event) => setNotes(event.target.value)}
+                onPaste={(event) => {
+                  const files = imageFilesOf(event.clipboardData);
+                  if (files.length === 0) return;
+                  event.preventDefault();
+                  attach(files);
+                }}
+              />
+              <UrlInput
+                value={trelloUrl}
+                invalid={parsedTrelloUrl === undefined}
+                placeholder={gt`Trello card link (optional)`}
+                onChange={setTrelloUrl}
+              />
+              <UrlInput
+                value={mergeRequestUrl}
+                invalid={parsedMergeRequestUrl === undefined}
+                placeholder={gt`Merge request link (optional)`}
+                onChange={setMergeRequestUrl}
+              />
+              {images.length > 0 || pendingImages > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {images.map((image) => (
+                    <span key={image.id} className="relative">
+                      <img
+                        src={image.dataUrl}
+                        alt={image.name}
+                        className="size-14 rounded-sm border object-cover"
+                      />
+                      <button
+                        type="button"
+                        aria-label={gt`Remove image`}
+                        onClick={() =>
+                          setImages((current) => current.filter((entry) => entry.id !== image.id))
+                        }
+                        className="absolute -end-1.5 -top-1.5 flex size-4 items-center justify-center rounded-full border bg-background text-muted-foreground hover:text-foreground"
+                      >
+                        <XIcon className="size-3" />
+                      </button>
+                    </span>
+                  ))}
+                  {pendingImages > 0 ? (
+                    <span className="flex size-14 items-center justify-center rounded-sm border text-muted-foreground">
+                      <ImageIcon className="size-4 animate-pulse" aria-hidden />
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </DialogPanel>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={props.onDone}>
+              <T>Cancel</T>
+            </Button>
+            <Button type="submit" disabled={!canSave}>
+              <T>Save</T>
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
   );
 }
 
@@ -528,10 +559,6 @@ function KanbanCard(props: { readonly card: BoardCard }) {
   const deleteCard = useKanbanStore((state) => state.deleteCard);
   const [editing, setEditing] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-
-  if (editing && card.manual) {
-    return <CardEditor card={card.manual} onDone={() => setEditing(false)} />;
-  }
 
   const thread = card.thread;
   const manual = card.manual;
@@ -650,6 +677,7 @@ function KanbanCard(props: { readonly card: BoardCard }) {
           </div>
         ) : null}
       </article>
+      {editing && manual ? <CardEditor card={manual} onDone={() => setEditing(false)} /> : null}
       {detailsOpen ? (
         <CardDetailsDialog
           manual={manual}
