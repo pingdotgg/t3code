@@ -1860,6 +1860,7 @@ const make = Effect.gen(function* () {
               if (blockedSinceLease !== null) return keep(blockedSinceLease);
               if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
               const checkoutBytes = new Map<string, number | null>();
+              let teardown = false;
               const adminDirs = new Map<string, string>();
               // Each checkout passes the checks a single worktree does, or it stays.
               const result = yield* taskFolders.remove({
@@ -1867,8 +1868,10 @@ const make = Effect.gen(function* () {
                 force: false,
                 forget: deleted,
                 projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
-                inspect: (checkout, phase) =>
-                  worktreeAdminDir(checkout.worktreePath).pipe(
+                inspect: (checkout, phase) => {
+                  // The layout teardown may add a repository; `git clean` must not trust an older walk.
+                  if (phase === "teardown") teardown = true;
+                  return worktreeAdminDir(checkout.worktreePath).pipe(
                     Effect.map((adminDir) => adminDirs.set(checkout.worktreePath, adminDir)),
                     Effect.ignore,
                     Effect.andThen(
@@ -1880,7 +1883,9 @@ const make = Effect.gen(function* () {
                         checkoutUnshipped(checkout),
                         // Removed before the checkout holding them, which then sees their gitlinks gone.
                         nestedIn(checkout.worktreePath),
-                        measurements.get(checkout.worktreePath),
+                        phase === "remove" && teardown
+                          ? undefined
+                          : measurements.get(checkout.worktreePath),
                       ),
                     ),
                     Effect.tap(({ bytes }) =>
@@ -1888,7 +1893,8 @@ const make = Effect.gen(function* () {
                     ),
                     Effect.provideService(FileSystem.FileSystem, fs),
                     Effect.provideService(Path.Path, path),
-                  ),
+                  );
+                },
               });
               for (const removedPath of result.removed)
                 entries.push({
