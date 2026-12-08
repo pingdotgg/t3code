@@ -213,6 +213,44 @@ describe("AzureDevOpsIssueTracker", () => {
     }),
   );
 
+  it.effect("fails a detail on its workflow, then its item, before its comments or history", () =>
+    Effect.gen(function* () {
+      const broken = new Set<string>();
+      const api = yield* AzureDevOpsIssueTracker.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeFileSystem.layer,
+            Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
+              execute: ({ args }) => {
+                const resource = args[args.indexOf("--resource") + 1] ?? "";
+                return broken.has(resource)
+                  ? Effect.fail(
+                      new AzureDevOpsCli.AzureDevOpsCommandFailedError({
+                        operation: "execute",
+                        command: "az",
+                        cwd: "/w",
+                        argumentCount: args.length,
+                        cause: `${resource} unavailable`,
+                      }),
+                    )
+                  : Effect.succeed(TestSourceControlHost.processOutput(answer(args)));
+              },
+            }),
+          ),
+        ),
+      );
+      const target = { cwd: "/w", host: "dev.azure.com", key: "7" };
+      broken.add("comments").add("updates");
+      // Work item 7 is in "Web App", so another project's scope is told it does not exist.
+      const elsewhere = yield* Effect.flip(api.getIssue({ ...target, scope: "acme/Other" }));
+      expect(elsewhere).toMatchObject({ operation: "getIssue", reason: "not-found" });
+      broken.add("workitemtypes");
+      const workflow = yield* Effect.flip(api.getIssue({ ...target, scope: "acme/Other" }));
+      expect(workflow).toMatchObject({ operation: "getIssue", reason: "failed" });
+      expect(workflow.cause).toMatchObject({ cause: "workitemtypes unavailable" });
+    }),
+  );
+
   it.effect("reads a Bug's text from Repro Steps when it has no Description", () =>
     Effect.gen(function* () {
       const { "System.Description": _description, ...fields } = WORK_ITEM.fields;
