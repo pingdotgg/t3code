@@ -219,6 +219,7 @@ export function adfToText(document: unknown): string {
     const nodes = children(node);
     if (nodes.length === 0) {
       if (node.type === "hardBreak") return "\n";
+      if (node.type === "date") return inline(node);
       return node.text ?? attr(node, "text") ?? attr(node, "url") ?? "";
     }
     // A node holds either inline content, which runs together, or blocks, a line each.

@@ -257,6 +257,15 @@ describe("JiraIssueTracker", () => {
               customfield_10044: { type: "doc", content: [{ type: "paragraph" }] },
               customfield_10045: [],
               customfield_10046: { votes: 2, hasVoted: false },
+              customfield_10047: {
+                type: "doc",
+                content: [
+                  {
+                    type: "paragraph",
+                    content: [{ type: "date", attrs: { timestamp: "1783641600000" } }],
+                  },
+                ],
+              },
             },
             {
               names: {
@@ -285,6 +294,7 @@ describe("JiraIssueTracker", () => {
                 customfield_10044: "Workaround",
                 customfield_10045: "Affected teams",
                 customfield_10046: "Ballot",
+                customfield_10047: "Scheduled follow-up",
                 customfield_10050: "Device",
               },
               schema: {
@@ -406,6 +416,7 @@ describe("JiraIssueTracker", () => {
         { id: "customfield_10050", label: "Device", value: "Hardware / Laptop" },
         { id: "customfield_10042", label: "First response", value: "2026-07-03T09:30:00.000Z" },
         { id: "project", label: "Project", value: "Engineering" },
+        { id: "customfield_10047", label: "Scheduled follow-up", value: "2026-07-10" },
         { id: "customfield_10040", label: "Support tiers", value: ["Gold", "Silver"] },
         { id: "customfield_10044", label: "Workaround", value: null },
         { id: "author", label: "Reporter", value: "Julius" },
