@@ -148,7 +148,7 @@ const WorkflowStopTool = Tool.make("t3_workflow_stop", {
 
 const BackgroundWaitTool = Tool.make("t3_background_wait", {
   description:
-    "Keep thread Working for a background shell/Monitor: pass `taskIds` once started (not subagents, delegates, dev servers). If it ends only after the user acts (opens a link you sent, signs in), add `needsUserAction: true` so the thread shows Input instead. `waiting=false` clears.",
+    "Keep thread Working for background shells/Monitors (not subagents, dev servers). `waiting=false` clears.",
   parameters: Schema.Struct({
     taskIds: Schema.Array(TrimmedNonEmptyString).check(
       Schema.isMinLength(1),
