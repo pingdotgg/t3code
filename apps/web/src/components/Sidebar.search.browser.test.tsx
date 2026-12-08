@@ -83,16 +83,16 @@ it("keeps the search query and results after opening a result", async () => {
     .toHaveLength(1);
   await page.getByRole("menuitem", { name: "search-", exact: true }).click();
 
-  // A long saved query must not stretch the popup past the search row.
+  // A long saved query must stay inside the sidebar instead of spanning the window.
   const longQuery = "long query ".repeat(40).trim();
   await userEvent.fill(search, longQuery);
   await userEvent.keyboard("{Escape}");
   await recent.click();
   await expect.element(page.getByRole("menuitem", { name: longQuery })).toBeVisible();
-  const rowRect = search.element().closest("div")!.getBoundingClientRect();
-  const popupRect = page.getByRole("menu").element().getBoundingClientRect();
-  expect(Math.abs(popupRect.left - rowRect.left)).toBeLessThan(2);
-  expect(Math.abs(popupRect.width - rowRect.width)).toBeLessThan(2);
+  const rowRight = recent.element().parentElement!.getBoundingClientRect().right;
+  expect(page.getByRole("menu").element().getBoundingClientRect().right).toBeLessThanOrEqual(
+    rowRight,
+  );
   await userEvent.keyboard("{Escape}");
 
   await recent.click();

@@ -99,9 +99,9 @@ export function SidebarThreadHeader({
             </MenuTrigger>
             <MenuPopup
               anchor={searchRowRef}
-              align="start"
+              align="end"
               finalFocus={searchInputRef}
-              className="w-(--anchor-width) min-w-0"
+              className="max-w-(--anchor-width) min-w-0"
             >
               {history.queries.map((query) => (
                 <MenuItem key={query} onClick={() => onSearchQueryChange(query)}>
