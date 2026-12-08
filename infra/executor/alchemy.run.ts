@@ -10,8 +10,8 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-// Upstream's published self-host image, run as upstream documents it. Every deploy pulls the newest beta.
-const EXECUTOR_IMAGE = "ghcr.io/usefulsoftwareco/executor-selfhost:beta";
+// Upstream's published self-host image, run as upstream documents it. Bump the tag to upgrade.
+const EXECUTOR_IMAGE = "ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.83";
 const CLOUDFLARED_IMAGE = "cloudflare/cloudflared:2026.11.0";
 const PORT = 4400;
 const INFISICAL_PROJECT = "plana-policy-d-yib";
@@ -107,6 +107,34 @@ export default Alchemy.Stack(
       type: "CNAME",
       content: Output.interpolate`${tunnel.tunnelId}.cfargotunnel.com`,
       proxied: true,
+    });
+
+    // People need a Plana email to reach the hostname. Agents, the CLI, webhooks and OAuth
+    // providers reach the paths Executor's own sign-in guards, and the more specific path wins.
+    // Upstream routes: apps/hosted/self-host/src/implementation/routes.ts.
+    yield* Cloudflare.Access.Application("ExecutorAccess", {
+      type: "self_hosted",
+      name: `${name} (Plana only)`,
+      domain: hostname,
+      policies: [{ decision: "allow", include: [{ emailDomain: "planasolutions.ai" }] }],
+    });
+    yield* Cloudflare.Access.Application("ExecutorAccessOpenPaths", {
+      type: "self_hosted",
+      name: `${name} (Executor sign-in)`,
+      destinations: [
+        // MCP and its OAuth discovery. Its consent pages need the dashboard's scripts.
+        "/mcp",
+        "/mcp/*",
+        "/org/*/mcp",
+        "/.well-known/*",
+        "/assets/*",
+        // Executor's API and app sources, each request signed in by Executor.
+        "/api",
+        "/api/*",
+        "/git/*",
+        "/oauth/client-metadata.json",
+      ].map((path) => ({ type: "public", uri: `${hostname}${path}` })),
+      policies: [{ decision: "bypass", include: ["everyone"] }],
     });
 
     // Both run as containers on the server's own network.
