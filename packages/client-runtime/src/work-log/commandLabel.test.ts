@@ -15,12 +15,17 @@ describe("commandProgramName", () => {
     ['powershell -NoP -exec bypass -c "git status"', "git"],
     ['powershell -Command ".venv\\Scripts\\python.exe -m pytest"', "python.exe"],
     ['cmd /c "node_modules\\.bin\\vitest run"', "vitest"],
+    ["cmd /c node_modules\\.bin\\vitest.cmd run", "vitest.cmd"],
     // cmd strips the outer pair of doubled quotes, leaving the spaced path quoted
     ['cmd /s /c ""C:\\Program Files\\Git\\cmd\\git.exe" status"', "git.exe"],
     // one quoted pair cannot be told from an inline script: the first word is the program
     ['cmd /c "C:\\Python312\\python scripts\\build.bat"', "python"],
     // POSIX shells read `\` as an escape, not a path separator
     ["bash -c 'my\\tool --version'", "mytool"],
+    // fish option values: separate, attached, and long, before the script
+    ["fish -C 'set -x CI 1' -c 'git status'", "git"],
+    ["fish -dcomplete -lc 'git status'", "git"],
+    ["fish --debug-output fish.log -c 'git status'", "git"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -30,6 +35,11 @@ describe("commandProgramName", () => {
     ["zsh script.sh -c 'git status'", "zsh"],
     ["my\\tool --version", "mytool"],
     ["a\\b\\c --version", "abc"],
+    // PowerShell's call operator needs no space before a quoted executable
+    ['&"C:\\Program Files\\Git\\cmd\\git.exe" status', "git.exe"],
+    ["&'C:\\tools\\run.exe' -Release", "run.exe"],
+    // a backtick is literal inside PowerShell single quotes
+    ["&'C:\\tools\\my`tool.exe' -Release", "my`tool.exe"],
   ])("preserves ordinary programs and actual shell launches: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -81,6 +91,8 @@ describe("commandProgramName", () => {
     ["timeout 10s python3 script.py", "python3"],
     ['script -qec "cd /app && pytest -q" /dev/null', "pytest"],
     ["script -q -a /dev/null git status", "git"],
+    [`script --quiet --return -c "git status" /dev/null`, "git"],
+    [`script -qc"npm test" /dev/null`, "npm"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -110,6 +122,15 @@ describe("commandProgramName", () => {
 
   it("uses the command after leading shell comments", () => {
     expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
+  });
+
+  it.each([
+    // bash decodes an ANSI-C quoted delimiter, so the body ends at `EOF`
+    ["cd repo <<$'E\\x4fF'\nbody\nEOF\ngit status", "git"],
+    // `$$` is literal, so the quote after it is an ordinary one: the delimiter is `$$x`
+    ["cd repo <<$$'x'\nbody\n$$x\ngit status", "git"],
+  ])("labels the command after a heredoc: %j", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
   });
 });
 
