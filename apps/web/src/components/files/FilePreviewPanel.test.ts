@@ -382,6 +382,26 @@ describe("document preview contents", () => {
     (name) =>
       `<text:${name}><text:${name}-source><text:index-title-template>Index</text:index-title-template><text:${name}-entry-template><text:index-entry-text/><text:index-entry-span>: </text:index-entry-span><text:index-entry-page-number/></text:${name}-entry-template></text:${name}-source><text:index-body><text:index-title><text:p>Index</text:p></text:index-title><text:p>Field notes: 1</text:p></text:index-body></text:${name}>`,
   );
+
+  it("leaves out ODP objects on a layer hidden on screen", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
+    const frame = (layer: string, words: string) =>
+      `<draw:frame draw:layer="${layer}"><draw:text-box><text:p>${words}</text:p></draw:text-box></draw:frame>`;
+    const archive = new JSZip()
+      .file(
+        "styles.xml",
+        `<office:document-styles ${ns}><office:styles/><office:master-styles><draw:layer-set><draw:layer draw:name="layout"/><draw:layer draw:name="Draft" draw:display="none"/><draw:layer draw:name="HandoutLayer" draw:display="printer"/></draw:layer-set></office:master-styles></office:document-styles>`,
+      )
+      .file(
+        "content.xml",
+        `<office:document-content ${ns}><office:body><office:presentation><draw:page draw:name="page1">${frame("layout", "Visible slide text")}${frame("Draft", "Draft note")}${frame("HandoutLayer", "Printed handout only")}</draw:page></office:presentation></office:body></office:document-content>`,
+      );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual(["<p>Visible slide text</p>"]);
+  });
+
   it.each(["odt"] as const)("reads %s text and rejects unsupported XML", async (kind) => {
     const archive = new JSZip().file(
       "content.xml",
@@ -411,6 +431,19 @@ describe("document preview contents", () => {
     }
   });
 
+  it("leaves ODT words without underline or strikethrough when their span turns them off", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties style:text-line-through-style="solid" style:text-line-through-type="single" style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"/></style:style><style:style style:name="T1" style:family="text"><style:text-properties style:text-line-through-style="none" style:text-line-through-type="none" style:text-underline-style="none"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="P1">Underlined <text:span text:style-name="T1">plain</text:span> end</text:p><text:p text:style-name="P1">Outer <text:span><text:span text:style-name="T1">nested</text:span></text:span></text:p><text:p text:style-name="P1">word<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>note</text:p></text:note-body></text:note></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    // Text decorations reach every descendant in CSS, so plain spans must sit outside <u> and <s> at any depth.
+    expect(result.pages[0]!.html).toBe(
+      "<p><u><s>Underlined </s></u><span>plain</span><u><s> end</s></u></p><p><u><s>Outer </s></u><span><span>nested</span></span></p><p><u><s>word</s></u><u><s><sup>1</sup></s></u></p><hr><p><sup>1</sup>note</p>",
+    );
+  });
+
   it("keeps ODT footnote citations inline on styled paragraphs", async () => {
     const archive = new JSZip().file(
       "content.xml",
@@ -423,7 +456,78 @@ describe("document preview contents", () => {
     );
   });
 
+  it("keeps an EPUB stylesheet imported with a media type under a linked stylesheet's media", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html><head><link rel="stylesheet" href="book.css" media="screen"/></head><body><p>Text</p></body></html>',
+      )
+      .file("book.css", '@import url("fonts.css") screen;\nh1{color:blue}')
+      .file("fonts.css", '@namespace x "urn:x";x|p{color:red}');
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.styles).toEqual([
+      { css: '@namespace x "urn:x";@media screen{x|p{color:red}}', media: "screen" },
+      { css: "\nh1{color:blue}", media: "screen" },
+    ]);
+  });
+
+  it("applies an EPUB stylesheet imported with a supports() condition", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html><head><link rel="stylesheet" href="book.css"/></head><body><p>Text</p></body></html>',
+      )
+      .file("book.css", '@import "grid.css" supports(display: grid) screen;')
+      .file("grid.css", '@import "print.css" supports(not (display: flex)) print;p{display:grid}')
+      .file("print.css", "p{color:black}");
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.styles).toEqual([
+      {
+        css: "@supports (display: grid){@supports (not (display: flex)){@media print{p{color:black}}}}",
+        media: "screen",
+      },
+      { css: "@supports (display: grid){p{display:grid}}", media: "screen" },
+    ]);
+  });
+
+  it("reads EPUB stylesheets with many comments before a malformed @namespace without backtracking", async () => {
+    const css = `@namespace x "urn:x";${"/* a */ ".repeat(3000)}@namespace`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html><head><link rel="stylesheet" href="book.css"/></head><body><p>Text</p></body></html>',
+      )
+      .file("book.css", css);
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.styles).toEqual([{ css, media: "" }]);
+  });
+
   it("reads EPUB chapters in spine order and removes active and remote content", async () => {
+    const reversedList = '<ol reversed="reversed"><li>First</li><li>Second</li><li>Third</li></ol>';
     const metadata = Buffer.alloc(65_537);
     metadata.set([0xff, 0xe2, 0xff, 0xff]);
     const jpeg = Buffer.concat([
@@ -443,7 +547,7 @@ describe("document preview contents", () => {
       )
       .file(
         "Book/one.xhtml",
-        `<html><head><title>${"a".repeat(119)}🚀</title></head><body><h1>First chapter</h1><img src="cover.png" alt="Cover"/><img src="logo.jpg" alt="Logo"/><img src="https://example.com/tracker.png"/><script>alert(1)</script><style>@import "https://example.com/style.css";</style></body></html>`,
+        `<html><head><title>${"a".repeat(119)}🚀</title></head><body><h1>First chapter</h1>${reversedList}<img src="cover.png" alt="Cover"/><img src="logo.jpg" alt="Logo"/><img src="https://example.com/tracker.png"/><script>alert(1)</script><style>@import "https://example.com/style.css";</style></body></html>`,
       )
       .file(
         "Book/two&&&.xhtml",
@@ -470,6 +574,7 @@ describe("document preview contents", () => {
       "<pre>&lt;!DOCTYPE html&gt;&lt;!ENTITY author &quot;Ada&quot;&gt;</pre>",
     );
     expect(first.html).toContain('alt="&lt; © ≂̸"');
+    expect(second.html).toContain(reversedList);
     expect(second.html).toContain(`src="${second.assets[0]}"`);
     expect(second.html).toContain(`alt="Logo" src="${second.assets[1]}"`);
     const image = await fetch(second.assets[0]!);

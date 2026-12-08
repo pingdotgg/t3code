@@ -132,6 +132,7 @@ export async function openServerPictureInPicture(input: {
         },
         onGone: onLeave,
         onHostSetup: onLeave,
+        onUnavailable: onLeave,
       },
     );
   };

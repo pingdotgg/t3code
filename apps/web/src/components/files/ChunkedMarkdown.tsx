@@ -1,13 +1,26 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
+import type { Nodes } from "hast";
 import { useRef, type MouseEvent as ReactMouseEvent } from "react";
 
 import { normalizeMarkdownFragmentId } from "~/components/chat/markdownFragments";
 import { Spinner } from "~/components/ui/spinner";
-import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import { FileMarkdownPreview } from "./FileMarkdownPreview";
+import { useClientSettings } from "~/hooks/useSettings";
+import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
+import {
+  type MarkdownFileLinkMeta,
+  normalizeMarkdownLinkHrefKey,
+  resolveInlineCodeFileLinkMeta,
+  resolveMarkdownFileLinkMeta,
+} from "~/markdown-links";
+import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
+import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
+import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
+import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
+import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import {
   buildMarkdownFootnotesSection,
   findFootnoteRefChunkIndex,
@@ -26,6 +39,119 @@ const FOOTNOTE_REF_ID = /^fnref-(\d+)(?:-(\d+))?$/;
 const CHUNK_FOOTNOTES_OMIT: MarkdownExtensions = { footnotes: "omit" };
 const CHUNK_FOOTNOTES_OMIT_SEEDED: MarkdownExtensions = { footnotes: "omit-seeded" };
 const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
+
+const NO_EXTENSIONS: MarkdownExtensions = {};
+
+interface LinkBase {
+  readonly cwd: string;
+  readonly dir: string;
+}
+
+function plainText(node: Nodes): string {
+  if (node.type === "text") return node.value;
+  if (node.type !== "element" && node.type !== "root") return "";
+  return node.children.map(plainText).join("");
+}
+
+/** The file a link or inline code span links to, as ChatMarkdown renders it as a chip. */
+function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null {
+  if (node.type !== "element") return null;
+  if (node.tagName === "a" && typeof node.properties.href === "string") {
+    const href = normalizeMarkdownLinkHrefKey(node.properties.href);
+    return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir) : null;
+  }
+  if (node.tagName === "code" && node.properties.dataInlineCode != null) {
+    return resolveInlineCodeFileLinkMeta(plainText(node), base.cwd, base.dir);
+  }
+  return null;
+}
+
+/**
+ * The text ChatMarkdown shows for `markdown`, one line per block, as find reads it from the DOM.
+ * File chips are included; other labels that components add are missing, and a mounted piece's
+ * own count corrects that.
+ */
+function renderedMarkdownText(
+  markdown: string,
+  math: boolean,
+  base: LinkBase,
+  extensions = NO_EXTENSIONS,
+): string {
+  const root = wordsHast(markdown, {
+    math,
+    breaks: false,
+    escapeHtml: false,
+    insights: false,
+    extensions,
+  });
+  const chips = new Map<Nodes, MarkdownFileLinkMeta>();
+  const collect = (node: Nodes) => {
+    const meta = fileChipMeta(node, base);
+    if (meta) chips.set(node, meta);
+    if (node.type === "element" || node.type === "root") node.children.forEach(collect);
+  };
+  collect(root);
+  const parentSuffixByPath = buildFileLinkParentSuffixByPath(
+    [...chips.values()].map((meta) => meta.filePath),
+  );
+  const chipLabel = (meta: MarkdownFileLinkMeta) =>
+    fileLinkLabel(
+      {
+        path: meta.filePath,
+        ...(meta.line !== undefined ? { line: meta.line } : {}),
+        ...(meta.column !== undefined ? { column: meta.column } : {}),
+        ...(meta.endLine !== undefined ? { endLine: meta.endLine } : {}),
+      },
+      parentSuffixByPath,
+    );
+
+  const blocks: string[] = [];
+  let text = "";
+  const flush = () => {
+    if (text) blocks.push(text);
+    text = "";
+  };
+  const visit = (node: Nodes, inPre: boolean) => {
+    if (node.type === "text") {
+      if (inPre) text += node.value;
+      else {
+        const value = node.value.replace(/[ \t\n\r\f]+/g, " ");
+        text += text.endsWith(" ") && value.startsWith(" ") ? value.slice(1) : value;
+      }
+      return;
+    }
+    if (node.type !== "element" && node.type !== "root") return;
+    const tag = node.type === "element" ? node.tagName : "";
+    if (tag === "svg") return;
+    const meta = chips.get(node);
+    if (meta) {
+      const chip = chipLabel(meta);
+      if (tag === "code") {
+        text += chip;
+        return;
+      }
+      const href = node.type === "element" ? String(node.properties.href) : "";
+      // A link labelled with its own path shows only the chip; any other label precedes it.
+      if (!isMarkdownFileLinkLabel(plainText(node), normalizeMarkdownLinkHrefKey(href))) {
+        for (const child of node.children) visit(child, inPre);
+        text += " ";
+      }
+      text += chip;
+      return;
+    }
+    const block = THREAD_FIND_BLOCK_TAGS.has(tag);
+    if (block) flush();
+    for (const child of node.children) visit(child, inPre || tag === "pre");
+    if (block) flush();
+  };
+  visit(root, false);
+  flush();
+  return blocks.join("\n");
+}
+
+// A piece's shown text for find, parsed once. Splitting a file again makes new chunk and
+// footnote objects, so entries for old text are dropped with them.
+const findTextByPiece = new WeakMap<object, string>();
 
 const savedPositions = createPositionMemory<{
   readonly index: number;
@@ -88,6 +214,7 @@ export function ChunkedMarkdown(props: {
   }
   const containerRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<LegendListRef | null>(null);
+  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
     props.threadRef.threadId,
@@ -103,6 +230,43 @@ export function ChunkedMarkdown(props: {
     </div>
   );
   if (awaitingSaved) return spinner;
+
+  // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
+  const linkBase: LinkBase = {
+    cwd: props.cwd,
+    dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
+  };
+  const findText = (row: number) => {
+    const item = items[row];
+    const piece = item?.kind === "footnotes" ? props.footnotes : item?.chunk;
+    if (!item || !piece) return "";
+    let text = findTextByPiece.get(piece);
+    if (text !== undefined) return text;
+    if (item.kind === "footnotes") {
+      text = renderedMarkdownText(item.section.text, math, linkBase, CHUNK_FOOTNOTES_ONLY);
+    } else if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
+      text = item.chunk.text;
+    } else {
+      const prepared = prepareMarkdownChunk(
+        item.chunk.text,
+        item.index,
+        props.definitions,
+        props.footnotes,
+      );
+      text = renderedMarkdownText(
+        maskMarkdownFrontmatter(prepared.text),
+        math,
+        linkBase,
+        prepared.footnotesMode === "omit-seeded"
+          ? CHUNK_FOOTNOTES_OMIT_SEEDED
+          : prepared.footnotesMode === "omit"
+            ? CHUNK_FOOTNOTES_OMIT
+            : undefined,
+      );
+    }
+    findTextByPiece.set(piece, text);
+    return text;
+  };
 
   const handleFragmentClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
     // Without shared footnotes each piece keeps its own section, which ChatMarkdown resolves.
@@ -168,7 +332,7 @@ export function ChunkedMarkdown(props: {
       : props.definitions
   }`;
 
-  return (
+  const list = (
     <div
       ref={containerRef}
       // Clicking the text focuses the preview, so Select All stays inside it.
@@ -227,7 +391,7 @@ export function ChunkedMarkdown(props: {
         renderItem={({ item }) => {
           if (item.kind === "footnotes") {
             return (
-              <div className="pb-5">
+              <div className="pb-5" data-markdown-find-row={item.index}>
                 <FileMarkdownPreview
                   text={item.section.text}
                   cwd={props.cwd}
@@ -251,7 +415,7 @@ export function ChunkedMarkdown(props: {
           }
           if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
             return (
-              <div className="pb-5">
+              <div className="pb-5" data-markdown-find-row={item.index}>
                 {/* One block this long (a huge fence or HTML block) is too slow to parse. */}
                 <pre className="mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre">
                   {item.chunk.text}
@@ -272,7 +436,7 @@ export function ChunkedMarkdown(props: {
                 ? CHUNK_FOOTNOTES_OMIT
                 : undefined;
           return (
-            <div className="pb-5">
+            <div className="pb-5" data-markdown-find-row={item.index}>
               <FileMarkdownPreview
                 text={prepared.text}
                 cwd={props.cwd}
@@ -295,5 +459,20 @@ export function ChunkedMarkdown(props: {
         }}
       />
     </div>
+  );
+
+  return (
+    <RenderedMarkdownFind
+      fileKey={positionKey}
+      content={chunks}
+      rowCount={items.length}
+      rowText={findText}
+      loading={props.loading === true}
+      showRow={(row) =>
+        listRef.current?.scrollToIndex({ index: row, viewPosition: 0, animated: false })
+      }
+    >
+      {list}
+    </RenderedMarkdownFind>
   );
 }
