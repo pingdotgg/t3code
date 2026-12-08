@@ -653,6 +653,12 @@ jobs:
               P12_PASSWORD="$CSC_KEY_PASSWORD" /usr/bin/openssl pkcs12 -in "$RUNNER_TEMP/fork-signing.p12" -nokeys -clcerts -passin env:P12_PASSWORD -out "$RUNNER_TEMP/fork-signing.cer.pem"
               sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/fork-signing.cer.pem"
               export CSC_NAME="T3 Code Fork Self-Signed"
+              # GitHub's macos-15 image defaults to Xcode 16; the Speech helper needs a macOS 26 SDK.
+              DEVELOPER_DIR="$(printf '%s\n' /Applications/Xcode_26*.app | sort -V | tail -n 1)/Contents/Developer"
+              test -d "$DEVELOPER_DIR" || { echo "No Xcode 26 on this runner." >&2; exit 1; }
+              export DEVELOPER_DIR
+              sdk="$(xcrun --sdk macosx --show-sdk-version)"
+              echo "Using $DEVELOPER_DIR, macOS SDK $sdk."
 
               echo "macOS self-signed signing enabled."
               args+=(--self-signed)

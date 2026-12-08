@@ -183,7 +183,7 @@ jobs:
       CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
     with:
       label: macOS arm64
-      runner: macos-26
+      runner: macos-15
       platform: mac
       target: dmg
       arch: arm64
