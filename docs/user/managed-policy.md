@@ -8,7 +8,7 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
 2. Validate it: `t3 policy check policy.json`.
 3. Deploy via MDM/GPO or a file to [one supported location](#where-the-policy-goes).
 4. Policy `settings`, `clientSettings`, and `ui` changes reload live on running servers and broadcast to connected clients. Restart T3 Code when changing startup-only `limits` (such as `clients`, `connect`, `providers`, or `telemetry`) or OS-native MDM profiles.
-5. On unmanaged hosts with no OS policy installed, set `T3CODE_POLICY_URL` (`https://` required) and optional `T3CODE_POLICY_TOKEN` to poll a remote policy endpoint with ETag caching. An installed OS policy always takes precedence over `T3CODE_POLICY_URL`.
+5. On unmanaged hosts with no OS policy installed, set `T3CODE_POLICY_URL` (`https://` required) and optional `T3CODE_POLICY_TOKEN` to poll a remote policy endpoint with ETag caching. An installed OS policy always takes precedence over `T3CODE_POLICY_URL`. A 404 from the endpoint means no policy. If the endpoint cannot be reached when T3 Code starts, it starts unmanaged and applies the policy as soon as the endpoint answers. Once a policy applies, an outage keeps it.
 6. Verify with `t3 policy show`.
 
 ## Write a policy

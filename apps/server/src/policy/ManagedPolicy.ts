@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -346,11 +347,27 @@ const isAllowedRemotePolicyUrl = (rawUrl: string): boolean => {
   }
 };
 
-const makeRemotePolicySource = (options: RemotePolicySourceOptions) => {
+export const makeRemotePolicySource = (options: RemotePolicySourceOptions) => {
   let cachedEtag: string | undefined;
   let cachedDocument: ManagedPolicyDocument | undefined;
   let hasValidatedCache = false;
   const pollInterval = Duration.fromInputUnsafe(options.pollInterval ?? Duration.seconds(30));
+
+  // Until the endpoint has served a policy, an outage reads as no policy so the server still
+  // starts; it keeps polling and applies the policy once the endpoint answers. Afterwards an
+  // outage fails the read, and the reload keeps the policy it has.
+  const unavailable = (reason: string, cause?: unknown) =>
+    Effect.suspend(() =>
+      hasValidatedCache
+        ? Effect.fail(new ManagedPolicyFileError({ path: options.url, reason, cause }))
+        : Effect.logWarning(
+            "Remote managed policy is unavailable; running unmanaged until it answers.",
+            {
+              url: options.url,
+              reason,
+            },
+          ).pipe(Effect.as<LoadedPolicySource>({ path: options.url, document: undefined })),
+    );
 
   const read = Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
@@ -363,24 +380,19 @@ const makeRemotePolicySource = (options: RemotePolicySourceOptions) => {
     if (hasValidatedCache && cachedEtag) {
       req = HttpClientRequest.setHeader(req, "if-none-match", cachedEtag);
     }
-    const maybeResponse = yield* client.execute(req).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ManagedPolicyFileError({
-            path: options.url,
-            reason: cause.message || "remote policy request failed",
-            cause,
-          }),
-      ),
-      Effect.timeoutOption(REMOTE_POLICY_TIMEOUT),
-    );
-    if (Option.isNone(maybeResponse)) {
-      return yield* new ManagedPolicyFileError({
-        path: options.url,
-        reason: "remote policy request timed out",
-      });
+    const attempt = yield* client
+      .execute(req)
+      .pipe(Effect.timeoutOption(REMOTE_POLICY_TIMEOUT), Effect.result);
+    if (Result.isFailure(attempt)) {
+      return yield* unavailable(
+        attempt.failure.message || "remote policy request failed",
+        attempt.failure,
+      );
     }
-    const response = maybeResponse.value;
+    if (Option.isNone(attempt.success)) {
+      return yield* unavailable("remote policy request timed out");
+    }
+    const response = attempt.success.value;
     if (response.status === 304) {
       if (!hasValidatedCache || cachedDocument === undefined) {
         return yield* new ManagedPolicyFileError({
@@ -390,6 +402,16 @@ const makeRemotePolicySource = (options: RemotePolicySourceOptions) => {
       }
       return { path: options.url, document: cachedDocument } satisfies LoadedPolicySource;
     }
+    // The policy API answers 404 for an org that has no policy, which is the same as unmanaged.
+    if (response.status === 404) {
+      cachedEtag = undefined;
+      cachedDocument = undefined;
+      hasValidatedCache = false;
+      return { path: options.url, document: undefined } satisfies LoadedPolicySource;
+    }
+    if (response.status >= 500) {
+      return yield* unavailable(`HTTP ${response.status}`);
+    }
     if (response.status < 200 || response.status >= 300 || response.status === 204) {
       return yield* new ManagedPolicyFileError({
         path: options.url,
@@ -397,23 +419,16 @@ const makeRemotePolicySource = (options: RemotePolicySourceOptions) => {
       });
     }
     const maybeText = yield* response.text.pipe(
-      Effect.mapError(
-        (cause) =>
-          new ManagedPolicyFileError({
-            path: options.url,
-            reason: "failed to read remote policy body",
-            cause,
-          }),
-      ),
       Effect.timeoutOption(REMOTE_POLICY_TIMEOUT),
+      Effect.result,
     );
-    if (Option.isNone(maybeText)) {
-      return yield* new ManagedPolicyFileError({
-        path: options.url,
-        reason: "timed out reading remote policy body",
-      });
+    if (Result.isFailure(maybeText)) {
+      return yield* unavailable("failed to read remote policy body", maybeText.failure);
     }
-    const decoded = decodeRemoteDocumentJsonExit(maybeText.value);
+    if (Option.isNone(maybeText.success)) {
+      return yield* unavailable("timed out reading remote policy body");
+    }
+    const decoded = decodeRemoteDocumentJsonExit(maybeText.success.value);
     if (Exit.isFailure(decoded)) {
       return yield* new ManagedPolicyFileError({
         path: options.url,
