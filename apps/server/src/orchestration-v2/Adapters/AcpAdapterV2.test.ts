@@ -4516,6 +4516,13 @@ describe("AcpAdapterV2", () => {
           { fileName: "src/b.ts", line: 9, preview: "needle();" },
         ],
       });
+      assert.deepEqual(fileSearch("structured-search-single-file"), {
+        pattern: "name",
+        results: [
+          { fileName: "package.json", line: 2, preview: '  "name": "t3",' },
+          { fileName: "package.json", line: 3, preview: '  "version": "0.0.0",' },
+        ],
+      });
       assert.deepEqual(fileSearch("structured-search-query-no-output"), {
         pattern: "FIXME",
         results: undefined,
