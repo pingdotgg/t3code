@@ -256,5 +256,8 @@ describe("restoreTrailingTokenSpace", () => {
     expect(restoreTrailingTokenSpace("Check ~~[a.md](a.md)~~", collect)).toBe(
       "Check ~~[a.md](a.md)~~ ",
     );
+    expect(restoreTrailingTokenSpace("Check __[a.md](a.md)__", collect)).toBe(
+      "Check __[a.md](a.md)__ ",
+    );
   });
 });
