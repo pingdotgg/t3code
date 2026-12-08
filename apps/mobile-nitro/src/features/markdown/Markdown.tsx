@@ -1,4 +1,5 @@
 import { T3MarkdownView } from "app-t3markdown";
+import { Platform } from "nitro-ui-core";
 import { memo, type ReactNode, useCallback, useContext } from "react";
 import {
   registerView,
@@ -205,7 +206,14 @@ const MarkdownText = memo(function MarkdownText(props: {
   const requestLayout = useContext(RootLayoutContext);
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant);
-  const { text: preparedText, imageHrefByUrl } = nativeMarkdownDocument(props.text);
+  const {
+    text: preparedText,
+    imageHrefByUrl,
+    videoByUrl,
+    videoBySerializedUrl,
+  } = nativeMarkdownDocument(props.text);
+  // Android link spans return Markdown entities; md4c on iOS returns decoded destinations.
+  const videoCallbacks = Platform.OS === "android" ? videoBySerializedUrl : videoByUrl;
   const linksJson = joinLinksJson(
     props.linksJson ?? "",
     markdownLinksJson(preparedText, fileLinkColor(theme)),
@@ -219,10 +227,12 @@ const MarkdownText = memo(function MarkdownText(props: {
       // An image loading changes the height outside a commit, so the view asks for a layout pass.
       if (requestLayout !== undefined) view.setOnLayoutInvalidated(requestLayout);
       if (onLinkPress !== undefined) {
-        view.setOnLinkPress(onLinkPress);
+        view.setOnLinkPress((url) => onLinkPress(videoCallbacks.get(url)?.url ?? url));
       }
       if (onLinkMenuAction !== undefined) {
-        view.setOnLinkMenuAction(onLinkMenuAction);
+        view.setOnLinkMenuAction((url, id) =>
+          onLinkMenuAction(videoCallbacks.get(url)?.url ?? url, id),
+        );
       }
       if (imagePress !== undefined) {
         view.setOnImagePress((url) => imagePress(imageHrefByUrl.get(url) ?? url));
@@ -248,6 +258,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       onLinkMenuAction,
       imagePress,
       imageHrefByUrl,
+      videoCallbacks,
       onTaskListItemPress,
       onBlockSlotsLayout,
     ],

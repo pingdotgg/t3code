@@ -1016,8 +1016,15 @@ private constructor(
       var marginBottom = 0f
       var first = true
       var afterList = false
-      var listDepth = 0
       var listContentMargin = 0
+      data class ListItemIndent(val marker: Int, val content: Int, val margin: Int)
+      val listIndents = ArrayList<ListItemIndent>()
+      fun rememberListIndent(marker: Int, content: Int, margin: Int) {
+        while (listIndents.lastOrNull()?.let { it.marker >= marker } == true) {
+          listIndents.removeAt(listIndents.size - 1)
+        }
+        listIndents.add(ListItemIndent(marker, content, margin))
+      }
       var i = 0
 
       // The margins between this block and the one before it in these lines, or -1 for the first.
@@ -1162,13 +1169,15 @@ private constructor(
           val tableTask = if (tableUnordered != null) TASK_RE.matchEntire(tableBody) else null
           val tableChecked = tableTask?.groupValues?.get(1)?.equals("x", true) == true
           val tableHeader = tableTask?.groupValues?.get(2) ?: tableBody
-          val tableInList = tableUnordered != null || tableOrdered != null ||
-            (afterList && (line.startsWith("  ") || line.startsWith("\t")))
+          val continuationIndent = line.length - line.trimStart().length
+          val owner = if (afterList) listIndents.lastOrNull { continuationIndent >= it.content } else null
+          val tableInList = tableUnordered != null || tableOrdered != null || owner != null
           val tableListDepth = if (tableUnordered != null || tableOrdered != null) {
             ((tableUnordered?.groupValues?.get(1) ?: tableOrdered!!.groupValues[1]).length / 2).coerceAtMost(4)
-          } else if (tableInList) listDepth else 0
+          } else if (owner != null) (owner.marker / 2).coerceAtMost(4) else 0
           val tableStart = i
           if (tableUnordered != null || tableOrdered != null) {
+            if (!afterList) listIndents.clear()
             beginText()
             val markerStart = sb.length
             sb.append(when {
@@ -1185,7 +1194,13 @@ private constructor(
             )
             val indent = context.dp((tableListDepth * 14).toFloat())
             listContentMargin = indent + context.dp(if (tableTask != null) TASK_MARKER_DP else 16f)
+            rememberListIndent(continuationIndent, line.length - tableBody.length, listContentMargin)
             sb.setSpan(LeadingMarginSpan.Standard(indent, listContentMargin), markerStart, sb.length, EXCLUSIVE)
+          } else if (owner != null) {
+            listContentMargin = owner.margin
+            while (listIndents.lastOrNull()?.let { it.marker > owner.marker } == true) {
+              listIndents.removeAt(listIndents.size - 1)
+            }
           }
           val header = splitTableRow(tableHeader)
           val alignments = splitTableRow(lines[i + 1].trim()).map { cell ->
@@ -1222,12 +1237,12 @@ private constructor(
           beginView()
           out.emit(TableSegment(lines.subList(tableStart, i).joinToString("\n"), rows, columns, quoteDepth, style, density, context.dp((tableListDepth * 14).toFloat())))
           afterList = tableInList
-          listDepth = tableListDepth
           continue
         }
 
         // Unordered or ordered list block
         if (UL_RE.matches(line) || OL_RE.matches(line)) {
+          if (!afterList) listIndents.clear()
           beginText()
           val listStart = sb.length
           var itemStart = -1
@@ -1274,7 +1289,6 @@ private constructor(
             if (sb.length > listStart) sb.append('\n')
             itemStart = sb.length
             val indentDepth = ((u?.groupValues?.get(1) ?: o?.groupValues?.get(1) ?: "").length / 2).coerceAtMost(4)
-            listDepth = indentDepth
             val bodyRaw = u?.groupValues?.get(2) ?: o?.groupValues?.get(3) ?: ""
             val task = if (u != null) TASK_RE.matchEntire(bodyRaw) else null
             val checked = task != null && task.groupValues[1].equals("x", true)
@@ -1286,6 +1300,11 @@ private constructor(
             itemIndent = context.dp((indentDepth * 14).toFloat())
             itemMargin = itemIndent + context.dp(if (task != null) TASK_MARKER_DP else 16f)
             listContentMargin = itemMargin
+            rememberListIndent(
+              (u?.groupValues?.get(1) ?: o!!.groupValues[1]).length,
+              cur.length - bodyRaw.length,
+              itemMargin,
+            )
             val body = task?.groupValues?.get(2) ?: bodyRaw
             sb.append(marker)
             sb.setSpan(

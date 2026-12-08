@@ -1,7 +1,13 @@
+import { msg } from "gt-i18n";
+import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
 
+import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrlState } from "../../state/assets.ts";
+import { refreshAssetUrl, useAssetUrlState } from "../../state/assets.ts";
+import { Button } from "../../ui/Button.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
 
 export function VideoPreviewScreen() {
@@ -9,14 +15,55 @@ export function VideoPreviewScreen() {
   return "url" in params ? (
     <VideoFilePreview url={params.url} media={params.media} autoplay />
   ) : (
-    <AssetVideoPreview {...params} />
+    <AssetVideoPreview
+      key={`${params.environmentId}:${JSON.stringify(params.resource)}`}
+      {...params}
+    />
   );
 }
 
 function AssetVideoPreview(
   props: Extract<DetailRoutes["VideoPreview"], { readonly resource: unknown }>,
 ) {
+  const theme = useTheme();
+  const m = useMessages();
   const state = useAssetUrlState(props.environmentId, props.resource);
-  const url = state._tag === "Success" ? state.url + (props.srcFragment ?? "") : null;
-  return <VideoFilePreview url={url} media={props.media} autoplay />;
+  const [pinnedUrl, setPinnedUrl] = useState(state._tag === "Success" ? state.url : null);
+  if (pinnedUrl === null && state._tag === "Success") setPinnedUrl(state.url);
+  const url = pinnedUrl ?? (state._tag === "Success" ? state.url : null);
+  const retry = async () => {
+    const next = await refreshAssetUrl(props.environmentId, props.resource);
+    if (next === null) return false;
+    setPinnedUrl(next);
+    return true;
+  };
+  if (url === null && state._tag === "Failure") {
+    return (
+      <View
+        layout={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24 }}
+        style={{ background: theme.screen }}
+      >
+        <Text fontSize={16} color={theme.foreground} textAlign="center">
+          {m(msg("Couldn't show this file"))}
+        </Text>
+        {state.reason === "missing-file-access" ? (
+          <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
+            {m(
+              msg("This connection cannot read host files. Pair again with a new link to view it."),
+            )}
+          </Text>
+        ) : (
+          <Button label={m(msg("Try again"))} tone="secondary" onPress={() => void retry()} />
+        )}
+      </View>
+    );
+  }
+  return (
+    <VideoFilePreview
+      url={url === null ? null : url + (props.srcFragment ?? "")}
+      media={props.media}
+      autoplay
+      onRetry={retry}
+    />
+  );
 }

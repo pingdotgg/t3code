@@ -13,6 +13,21 @@ import {
 
 describe("markdownParts", () => {
   it("normalizes retained parenthesized and protocol-relative image destinations", () => {
+    {
+      const source =
+        '- Results\n  Plot\n  | --- |\n  <img src="//cdn.example.com/plot.png" alt="Plot">';
+      const doc = nativeMarkdownDocument(source);
+      expect(doc.text).toContain("![Plot](<https://cdn.example.com/plot.png>)");
+      expect(doc.imageHrefByUrl.get("https://cdn.example.com/plot.png")).toBe(
+        "//cdn.example.com/plot.png",
+      );
+      expect(
+        rewriteInlineMarkdownImageUrls(
+          source,
+          new Map([["//cdn.example.com/plot.png", "https://host.test/signed.png?token=1"]]),
+        ),
+      ).toContain("https://host.test/signed.png?token=1");
+    }
     for (const [href, expected] of [
       ["https://example.com/plot(1).png", "https://example.com/plot(1).png"],
       ["//cdn.example.com/plot.png", "https://cdn.example.com/plot.png"],
@@ -44,6 +59,13 @@ describe("markdownParts", () => {
   });
 
   it("keeps HTML-contained fenced examples literal across blank lines", () => {
+    {
+      const source = "Example \\<details>\n\n```md\nexample\n```";
+      expect(markdownForNativeRendering(source)).toBe(source);
+      expect(
+        markdownForNativeRendering("<details>\n~~~md\nexample\n~~~\n</details>"),
+      ).not.toContain("<details>");
+    }
     expect(extractInlineMarkdownImageUrls("<span>![Visible](./visible.png)</span>")).toEqual([
       "./visible.png",
     ]);
@@ -70,6 +92,28 @@ describe("markdownParts", () => {
   });
 
   it("keeps video rows in tables as playable links while preserving image cells", () => {
+    {
+      const url = "https://example.com/demo.mp4?a=1";
+      for (const [authored, prepared, serialized] of [
+        ["&b=2", "&b=2", "&amp;b=2"],
+        ["&amp;b=2", "&b=2", "&amp;b=2"],
+        ["\\&amp;b=2", "&amp;b=2", "&amp;amp;b=2"],
+      ]) {
+        const source = `- Clips\n  Clip\n  | --- |\n  ![Demo](${url}${authored})`;
+        const doc = nativeMarkdownDocument(source);
+        expect(doc.videoByUrl.get(url + prepared)).toEqual({ url: url + prepared, alt: "Demo" });
+        expect(doc.videoBySerializedUrl.get(url + serialized)).toEqual({
+          url: url + prepared,
+          alt: "Demo",
+        });
+      }
+      const collision = nativeMarkdownDocument(
+        `- Clips\n  Clip\n  | --- |\n  ![Decoded](${url}&b=2)\n  ![Literal](${url}\\&amp;b=2)`,
+      );
+      expect(collision.videoByUrl.get(url + "&amp;b=2")?.alt).toBe("Literal");
+      expect(collision.videoBySerializedUrl.get(url + "&amp;b=2")?.alt).toBe("Decoded");
+      expect(collision.videoBySerializedUrl.get(url + "&amp;amp;b=2")?.alt).toBe("Literal");
+    }
     const source =
       "- Clips\n  Clip\n  | --- |\n  ![Walkthrough](https://example.com/demo.mp4)\n  ![Poster](https://example.com/poster.png)";
     expect(markdownParts(source).every((part) => part.kind === "markdown")).toBe(true);

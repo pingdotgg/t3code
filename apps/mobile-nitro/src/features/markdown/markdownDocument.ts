@@ -198,7 +198,7 @@ function nativeHtmlFenceSource(markdown: string): string {
   let cursor = 0;
   // Raw HTML blocks swallow fence openers through the first blank line in native.
   for (const tag of markdownHtmlTags(markdown)) {
-    if (!/^<\/?(?:details|summary)\b/i.test(tag[0])) continue;
+    if (isEscapedAt(markdown, tag.index) || !/^<\/?(?:details|summary)\b/i.test(tag[0])) continue;
     result += markdown.slice(cursor, tag.index) + tag[0].replace(/[^\r\n]/g, "");
     cursor = tag.index + tag[0].length;
   }
@@ -209,6 +209,7 @@ function nativeHtmlFenceSource(markdown: string): string {
 export const nativeMarkdownDocument = cached((markdown: string) => {
   const imageHrefByUrl = new Map<string, string>();
   const videoByUrl = new Map<string, MarkdownImage>();
+  const videoBySerializedUrl = new Map<string, MarkdownImage>();
   const imageUrlByHref = new Map<string, string>();
   const serializedHrefByUrl = new Map<string, string>();
   const rewritten = multilineFileLinks(nativeHtmlFenceSource(splitLeadingBom(markdown)[1]));
@@ -221,8 +222,10 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
       if (!serializedHrefByUrl.has(markdownUrl)) serializedHrefByUrl.set(markdownUrl, href);
       if (!imageUrlByHref.has(href)) imageUrlByHref.set(href, url);
     },
-    (url, image) => {
-      if (!videoByUrl.has(url)) videoByUrl.set(url, image);
+    (url, image, markdownUrl) => {
+      const prepared = { ...image, url };
+      if (!videoByUrl.has(url)) videoByUrl.set(url, prepared);
+      if (!videoBySerializedUrl.has(markdownUrl)) videoBySerializedUrl.set(markdownUrl, prepared);
     },
   );
   for (const [url, href] of serializedHrefByUrl)
@@ -234,6 +237,7 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
     imageHrefByUrl,
     imageUrlByHref,
     videoByUrl,
+    videoBySerializedUrl,
   };
 });
 
@@ -805,7 +809,7 @@ function rewriteImageUrls(
   replacements: ReadonlyMap<string, string>,
   normalizeForNative: boolean,
   onRewrittenImage?: (href: string, renderedUrl: string, markdownUrl: string) => void,
-  onRewrittenVideo?: (url: string, image: MarkdownImage) => void,
+  onRewrittenVideo?: (url: string, image: MarkdownImage, markdownUrl: string) => void,
 ): string {
   const hasHtmlImage = /<img(?=[\s/>])/i.test(markdown);
   if (
@@ -851,7 +855,7 @@ function rewriteImageUrls(
             out += line.slice(cursor, parsed.start);
             const destination = imageDestination(nativeUrl.replaceAll("\\", "\\\\"))!;
             out += `[${label}](<${destination}>)`;
-            onRewrittenVideo?.(decodeMarkdownDestination(destination), parsed.image);
+            onRewrittenVideo?.(decodeMarkdownDestination(destination), parsed.image, destination);
             cursor = parsed.end;
             pos = parsed.end;
             changed = true;
@@ -892,9 +896,10 @@ function rewriteImageUrls(
       const tag = ch === "<" && !isEscapedAt(line, pos) ? htmlImgTagAt(line, pos) : null;
       if (tag !== null) {
         const parsed = parseHtmlImgTag(tag);
+        const nativeUrl = parsed?.url.startsWith("//") ? `https:${parsed.url}` : parsed?.url;
         const replacement = imageDestination(
           parsed
-            ? (replacements.get(parsed.url) ?? (normalizeForNative ? parsed.url : undefined))
+            ? (replacements.get(parsed.url) ?? (normalizeForNative ? nativeUrl : undefined))
             : undefined,
         );
         if (parsed !== null && replacement !== undefined) {
@@ -905,7 +910,8 @@ function rewriteImageUrls(
           const marker =
             normalizeForNative && mediaMimeType(parsed.url)?.startsWith("video/") ? "" : "!";
           out += `${marker}[${marker === "" ? escapedAlt || "▶" : escapedAlt}](<${replacement}>)`;
-          if (marker === "") onRewrittenVideo?.(decodeMarkdownDestination(replacement), parsed);
+          if (marker === "")
+            onRewrittenVideo?.(decodeMarkdownDestination(replacement), parsed, replacement);
           cursor = pos + tag.length;
         }
         pos += tag.length;

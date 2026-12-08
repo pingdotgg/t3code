@@ -710,7 +710,13 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         const video = nativeMarkdownDocument(text).videoByUrl.get(url);
         const media =
           video === undefined ? null : resolveMessageMedia(video.url, video.alt, mediaContext);
-        if (media?.kind === "direct-video" || media?.kind === "environment-video") {
+        if (
+          media?.kind === "direct-video" &&
+          messageLinkTarget(media.uri, readEnvironmentPreviewTunnelOff(threadRef.environmentId))
+            .kind === "loopback"
+        ) {
+          openLink(media.uri);
+        } else if (media?.kind === "direct-video" || media?.kind === "environment-video") {
           navigation.push("VideoPreview", {
             environmentId: threadRef.environmentId,
             title: media.title,

@@ -360,9 +360,12 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
 export function markdownHtmlTags(content: string): RegExpExecArray[] {
   const tags = [...content.matchAll(HTML_TAG)];
   const codeRanges = htmlCodeRanges(content, tags);
-  return tags.filter(
-    (tag) => !codeRanges.some((range) => tag.index >= range.start && tag.index < range.end),
-  );
+  let rangeIndex = 0;
+  return tags.filter((tag) => {
+    while (codeRanges[rangeIndex] && codeRanges[rangeIndex]!.end <= tag.index) rangeIndex++;
+    const range = codeRanges[rangeIndex];
+    return range === undefined || tag.index < range.start;
+  });
 }
 
 /**
