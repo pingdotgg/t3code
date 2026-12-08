@@ -22,6 +22,10 @@ describe("commandProgramName", () => {
     ['cmd /c "C:\\Python312\\python scripts\\build.bat"', "python"],
     // POSIX shells read `\` as an escape, not a path separator
     ["bash -c 'my\\tool --version'", "mytool"],
+    // fish option values: separate, attached, and long, before the script
+    ["fish -C 'set -x CI 1' -c 'git status'", "git"],
+    ["fish -dcomplete -lc 'git status'", "git"],
+    ["fish --debug-output fish.log -c 'git status'", "git"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
