@@ -479,6 +479,33 @@ describe("document preview contents", () => {
     ]);
   });
 
+  it("applies an EPUB stylesheet imported with a supports() condition", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html><head><link rel="stylesheet" href="book.css"/></head><body><p>Text</p></body></html>',
+      )
+      .file("book.css", '@import "grid.css" supports(display: grid) screen;')
+      .file("grid.css", '@import "print.css" supports(not (display: flex)) print;p{display:grid}')
+      .file("print.css", "p{color:black}");
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.styles).toEqual([
+      {
+        css: "@supports (display: grid){@supports (not (display: flex)){@media print{p{color:black}}}}",
+        media: "screen",
+      },
+      { css: "@supports (display: grid){p{display:grid}}", media: "screen" },
+    ]);
+  });
+
   it("reads EPUB stylesheets with many comments before a malformed @namespace without backtracking", async () => {
     const css = `@namespace x "urn:x";${"/* a */ ".repeat(3000)}@namespace`;
     const archive = new JSZip()

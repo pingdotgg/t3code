@@ -50,7 +50,12 @@ export function latestNativeContextUsage(
     )
       continue;
     const run = runs.get(attempt.runId);
-    if (!run || (latest && latest.reportedAt >= turn.tokenUsage.updatedAt)) continue;
+    if (
+      !run ||
+      run.status === "rolled_back" ||
+      (latest && latest.reportedAt >= turn.tokenUsage.updatedAt)
+    )
+      continue;
     latest = {
       usage: {
         usedTokens: turn.tokenUsage.usedTokens,
