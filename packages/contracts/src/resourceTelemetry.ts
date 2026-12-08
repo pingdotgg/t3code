@@ -121,6 +121,11 @@ export const HostResourcesSnapshot = Schema.Struct({
   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   /** Mounted local storage volumes on the host; absent from older servers or when unreadable. */
   disks: Schema.optionalKey(Schema.Array(HostDiskSnapshot)),
+  /** Hottest CPU sensor in degrees Celsius; null when the host exposes none without root. */
+  cpuTemperatureCelsius: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  uptimeSeconds: Schema.optionalKey(NonNegativeInt),
+  /** Such as `Arch Linux` or `macOS 26.1`. */
+  osName: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
 
