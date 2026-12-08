@@ -251,6 +251,52 @@ describe("sidebar collision detection", () => {
       expect(at(317)).toBe("pinned");
     },
   );
+
+  it("targets the Working group row under the pointer", () => {
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      thread("source", "active"),
+      marker("working-header"),
+      { kind: "group", key: "heading", section: "working", group: "G" },
+      { kind: "thread", key: "member", section: "working", group: "G" },
+      settledHeader,
+    ];
+    const { rects, activeIndex } = layout(items, "source", "member");
+    const memberIndex = items.findIndex((item) => sidebarListItemId(item) === "member");
+    const memberNode = {} as HTMLElement;
+    const sourceNode = {
+      ownerDocument: { elementsFromPoint: () => [memberNode] },
+    } as unknown as HTMLElement;
+    const pointer = { x: 130, y: rects[memberIndex]!.top + 10 };
+    // Grabbed near its bottom edge, the card's center sits on the heading above the member.
+    const collisionRect = { ...rects[activeIndex]!, top: pointer.y - 72, bottom: pointer.y + 10 };
+    const args = {
+      active: {
+        id: "source",
+        data: { current: {} },
+        rect: { current: { initial: rects[activeIndex]!, translated: collisionRect } },
+      },
+      collisionRect,
+      pointerCoordinates: pointer,
+      droppableRects: new Map(items.map((item, index) => [sidebarListItemId(item), rects[index]!])),
+      droppableContainers: items.map((item, index) => {
+        const id = sidebarListItemId(item);
+        return {
+          id,
+          key: id,
+          disabled: false,
+          data: { current: {} },
+          node: { current: id === "member" ? memberNode : id === "source" ? sourceNode : null },
+          rect: { current: rects[index]! },
+        };
+      }),
+    } as unknown as Parameters<CollisionDetection>[0];
+    const detect = (valid: (id: string) => boolean) =>
+      createSidebarCollisionDetection(valid, { items })(args)[0]?.id;
+    expect(detect(() => true)).toBe("member");
+    expect(detect((id) => id !== "member")).not.toBe("member");
+  });
 });
 
 describe("sidebar drag projection", () => {
