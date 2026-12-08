@@ -5,6 +5,7 @@ import type {
   ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
@@ -524,19 +525,33 @@ export function createSteadyShellAtoms<E>(input: {
   );
 
   // Reads the live snapshots too, so it is current when a handler reads it once.
-  const holdingAtom = Atom.make((get) => {
+  const holdingEnvironmentIdsAtom = Atom.make((get): ReadonlySet<EnvironmentId> => {
     const { shells } = get(stateAtom);
+    const ids = new Set<EnvironmentId>();
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      if (shells.get(environmentId)?.shown !== get(input.snapshotAtom(environmentId))) return true;
+      if (shells.get(environmentId)?.shown !== get(input.snapshotAtom(environmentId))) {
+        ids.add(environmentId);
+      }
     }
-    return false;
-  }).pipe(Atom.withLabel("steady-shells-holding"));
+    // Keeps the previous set while its members are the same, so views do not redraw.
+    const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
+    return previous !== null &&
+      previous.size === ids.size &&
+      [...ids].every((id) => previous.has(id))
+      ? previous
+      : ids;
+  }).pipe(Atom.withLabel("steady-shells-holding-environments"));
+  const holdingAtom = Atom.make((get) => get(holdingEnvironmentIdsAtom).size > 0).pipe(
+    Atom.withLabel("steady-shells-holding"),
+  );
 
   return {
     /** The snapshot a thread list shows for an environment. */
     snapshotAtom,
     /** True while a list shows rows older than the server data the client holds. */
     holdingAtom,
+    /** The environments whose list rows are older than the server data the client holds. */
+    holdingEnvironmentIdsAtom,
     /** Add one to show every environment's latest rows now, for an action that plans from them. */
     latestRequestsAtom,
   };
