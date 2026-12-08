@@ -6,7 +6,7 @@ Let agents read and operate native macOS apps on the machine running your T3 Cod
 
 1. On a macOS environment, open **Settings → Devices → Computer use** and enable **Agent computer access**. Agents get the tools when their session next starts.
 2. Choose which apps agents may use: enable **Allow all computer apps**, or list exact app names in **Allowed computer apps**. An empty list allows no apps.
-3. Grant the T3 Code app **Accessibility** permission in macOS **System Settings → Privacy & Security**. T3 Code never grants or bypasses it for you. If you start the environment with the `t3` command in a terminal, grant it to that terminal app instead, since macOS counts the terminal as the app asking. If agents still report missing permission after a T3 Code update while System Settings shows it on, remove T3 Code from that list and add it again.
+3. Grant the T3 Code app **Accessibility** permission in macOS **System Settings → Privacy & Security**. T3 Code never grants or bypasses it for you. If you start the environment with the `t3` command in a terminal, grant it to that terminal app instead, since macOS counts the terminal as the app asking. On macOS 26 and later, also grant **Screen & System Audio Recording**, or agents may see only an app's menu bar; this does not turn on screen captures. If agents still report missing permission after a T3 Code update while System Settings shows it on, remove T3 Code from that list and add it again.
 
 ## What agents can do
 

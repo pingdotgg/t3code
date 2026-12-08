@@ -228,6 +228,24 @@ it("keeps refs of unnamed web text by position and shows its new value", () => {
   ]);
 });
 
+it("reports text that changed past the part a line shows", () => {
+  const note = (value: string) =>
+    numbered([
+      element({
+        role: "text_area",
+        value,
+        path: [0, 0],
+        depth: 1,
+        editable: true,
+        bounds: { x: 0, y: 0, width: 400, height: 300 },
+      }),
+    ]);
+  const long = "x".repeat(400);
+  expect(changes(note(long), note(`${long} hello`))).not.toEqual([
+    "No changes since the snapshot you acted on.",
+  ]);
+});
+
 it("lists elements that only reflowed as moved instead of changed", () => {
   // Hovering reveals a button that makes its row 3 px taller, pushing
   // everything below down without changing it.

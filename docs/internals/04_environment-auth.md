@@ -40,7 +40,9 @@ model.
   the `computer` MCP capability only on a macOS host with Agent computer access on when the session
   starts; clients outside a thread never get it. Every snapshot, launch and batch step re-reads the
   settings (see [`ComputerUse.ts`](../../apps/server/src/computerUse/ComputerUse.ts)), so turning
-  access off, removing an app or turning captures off applies to the next step, not the next session.
+  access off or removing an app stops the next step, not the next session. A step already running
+  finishes. Turning captures off refuses the next capture; a step aimed at a point in an earlier
+  capture still runs, since it shows no new pixels.
 - **Backward-compatible scope evolution.** Token exchange intersects requested scopes with the
   pairing grant, dropping retired/unknown names and failing before consuming a link if none remain.
   Stored grants are never expanded when scopes split. Auth responses preserve legacy `scopes`

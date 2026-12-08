@@ -597,6 +597,8 @@ it.effect("keeps refs across snapshots and actions, and rejects refs the app rem
     const computer = yield* ComputerUse.ComputerUse;
     const shot = yield* computer.snapshot("a", { app: "Calculator", includeImage: false });
     expect(named(shot.elements)).toEqual(["7=1", "All Clear=2"]);
+    const other = yield* computer.snapshot("b", { app: "Calculator", includeImage: false });
+    expect(named(other.elements)).toEqual(["7=1", "All Clear=2"]);
     const pressed = yield* computer.act("a", {
       snapshotId: shot.snapshotId,
       steps: [{ ref: 1, action: "click" }],
@@ -621,10 +623,14 @@ it.effect("keeps refs across snapshots and actions, and rejects refs the app rem
     });
     const actions = calls.filter((call) => call.kind === "action");
     expect(actions.map((call) => call.target?.name)).toEqual(["7", "Clear"]);
+    // Another thread's actions expired b's snapshot, but its refs still carry over.
+    const theirs = yield* computer.snapshot("b", { app: "Calculator", includeImage: false });
+    expect(named(theirs.elements)).toEqual(["7=1", "Clear=3", "7=4"]);
   }).pipe(
     Effect.provide(
       walking(
         [
+          [seven, allClear],
           [seven, allClear],
           [seven, clear, display],
         ],

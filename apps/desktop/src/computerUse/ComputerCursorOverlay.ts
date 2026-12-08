@@ -154,11 +154,10 @@ export const listen: Effect.Effect<
   const cursorFor = (id: string, name: string): Cursor => {
     const existing = cursors.get(id);
     const others = [...cursors.entries()].filter(([other]) => other !== id).map(([, c]) => c);
-    // Cursors of finished threads stay in the map, so only on-screen ones claim a number.
-    // One that comes back keeps its tag unless an on-screen cursor took it meanwhile.
+    // Cursors of finished threads stay in the map, so only on-screen ones claim a number,
+    // and one coming back on screen picks a free number and colour again.
+    if (existing && existing.name === name && existing.visible) return existing;
     const taken = new Set(others.filter((other) => other.visible).map((other) => other.tag));
-    if (existing && existing.name === name && (existing.visible || !taken.has(existing.tag)))
-      return existing;
     let number = 1;
     while (taken.has(number === 1 ? name : `${name} ${number}`)) number += 1;
     let tone = 0;

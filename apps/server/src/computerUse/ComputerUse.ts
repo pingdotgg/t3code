@@ -32,6 +32,8 @@ type Receipt = {
   readonly capture?: Capture | undefined;
   /** The ref the next new element gets; refs carry over to the caller's next snapshot. */
   readonly nextRef: number;
+  /** Invalidated: kept only so the caller's next snapshot never reuses a removed ref. */
+  readonly stale?: true;
 };
 
 const DEFAULT_LIMIT = 250;
@@ -357,7 +359,8 @@ const make = Effect.gen(function* () {
     for (const receipt of receipts.values()) if (mine(receipt)) previous ??= receipt;
     // A failed refresh must not leave an older observation of this app usable.
     // The caller's snapshots of other apps keep their refs and captures.
-    for (const [id, receipt] of receipts) if (mine(receipt)) receipts.delete(id);
+    for (const [id, receipt] of receipts)
+      if (mine(receipt)) receipts.set(id, { ...receipt, stale: true });
     const result = yield* execute({ kind: "snapshot", app, includeImage, options });
     // Access or captures may have been turned off while the worker read the app.
     yield* check(app, includeImage);
@@ -403,6 +406,7 @@ const make = Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;
             const latest = [...receipts.values()].findLast(
               (receipt) =>
+                !receipt.stale &&
                 receipt.caller === caller &&
                 receipt.snapshot.app === input.app &&
                 now - receipt.at <= RECEIPT_TTL_MS,
@@ -438,7 +442,12 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const receipt = receipts.get(input.snapshotId);
         const now = yield* Clock.currentTimeMillis;
-        if (!receipt || receipt.caller !== caller || now - receipt.at > RECEIPT_TTL_MS)
+        if (
+          !receipt ||
+          receipt.stale ||
+          receipt.caller !== caller ||
+          now - receipt.at > RECEIPT_TTL_MS
+        )
           return yield* fail("snapshot_expired");
         if (input.steps.length === 0 || input.steps.length > MAX_BATCH_STEPS)
           return yield* fail("invalid_input");
@@ -463,7 +472,7 @@ const make = Effect.gen(function* () {
                   held.snapshot.pid === pid ||
                   (held.caller === caller && held.snapshot.app === app)
                 )
-                  receipts.delete(id);
+                  receipts.set(id, { ...held, stale: true });
               const completed: ActResult["completed"][number][] = [];
               let postedHover = false;
               let error: ComputerUseError | undefined;

@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 
 const BoundedText = Schema.String.check(Schema.isMaxLength(16_384));
+/** One request frame to the worker: the longest text, escaped, plus its target. */
+export const MAX_REQUEST_BYTES = 262_144;
 const ScrollDelta = Schema.Number.check(
   Schema.isFinite(),
   Schema.isBetween({ minimum: -2000, maximum: 2000 }),

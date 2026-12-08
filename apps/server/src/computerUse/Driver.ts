@@ -12,6 +12,7 @@ import * as Semaphore from "effect/Semaphore";
 import {
   captureFilePrefix,
   ComputerUseError,
+  MAX_REQUEST_BYTES,
   WorkerResponse,
   type WorkerRequest,
 } from "./protocol.ts";
@@ -122,8 +123,7 @@ function start(execPath: string, args: string[], env: NodeJS.ProcessEnv): Sessio
             new Promise<WorkerResponse>((resolve, reject) => {
               if (stopped) return reject(stopped);
               const raw = encodeRequest(request);
-              // Text near the length limit can still exceed the worker's frame once escaped.
-              if (Buffer.byteLength(raw) > 65_536)
+              if (Buffer.byteLength(raw) > MAX_REQUEST_BYTES)
                 return reject(new ComputerUseError({ code: "invalid_input" }));
               const abort = () => stop(failure("worker_exit"));
               const timer = setTimeout(abort, request.kind === "open" ? 25_000 : 12_000);

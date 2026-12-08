@@ -104,8 +104,8 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - With computer use on, an agent operates the allowed macOS apps as the user
   and reads what they show. It is a finding when an agent reaches those tools
   without its thread's `computer` capability, reaches an app outside the
-  allowlist, gets a screen capture while captures are off, or keeps acting
-  after access is turned off (see 5).
+  allowlist, gets a screen capture while captures are off, or starts another
+  step after access is turned off (a step already running finishes; see 5).
 - A compromised relay signing key can mint for linked environments. That is
   the stated trust assumption; device approval is the mitigation.
 - `T3CODE_DEV_AUTH_TOKEN` and dev startup URLs are administrative by design and

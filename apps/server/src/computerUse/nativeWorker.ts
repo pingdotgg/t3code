@@ -21,6 +21,7 @@ import {
 import { pointerTarget, sameWindowBounds } from "./pointerTarget.ts";
 import {
   captureFileName,
+  MAX_REQUEST_BYTES,
   type ComputerAction,
   type NativeSnapshot,
   WorkerRequest,
@@ -433,7 +434,9 @@ async function takeSnapshot(
       }
       textSize += (name?.length ?? 0) + (value?.length ?? 0) + (description?.length ?? 0);
       if (textSize > MAX_TEXT) {
-        truncated = true;
+        // The next page starts at this element; one too big alone can only be cut.
+        if (elements.length) more = true;
+        else truncated = true;
         return;
       }
       elements.push({
@@ -496,7 +499,7 @@ async function takeSnapshot(
   let image: NativeSnapshot["image"];
   if (request.includeImage) {
     stage("capture");
-    const captured = await captureWindow(native, app, window);
+    const captured = await captureWindow(native, app, window, options.root !== undefined);
     if ("ok" in captured) return captured;
     image = captured;
   }
@@ -527,6 +530,7 @@ async function captureWindow(
   native: MacNative,
   app: App & { pid: number },
   window: Element | undefined,
+  rooted: boolean,
 ): Promise<NonNullable<NativeSnapshot["image"]> | WorkerResponse> {
   if (!native.canCaptureScreen())
     return {
@@ -534,8 +538,12 @@ async function captureWindow(
       code: "permissions",
       detail: { stage: "capture", reason: "screen_recording_permission" },
     };
-  const target =
-    window?.bounds ?? (await app.children()).find((item) => item.role === "window")?.bounds ?? null;
+  // A rooted snapshot's pixels must show the root's own window, never another one.
+  const target = rooted
+    ? (window?.bounds ?? null)
+    : (window?.bounds ??
+      (await app.children()).find((item) => item.role === "window")?.bounds ??
+      null);
   const windows = native.windows(app.pid).filter((item) => item.layer === 0);
   const match =
     (target &&
@@ -546,8 +554,7 @@ async function captureWindow(
           Math.abs(item.bounds.width - target.width) < 2 &&
           Math.abs(item.bounds.height - target.height) < 2,
       )) ||
-    // A rooted snapshot's pixels must show the root's own window, never another one.
-    (window
+    (rooted || window
       ? undefined
       : windows.find((item) => item.bounds.width >= 100 && item.bounds.height >= 100));
   if (!match) return { ok: false, code: "capture_requires_foreground" };
@@ -931,6 +938,7 @@ async function pointerGesture(
     if (
       !target ||
       !within(from, target.bounds) ||
+      (source && windowFor(windows, source.window?.bounds ?? null, from)?.id !== target.id) ||
       (request.drop && windowFor(windows, dropWindow?.bounds ?? null, to)?.id !== target.id)
     )
       return { ok: false, code: "input_requires_foreground" };
@@ -969,7 +977,9 @@ async function focusElement(element: Element): Promise<void> {
 async function liveValue(element: Element, target: ElementTarget): Promise<string | null> {
   const parent = await element.parent().catch(() => null);
   const siblings = parent ? await parent.children().catch(() => []) : [];
-  return siblings.find((sibling) => identityMatches(sibling, target))?.value ?? null;
+  // The field may have been found somewhere new, so match its bounds as found.
+  const found = { ...target, bounds: element.bounds };
+  return siblings.find((sibling) => identityMatches(sibling, found))?.value ?? null;
 }
 
 /**
@@ -1104,8 +1114,9 @@ async function act(
   // foreground: true asks for the real pointer, so it skips accessibility shortcuts.
   const foreground = "foreground" in action && action.foreground === true;
   const pointerOnly =
-    foreground || (clickNeedsPointer(action, element.role, true) && (await insideWebArea(element)));
-  const background = pointerOnly ? undefined : backgroundAction(action, element.actions);
+    clickNeedsPointer(action, element.role, true) && (await insideWebArea(element));
+  const background =
+    foreground || pointerOnly ? undefined : backgroundAction(action, element.actions);
   if (background) {
     await element.performAction(background);
     return { ok: true, via: "accessibility" };
@@ -1128,7 +1139,6 @@ async function act(
   // Element properties are a snapshot, so read the item again after scrolling it into view.
   let shown = resolved;
   if (
-    pointerOnly &&
     request.target &&
     ((element.bounds?.height ?? 0) < 8 || request.target.states.includes("offscreen")) &&
     element.actions.includes("scroll_to_visible")
@@ -1373,12 +1383,13 @@ export async function runComputerUseWorker(session = false): Promise<void> {
       if (session) {
         let newline: number;
         while ((newline = raw.indexOf("\n")) !== -1) {
-          if (Buffer.byteLength(raw.slice(0, newline)) > 65_536 || ++requests > 64) return;
+          if (Buffer.byteLength(raw.slice(0, newline)) > MAX_REQUEST_BYTES || ++requests > 64)
+            return;
           await respond(raw.slice(0, newline));
           raw = raw.slice(newline + 1);
         }
       }
-      if (Buffer.byteLength(raw) > 65_536) {
+      if (Buffer.byteLength(raw) > MAX_REQUEST_BYTES) {
         await respond("");
         return;
       }

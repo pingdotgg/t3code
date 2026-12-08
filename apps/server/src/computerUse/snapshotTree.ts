@@ -290,9 +290,15 @@ export function changeLines(previous: NativeSnapshot, snapshot: NativeSnapshot):
     const line = formatElement(element);
     const parent = parentsAfter.get(element.ref);
     const reparented = old !== undefined && parentsBefore.get(element.ref) !== parent;
+    // Lines cut long text, so compare the text itself too.
+    const sameText =
+      old !== undefined &&
+      old.name === element.name &&
+      old.value === element.value &&
+      old.description === element.description;
     if (old === undefined) lines.push(`+ ${formatElement(element, shared)}`);
-    else if (formatElement(old) === line && !reparented) continue;
-    else if (formatElement({ ...old, bounds: element.bounds }) === line && !reparented)
+    else if (sameText && formatElement(old) === line && !reparented) continue;
+    else if (sameText && formatElement({ ...old, bounds: element.bounds }) === line && !reparented)
       moved.push(element.ref);
     else
       lines.push(
