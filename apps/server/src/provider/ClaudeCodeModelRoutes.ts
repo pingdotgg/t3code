@@ -75,12 +75,14 @@ type ReportedModel = Pick<ClaudeModelInfo, "value" | "resolvedModel">;
 
 /**
  * Claude Code's reported model ids, applied to a turn only where its cwd resolves model settings
- * as the probe's cwd did. `settle` releases turns waiting for the first probe, whatever its outcome.
+ * as the probe's cwd did. `start` marks the first check running; `settle` releases turns waiting
+ * for the first probe, whatever its outcome.
  */
 export const makeClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(function* (
   settingsKey: (cwd: string | null) => Effect.Effect<string | undefined>,
   probeCwd: string,
 ) {
+  const firstProbeStarted = yield* Deferred.make<void>();
   const firstProbeSettled = yield* Deferred.make<void>();
   const reported = yield* Ref.make<{
     readonly models: ReadonlyArray<ReportedModel>;
@@ -92,14 +94,20 @@ export const makeClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(
     ) {
       yield* Ref.set(reported, { models, settingsKey: yield* settingsKey(probeCwd) });
     }),
-    settle: Deferred.succeed(firstProbeSettled, undefined).pipe(Effect.asVoid),
+    start: Deferred.succeed(firstProbeStarted, undefined).pipe(Effect.asVoid),
+    settle: Deferred.succeed(firstProbeSettled, undefined).pipe(
+      Effect.andThen(Deferred.succeed(firstProbeStarted, undefined)),
+      Effect.asVoid,
+    ),
     route: Effect.fn("ClaudeCodeModelRoutes.route")(function* (
       base: ClaudeModelCatalog,
       cwd: string | null,
       launchSettings?: ClaudeSdkSettings,
     ) {
       // Leave room for the sequential version and capability probes before falling back once;
-      // an expired wait counts as settled so later calls do not wait again.
+      // an expired wait counts as settled so later calls do not wait again. The clock starts with
+      // the check: one queued behind other instances' checks has not used any of it.
+      yield* Deferred.await(firstProbeStarted);
       yield* Deferred.await(firstProbeSettled).pipe(
         Effect.timeoutOption("2 minutes"),
         Effect.andThen(Deferred.succeed(firstProbeSettled, undefined)),

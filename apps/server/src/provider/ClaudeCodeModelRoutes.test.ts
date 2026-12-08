@@ -47,10 +47,31 @@ describe("Claude Code model routes", () => {
         yield* unprobed.settle;
         assert.strictEqual(yield* Fiber.join(waiting), BUNDLED_CLAUDE_MODEL_CATALOG);
 
+        // A check queued behind other instances' checks has not used the turn's wait yet.
+        const queued = yield* makeClaudeCodeModelRoutes(
+          () => Effect.succeed("same settings"),
+          "/state",
+        );
+        const queuedTurn = yield* queued
+          .route(BUNDLED_CLAUDE_MODEL_CATALOG, "/project")
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust("3 minutes");
+        yield* queued.start;
+        yield* TestClock.adjust("1 minute");
+        yield* queued.record([
+          { value: "haiku", resolvedModel: "us.anthropic.claude-haiku-4-5-20251001-v1:0" },
+        ]);
+        yield* queued.settle;
+        assert.strictEqual(
+          resolveClaudeCatalogApiModelId(yield* Fiber.join(queuedTurn), haiku),
+          "haiku",
+        );
+
         const stuck = yield* makeClaudeCodeModelRoutes(
           () => Effect.succeed("same settings"),
           "/state",
         );
+        yield* stuck.start;
         const fallback = yield* stuck
           .route(BUNDLED_CLAUDE_MODEL_CATALOG, "/project")
           .pipe(Effect.forkChild({ startImmediately: true }));
