@@ -2288,6 +2288,52 @@ describe("EnvironmentSupervisor routes", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("periodic upgrades never prepare a route it cannot check over HTTP", () =>
+    Effect.gen(function* () {
+      const relayPreparations = yield* Ref.make(0);
+      const checkRoute = (route: ConnectionRoute) =>
+        Effect.succeed<ConnectionDriver.RouteCheck>(
+          routeHttpBaseUrl(route) === null ? "unchecked" : "answered",
+        );
+      const harness = yield* makeHarness({
+        checkRoute,
+        preflight: (route) =>
+          ConnectionDriver.preflightRoute(
+            checkRoute(route),
+            route.target._tag === "RelayConnectionTarget"
+              ? Ref.update(relayPreparations, (count) => count + 1).pipe(
+                  Effect.as(preparedFor(route.target)),
+                )
+              : Effect.succeed(preparedFor(route.target)),
+          ),
+        prepare: (_attempt, target) =>
+          target._tag === "RelayConnectionTarget"
+            ? Effect.fail(transient("Relay is down."))
+            : Effect.succeed(preparedFor(target)),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(
+        {
+          target: RELAY_TARGET,
+          profile: Option.none(),
+          alternateRoutes: [LAN_ROUTE],
+          enabled: true,
+        },
+        { initiallyDesired: true },
+      ).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 1,
+      );
+
+      for (let minute = 0; minute < 3; minute += 1) {
+        yield* TestClock.adjust("60 seconds");
+      }
+
+      expect(yield* Ref.get(relayPreparations)).toBe(0);
+      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+    }),
+  );
+
   it.effect(
     "keeps the live session when the HTTP origin still answers or no alternate route is ready, and throttles repeated checks",
     () =>
