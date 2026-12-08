@@ -7,13 +7,14 @@ import {
 import {
   getBuiltinDelegateRole,
   isBuiltinDelegateRole,
-  listAllDelegateRoles,
+  isValidDelegateRoleName,
+  normalizeDelegateRoleName,
 } from "@t3tools/shared/delegateRoles";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
-import { useState } from "react";
+import { ChevronDownIcon, MinusIcon, PencilIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
+import { type FormEvent, useState } from "react";
 
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -45,6 +46,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { listScopedDelegateRoles } from "./scopedSettings";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -59,10 +61,94 @@ function ownRoleConfig(
   return record !== undefined && Object.hasOwn(record, role) ? record[role] : undefined;
 }
 
+function delegateRoleConfigForRename(
+  role: DelegateRole,
+  ownConfig: DelegateRoleConfig | undefined,
+): DelegateRoleConfig {
+  if (ownConfig !== undefined) return { ...ownConfig };
+  return {
+    ...(role.enabled === false ? { enabled: false } : {}),
+    ...(role.description !== null ? { description: role.description } : {}),
+    ...(role.prompt !== null ? { prompt: role.prompt } : {}),
+    ...(role.modelSelection !== null ? { modelSelection: role.modelSelection } : {}),
+  };
+}
+
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
     target.closest("button, input, textarea, select, [role='switch'], [role='combobox']") !== null
+  );
+}
+
+interface RoleNameEditorProps {
+  readonly roleId: string;
+  readonly roleLabel: string;
+  readonly existingRoles: ReadonlySet<string>;
+  readonly disabled: boolean;
+  readonly onSave: (nextRoleId: string) => void;
+  readonly onClose: () => void;
+}
+
+function RoleNameEditor({
+  roleId,
+  roleLabel,
+  existingRoles,
+  disabled,
+  onSave,
+  onClose,
+}: RoleNameEditorProps) {
+  const gt = useGT();
+  const [rawName, setRawName] = useState(roleId);
+  const normalizedName = normalizeDelegateRoleName(rawName);
+  const nameValid = isValidDelegateRoleName(normalizedName);
+  const nameDuplicate = normalizedName !== roleId && existingRoles.has(normalizedName);
+  const showNameError = rawName.trim().length > 0 && (!nameValid || nameDuplicate);
+  const canSave = nameValid && !nameDuplicate && normalizedName !== roleId;
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (canSave) onSave(normalizedName);
+  };
+
+  return (
+    <form onSubmit={submit} className="space-y-1.5 border-t border-border/50 px-3 py-2">
+      <Label htmlFor={`delegate-role-rename-${roleId}`}>
+        <T>Role name</T>
+      </Label>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Input
+          id={`delegate-role-rename-${roleId}`}
+          autoFocus
+          aria-label={gt`Rename ${{ role: roleLabel }} role`}
+          value={rawName}
+          disabled={disabled}
+          onChange={(event) => setRawName(event.target.value)}
+          placeholder={gt`e.g. security, docs, qa`}
+          aria-invalid={showNameError || undefined}
+          spellCheck={false}
+        />
+        <Button type="submit" size="xs" disabled={disabled || !canSave}>
+          <T>Save</T>
+        </Button>
+        <Button type="button" size="xs" variant="ghost" onClick={onClose}>
+          <T>Cancel</T>
+        </Button>
+      </div>
+      {showNameError ? (
+        <p className="text-xs text-destructive-foreground">
+          {nameDuplicate
+            ? gt`A role named "${{ name: normalizedName }}" already exists.`
+            : gt`Use lowercase letters, numbers, hyphens, or underscores, starting with a letter or number.`}
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {normalizedName && normalizedName !== rawName.trim()
+            ? gt`Will be saved as "${{ name: normalizedName }}".`
+            : gt`Identifier passed to delegate_task({ role }). Lowercase letters, numbers, hyphens, or underscores.`}
+        </p>
+      )}
+    </form>
   );
 }
 
@@ -206,6 +292,7 @@ export function DelegationSettings() {
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [selectedRole, setSelectedRole] = useState<string | null>(null);
   const [expandedRole, setExpandedRole] = useState<string | null>(null);
+  const [renamingRole, setRenamingRole] = useState<string | null>(null);
 
   const representative = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
@@ -239,10 +326,12 @@ export function DelegationSettings() {
     delegateSelection?.model,
   );
 
-  const roles = listAllDelegateRoles(settings);
-  const existingRoleSet = new Set(roles.map((role) => role.id));
+  const scopedRoles = listScopedDelegateRoles(settings, targets);
+  const existingRoleSet = new Set(scopedRoles.map(({ role }) => role.id));
   const activeSelectedRole =
     selectedRole !== null && existingRoleSet.has(selectedRole) ? selectedRole : null;
+  const activeRenamingRole =
+    renamingRole !== null && existingRoleSet.has(renamingRole) ? renamingRole : null;
   const canRemoveSelectedRole =
     !unavailable && activeSelectedRole !== null && !isBuiltinDelegateRole(activeSelectedRole);
 
@@ -253,6 +342,10 @@ export function DelegationSettings() {
         search: { environmentId: representative.environmentId, instanceId },
       });
     }
+  };
+
+  const toggleRoleSelection = (roleId: string) => {
+    setSelectedRole((current) => (current === roleId ? null : roleId));
   };
 
   const toggleRoleEnabled = (roleId: string, enabled: boolean) => {
@@ -267,6 +360,23 @@ export function DelegationSettings() {
     });
     if (selectedRole === roleId) setSelectedRole(null);
     if (expandedRole === roleId) setExpandedRole(null);
+    if (renamingRole === roleId) setRenamingRole(null);
+  };
+
+  const renameCustomRole = (role: DelegateRole, newRoleId: string) => {
+    if (isBuiltinDelegateRole(role.id) || newRoleId === role.id) return;
+    updateSettings({
+      delegateRoles: {
+        [role.id]: null,
+        [newRoleId]: delegateRoleConfigForRename(
+          role,
+          ownRoleConfig(settings.delegateRoles, role.id),
+        ),
+      },
+    });
+    setSelectedRole(newRoleId);
+    setRenamingRole(null);
+    if (expandedRole === role.id) setExpandedRole(newRoleId);
   };
 
   const handleAddRole = (result: DelegateRoleSaveResult) => {
@@ -379,7 +489,7 @@ export function DelegationSettings() {
         >
           <div className="overflow-hidden rounded-lg border border-border/70 bg-muted/20">
             <div className="divide-y divide-border/60">
-              {roles.map((role) => {
+              {scopedRoles.map(({ role, missingFromSomeTarget }) => {
                 const roleLabel = isBuiltinDelegateRole(role.id)
                   ? m(BUILTIN_DELEGATE_ROLE_LABELS[role.id])
                   : role.id;
@@ -394,33 +504,36 @@ export function DelegationSettings() {
                   customPromptConfigured || (role.builtin && hasCustomDescription);
 
                 const roleEnabledMixed =
-                  targets.length > 1 &&
-                  targets.some(
-                    (candidate) =>
-                      (ownRoleConfig(candidate.settings.delegateRoles, role.id)?.enabled ??
-                        true) !== role.enabled,
-                  );
+                  missingFromSomeTarget ||
+                  (targets.length > 1 &&
+                    targets.some(
+                      (candidate) =>
+                        (ownRoleConfig(candidate.settings.delegateRoles, role.id)?.enabled ??
+                          true) !== role.enabled,
+                    ));
                 const roleModelMixed =
-                  targets.length > 1 &&
-                  targets.some(
-                    (candidate) =>
-                      JSON.stringify(
-                        ownRoleConfig(candidate.settings.delegateRoles, role.id)?.modelSelection ??
-                          null,
-                      ) !== JSON.stringify(roleSelection),
-                  );
+                  missingFromSomeTarget ||
+                  (targets.length > 1 &&
+                    targets.some(
+                      (candidate) =>
+                        JSON.stringify(
+                          ownRoleConfig(candidate.settings.delegateRoles, role.id)
+                            ?.modelSelection ?? null,
+                        ) !== JSON.stringify(roleSelection),
+                    ));
                 const roleDetailsMixed =
-                  targets.length > 1 &&
-                  targets.some((candidate) => {
-                    const candidateConfig = ownRoleConfig(
-                      candidate.settings.delegateRoles,
-                      role.id,
-                    );
-                    return (
-                      (candidateConfig?.prompt ?? null) !== (ownConfig?.prompt ?? null) ||
-                      (candidateConfig?.description ?? null) !== (ownConfig?.description ?? null)
-                    );
-                  });
+                  missingFromSomeTarget ||
+                  (targets.length > 1 &&
+                    targets.some((candidate) => {
+                      const candidateConfig = ownRoleConfig(
+                        candidate.settings.delegateRoles,
+                        role.id,
+                      );
+                      return (
+                        (candidateConfig?.prompt ?? null) !== (ownConfig?.prompt ?? null) ||
+                        (candidateConfig?.description ?? null) !== (ownConfig?.description ?? null)
+                      );
+                    }));
 
                 const effectiveRoleSelection = roleSelection ?? delegateSelection;
                 const roleEntry = entries.find(
@@ -438,12 +551,22 @@ export function DelegationSettings() {
                     key={role.id}
                     id={`delegate-role-${role.id}`}
                     data-selected={isSelected ? "true" : undefined}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isSelected}
+                    aria-labelledby={`delegate-role-label-${role.id}`}
                     onClick={(event) => {
                       if (isInteractiveTarget(event.target)) return;
-                      setSelectedRole((current) => (current === role.id ? null : role.id));
+                      toggleRoleSelection(role.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) return;
+                      if (event.key !== "Enter" && event.key !== " ") return;
+                      event.preventDefault();
+                      toggleRoleSelection(role.id);
                     }}
                     className={cn(
-                      "transition-colors first:rounded-t-lg",
+                      "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring transition-colors first:rounded-t-lg",
                       isSelected
                         ? "bg-primary/15 ring-1 ring-inset ring-primary/45"
                         : "hover:bg-accent/40",
@@ -460,6 +583,7 @@ export function DelegationSettings() {
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span
+                              id={`delegate-role-label-${role.id}`}
                               className={cn(
                                 "truncate text-sm font-medium text-foreground",
                                 isDisabled && "text-muted-foreground",
@@ -468,9 +592,26 @@ export function DelegationSettings() {
                               {roleLabel}
                             </span>
                             {!role.builtin ? (
-                              <Badge variant="secondary" size="sm">
-                                <T>Custom</T>
-                              </Badge>
+                              <>
+                                <Badge variant="secondary" size="sm">
+                                  <T>Custom</T>
+                                </Badge>
+                                <Button
+                                  type="button"
+                                  size="icon-xs"
+                                  variant="ghost"
+                                  disabled={unavailable}
+                                  aria-label={gt`Rename ${{ role: roleLabel }} role`}
+                                  title={gt`Rename ${{ role: roleLabel }} role`}
+                                  onClick={() => {
+                                    setSelectedRole(role.id);
+                                    setExpandedRole(null);
+                                    setRenamingRole(role.id);
+                                  }}
+                                >
+                                  <PencilIcon className="size-3" aria-hidden="true" />
+                                </Button>
+                              </>
                             ) : null}
                             <Button
                               type="button"
@@ -504,6 +645,17 @@ export function DelegationSettings() {
                             <p className="truncate text-xs text-muted-foreground">
                               {role.description}
                             </p>
+                          ) : null}
+                          {activeRenamingRole === role.id ? (
+                            <RoleNameEditor
+                              key={`rename-${role.id}`}
+                              roleId={role.id}
+                              roleLabel={roleLabel}
+                              existingRoles={existingRoleSet}
+                              disabled={unavailable}
+                              onSave={(newRoleId) => renameCustomRole(role, newRoleId)}
+                              onClose={() => setRenamingRole(null)}
+                            />
                           ) : null}
                         </div>
                       </div>
@@ -607,7 +759,8 @@ export function DelegationSettings() {
 
                     {isDetailsOpen ? (
                       <RoleDetailsEditor
-                        key={`${role.id}:${role.description ?? ""}:${role.prompt ?? ""}`}
+                        // Field-specific saves must not remount and discard the other draft.
+                        key={role.id}
                         role={role}
                         roleLabel={roleLabel}
                         hasCustomDescription={hasCustomDescription}
