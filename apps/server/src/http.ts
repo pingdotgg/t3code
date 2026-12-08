@@ -79,8 +79,10 @@ import {
 } from "./httpCors.ts";
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 import { requestUrl } from "./requestUrl.ts";
+import * as DesktopActions from "./vanator/desktop/DesktopActions.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
+export const DESKTOP_STOP_PATH = "/api/vanator/desktop/stop";
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 // Opaque origin blocks cookies, storage and API access while allowing scripts.
@@ -665,6 +667,27 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
     HttpMiddleware.decompression({ maxDecompressedSize: API_MAX_BODY_BYTES }),
     Effect.withTracerEnabled(false),
   ),
+);
+
+export const layerDesktopStopRoute = Layer.unwrap(
+  Effect.gen(function* () {
+    const desktopActions = yield* DesktopActions.DesktopActions;
+    return HttpRouter.add(
+      "POST",
+      DESKTOP_STOP_PATH,
+      Effect.gen(function* () {
+        yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+        const result = yield* desktopActions.stopAll();
+        return HttpServerResponse.jsonUnsafe(result);
+      }).pipe(
+        Effect.catchTags({
+          EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+          EnvironmentInternalError: HttpServerRespondable.toResponse,
+          EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+        }),
+      ),
+    );
+  }),
 );
 
 const UNTRACED_REQUEST_PATHS: ReadonlySet<string> = new Set([OTLP_TRACES_PROXY_PATH]);

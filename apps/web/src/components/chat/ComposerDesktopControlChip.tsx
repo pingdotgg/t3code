@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import type { DesktopLevel, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { MonitorIcon } from "lucide-react";
+import { MonitorIcon, SquareIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
@@ -18,7 +18,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { Menu, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -51,11 +51,15 @@ export function ComposerDesktopControlChip(props: {
   const canReadPolicy = useAtomValue(
     serverEnvironment.getDesktopPolicy.permissionAtom(environmentId),
   );
+  const canStopAll = useAtomValue(serverEnvironment.stopDesktopAll.permissionAtom(environmentId));
   const getPolicy = useAtomCommand(serverEnvironment.getDesktopPolicy, { reportFailure: false });
   const setPolicyLevel = useAtomCommand(serverEnvironment.setDesktopPolicyLevel, {
     reportFailure: false,
   });
   const setConsent = useAtomCommand(serverEnvironment.setDesktopConsent, {
+    reportFailure: false,
+  });
+  const stopAll = useAtomCommand(serverEnvironment.stopDesktopAll, {
     reportFailure: false,
   });
 
@@ -136,6 +140,25 @@ export function ComposerDesktopControlChip(props: {
       return;
     }
     setScreenshotConsent(granted);
+  };
+
+  const handleStopAll = async () => {
+    if (!canStopAll || busy) return;
+    setBusy(true);
+    const result = await stopAll({ environmentId, input: {} });
+    setBusy(false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not stop desktop control`,
+        description: formatEnvironmentQueryError(result.cause),
+      });
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt`Desktop control stopped`,
+    });
   };
 
   const activeLabel = levelLabels[level];
@@ -223,6 +246,15 @@ export function ComposerDesktopControlChip(props: {
                 onCheckedChange={(checked) => void handleToggleScreenshots(Boolean(checked))}
               />
             </div>
+            <MenuSeparator />
+            <MenuItem
+              variant="destructive"
+              disabled={!canStopAll || busy}
+              onClick={() => void handleStopAll()}
+            >
+              <SquareIcon />
+              {gt`Stop desktop control`}
+            </MenuItem>
           </div>
         </MenuPopup>
       </Menu>

@@ -118,6 +118,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.desktopPolicySetLevel]: AuthOrchestrationOperateScope,
   [WS_METHODS.desktopPolicySetLists]: AuthOrchestrationOperateScope,
   [WS_METHODS.desktopConsentSet]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopStopAll]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

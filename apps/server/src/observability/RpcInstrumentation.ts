@@ -142,6 +142,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.desktopPolicySetLevel]: "desktopPolicy",
   [WS_METHODS.desktopPolicySetLists]: "desktopPolicy",
   [WS_METHODS.desktopConsentSet]: "desktopPolicy",
+  [WS_METHODS.desktopStopAll]: "desktopPolicy",
   [WS_METHODS.agentFeedbackAnswerRequest]: "agentFeedback",
   [WS_METHODS.guestShareCreate]: "guest-share",
   [WS_METHODS.cloudGetRelayClientStatus]: "cloud",

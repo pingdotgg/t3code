@@ -67,6 +67,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.desktopPolicySetLevel,
       WS_METHODS.desktopPolicySetLists,
       WS_METHODS.desktopConsentSet,
+      WS_METHODS.desktopStopAll,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     }

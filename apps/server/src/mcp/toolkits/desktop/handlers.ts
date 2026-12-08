@@ -51,6 +51,13 @@ const handlers = {
       return yield* actions.status(scope);
     }),
   ),
+  desktop_stop: McpToolAccess.readsAsCaller(() =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const actions = yield* DesktopActions.DesktopActions;
+      return yield* actions.stopThread(scope);
+    }),
+  ),
 } satisfies McpToolAccess.Handlers<typeof DesktopToolkit.tools>;
 
 const { desktop_snapshot, desktop_screenshot, ...standardHandlers } = handlers;

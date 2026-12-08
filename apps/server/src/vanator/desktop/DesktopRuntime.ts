@@ -23,6 +23,7 @@ import { WINDOWS_MCP_EXCLUDED_TOOLS, ensureWindowsMcpInstalled } from "./windows
 /** Covers the MCP handshake and tool listing only; a first-use install runs before it. */
 const STARTUP_TIMEOUT = Duration.seconds(30);
 const EXIT_SETTLE_TIMEOUT = Duration.seconds(2);
+const FORCE_STOP_EXIT_WAIT = Duration.millis(400);
 
 export type { DesktopRuntimeState, DesktopRuntimeStatus };
 
@@ -45,11 +46,14 @@ export class DesktopRuntime extends Context.Service<
     }) => Effect.Effect<McpSchema.CallToolResult, DesktopRuntimeError>;
     /** Closes stdin, then kills the process tree if it does not exit. Idempotent, never fails. */
     readonly stop: Effect.Effect<void>;
+    /** Kills the process tree immediately and closes its scope. Idempotent, never fails. */
+    readonly forceStop: Effect.Effect<void>;
   }
 >()("t3/vanator/desktop/DesktopRuntime") {}
 
 interface Running {
   readonly scope: Scope.Closeable;
+  readonly handle: ChildProcessSpawner.ChildProcessHandle;
   readonly client: McpClient.McpClient;
   readonly tools: ReadonlyMap<string, McpSchema.Tool>;
   /** Completes once the exit watcher has recorded the child's exit. */
@@ -152,6 +156,7 @@ export const make = Effect.fn("DesktopRuntime.make")(function* (
   ) {
     const run: Running = {
       scope,
+      handle,
       exited: yield* Deferred.make<void>(),
       client: connected.client,
       tools: new Map(
@@ -253,12 +258,40 @@ export const make = Effect.fn("DesktopRuntime.make")(function* (
     ),
   );
 
+  // Global stop has a 1 s budget and taskkill alone takes ~750 ms. Terminating the uv trampoline
+  // ends its kill-on-close Job Object, so the Python tree goes with it; the tree kill stays as a fallback.
+  const forceStop = lock.withPermits(1)(
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        const current = yield* Ref.get(running);
+        if (Option.isNone(current)) return;
+        yield* Ref.set(running, Option.none());
+        const handle = current.value.handle;
+        yield* Effect.sync(() => {
+          try {
+            process.kill(handle.pid, "SIGKILL");
+          } catch {}
+        });
+        const exited = yield* handle.exitCode.pipe(
+          Effect.timeoutOption(FORCE_STOP_EXIT_WAIT),
+          Effect.map(Option.isSome),
+          Effect.orElseSucceed(() => false),
+        );
+        if (!exited) yield* handle.kill().pipe(Effect.ignore);
+        yield* Scope.close(current.value.scope, Exit.void);
+        yield* Ref.set(status, { state: "stopped" });
+        yield* Effect.logInfo("Windows-MCP force-stopped");
+      }),
+    ),
+  );
+
   return DesktopRuntime.of({
     status: Ref.get(status),
     start,
     listTools: requireRunning.pipe(Effect.map((run) => [...run.tools.values()])),
     callTool,
     stop,
+    forceStop,
   });
 });
 

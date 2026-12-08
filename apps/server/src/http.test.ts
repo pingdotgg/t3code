@@ -37,6 +37,7 @@ import {
 } from "@t3tools/shared/mcpApp";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthSessionId,
   ORCHESTRATION_PROTOCOL_HEADER,
 } from "@t3tools/contracts";
@@ -54,6 +55,7 @@ import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
+import * as DesktopActions from "./vanator/desktop/DesktopActions.ts";
 
 describe("MCP app asset responses", () => {
   it.effect(
@@ -386,6 +388,71 @@ describe("browser trace export", () => {
       ),
     ),
   );
+});
+
+describe("desktop stop HTTP route", () => {
+  it("returns 401 without bearer, 403 without operate scope, and calls stopAll with operate scope", async () => {
+    let stopAllCalls = 0;
+    const authLayer = Layer.mock(EnvironmentAuth.EnvironmentAuth, {
+      authenticateHttpRequest: (request) => {
+        const authHeader = request.headers.authorization;
+        if (!authHeader) {
+          return Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError({}));
+        }
+        return Effect.succeed({
+          sessionId: AuthSessionId.make("desktop-stop-test"),
+          subject: "desktop-stop-test",
+          method: "bearer-access-token",
+          scopes:
+            authHeader === "Bearer operate-token"
+              ? [AuthOrchestrationOperateScope]
+              : [AuthOrchestrationReadScope],
+        });
+      },
+    });
+    const actionsLayer = Layer.mock(DesktopActions.DesktopActions, {
+      stopAll: () =>
+        Effect.sync(() => {
+          stopAllCalls += 1;
+          return { stoppedThreads: 2 };
+        }),
+    });
+
+    const layer = ServerHttp.layerDesktopStopRoute.pipe(
+      Layer.provideMerge([authLayer, actionsLayer]),
+      Layer.provide(NodeServices.layer),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(layer, { disableLogger: true });
+
+    try {
+      const unauth = await handler(
+        new Request(`https://backend.example${ServerHttp.DESKTOP_STOP_PATH}`, { method: "POST" }),
+      );
+      expect(unauth.status).toBe(401);
+      expect(stopAllCalls).toBe(0);
+
+      const forbidden = await handler(
+        new Request(`https://backend.example${ServerHttp.DESKTOP_STOP_PATH}`, {
+          method: "POST",
+          headers: { authorization: "Bearer read-token" },
+        }),
+      );
+      expect(forbidden.status).toBe(403);
+      expect(stopAllCalls).toBe(0);
+
+      const ok = await handler(
+        new Request(`https://backend.example${ServerHttp.DESKTOP_STOP_PATH}`, {
+          method: "POST",
+          headers: { authorization: "Bearer operate-token" },
+        }),
+      );
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({ stoppedThreads: 2 });
+      expect(stopAllCalls).toBe(1);
+    } finally {
+      await dispose();
+    }
+  });
 });
 
 describe("desktop readiness proof", () => {

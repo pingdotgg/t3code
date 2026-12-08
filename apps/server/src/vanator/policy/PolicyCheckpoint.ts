@@ -28,6 +28,11 @@ export const DEFAULT_DESKTOP_APPROVAL_TIMEOUT_MS = 120_000;
 const MAX_DESKTOP_APPROVAL_TIMEOUT_MS = 600_000;
 const DESKTOP_APPROVAL_POLL_INTERVAL_MS = 250;
 
+export interface AuthorizeForceAsk {
+  readonly floorRule: string;
+  readonly reason: string;
+}
+
 export interface AuthorizeInput {
   readonly threadId: ThreadId;
   readonly runId: RunId;
@@ -38,6 +43,7 @@ export interface AuthorizeInput {
   readonly target?: Target;
   /** Resolved launch target (executable path or AUMID) shown on the card; never audited. */
   readonly launchIdentity?: string;
+  readonly forceAsk?: AuthorizeForceAsk;
   readonly timeoutMs?: number;
 }
 
@@ -127,7 +133,7 @@ const make = Effect.gen(function* () {
       store.hasConsent(input.threadId, "screenshots"),
     ]).pipe(Effect.mapError(checkpointError("loadPolicy")));
 
-    const decision = decide({
+    const rawDecision = decide({
       tool: input.tool,
       args: input.args,
       ...(input.target === undefined ? {} : { target: input.target }),
@@ -136,6 +142,15 @@ const make = Effect.gen(function* () {
       sensitiveApps: policy.sensitiveApps,
       screenshotConsent,
     });
+    const decision =
+      rawDecision.kind === "allow" && input.forceAsk !== undefined
+        ? {
+            ...rawDecision,
+            kind: "ask" as const,
+            floorRule: input.forceAsk.floorRule,
+            reason: input.forceAsk.reason,
+          }
+        : rawDecision;
 
     const mode = nonEmptyString(input.args.mode);
     const rawTarget = nonEmptyString(input.target?.processName);

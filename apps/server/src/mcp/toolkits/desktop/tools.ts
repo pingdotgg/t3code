@@ -41,6 +41,10 @@ const DesktopStatusToolResult = Schema.Struct({
   level: DesktopLevel,
 });
 
+const DesktopStopToolResult = Schema.Struct({
+  stopped: Schema.Boolean,
+});
+
 export const DesktopSnapshotTool = Tool.make("desktop_snapshot", {
   description:
     "Inspect the Windows desktop accessibility tree and optionally capture a screenshot. Set use_vision=true to include an image (requires screenshot consent).",
@@ -332,6 +336,20 @@ const DesktopStatusTool = Tool.make("desktop_status", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDesktop);
 
+const DesktopStopTool = Tool.make("desktop_stop", {
+  description:
+    "Stop desktop control for this thread's active run. Interrupts in-flight desktop actions in this thread and blocks further desktop actions until the next user turn.",
+  success: DesktopStopToolResult,
+  failure: DesktopToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Stop desktop control")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDesktop);
+
 export const DesktopImageToolkit = Toolkit.make(DesktopSnapshotTool, DesktopScreenshotTool);
 
 export const DesktopStandardToolkit = Toolkit.make(
@@ -348,6 +366,7 @@ export const DesktopStandardToolkit = Toolkit.make(
   DesktopClipboardTool,
   DesktopDisplayInventoryTool,
   DesktopStatusTool,
+  DesktopStopTool,
 );
 
 export const DesktopToolkit = Toolkit.make(
@@ -366,4 +385,5 @@ export const DesktopToolkit = Toolkit.make(
   DesktopClipboardTool,
   DesktopDisplayInventoryTool,
   DesktopStatusTool,
+  DesktopStopTool,
 );
