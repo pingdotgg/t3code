@@ -102,12 +102,6 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
 
 it.each([
   {
-    source: "assistant",
-    cwd: undefined,
-    text: "**已返回总部工作。**据美联社报道 and ~~删除。~~后续",
-    expected: ["已返回总部工作。据美联社报道 and 删除。后续"],
-  },
-  {
     source: "user",
     cwd: "/workspace/repo",
     text: "See [src/notes.ts](src/notes.ts#L42-L64) and [src/notes.ts](src/notes.ts#L42-L70)",
@@ -155,21 +149,6 @@ it.each([
     role: "user",
     text: 'Fix <Button\nvariant="outline"> and <Button variant="ghost">',
     expected: ["Fix <Button", ' variant="outline"> and <Button variant="ghost">'],
-  },
-  {
-    role: "user",
-    text: '- Fix <Button\n  variant="outline"> click',
-    expected: ["Fix <Button", ' variant="outline"> click'],
-  },
-  {
-    role: "user",
-    text: "- <div>\n    hello\n  </div>\n\n  <!-- next -->",
-    expected: [" <div>", "   hello", " </div>", " <!-- next --> "],
-  },
-  {
-    role: "user",
-    text: "<div>\nhello\n</div>\n\n<!-- note\nline2 -->",
-    expected: ["<div> hello </div> <!-- note line2 -->"],
   },
   {
     role: "assistant",

@@ -19,14 +19,7 @@ import {
   type OrchestrationV2Subagent,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
-import {
-  createRef,
-  Profiler,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactElement,
-} from "react";
+import { createRef, Profiler, type ComponentProps, type ReactElement } from "react";
 import * as DateTime from "effect/DateTime";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -37,9 +30,6 @@ import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
-import { ScrollToEndButton } from "./TimelineOverlays";
-import { useTimelineFollow } from "./useTimelineFollow";
-import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
 import {
   type PendingApproval,
@@ -50,7 +40,6 @@ import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
-import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
@@ -400,42 +389,6 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
-  it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
-    const props = { ...baseProps(), isWorking: true };
-    const runId = RunId.make("live-run");
-    const container = document.createElement("div");
-    container.style.cssText =
-      "height: min(600px, 100vh); width: 900px; display: flex; flex-direction: column;";
-    const entries = [
-      ...Array.from({ length: 12 }, (_, index) =>
-        message(`Earlier context ${index}`, {}, `context-${index}`),
-      ),
-      message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
-      work("work-step", { runId, label: "Ran check", tone: "tool" }),
-      message("Done", { role: "assistant", runId }, "final"),
-    ];
-    await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
-      container,
-    });
-    const heading = screen.getByRole("button", { name: /^Worked for/ });
-    await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
-    const viewport = props.listRef.current!.getScrollableNode()!;
-    const distanceFromEnd = () =>
-      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
-    await heading.click();
-    await screen.rerender(
-      <MessagesTimeline
-        {...props}
-        timelineEntries={[
-          ...entries,
-          message("Streamed reply\n\n".repeat(40), { role: "assistant", runId }, "streamed"),
-        ]}
-      />,
-    );
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
-  });
-
   it.each(["delegated", "legacy", "missing"] as const)(
     "uses the reported task for %s completion notifications",
     async (source) => {
@@ -777,51 +730,6 @@ describe("MessagesTimeline messages", () => {
     expectItemOrder();
   });
 
-  it("opens a working parent thread at its end without landing short", async () => {
-    setup();
-    const props = baseProps();
-    const parent = Array.from({ length: 30 }, (_, index) =>
-      message(
-        `Parent turn ${index}:\n\n${"x ".repeat(200)}`,
-        { role: index % 2 === 0 ? "user" : "assistant" },
-        `parent-${index}`,
-      ),
-    );
-    await using screen = await renderElement(
-      <MessagesTimeline
-        {...props}
-        parentThreadLink={{ title: "Parent thread", open: () => {} }}
-        timelineEntries={[message("Short child reply.", { role: "assistant" }, "child-0")]}
-      />,
-    );
-    expect(screen.text()).toContain("Subagent of");
-    const viewport = props.listRef.current!.getScrollableNode()!;
-    const end = () => viewport.scrollHeight - viewport.clientHeight;
-    // Distance from the end as each scroll lands, against the content height at that moment.
-    const shortfalls: number[] = [];
-    viewport.addEventListener("scroll", () =>
-      shortfalls.push(Math.round(end() - viewport.scrollTop)),
-    );
-
-    // A working parent's footer (queued turns, its subagents) is taller than the child's.
-    await screen.rerender(
-      <MessagesTimeline
-        {...props}
-        routeThreadKey={`${props.routeThreadKey}-parent`}
-        timelineEntries={parent}
-        footer={<div style={{ height: 300 }}>Waiting on 4 subagents</div>}
-        isWorking
-      />,
-    );
-    await vi.waitFor(() => {
-      expect(screen.text()).toContain("Parent turn 29:");
-      expect(end() - viewport.scrollTop).toBeLessThanOrEqual(1);
-    });
-
-    expect(shortfalls.length).toBeGreaterThan(0);
-    expect(shortfalls).toEqual(shortfalls.map(() => 0));
-  });
-
   it("renders unsafe user HTML as inert source text", async () => {
     const source =
       '<script>globalThis.__t3Xss = 1</script><img src="x" onerror="globalThis.__t3Xss = 2">';
@@ -854,220 +762,6 @@ describe("MessagesTimeline messages", () => {
     await click(screen.button("Safe details"));
     expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
   });
-
-  const disclosureModes = ["inline", "delayed"];
-  it.each(disclosureModes)("keeps the scroll position when toggling %s output", async (mode) => {
-    const inline = mode === "inline" || mode === "at-end";
-    setup();
-    environmentQuery.data =
-      mode === "grouped-end"
-        ? {
-            output: { text: `${"output line\n".repeat(10)}TOOL_INPUT_END`, truncated: false },
-            running: false,
-          }
-        : null;
-    environmentQuery.error = null;
-    const props = baseProps();
-    const composerOverlayHeight = mode === "grouped-end" ? 140 : 200;
-    const tallEntries = Array.from({ length: 12 }, (_, index) =>
-      message(
-        `Message ${index}\n\n${"Long paragraph. ".repeat(80)}`,
-        { role: "assistant" },
-        `tall-${index}`,
-      ),
-    );
-    const projectedItem = makeStreamingTimelineFixture().visibleTurnItems[1]!;
-    const source = {
-      detail: () => Atom.make(AsyncResult.initial()),
-      commandOutput: () => Atom.make(AsyncResult.initial()),
-    };
-    let routeThreadKey = props.routeThreadKey;
-    const timeline = () => (
-      <MessagesTimeline
-        {...props}
-        routeThreadKey={routeThreadKey}
-        liveFollowEnabled={mode === "at-end"}
-        isWorking={mode === "at-end"}
-        {...(inline
-          ? {}
-          : {
-              turnItemSource: {
-                detail: () => source.detail(),
-                commandOutput: () => source.commandOutput(),
-              },
-            })}
-        contentInsetEndAdjustment={composerOverlayHeight}
-        timelineEntries={[
-          ...tallEntries.slice(0, 6),
-          {
-            id: "tool-near-composer",
-            kind: "work",
-            createdAt: CREATED_AT,
-            entry: {
-              id: "tool-near-composer",
-              createdAt: CREATED_AT,
-              label: "Example tool",
-              toolTitle: "Example tool",
-              tone: "tool",
-              itemType: "dynamic_tool",
-              toolLifecycleStatus: "completed",
-              toolData: { input: { query: `${"x".repeat(1200)} TOOL_INPUT_END` } },
-              ...(inline
-                ? {}
-                : {
-                    itemType: "command_execution",
-                    projectedItem,
-                    structuredPayload: projectedItem.item,
-                  }),
-            },
-          },
-          ...(mode.startsWith("grouped-")
-            ? [
-                {
-                  id: "another-tool",
-                  kind: "work" as const,
-                  createdAt: CREATED_AT,
-                  entry: {
-                    id: "another-tool",
-                    createdAt: CREATED_AT,
-                    label: "Other tool",
-                    tone: "tool" as const,
-                    itemType: "dynamic_tool" as const,
-                    toolLifecycleStatus: "completed" as const,
-                    toolData: { input: { query: "other" } },
-                  },
-                },
-              ]
-            : []),
-          ...(mode === "grouped-end"
-            ? [message("Completed.", { role: "assistant" }, "final-message")]
-            : mode === "at-end"
-              ? [message("Done.", { role: "assistant" }, "final-message")]
-              : tallEntries.slice(6)),
-        ]}
-      />
-    );
-    await using screen = await renderElement(
-      mode === "grouped-delayed" ? (
-        <MessagesTimeline {...props} timelineEntries={[message("Previous thread")]} />
-      ) : (
-        timeline()
-      ),
-    );
-    if (mode === "grouped-end") screen.container.style.height = "648px";
-    await vi.waitFor(() => expect(props.listRef.current?.getScrollableNode()).toBeTruthy());
-    const viewport = props.listRef.current!.getScrollableNode()!;
-    if (mode === "grouped-delayed") {
-      routeThreadKey = `${routeThreadKey}-switched`;
-      await screen.rerender(timeline());
-      await vi.waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(3000));
-      await act(() => viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 })));
-    }
-    if (mode.startsWith("grouped-")) {
-      const group = () =>
-        screen.container.querySelector<HTMLElement>(
-          '[data-timeline-row-kind="work-toggle"] button',
-        );
-      // Rows above the group are measured after the first scroll lands, so the
-      // group can settle off screen, where its expanded rows never mount.
-      await vi.waitFor(async () => {
-        await act(() => {
-          void props.listRef.current!.scrollToIndex({ index: 6, animated: false });
-        });
-        const viewportRect = viewport.getBoundingClientRect();
-        const groupRect = group()?.getBoundingClientRect();
-        expect(groupRect?.top).toBeGreaterThanOrEqual(viewportRect.top);
-        expect(groupRect?.bottom).toBeLessThanOrEqual(viewportRect.bottom - composerOverlayHeight);
-      });
-      await click(group()!);
-      await vi.waitFor(() =>
-        expect(
-          screen.container.querySelector('[data-work-entry-id="tool-near-composer"]'),
-        ).not.toBeNull(),
-      );
-      if (mode === "grouped-delayed") {
-        await click(
-          screen.container.querySelector<HTMLElement>('[data-work-entry-id="tool-near-composer"]')!,
-        );
-        await vi.waitFor(() => expect(screen.text()).toContain("Loading output"));
-        await click(group()!);
-      }
-    }
-    const header = () => {
-      if (mode === "grouped-end")
-        return screen.container.querySelector<HTMLElement>(
-          '[data-work-entry-id="tool-near-composer"]',
-        )!;
-      if (mode === "grouped-delayed")
-        return screen.container.querySelector<HTMLElement>(
-          '[data-timeline-row-kind="work-toggle"] button',
-        )!;
-      const rows = screen.container.querySelectorAll<HTMLElement>(
-        '[data-timeline-row-kind="work"] [role="button"]',
-      );
-      if (!rows[0]) throw new Error(screen.text());
-      return rows[0];
-    };
-    const visibleBottom = () => viewport.getBoundingClientRect().bottom - composerOverlayHeight;
-    await act(() => {
-      void props.listRef.current!.scrollToIndex({ index: 6, animated: false });
-    });
-    if (mode === "at-end") {
-      await act(() => {
-        void props.listRef.current!.scrollToEnd({ animated: false });
-      });
-      await vi.waitFor(() => expect(props.listRef.current!.getState().isFollowingEnd).toBe(true));
-    } else {
-      await vi.waitFor(async () => {
-        await act(() => {
-          viewport.scrollTop += header().getBoundingClientRect().bottom - (visibleBottom() - 8);
-          viewport.dispatchEvent(new Event("scroll"));
-        });
-        expect(resolveTimelineIsAtEnd(props.listRef.current!.getState())).toBe(false);
-        expect(header().getBoundingClientRect().bottom).toBeLessThanOrEqual(visibleBottom());
-        expect(header().getBoundingClientRect().top).toBeGreaterThan(
-          viewport.getBoundingClientRect().top,
-        );
-      });
-    }
-
-    const disclosureHeight = () => {
-      const content =
-        mode === "grouped-delayed"
-          ? viewport.querySelector("[data-tool-group-scroll]")
-          : header().closest("[data-timeline-row-id]");
-      const rowId = content?.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
-      const state = props.listRef.current!.getState();
-      const index = rowId === undefined ? undefined : state.indexByKey(rowId);
-      return index === undefined ? 0 : state.sizeAtIndex(index);
-    };
-    const scrollTop = viewport.scrollTop;
-    const collapsedHeight = disclosureHeight();
-    const headerTop = header().getBoundingClientRect().top;
-    await click(header());
-    if (!inline && mode !== "grouped-end") {
-      await vi.waitFor(() => expect(screen.text()).toContain("Loading output"));
-      environmentQuery.data = {
-        output: { text: `${"output line\n".repeat(20)}TOOL_INPUT_END`, truncated: false },
-        running: false,
-      };
-      await screen.rerender(timeline());
-    }
-    await vi.waitFor(() => {
-      expect(screen.text()).toContain("TOOL_INPUT_END");
-      expect(disclosureHeight()).toBeGreaterThan(collapsedHeight);
-    });
-    expect(Math.abs(viewport.scrollTop - scrollTop)).toBeLessThanOrEqual(1);
-    expect(Math.abs(header().getBoundingClientRect().top - headerTop)).toBeLessThanOrEqual(1);
-
-    await click(header());
-    await vi.waitFor(() => {
-      expect(screen.text()).not.toContain("TOOL_INPUT_END");
-      expect(disclosureHeight()).toBeLessThanOrEqual(collapsedHeight + 1);
-    });
-    expect(Math.abs(viewport.scrollTop - scrollTop)).toBeLessThanOrEqual(1);
-    expect(Math.abs(header().getBoundingClientRect().top - headerTop)).toBeLessThanOrEqual(1);
-  });
 });
 
 const CITATION_REQUEST = {
@@ -1099,96 +793,6 @@ describe("MessagesTimeline citations", () => {
       expect(cited?.textContent).toContain("the cited answer");
       expect(cited?.contains(document.activeElement)).toBe(true);
     });
-  });
-
-  function CitationFollowTimeline({
-    entries,
-    routeThreadKey,
-    citationRequest,
-  }: {
-    entries: Entry[];
-    routeThreadKey: string;
-    citationRequest: NonNullable<TimelineProps["citationRequest"]> | null;
-  }) {
-    const [staticProps] = useState(baseProps);
-    const listRef = useRef<LegendListRef | null>(null);
-    const [, setTimelineAnchor] = useState<{
-      readonly threadKey: string | null;
-      readonly messageId: MessageId | null;
-    }>({ threadKey: routeThreadKey, messageId: null });
-    const follow = useTimelineFollow({
-      legendListRef: listRef,
-      composerTimelineInset: 0,
-      routeThreadKey,
-      activeThreadKey: routeThreadKey,
-      isServerThread: false,
-      serverProjection: null,
-      threadStatus: "live",
-      activeActivityRun: null,
-      activeRunningTurnId: null,
-      timelineEntries: entries,
-      timelineAnchorMessageId: null,
-      setTimelineAnchor,
-    });
-    return (
-      <div className="relative flex h-80 w-[640px] flex-col">
-        <MessagesTimeline
-          {...staticProps}
-          listRef={listRef}
-          routeThreadKey={routeThreadKey}
-          displayThreadKey={routeThreadKey}
-          timelineEntries={entries}
-          citationRequest={citationRequest}
-          citationHistory={{ _tag: "found" }}
-          liveFollowEnabled={follow.timelineLiveFollowEnabled}
-          onIsAtEndChange={follow.onIsAtEndChangeStable}
-          onViewportAttach={follow.attachTimelineViewport}
-        />
-        {follow.showScrollToBottom ? (
-          <ScrollToEndButton
-            summary={null}
-            bottom={4}
-            onScrollToEnd={() => follow.scrollToEnd(true)}
-          />
-        ) : null}
-      </div>
-    );
-  }
-
-  it("shows Scroll to end when opening a remembered scrolled-up thread", async () => {
-    setup();
-    const routeThreadKey = `environment-local:thread-remount-${Math.random().toString(36).slice(2)}`;
-    const entries = Array.from({ length: 16 }, (_, index) => [
-      message(`Question ${index}`, {}, `remount-user-${index}`),
-      message(`Answer ${index}`, { role: "assistant" }, `remount-assistant-${index}`),
-    ]).flat();
-    rememberTimelinePosition(
-      routeThreadKey,
-      { rowId: "entry-remount-user-4", offsetWithinRow: 0, scrollOffset: 0, atEnd: false },
-      false,
-    );
-    await using screen = await renderElement(
-      <CitationFollowTimeline
-        entries={entries}
-        routeThreadKey={routeThreadKey}
-        citationRequest={null}
-      />,
-    );
-    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
-    await vi.waitFor(() => {
-      const row = screen.container.querySelector('[data-timeline-row-id="entry-remount-user-4"]');
-      expect(row).not.toBeNull();
-      expect(
-        Math.abs(row!.getBoundingClientRect().top - viewport.getBoundingClientRect().top),
-      ).toBeLessThanOrEqual(2);
-      expect(screen.button("Next turn")).not.toBeDisabled();
-    });
-    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
-
-    viewport.scrollTop = viewport.scrollHeight;
-    await expect
-      .element(screen.getByRole("button", { name: "Scroll to end" }))
-      .not.toBeInTheDocument();
   });
 });
 

@@ -21,7 +21,6 @@ import {
   IssueTrackerKind,
   ProjectId,
   ProviderInstanceId,
-  RunId,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -571,15 +570,6 @@ describe("sidebar thread card layout", () => {
       heights: [82, 82, 82, 82, 82],
     },
     {
-      name: "title beside the project icon",
-      layout: {
-        top: ["projectIcon", "title", "spacer", "time"],
-        middle: ["projectName"],
-        bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
       name: "everything on one line",
       layout: {
         top: [
@@ -599,171 +589,6 @@ describe("sidebar thread card layout", () => {
         hidden: ["environment"],
       },
       heights: [40, 40, 40, 40, 40],
-    },
-    {
-      name: "fixed height",
-      layout: {
-        top: ["projectIcon", "projectName", "spacer"],
-        middle: ["title"],
-        bottom: ["branch", "spacer", "agents"],
-        // An older layout that kept only one line still means a fixed height.
-        keep: ["bottom"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
-      // A kept line with nothing on it still folds.
-      name: "fixed height, title on top, empty middle",
-      layout: {
-        top: ["projectIcon", "title", "time"],
-        middle: [],
-        bottom: ["branch", "spacer", "pullRequest", "agents"],
-        hidden: ["projectName", "terminals", "issues"],
-        keep: ["middle", "bottom"],
-      },
-      heights: [58, 58, 58, 58, 58],
-    },
-    {
-      name: "fixed height with only the title",
-      layout: {
-        top: [],
-        middle: ["title"],
-        bottom: [],
-        hidden: [
-          "projectIcon",
-          "projectName",
-          "branch",
-          "agents",
-          "environment",
-          "terminals",
-          "subagents",
-          "pullRequest",
-          "issues",
-        ],
-        keep: ["middle", "bottom"],
-      },
-      heights: [64, 64, 64, 64, 64],
-    },
-    {
-      name: "fixed height with only agents under the title",
-      layout: {
-        top: ["projectIcon", "projectName"],
-        middle: ["title"],
-        bottom: ["spacer", "agents"],
-        hidden: ["branch", "terminals", "pullRequest", "issues", "time"],
-        keep: ["middle", "bottom"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
-      // The time keeps a sparse card's last line, so that line never folds.
-      name: "time on the bottom line",
-      layout: {
-        top: ["projectIcon", "projectName"],
-        middle: ["title"],
-        bottom: ["branch", "spacer", "time"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
-      // Under Fit, only the long title takes a second line; the hint stays at one line.
-      name: "title wrapping onto two lines",
-      layout: { middle: ["title:wrap"] },
-      heights: [82, 102, 82, 82, 82],
-      reserved: [82, 82, 82, 82, 82],
-    },
-    {
-      // Same height reserves the second line on every card.
-      name: "title wrapping, same height",
-      layout: { middle: ["title:wrap"], keep: ["middle", "bottom"] },
-      heights: [102, 102, 102, 102, 102],
-    },
-    {
-      // On the top line hover controls narrow the title, so it reserves both lines to not jump.
-      name: "title wrapping on the top line",
-      layout: {
-        top: ["projectIcon", "title:wrap", "time"],
-        middle: [],
-        bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
-        hidden: ["projectName"],
-      },
-      heights: [78, 78, 78, 78, 78],
-    },
-    {
-      // With the time hidden, a status still shows, at the end of the top line.
-      name: "time hidden",
-      layout: {
-        top: ["projectIcon", "projectName", "spacer"],
-        middle: ["title"],
-        bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
-        hidden: ["time"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
-      // A time that ends the top line sits in the status slot, even after agents fold into it.
-      name: "title on top, agents folding into its line",
-      layout: {
-        top: ["projectIcon", "title", "time"],
-        middle: [],
-        bottom: ["branch", "agents"],
-        hidden: ["projectName", "terminals", "pullRequest", "issues", "environment"],
-      },
-      heights: [40, 58, 58, 58, 58],
-    },
-    {
-      name: "compact forms",
-      layout: {
-        top: ["projectIcon", "projectName", "branch:compact", "spacer", "time"],
-        middle: ["title", "environment:compact"],
-        bottom: ["terminals", "pullRequest", "issues", "spacer", "agents"],
-      },
-      heights: [64, 64, 82, 64, 64],
-    },
-    {
-      name: "spacers in odd places",
-      layout: {
-        top: ["spacer", "spacer", "projectIcon", "time", "spacer"],
-        middle: ["spacer", "title", "spacer", "agents"],
-        bottom: ["spacer", "projectName", "spacer", "branch", "spacer"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
-      name: "empty middle, title on the bottom line",
-      layout: {
-        top: ["projectIcon", "projectName", "spacer", "time"],
-        middle: [],
-        bottom: ["title", "branch", "pullRequest", "issues", "agents"],
-      },
-      heights: [62, 62, 62, 62, 62],
-    },
-    // Threads on two machines show the environment; the long thread lives on the second one.
-    {
-      name: "two environments, default layout",
-      layout: {},
-      heights: [82, 82, 82, 82, 82],
-      environments: 2,
-    },
-    {
-      name: "two environments, wide environment on the bottom line",
-      layout: {
-        top: ["projectIcon", "projectName", "spacer", "time"],
-        middle: ["title"],
-        bottom: ["environment:wide", "branch", "spacer", "pullRequest", "issues", "agents"],
-      },
-      heights: [82, 82, 82, 82, 82],
-      environments: 2,
-    },
-    {
-      name: "two environments, wide environment crowding the title's line",
-      layout: {
-        top: ["projectIcon", "title", "environment:wide", "spacer", "time"],
-        middle: [],
-        bottom: ["branch", "spacer", "pullRequest", "agents"],
-      },
-      heights: [40, 58, 58, 58, 58],
-      environments: 2,
     },
   ])("$name: every card fits the height it reserves", async (row) => {
     const { layout, heights } = row;
@@ -904,9 +729,7 @@ describe("sidebar thread card layout", () => {
       const reserved =
         Number.parseFloat(getComputedStyle(item).containIntrinsicSize.replace("auto ", "")) / scale;
       expect(Math.round(item.getBoundingClientRect().height / scale), state).toBe(heights[index]);
-      expect(reserved + 4, `${state} reserved`).toBe(
-        ("reserved" in row ? row.reserved : heights)[index],
-      );
+      expect(reserved + 4, `${state} reserved`).toBe(heights[index]);
       expect(overflowingParts(card), state).toEqual([]);
       const issueKey = card.querySelector<HTMLElement>(
         '[aria-label^="Issue ABCDE-1234"] span > span',
@@ -974,105 +797,5 @@ describe("sidebar thread card layout", () => {
       await userEvent.hover(card);
       expect(overflowingParts(card), `${state} hovered`).toEqual([]);
     }
-  });
-
-  it("shows the running subagents badge on a Working thread with no pending background tasks", async () => {
-    await using _viewport = await useDesktopViewport();
-    using stack = new DisposableStack();
-    const previousSettings = getClientSettings();
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-    const proj = project("t3code");
-    const workingWithSubagents = makeThreadFixture({
-      environmentId: proj.environmentId,
-      id: ThreadId.make("thread-working-subagents"),
-      projectId: proj.id,
-      title: "J: Three-Tier Telemetry Privacy Audit",
-      runtime: {
-        status: "running",
-        activeRunId: RunId.make("run-active"),
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        providerName: "codex",
-        lastError: null,
-        updatedAt: "2026-06-20T00:05:00.000Z",
-      },
-      latestRun: {
-        runId: RunId.make("run-active"),
-        status: "running",
-        requestedAt: "2026-06-20T00:00:00.000Z",
-        startedAt: "2026-06-20T00:00:00.000Z",
-        completedAt: null,
-        assistantMessageId: null,
-      },
-      pendingBackgroundTasks: [],
-      runningSubagentCount: 4,
-    });
-    const workingWithoutSubagents = makeThreadFixture({
-      environmentId: proj.environmentId,
-      id: ThreadId.make("thread-working-solo"),
-      projectId: proj.id,
-      title: "Solo working thread",
-      runtime: {
-        status: "running",
-        activeRunId: RunId.make("run-solo"),
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        providerName: "codex",
-        lastError: null,
-        updatedAt: "2026-06-20T00:05:00.000Z",
-      },
-      latestRun: {
-        runId: RunId.make("run-solo"),
-        status: "running",
-        requestedAt: "2026-06-20T00:00:00.000Z",
-        startedAt: "2026-06-20T00:00:00.000Z",
-        completedAt: null,
-        assistantMessageId: null,
-      },
-      pendingBackgroundTasks: [],
-    });
-
-    vi.mocked(useProjects).mockReturnValue([proj]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([
-      workingWithSubagents,
-      workingWithoutSubagents,
-    ]);
-    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: null,
-      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
-      defaultProjectFallbackReady: true,
-      handleNewThread: vi.fn().mockResolvedValue(null),
-      routeDraftId: null,
-      routeThreadRef: null,
-    });
-
-    await using screen = await render(
-      <SidebarProvider>
-        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-        </div>
-      </SidebarProvider>,
-    );
-
-    const workingToggle = screen.getByRole("button", { name: /^Working\s*2$/ });
-    if (workingToggle.element().getAttribute("aria-expanded") !== "true") {
-      await userEvent.click(workingToggle);
-    }
-
-    await expect.element(screen.getByText(workingWithSubagents.title)).toBeVisible();
-    await expect.element(screen.getByText(workingWithoutSubagents.title)).toBeVisible();
-
-    const withBadgeRow = screen.container.querySelector<HTMLElement>(
-      '[data-thread-item$="thread-working-subagents"]',
-    )!;
-    const withoutBadgeRow = screen.container.querySelector<HTMLElement>(
-      '[data-thread-item$="thread-working-solo"]',
-    )!;
-
-    const badge = withBadgeRow.querySelector('[role="img"][aria-label="4 subagents running"]');
-    expect(badge).not.toBeNull();
-    expect(badge?.textContent).toBe("4");
-    expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
   });
 });

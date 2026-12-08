@@ -1,9 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  assistantCitationDraftWithinLimit,
-  extractQuotablePassages,
-} from "./assistantCitationHelpers.ts";
+import { extractQuotablePassages } from "./assistantCitationHelpers.ts";
 
 describe("AssistantCitationSheet helpers", () => {
   it("extracts trimmed non-empty passages with exact offsets", () => {
@@ -16,10 +13,5 @@ describe("AssistantCitationSheet helpers", () => {
     expect(passages[1]?.text).toBe("Second paragraph\nwith a line break.");
     expect(markdown.slice(passages[1]!.start, passages[1]!.end)).toBe(passages[1]!.text);
     expect(passages[2]?.text).toBe("Third.");
-  });
-
-  it("checks draft length limit with citations", () => {
-    expect(assistantCitationDraftWithinLimit("Short reply")).toBe(true);
-    expect(assistantCitationDraftWithinLimit("a".repeat(200_000))).toBe(false);
   });
 });

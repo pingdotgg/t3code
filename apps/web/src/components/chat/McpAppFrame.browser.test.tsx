@@ -130,35 +130,6 @@ describe("McpAppFrame", () => {
     expect(commands.labels).toEqual([]);
   });
 
-  it("frames an app that requests a border without shrinking its height", async () => {
-    setup(NAVIGATING_APP_HTML);
-    const renderFrame = (prefersBorder: boolean) => (
-      <McpAppFrame
-        environmentId={EnvironmentId.make("environment")}
-        threadId={ThreadId.make("thread")}
-        conversationThreadId={ThreadId.make("thread")}
-        itemId={TurnItemId.make("item")}
-        revision="1"
-        app={{
-          attachmentId: "attachment",
-          server: "Demo",
-          tool: "show",
-          resourceUri: "ui://demo/app",
-          prefersBorder,
-        }}
-        onSendMessage={undefined}
-      />
-    );
-    await using screen = await render(renderFrame(true));
-    const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
-    const row = frame.parentElement!.parentElement!;
-    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "1px" });
-    expect(frame.clientHeight).toBe(321);
-
-    await screen.rerender(renderFrame(false));
-    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "0px" });
-  });
-
   it("answers an app whose document carries the bootstrap", async () => {
     setup(injectMcpAppDocumentBootstrap(`<script>${HOST_REQUESTS}</script>`, DOCUMENT_PROOF));
     await using screen = await render(

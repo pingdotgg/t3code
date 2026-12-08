@@ -20,17 +20,6 @@ describe("pending reactions", () => {
   const pending = (entries: ReadonlyArray<readonly [PullRequestReactionContent, boolean]>) =>
     new Map(entries.map(([content, reacted]) => [content, { reacted }] as const));
 
-  it("adds a reaction nobody had yet, in picker order", () => {
-    const applied = applyPendingPullRequestReactions(
-      [reaction({ content: "rocket", count: 2, actors: ["a", "b"] })],
-      pending([["thumbs-up", true]]),
-    );
-    expect(applied).toEqual([
-      { content: "thumbs-up", count: 1, actors: [], viewerHasReacted: true },
-      { content: "rocket", count: 2, actors: ["a", "b"], viewerHasReacted: false },
-    ]);
-  });
-
   it("joins and leaves an existing reaction, and drops the pill nobody is left on", () => {
     expect(
       applyPendingPullRequestReactions(

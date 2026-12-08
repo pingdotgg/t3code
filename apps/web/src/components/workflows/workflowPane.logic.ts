@@ -90,10 +90,7 @@ const stateOf = (tabs: ReadonlyArray<WorkflowPaneTab>, active: number): Workflow
       : { pane: tabs, tab: active };
 
 /** Shows `tab`, opening it after the others when it is not open yet. */
-export function openWorkflowPaneTab(
-  state: WorkflowPaneState,
-  tab: WorkflowPaneTab,
-): WorkflowPaneState {
+function openWorkflowPaneTab(state: WorkflowPaneState, tab: WorkflowPaneTab): WorkflowPaneState {
   const tabs = state.pane ?? [];
   const at = tabs.findIndex((open) => sameWorkflowPaneTab(open, tab));
   if (at !== -1) return stateOf(tabs, at);
@@ -102,7 +99,7 @@ export function openWorkflowPaneTab(
 }
 
 /** Closes the tab at `index`. The one beside it shows if it was showing. */
-export function closeWorkflowPaneTab(state: WorkflowPaneState, index: number): WorkflowPaneState {
+function closeWorkflowPaneTab(state: WorkflowPaneState, index: number): WorkflowPaneState {
   const tabs = state.pane ?? [];
   if (index < 0 || index >= tabs.length) return state;
   const active = activeWorkflowPaneIndex(state);

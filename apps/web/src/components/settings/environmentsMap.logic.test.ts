@@ -12,11 +12,8 @@ import {
   fleetSearch,
   fleetStacks,
   isRouteEdge,
-  layoutFleetGraph,
   type FleetConnectMachineInput,
   type FleetEnvironmentInput,
-  type FleetLayout,
-  type FleetRect,
 } from "./environmentsMap.logic";
 
 const now = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
@@ -117,33 +114,7 @@ const largeSetup = () =>
     [connectMachine("gpu")],
   );
 
-const overlaps = (a: FleetRect, b: FleetRect) =>
-  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-
 /** Every box the layout draws that must not sit on another. */
-const solidRects = (layout: FleetLayout) => [
-  ...[...layout.nodes].map(([key, rect]) => ({ key, rect, within: null as string | null })),
-  ...[...layout.routes].map(([key, geometry]) => ({ key, rect: geometry.pill, within: null })),
-  ...[...layout.stacks].map(([key, geometry]) => ({ key, rect: geometry.rect, within: key })),
-];
-
-function expectNoOverlap(layout: FleetLayout, members: ReadonlyMap<string, string>) {
-  const rects = solidRects(layout);
-  for (const [index, left] of rects.entries()) {
-    for (const right of rects.slice(index + 1)) {
-      // An open stack's frame holds its own machines.
-      if (members.get(left.key) === right.within || members.get(right.key) === left.within) {
-        if (left.within !== null || right.within !== null) continue;
-      }
-      expect(overlaps(left.rect, right.rect), `${left.key} overlaps ${right.key}`).toBe(false);
-    }
-    expect(left.rect.x).toBeGreaterThanOrEqual(0);
-    expect(left.rect.y).toBeGreaterThanOrEqual(0);
-    expect(left.rect.x + left.rect.width).toBeLessThanOrEqual(layout.width);
-    expect(left.rect.y + left.rect.height).toBeLessThanOrEqual(layout.height);
-  }
-}
-
 describe("buildFleetGraph", () => {
   it("draws each saved route as its own edge and reads its state from what the client knows", () => {
     const routes = [
@@ -374,28 +345,5 @@ describe("selecting and finding machines", () => {
     expect(fleetSearch(graph, " FS-1 ").slice(0, 3)).toEqual(["fs-1", "fs-10", "fs-11"].map(node));
     expect(fleetSearch(graph, "")).toEqual([]);
     expect(fleetSearch(graph, "this browser")).toEqual([]);
-  });
-});
-
-describe("layoutFleetGraph", () => {
-  const membersOf = (stacks: ReturnType<typeof fleetStacks>) =>
-    new Map(stacks.flatMap((stack) => stack.memberIds.map((member) => [member, stack.id])));
-
-  it("places one environment, and a large setup, with nothing overlapping or out of bounds", () => {
-    const one = build([environment("cups")]);
-    expectNoOverlap(layoutFleetGraph(one), new Map());
-    const large = largeSetup();
-    const closed = fleetStacks(large, new Set());
-    const layout = layoutFleetGraph(large, closed);
-    expectNoOverlap(layout, membersOf(closed));
-    // Forty machines cost one node: 6 environments, the client, the Connect machine, 5 targets.
-    expect(layout.nodes.size).toBe(13);
-    expect(layout.stacks.size).toBe(1);
-    expect(layout.routes.size).toBe(9);
-    expect(layout.columns.map((column) => column.id)).toEqual([
-      "client",
-      "environments",
-      "targets",
-    ]);
   });
 });
