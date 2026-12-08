@@ -331,6 +331,38 @@ describe("mobile model options", () => {
 
       expect(buildModelOptions(configWith(settings), null, undefined, projectId)).toEqual([]);
     });
+
+    it("offers a Grok instance that the server reports enabled, installed and signed in", () => {
+      const grok = ProviderInstanceId.make("grok");
+      const config = {
+        providers: [
+          {
+            instanceId: grok,
+            driver: "grok",
+            enabled: true,
+            installed: true,
+            status: "ready",
+            auth: { status: "authenticated" },
+            models: [{ slug: "grok-4.7", name: "Grok 4.7", isCustom: false, capabilities: null }],
+          },
+        ],
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [grok]: { driver: ProviderDriverKind.make("grok"), enabled: true },
+          },
+        },
+      } as unknown as ServerConfig;
+      const selection = { instanceId: grok, model: "grok-4.7" };
+
+      expect(isModelSelectionUnavailable(config, selection, null)).toBe(false);
+      expect(
+        buildModelOptions(config, selection, undefined, null).map((option) => ({
+          key: option.key,
+          isUnavailable: option.isUnavailable === true,
+        })),
+      ).toEqual([{ key: "grok:grok-4.7", isUnavailable: false }]);
+    });
   });
 });
 
