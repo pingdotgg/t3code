@@ -73,7 +73,6 @@ export function ThreadDetailsTasks({
             {current?.text ?? gt`All done`}
           </span>
           {count}
-          <ChevronDownIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/60" />
         </div>
       </ThreadDetailsSection>
     );
