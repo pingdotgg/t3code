@@ -52,7 +52,11 @@ import {
 } from "../cloud/serviceProtocol.ts";
 import { runStagedServicePreflight } from "../cloud/servicePreflight.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
+import {
+  managedUpdateMirror,
+  managedUpdateRefusal,
+  updateMirror,
+} from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
@@ -440,7 +444,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const httpClient = yield* HttpClient.HttpClient;
   const service = yield* BootService.BootService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
-  const mirror = managedUpdateMirror(policy.document);
+  const mirror = updateMirror(policy.document, environment[CLI_RELEASE_BASE_URL_ENV]);
   const githubToken = resolveGithubToken(input.githubToken, environment);
 
   const currentVersion = packageJson.version;
@@ -587,7 +591,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     arch,
     releaseBaseUrl,
     githubToken: releaseBaseUrl === undefined ? githubToken : undefined,
-    requirePublishedRelease: mirror !== undefined,
+    requirePublishedRelease: managedUpdateMirror(policy.document) !== undefined,
     validate: (runtime) =>
       runStagedServicePreflight({
         runner,

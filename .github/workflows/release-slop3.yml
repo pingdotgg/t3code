@@ -1,0 +1,327 @@
+name: Release slop3
+
+# This fork's release: everything S3 Code ships, under one version.
+#
+#   - server: the `t3` CLI archive for linux-x64, linux-arm64 and darwin-arm64, which
+#     `install.sh`, `t3 service install` and remote updates download;
+#   - desktop: slop3.app for macOS arm64, built, signed and notarized;
+#   - mobile: the iOS app on EAS, optionally uploaded to TestFlight.
+#
+# Everything lands on the release feed (packages/shared/src/cliRelease.ts,
+# CLI_RELEASE_FEED_URL), laid out like an update mirror: desktop installers and
+# latest*.yml at the root, CLI archives and SHA256SUMS under v<version>/. A client
+# updates a server to the client's own version, so the server archives go up
+# before any latest*.yml names the version.
+#
+# Versions are upstream's version plus an S3 release counter: 0.1.14-s3.2 is the
+# second S3 release built on upstream 0.1.14. The base is whatever the repo's
+# package manifests say, so it follows upstream merges; the counter comes from the
+# s3-v* tags, one per release. The tag prefix keeps them from matching upstream's
+# release.yml, which builds on v*.*.* tags.
+on:
+  workflow_dispatch:
+    inputs:
+      mobile:
+        description: Build the iOS app too
+        type: boolean
+        default: true
+      submit:
+        description: Upload the iOS build to TestFlight
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-slop3
+  cancel-in-progress: false
+
+env:
+  FEED_URL: https://downloads.bpafreereceipts.com/desktop
+  R2_ENDPOINT: https://b5aee1c353221df69792dd8e28af2b1e.r2.cloudflarestorage.com
+  R2_BUCKET_PREFIX: s3://slop3-downloads/desktop
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: apps/desktop/package.json
+          sparse-checkout-cone-mode: false
+
+      - id: version
+        name: Resolve the next S3 version
+        run: |
+          set -euo pipefail
+          base="$(jq -r .version apps/desktop/package.json)"
+          # No matching tag yet is the first release on this base, not an error.
+          last="$(git ls-remote --tags origin "refs/tags/s3-v${base}-s3.*" | sed -nE 's#.*-s3\.([0-9]+)$#\1#p' | sort -n | tail -1)"
+          version="${base}-s3.$(( ${last:-0} + 1 ))"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "### Releasing slop3 $version (upstream $base)" >> "$GITHUB_STEP_SUMMARY"
+
+  server:
+    name: Server ${{ matrix.key }}
+    needs: [version]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - key: linux-x64
+            runner: ubuntu-24.04
+            platform: linux
+            arch: x64
+            rust_target: x86_64-unknown-linux-gnu
+          # node-pty has no Linux prebuild and compiles from source, so arm64 builds on arm64.
+          - key: linux-arm64
+            runner: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            rust_target: aarch64-unknown-linux-gnu
+          # Node single-executables do not support x64 macOS (see cliRelease.ts).
+          - key: darwin-arm64
+            runner: macos-26
+            platform: mac
+            arch: arm64
+            rust_target: aarch64-apple-darwin
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.rust_target }}
+
+      # Public client config baked into the build: relay, Clerk and the hosted app
+      # that approves S3 Connect sign-ins (same values as .env.example).
+      - name: Write client config
+        run: cp .env.example .env
+
+      # The archive, its server and its web client must report one version.
+      - name: Align package versions to release version
+        run: node scripts/update-release-package-versions.ts "$VERSION"
+
+      - name: Build resource monitor
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ matrix.rust_target }}"
+
+      - name: Build server and web client
+        run: vp run --filter t3 build
+
+      - name: Apply web client branding
+        run: node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+
+      - name: Build CLI single-executable
+        run: node apps/server/scripts/cli.ts build-exe --verbose
+
+      - name: Stage resource monitor for the CLI archive
+        run: |
+          set -euo pipefail
+          target_dir="$RUNNER_TEMP/cli-resource-monitor/${{ matrix.key }}"
+          mkdir -p "$target_dir"
+          cp "native/resource-monitor/target/${{ matrix.rust_target }}/release/t3-resource-monitor" "$target_dir/"
+
+      - name: Install patchelf
+        if: matrix.platform == 'linux'
+        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+
+      # The macOS archive is signed ad hoc: servers download it themselves, so it
+      # never carries a quarantine flag for Gatekeeper to check.
+      - name: Build CLI archive
+        run: |
+          node scripts/build-cli-archive.ts \
+            --platform "${{ matrix.platform }}" \
+            --arch "${{ matrix.arch }}" \
+            --version "$VERSION" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --output-dir release-cli
+
+      - name: Smoke-test CLI archive
+        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "$VERSION"
+
+      - name: Upload CLI archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-${{ matrix.key }}
+          path: release-cli/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  desktop:
+    name: Desktop macOS arm64
+    needs: [version]
+    # The desktop app's native speech helper needs the macOS 26 SDK.
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+
+      # Public client config baked into the build (same values as .env.example).
+      - name: Write client config
+        run: cp .env.example .env
+
+      # As in upstream's release: the app, its bundled server and its web client must report one version.
+      - name: Align package versions to release version
+        run: node scripts/update-release-package-versions.ts "$VERSION"
+
+      - name: Build, sign and notarize
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
+          T3CODE_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          T3CODE_DESKTOP_APP_ID: com.alexgodfrey.slop3.desktop
+          T3CODE_DESKTOP_PRODUCT_NAME: slop3
+          T3CODE_DESKTOP_UPDATE_URL: ${{ env.FEED_URL }}
+          T3CODE_DESKTOP_OUTPUT_DIR: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          export APPLE_API_KEY="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+          printf '%s' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY"
+          export T3CODE_MACOS_PROVISIONING_PROFILE="$RUNNER_TEMP/slop3.provisionprofile"
+          printf '%s' "$MACOS_PROVISIONING_PROFILE" | base64 -D > "$T3CODE_MACOS_PROVISIONING_PROFILE"
+          vp run dist:desktop:artifact --platform mac --target dmg --arch arm64 --build-version "$VERSION" --signed --verbose
+
+      - name: Verify notarization
+        run: |
+          app_dir="$(mktemp -d)"
+          ditto -x -k "$RUNNER_TEMP"/release/*-arm64.zip "$app_dir"
+          spctl -a -vv -t exec "$app_dir"/*.app
+          xcrun stapler validate "$app_dir"/*.app
+
+      - name: Upload desktop artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-mac-arm64
+          path: |
+            ${{ runner.temp }}/release/*-arm64.zip
+            ${{ runner.temp }}/release/*-arm64.zip.blockmap
+            ${{ runner.temp }}/release/*-arm64.dmg
+            ${{ runner.temp }}/release/*-arm64.dmg.blockmap
+            ${{ runner.temp }}/release/latest-mac.yml
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    name: Publish to the release feed
+    needs: [version, server, desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.S3_DOWNLOADS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_DOWNLOADS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_RETRY_MODE: adaptive
+      AWS_MAX_ATTEMPTS: "10"
+    steps:
+      - name: Download CLI archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-*
+          path: cli
+          merge-multiple: true
+
+      - name: Download desktop artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-mac-arm64
+          path: desktop
+
+      - name: Checksum CLI archives
+        working-directory: cli
+        run: |
+          set -euo pipefail
+          sha256sum t3-* > SHA256SUMS
+          cat SHA256SUMS
+
+      # Server archives and installers first, every latest*.yml last, so no client
+      # or server ever reads a feed that names a version whose files are missing.
+      # latest-mac.yml is the desktop updater's manifest; the Linux files only name
+      # the version, for `install.sh` and `t3 update` on Linux servers.
+      - name: Publish
+        run: |
+          set -euo pipefail
+          put() { aws s3 cp "$1" "$R2_BUCKET_PREFIX/$2" --endpoint-url "$R2_ENDPOINT" --only-show-errors "${@:3}"; }
+          for f in cli/*; do
+            put "$f" "v$VERSION/$(basename "$f")"
+          done
+          for f in desktop/*-arm64.zip desktop/*-arm64.zip.blockmap desktop/*-arm64.dmg desktop/*-arm64.dmg.blockmap; do
+            put "$f" "$(basename "$f")"
+          done
+          put desktop/*-arm64.dmg slop3-latest-arm64.dmg
+          released="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
+          for feed in latest-linux.yml latest-linux-arm64.yml; do
+            printf "version: %s\nfiles: []\nreleaseDate: '%s'\n" "$VERSION" "$released" > "$feed"
+            put "$feed" "$feed" --cache-control no-cache --content-type text/yaml
+          done
+          put desktop/latest-mac.yml latest-mac.yml --cache-control no-cache --content-type text/yaml
+
+      - name: Check the published feed
+        run: |
+          set -euo pipefail
+          for feed in latest-mac.yml latest-linux.yml latest-linux-arm64.yml; do
+            curl -fsS "$FEED_URL/$feed" | grep -qx "version: $VERSION"
+          done
+          curl -fsS "$FEED_URL/v$VERSION/SHA256SUMS"
+
+      # The tag is the record of what shipped and what the next counter is.
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: repo
+          sparse-checkout: .github
+      - name: Tag the release
+        working-directory: repo
+        env:
+          TAG: s3-v${{ needs.version.outputs.version }}
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "$TAG"
+          {
+            echo "Published $VERSION to $FEED_URL"
+            echo "- Desktop: $FEED_URL/slop3-latest-arm64.dmg"
+            echo "- Server: \`curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/install.sh | sh\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Independent of the feed: EAS builds and signs, and TestFlight distributes.
+  mobile:
+    name: Mobile iOS
+    needs: [version]
+    if: inputs.mobile
+    uses: ./.github/workflows/mobile-slop3-ios.yml
+    secrets: inherit
+    with:
+      submit: ${{ inputs.submit }}

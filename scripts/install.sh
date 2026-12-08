@@ -1,16 +1,15 @@
 #!/bin/sh
-# Installs the T3 Code CLI from a GitHub Release archive. Needs only sh, tar,
-# sha256sum or shasum, and curl or wget; no Node, npm, or compiler.
+# Installs the S3 Code CLI from a release archive on S3 Code's release feed. Needs
+# only sh, tar, sha256sum or shasum, and curl or wget; no Node, npm, or compiler.
 #
-#   curl -fsSL https://t3.codes/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/colechristini/t3code/main/scripts/install.sh | sh
 #
 # Environment:
-#   T3CODE_CHANNEL           release train to follow: stable, nightly, or preview
-#                            (default: stable; preview is a maintainers' test train)
+#   T3CODE_CHANNEL           release train to follow (S3 Code publishes only stable)
 #   T3CODE_VERSION           exact version to install (overrides T3CODE_CHANNEL)
 #   T3CODE_HOME              T3 home directory (default: ~/.t3)
 #   T3CODE_INSTALL_BIN_DIR   where the `t3` command goes (default: ~/.local/bin)
-#   T3CODE_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
+#   T3CODE_RELEASE_BASE_URL  mirror for releases/download (default: S3 Code's feed)
 #
 # The archive is unpacked into $T3CODE_HOME/runtime/versions/<version>, the
 # same layout `t3 service install` uses, so the service reuses this download
@@ -18,7 +17,10 @@
 set -eu
 
 repo="pingdotgg/t3code"
-base_url="${T3CODE_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
+# S3 Code's release feed (release-slop3.yml): latest*.yml at the root, archives
+# and SHA256SUMS under v<version>/. Keep in step with CLI_RELEASE_FEED_URL.
+feed_url="https://downloads.bpafreereceipts.com/desktop"
+base_url="${T3CODE_RELEASE_BASE_URL:-$feed_url}"
 t3_home="${T3CODE_HOME:-$HOME/.t3}"
 case "$t3_home" in
   /*) ;;
@@ -191,7 +193,16 @@ if [ -z "$version" ]; then
     *) fail "T3CODE_CHANNEL must be stable, nightly, or preview" ;;
   esac
   tmp_index="$(mktemp)"
-  if [ "$channel" = stable ]; then
+  if [ "$channel" = stable ] && [ -z "${T3CODE_RELEASE_BASE_URL:-}" ]; then
+    # The feed file for this platform names the newest S3 Code release.
+    case "$platform-$arch" in
+      darwin-*) feed_file=latest-mac.yml ;;
+      linux-arm64) feed_file=latest-linux-arm64.yml ;;
+      *) feed_file=latest-linux.yml ;;
+    esac
+    fetch "${feed_url}/${feed_file}" "$tmp_index"
+    version="$(sed -n 's/^version: *["'"'"']*\([^"'"'"' ]*\).*/\1/p' "$tmp_index" | head -n 1)"
+  elif [ "$channel" = stable ]; then
     # release.yml marks only plain stable releases latest. This is a github.com
     # page, so it is not cut off by a page of newer nightlies or the API quota.
     fetch "https://github.com/${repo}/releases/latest" "$tmp_index" application/json

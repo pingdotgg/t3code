@@ -3,7 +3,11 @@ import {
   managedUpdatesMessage,
   type ManagedPolicyDocument,
 } from "@t3tools/contracts";
-import type { CliReleaseChannel } from "@t3tools/shared/cliRelease";
+import {
+  CLI_RELEASE_FEED_ORGANIZATION,
+  CLI_RELEASE_FEED_URL,
+  type CliReleaseChannel,
+} from "@t3tools/shared/cliRelease";
 
 /**
  * The update mirror the policy sends updates to, or `undefined` for the public releases. It wins
@@ -14,6 +18,23 @@ export function managedUpdateMirror(document: ManagedPolicyDocument | undefined)
   return feedUrl === undefined || document === undefined
     ? undefined
     : { organization: document.organization, feedUrl };
+}
+
+/**
+ * Where updates come from: the policy's mirror, else S3 Code's own release feed. S3 Code has no
+ * GitHub releases, so the feed stands in for them; T3CODE_RELEASE_BASE_URL, when set, still picks
+ * another download host and leaves the GitHub release lookup to find versions.
+ */
+export function updateMirror(
+  document: ManagedPolicyDocument | undefined,
+  releaseBaseUrl: string | undefined,
+) {
+  return (
+    managedUpdateMirror(document) ??
+    (releaseBaseUrl?.trim()
+      ? undefined
+      : { organization: CLI_RELEASE_FEED_ORGANIZATION, feedUrl: CLI_RELEASE_FEED_URL })
+  );
 }
 
 /**

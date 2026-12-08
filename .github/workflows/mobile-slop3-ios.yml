@@ -3,8 +3,15 @@ name: Mobile slop3 iOS
 # This fork's own iOS build: the `slop3` profile in apps/mobile/eas.json, built on
 # EAS and uploaded to TestFlight. EAS holds the signing credentials; this job
 # only starts the build, so it needs no macOS runner.
+# Also run by release-slop3.yml as part of a full release.
 on:
   workflow_dispatch:
+    inputs:
+      submit:
+        description: Upload the finished build to TestFlight
+        type: boolean
+        default: true
+  workflow_call:
     inputs:
       submit:
         description: Upload the finished build to TestFlight

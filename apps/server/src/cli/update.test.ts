@@ -917,7 +917,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
     ),
   );
 
-  it.effect("suggests rerunning with --github-token when an unauthenticated release 404s", () =>
+  it.effect("says S3 Code's release feed has no build when a release 404s", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -961,10 +961,8 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
         ),
       );
 
-      assert.equal(
-        error.message,
-        "No release archive was found for t3@99.0.0. If it's behind auth, run `t3 update 99.0.0 --yes --github-token $(gh auth token)`.",
-      );
+      // S3 Code has no GitHub releases, so there is no token to suggest.
+      assert.equal(error.message, "S3 Code's update mirror has no t3@99.0.0 for this machine.");
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Architecture, "x64"),

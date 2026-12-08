@@ -8,6 +8,24 @@ export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITOR
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
 
+/**
+ * This fork's release feed (.github/workflows/release-slop3.yml), laid out like an update mirror:
+ * `latest*.yml` and desktop installers at the root, `t3-*` archives and `SHA256SUMS` under
+ * `v<version>/`. S3 Code has no GitHub releases, so downloads and update checks read it instead.
+ */
+export const CLI_RELEASE_FEED_URL = "https://downloads.bpafreereceipts.com/desktop";
+export const CLI_RELEASE_FEED_ORGANIZATION = "S3 Code";
+
+/** A file in the feed. Every `latest*.yml` names the same version, so any one tells the newest. */
+export function cliReleaseFeedUrl(fileName = "latest-mac.yml"): string {
+  return `${CLI_RELEASE_FEED_URL}/${fileName}`;
+}
+
+/** The `version:` of an electron-builder feed file, or undefined when it has none. */
+export function parseReleaseFeedVersion(body: string): string | undefined {
+  return /^version:\s*["']?([^"'\s]+)/m.exec(body)?.[1];
+}
+
 // Keep archive keys aligned with the Linux matrix, Windows ARM64 build, and cli_archive rows in release.yml,
 // and with the SSH runner's host check in packages/ssh/src/tunnel.ts.
 // Node single-executables do not support darwin-x64 and segfault at startup.
@@ -42,7 +60,7 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
   return `t3-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
-const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
+const CLI_RELEASE_DEFAULT_BASE_URL = CLI_RELEASE_FEED_URL;
 
 export function cliReleaseDownloadBaseUrl(
   version: string,
