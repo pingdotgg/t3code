@@ -296,7 +296,9 @@ export function SettingsThreadRowsRouteScreen() {
           ]}
           selected={rowType}
           onSelect={(value) => {
+            if (value === rowType) return;
             setFormKey(null);
+            setDragging(false);
             setRowType(value);
           }}
         />
@@ -463,6 +465,7 @@ export function SettingsThreadRowsRouteScreen() {
           footer={gt`Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows. A thread's status, such as Working or Done, shows in place of its time. With the time hidden, the status stays at the end of the top line.`}
         >
           <ThreadRowLayoutLanes
+            key={rowType}
             layout={layout}
             disabled={!ready}
             edit={edit}
