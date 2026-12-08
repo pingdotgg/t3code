@@ -152,7 +152,11 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
     if (!rowId) continue;
     for (const run of collectFindRuns(scope)) {
       const lengths: number[] = [];
-      for (const [index, offset] of findThreadSearchOccurrences(run.text, query, lengths).entries()) {
+      for (const [index, offset] of findThreadSearchOccurrences(
+        run.text,
+        query,
+        lengths,
+      ).entries()) {
         const range = findRunRange(run, offset, lengths[index]!);
         if (!range) continue;
         const occurrence = occurrenceByRowId.get(rowId) ?? 0;
