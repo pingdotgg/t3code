@@ -70,6 +70,8 @@ export interface HandoffExtra {
   readonly cwd?: string;
   readonly commit: string | null;
   readonly uncommitted: boolean;
+  /** Work outside the main thread's history that the peer can fetch from the remote. */
+  readonly pushedCommit?: string;
   readonly separateIndex?: boolean;
   readonly lfs?: boolean;
   readonly left?: string;
@@ -436,15 +438,13 @@ const make = Effect.gen(function* () {
     cwd: string,
     args: ReadonlyArray<string>,
     onRecord: (record: string) => void,
-    options: { readonly allowNonZeroExit?: boolean } = {},
+    options: { readonly env?: NodeJS.ProcessEnv } = {},
   ) =>
     Effect.suspend(() => {
       const decoder = new TextDecoder("utf-8");
       let partial = "";
       return git(cwd, args, {
-        ...(options.allowNonZeroExit === undefined
-          ? {}
-          : { allowNonZeroExit: options.allowNonZeroExit }),
+        ...options,
         onStdoutChunk: (chunk) => {
           const text = partial + decoder.decode(chunk, { stream: true });
           const parts = text.split("\0");
@@ -476,7 +476,7 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.as(gitlinks));
     });
 
-  const listIndexGitlinks = (repoRoot: string) =>
+  const listIndexGitlinks = (repoRoot: string, env: NodeJS.ProcessEnv) =>
     Effect.suspend(() => {
       const staged = new Map<string, string>();
       const unmerged = new Set<string>();
@@ -499,6 +499,7 @@ const make = Effect.gen(function* () {
           if (stage !== "0") unmerged.add(entryPath);
           else staged.set(entryPath, sha);
         },
+        { env },
       ).pipe(Effect.map(() => ({ staged, unmerged: [...unmerged].sort(), flagged })));
     });
 
@@ -1082,22 +1083,9 @@ const make = Effect.gen(function* () {
     readonly env: NodeJS.ProcessEnv;
   }) {
     const { topLevel, tip, indexPath } = input;
-    const indexGitlinks = yield* listIndexGitlinks(topLevel);
-    if (indexGitlinks.unmerged.length > 0) {
-      return yield* new HandoffGitStepError({
-        step: "status",
-        detail: `Submodule ${indexGitlinks.unmerged.join(", ")} has merge conflicts. Resolve them, then move again.`,
-      });
-    }
     const forceAddedPathsFile = `${indexPath}-force-added`;
     return yield* Effect.gen(function* () {
       const env = { ...input.env, GIT_INDEX_FILE: indexPath, ...IDENTITY };
-      const forceAdded: Array<string> = [];
-      yield* streamNullRecords(
-        topLevel,
-        ["ls-files", "-z", "--cached", "--ignored", "--exclude-standard", "--full-name"],
-        (entry) => forceAdded.push(entry),
-      );
       const tipTree = yield* out(topLevel, ["rev-parse", `${tip}^{tree}`]);
       const userIndex = yield* outPath(topLevel, [
         "rev-parse",
@@ -1113,10 +1101,26 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError((cause) => new HandoffGitStepError({ step: "index", cause })),
       );
+      yield* (
+        stat
+          ? fileSystem.copyFile(userIndex, indexPath)
+          : fileSystem.remove(indexPath, { force: true })
+      ).pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "index", cause })));
+      const indexGitlinks = yield* listIndexGitlinks(topLevel, env);
+      if (indexGitlinks.unmerged.length > 0) {
+        return yield* new HandoffGitStepError({
+          step: "status",
+          detail: `Submodule ${indexGitlinks.unmerged.join(", ")} has merge conflicts. Resolve them, then move again.`,
+        });
+      }
+      const forceAdded: Array<string> = [];
+      yield* streamNullRecords(
+        topLevel,
+        ["ls-files", "-z", "--cached", "--ignored", "--exclude-standard", "--full-name"],
+        (entry) => forceAdded.push(entry),
+        { env },
+      );
       if (stat) {
-        yield* fileSystem
-          .copyFile(userIndex, indexPath)
-          .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "index", cause })));
         const written = yield* git(topLevel, [...NO_HOOKS_ARGS, "write-tree"], {
           env,
           allowNonZeroExit: true,
@@ -1280,16 +1284,22 @@ const make = Effect.gen(function* () {
       env: yield* noHooksEnvFor(topLevel),
     });
     const commit = taken.snapshot;
-    const lacking = yield* out(main.topLevel, [
-      "rev-list",
-      "-n",
-      "1",
-      commit,
-      "--not",
-      main.snapshot,
-      ...(main.remote === null ? [] : [`--remotes=${main.remote}`]),
-    ]);
-    if (lacking === "") return nothing;
+    if (!taken.uncommitted) {
+      if (yield* ok(main.topLevel, ["merge-base", "--is-ancestor", commit, main.snapshot])) {
+        return nothing;
+      }
+      if (main.remote !== null) {
+        const unpushed = yield* out(main.topLevel, [
+          "rev-list",
+          "-n",
+          "1",
+          commit,
+          "--not",
+          `--remotes=${main.remote}`,
+        ]);
+        if (unpushed === "") return { ...nothing, pushedCommit: commit };
+      }
+    }
     const lfs = yield* requireLfsOnRemote(topLevel, tip, main.remote, [
       taken.tipTree,
       taken.indexTree,
@@ -2108,21 +2118,52 @@ const make = Effect.gen(function* () {
       const branch = yield* repoLocks.withLock(
         resolvedCommonDir,
         Effect.gen(function* () {
-          for (const extra of extras) {
-            const ref = `refs/heads/${extra.branch}`;
+          // A returning subagent branch follows the same fast-forward and rollback rules
+          // as the thread's own branch. A matching branch already checked out stays there.
+          let targetBranch = input.branch;
+          const branches = [
+            ...extras,
+            ...(input.branch === null ? [] : [{ branch: input.branch, commit: input.tip }]),
+          ];
+          const checkedOut = new Set<string>();
+          if (branches.length > 0) {
+            yield* streamNullRecords(
+              repoRoot,
+              ["worktree", "list", "--porcelain", "-z"],
+              (field) => {
+                if (field.startsWith("branch ")) checkedOut.add(field.slice(7));
+              },
+            );
+          }
+          for (const { branch: name, commit } of branches) {
+            const ref = `refs/heads/${name}`;
             const existing = yield* git(repoRoot, ["rev-parse", "--verify", "--quiet", ref], {
               allowNonZeroExit: true,
             });
-            // A retry finds the branch it made; anything else under that name is left alone.
-            if (existing.exitCode === 0 && existing.stdout.trim() === extra.commit) continue;
+            const previous = existing.exitCode === 0 ? existing.stdout.trim() : null;
+            if (checkedOut.has(ref)) {
+              if (previous !== commit)
+                return yield* new HandoffBranchCheckedOutError({ branch: name });
+              if (name === targetBranch) targetBranch = null;
+              continue;
+            }
+            if (previous === commit) continue;
+            if (
+              previous !== null &&
+              !(yield* ok(repoRoot, ["merge-base", "--is-ancestor", previous, commit]))
+            ) {
+              return yield* new HandoffBranchDivergedError({ branch: name });
+            }
+            // Register undo only for a successful compare-and-swap. A later change wins.
+            const restore = previous === null ? ["-d", ref, commit] : [ref, previous, commit];
             yield* Effect.uninterruptible(
-              git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ref, extra.commit, ""], {
+              git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ref, commit, previous ?? ""], {
                 env: noHooksEnv,
               }).pipe(
                 Effect.tap(() =>
                   Effect.sync(() => {
                     undo.push(
-                      git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", ref, extra.commit], {
+                      git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ...restore], {
                         env: noHooksEnv,
                       }).pipe(Effect.ignore),
                     );
@@ -2130,65 +2171,6 @@ const make = Effect.gen(function* () {
                 ),
               ),
             );
-          }
-          // The branch here may only move forward to the tip, and only when no
-          // checkout has it, so nobody's work is overwritten.
-          let targetBranch = input.branch;
-          if (targetBranch !== null) {
-            const ref = `refs/heads/${targetBranch}`;
-            const existing = yield* git(repoRoot, ["rev-parse", "--verify", "--quiet", ref], {
-              allowNonZeroExit: true,
-            });
-            if (existing.exitCode === 0) {
-              const current = existing.stdout.trim();
-              const worktrees = yield* git(repoRoot, ["worktree", "list", "--porcelain"]);
-              const checkedOut = worktrees.stdout
-                .split("\n")
-                .some((line) => line === `branch ${ref}`);
-              if (checkedOut && current !== input.tip) {
-                return yield* new HandoffBranchCheckedOutError({ branch: targetBranch });
-              }
-              if (current !== input.tip) {
-                if (!(yield* ok(repoRoot, ["merge-base", "--is-ancestor", current, input.tip]))) {
-                  return yield* new HandoffBranchDivergedError({ branch: targetBranch });
-                }
-                // Compare-and-swap and undo registration run uninterruptibly so rollback only fires
-                // if this update-ref actually moved the branch.
-                yield* Effect.uninterruptible(
-                  git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ref, input.tip, current], {
-                    env: noHooksEnv,
-                  }).pipe(
-                    Effect.tap(() =>
-                      Effect.sync(() => {
-                        undo.push(
-                          git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ref, current, input.tip], {
-                            env: noHooksEnv,
-                          }).pipe(Effect.ignore),
-                        );
-                      }),
-                    ),
-                  ),
-                );
-              }
-              if (checkedOut) targetBranch = null;
-            } else {
-              // Only while it is still the tip: a branch someone moved on since keeps their commits.
-              yield* Effect.uninterruptible(
-                git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ref, input.tip, ""], {
-                  env: noHooksEnv,
-                }).pipe(
-                  Effect.tap(() =>
-                    Effect.sync(() => {
-                      undo.push(
-                        git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", ref, input.tip], {
-                          env: noHooksEnv,
-                        }).pipe(Effect.ignore),
-                      );
-                    }),
-                  ),
-                ),
-              );
-            }
           }
           // The removal below is forced, so it must never meet a checkout that was already there.
           if (yield* fileSystem.exists(input.worktreePath).pipe(Effect.orElseSucceed(() => true))) {

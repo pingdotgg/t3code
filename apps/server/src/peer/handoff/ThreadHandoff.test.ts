@@ -691,24 +691,34 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         parentThreadId: threadId,
         taskId: stopped!.id,
       });
-      // Older reports together exceed the provider history budget.
+      // The newest result alone exceeds one report chunk. Older reports exhaust both budgets.
+      const newest = "結果".repeat(3900) + " NEWEST_RESULT";
       yield* a.sink.write({
-        events: Array.from({ length: 8 }, (_, index) => ({
-          type: "subagent.updated" as const,
-          threadId,
-          id: EventId.make(`event:report:${index}`),
-          occurredAt: stopped!.updatedAt,
-          payload: {
-            ...stopped!,
-            id: NodeId.make(`node:report:${index}`),
-            childThreadId: null,
-            startedAt: null,
-            origin: "provider_native" as const,
-            status: "completed" as const,
-            prompt: "Check the log",
-            result: "LOG_RESULT " + "x".repeat(7900),
+        events: [
+          {
+            type: "subagent.updated",
+            threadId,
+            id: EventId.make("event:report:latest"),
+            occurredAt: stopped!.updatedAt,
+            payload: { ...stopped!, startedAt: stopped!.updatedAt, result: newest },
           },
-        })),
+          ...Array.from({ length: 21 }, (_, index) => ({
+            type: "subagent.updated" as const,
+            threadId,
+            id: EventId.make(`event:report:${index}`),
+            occurredAt: stopped!.updatedAt,
+            payload: {
+              ...stopped!,
+              id: NodeId.make(`node:report:${index}`),
+              childThreadId: null,
+              startedAt: null,
+              origin: "provider_native" as const,
+              status: "completed" as const,
+              prompt: `Check log ${index} for retries`,
+              result: `LOG_RESULT ${index} found retries ` + "x".repeat(7900),
+            },
+          })),
+        ],
       });
       yield* a.handoff.start({ threadId, environmentId: box.environmentId });
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
@@ -726,6 +736,10 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       expect(first?.text).toContain("LFS endpoint already trusted on this machine");
       expect(first?.text).toContain("LOG_RESULT");
       expect(first?.text).toContain("SUBAGENT_TASK");
+      expect(first?.text).toContain("NEWEST_RESULT");
+      const history = there.messages.map((message) => message.text).join("\n");
+      expect(history).toContain("Check log 0 for retries");
+      expect(history).toContain("LOG_RESULT 0 found retries");
       expect(reports?.text).toContain(`here as the branch ${branch}, whose last commit holds`);
       expect((yield* git(boxRepo, ["show", `${branch}:bisect.md`])).trim()).toBe(
         "# first bad commit",

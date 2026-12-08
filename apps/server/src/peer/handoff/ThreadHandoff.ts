@@ -150,6 +150,20 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
     cause,
   });
 
+const checkoutReport = (moved: HandoffGit.HandoffExtra | undefined) => {
+  if (moved === undefined) return undefined;
+  if (moved.pushedCommit) return `Its work is on the remote at commit ${moved.pushedCommit}.`;
+  if (moved.left) return `The work in its own checkout stayed on that machine. ${moved.left}`;
+  if (moved.commit === null) return undefined;
+  const where = `The work from its own checkout is here as the branch ${moved.branch}`;
+  if (moved.separateIndex) {
+    return `${where}. Its last commit holds the working tree and its parent holds the staged version.`;
+  }
+  return moved.uncommitted
+    ? `${where}, whose last commit holds what was uncommitted when the thread moved.`
+    : `${where}.`;
+};
+
 // History selection keeps or drops whole messages. Keep the branch inventory newest
 // and split on report boundaries so long reports cannot crowd out every other one.
 const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
@@ -324,11 +338,23 @@ const make = Effect.gen(function* () {
       (subagent) =>
         (subagent.childThreadId === null
           ? Effect.undefined
-          : threads.getThreadRecords(subagent.childThreadId, []).pipe(
-              Effect.map((records) => records.thread),
-              Effect.orElseSucceed(() => undefined),
-            )
-        ).pipe(Effect.map((child) => ({ subagent, child }))),
+          : threads
+              .getThreadRecords(
+                subagent.childThreadId,
+                subagent.result?.trim() ? [] : ["messages"],
+                {
+                  messageRoles: ["assistant"],
+                  recentMessageLimit: 1,
+                },
+              )
+              .pipe(Effect.orElseSucceed(() => undefined))
+        ).pipe(
+          Effect.map((records) => ({
+            subagent,
+            child: records?.thread,
+            last: records?.messages?.at(-1)?.text.trim().slice(0, MAX_SUBAGENT_REPORT_CHARS),
+          })),
+        ),
       { concurrency: 8 },
     );
     return { listed, unlisted: subagents.length - listed.length };
@@ -339,10 +365,10 @@ const make = Effect.gen(function* () {
    * own checkouts is now. They stay here, and the agent that continues there cannot ask this
    * machine for them.
    */
-  const subagentReports = Effect.fn("ThreadHandoff.subagentReports")(function* (
+  const subagentReports = (
     { listed, unlisted }: Effect.Success<ReturnType<typeof subagentsOf>>,
     extras: ReadonlyArray<HandoffGit.HandoffExtra>,
-  ) {
+  ) => {
     if (listed.length === 0 && extras.length === 0) return [];
     const work = new Map(extras.map((extra) => [extra.cwd, extra]));
     let budget = MAX_SUBAGENT_REPORTS_CHARS;
@@ -350,55 +376,29 @@ const make = Effect.gen(function* () {
     let unfit = 0;
     const sections: Array<string> = [];
     // Newest first: when there are too many to carry in full, the older ones keep one line.
-    for (const { subagent, child } of listed.toReversed()) {
+    for (const { subagent, child, last } of listed.toReversed()) {
       const moved = child?.worktreePath == null ? undefined : work.get(child.worktreePath);
       const heading = `${(subagent.title ?? child?.title ?? "Subagent").slice(0, 200)} (${subagent.status})`;
-      const where =
-        moved === undefined
-          ? undefined
-          : moved.commit !== null
-            ? `The work from its own checkout is here as the branch ${moved.branch}${
-                moved.separateIndex
-                  ? ". Its last commit holds the working tree and its parent holds the staged version."
-                  : moved.uncommitted
-                    ? ", whose last commit holds what was uncommitted when the thread moved."
-                    : "."
-              }`
-            : moved.left === undefined
-              ? undefined
-              : `The work in its own checkout stayed on that machine. ${moved.left}`;
-      if (budget <= 0) {
-        const line = `- ${heading}${where === undefined ? "" : ` ${where}`}`;
-        if (listing + line.length > MAX_SUBAGENT_LISTING_CHARS) {
-          unfit += 1;
-          continue;
-        }
-        listing += line.length + 2;
-        sections.push(line);
+      const where = checkoutReport(moved);
+      const task = subagent.prompt.trim();
+      const said =
+        subagent.result?.trim() || last || subagent.progress?.trim() || "It reported nothing.";
+      const section =
+        budget > 0
+          ? [
+              `## ${heading}`,
+              `Task: ${task.slice(0, 2_000)}`,
+              ...(where === undefined ? [] : [where]),
+              said.slice(0, MAX_SUBAGENT_REPORT_CHARS),
+            ].join("\n\n")
+          : [`- ${heading}`, `Task: ${task.slice(0, 100)}`, `Report: ${said.slice(0, 160)}`, where]
+              .filter(Boolean)
+              .join(" ")
+              .replace(/\s+/g, " ");
+      if (listing + section.length > MAX_SUBAGENT_LISTING_CHARS) {
+        unfit++;
         continue;
       }
-      const last =
-        subagent.result?.trim() || subagent.childThreadId === null
-          ? undefined
-          : yield* threads
-              .getThreadRecords(subagent.childThreadId, ["messages"], {
-                messageRoles: ["assistant"],
-                recentMessageLimit: 1,
-              })
-              .pipe(
-                Effect.map((records) => records.messages.at(-1)?.text),
-                Effect.orElseSucceed(() => undefined),
-              );
-      const said =
-        [subagent.result, last, subagent.progress].find(
-          (text) => text != null && text.trim() !== "",
-        ) ?? "It reported nothing.";
-      const section = [
-        `## ${heading}`,
-        `Task: ${subagent.prompt.trim().slice(0, 2_000)}`,
-        ...(where === undefined ? [] : [where]),
-        said.trim().slice(0, MAX_SUBAGENT_REPORT_CHARS),
-      ].join("\n\n");
       budget -= section.length;
       listing += section.length + 2;
       sections.push(section);
@@ -425,8 +425,8 @@ const make = Effect.gen(function* () {
       ...(unlisted + unfit > 0 ? [`${unlisted + unfit} earlier subagents are not listed.`] : []),
     ].join("\n\n");
     const inventory = names.length > 4_000 ? branches.map((branch) => `- ${branch}`) : [];
-    return reportMessages(summary, [...inventory, ...missing, ...sections]);
-  });
+    return reportMessages(summary, [...sections, ...missing, ...inventory]);
+  };
 
   const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
     threads
@@ -664,7 +664,7 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: yield* conversation(threadId, yield* subagentReports(subagents, extras)),
+        messages: yield* conversation(threadId, subagentReports(subagents, extras)),
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(packed === undefined || attachmentId === undefined

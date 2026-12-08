@@ -1296,7 +1296,10 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         });
         const third = path.join(root, "third");
         yield* sh(root, ["clone", "--quiet", path.join(root, "origin.git"), third]);
-        yield* handoff.apply({
+        // A previous visit left this branch at an ancestor of the arriving work.
+        yield* sh(third, ["branch", branch, "main"]);
+        const previous = yield* sh(third, ["rev-parse", branch]);
+        const returned = yield* handoff.apply({
           repoRoot: third,
           worktreePath: path.join(root, "third-worktree"),
           handoffId: "onward",
@@ -1307,6 +1310,8 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           extras: [{ branch, commit: onward.extras[0]!.commit! }],
         });
         assert.equal(yield* sh(third, ["show", `${branch}:scratch.txt`]), "half done");
+        yield* returned.undo;
+        assert.equal(yield* sh(third, ["rev-parse", branch]), previous);
 
         // A name outside the move's own prefix is refused, and undo takes the branch back out.
         const refused = yield* Effect.flip(
@@ -1330,12 +1335,16 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* fileSystem.writeFileString(path.join(idle, "index.md"), "staged only");
         yield* sh(idle, ["add", "index.md"]);
         yield* fileSystem.remove(path.join(idle, "index.md"));
+        yield* fileSystem.remove(path.join(busy, "scratch.txt"));
+        yield* sh(busy, ["push", "--quiet", "origin", "HEAD"]);
         const staged = yield* handoff.pack({
           cwd: laptop,
           handoffId: "staged-child",
           outDir,
-          extras: [{ cwd: idle, branch }],
+          extras: [{ cwd: idle, branch: "t3code/moved/hsub/2-idle" }, isolated],
         });
+        assert.isNull(staged.extras[1]?.commit);
+        assert.equal(staged.extras[1]?.pushedCommit, yield* sh(busy, ["rev-parse", "HEAD"]));
         assert.isTrue(staged.extras[0]?.separateIndex);
         assert.equal(
           yield* sh(laptop, ["show", `${staged.extras[0]!.commit}^:index.md`]),
