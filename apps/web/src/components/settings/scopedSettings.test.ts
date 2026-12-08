@@ -154,6 +154,7 @@ describe("scoped settings writes", () => {
             worktreeOnMerge: true,
             worktreeUnchanged: false,
             worktreeKeepWhen: "uncommitted-changes",
+            worktreeSubagentSettledAfterHours: null,
           },
         },
       },
@@ -179,6 +180,7 @@ describe("scoped settings writes", () => {
         worktreeOnMerge: true,
         worktreeUnchanged: false,
         worktreeKeepWhen: "uncommitted-changes",
+        worktreeSubagentSettledAfterHours: null,
       },
       {
         worktreeAfterDays: null,
@@ -187,6 +189,59 @@ describe("scoped settings writes", () => {
         worktreeOnMerge: false,
         worktreeUnchanged: false,
         worktreeKeepWhen: "uncommitted-changes",
+        worktreeSubagentSettledAfterHours: null,
+      },
+    ]);
+  });
+
+  it("mirrors a standalone subagent worktree retention patch into worktreeCleanup", () => {
+    const custom = environment("Laptop", {
+      settings: {
+        worktreeCleanup: {
+          mode: "custom",
+          rules: {
+            worktreeAfterDays: 12,
+            worktreeSettledAfterDays: null,
+            worktreeOnDelete: true,
+            worktreeOnMerge: true,
+            worktreeUnchanged: false,
+            worktreeKeepWhen: "uncommitted-changes",
+            worktreeSubagentSettledAfterHours: null,
+          },
+        },
+      },
+    });
+    const disabled = environment("Server", {
+      settings: { worktreeCleanup: { mode: "off" } },
+    });
+    const targets = [custom, disabled];
+    const plan = planScopedSettingsPatch(all, targets, {
+      storageCleanup: { worktreeSubagentSettledAfterHours: 2 },
+    });
+    const policies = plan.serverWrites.map((write, index) =>
+      resolveWorktreeCleanup(
+        applyServerSettingsPatch(targets[index]!.serverConfig!.settings, write.patch),
+        null,
+      ),
+    );
+    expect(policies).toEqual([
+      {
+        worktreeAfterDays: 12,
+        worktreeSettledAfterDays: null,
+        worktreeOnDelete: true,
+        worktreeOnMerge: true,
+        worktreeUnchanged: false,
+        worktreeKeepWhen: "uncommitted-changes",
+        worktreeSubagentSettledAfterHours: 2,
+      },
+      {
+        worktreeAfterDays: null,
+        worktreeSettledAfterDays: null,
+        worktreeOnDelete: false,
+        worktreeOnMerge: false,
+        worktreeUnchanged: false,
+        worktreeKeepWhen: "uncommitted-changes",
+        worktreeSubagentSettledAfterHours: 2,
       },
     ]);
   });
@@ -324,6 +379,7 @@ describe("scoped settings writes", () => {
                 worktreeOnMerge: true,
                 worktreeUnchanged: false,
                 worktreeKeepWhen: "uncommitted-changes",
+                worktreeSubagentSettledAfterHours: null,
               },
             },
           },
@@ -355,6 +411,7 @@ describe("scoped settings writes", () => {
               worktreeOnMerge: true,
               worktreeUnchanged: false,
               worktreeKeepWhen: "uncommitted-changes",
+              worktreeSubagentSettledAfterHours: null,
             },
           },
         },
@@ -370,6 +427,7 @@ describe("scoped settings writes", () => {
               worktreeOnMerge: false,
               worktreeUnchanged: false,
               worktreeKeepWhen: "uncommitted-changes",
+              worktreeSubagentSettledAfterHours: null,
             },
           },
         },

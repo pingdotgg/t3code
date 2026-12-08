@@ -467,6 +467,7 @@ function CleanupSection() {
     const enabled = (rules: WorktreeCleanupRules) =>
       rules.worktreeAfterDays !== null ||
       rules.worktreeSettledAfterDays !== null ||
+      rules.worktreeSubagentSettledAfterHours !== null ||
       rules.worktreeOnMerge ||
       rules.worktreeOnDelete ||
       rules.worktreeUnchanged;

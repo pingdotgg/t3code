@@ -299,12 +299,14 @@ describe("resolveWorktreeCleanup", () => {
         worktreeKeepWhen: "any-local-files",
         worktreeOnDelete: true,
         logsAfterDays: 3,
+        worktreeSubagentSettledAfterHours: 6,
       },
     });
     const inherited = resolveWorktreeCleanup(machine, projectId);
     expect(inherited).toMatchObject({
       worktreeSettledAfterDays: 2,
       worktreeKeepWhen: "any-local-files",
+      worktreeSubagentSettledAfterHours: 6,
     });
     const off = applyServerSettingsPatch(machine, {
       projectSettingsOverrides: {
@@ -318,6 +320,7 @@ describe("resolveWorktreeCleanup", () => {
       worktreeOnMerge: false,
       worktreeUnchanged: false,
       worktreeKeepWhen: "any-local-files",
+      worktreeSubagentSettledAfterHours: null,
     });
     expect(resolveWorktreeCleanup(off, otherProjectId)).toEqual(inherited);
     const custom = applyServerSettingsPatch(off, {
@@ -325,13 +328,19 @@ describe("resolveWorktreeCleanup", () => {
         [projectId]: {
           worktreeCleanup: {
             mode: "custom",
-            rules: { ...inherited, worktreeAfterDays: 15, worktreeSettledAfterDays: 0 },
+            rules: {
+              ...inherited,
+              worktreeAfterDays: 15,
+              worktreeSettledAfterDays: 0,
+              worktreeSubagentSettledAfterHours: 0,
+            },
           },
         },
       },
     });
     expect(resolveWorktreeCleanup(custom, projectId).worktreeAfterDays).toBe(15);
     expect(resolveWorktreeCleanup(custom, projectId).worktreeSettledAfterDays).toBe(0);
+    expect(resolveWorktreeCleanup(custom, projectId).worktreeSubagentSettledAfterHours).toBe(0);
     expect(resolveWorktreeCleanup(custom, otherProjectId)).toEqual(inherited);
     expect(custom.storageCleanup.logsAfterDays).toBe(3);
     const reset = applyServerSettingsPatch(custom, {
@@ -343,7 +352,12 @@ describe("resolveWorktreeCleanup", () => {
   });
   it("completes partial machine custom rules and preserves them across edits", () => {
     const initial = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      storageCleanup: { worktreeAfterDays: 8, worktreeSettledAfterDays: 0, worktreeOnDelete: true },
+      storageCleanup: {
+        worktreeAfterDays: 8,
+        worktreeSettledAfterDays: 0,
+        worktreeOnDelete: true,
+        worktreeSubagentSettledAfterHours: 2,
+      },
     });
     const custom = applyServerSettingsPatch(initial, {
       worktreeCleanup: { mode: "custom", rules: { worktreeOnMerge: true } },
@@ -358,6 +372,7 @@ describe("resolveWorktreeCleanup", () => {
       worktreeOnMerge: true,
       worktreeUnchanged: false,
       worktreeKeepWhen: "uncommitted-changes",
+      worktreeSubagentSettledAfterHours: 2,
     });
     expect(
       resolveWorktreeCleanup(applyServerSettingsPatch(edited, { worktreeCleanup: null }), null)

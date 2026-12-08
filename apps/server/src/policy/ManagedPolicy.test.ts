@@ -126,6 +126,12 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             ...base,
             settings: { "storageCleanup.worktreeAfterDays": { value: 7, locked: true } },
           }),
+          JSON.stringify({
+            ...base,
+            settings: {
+              "storageCleanup.worktreeSubagentSettledAfterHours": { value: 2, locked: true },
+            },
+          }),
           // An instance's own variables, home paths, and setup mode would override the lock.
           JSON.stringify({
             ...base,
@@ -159,16 +165,17 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             Effect.map((error) => error.reason),
           ),
       );
-      assert.lengthOf(reasons, 14);
+      assert.lengthOf(reasons, 15);
       assert.include(reasons[3], "storageCleanup.logsAfterDayz");
       assert.include(reasons[6], "adds entries users could not remove");
       assert.include(reasons[7], "adds entries users could not remove");
       assert.include(reasons[8], 'manage "defaultModelSelection" as a whole');
       assert.include(reasons[9], 'manage "idleCompaction" instead');
       assert.include(reasons[10], 'lock "worktreeCleanup" too');
-      assert.include(reasons[11], 'lock "providerInstances.codex" as a whole');
-      assert.include(reasons[12], "holds a credential");
-      assert.include(reasons[13], "a policy cannot override");
+      assert.include(reasons[11], 'lock "worktreeCleanup" too');
+      assert.include(reasons[12], 'lock "providerInstances.codex" as a whole');
+      assert.include(reasons[13], "holds a credential");
+      assert.include(reasons[14], "a policy cannot override");
     }),
   );
 

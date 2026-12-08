@@ -141,6 +141,7 @@ describe("serverSettings helpers", () => {
       logsAfterDays: 30,
       cloudMachinesAfterDays: 1,
       subagentChatsAfterDays: null,
+      worktreeSubagentSettledAfterHours: null,
     });
   });
 
