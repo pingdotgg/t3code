@@ -44,6 +44,7 @@ import { cn, randomUUID } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { observeResize } from "~/lib/observeResize";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
@@ -415,6 +416,9 @@ export function McpAppFrameView(props: {
           input: { ...input, name, arguments: args },
         });
         if (result._tag !== "Success") throw commandFailure(result);
+        if (!info.value.readOnly) {
+          appAtomRegistry.update(mcpAppEnvironment.appChanges(environmentId), (count) => count + 1);
+        }
         return result.value;
       },
       readResource: async ({ uri }) => {

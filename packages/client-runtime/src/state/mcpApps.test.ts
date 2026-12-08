@@ -114,7 +114,15 @@ const makeHarness = Effect.fn("McpAppsTest.makeHarness")(function* (
     Effect.sync(() => registry.dispose()),
   );
   const pages = (environmentId: EnvironmentId) => atoms.pages({ environmentId, input: {} });
-  return { registry, settings, pages, calls: (id: EnvironmentId) => calls.get(id) ?? 0 };
+  const appChanged = (environmentId: EnvironmentId) =>
+    registry.update(atoms.appChanges(environmentId), (count) => count + 1);
+  return {
+    registry,
+    settings,
+    pages,
+    appChanged,
+    calls: (id: EnvironmentId) => calls.get(id) ?? 0,
+  };
 });
 
 const settled = (
@@ -184,6 +192,28 @@ it.effect("re-lists after a settings change and drops the answer that change out
       AsyncResult.value(harness.registry.get(harness.pages(ALPHA))),
       Option.some(ready("after-change")),
     );
+    assert.strictEqual(harness.calls(ALPHA), 2);
+    unmount();
+  }).pipe(Effect.scoped),
+);
+
+it.effect("re-lists an environment's rows after one of its apps changes something", () =>
+  Effect.gen(function* () {
+    const harness = yield* makeHarness((environmentId, call) =>
+      Effect.succeed(ready(`${environmentId}-${call}`)),
+    );
+    const unmount = harness.registry.mount(harness.pages(ALPHA));
+    assert.deepStrictEqual(
+      yield* settled(harness.registry, harness.pages(ALPHA)),
+      ready("alpha-1"),
+    );
+    harness.appChanged(ALPHA);
+    assert.deepStrictEqual(
+      yield* settled(harness.registry, harness.pages(ALPHA)),
+      ready("alpha-2"),
+    );
+    harness.appChanged(BETA);
+    yield* Effect.yieldNow;
     assert.strictEqual(harness.calls(ALPHA), 2);
     unmount();
   }).pipe(Effect.scoped),
