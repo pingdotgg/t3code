@@ -76,6 +76,7 @@ export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/Defe
   defaultValue: () => false,
 });
 
+/** True inside a `checkProvider` the user asked for explicitly: drivers bypass cached account state. */
 export const FreshProviderCheck = Context.Reference<boolean>("t3/provider/FreshProviderCheck", {
   defaultValue: () => false,
 });

@@ -3279,7 +3279,7 @@ it.layer(
           loginExpiresAt: "2100-01-01T00:00:00.000Z",
         },
         message:
-          "The cause is unknown. Claude Code reports that the saved sign-in expires at 2100-01-01T00:00:00.000Z.",
+          "could not use it to start a session. The saved sign-in expires at 2100-01-01T00:00:00.000Z.",
       },
     ])("explains why Claude initialization sees no sign-in: $message", ({ cli, message }) =>
       Effect.gen(function* () {

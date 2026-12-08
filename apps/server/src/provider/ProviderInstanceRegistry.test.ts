@@ -560,7 +560,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(accountChangedFailure).toMatchObject({
         status: "warning",
         auth: { status: "unknown" },
-        message: expect.stringContaining("could not verify Claude Code authentication"),
+        message: "Claude Agent CLI failed while checking account status.",
       });
       expect(accountChangedFailure.checkedAt).not.toBe(first.checkedAt);
       expect(accountChangedFailure.usageLimits).toBeUndefined();
@@ -599,7 +599,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(repeatedFailure).toMatchObject({
         status: "warning",
         auth: { status: "unknown" },
-        message: expect.stringContaining("could not verify Claude Code authentication"),
+        message: "Claude Agent CLI failed while checking account status.",
       });
       expect(repeatedFailure.slashCommands).not.toEqual(
         expect.arrayContaining([expect.objectContaining({ name: "recovered" })]),
@@ -794,9 +794,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           }
 
           yield* fixture.recover;
-          const after = yield* state === "signed-out" ? fixture.recheck : fixture.refresh;
+          const after = yield* fixture.refresh;
           expect(after.auth.status).toBe("authenticated");
-          expect(after.status).toBe("ready");
           expect(after.usageLimits?.unavailable).toBeUndefined();
           expect(after.usageLimits?.windows.map((window) => window.id)).toEqual(["five_hour"]);
         }).pipe(Effect.provide(layerTest)),

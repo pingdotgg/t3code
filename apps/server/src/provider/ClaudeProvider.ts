@@ -45,7 +45,11 @@ import {
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
 import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
-import { hasClaudeManagedMcpConfig, makeClaudeEnvironment } from "./Drivers/ClaudeHome.ts";
+import {
+  claudeLoginConfiguration,
+  hasClaudeManagedMcpConfig,
+  makeClaudeEnvironment,
+} from "./Drivers/ClaudeHome.ts";
 import {
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
@@ -225,6 +229,7 @@ const CAPABILITIES_PROBE_TIMEOUT_MS = 25_000;
 // Native CLI startup on Windows can exceed the shared probe deadline.
 const CLAUDE_VERSION_CHECK_TIMEOUT_MS = 20_000;
 const CLAUDE_AUTH_STATUS_TIMEOUT_MS = 5_000;
+const CLAUDE_AUTH_STATUS_MAX_STDOUT_BYTES = 64 * 1024;
 const ClaudeAuthStatus = Schema.fromJsonString(
   Schema.Struct({
     loggedIn: Schema.Boolean,
@@ -817,19 +822,6 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const slashCommands = [COMPACT_SLASH_COMMAND, ...(capabilities?.slashCommands ?? [])];
   const dedupedSlashCommands = dedupeSlashCommands(slashCommands);
 
-  const authRecovery = Effect.gen(function* () {
-    const hostname = yield* HostProcess.Hostname;
-    const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment);
-    const configHint = claudeEnvironment.CLAUDE_CONFIG_DIR
-      ? " Use the same CLAUDE_CONFIG_DIR as this provider."
-      : "";
-    const binaryHint =
-      claudeSettings.binaryPath === "claude"
-        ? ""
-        : " Use the executable configured for this provider in place of claude.";
-    return `On ${hostname}, run \`claude auth login\` as the user running T3 Code.${binaryHint}${configHint} Then select Recheck authentication.`;
-  });
-
   if (!capabilities) {
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
@@ -844,7 +836,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         version: parsedVersion,
         status: "warning",
         auth: { status: "unknown" },
-        message: `${probeFailure && Cause.isTimeoutError(probeFailure) ? "Claude Code timed out during the authentication check." : "T3 Code could not verify Claude Code authentication."} The cause is unknown. ${yield* authRecovery}`,
+        message: probeFailure
+          ? Cause.isTimeoutError(probeFailure)
+            ? `Timed out after ${resolveProviderProbeTimeoutMs("claude", CAPABILITIES_PROBE_TIMEOUT_MS, resolvedEnvironment) / 1_000}s while checking Claude account status.`
+            : "Claude Agent CLI failed while checking account status."
+          : "Could not verify Claude authentication status from initialization result.",
       },
     });
   }
@@ -861,7 +857,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       ["auth", "status", "--json"],
       providerProbeEnvironment(resolvedEnvironment),
       cwd,
-      64 * 1024,
+      CLAUDE_AUTH_STATUS_MAX_STDOUT_BYTES,
     ).pipe(Effect.timeout(CLAUDE_AUTH_STATUS_TIMEOUT_MS), Effect.option);
     const authStatus = cli.pipe(
       Option.filter(({ code }) => code === 0 || code === 1),
@@ -873,16 +869,27 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       : undefined;
     const expired = expiresAt && DateTime.toEpochMillis(expiresAt) <= DateTime.toEpochMillis(now);
     const reason = expired
-      ? `Claude Code reported that the saved sign-in expired at ${DateTime.formatIso(expiresAt)}.`
+      ? `Claude Code's saved sign-in expired at ${DateTime.formatIso(expiresAt)}.`
       : reported?.loggedIn
-        ? "The Claude Code CLI reports a sign-in, but Claude Code could not use it when T3 Code initialized a session. The cause is unknown."
+        ? "Claude Code reports a sign-in, but could not use it to start a session."
         : reported?.authMethod === "none"
-          ? "Claude Code reported no sign-in on this host. It did not report why."
-          : "Claude Code reported no usable sign-in. The check could not tell whether the login is missing or expired.";
+          ? "Claude Code has no sign-in on this host."
+          : "Claude Code has no usable sign-in.";
     const expiration =
       expiresAt && !expired
-        ? ` Claude Code reports that the saved sign-in expires at ${DateTime.formatIso(expiresAt)}.`
+        ? ` The saved sign-in expires at ${DateTime.formatIso(expiresAt)}.`
         : "";
+    const path = yield* Path.Path;
+    const configuration = claudeLoginConfiguration({
+      configDir: (yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment))
+        .CLAUDE_CONFIG_DIR,
+      cwd: path.resolve(cwd ?? "."),
+    });
+    const executable =
+      claudeSettings.binaryPath === "claude"
+        ? ""
+        : " Use the executable configured for this provider in place of claude.";
+    const recovery = `Sign in to Claude Code in this provider's settings, or run \`claude auth login\` on ${yield* HostProcess.Hostname} as the user running T3 Code${configuration}, then select Recheck authentication in this provider's settings.${executable}`;
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
@@ -896,7 +903,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         version: parsedVersion,
         status: "error",
         auth: { status: "unauthenticated" },
-        message: `${reason}${expiration} ${yield* authRecovery}`,
+        message: `${reason}${expiration} ${recovery}`,
       },
     });
   }

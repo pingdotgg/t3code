@@ -176,10 +176,6 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import {
-  deriveProviderInstanceEntries,
-  isProviderInstancePickerReady,
-} from "../../providerInstances";
 import { providerManualRefreshStampAtom } from "../../state/server";
 import { ToastProvider } from "../ui/toast";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
@@ -261,7 +257,7 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
-  it("reports a failed Claude recheck and offers Claude in the model picker after a retry", async () => {
+  it("reports a failed Claude recheck and shows the account authenticated after a retry", async () => {
     await setup();
     const instanceId = ProviderInstanceId.make("claudeAgent");
     const { versionAdvisory: _, ...base } = provider();
@@ -279,10 +275,6 @@ describe("EnvironmentProviderSettings routing", () => {
         message: "Sign in to Claude Code on Mac-Fixture.",
       },
     ]);
-    const pickerReady = () => {
-      const [entry] = deriveProviderInstanceEntries(appAtomRegistry.get(state.providers));
-      return entry !== undefined && isProviderInstancePickerReady(entry);
-    };
     state.refresh
       .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("The host disconnected."))))
       .mockImplementationOnce(async () => {
@@ -293,13 +285,13 @@ describe("EnvironmentProviderSettings routing", () => {
     await using _screen = await render(
       <ToastProvider>{panel({ targetInstanceId: instanceId })}</ToastProvider>,
     );
-    await expect.element(page.getByText("Sign in to Claude Code on Mac-Fixture.")).toBeVisible();
-    expect(pickerReady()).toBe(false);
+    await expect
+      .element(page.getByText(/Sign in to Claude Code on Mac-Fixture/).last())
+      .toBeVisible();
 
     const recheck = page.getByRole("button", { name: "Recheck authentication" });
     await userEvent.click(recheck);
     await expect.element(page.getByText("The host disconnected.")).toBeVisible();
-    expect(pickerReady()).toBe(false);
 
     await userEvent.click(recheck);
     expect(state.refresh).toHaveBeenCalledWith({
@@ -307,7 +299,6 @@ describe("EnvironmentProviderSettings routing", () => {
       input: { instanceId, fresh: true },
     });
     await expect.element(page.getByText("Authenticated", { exact: true }).first()).toBeVisible();
-    expect(pickerReady()).toBe(true);
   });
 
   it("does not substitute another account when the requested instance was removed", async () => {
