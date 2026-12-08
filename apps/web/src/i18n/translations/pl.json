@@ -45848,12 +45848,6 @@
   "c35be9787c63cf5f": "Pozostaw puste, aby przekazać delegowane zadanie bez dodatkowych instrukcji roli.",
   "f662b51044e2821a": "Nie udało się zapisać roli. Spróbuj ponownie.",
   "dcbc3335a0af62ca": "Dodaj rolę",
-  "fa901749dfd23ce6": [
-    "Zmień nazwę roli ",
-    [
-      "role"
-    ]
-  ],
   "51e62fe4c9610eed": [
     "Opis roli ",
     [
@@ -45882,13 +45876,6 @@
     ]
   ],
   "65c7c3691beddab9": "Ta rola jest włączona w niektórych celach i wyłączona w innych. Przełącz, aby włączyć ją we wszystkich celach.",
-  "bf3249b7ff53aae2": "Wybierz jeden cel, aby zmienić nazwę tej roli.",
-  "f3e27d0e68ffd342": [
-    "Edytuj instrukcje roli ",
-    [
-      "role"
-    ]
-  ],
   "a10297055b784e64": [
     "Zresetuj model roli ",
     [
@@ -45919,5 +45906,18 @@
   "2a6ae7de6916cfa0": "Mieszane",
   "c33f5468b2171dbe": "Połącz wybrane środowiska, aby zmienić te ustawienia.",
   "aefbf114a9f399ce": "Delegowanie",
-  "b71c91a458973ad2": "podagent delegowanie deleguj rola prompt dostawca model niestandardowy subagent delegate role provider model custom"
+  "b71c91a458973ad2": "podagent delegowanie deleguj rola prompt dostawca model niestandardowy subagent delegate role provider model custom",
+  "91ab6b1e4c443a50": [
+    "Nazwa roli ",
+    [
+      "role"
+    ]
+  ],
+  "cdbf872460f56f53": [
+    "Edytuj rolę ",
+    [
+      "role"
+    ]
+  ],
+  "f9df3e966e1ff319": "Wybierz jeden cel, aby zmienić nazwę tej roli."
 }

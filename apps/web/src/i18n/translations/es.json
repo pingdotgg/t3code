@@ -38585,12 +38585,6 @@
   "c35be9787c63cf5f": "Déjalo vacío para pasar la tarea delegada sin instrucciones adicionales de rol.",
   "f662b51044e2821a": "No se pudo guardar el rol. Inténtalo de nuevo.",
   "dcbc3335a0af62ca": "Añadir rol",
-  "fa901749dfd23ce6": [
-    "Renombrar rol ",
-    [
-      "role"
-    ]
-  ],
   "51e62fe4c9610eed": [
     "Descripción de ",
     [
@@ -38618,13 +38612,6 @@
     ]
   ],
   "65c7c3691beddab9": "Este rol está activado en algunos destinos y desactivado en otros. Actívalo para habilitarlo en todos los destinos.",
-  "bf3249b7ff53aae2": "Selecciona un único destino para renombrar este rol.",
-  "f3e27d0e68ffd342": [
-    "Editar instrucciones de ",
-    [
-      "role"
-    ]
-  ],
   "a10297055b784e64": [
     "Restablecer modelo de ",
     [
@@ -38655,5 +38642,18 @@
   "2a6ae7de6916cfa0": "Mixto",
   "c33f5468b2171dbe": "Conecta los entornos seleccionados para cambiar estos ajustes.",
   "aefbf114a9f399ce": "Delegación",
-  "b71c91a458973ad2": "subagente delegar delegación rol prompt proveedor modelo personalizado subagent delegate role provider model custom"
+  "b71c91a458973ad2": "subagente delegar delegación rol prompt proveedor modelo personalizado subagent delegate role provider model custom",
+  "91ab6b1e4c443a50": [
+    "Nombre del rol ",
+    [
+      "role"
+    ]
+  ],
+  "cdbf872460f56f53": [
+    "Editar el rol ",
+    [
+      "role"
+    ]
+  ],
+  "f9df3e966e1ff319": "Selecciona un único destino para renombrar este rol."
 }

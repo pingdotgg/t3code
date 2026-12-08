@@ -462,7 +462,7 @@ describe("DelegationSettings", () => {
     await using _screen = await setup();
 
     const reviewerRow = page.elementLocator(document.getElementById("delegate-role-reviewer")!);
-    await userEvent.click(reviewerRow.getByRole("button", { name: "Edit Reviewer instructions" }));
+    await userEvent.click(reviewerRow.getByRole("button", { name: "Edit Reviewer role" }));
 
     const descInput = reviewerRow.getByLabelText("Reviewer description");
     await userEvent.clear(descInput);
@@ -481,7 +481,7 @@ describe("DelegationSettings", () => {
       },
     });
 
-    await userEvent.click(reviewerRow.getByRole("button", { name: "Edit Reviewer instructions" }));
+    await userEvent.click(reviewerRow.getByRole("button", { name: "Edit Reviewer role" }));
     await expect
       .element(reviewerRow.getByLabelText("Reviewer description"))
       .toHaveValue("security and regression audits");
@@ -570,9 +570,9 @@ describe("DelegationSettings", () => {
     });
 
     const row = page.elementLocator(document.getElementById("delegate-role-security-audit")!);
-    await userEvent.click(row.getByRole("button", { name: "Rename security-audit role" }));
+    await userEvent.click(row.getByRole("button", { name: "Edit security-audit role" }));
 
-    const nameInput = row.getByRole("textbox", { name: "Rename security-audit role" });
+    const nameInput = row.getByRole("textbox", { name: "security-audit role name" });
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "reviewer");
     await expect

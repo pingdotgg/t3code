@@ -38528,12 +38528,6 @@
   "c35be9787c63cf5f": "Deixe vazio para passar a tarefa delegada sem instruções extras de função.",
   "f662b51044e2821a": "Não foi possível salvar a função. Tente novamente.",
   "dcbc3335a0af62ca": "Adicionar função",
-  "fa901749dfd23ce6": [
-    "Renomear função ",
-    [
-      "role"
-    ]
-  ],
   "51e62fe4c9610eed": [
     "Descrição de ",
     [
@@ -38562,13 +38556,6 @@
     ]
   ],
   "65c7c3691beddab9": "Esta função está ativada em alguns destinos e desativada em outros. Alterne para ativá-la em todos os destinos.",
-  "bf3249b7ff53aae2": "Selecione um único destino para renomear esta função.",
-  "f3e27d0e68ffd342": [
-    "Editar instruções de ",
-    [
-      "role"
-    ]
-  ],
   "a10297055b784e64": [
     "Redefinir modelo de ",
     [
@@ -38599,5 +38586,18 @@
   "2a6ae7de6916cfa0": "Misto",
   "c33f5468b2171dbe": "Conecte os ambientes selecionados para alterar estas configurações.",
   "aefbf114a9f399ce": "Delegação",
-  "b71c91a458973ad2": "subagente delegar delegação função papel prompt provedor modelo personalizado subagent delegate role provider model custom"
+  "b71c91a458973ad2": "subagente delegar delegação função papel prompt provedor modelo personalizado subagent delegate role provider model custom",
+  "91ab6b1e4c443a50": [
+    "Nome da função ",
+    [
+      "role"
+    ]
+  ],
+  "cdbf872460f56f53": [
+    "Editar função ",
+    [
+      "role"
+    ]
+  ],
+  "f9df3e966e1ff319": "Selecione um único destino para renomear esta função."
 }
