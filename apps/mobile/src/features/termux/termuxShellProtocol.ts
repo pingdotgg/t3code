@@ -149,7 +149,6 @@ export function appendLocalTermuxOutput(
       type: "output",
       threadId: LOCAL_TERMUX_THREAD_ID,
       terminalId: DEFAULT_TERMINAL_ID,
-      createdAt: new Date().toISOString(),
       data,
     },
     DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
@@ -163,7 +162,6 @@ export function clearLocalTermuxOutput(current: TerminalBufferState): TerminalBu
       type: "cleared",
       threadId: LOCAL_TERMUX_THREAD_ID,
       terminalId: DEFAULT_TERMINAL_ID,
-      createdAt: new Date().toISOString(),
     },
     DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   );
