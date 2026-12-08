@@ -36,7 +36,7 @@ export function threadNotificationTag(environmentId: EnvironmentId, threadId: Th
   return hash.toString(16).padStart(16, "0");
 }
 
-let originalFavicons: HTMLLinkElement[] = [];
+let originalFavicon: HTMLLinkElement | undefined;
 let badgeFavicon: HTMLLinkElement | undefined;
 
 export function setNotificationBadge(count: number) {
@@ -62,22 +62,20 @@ export function setNotificationBadge(count: number) {
   if (!bridge) {
     if (image) {
       if (!badgeFavicon) {
-        originalFavicons = Array.from(
-          document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]'),
-        );
+        originalFavicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]') ?? undefined;
         badgeFavicon = document.createElement("link");
         badgeFavicon.rel = "icon";
         badgeFavicon.type = "image/png";
         badgeFavicon.sizes.value = "64x64";
-        for (const icon of originalFavicons) icon.remove();
+        originalFavicon?.remove();
         document.head.append(badgeFavicon);
       }
       badgeFavicon.href = image;
     } else if (badgeFavicon) {
       badgeFavicon.remove();
       badgeFavicon = undefined;
-      for (const icon of originalFavicons) document.head.append(icon);
-      originalFavicons = [];
+      if (originalFavicon) document.head.append(originalFavicon);
+      originalFavicon = undefined;
     }
   }
   void bridge?.setNotificationBadge({ count, image }).catch(() => undefined);
