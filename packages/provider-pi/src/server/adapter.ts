@@ -99,12 +99,39 @@ const PI_USAGE_LIMIT = /usage[ _]limit/i;
 // real reset; ~0 (a reset past or under 30 s away) carries no usable reset.
 const PI_USAGE_LIMIT_RESET = /Try again in ~([1-9]\d{0,5}) min\b/;
 const PI_USAGE_LIMIT_RESET_MARGIN_MS = 30_000;
+// Z.AI Coding Plan windows (1308 = 5-hour, 1310 = weekly) carry their own error codes and name the
+// window's end in the plan server's clock (UTC+8, no zone suffix). Billing, authentication and
+// per-minute throttles (1302, no reset named) never match; the lookahead rejects digits glued to
+// the timestamp (request ids appended by some gateways).
+const PI_ZAI_PLAN_WINDOW = /"code"\s*:\s*"?13(?:08|10)"?\b/;
+const PI_ZAI_PLAN_WINDOW_RESET = /resets?\s+at\s+(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?!\d)/;
+
+/** The ISO reset a Z.AI plan-window error names, or null when it is malformed or already past. */
+function zaiPlanWindowResetAt(message: string, receivedAt: DateTime.Utc): string | null {
+  const match = PI_ZAI_PLAN_WINDOW_RESET.exec(message);
+  if (match === null || match[1] === undefined || match[2] === undefined) return null;
+  // The explicit offset keeps parsing independent of the host timezone.
+  const resetMs = Date.parse(`${match[1]}T${match[2]}+08:00`);
+  // A malformed or already-past reset carries no usable deadline (same policy as ~0 min), so the
+  // turn still fails as a usage limit but recovery is left unarmed rather than guessing.
+  if (!Number.isFinite(resetMs) || resetMs <= DateTime.toEpochMillis(receivedAt)) return null;
+  return DateTime.formatIso(DateTime.makeUnsafe(resetMs));
+}
 
 function piModelErrorFailure(
   message: string,
   receivedAt: DateTime.Utc,
   retryable: boolean | null = null,
 ) {
+  // A named plan window wins over the relative pause: the absolute reset is the real end.
+  if (PI_ZAI_PLAN_WINDOW.test(message)) {
+    return makeProviderFailure({
+      message,
+      class: "usage_limit",
+      retryable,
+      resetAt: zaiPlanWindowResetAt(message, receivedAt),
+    });
+  }
   if (!PI_USAGE_LIMIT.test(message))
     return makeProviderFailure({ message, class: "provider_error", retryable });
   const minutes = PI_USAGE_LIMIT_RESET.exec(message)?.[1];
