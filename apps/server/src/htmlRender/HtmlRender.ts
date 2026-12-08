@@ -115,8 +115,12 @@ export class HtmlRenderViewportHeightError extends Schema.TaggedError<HtmlRender
 
 // Check stylesheets, style attributes, and scripts (which may write either); skip comments whole.
 // Consume unclosed comments, tags, or quotes through EOF to keep every pattern linear.
-const HTML_CSS_SOURCE =
-  /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<script(?=[\s/>])((?:=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*)(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z]((?:=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*)/gi;
+// A start tag's attributes, where a quoted value may hold `>`, as in `media="(width > 400px)"`.
+const TAG_BODY = String.raw`(?:=[\t\n\f\r ]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*`;
+const HTML_CSS_SOURCE = new RegExp(
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<script(?=[\s/>])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])${TAG_BODY}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z](${TAG_BODY})`,
+  "gi",
+);
 // Inside a tag, skip other attributes' quoted values, such as a title that mentions style=.
 // A quote opens a value only right after `=`; an unquoted value such as `it's` or `a="b` runs to a space.
 const TAG_STYLE =
@@ -260,21 +264,33 @@ const LOCAL_IMAGE_PATTERN = new RegExp(
 );
 const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
 const HTML_COMMENT_CONTEXT = new RegExp(
-  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END}[\s\S]*?(?:</\1(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|(<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END})[\s\S]*?(?:</\2(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
   "gi",
 );
+const isStartTag = (source: string) => /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source);
+const HTML_TAG_ATTR = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/g;
+const PLAIN_TEXT_ATTR = /^(?:title|alt|placeholder|aria-label|aria-description)$/i;
+const blank = (source: string) => source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length));
+const blankPlainTextAttrs = (tag: string) =>
+  tag.replace(HTML_TAG_ATTR, (attr, name: string, value: string | undefined) =>
+    value && PLAIN_TEXT_ATTR.test(name) ? attr.slice(0, -value.length) + blank(value) : attr,
+  );
 
-// A path in text content between tags is visible text, never an image reference.
+// A path in text content or a text attribute like `title` is visible text, never an image reference.
 const findLocalImages = (html: string) => {
   const contexts = html.matchAll(HTML_COMMENT_CONTEXT);
   let context = contexts.next().value;
   return Array.from(
-    // Preserve raw text and quoted attributes; blank only comments without shifting offsets.
+    // Blank comments and text attribute values without shifting offsets; keep everything else.
     html
-      .replace(HTML_COMMENT_CONTEXT, (source) =>
+      .replace(HTML_COMMENT_CONTEXT, (source, openTag: string | undefined) =>
         source.startsWith("<!--")
-          ? source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length))
-          : source,
+          ? blank(source)
+          : openTag
+            ? blankPlainTextAttrs(openTag) + source.slice(openTag.length)
+            : isStartTag(source)
+              ? blankPlainTextAttrs(source)
+              : source,
       )
       .matchAll(LOCAL_IMAGE_PATTERN),
   ).flatMap((match) => {
@@ -284,11 +300,9 @@ const findLocalImages = (html: string) => {
     const rawPath = html.slice(start, end);
     while (context && context.index + context[0].length <= start) context = contexts.next().value;
     if (!context || start < context.index) return [];
-    const [source, rawText] = context;
+    const [source, , rawText] = context;
     const path =
-      !rawText &&
-      /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source) &&
-      end <= context.index + source.length
+      !rawText && isStartTag(source) && end <= context.index + source.length
         ? decodeHtmlAttribute(rawPath, true)
         : rawPath;
     return path !== rawPath && isNetworkPath(path) ? [] : [{ start, end, path }];
