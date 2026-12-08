@@ -3724,6 +3724,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const shellOf = (shell: Pick<OrchestrationV2ShellSnapshot, "threads">) =>
         shell.threads.find((thread) => thread.id === threadId)!;
       const untaggedShell = shellOf(yield* orchestrator.getShellSnapshot());
+      assert.deepEqual(untaggedShell.activeOrderAt, yield* DateTime.now);
       yield* TestClock.adjust("1 minute");
       for (const [step, tag, tagged, expected] of [
         ["add", "demo", true, ["demo"]],
