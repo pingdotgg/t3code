@@ -366,26 +366,27 @@ describe("withMarkdownDefinitions", () => {
 });
 
 describe("chunked Markdown footnotes", () => {
-  it("keeps a quoted footnote line that starts with inline double-dollar math", () => {
-    const filler = "Filler words here. ".repeat(300);
-    for (const [note, math] of [
-      ["> [^1]: Footnote one\n> $$x = 1$$ continues the note.", false],
-      ["> [^1]: Footnote one\n> $$x = 1$$ continues the note.", true],
-      ["> [^1]: Footnote one\n$$x = 1$$ continues the note.", false],
-      ["> [^1]: Footnote one\n$$x = 1$$ continues the note.", true],
-    ] as const) {
+  it.each([
+    ["> [^1]: Footnote one\n> $$x = 1$$ continues the note.", false],
+    ["> [^1]: Footnote one\n> $$x = 1$$ continues the note.", true],
+    ["> [^1]: Footnote one\n$$x = 1$$ continues the note.", false],
+    ["> [^1]: Footnote one\n$$x = 1$$ continues the note.", true],
+  ] as const)(
+    "keeps a quoted footnote line that starts with inline double-dollar math: %j, math %s",
+    (note, math) => {
+      const filler = "Filler words here. ".repeat(300);
       const { chunks, definitions, footnotes } = splitMarkdown(
         `Body ref[^1].\n\n${filler}\n\n${note}\n`,
         undefined,
         { math },
       );
       expect(chunks.length).toBeGreaterThan(1);
-      expect(`${math} ${footnotes!.definitions}`).toBe(`${math} ${note}`);
+      expect(footnotes!.definitions).toBe(note);
       expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toContain(
         "$$x = 1$$ continues the note.",
       );
-    }
-  });
+    },
+  );
 
   it("collects footnote definitions and per-chunk references across pieces", () => {
     const paragraphs = Array.from(
