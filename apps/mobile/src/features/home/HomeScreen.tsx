@@ -83,6 +83,7 @@ import {
   renderThreadListV2ProjectFolderRow,
   ThreadListV2PendingRow,
   ThreadListV2Row,
+  ThreadListV2ThreadGroupHeader,
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
@@ -482,6 +483,8 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    collapsedGroupIds,
+    toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
@@ -545,6 +548,7 @@ export function HomeScreen(props: HomeScreenProps) {
     now,
     pendingOrder,
     shelfPreferencesLoaded,
+    collapsedGroupIds,
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
@@ -715,6 +719,9 @@ export function HomeScreen(props: HomeScreenProps) {
         onToggleShowAll: toggleProjectFolderShowAll,
         pane: sidebarSurface ? "sidebar" : "screen",
       });
+    }
+    if (item.type === "v2-thread-group") {
+      return <ThreadListV2ThreadGroupHeader item={item} onToggle={toggleThreadGroup} />;
     }
     if (item.type === "v2-working-shelf") {
       return (

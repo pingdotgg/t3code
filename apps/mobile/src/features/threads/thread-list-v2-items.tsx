@@ -61,6 +61,7 @@ import type {
   ProjectFolderDot,
   ThreadListV2ProjectFolderListItem,
   ThreadListV2ProjectFolderMoreListItem,
+  ThreadListV2ThreadGroupListItem,
   ThreadListV2Variant,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { HomeProjectScope } from "../home/homeThreadList";
@@ -527,6 +528,44 @@ const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
   unread: "bg-adaptive-emerald-600-400",
   working: "bg-adaptive-sky-600-400",
 };
+
+export function ThreadListV2ThreadGroupHeader(props: {
+  readonly item: ThreadListV2ThreadGroupListItem;
+  readonly pane?: "sidebar";
+  readonly onToggle: (groupId: string) => void;
+}) {
+  const { item, onToggle } = props;
+  const sidebar = props.pane === "sidebar";
+  const tone = sidebar ? "text-drawer-foreground-muted" : "text-foreground-muted";
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: !item.collapsed, disabled: item.disabled }}
+      className={cn(
+        "min-h-11 flex-row items-center gap-2 active:opacity-60",
+        sidebar ? "px-3" : "px-5",
+      )}
+      disabled={item.disabled}
+      onPress={() => onToggle(item.groupId)}
+    >
+      <SymbolView
+        name={item.collapsed ? "chevron.right" : "chevron.down"}
+        size={12}
+        type="monochrome"
+        tintColorClassName={sidebar ? "accent-drawer-foreground-muted" : "accent-foreground-muted"}
+      />
+      <Text className={cn("min-w-0 flex-1 font-t3-medium text-sm", tone)} numberOfLines={1}>
+        {item.name}
+      </Text>
+      {item.dot ? (
+        <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[item.dot])} />
+      ) : null}
+      <Text className={cn("shrink-0 text-xs tabular-nums", tone)}>
+        {item.hasMore ? `${item.count}+` : item.count}
+      </Text>
+    </Pressable>
+  );
+}
 
 const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
@@ -1274,14 +1313,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     m,
   );
-  const threadAccessibilityLabel =
+  const rowAccessibilityLabel =
     hostPressure === null
       ? baseAccessibilityLabel
       : `${baseAccessibilityLabel}, ${hostPressure.title}`;
-  // The group heading is drawn inside its first row, so that row announces it.
-  const rowAccessibilityLabel = props.outline?.heading
-    ? `${props.outline.heading}, ${threadAccessibilityLabel}`
-    : threadAccessibilityLabel;
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -1972,32 +2007,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
 
   const fadedCardContent = props.outline ? (
-    <View>
-      {props.outline.heading ? (
-        <Text
-          className={cn(
-            "mb-2 font-t3-medium text-sm",
-            selected
-              ? selectedThreadRowColors.foregroundClassName
-              : rowAppearance.foregroundClassName,
-          )}
-          numberOfLines={1}
-        >
-          {props.outline.heading}
-        </Text>
+    <View className="ml-1 border-l border-border-subtle pl-3">
+      {fadeCard ? (
+        <View style={{ opacity: 0.55 }}>{cardContent}</View>
+      ) : syncDimmed ? (
+        <View style={SYNC_DIMMED_STYLE}>{cardContent}</View>
+      ) : (
+        cardContent
+      )}
+      {snoozedRow && snoozeWakeLabelText ? (
+        <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
       ) : null}
-      <View className="ml-1 border-l border-border-subtle pl-3">
-        {fadeCard ? (
-          <View style={{ opacity: 0.55 }}>{cardContent}</View>
-        ) : syncDimmed ? (
-          <View style={SYNC_DIMMED_STYLE}>{cardContent}</View>
-        ) : (
-          cardContent
-        )}
-        {snoozedRow && snoozeWakeLabelText ? (
-          <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
-        ) : null}
-      </View>
     </View>
   ) : fadeCard ? (
     <View style={{ opacity: 0.55 }}>{cardContent}</View>

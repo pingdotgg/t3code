@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { toggleCollapsedThreadGroup } from "@t3tools/client-runtime/state/thread-list";
 import { AsyncResult } from "effect/reactivity";
 import { useMemo } from "react";
 
@@ -24,6 +25,9 @@ export function useThreadListV2ShelfPreferences() {
     () => new Set(collapsedFolders ?? []),
     [collapsedFolders],
   );
+
+  const collapsedGroups = loaded ? preferencesResult.value.threadListCollapsedGroups : undefined;
+  const collapsedGroupIds = useMemo(() => new Set(collapsedGroups), [collapsedGroups]);
 
   // Transforms read optimistic state so same-frame presses toggle twice.
   const toggleSnoozedShelf = () => {
@@ -61,8 +65,22 @@ export function useThreadListV2ShelfPreferences() {
     });
   };
 
+  const toggleThreadGroup = (groupId: string) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        threadListCollapsedGroups: toggleCollapsedThreadGroup(
+          current.threadListCollapsedGroups ?? [],
+          groupId,
+        ),
+      }),
+    });
+  };
+
   return {
     loaded,
+    collapsedGroupIds,
+    toggleThreadGroup,
     settledShelfExpanded,
     snoozedShelfExpanded,
     workingShelfEnabled,

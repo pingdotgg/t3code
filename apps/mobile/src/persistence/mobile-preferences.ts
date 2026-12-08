@@ -188,6 +188,7 @@ export interface Preferences {
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
   readonly threadListCollapsedProjectFolders?: readonly string[];
+  readonly threadListCollapsedGroups?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
   readonly threadSearchHistory?: ReadonlyArray<string>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
@@ -289,6 +290,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
     threadListCollapsedProjectFolders?: readonly string[];
+    threadListCollapsedGroups?: readonly string[];
     threadListFilters?: ThreadListFilters;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
@@ -496,6 +498,15 @@ function sanitizePreferences(parsed: Preferences): Preferences {
         ),
       ),
     ];
+  }
+  if (Array.isArray(parsed.threadListCollapsedGroups)) {
+    preferences.threadListCollapsedGroups = [
+      ...new Set(
+        parsed.threadListCollapsedGroups.filter(
+          (id): id is string => typeof id === "string" && id.length > 0,
+        ),
+      ),
+    ].slice(-200);
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;

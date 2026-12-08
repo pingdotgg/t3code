@@ -38,6 +38,9 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   type ThreadListV2ProjectFolder,
   type ThreadListV2ProjectFolderListItem,
+  type ThreadListV2ThreadGroupListItem,
+  insertThreadGroupHeadings,
+  threadGroupListItemsAreEqual,
   type ThreadListV2ProjectFolderMoreListItem,
   type ThreadListV2ProjectFolders,
   type ThreadListV2Variant,
@@ -461,6 +464,7 @@ export interface ThreadListV2SettledShelfListItem {
 export type ThreadListV2ListItem =
   | ThreadListV2ThreadListItem
   | ThreadListV2PendingListItem
+  | ThreadListV2ThreadGroupListItem
   | ThreadListV2ProjectFolderListItem
   | ThreadListV2ProjectFolderMoreListItem
   | ThreadListV2WorkingShelfListItem
@@ -473,6 +477,7 @@ export function isThreadListV2ListItem(value: {
   return (
     value.type === "v2-thread" ||
     value.type === "v2-pending" ||
+    value.type === "v2-thread-group" ||
     value.type === "v2-project-folder" ||
     value.type === "v2-project-folder-more" ||
     value.type === "v2-working-shelf" ||
@@ -514,6 +519,8 @@ export function threadListV2ListItemsAreEqual(
         previous.showPendingDivider === item.showPendingDivider &&
         previous.showTrailingDivider === item.showTrailingDivider
       );
+    case "v2-thread-group":
+      return previous.type === "v2-thread-group" && threadGroupListItemsAreEqual(previous, item);
     case "v2-project-folder":
     case "v2-project-folder-more":
       return projectFolderListItemsAreEqual(previous, item);
@@ -585,6 +592,7 @@ export function buildThreadListV2ListItems(input: {
   readonly queuedThreadKeys?: ReadonlySet<string>;
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
+  readonly collapsedGroupIds?: ReadonlySet<string> | undefined;
   readonly resolve?: MessageResolver;
 }): ThreadListV2ListItem[] {
   const resolve = input.resolve ?? m;
@@ -680,9 +688,10 @@ export function buildThreadListV2ListItems(input: {
     });
     result.push(...threadItems.slice(settledShelfHeaderIndex));
   }
-  return result.map((entry, index) => {
+  const visible = insertThreadGroupHeadings(result, input.collapsedGroupIds, shelfDisabled);
+  return visible.map((entry, index) => {
     if (entry.type !== "v2-thread" && entry.type !== "v2-pending") return entry;
-    const next = result[index + 1];
+    const next = visible[index + 1];
     const showTrailingDivider =
       next?.type === "v2-thread" || (next?.type === "v2-pending" && !next.showPendingDivider);
     return showTrailingDivider === entry.showTrailingDivider

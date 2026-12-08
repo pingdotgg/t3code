@@ -3,6 +3,7 @@ import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-groupi
 import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   type ProjectFolderDot,
+  type ThreadListV2ThreadGroupListItem,
 } from "@t3tools/client-runtime/state/thread-list";
 import { msg, plural, part } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
@@ -72,6 +73,43 @@ const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
   unread: (theme) => theme.done,
   working: (theme) => theme.working,
 };
+
+export function ThreadGroupHeader(props: {
+  readonly item: ThreadListV2ThreadGroupListItem;
+  readonly sidebarPane: boolean;
+  readonly onToggle: () => void;
+}) {
+  const theme = useTheme();
+  const { item } = props;
+  const color = props.sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+  const inset = props.sidebarPane ? SIDEBAR_EDGE_INSET : 20;
+  return (
+    <Pressable
+      onPress={props.onToggle}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: 44,
+        paddingHorizontal: inset,
+      }}
+    >
+      <Icon name={item.collapsed ? "chevron.right" : "chevron.down"} size={12} color={color} />
+      <Text fontSize={14} fontWeight="medium" color={color} numberOfLines={1} layout={{ flex: 1 }}>
+        {item.name}
+      </Text>
+      {item.dot ? (
+        <View
+          layout={{ width: 6, height: 6 }}
+          style={{ background: FOLDER_DOT_COLOR[item.dot](theme), cornerRadius: 3 }}
+        />
+      ) : null}
+      <Text fontSize={13} color={color}>
+        {item.hasMore ? `${item.count}+` : String(item.count)}
+      </Text>
+    </Pressable>
+  );
+}
 
 export function ProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;

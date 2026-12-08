@@ -2,6 +2,7 @@
 import {
   threadGroupRows,
   groupRowsEqual,
+  type ThreadGroupHeading,
   type ThreadGroupRow,
   adjacentGroupMembers,
 } from "./threadGroups.ts";
@@ -541,14 +542,94 @@ export interface ThreadListV2ProjectFolderMoreListItem {
   readonly hiddenCount: number;
 }
 
+export interface ThreadListV2ThreadGroupListItem extends ThreadGroupHeading {
+  readonly type: "v2-thread-group";
+  readonly key: string;
+  readonly groupId: string;
+  readonly collapsed: boolean;
+  readonly dot: ProjectFolderDot | null;
+  readonly disabled: boolean;
+}
+
 export type ThreadListV2ListItem<P extends ThreadListPendingTask = ThreadListPendingTask> =
   | ThreadListV2ThreadListItem
   | ThreadListV2PendingListItem<P>
+  | ThreadListV2ThreadGroupListItem
   | ThreadListV2ProjectFolderListItem
   | ThreadListV2ProjectFolderMoreListItem
   | ThreadListV2WorkingShelfListItem
   | ThreadListV2SnoozedShelfListItem
   | ThreadListV2SettledShelfListItem;
+
+export function insertThreadGroupHeadings<Row extends ThreadListV2ListItem>(
+  rows: ReadonlyArray<Row>,
+  collapsedGroupIds: ReadonlySet<string> | undefined,
+  disabled: boolean,
+): Array<Row | ThreadListV2ThreadGroupListItem> {
+  const result: Array<Row | ThreadListV2ThreadGroupListItem> = [];
+  let sectionKey = "inbox";
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index]!;
+    if (row.type !== "v2-thread") {
+      if (row.type.endsWith("-shelf") || row.type === "v2-project-folder") sectionKey = row.key;
+      result.push(row);
+      continue;
+    }
+    const heading = row.item.outline?.heading;
+    const groupId = row.item.thread.group?.id;
+    if (!heading || groupId === undefined) {
+      result.push(row);
+      continue;
+    }
+
+    const collapsed = collapsedGroupIds?.has(groupId) === true;
+    const hidden = collapsed ? [row.item.thread] : [];
+    if (collapsed) {
+      for (let nextIndex = index + 1; nextIndex < rows.length; nextIndex++) {
+        const next = rows[nextIndex]!;
+        if (
+          next.type !== "v2-thread" ||
+          !next.item.outline ||
+          next.item.outline.heading !== null ||
+          next.item.thread.group?.id !== groupId
+        )
+          break;
+        hidden.push(next.item.thread);
+        index = nextIndex;
+      }
+    }
+    result.push({
+      type: "v2-thread-group",
+      key: `v2-thread-group:${sectionKey}:${groupId}`,
+      ...heading,
+      groupId,
+      collapsed,
+      dot: collapsed ? resolveProjectFolderDot(hidden) : null,
+      disabled,
+    });
+    if (!collapsed) result.push(row);
+  }
+  return result;
+}
+
+export function threadGroupListItemsAreEqual(
+  previous: ThreadListV2ThreadGroupListItem,
+  item: ThreadListV2ThreadGroupListItem,
+) {
+  return (
+    previous.key === item.key &&
+    previous.name === item.name &&
+    previous.count === item.count &&
+    previous.hasMore === item.hasMore &&
+    previous.collapsed === item.collapsed &&
+    previous.dot === item.dot &&
+    previous.disabled === item.disabled
+  );
+}
+
+export function toggleCollapsedThreadGroup(ids: readonly string[], id: string) {
+  return ids.includes(id) ? ids.filter((groupId) => groupId !== id) : [...ids, id].slice(-200);
+}
 
 export function spliceProjectFolderListItems<Item>(
   threadItems: ReadonlyArray<Item>,
@@ -637,6 +718,8 @@ export function threadListV2ListItemsAreEqual<P extends ThreadListPendingTask>(
         previous.showPendingDivider === item.showPendingDivider &&
         previous.showTrailingDivider === item.showTrailingDivider
       );
+    case "v2-thread-group":
+      return previous.type === "v2-thread-group" && threadGroupListItemsAreEqual(previous, item);
     case "v2-project-folder":
     case "v2-project-folder-more":
       return projectFolderListItemsAreEqual(previous, item);
@@ -705,6 +788,7 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
   readonly queuedThreadKeys?: ReadonlySet<string>;
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
+  readonly collapsedGroupIds?: ReadonlySet<string> | undefined;
   readonly resolve?: M;
 }): ThreadListV2ListItem<P>[] {
   const resolve = input.resolve ?? mFallback;
@@ -793,9 +877,10 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
     });
     result.push(...threadItems.slice(settledShelfHeaderIndex));
   }
-  return result.map((entry, index) => {
+  const visible = insertThreadGroupHeadings(result, input.collapsedGroupIds, shelfDisabled);
+  return visible.map((entry, index) => {
     if (entry.type !== "v2-thread" && entry.type !== "v2-pending") return entry;
-    const next = result[index + 1];
+    const next = visible[index + 1];
     const showTrailingDivider =
       next?.type === "v2-thread" || (next?.type === "v2-pending" && !next.showPendingDivider);
     return showTrailingDivider === entry.showTrailingDivider

@@ -63,4 +63,40 @@ describe("buildThreadListV2Items", () => {
       settledOpen!.id,
     ]);
   });
+
+  it("gives a group its own row in each shelf and hides only its members when collapsed", () => {
+    const group = { id: "layout", name: "Sidebar improvements" };
+    const layout = buildThreadListV2Items({
+      threads: [
+        { ...active!, group, hasPendingApprovals: true },
+        { ...working!, group },
+        pinned!,
+        { ...settledOpen!, group, settledOverride: "settled" },
+      ],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const input = { ...layout, pendingTasks: [] };
+    const expanded = buildThreadListV2ListItems(input);
+    const collapsed = buildThreadListV2ListItems({
+      ...input,
+      collapsedGroupIds: new Set([group.id]),
+    });
+    const headings = (rows: typeof expanded) =>
+      rows.filter((row) => row.type === "v2-thread-group");
+    expect(headings(expanded)).toMatchObject([
+      { name: group.name, count: 2, collapsed: false },
+      { name: group.name, count: 1, collapsed: false },
+    ]);
+    expect(expanded.filter((row) => row.type === "v2-thread")).toHaveLength(4);
+    expect(headings(collapsed).map(({ key }) => key)).toEqual(
+      headings(expanded).map(({ key }) => key),
+    );
+    expect(new Set(headings(collapsed).map(({ key }) => key)).size).toBe(2);
+    expect(headings(collapsed)[0]).toMatchObject({ collapsed: true, dot: "attention" });
+    expect(
+      collapsed.flatMap((row) => (row.type === "v2-thread" ? [row.item.thread.id] : [])),
+    ).toEqual([pinned!.id]);
+  });
 });
