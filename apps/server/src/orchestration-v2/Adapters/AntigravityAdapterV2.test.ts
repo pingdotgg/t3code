@@ -2366,6 +2366,42 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #51358 agy keeps session/prompt open while a backgrounded run_command without
+  // NotificationTimeoutSeconds blocks silently, and its running row re-arms the watchdog forever.
+  it.effect.each([
+    { case: "nothing after the command", skipInitialReply: true },
+    { case: "a waiting reply after the command", skipInitialReply: false },
+  ])(
+    "does not leave an open prompt Working forever behind a silent awaited command ($case)",
+    ({ skipInitialReply }) =>
+      Effect.gen(function* () {
+        const { command, events, startTurn, until } = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 5000 },
+          undefined,
+          { agentVersion: "1.5.25", holdsFirstPrompt: true },
+          { skipInitialReply },
+        );
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+
+        yield* TestClock.adjust("4 hours");
+        const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        let event = yield* Queue.poll(events);
+        while (Option.isSome(event)) {
+          seen.push(event.value);
+          event = yield* Queue.poll(events);
+        }
+        assert.isTrue(
+          seen.some((item) => item.type === "turn.terminal"),
+          "four silent hours behind a wedged command must not leave the turn running",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // Command 2 finishes during reply 1; agy dequeues command 2 after reply 1's usage_update and
   // needs >3 s before streaming reply 2. Wait for reply 2 (bounded by the 2-minute quiet limit),
   // but still finalize at 3 s when both commands were batched into reply 1.
