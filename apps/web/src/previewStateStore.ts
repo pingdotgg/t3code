@@ -34,6 +34,8 @@ export interface ThreadPreviewState {
   sessions: Record<string, PreviewSessionSnapshot>;
   /** Tabs intentionally closed by this client. Stale list snapshots must not resurrect them. */
   suppressedTabIds: ReadonlySet<string>;
+  /** Tabs this client is closing whose page stays mounted until the server confirms. */
+  closingTabIds: ReadonlySet<string>;
   activeTabId: string | null;
   desktopOverlay: DesktopPreviewOverlay | null;
   desktopByTabId: Record<string, DesktopPreviewOverlay>;
@@ -47,6 +49,7 @@ const EMPTY_THREAD_PREVIEW_STATE: ThreadPreviewState = Object.freeze({
   snapshot: null,
   sessions: {},
   suppressedTabIds: new Set<string>(),
+  closingTabIds: new Set<string>(),
   activeTabId: null,
   desktopOverlay: null,
   desktopByTabId: {},
@@ -222,6 +225,8 @@ export function applyPreviewServerEvent(ref: ScopedThreadRef, event: PreviewEven
               description: event.description,
               ...(event.download === undefined ? {} : { download: event.download }),
             },
+            canGoBack: event.canGoBack ?? existing.canGoBack,
+            canGoForward: event.canGoForward ?? existing.canGoForward,
             updatedAt: event.createdAt,
           };
           const sessions = { ...current.sessions, [event.tabId]: failedSnapshot };
@@ -458,8 +463,24 @@ export function beginPreviewSessionClose(ref: ScopedThreadRef, tabId: string): v
     return {
       ...removeSession(current, tabId),
       suppressedTabIds,
+      closingTabIds: withoutTabId(current.closingTabIds, tabId),
     };
   });
+}
+
+/** Marks a tab as closing while its session, and so its page, stays until the server confirms. */
+export function markPreviewSessionClosing(ref: ScopedThreadRef, tabId: string): void {
+  updateThreadPreviewState(ref, (current) => {
+    if (current.closingTabIds.has(tabId)) return current;
+    return { ...current, closingTabIds: new Set(current.closingTabIds).add(tabId) };
+  });
+}
+
+function withoutTabId(tabIds: ReadonlySet<string>, tabId: string): ReadonlySet<string> {
+  if (!tabIds.has(tabId)) return tabIds;
+  const next = new Set(tabIds);
+  next.delete(tabId);
+  return next;
 }
 
 export function cancelPreviewSessionClose(
@@ -468,6 +489,9 @@ export function cancelPreviewSessionClose(
   tabId: string,
 ): void {
   updateThreadPreviewState(ref, (current) => {
+    if (current.closingTabIds.has(tabId)) {
+      return { ...current, closingTabIds: withoutTabId(current.closingTabIds, tabId) };
+    }
     if (!current.suppressedTabIds.has(tabId)) return current;
     const suppressedTabIds = new Set(current.suppressedTabIds);
     suppressedTabIds.delete(tabId);
