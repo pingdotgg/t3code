@@ -281,3 +281,53 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     expect(wav.readInt16LE(46)).toBe(16384);
   }),
 );
+
+it.effect.each(["da", "auto"] as const)(
+  "passes read-aloud language %s on to OpenRouter and ElevenLabs",
+  (language) =>
+    Effect.gen(function* () {
+      const upstream = vi.fn<typeof fetch>(async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/models"))
+          return Response.json({
+            data: [{ id: "speechify/simba-3.5", supported_voices: ["george"] }],
+          });
+        if (path.includes("/text-to-speech/"))
+          return new Response(`${JSON.stringify({ audio_base64: "//s=" })}\n`);
+        return new Response(Uint8Array.of(0xff, 0xfb), {
+          headers: { "content-type": "audio/mpeg" },
+        });
+      });
+      const service = yield* CloudSpeech.CloudSpeech.pipe(
+        Effect.provide(
+          CloudSpeech.layer.pipe(
+            Layer.provide(NodeServices.layer),
+            Layer.provide(FetchHttpClient.layer),
+            Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+            Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+          ),
+        ),
+      );
+      yield* service.setKey("openrouter", Redacted.make("router-key"));
+      yield* service.setKey("elevenlabs", Redacted.make("eleven-key"));
+      const read = (provider: "openrouter" | "elevenlabs", model: string) =>
+        service
+          .stream(provider, { text: "Hej med dig.", model, voice: "", speed: 1, language })
+          .pipe(Stream.runDrain, Effect.provideService(FetchHttpClient.Fetch, upstream));
+      yield* read("openrouter", "speechify/simba-3.5");
+      yield* read("elevenlabs", "eleven_v4");
+      const body = (suffix: string) => {
+        const call = upstream.mock.calls.find(([url]) => String(url).includes(suffix));
+        return JSON.parse(String(call?.[1]?.body));
+      };
+      const openRouter = body("/audio/speech");
+      const elevenLabs = body("/text-to-speech/");
+      if (language === "auto") {
+        expect(openRouter.provider).toBeUndefined();
+        expect(elevenLabs.language_code).toBeUndefined();
+      } else {
+        expect(openRouter.provider?.options?.speechify?.language).toBe(language);
+        expect(elevenLabs.language_code).toBe(language);
+      }
+    }),
+);
