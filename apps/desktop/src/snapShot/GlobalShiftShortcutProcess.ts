@@ -5,6 +5,8 @@ import * as NodeChildProcess from "node:child_process";
 
 import type { SnapShotModifier } from "@t3tools/contracts";
 
+import { trackHelperProcess } from "../app/DesktopHelperProcesses.ts";
+
 export function startGlobalShiftShortcutProcess(
   workerPath: string,
   modifier: SnapShotModifier,
@@ -16,6 +18,7 @@ export function startGlobalShiftShortcutProcess(
     execArgv: [],
     stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
+  trackHelperProcess(worker);
 
   return new Promise((resolve, reject) => {
     let settled = false;

@@ -1009,10 +1009,7 @@ export const make = Effect.gen(function* () {
             ],
             { concurrency: "unbounded" },
           );
-          // The macOS updater waits for every process registered under this app; one stray
-          // leaves the app quit and the update never installed.
           const reaped = yield* strayAppReaper.reap.pipe(
-            // Cancelled with the app still open: bring back the backends stopped above.
             Effect.onInterrupt(() => restartInstallBackends),
           );
           if (reaped.outcome === "survivors") {

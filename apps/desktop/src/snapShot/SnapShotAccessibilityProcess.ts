@@ -3,6 +3,8 @@
 
 import * as NodeChildProcess from "node:child_process";
 
+import { trackHelperProcess } from "../app/DesktopHelperProcesses.ts";
+
 import type {
   CapturedWindowAccessibilityContext,
   SnapShotAccessibilityRequest,
@@ -58,6 +60,7 @@ export function startSnapShotAccessibilityProcess(workerPath: string): Accessibi
       execArgv: [],
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     });
+    trackHelperProcess(worker);
   } catch {
     return unavailableProcess();
   }
