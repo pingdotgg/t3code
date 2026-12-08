@@ -472,6 +472,8 @@ describe("continueAntigravityPlanOnlyReply", () => {
       "Paris is the capital of France.",
       "- [x] Build the release\n- [ ] Review it (in progress)",
       "- [ ] Deploy (in progress)\n\nShould I deploy now or after the market closes?",
+      "- [ ] Deploy (in progress)\n\n**Should I deploy now?**",
+      "- [ ] Deploy (in progress)\n\n_Deploy to `prod?`_",
       "Work is in progress on the release.",
     ]) {
       assert.isUndefined(continueAntigravityPlanOnlyReply(reply), reply);

@@ -11190,6 +11190,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               | undefined;
             readonly compactSession: AcpAdapterV2Flavor["compactSession"];
+            /** An automatic prompt that fails before this resolves leaves its turn completed. */
+            readonly completesIfUndispatched?: Deferred.Deferred<void>;
           },
         ): Effect.Effect<void> => {
           const sequence = ++context.promptSequence;
@@ -11350,6 +11352,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         message: { ...context.input.message, text: continuation, attachments: [] },
                       },
                       false,
+                      sequence,
                     ).pipe(
                       Effect.catchCause(() =>
                         runRuntimeCallbackAtGeneration(
@@ -11488,6 +11491,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       flavor.restartRuntimeAfterPromptError?.(failure) === true)
                   ) {
                     yield* requireRuntimeRestart;
+                  }
+                  if (
+                    !interrupted &&
+                    settle.completesIfUndispatched !== undefined &&
+                    !(yield* Deferred.isDone(settle.completesIfUndispatched))
+                  ) {
+                    yield* finalizeTurn(context, "completed");
+                    return;
                   }
                   // An agent that answered with an error may still finish tools it started,
                   // never pending ones; any other failure means its process or pipe is gone.
@@ -11996,6 +12007,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const steerWithPrompt = Effect.fn("AcpAdapterV2.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
           trackSteer = true,
+          /** Sends an automatic prompt only while the prompt it follows is still the latest. */
+          automaticAfterPrompt?: number,
         ) {
           const isNativeSlashCommand = turnInput.message.text.trimStart().startsWith("/");
           const text = yield* providerMessageTextWithAttachmentPaths({
@@ -12021,6 +12034,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   driver,
                   detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
                 });
+              }
+              if (
+                automaticAfterPrompt !== undefined &&
+                (context.promptSequence !== automaticAfterPrompt ||
+                  context.pendingPromptSteers.length > 0)
+              ) {
+                return "skipped" as const;
               }
               const generation = yield* Ref.get(runtimeCallbackGeneration);
               const checkPromptOutcome =
@@ -12244,6 +12264,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       promptParts: null,
                       appContext: steerAppContext,
                       compactSession: undefined,
+                      ...(automaticAfterPrompt === undefined
+                        ? {}
+                        : { completesIfUndispatched: dispatched }),
                     },
                   ).pipe(Effect.forkIn(sessionScope));
                   yield* Deferred.succeed(released, undefined);
@@ -12281,6 +12304,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               );
             }),
           );
+          if (dispatch === "skipped") return;
           if (dispatch === undefined || !(yield* Fiber.join(dispatch))) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver,

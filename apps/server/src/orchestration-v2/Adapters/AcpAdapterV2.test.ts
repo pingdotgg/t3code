@@ -1452,18 +1452,28 @@ describe("AcpAdapterV2", () => {
       const threadId = ThreadId.make("thread-acp-plan-only-reply");
       const plan = "- [ ] Map the code (in progress)";
       // Each prompt's reply, in order; a tool call marks a reply that started work.
-      const replies: Array<{ readonly text: string; readonly tool?: boolean }> = [
-        { text: plan },
-        { text: "Mapped.", tool: true },
-        { text: plan },
-        { text: plan },
-        { text: plan, tool: true },
-      ];
+      const replies: Array<{
+        readonly text: string;
+        readonly tool?: boolean;
+        readonly held?: Deferred.Deferred<void>;
+        readonly failsBeforeDispatch?: boolean;
+      }> = [];
       const promptTexts: Array<string> = [];
       const checkedReplies: Array<string> = [];
+      let holdNextOutcomeWatch:
+        | { entered: Deferred.Deferred<void>; release: Deferred.Deferred<void> }
+        | undefined;
+      let afterNextPromptCallback: Effect.Effect<void> = Effect.void;
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
+        testHooks: {
+          afterPromptCallback: () => {
+            const after = afterNextPromptCallback;
+            afterNextPromptCallback = Effect.void;
+            return after;
+          },
+        },
         flavor: {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
@@ -1472,6 +1482,17 @@ describe("AcpAdapterV2", () => {
             checkedReplies.push(reply);
             return reply.includes("in progress") ? "continue" : undefined;
           },
+          // A prompt steer holds the runtime transition permit while it watches its outcome.
+          watchPromptOutcome: () =>
+            Effect.gen(function* () {
+              const hold = holdNextOutcomeWatch;
+              holdNextOutcomeWatch = undefined;
+              if (hold !== undefined) {
+                yield* Deferred.succeed(hold.entered, undefined);
+                yield* Deferred.await(hold.release);
+              }
+              return () => Effect.undefined;
+            }),
           makeRuntime: makeMockRuntime({
             childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
             mockAgentPath: yield* bundledMockAgentPath,
@@ -1481,14 +1502,23 @@ describe("AcpAdapterV2", () => {
                 Effect.sync(() => {
                   handler = next;
                 }).pipe(Effect.andThen(runtime.handleSessionUpdate(next))),
-              prompt: (payload) =>
+              prompt: (payload, options) =>
                 Effect.gen(function* () {
                   promptTexts.push(
                     payload.prompt
                       .flatMap((block) => (block.type === "text" ? [block.text] : []))
                       .join("\n"),
                   );
-                  const reply = replies[promptTexts.length - 1]!;
+                  const reply = replies[promptTexts.length - 1] ?? { text: "Unexpected." };
+                  if (reply.failsBeforeDispatch === true) {
+                    return yield* new EffectAcpErrors.AcpTransportError({
+                      detail: "Injected failure before dispatch",
+                      cause: "test",
+                    });
+                  }
+                  if (options?.dispatched !== undefined) {
+                    yield* Deferred.succeed(options.dispatched, undefined);
+                  }
                   if (reply.tool === true) {
                     yield* handler!({
                       sessionId: "mock-session-1",
@@ -1507,6 +1537,7 @@ describe("AcpAdapterV2", () => {
                       content: { type: "text", text: reply.text },
                     },
                   });
+                  if (reply.held !== undefined) yield* Deferred.await(reply.held);
                   return { stopReason: "end_turn" as const };
                 }),
             }),
@@ -1530,7 +1561,19 @@ describe("AcpAdapterV2", () => {
         modelSelection,
         runtimePolicy,
       });
-      const runTurn = (ordinal: number) =>
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const until = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+        Effect.gen(function* () {
+          while (true) {
+            const event = yield* Queue.take(events);
+            if (predicate(event)) return event;
+          }
+        });
+      const startTurn = (ordinal: number) =>
         Effect.gen(function* () {
           yield* runtime.startTurn(
             makeTurnInput({
@@ -1542,26 +1585,66 @@ describe("AcpAdapterV2", () => {
               ordinal,
             }),
           );
-          const terminal = Array.from(
-            yield* runtime.events.pipe(
-              Stream.takeUntil((event) => event.type === "turn.terminal"),
-              Stream.runCollect,
-            ),
-          ).at(-1);
-          return terminal?.type === "turn.terminal" ? terminal.status : null;
         });
+      const terminalStatus = until((event) => event.type === "turn.terminal").pipe(
+        Effect.map((event) => (event.type === "turn.terminal" ? event.status : null)),
+      );
+      const runTurn = (ordinal: number) => startTurn(ordinal).pipe(Effect.andThen(terminalStatus));
 
+      replies.push({ text: plan }, { text: "Mapped.", tool: true });
       assert.equal(yield* runTurn(1), "completed");
       assert.deepEqual(promptTexts.slice(1), ["continue"]);
       assert.deepEqual(checkedReplies, [plan]);
 
+      replies.push({ text: plan }, { text: plan });
       assert.equal(yield* runTurn(2), "completed");
       assert.deepEqual(promptTexts.slice(3), ["continue"], "a turn carries on only once");
 
+      replies.push({ text: plan, tool: true });
       assert.equal(yield* runTurn(3), "completed");
       assert.equal(promptTexts.length, 5, "a reply after a tool call ends its turn");
       assert.deepEqual(checkedReplies, [plan, plan]);
-    }).pipe(Effect.provide(layerTest)),
+
+      // A user steer that takes the runtime first owns the turn; the continuation stands down.
+      const planHeld = yield* Deferred.make<void>();
+      const steerHeld = yield* Deferred.make<void>();
+      const hold = { entered: yield* Deferred.make<void>(), release: steerHeld };
+      const callbackDone = yield* Deferred.make<void>();
+      replies.push({ text: plan, held: planHeld }, { text: "Steered.", tool: true });
+      yield* startTurn(4);
+      const running = yield* until((event) => event.type === "provider_turn.updated");
+      if (running.type !== "provider_turn.updated") throw new Error("Missing active turn");
+      holdNextOutcomeWatch = hold;
+      afterNextPromptCallback = Deferred.succeed(callbackDone, undefined).pipe(Effect.asVoid);
+      const steer = yield* runtime
+        .steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:4`),
+          providerThread,
+          providerTurnId: running.providerTurn.id,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("steer-plan-only-reply"),
+            text: "use the other file",
+            attachments: [],
+          },
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(hold.entered);
+      yield* Deferred.succeed(planHeld, undefined);
+      yield* Deferred.await(callbackDone);
+      assert.deepEqual(checkedReplies, [plan, plan, plan]);
+      yield* Deferred.succeed(steerHeld, undefined);
+      yield* Fiber.join(steer);
+      assert.equal(yield* terminalStatus, "completed");
+      assert.deepEqual(promptTexts.slice(6), ["use the other file"]);
+
+      // A continuation that never reaches the agent leaves the plan's turn completed.
+      replies.push({ text: plan }, { text: "", failsBeforeDispatch: true });
+      assert.equal(yield* runTurn(5), "completed");
+      assert.deepEqual(promptTexts.slice(8), ["continue"]);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.live("pairs responses to concurrent same-method requests in request order", () =>
