@@ -20,7 +20,8 @@ export const PlanaDatabase = Effect.gen(function* () {
           region: { slug: "eu-central" },
           clusterSize: "PS_10",
           migrations: { dir: schema.out, table: "plana_policy_migrations" },
-          replicas: 1,
+          // PlanetScale accepts zero or at least two replicas.
+          replicas: 0,
         }).pipe(RemovalPolicy.retain())
       : yield* Planetscale.PostgresDatabase.ref("PlanaPolicyPostgresDatabase", {
           stage: "prod",

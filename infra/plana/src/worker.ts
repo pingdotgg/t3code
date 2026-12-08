@@ -49,6 +49,7 @@ export const layer = PolicyApi.make(
       name: stage === "prod" ? "plana-policy-api" : `plana-policy-api-${stage}`,
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
+      ...(stage === "prod" ? { domain: "policy.planasolutions.ai", workersDev: false } : {}),
     })),
   ),
   Effect.gen(function* () {
