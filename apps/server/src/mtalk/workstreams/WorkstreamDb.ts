@@ -64,16 +64,25 @@ export class WorkstreamDb {
     return row ? String(row.goal) : null;
   }
   saveGoal(name: string, goal: string) {
-    this.#db.prepare("INSERT OR IGNORE INTO goals VALUES (?,?)").run(name, goal);
+    this.#db
+      .prepare("INSERT INTO goals VALUES (?,?) ON CONFLICT(name) DO UPDATE SET goal=excluded.goal")
+      .run(name, goal);
   }
   rename(from: string, to: string, merge = false) {
     if (from === to) return;
     this.#db.exec("BEGIN IMMEDIATE");
     try {
       const brief = this.brief(from);
-      if (!merge && brief && !this.brief(to)) this.saveBrief({ ...brief, name: to });
       const goal = this.goal(from);
-      if (!merge && goal) this.saveGoal(to, goal);
+      // A lost RPC response can replay a rename after its source records have moved.
+      if (brief || goal !== null) {
+        if (!merge) {
+          this.#db.prepare("DELETE FROM briefs WHERE name=?").run(to);
+          this.#db.prepare("DELETE FROM goals WHERE name=?").run(to);
+        }
+        if (brief && (!merge || !this.brief(to))) this.saveBrief({ ...brief, name: to });
+        if (goal !== null && (!merge || this.goal(to) === null)) this.saveGoal(to, goal);
+      }
       this.#db.prepare("DELETE FROM briefs WHERE name=?").run(from);
       this.#db.prepare("DELETE FROM goals WHERE name=?").run(from);
       this.#db.exec("COMMIT");

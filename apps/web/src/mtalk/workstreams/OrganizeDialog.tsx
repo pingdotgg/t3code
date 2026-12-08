@@ -20,6 +20,7 @@ import {
 import { Input } from "../../components/ui/input";
 import { Button } from "../../components/ui/button";
 import { useWorkstreamMoves } from "./operations";
+import { renameWorkstreamThreads, renameMerge } from "./operations.logic";
 import { useWorkstreams } from "./hooks";
 export function OrganizeDialog({
   threads,
@@ -53,10 +54,12 @@ export function OrganizeDialog({
   const apply = async (target: string | null | undefined, confirm = false) => {
     target = typeof target === "string" ? target.trim() : target;
     if (typeof target === "string" && !validWorkstreamName(target)) return;
-    const merging =
-      confirm && Object.is(target, retryName)
-        ? retryMerge
-        : data.workstreams.some((w) => w.name === target && w.name !== rename);
+    const merging = renameMerge(
+      target,
+      confirm,
+      { name: retryName, merge: retryMerge },
+      data.workstreams.some((w) => w.name === target && w.name !== rename),
+    );
     if (
       rename &&
       target !== rename &&
@@ -69,33 +72,37 @@ export function OrganizeDialog({
     setBusy(true);
     setRetryName(target);
     setRetryMerge(merging);
-    const missing = await move(
-      confirm && Object.is(target, retryName) ? (failed ?? threads) : threads,
-      target,
-    );
+    const moving = confirm && Object.is(target, retryName) ? (failed ?? []) : threads;
+    let missing: readonly Pick<WorkstreamThread, "environmentId" | "threadId" | "tags">[];
     let recordsMoved = true;
-    if (!missing.length && rename && typeof target === "string" && target !== rename) {
-      const results = await Promise.all(
-        ids
-          .filter((id) => operable.has(id))
-          .map((environmentId) =>
-            renameRecords({ environmentId, input: { from: rename, to: target, merge: merging } }),
+    if (rename && typeof target === "string" && target !== rename) {
+      const result = await renameWorkstreamThreads(
+        moving,
+        { from: rename, to: target, merge: merging },
+        {
+          organizer: data.organizer,
+          machines: [...data.machineStatuses.keys()].filter(
+            (id) => ids.includes(id) && operable.has(id),
           ),
+          move,
+          rename: (id, input) => renameRecords({ environmentId: id, input }),
+        },
       );
-      recordsMoved = results.every((r) => r._tag === "Success");
-      if (recordsMoved)
+      missing = result.missing;
+      recordsMoved = !result.recordError;
+      if (recordsMoved && !missing.length)
         useWorkstreamState.setState((s) => {
           const briefs = dictionary(s.briefs);
           const goals = dictionary(s.goals);
-          if (!merging) {
-            if (briefs[rename]) briefs[target] = { ...briefs[rename]!, name: target };
-            goals[target] = goals[rename] ?? null;
+          if (!merging || !briefs[target]) {
+            briefs[target] = briefs[rename] ? { ...briefs[rename]!, name: target } : null;
           }
+          if (!merging || !goals[target]) goals[target] = goals[rename] ?? null;
           delete briefs[rename];
           delete goals[rename];
           return { briefs, goals };
         });
-    }
+    } else missing = await move(moving, target);
     setRecordError(!recordsMoved);
     setBusy(false);
     if (!missing.length && recordsMoved) {
@@ -103,9 +110,11 @@ export function OrganizeDialog({
       close();
     } else
       setFailed(
-        threads.filter((t) =>
-          missing.some((m) => m.threadId === t.threadId && m.environmentId === t.environmentId),
-        ),
+        missing.length
+          ? threads.filter((t) =>
+              missing.some((m) => m.threadId === t.threadId && m.environmentId === t.environmentId),
+            )
+          : null,
       );
   };
   const similar = data.workstreams.find(
@@ -129,6 +138,7 @@ export function OrganizeDialog({
             value={name}
             onChange={(e) => {
               setName(e.target.value);
+              setRecordError(false);
               setMerge(false);
               setFailed(null);
             }}
@@ -136,7 +146,10 @@ export function OrganizeDialog({
           />
           {!validWorkstreamName(name) && name ? (
             <p className="text-xs text-destructive">
-              <T>Use 1–60 characters, with no line breaks. The name “-” is reserved.</T>
+              <T>
+                Use 1–60 characters, with no line breaks or / \ ? # %. The names “-”, “ungrouped”,
+                “.” and “..” are reserved.
+              </T>
             </p>
           ) : null}
           {similar ? (
@@ -145,6 +158,7 @@ export function OrganizeDialog({
               size="sm"
               onClick={() => {
                 setName(similar.name);
+                setRecordError(false);
                 setFailed(null);
                 setMerge(false);
               }}
@@ -160,6 +174,7 @@ export function OrganizeDialog({
                 size="sm"
                 onClick={() => {
                   setName(w.name);
+                  setRecordError(false);
                   setFailed(null);
                   setMerge(false);
                 }}
@@ -174,9 +189,17 @@ export function OrganizeDialog({
             </p>
           ) : null}
           {recordError ? (
-            <p role="alert">
+            <div role="alert">
               <T>Couldn’t move the saved brief. Retry to finish renaming.</T>
-            </p>
+              <Button
+                disabled={busy || !canMove}
+                onClick={() => {
+                  void apply(retryName, true);
+                }}
+              >
+                <T>Retry</T>
+              </Button>
+            </div>
           ) : null}
           {failed ? (
             <div role="alert">

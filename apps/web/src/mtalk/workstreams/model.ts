@@ -99,6 +99,6 @@ export function workstreamThread(
     ...(e?.stepHint ? { stepHint: e.stepHint } : {}),
     messageCount: d?.messageCount ?? 0,
     latestMessageId: d?.latestMessageId ?? "",
-    finished: d?.finished ?? t.latestRun?.status === "completed",
+    finished: !!e && !!d && d.finished,
   };
 }

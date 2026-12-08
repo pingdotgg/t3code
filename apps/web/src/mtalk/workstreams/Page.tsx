@@ -1,7 +1,6 @@
 import { WorkstreamColumns } from "./Layout";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { RelativeAge } from "./RelativeAge";
-import { useWorkstreamState } from "./state";
 import { useWorkstreamAvailability } from "./availability";
 import { WorkstreamBrief } from "./Brief";
 import {
@@ -14,7 +13,7 @@ import {
 } from "./Actions";
 import { Link, Navigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { WorkstreamThread, ThreadPullRequestLink } from "@t3tools/contracts";
 import {
   threadKey,
@@ -375,10 +374,6 @@ export function WorkstreamPage({
   const gt = useGT();
   const [rename, setRename] = useState<readonly WorkstreamThread[] | null>(null);
   const w = data.workstreams.find((w) => w.name === name);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain the page's workstream as sidebar context after opening any member or automation thread
-  useEffect(() => {
-    if (data.enabled) useWorkstreamState.setState({ activeName: name ?? null });
-  }, [data.enabled, name]);
   const title = name ?? (ungrouped ? gt`Ungrouped threads` : gt`Needs you`);
   if (!data.enabled) return <Navigate to="/" replace />;
   return (

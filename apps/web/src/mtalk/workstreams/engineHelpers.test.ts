@@ -1,10 +1,10 @@
 import { describe, it, expect } from "vite-plus/test";
 import {
   WorkstreamDigest,
+  WorkstreamBrief,
   ThreadId,
   EnvironmentId,
   type WorkstreamStatus,
-  type WorkstreamBrief,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
@@ -14,9 +14,14 @@ import {
   chooseOrganizer,
   readDigestChunks,
   briefWriteState,
+  briefReadState,
+  briefReadPlan,
+  failBriefReads,
+  briefDigestsReady,
 } from "./engineHelpers";
 import { dictionary } from "./dictionary";
 const decodeDigest = Schema.decodeSync(WorkstreamDigest);
+const decodeBrief = Schema.decodeSync(WorkstreamBrief);
 const status = (state: WorkstreamStatus["state"]): WorkstreamStatus => ({
   state,
   selection: null,
@@ -192,4 +197,168 @@ it("uses already loaded digests after a later chunk fails and marks only absent 
   const context = briefContext(refs, loaded, [env]);
   expect(context.digests).toEqual([digest]);
   expect(context.unavailable.map((t) => t.threadId)).toEqual(["missing", "offline"]);
+});
+
+it("preserves cached briefs on refusal and accepts only newer replies, scheduling three reads", () => {
+  const brief = decodeBrief({
+    name: "Feature",
+    goal: "Ship",
+    where: "Here",
+    nextStep: "Next",
+    model: "Luna",
+    writtenAt: 200,
+    replies: [],
+    activity: { threads: [], prs: [] },
+  });
+  expect(
+    briefWriteState(
+      "Feature",
+      { written: false, brief: null },
+      { briefs: dictionary(), briefErrors: dictionary() },
+      1000,
+    ).briefs.Feature,
+  ).toBeUndefined();
+  const state = {
+    briefs: dictionary({ Feature: brief }),
+    briefErrors: dictionary({ Feature: true }),
+  };
+  for (const incoming of [null, { ...brief, writtenAt: 100 }, { ...brief, writtenAt: 300 }]) {
+    const result = briefWriteState("Feature", { written: false, brief: incoming }, state, 1000);
+    expect(result.briefs.Feature?.writtenAt).toBe(incoming?.writtenAt === 300 ? 300 : 200);
+    expect(result.briefRechecks.get("Feature")).toEqual({ remaining: 3, nextAt: 31000 });
+  }
+});
+it("waits for organizer confirmation of an absent brief and accepts any machine's brief immediately", () => {
+  const a = EnvironmentId.make("a"),
+    b = EnvironmentId.make("b");
+  const state = {
+    organizer: a,
+    briefs: dictionary<WorkstreamBrief | null>(),
+    goals: dictionary<string | null>(),
+    briefMissing: new Map<string, EnvironmentId>(),
+  };
+  expect(
+    briefReadState("Feature", b, { brief: null, goal: null }, state).briefs.Feature,
+  ).toBeUndefined();
+  const confirmed = briefReadState("Feature", a, { brief: null, goal: null }, state);
+  expect(confirmed.briefs.Feature).toBeNull();
+  expect(confirmed.briefMissing.get("Feature")).toBe(a);
+  const brief = decodeBrief({
+    name: "Feature",
+    goal: "Ship",
+    where: "Here",
+    nextStep: "Next",
+    model: "Luna",
+    writtenAt: 200,
+    replies: [],
+    activity: { threads: [], prs: [] },
+  });
+  const loaded = briefReadState("Feature", b, { brief, goal: null }, state);
+  expect(loaded.briefs.Feature).toEqual(brief);
+  expect(
+    briefReadState("Feature", a, { brief: null, goal: null }, { ...state, ...loaded }).briefs
+      .Feature,
+  ).toEqual(brief);
+});
+it("waits for every member's digest, including members outside the newest twelve", () => {
+  const environmentId = EnvironmentId.make("a");
+  const threads = Array.from({ length: 13 }, (_, i) => ({
+    environmentId,
+    threadId: ThreadId.make(String(i)),
+  }));
+  const state = {
+    digests: [],
+    digestMissing: new Set(
+      threads.slice(0, 12).map((t) => JSON.stringify([t.environmentId, t.threadId])),
+    ),
+    digestMachines: new Map<EnvironmentId, "ready" | "failed">(),
+  };
+  expect(briefDigestsReady(threads, state, [environmentId])).toBe(false);
+  state.digestMissing.add(JSON.stringify([environmentId, "12"]));
+  expect(briefDigestsReady(threads, state, [environmentId])).toBe(true);
+  state.digestMissing.clear();
+  state.digestMachines.set(environmentId, "failed");
+  expect(briefDigestsReady(threads, state, [environmentId])).toBe(true);
+});
+
+it("bounds brief reads to supported connected machines, backs failures off, and refreshes stale opens and refusals", () => {
+  const a = EnvironmentId.make("a"),
+    b = EnvironmentId.make("b"),
+    old = EnvironmentId.make("old");
+  const reads = new Map<string, number>();
+  const retryAt = new Map<string, number>([[`b:${b}`, 300_000]]);
+  expect(
+    briefReadPlan(["Feature"], [a, b], [a, b, old], reads, retryAt, new Map(), 0).requests,
+  ).toEqual([{ id: a, names: ["Feature"] }]);
+  reads.set(JSON.stringify([a, "Feature"]), 0);
+  const open = new Map([["Feature", { remaining: 1, nextAt: 299_999, staleOnly: true }]]);
+  expect(briefReadPlan(["Feature"], [a], [a], reads, retryAt, open, 299_999).requests).toEqual([]);
+  const stale = new Map([["Feature", { remaining: 1, nextAt: 300_000, staleOnly: true }]]);
+  expect(
+    briefReadPlan(["Feature"], [a, b], [a, b], reads, retryAt, stale, 300_000).requests,
+  ).toHaveLength(2);
+  let rechecks = briefWriteState(
+    "Feature",
+    { written: false, brief: null },
+    { briefs: dictionary(), briefErrors: dictionary() },
+    0,
+  ).briefRechecks;
+  expect(briefReadPlan(["Feature"], [a], [a], reads, retryAt, rechecks, 29_999).requests).toEqual(
+    [],
+  );
+  for (const now of [30_000, 60_000, 90_000]) {
+    const plan = briefReadPlan(["Feature"], [a], [a], reads, retryAt, rechecks, now);
+    expect(plan.requests).toEqual([{ id: a, names: ["Feature"] }]);
+    reads.set(JSON.stringify([a, "Feature"]), now);
+    rechecks = plan.rechecks;
+  }
+  expect(briefReadPlan(["Feature"], [a], [a], reads, retryAt, rechecks, 120_000).requests).toEqual(
+    [],
+  );
+  reads.clear();
+  expect(
+    briefReadPlan(["Feature"], [a], [a], reads, retryAt, rechecks, 120_000).requests,
+  ).toHaveLength(1);
+});
+
+it("keeps refused-write and stale-open rechecks pending while the only machine backs off", () => {
+  const id = EnvironmentId.make("a");
+  const reads = new Map([[JSON.stringify([id, "Feature"]), 0]]);
+  const retryAt = new Map([[`b:${id}`, 600_000]]);
+  for (const staleOnly of [false, true]) {
+    const rechecks = new Map([["Feature", { remaining: 3, nextAt: 300_000, staleOnly }]]);
+    for (const now of [300_000, 330_000, 360_000]) {
+      const plan = briefReadPlan(["Feature"], [id], [id], reads, retryAt, rechecks, now);
+      expect(plan.requests).toEqual([]);
+      expect(plan.due.size).toBe(0);
+      expect(plan.rechecks.get("Feature")?.remaining).toBe(3);
+    }
+    const recovered = briefReadPlan(["Feature"], [id], [id], reads, retryAt, rechecks, 600_000);
+    expect(recovered.requests).toEqual([{ id, names: ["Feature"] }]);
+    expect(recovered.rechecks.get("Feature")?.remaining).toBe(2);
+  }
+});
+
+it("retries both failed and skipped names after another machine consumes their rechecks", () => {
+  const a = EnvironmentId.make("a"),
+    b = EnvironmentId.make("b");
+  const names = ["First", "Skipped"];
+  const reads = new Map(
+    [a, b].flatMap((id) => names.map((name) => [JSON.stringify([id, name]), 0] as const)),
+  );
+  const retryAt = new Map<string, number>();
+  let rechecks = new Map(names.map((name) => [name, { remaining: 3, nextAt: 30_000 }]));
+  const initial = briefReadPlan(names, [a, b], [a, b], reads, retryAt, rechecks, 30_000);
+  const failing = initial.requests.find((r) => r.id === a)!;
+  failBriefReads(reads, retryAt, a, failing.names, 30_000);
+  rechecks = initial.rechecks;
+  for (const now of [60_000, 90_000]) {
+    const plan = briefReadPlan(names, [a, b], [a, b], reads, retryAt, rechecks, now);
+    expect(plan.requests.map((r) => r.id)).toEqual([b]);
+    rechecks = plan.rechecks;
+  }
+  expect([...rechecks.values()].every((r) => r.remaining === 0)).toBe(true);
+  expect(briefReadPlan(names, [a, b], [a, b], reads, retryAt, rechecks, 330_000).requests).toEqual([
+    { id: a, names },
+  ]);
 });

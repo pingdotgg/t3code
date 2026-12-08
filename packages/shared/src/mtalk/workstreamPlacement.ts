@@ -67,13 +67,14 @@ export function ruleLinks(
   if (
     ap.some(
       (p) =>
-        ownedPr(p, accounts) &&
-        (ap.length <= 2 || a.branch === p.snapshot?.headBranch) &&
+        p.snapshot !== null &&
+        (ap.length <= 2 || a.branch === p.snapshot.headBranch) &&
         bp.some(
           (q) =>
             prKey(p) === prKey(q) &&
-            ownedPr(q, accounts) &&
-            (bp.length <= 2 || b.branch === q.snapshot?.headBranch),
+            q.snapshot !== null &&
+            (ownedPr(p, accounts) || ownedPr(q, accounts)) &&
+            (bp.length <= 2 || b.branch === q.snapshot.headBranch),
         ),
     )
   )
@@ -85,10 +86,12 @@ export function ruleLinks(
     a.branch === b.branch &&
     a.worktreePath &&
     b.worktreePath &&
-    a.defaultBranch &&
-    b.defaultBranch &&
-    a.branch !== a.defaultBranch &&
-    b.branch !== b.defaultBranch
+    (a.defaultBranch
+      ? a.branch !== a.defaultBranch
+      : !["main", "master", "trunk", "develop"].includes(a.branch)) &&
+    (b.defaultBranch
+      ? b.branch !== b.defaultBranch
+      : !["main", "master", "trunk", "develop"].includes(b.branch))
   )
     return "branch";
 }

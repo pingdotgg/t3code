@@ -1,8 +1,10 @@
+import { threadKey } from "@t3tools/client-runtime/mtalk/workstreams";
 import { dictionary } from "./dictionary";
 import type {
   EnvironmentId,
   WorkstreamStatus,
   WorkstreamBriefWriteResult,
+  WorkstreamBriefReadResult,
   WorkstreamBrief,
   WorkstreamPlaceResult,
   WorkstreamDigest,
@@ -28,10 +30,24 @@ export function chunks<A>(values: readonly A[], size = 300): A[][] {
 export function briefWriteState(
   name: string,
   result: WorkstreamBriefWriteResult | null,
-  state: { briefs: Record<string, WorkstreamBrief | null>; briefErrors: Record<string, boolean> },
+  state: {
+    briefs: Record<string, WorkstreamBrief | null>;
+    briefErrors: Record<string, boolean>;
+    briefRechecks?: ReadonlyMap<string, { remaining: number; nextAt: number; staleOnly?: boolean }>;
+  },
+  now = Date.now(),
 ) {
+  const brief = result?.written
+    ? result.brief
+    : result
+      ? newerBrief(state.briefs[name], result.brief)
+      : undefined;
   return {
-    briefs: result ? dictionary(state.briefs, { [name]: result.brief }) : state.briefs,
+    briefs: brief !== undefined ? dictionary(state.briefs, { [name]: brief }) : state.briefs,
+    briefRechecks:
+      result && !result.written
+        ? new Map(state.briefRechecks).set(name, { remaining: 3, nextAt: now + 30_000 })
+        : new Map(state.briefRechecks),
     briefErrors: dictionary(state.briefErrors, {
       [name]: !result ? true : result.written ? false : (state.briefErrors[name] ?? false),
     }),
@@ -106,4 +122,105 @@ export function briefContext(
       )
       .map((t) => ({ environmentId: t.environmentId, threadId: t.threadId, title: t.title })),
   };
+}
+
+export function newerBrief(
+  cached: WorkstreamBrief | null | undefined,
+  incoming: WorkstreamBrief | null,
+) {
+  return incoming && (!cached || incoming.writtenAt >= cached.writtenAt) ? incoming : cached;
+}
+export function briefReadState(
+  name: string,
+  id: EnvironmentId,
+  result: WorkstreamBriefReadResult,
+  state: {
+    organizer: EnvironmentId | null;
+    briefs: Record<string, WorkstreamBrief | null>;
+    goals: Record<string, string | null>;
+    briefMissing: ReadonlyMap<string, EnvironmentId>;
+  },
+) {
+  const brief = newerBrief(state.briefs[name], result.brief);
+  const briefMissing = new Map(state.briefMissing);
+  if (id === state.organizer) {
+    if (result.brief === null) briefMissing.set(name, id);
+    else briefMissing.delete(name);
+  }
+  return {
+    briefs:
+      brief !== undefined || id === state.organizer
+        ? dictionary(state.briefs, { [name]: brief ?? null })
+        : state.briefs,
+    goals: dictionary(state.goals, { [name]: result.goal ?? state.goals[name] ?? null }),
+    briefMissing,
+  };
+}
+export function briefDigestsReady(
+  threads: readonly Pick<WorkstreamThread, "environmentId" | "threadId">[],
+  state: {
+    digests: readonly WorkstreamDigest[];
+    digestMissing: ReadonlySet<string>;
+    digestMachines: ReadonlyMap<EnvironmentId, "ready" | "failed">;
+  },
+  connected: readonly EnvironmentId[],
+) {
+  const loaded = new Set(state.digests.map(threadKey));
+  return threads.every(
+    (t) =>
+      !connected.includes(t.environmentId) ||
+      state.digestMachines.get(t.environmentId) === "failed" ||
+      state.digestMissing.has(threadKey(t)) ||
+      loaded.has(threadKey(t)),
+  );
+}
+
+export function briefReadPlan(
+  names: readonly string[],
+  machines: readonly EnvironmentId[],
+  connected: readonly EnvironmentId[],
+  reads: ReadonlyMap<string, number>,
+  retryAt: ReadonlyMap<string, number>,
+  rechecks: ReadonlyMap<string, { remaining: number; nextAt: number; staleOnly?: boolean }>,
+  now: number,
+) {
+  const pending = new Map([...rechecks].filter(([, r]) => r.remaining > 0 && now >= r.nextAt));
+  const requests = machines
+    .filter((id) => connected.includes(id) && now >= (retryAt.get(`b:${id}`) ?? 0))
+    .map((id) => ({
+      id,
+      names: names.filter((name) => {
+        const at = reads.get(JSON.stringify([id, name]));
+        const recheck = pending.get(name);
+        return at === undefined || (recheck && (!recheck.staleOnly || now - at >= 300_000));
+      }),
+    }))
+    .filter((r) => r.names.length);
+  const due = new Map(
+    [...pending].filter(
+      ([name, request]) =>
+        requests.some((r) => r.names.includes(name)) ||
+        (request.staleOnly &&
+          !machines.some((id) => {
+            if (!connected.includes(id)) return false;
+            const at = reads.get(JSON.stringify([id, name]));
+            return at === undefined || now - at >= 300_000;
+          })),
+    ),
+  );
+  const next = new Map(rechecks);
+  for (const [name, request] of due)
+    next.set(name, { ...request, remaining: request.remaining - 1, nextAt: now + 30_000 });
+  return { requests, rechecks: next, due };
+}
+
+export function failBriefReads(
+  reads: Map<string, number>,
+  retryAt: Map<string, number>,
+  id: EnvironmentId,
+  remainingNames: readonly string[],
+  now: number,
+) {
+  for (const name of remainingNames) reads.delete(JSON.stringify([id, name]));
+  retryAt.set(`b:${id}`, now + 300_000);
 }

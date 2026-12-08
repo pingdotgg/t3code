@@ -145,6 +145,26 @@ describe("placement rules", () => {
     expect(ruleLinks({ ...a, pullRequests: [pr({}, { source: "created" })] }, b, accounts)).toBe(
       "pr",
     );
+    const created = {
+      ...a,
+      tags: ["ws:Feature"],
+      pullRequests: [pr({ author: null }, { source: "created" })],
+    };
+    const manual = { ...b, pullRequests: [pr({ author: null })] };
+    expect(
+      placementPrepass([created, manual], [], now).map((p) => [
+        p.thread.threadId,
+        p.name,
+        p.reason,
+      ]),
+    ).toEqual([["b", "Feature", "pr"]]);
+    expect(
+      ruleLinks(
+        manual,
+        { ...created, pullRequests: [pr({}, { source: "created", snapshot: null })] },
+        [],
+      ),
+    ).toBeUndefined();
     const broad = { ...a, pullRequests: [pr(), pr({}, { number: 2 }), pr({}, { number: 3 })] };
     expect(ruleLinks(broad, b, accounts)).toBeUndefined();
     expect(ruleLinks({ ...broad, branch: "feature" }, b, accounts)).toBe("pr");
@@ -169,6 +189,18 @@ describe("placement rules", () => {
     const a = thread("a", { tags: ["ws:Feature"] }),
       b = thread("b");
     expect(ruleLinks(a, b, accounts)).toBe("branch");
+    expect(ruleLinks({ ...a, defaultBranch: null }, { ...b, defaultBranch: null }, accounts)).toBe(
+      "branch",
+    );
+    for (const branch of ["main", "master", "trunk", "develop"]) {
+      expect(
+        ruleLinks(
+          { ...a, branch, defaultBranch: null },
+          { ...b, branch, defaultBranch: null },
+          accounts,
+        ),
+      ).toBeUndefined();
+    }
     expect(ruleLinks({ ...a, branch: "main" }, { ...b, branch: "main" }, accounts)).toBeUndefined();
     expect(ruleLinks({ ...a, worktreePath: null }, b, accounts)).toBeUndefined();
     expect(placementPrepass([a, { ...b, scheduled: true }], accounts, now)).toEqual([]);

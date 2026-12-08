@@ -821,13 +821,18 @@ function SidebarFooter({ className, ...props }: React.ComponentProps<"div">) {
 function SidebarContent({
   className,
   fixedHeader,
+  hidden,
   ...props
 }: React.ComponentProps<"div"> & {
   fixedHeader?: React.ReactNode;
 }) {
   return (
     <>
-      {fixedHeader ? <div className="w-full shrink-0">{fixedHeader}</div> : null}
+      {fixedHeader ? (
+        <div hidden={hidden} className="w-full shrink-0">
+          {fixedHeader}
+        </div>
+      ) : null}
       <ScrollArea
         hideScrollbars
         scrollFade
@@ -835,7 +840,10 @@ function SidebarContent({
         // Rows provide keyboard access; exclude the viewport from tab order to flatten VoiceOver's WebKit
         // interaction boundary.
         viewportTabIndex={-1}
-        className="h-auto min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:[--fade-size:0.75rem]"
+        className={cn(
+          "h-auto min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:[--fade-size:0.75rem]",
+          hidden && "hidden",
+        )}
       >
         <div
           className={cn(

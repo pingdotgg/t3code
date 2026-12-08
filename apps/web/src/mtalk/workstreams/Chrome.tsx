@@ -4,7 +4,9 @@ import { useWorkstreamWriteAccess } from "./availability";
 import { useClientSettings } from "../../hooks/useSettings";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { RelativeAge } from "./RelativeAge";
-import { useWorkstreamState } from "./state";
+import { useConnectedEnvironmentIds } from "../../state/environments";
+import { useEnvironmentsWithScope } from "../../state/session";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { Link, useNavigate, useLocation } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
@@ -52,13 +54,23 @@ export function WorkstreamNull() {
   );
 }
 export function WorkstreamAvailability() {
-  const { status, organizer, organizerStatus } = useWorkstreams();
+  const { status, organizerStatus } = useWorkstreams();
+  const ids = useConnectedEnvironmentIds();
+  const operable = useEnvironmentsWithScope(
+    ids.map((environmentId) => ({ environmentId })),
+    AuthOrchestrationOperateScope,
+  );
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const gt = useGT();
-  if (!organizer && status?.state !== "unconfigured")
+  if (!status) return null;
+  if (!ids.length || !operable.size)
     return (
       <p className="p-3 text-xs text-muted-foreground">
-        <T>Sorting paused: no connected machine is available to sort workstreams.</T>
+        {ids.length ? (
+          <T>This device can view workstreams but not sort them.</T>
+        ) : (
+          <T>Sorting paused: no connected machine is available to sort workstreams.</T>
+        )}
       </p>
     );
   return organizerStatus?.state === "paused" ? (
@@ -221,7 +233,6 @@ export function useWorkstreamNavigation() {
   const navigate = useNavigate();
   return (name?: string) => {
     setSidebarView("workstreams");
-    useWorkstreamState.setState({ activeName: name ?? null });
     return name
       ? navigate({ to: "/workstreams/$workstream", params: { workstream: name } })
       : navigate({ to: "/workstreams" });

@@ -3255,9 +3255,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       <SidebarChromeHeader isElectron={isElectron} />
       <WorkstreamSwitch />
       {showingWorkstreams ? <WorkstreamSidebar onNewThread={() => handleNewThreadClick()} /> : null}
-      <div className={showingWorkstreams ? "hidden" : "contents"}>
       <SidebarContent
         ref={sidebarContentRef}
+        hidden={showingWorkstreams}
         className="min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1]">
@@ -4043,7 +4043,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      </div>
       <SidebarChromeFooter />
     </SidebarFolderDrop>
   );

@@ -10,19 +10,17 @@ function HiddenThreads() {
   return (
     <div style={{ display: "flex", flexDirection: "column", height: 300, width: 400 }}>
       <button onClick={() => setHidden((h) => !h)}>Switch view</button>
-      <div className={hidden ? "hidden" : "contents"}>
-        <SidebarContent fixedHeader={<div>Threads header</div>}>
-          {Array.from({ length: 80 }, (_, i) => (
-            <div key={i} style={{ height: 32, flexShrink: 0 }}>
-              {i}
-            </div>
-          ))}
-        </SidebarContent>
-      </div>
+      <SidebarContent hidden={hidden} fixedHeader={<div>Threads header</div>}>
+        {Array.from({ length: 80 }, (_, i) => (
+          <div key={i} style={{ height: 32, flexShrink: 0 }}>
+            {i}
+          </div>
+        ))}
+      </SidebarContent>
     </div>
   );
 }
-it("keeps the Threads scroll position when its wrapper is hidden and restored", async () => {
+it("keeps the Threads scroll position when its content is hidden and restored", async () => {
   await using screen = await render(<HiddenThreads />);
   const viewport = screen.container.querySelector<HTMLElement>(
     '[data-slot="scroll-area-viewport"]',

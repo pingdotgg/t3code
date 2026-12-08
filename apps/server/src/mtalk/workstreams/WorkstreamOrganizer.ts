@@ -132,10 +132,8 @@ export const make = Effect.gen(function* () {
     ),
     "10 minutes",
   );
-  const defaultBranches = yield* Cache.make({
-    capacity: 1_000,
-    timeToLive: "1 hour",
-    lookup: Effect.fn("WorkstreamOrganizer.defaultBranch")(function* (projectId: ProjectId) {
+  const defaultBranches = yield* Cache.makeWith(
+    Effect.fn("WorkstreamOrganizer.defaultBranch")(function* (projectId: ProjectId) {
       const project = yield* projects
         .get(projectId)
         .pipe(Effect.orElseSucceed(() => Option.none()));
@@ -146,7 +144,12 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => null),
       );
     }),
-  });
+    {
+      capacity: 1_000,
+      timeToLive: (exit) =>
+        exit._tag === "Success" && exit.value !== null ? "1 hour" : "2 minutes",
+    },
+  );
   const status = Effect.fn("WorkstreamOrganizer.status")(function* () {
     return {
       ...(yield* modelStatus()),
@@ -221,12 +224,19 @@ export const make = Effect.gen(function* () {
             ),
           };
         });
+        const existingGoals = yield* store(() =>
+          names.map((name) => {
+            const brief = db.brief(name);
+            const goal = db.goal(name);
+            return { name, goal: brief?.goal ?? goal ?? "" };
+          }),
+        );
         const generated = yield* generator
           .generateWorkstreamJson({
             cwd: path.dirname(config.dbPath),
             modelSelection: choice.selection!,
             outputSchema: PlacementOutput,
-            prompt: `${PLACEMENT_INSTRUCTIONS} Existing workstreams: ${yield* json(names.map((name) => ({ name, goal: db.brief(name)?.goal ?? db.goal(name) ?? "" })))}. Threads: ${yield* json(context)}`,
+            prompt: `${PLACEMENT_INSTRUCTIONS} Existing workstreams: ${yield* json(existingGoals)}. Threads: ${yield* json(context)}`,
           })
           .pipe(
             Effect.timeout("3 minutes"),
@@ -241,7 +251,10 @@ export const make = Effect.gen(function* () {
             let name: string | null = null;
             let goal = "";
             if (group) {
-              const trimmed = group.name.trim();
+              const trimmed = group.name
+                .replace(/[/\\?#%]/g, " ")
+                .replace(/ +/g, " ")
+                .trim();
               const existing = names.find((n) => n.toLowerCase() === trimmed.toLowerCase());
               if (validWorkstreamName(trimmed) && (existing || trimmed.length <= 40)) {
                 name = existing ?? trimmed;
@@ -274,7 +287,11 @@ export const make = Effect.gen(function* () {
               recordedAt: completedAt,
               nameSet: finalNameSet,
             });
-            if (name && goal && !db.brief(name)) yield* store(() => db.saveGoal(name, goal));
+            if (name && goal)
+              yield* store(() => {
+                const brief = db.brief(name);
+                if (!brief) db.saveGoal(name, goal);
+              });
           }
         }
       }

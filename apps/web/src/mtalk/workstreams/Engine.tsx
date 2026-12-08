@@ -1,4 +1,3 @@
-import { dictionary } from "./dictionary";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
@@ -29,6 +28,10 @@ import {
   chunks,
   readDigestChunks,
   briefWriteState,
+  briefReadState,
+  briefReadPlan,
+  failBriefReads,
+  briefDigestsReady,
 } from "./engineHelpers";
 
 export function WorkstreamEngine() {
@@ -56,7 +59,10 @@ export function WorkstreamEngine() {
   const digestCovered = useRef(new Map<string, string>());
   const retryAt = useRef(new Map<string, number>());
   const reading = useRef(new Set<EnvironmentId>());
-  const briefReads = useRef(new Set<string>());
+  const briefReads = useRef(new Map<string, number>());
+  const readingBriefs = useRef(false);
+  const connectedBefore = useRef<readonly EnvironmentId[]>([]);
+  const organizerBefore = useRef<EnvironmentId | null>(null);
   const observed = useRef(new Map<string, { signature: string; at: number }>());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a client clock evaluates age thresholds; no server work runs without a client
   useEffect(() => {
@@ -80,6 +86,7 @@ export function WorkstreamEngine() {
           const machineStatuses = new Map(s.machineStatuses);
           for (const { id, result } of responses)
             if (result._tag === "Success") machineStatuses.set(id, result.value);
+            else machineStatuses.delete(id);
           return { machineStatuses, ...machineState(machineStatuses, ids, permitted) };
         });
       });
@@ -169,32 +176,74 @@ export function WorkstreamEngine() {
       })().finally(() => reading.current.delete(id));
     }
   }, [data.enabled, ids, data.shells, data.threads, data.now, readEvidence, digest]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- brief and goal reads remain available through read-only connections
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconnections invalidate successful brief reads before reading the reconnected machines
   useEffect(() => {
-    if (!data.enabled) return;
-    for (const w of data.workstreams)
-      for (const id of ids) {
-        const key = JSON.stringify([id, w.name]);
-        if (briefReads.current.has(key)) continue;
-        briefReads.current.add(key);
-        void readBrief({ environmentId: id, input: { name: w.name } }).then((result) => {
+    for (const id of ids) {
+      if (
+        connectedBefore.current.includes(id) &&
+        (id !== data.organizer || id === organizerBefore.current)
+      )
+        continue;
+      for (const key of briefReads.current.keys())
+        if (JSON.parse(key)[0] === id) briefReads.current.delete(key);
+      retryAt.current.delete(`b:${id}`);
+      useWorkstreamState.setState((s) => ({
+        briefMissing: new Map([...s.briefMissing].filter(([, machine]) => machine !== id)),
+      }));
+    }
+    connectedBefore.current = ids;
+    organizerBefore.current = data.organizer;
+  }, [ids, data.organizer]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bounded brief reads refresh stale page opens and refused writes without model calls
+  useEffect(() => {
+    if (!data.enabled || readingBriefs.current) return;
+    const { requests, due, rechecks } = briefReadPlan(
+      data.workstreams.map((w) => w.name),
+      [...data.machineStatuses.keys()],
+      ids,
+      briefReads.current,
+      retryAt.current,
+      data.briefRechecks,
+      data.now,
+    );
+    if (!requests.length && !due.size) return;
+    readingBriefs.current = true;
+    useWorkstreamState.setState((s) => {
+      const briefRechecks = new Map(s.briefRechecks);
+      for (const [name, request] of due)
+        if (briefRechecks.get(name) === request) briefRechecks.set(name, rechecks.get(name)!);
+      return { briefRechecks };
+    });
+    void Promise.all(
+      requests.map(async ({ id, names }) => {
+        for (const name of names) {
+          const result = await readBrief({ environmentId: id, input: { name } });
           if (result._tag !== "Success") {
-            briefReads.current.delete(key);
-            return;
+            failBriefReads(
+              briefReads.current,
+              retryAt.current,
+              id,
+              names.slice(names.indexOf(name)),
+              Date.now(),
+            );
+            break;
           }
-          useWorkstreamState.setState((s) => ({
-            briefs: dictionary(s.briefs, {
-              [w.name]:
-                (s.briefs[w.name]?.writtenAt ?? -Infinity) >
-                (result.value.brief?.writtenAt ?? -Infinity)
-                  ? (s.briefs[w.name] ?? null)
-                  : result.value.brief,
-            }),
-            goals: dictionary(s.goals, { [w.name]: result.value.goal ?? s.goals[w.name] ?? null }),
-          }));
-        });
-      }
-  }, [data.enabled, data.workstreams, ids, readBrief]);
+          briefReads.current.set(JSON.stringify([id, name]), Date.now());
+          useWorkstreamState.setState((s) => briefReadState(name, id, result.value, s));
+        }
+      }),
+    ).finally(() => {
+      readingBriefs.current = false;
+    });
+  }, [
+    data.enabled,
+    data.workstreams,
+    data.machineStatuses,
+    data.briefRechecks,
+    data.now,
+    ids,
+    readBrief,
+  ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- live activity schedules placement and briefs with persistent server duplicate refusal
   useEffect(() => {
     if (
@@ -248,7 +297,9 @@ export function WorkstreamEngine() {
             const result = await place({
               environmentId: organizer,
               input: {
-                threads: data.threads,
+                threads: data.threads.filter((t) =>
+                  data.digests.some((d) => threadKey(d) === threadKey(t)),
+                ),
                 accounts: data.accounts,
                 digests: data.digests.filter((d) => eligibleKeys.has(threadKey(d))),
               },
@@ -283,16 +334,7 @@ export function WorkstreamEngine() {
         const newest = w.threads
           .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
           .slice(0, 12);
-        if (
-          newest.some(
-            (t) =>
-              ids.includes(t.environmentId) &&
-              current.digestMachines.get(t.environmentId) !== "failed" &&
-              !current.digestMissing.has(threadKey(t)) &&
-              !current.digests.some((d) => threadKey(d) === threadKey(t)),
-          )
-        )
-          continue;
+        if (!briefDigestsReady(w.threads, current, ids)) continue;
         const activity = coveredActivity(w.threads, w.prs);
         const key = `brief:${w.name}`;
         const signature = JSON.stringify(activity);

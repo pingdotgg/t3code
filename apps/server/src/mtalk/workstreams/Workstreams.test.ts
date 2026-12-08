@@ -30,6 +30,7 @@ import {
   ThreadId,
   ThreadPullRequestLink,
   WorkstreamDigest,
+  WorkstreamError,
   WorkstreamThread,
   WorkstreamBrief,
   type ServerProvider,
@@ -241,9 +242,14 @@ it("renames brief and goal rows, reads legacy identities exactly, and keeps the 
       expect(db.placements().some((p) => p.name === name)).toBe(true);
       expect(db.brief(name)?.name).toBe(name);
       const target = `Renamed ${index}`;
+      db.saveBrief({ ...brief, name: target, goal: "Dissolved goal" });
+      db.saveGoal(target, "Dissolved goal");
       db.rename(name, target);
       expect(db.brief(name)).toBeNull();
       expect(db.goal(name)).toBeNull();
+      expect(db.brief(target)).toEqual({ ...brief, name: target });
+      expect(db.goal(target)).toBe("Stub goal");
+      db.rename(name, target);
       expect(db.brief(target)).toEqual({ ...brief, name: target });
       expect(db.goal(target)).toBe("Stub goal");
     }
@@ -258,7 +264,13 @@ it("renames brief and goal rows, reads legacy identities exactly, and keeps the 
     expect(db.brief("Goal renamed")).toBeNull();
     expect(db.goal("Goal renamed")).toBe("No brief yet");
     db.rename("Feature", "Goal renamed", true);
-    expect(db.brief("Goal renamed")).toBeNull();
+    expect(db.brief("Goal renamed")).toEqual({ ...brief, name: "Goal renamed" });
+    expect(db.goal("Goal renamed")).toBe("No brief yet");
+    db.saveGoal("Reused", "Old goal");
+    db.saveGoal("Reused", "New goal");
+    expect(db.goal("Reused")).toBe("New goal");
+    db.rename("Absent", "Goal renamed");
+    expect(db.brief("Goal renamed")).toEqual({ ...brief, name: "Goal renamed" });
     expect(db.goal("Goal renamed")).toBe("No brief yet");
   } finally {
     db.close();
@@ -644,7 +656,7 @@ it.effect(
           { name: " feature ", goal: "Existing goal", keys: ["1"] },
           { name: "ungrouped", goal: "Bad", keys: ["2"] },
           { name: 123, goal: "Bad", keys: ["4"] },
-          { name: "New name", goal: "New goal", keys: ["5", "6"] },
+          { name: "  New/\\?#%  name  ", goal: "New goal", keys: ["5", "6"] },
         ],
       });
       const anchor = { ...t, threadId: ThreadId.make("anchor"), tags: ["ws:Feature"] };
@@ -763,12 +775,18 @@ it.effect(
         yield* createEvidenceThread(id, projectId);
       }
       const resolved: string[] = [];
+      let branchFailure = false;
       const source = {
         discover: Effect.succeed([]),
         resolve: ({ cwd }: { cwd: string }) =>
           Effect.sync(() => {
             resolved.push(cwd);
-            return { getDefaultBranch: () => Effect.succeed("main") };
+            return {
+              getDefaultBranch: () =>
+                branchFailure
+                  ? Effect.fail(new WorkstreamError({ stage: "lookup", cause: "test failure" }))
+                  : Effect.succeed("main"),
+            };
           }),
       } as unknown as SourceControl.SourceControlProviderRegistry["Service"];
       const service = yield* Organizer.make.pipe(
@@ -806,6 +824,12 @@ it.effect(
       yield* TestClock.adjust("1 minute");
       yield* service.evidence(input);
       expect(resolved).toEqual(["/private/tmp/requested", "/private/tmp/requested"]);
+      const failedInput = [ThreadId.make("unrequested")];
+      branchFailure = true;
+      expect((yield* service.evidence(failedInput))[0]?.defaultBranch).toBeNull();
+      branchFailure = false;
+      yield* TestClock.adjust("2 minutes");
+      expect((yield* service.evidence(failedInput))[0]?.defaultBranch).toBe("main");
     }).pipe(Effect.scoped, Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(base)))),
 );
 

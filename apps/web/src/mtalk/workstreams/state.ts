@@ -30,7 +30,8 @@ export const useWorkstreamState = create<{
   digestMissing: ReadonlySet<string>;
   digestMachines: ReadonlyMap<EnvironmentId, "ready" | "failed">;
   briefAttempts: ReadonlyMap<string, number>;
-  activeName: string | null;
+  briefMissing: ReadonlyMap<string, EnvironmentId>;
+  briefRechecks: ReadonlyMap<string, { remaining: number; nextAt: number; staleOnly?: boolean }>;
   now: number;
 }>(() => ({
   evidence: [],
@@ -48,7 +49,8 @@ export const useWorkstreamState = create<{
   digestMissing: new Set(),
   digestMachines: new Map(),
   briefAttempts: new Map(),
-  activeName: null,
+  briefMissing: new Map(),
+  briefRechecks: new Map(),
   now: Date.now(),
 }));
 

@@ -38,12 +38,12 @@ export function useWorkstreamMoves() {
               tagged: change.enabled,
             },
           }),
-        forget: async () => {
+        forget: async (succeeded) => {
           if (!automatic && organizer) {
             const cleared = await forget({
               environmentId: organizer,
               input: {
-                threads: threads.map((t) => ({
+                threads: succeeded.map((t) => ({
                   environmentId: t.environmentId,
                   threadId: t.threadId,
                 })),
@@ -57,7 +57,7 @@ export function useWorkstreamMoves() {
                         ...status,
                         placements: status.placements.filter(
                           (p) =>
-                            !threads.some(
+                            !succeeded.some(
                               (t) =>
                                 t.environmentId === p.environmentId && t.threadId === p.threadId,
                             ),
