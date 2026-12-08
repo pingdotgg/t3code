@@ -131,13 +131,15 @@ const captureFrame = Effect.fn("CuaWindowPreview.capture")(function* (
         include_screenshot: true,
         max_dimension: MAX_DIMENSION,
         display_only: true,
-      });
+      }).pipe(Effect.mapError((cause) => new CuaWindowPreviewCaptureError({ cause })));
       const result = yield* Effect.tryPromise({
         try: (signal) => client.callTool("get_window_state", args, { signal }),
         catch: (cause) => new CuaWindowPreviewCaptureError({ cause }),
       });
       if (result.isError) return yield* new CuaWindowPreviewCaptureError({ cause: result.text });
-      const metadata = yield* Schema.decodeUnknownEffect(previewMetadata)(result.structuredJson);
+      const metadata = yield* Schema.decodeUnknownEffect(previewMetadata)(
+        result.structuredJson,
+      ).pipe(Effect.mapError((cause) => new CuaWindowPreviewCaptureError({ cause })));
       return {
         appName: metadata.app_name,
         windowTitle: metadata.window_title,
@@ -160,7 +162,7 @@ const captureFrame = Effect.fn("CuaWindowPreview.capture")(function* (
         ),
       catch: (cause) => new CuaWindowPreviewCaptureError({ cause }),
     });
-  }).pipe(Effect.mapError((cause) => new CuaWindowPreviewCaptureError({ cause })));
+  });
   const image = window.images[0];
   if (!image) {
     return yield* new CuaWindowPreviewCaptureError({

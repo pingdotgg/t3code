@@ -475,7 +475,8 @@ export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {
-  const text = projectNativeAppMentions(input.text);
+  // Like an unbound context link, an application link in code is an example.
+  const text = projectNativeAppMentions(input.text, codeRanges(input.text, true));
   const occurrences = collectComposerContextReferences(text);
   if (occurrences.length === 0) return expandAssistantCitationsForProvider(text);
   const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();

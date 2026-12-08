@@ -19,7 +19,10 @@ const loadSdk = Effect.gen(function* () {
   const path = yield* Path.Path;
   for (const root of requireSdk.resolve.paths("@trycua/cua-driver") ?? []) {
     const dir = path.join(root, "@trycua", "cua-driver");
-    if (yield* fs.exists(path.join(dir, "package.json"))) {
+    const installed = yield* fs
+      .exists(path.join(dir, "package.json"))
+      .pipe(Effect.mapError((cause) => new CuaApplicationsError({ cause })));
+    if (installed) {
       return yield* Effect.try({
         try: () => requireSdk(path.join(dir, "dist", "index.js")) as Sdk,
         catch: (cause) => new CuaApplicationsError({ cause }),
@@ -27,7 +30,7 @@ const loadSdk = Effect.gen(function* () {
     }
   }
   return yield* new CuaApplicationsError({ cause: "Cua Driver SDK is not installed." });
-}).pipe(Effect.mapError((cause) => new CuaApplicationsError({ cause })));
+});
 
 export class CuaApplications extends Context.Service<
   CuaApplications,
@@ -94,7 +97,7 @@ export const make = Effect.fn("CuaApplications.make")(function* (
         return apps.sort((a, b) => a.name.localeCompare(b.name));
       }),
     );
-  }).pipe(Effect.mapError((cause) => new CuaApplicationsError({ cause })));
+  });
   return CuaApplications.of({ list });
 });
 

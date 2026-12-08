@@ -34,7 +34,9 @@ describe("native application mentions", () => {
   it("keeps malformed and unrelated links unchanged", () => {
     expect(parseNativeAppMention("https://example.com")).toBeNull();
     expect(parseNativeAppMention("t3-app://v1?name=Helium")).toBeNull();
-    expect(projectNativeAppMentions("[bad](t3-app://v1?name=)")).toBe("[bad](t3-app://v1?name=)");
+    expect(projectNativeAppMentions("[bad](t3-app://v1?name=)", [])).toBe(
+      "[bad](t3-app://v1?name=)",
+    );
   });
   it("preserves paths containing spaces and Markdown punctuation", () => {
     const app = { name: "Example", launchPath: "C:\\Apps\\Example (Dev)\\app.exe" };

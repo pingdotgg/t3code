@@ -44,8 +44,14 @@ export function collectNativeAppMentions(text: string) {
   });
 }
 
-export function projectNativeAppMentions(text: string): string {
-  const mentions = collectNativeAppMentions(text);
+/** Rewrites application links for the provider, leaving the ones inside `code` as written. */
+export function projectNativeAppMentions(
+  text: string,
+  code: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+): string {
+  const mentions = collectNativeAppMentions(text).filter(
+    ({ start, end }) => !code.some((range) => range.start < end && start < range.end),
+  );
   if (!mentions.length) return text;
   let result = text;
   for (let index = mentions.length - 1; index >= 0; index--) {
