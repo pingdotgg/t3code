@@ -183,7 +183,9 @@ jobs:
       CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
     with:
       label: macOS arm64
-      runner: macos-15
+      # Hosted arm64 macOS runners were too scarce to get one, so Intel cross-builds arm64.
+      # The packaging hook can't run arm64 Electron here, so it skips the prepared server compile cache.
+      runner: macos-15-intel
       platform: mac
       target: dmg
       arch: arm64
