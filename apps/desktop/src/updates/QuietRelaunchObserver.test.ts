@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
+  allowsUiOnlyDetach,
   makeDetachedBackendRollover,
   makeQuietRelaunchController,
   resolveDesktopQuietRelaunchPlan,
@@ -208,6 +209,25 @@ describe("resolveDesktopQuietRelaunchPlan", () => {
       targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1,
     });
     assert.deepEqual(plan, { kind: "defer", blockers: ["remote_client"] });
+  });
+});
+
+describe("allowsUiOnlyDetach", () => {
+  it("defers a busy server on an AppImage instead of swapping only the UI shell", () => {
+    const plan = resolveDesktopQuietRelaunchPlan({
+      occluded: true,
+      activeTunnelCount: 0,
+      serverDecision: Option.some(
+        makeServerDecision({ admitted: true, mode: "ui-only", blockers: ["active_run"] }),
+      ),
+      hasLocalBackend: true,
+      allowUiOnlyDetach: allowsUiOnlyDetach({
+        platform: "linux",
+        appImagePath: Option.some("/home/user/Apps/T3-Code.AppImage"),
+      }),
+      targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+    });
+    assert.deepEqual(plan, { kind: "defer", blockers: ["active_run"] });
   });
 });
 

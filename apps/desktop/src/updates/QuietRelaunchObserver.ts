@@ -141,6 +141,14 @@ export function resolveDesktopQuietRelaunchPlan(input: QuietRelaunchPlanInput): 
   };
 }
 
+/** Whether this install can keep the local backend running across a UI-only shell swap. */
+export function allowsUiOnlyDetach(
+  environment: Pick<DesktopEnvironment.DesktopEnvironment["Service"], "platform" | "appImagePath">,
+): boolean {
+  // An AppImage unmounts when main exits, and a backend kept running from it dies with SIGBUS.
+  return environment.platform !== "win32" && Option.isNone(environment.appImagePath);
+}
+
 export interface QuietRelaunchControllerDeps {
   readonly settleDelay?: (screenLocked: boolean) => Duration.Duration;
   readonly isOccluded: Effect.Effect<boolean>;
@@ -474,6 +482,30 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
   },
 );
 
+/** Re-checks the quiet relaunch when a download, the automation mode or the manual request changes. */
+export const scheduleChecksOnUpdateChanges = (
+  updates: DesktopUpdates.DesktopUpdates["Service"],
+  scheduleCheck: Effect.Effect<void>,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { latest, changes } = yield* updates.subscribe;
+      // The controller's own status publish also changes the state; re-checking on it would
+      // restart the settle countdown and interrupt the check about to install.
+      yield* Stream.concat(Stream.succeed(latest), changes).pipe(
+        Stream.changesWith(
+          (previous, next) =>
+            previous.status === next.status &&
+            previous.downloadedVersion === next.downloadedVersion &&
+            previous.quietRelaunch?.automation === next.quietRelaunch?.automation &&
+            previous.quietRelaunch?.manual === next.quietRelaunch?.manual,
+        ),
+        Stream.drop(1),
+        Stream.runForEach(() => scheduleCheck),
+      );
+    }),
+  );
+
 export interface DetachedBackendRolloverDeps<E = never> {
   readonly handoffRef: Ref.Ref<Option.Option<DetachedBackendHandoff>>;
   readonly appVersion: string;
@@ -716,7 +748,7 @@ export const listen: Effect.Effect<
       Effect.map(Option.getOrNull),
     ),
     rolloverDetachedBackend,
-    allowUiOnlyDetach: environment.platform !== "win32",
+    allowUiOnlyDetach: allowsUiOnlyDetach(environment),
   });
 
   // Attach visibility listeners to existing and future Electron BrowserWindows.
@@ -743,12 +775,7 @@ export const listen: Effect.Effect<
     Effect.forkScoped,
   );
 
-  yield* Effect.scoped(
-    Effect.gen(function* () {
-      const { changes } = yield* updates.subscribe;
-      yield* Stream.runForEach(changes, () => controller.scheduleCheck);
-    }),
-  ).pipe(Effect.forkScoped);
+  yield* scheduleChecksOnUpdateChanges(updates, controller.scheduleCheck).pipe(Effect.forkScoped);
 
   yield* telemetry.quietRestartIdleTransitions.pipe(
     Stream.runForEach((transition) => controller.handleServerIdleChanged(transition.idle)),

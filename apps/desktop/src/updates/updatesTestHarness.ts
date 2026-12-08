@@ -70,6 +70,8 @@ export interface UpdatesHarnessOptions {
     readonly serverVersion?: string;
   };
   readonly primaryCurrentConfig?: Option.Option<DesktopBackendManager.DesktopBackendStartConfig>;
+  /** The PID the primary reports it spawned (default: the live home owner's PID). */
+  readonly primaryActivePid?: Option.Option<number>;
   /** Controls how the test backend answers `quietRestartDetach` requests (default: "ack"). */
   readonly detachHandshake?: "ack" | "refuse" | "timeout";
 }
@@ -278,7 +280,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     snapshot: Effect.sync(() => ({
       desiredRunning: backendDesiredRunning,
       ready: false,
-      activePid: Option.none(),
+      activePid: options.primaryActivePid ?? Option.fromNullishOr(options.liveHomeOwner?.pid),
       restartAttempt: 0,
       restartScheduled: false,
     })),

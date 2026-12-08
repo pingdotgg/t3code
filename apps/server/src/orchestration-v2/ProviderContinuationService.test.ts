@@ -17,7 +17,6 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -96,39 +95,21 @@ const makeGuard = Effect.fnUntraced(function* (completed?: Deferred.Deferred<voi
   };
 });
 
-// Mirrors the ACP adapter's continuation guard (offerContinuationRun in provider-acp).
+// The part of the ACP adapter's continuation guard this test needs: a failed dispatch clears
+// the pending flag, and a cleared flag dispatches nothing.
 const makeAcpGuard = Effect.fnUntraced(function* () {
-  const permit = yield* Semaphore.make(1);
-  const generation = 1;
-  const continuationGeneration = yield* Ref.make(generation);
   const continuationRequested = yield* Ref.make(true);
-  const stoppedRunQuarantine = yield* Ref.make(false);
-  const clearIfOwner = Effect.gen(function* () {
-    if ((yield* Ref.get(continuationGeneration)) === generation) {
-      yield* Ref.set(continuationRequested, false);
-    }
-  });
   const dispatchIfCurrent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    permit.withPermit(
-      Effect.gen(function* () {
-        if (yield* Ref.get(stoppedRunQuarantine)) {
-          yield* clearIfOwner;
-          return Option.none<A>();
-        }
-        if ((yield* Ref.get(continuationGeneration)) !== generation) return Option.none<A>();
-        if (!(yield* Ref.get(continuationRequested))) return Option.none<A>();
-        const exit = yield* Effect.exit(effect);
-        if (Exit.isFailure(exit)) {
-          yield* clearIfOwner;
-          return yield* Effect.failCause(exit.cause);
-        }
-        return Option.some(exit.value);
-      }),
-    );
+    Effect.gen(function* () {
+      if (!(yield* Ref.get(continuationRequested))) return Option.none<A>();
+      return Option.some(
+        yield* effect.pipe(Effect.onError(() => Ref.set(continuationRequested, false))),
+      );
+    });
   return {
     continuationRequested,
     dispatchIfCurrent,
-    clearIfCurrent: () => permit.withPermit(clearIfOwner),
+    clearIfCurrent: () => Ref.set(continuationRequested, false),
   };
 });
 

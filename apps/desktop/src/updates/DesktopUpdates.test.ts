@@ -8,6 +8,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -26,7 +27,10 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
-import { makeQuietRelaunchController } from "./QuietRelaunchObserver.ts";
+import {
+  makeQuietRelaunchController,
+  scheduleChecksOnUpdateChanges,
+} from "./QuietRelaunchObserver.ts";
 import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
 
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
@@ -466,6 +470,7 @@ describe("DesktopUpdates", () => {
 
         harness.deletedFiles.add(downloadedFile);
         windowVisible = true;
+        yield* updates.armQuietRelaunch;
         const result = yield* updates.installQuiet({
           mode: "ui-only",
           expectedVersion: "1.2.4",
@@ -501,6 +506,7 @@ describe("DesktopUpdates", () => {
             yield* updates.configure;
             harness.emit("update-downloaded", { version: "1.2.4" });
             yield* flushCallbacks;
+            yield* updates.armQuietRelaunch;
 
             const checkFiber = yield* updates.check("poll").pipe(Effect.forkScoped);
             yield* Deferred.await(checkStarted);
@@ -943,39 +949,53 @@ describe("DesktopUpdates under a managed policy", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("installQuiet in ui-only mode defers when the live backend owner is unknown", () => {
+  it.effect.each([
     // No readable server-runtime.json, so the owner lookup finds nothing to detach.
-    const harness = makeHarness();
+    { case: "no owner record", options: {} },
+    // A live owner record whose PID neither the primary nor an adopted handoff confirms.
+    {
+      case: "unconfirmed owner PID",
+      options: {
+        liveHomeOwner: { pid: process.pid, port: 3773, serverVersion: "1.2.3" },
+        primaryActivePid: Option.none(),
+      },
+    },
+  ])(
+    "installQuiet in ui-only mode defers when the live backend owner is unknown ($case)",
+    ({ options }) => {
+      const harness = makeHarness(options);
 
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        const desktopState = yield* DesktopState.DesktopState;
-        yield* updates.configure;
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const desktopState = yield* DesktopState.DesktopState;
+          yield* updates.configure;
 
-        harness.emit("update-available", { version: "1.2.4" });
-        harness.emit("update-downloaded", { version: "1.2.4" });
-        yield* flushCallbacks;
+          harness.emit("update-available", { version: "1.2.4" });
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
 
-        const result = yield* updates.installQuiet({
-          mode: "ui-only",
-          expectedVersion: "1.2.4",
-          serverVersion: "1.2.3",
-          serverProtocolVersion: 2,
-        });
-        assert.isFalse(result.accepted);
-        assert.isFalse(result.failed);
-        assert.equal(harness.detachRequests.length, 0);
-        assert.notInclude(harness.installSteps, "quitAndInstall");
-        assert.isUndefined(harness.quietRelaunchMarker());
-        assert.isFalse(yield* Ref.get(desktopState.quitting));
+          yield* updates.armQuietRelaunch;
+          const result = yield* updates.installQuiet({
+            mode: "ui-only",
+            expectedVersion: "1.2.4",
+            serverVersion: "1.2.3",
+            serverProtocolVersion: 2,
+          });
+          assert.isFalse(result.accepted);
+          assert.isFalse(result.failed);
+          assert.equal(harness.detachRequests.length, 0);
+          assert.notInclude(harness.installSteps, "quitAndInstall");
+          assert.isUndefined(harness.quietRelaunchMarker());
+          assert.isFalse(yield* Ref.get(desktopState.quitting));
 
-        const normalInstall = yield* updates.install;
-        assert.isTrue(normalInstall.accepted);
-        assert.equal(harness.quitAndInstalls(), 1);
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
+          const normalInstall = yield* updates.install;
+          assert.isTrue(normalInstall.accepted);
+          assert.equal(harness.quitAndInstalls(), 1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 
   it.effect(
     "installQuiet in ui-only mode writes detached handoff and completes detach handshake before quitAndInstall",
@@ -993,6 +1013,7 @@ describe("DesktopUpdates under a managed policy", () => {
           harness.emit("update-downloaded", { version: "1.2.4" });
           yield* flushCallbacks;
 
+          yield* updates.armQuietRelaunch;
           const result = yield* updates.installQuiet({
             mode: "ui-only",
             expectedVersion: "1.2.4",
@@ -1048,6 +1069,7 @@ describe("DesktopUpdates under a managed policy", () => {
           harness.emit("update-downloaded", { version: "1.2.4" });
           yield* flushCallbacks;
 
+          yield* updates.armQuietRelaunch;
           const result = yield* updates.installQuiet({
             mode: "ui-only",
             expectedVersion: "1.2.4",
@@ -1089,6 +1111,7 @@ describe("DesktopUpdates under a managed policy", () => {
           harness.emit("update-downloaded", { version: "1.2.4" });
           yield* flushCallbacks;
 
+          yield* updates.armQuietRelaunch;
           const result = yield* updates.installQuiet({
             mode: "ui-only",
             expectedVersion: "1.2.4",
@@ -1128,6 +1151,7 @@ describe("DesktopUpdates under a managed policy", () => {
           harness.emit("update-downloaded", { version: "1.2.4" });
           yield* flushCallbacks;
 
+          yield* updates.armQuietRelaunch;
           const result = yield* updates.installQuiet({
             mode: "ui-only",
             expectedVersion: "1.2.4",
@@ -1163,6 +1187,7 @@ describe("DesktopUpdates under a managed policy", () => {
           harness.emit("update-downloaded", { version: "1.2.4" });
           yield* flushCallbacks;
 
+          yield* updates.armQuietRelaunch;
           const installFiber = yield* updates
             .installQuiet({
               mode: "ui-only",
@@ -1212,6 +1237,7 @@ describe("DesktopUpdates under a managed policy", () => {
         harness.emit("update-downloaded", { version: "1.2.4" });
         yield* flushCallbacks;
 
+        yield* updates.armQuietRelaunch;
         const result = yield* updates.installQuiet({
           mode: "ui-only",
           expectedVersion: "1.2.4",
@@ -1249,6 +1275,7 @@ describe("DesktopUpdates under a managed policy", () => {
           harness.emit("update-downloaded", { version: "1.2.4" });
           yield* flushCallbacks;
 
+          yield* updates.armQuietRelaunch;
           const result = yield* updates.installQuiet({
             mode: "ui-only",
             expectedVersion: "1.2.4",
@@ -1279,6 +1306,7 @@ describe("DesktopUpdates under a managed policy", () => {
           harness.emit("update-downloaded", { version: "1.2.4" });
           yield* flushCallbacks;
 
+          yield* updates.armQuietRelaunch;
           const result = yield* updates.installQuiet({
             mode: "ui-only",
             expectedVersion: "1.2.4",
@@ -1298,6 +1326,52 @@ describe("DesktopUpdates under a managed policy", () => {
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
     },
   );
+
+  it.effect("installs one settle period after the windows hide, not two", () => {
+    const harness = makeHarness();
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+        yield* updates.armQuietRelaunch;
+
+        const controller = yield* makeQuietRelaunchController({
+          settleDelay: () => Duration.seconds(60),
+          isOccluded: Effect.succeed(true),
+          isScreenLocked: Effect.succeed(false),
+          getActiveTunnelCount: Effect.succeed(0),
+          hasLocalBackend: Effect.succeed(false),
+          getAutomationMode: Effect.succeed("notify"),
+          getDownloadedVersion: updates.getState.pipe(
+            Effect.map((state) => (state.status === "downloaded" ? state.downloadedVersion : null)),
+          ),
+          getDownloadedProtocolVersion: updates.getDownloadedProtocolVersion,
+          isManualArmed: updates.isQuietRelaunchArmed,
+          probeServer: () => Effect.succeedNone,
+          releaseServerLease: () => Effect.void,
+          executeQuietInstall: (mode, expectedVersion) =>
+            updates
+              .installQuiet({ mode, expectedVersion })
+              .pipe(Effect.map((result) => result.accepted && !result.failed)),
+          publishStatus: updates.setQuietRelaunchStatus,
+          getDetachedBackendVersion: Effect.succeed(null),
+          rolloverDetachedBackend: Effect.succeed(false),
+        });
+        yield* scheduleChecksOnUpdateChanges(updates, controller.scheduleCheck).pipe(
+          Effect.forkScoped,
+        );
+        yield* flushCallbacks;
+
+        yield* controller.scheduleCheck;
+        yield* TestClock.adjust("60 seconds");
+        yield* flushCallbacks;
+        assert.equal(harness.quitAndInstalls(), 1);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
 
   it.effect(
     "defers a full quiet install without closing tunnels or writing markers when a tunnel opens after the observer re-read",
@@ -1326,6 +1400,7 @@ describe("DesktopUpdates under a managed policy", () => {
           harness.emit("update-available", { version: "1.2.4" });
           harness.emit("update-downloaded", { version: "1.2.4" });
           yield* flushCallbacks;
+          yield* updates.armQuietRelaunch;
 
           const controller = yield* makeQuietRelaunchController({
             isOccluded: Effect.succeed(true),
@@ -1423,6 +1498,7 @@ describe("DesktopUpdates under a managed policy", () => {
             markerFailureHarness.emit("update-downloaded", { version: "1.2.4" });
             yield* flushCallbacks;
 
+            yield* updates.armQuietRelaunch;
             const result = yield* updates.installQuiet({
               mode: "full",
               expectedVersion: "1.2.4",
@@ -1445,6 +1521,7 @@ describe("DesktopUpdates under a managed policy", () => {
             installFailureHarness.emit("update-downloaded", { version: "1.2.4" });
             yield* flushCallbacks;
 
+            yield* updates.armQuietRelaunch;
             const result = yield* updates.installQuiet({
               mode: "full",
               expectedVersion: "1.2.4",
@@ -1465,6 +1542,7 @@ describe("DesktopUpdates under a managed policy", () => {
             uiOnlyHarness.emit("update-downloaded", { version: "1.2.4" });
             yield* flushCallbacks;
 
+            yield* updates.armQuietRelaunch;
             const result = yield* updates.installQuiet({
               mode: "ui-only",
               expectedVersion: "1.2.4",

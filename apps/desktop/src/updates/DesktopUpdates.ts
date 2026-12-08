@@ -546,6 +546,12 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  // Reads the saved setting, not quietRelaunchStatusRef: the observer rewrites that copy and it
+  // holds defaults until configure runs.
+  const isQuietInstallWanted = Effect.all([desktopSettings.get, isManualQuietRelaunchArmed]).pipe(
+    Effect.map(([settings, manual]) => settings.updateAutomation === "install-when-idle" || manual),
+  );
+
   const refreshQuietRelaunchStatus = Effect.fn("desktop.updates.refreshQuietRelaunchStatus")(
     function* (automation?: DesktopUpdateAutomationMode) {
       const currentStatus = yield* Ref.get(quietRelaunchStatusRef);
@@ -1153,6 +1159,16 @@ export const make = Effect.gen(function* () {
           }
         }
 
+        // A check admission waited for may end after the user cancelled the quiet relaunch.
+        if (quietOptions !== undefined && !(yield* isQuietInstallWanted)) {
+          const version = (yield* Ref.get(updateStateRef)).downloadedVersion;
+          yield* finishUpdateAction("install");
+          yield* logUpdaterWarning("the quiet relaunch was cancelled; dropping the quiet install", {
+            version,
+          });
+          return { accepted: false, completed: false, failed: false };
+        }
+
         yield* Ref.set(desktopState.quitting, true);
         yield* Ref.set(installRunningBackendsRef, []);
 
@@ -1214,18 +1230,25 @@ export const make = Effect.gen(function* () {
             );
             const primary = yield* pool.primary;
             const spawnedPid = (yield* primary.snapshot).activePid;
+            const existingHandoff = yield* Ref.get(desktopState.detachedBackendHandoff);
+            const adoptedPid = Option.map(existingHandoff, (handoff) => handoff.pid);
             // Without a confirmed detach the server's launcher watch stops the backend when this
-            // shell exits. A PID that differs from the one the primary spawned is a reused PID.
+            // shell exits. The owner record's PID may be reused, so it must be the backend this
+            // app spawned or the detached backend it adopted.
             if (
               Option.isNone(liveOwner) ||
               downloadedVersion === null ||
-              (Option.isSome(spawnedPid) && spawnedPid.value !== liveOwner.value.pid)
+              !(
+                Option.contains(spawnedPid, liveOwner.value.pid) ||
+                Option.contains(adoptedPid, liveOwner.value.pid)
+              )
             ) {
               yield* logUpdaterWarning(
-                "The live local backend owner is unknown; deferring the UI-only swap.",
+                "The live local backend owner is unconfirmed; deferring the UI-only swap.",
                 {
                   ownerPid: Option.isSome(liveOwner) ? liveOwner.value.pid : null,
                   spawnedPid: Option.getOrNull(spawnedPid),
+                  adoptedPid: Option.getOrNull(adoptedPid),
                   version: downloadedVersion,
                 },
               );
@@ -1234,7 +1257,6 @@ export const make = Effect.gen(function* () {
             }
             const owner = liveOwner.value;
             const primaryConfig = yield* primary.currentConfig;
-            const existingHandoff = yield* Ref.get(desktopState.detachedBackendHandoff);
             const desktopBootstrapSecret = Option.isSome(primaryConfig)
               ? primaryConfig.value.bootstrap.desktopBootstrapSecret
               : Option.getOrUndefined(existingHandoff)?.desktopBootstrapSecret;
@@ -1296,6 +1318,14 @@ export const make = Effect.gen(function* () {
             ) {
               yield* logUpdaterWarning(
                 "A window became visible during backend detach; deferring the quiet install.",
+                { pid: owner.pid, requestId: detachRequestId },
+              );
+              yield* resetInstallAction;
+              return { accepted: false, completed: false, failed: false };
+            }
+            if (!(yield* isQuietInstallWanted)) {
+              yield* logUpdaterWarning(
+                "The quiet relaunch was cancelled during backend detach; dropping the quiet install.",
                 { pid: owner.pid, requestId: detachRequestId },
               );
               yield* resetInstallAction;
