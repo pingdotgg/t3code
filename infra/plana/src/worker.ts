@@ -8,9 +8,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as PlanaDbResources from "./db.ts";
-import { makePolicyHttpHandler, type OrgScopedTokens } from "./http.ts";
+import { layer as policyHttpLayer, type OrgScopedTokens } from "./http.ts";
 import { PlanaDb, PolicyKek, layerPostgres } from "./service.ts";
 
 export class PolicyApi extends Cloudflare.Worker<PolicyApi, {}>()("PlanaPolicyApi") {}
@@ -78,12 +79,17 @@ export const layer = PolicyApi.make(
       Layer.provide([dbLayer, Layer.succeed(PolicyKek, { kek, keyVersion: 1 })]),
     );
 
-    const fetch = makePolicyHttpHandler({
+    const fetch = policyHttpLayer({
       adminToken,
       readToken: Option.getOrUndefined(readToken),
       orgTokens: parseOrgTokens(orgTokensRaw),
       allowedOrigins,
-    }).pipe(Effect.provide(appLayer));
+    }).pipe(
+      Layer.provide(appLayer),
+      HttpRouter.toHttpEffect,
+      // User ids travel as path params; the router's default 100-character cap would 404 long ones.
+      Effect.provideService(HttpRouter.RouterConfig, { maxParamLength: 512 }),
+    );
 
     return { fetch };
   }).pipe(Effect.provide(Cloudflare.Hyperdrive.ConnectBinding)),

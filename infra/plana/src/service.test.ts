@@ -3,9 +3,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 
-import { makePolicyHttpHandler } from "./http.ts";
+import * as PolicyHttp from "./http.ts";
 import { PolicyControlPlane, PolicyKek, layerMemory } from "./service.ts";
 
 const makeTestLayer = () => {
@@ -153,7 +154,17 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       },
       allowedOrigins: ["https://app.plana.se"],
     };
-    const handler = makePolicyHttpHandler(auth);
+    const { handler } = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          PolicyHttp.layer(auth).pipe(Layer.provide([layer, HttpServer.layerServices])),
+          {
+            disableLogger: true,
+          },
+        ),
+      ),
+      ({ dispose }) => Effect.promise(dispose),
+    );
 
     const runRequest = (input: {
       method: string;
@@ -161,179 +172,180 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       headers?: Record<string, string>;
       body?: unknown;
     }) =>
-      handler.pipe(
-        Effect.provideService(
-          HttpServerRequest.HttpServerRequest,
-          HttpServerRequest.fromWeb(
-            new Request(`https://policy.plana.local${input.url}`, {
-              method: input.method,
-              headers: {
-                ...(input.body !== undefined ? { "content-type": "application/json" } : {}),
-                ...input.headers,
-              },
-              ...(input.body !== undefined ? { body: JSON.stringify(input.body) } : {}),
-            }),
-          ),
+      Effect.promise(() =>
+        handler(
+          new Request(`https://policy.plana.local${input.url}`, {
+            method: input.method,
+            headers: {
+              ...(input.body !== undefined ? { "content-type": "application/json" } : {}),
+              ...input.headers,
+            },
+            ...(input.body !== undefined ? { body: JSON.stringify(input.body) } : {}),
+          }),
         ),
       );
 
-    yield* Effect.gen(function* () {
-      const unauth = yield* runRequest({ method: "GET", url: "/v1/orgs/acme/policy" });
-      assert.equal(unauth.status, 401);
+    const unauth = yield* runRequest({ method: "GET", url: "/v1/orgs/acme/policy" });
+    assert.equal(unauth.status, 401);
 
-      const put = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret", "x-actor": "minoo@plana.se" },
-        body: {
-          schemaVersion: 1,
-          organization: "Acme Fastigheter",
-          ui: { shell: "plana", hidden: ["git", "dev"] },
-        },
-      });
-      assert.equal(put.status, 200);
-      const etag = put.headers.etag;
-      assert.isString(etag);
+    const document = {
+      schemaVersion: 1,
+      organization: "Acme Fastigheter",
+      ui: { shell: "plana", hidden: ["git", "dev"] },
+    };
+    const put = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: "Bearer admin-secret", "x-actor": "minoo@plana.se" },
+      body: document,
+    });
+    assert.equal(put.status, 200);
+    const etag = put.headers.get("etag");
+    assert.isString(etag);
 
-      const getFresh = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer acme-read-secret", origin: "https://app.plana.se" },
-      });
-      assert.equal(getFresh.status, 200);
-      assert.equal(getFresh.headers["access-control-allow-origin"], "https://app.plana.se");
+    const getFresh = yield* runRequest({
+      method: "GET",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: "Bearer acme-read-secret", origin: "https://app.plana.se" },
+    });
+    assert.equal(getFresh.status, 200);
+    assert.equal(getFresh.headers.get("etag"), etag);
+    assert.equal(getFresh.headers.get("x-policy-version"), "1");
+    assert.equal(getFresh.headers.get("cache-control"), "no-cache");
+    assert.equal(getFresh.headers.get("access-control-allow-origin"), "https://app.plana.se");
+    assert.deepEqual(yield* Effect.promise(() => getFresh.json()), document);
 
-      const crossOrgDenied = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/other-org/policy",
-        headers: { authorization: "Bearer acme-read-secret", origin: "https://evil.example" },
-      });
-      assert.equal(crossOrgDenied.status, 403);
-      assert.isUndefined(crossOrgDenied.headers["access-control-allow-origin"]);
+    const crossOrgDenied = yield* runRequest({
+      method: "GET",
+      url: "/v1/orgs/other-org/policy",
+      headers: { authorization: "Bearer acme-read-secret", origin: "https://evil.example" },
+    });
+    assert.equal(crossOrgDenied.status, 403);
+    assert.isNull(crossOrgDenied.headers.get("access-control-allow-origin"));
 
-      const malformedPath = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/%E0%A4%A/policy",
-        headers: { authorization: "Bearer admin-secret" },
-      });
-      assert.equal(malformedPath.status, 400);
+    const malformedPath = yield* runRequest({
+      method: "GET",
+      url: "/v1/orgs/%20/policy",
+      headers: { authorization: "Bearer admin-secret" },
+    });
+    assert.equal(malformedPath.status, 400);
 
-      const getCached = yield* runRequest({
-        method: "GET",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer read-secret", "if-none-match": etag! },
-      });
-      assert.equal(getCached.status, 304);
+    const getCached = yield* runRequest({
+      method: "GET",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: "Bearer read-secret", "if-none-match": etag! },
+    });
+    assert.equal(getCached.status, 304);
+    assert.equal(getCached.headers.get("etag"), etag);
 
-      const readTokenCannotWrite = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer read-secret" },
-        body: { schemaVersion: 1, organization: "Acme" },
-      });
-      assert.equal(readTokenCannotWrite.status, 403);
+    const readTokenCannotWrite = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: "Bearer read-secret" },
+      body: { schemaVersion: 1, organization: "Acme" },
+    });
+    assert.equal(readTokenCannotWrite.status, 403);
 
-      const badNestedClientSetting = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret" },
-        body: {
-          schemaVersion: 1,
-          organization: "Acme",
-          clientSettings: { "speechPostProcessingPrompt.typoKey": { value: "x", locked: true } },
-        },
-      });
-      assert.equal(badNestedClientSetting.status, 400);
+    const badNestedClientSetting = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: "Bearer admin-secret" },
+      body: {
+        schemaVersion: 1,
+        organization: "Acme",
+        clientSettings: { "speechPostProcessingPrompt.typoKey": { value: "x", locked: true } },
+      },
+    });
+    assert.equal(badNestedClientSetting.status, 400);
 
-      const badSecretMissingValue = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/secrets",
-        headers: { authorization: "Bearer admin-secret" },
-        body: { name: "API_KEY", kind: "encrypted" },
-      });
-      assert.equal(badSecretMissingValue.status, 400);
+    const badSecretMissingValue = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/secrets",
+      headers: { authorization: "Bearer admin-secret" },
+      body: { name: "API_KEY", kind: "encrypted" },
+    });
+    assert.equal(badSecretMissingValue.status, 400);
 
-      const badSecretBlankUserId = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/secrets?userId=%20",
-        headers: { authorization: "Bearer admin-secret" },
-        body: { name: "API_KEY", kind: "encrypted", value: "abc" },
-      });
-      assert.equal(badSecretBlankUserId.status, 400);
+    const badSecretBlankUserId = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/secrets?userId=%20",
+      headers: { authorization: "Bearer admin-secret" },
+      body: { name: "API_KEY", kind: "encrypted", value: "abc" },
+    });
+    assert.equal(badSecretBlankUserId.status, 400);
 
-      const badNestedServerSetting = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret" },
-        body: {
-          schemaVersion: 1,
-          organization: "Acme",
-          settings: { "storageCleanup.typo": { value: 7, locked: true } },
-        },
-      });
-      assert.equal(badNestedServerSetting.status, 400);
+    const badNestedServerSetting = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: "Bearer admin-secret" },
+      body: {
+        schemaVersion: 1,
+        organization: "Acme",
+        settings: { "storageCleanup.typo": { value: 7, locked: true } },
+      },
+    });
+    assert.equal(badNestedServerSetting.status, 400);
 
-      const unmanageableServerSetting = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret" },
-        body: {
-          schemaVersion: 1,
-          organization: "Acme",
-          settings: { projectSettingsOverrides: { value: {}, locked: true } },
-        },
-      });
-      assert.equal(unmanageableServerSetting.status, 400);
+    const unmanageableServerSetting = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: "Bearer admin-secret" },
+      body: {
+        schemaVersion: 1,
+        organization: "Acme",
+        settings: { projectSettingsOverrides: { value: {}, locked: true } },
+      },
+    });
+    assert.equal(unmanageableServerSetting.status, 400);
 
-      const unheldOverridePair = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret" },
-        body: {
-          schemaVersion: 1,
-          organization: "Acme",
-          settings: { "storageCleanup.worktree": { value: { maxAgeDays: 7 }, locked: true } },
-        },
-      });
-      assert.equal(unheldOverridePair.status, 400);
+    const unheldOverridePair = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: "Bearer admin-secret" },
+      body: {
+        schemaVersion: 1,
+        organization: "Acme",
+        settings: { "storageCleanup.worktree": { value: { maxAgeDays: 7 }, locked: true } },
+      },
+    });
+    assert.equal(unheldOverridePair.status, 400);
 
-      const plaintextSourceControlToken = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret" },
-        body: {
-          schemaVersion: 1,
-          organization: "Acme",
-          settings: {
-            "sourceControlHosts.github": {
-              value: { tokens: { "github.com": "ghp_plaintext" } },
-              locked: true,
-            },
+    const plaintextSourceControlToken = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: "Bearer admin-secret" },
+      body: {
+        schemaVersion: 1,
+        organization: "Acme",
+        settings: {
+          "sourceControlHosts.github": {
+            value: { tokens: { "github.com": "ghp_plaintext" } },
+            locked: true,
           },
         },
-      });
-      assert.equal(plaintextSourceControlToken.status, 400);
+      },
+    });
+    assert.equal(plaintextSourceControlToken.status, 400);
 
-      const staleWrite = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        headers: {
-          authorization: "Bearer admin-secret",
-          "if-match": '"stale-etag"',
-          origin: "https://app.plana.se",
-        },
-        body: { schemaVersion: 1, organization: "Acme Stale" },
-      });
-      assert.equal(staleWrite.status, 412);
-      assert.equal(staleWrite.headers["access-control-allow-origin"], "https://app.plana.se");
+    const staleWrite = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/policy",
+      headers: {
+        authorization: "Bearer admin-secret",
+        "if-match": '"stale-etag"',
+        origin: "https://app.plana.se",
+      },
+      body: { schemaVersion: 1, organization: "Acme Stale" },
+    });
+    assert.equal(staleWrite.status, 412);
+    assert.equal(staleWrite.headers.get("access-control-allow-origin"), "https://app.plana.se");
 
-      const matchingWrite = yield* runRequest({
-        method: "PUT",
-        url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret", "if-match": etag! },
-        body: { schemaVersion: 1, organization: "Acme Fresh" },
-      });
-      assert.equal(matchingWrite.status, 200);
-    }).pipe(Effect.provide(layer));
+    const matchingWrite = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: "Bearer admin-secret", "if-match": etag! },
+      body: { schemaVersion: 1, organization: "Acme Fresh" },
+    });
+    assert.equal(matchingWrite.status, 200);
   }),
 );
