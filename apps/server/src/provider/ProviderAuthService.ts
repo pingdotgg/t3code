@@ -198,6 +198,11 @@ export const makeProviderAuthService = Effect.gen(function* () {
     );
   });
 
+  const logout = (instanceId: ProviderInstanceId, auth: ProviderAuthController) =>
+    auth
+      .logout(stopSessions(instanceId, auth.credentialBinding))
+      .pipe(Effect.ensuring(refreshSharedInstances(instanceId, auth.credentialBinding)));
+
   const checkSharedBinding = Effect.fnUntraced(function* (
     instanceId: ProviderInstanceId,
     operation: "start" | "logout" | "removeMethod",
@@ -307,11 +312,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
         Effect.gen(function* () {
           const auth = yield* getController(input.instanceId, "logout");
           yield* checkSharedBinding(input.instanceId, "logout", auth);
-          return yield* auth
-            .logout(stopSessions(input.instanceId, auth.credentialBinding))
-            .pipe(
-              Effect.ensuring(refreshSharedInstances(input.instanceId, auth.credentialBinding)),
-            );
+          return yield* logout(input.instanceId, auth);
         }),
       );
     }),
@@ -349,11 +350,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
             const auth = yield* getController(input.instanceId, "logout");
             if (!auth.isLogoutPrompt?.(input.text, input.hasAttachments)) return false;
             yield* checkSharedBinding(input.instanceId, "logout", auth);
-            yield* auth
-              .logout(stopSessions(input.instanceId, auth.credentialBinding))
-              .pipe(
-                Effect.ensuring(refreshSharedInstances(input.instanceId, auth.credentialBinding)),
-              );
+            yield* logout(input.instanceId, auth);
             return true;
           }),
         );
