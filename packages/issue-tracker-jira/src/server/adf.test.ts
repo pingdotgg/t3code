@@ -105,4 +105,22 @@ describe("adf", () => {
     expect(hasUnwritableContent(markdownToAdf(MARKDOWN))).toBe(false);
     expect(adfToMarkdown(null)).toBe("");
   });
+
+  it("reads Atlassian's own emoji as the character Jira shows", () => {
+    // https://github.com/pingdotgg/t3code/issues/51395
+    const atlassian = (name: string) => ({
+      type: "emoji",
+      attrs: { shortName: `:${name}:`, id: `atlassian-${name}`, text: `:${name}:` },
+    });
+    const document = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [atlassian("check_mark"), { type: "text", text: " " }, atlassian("cross_mark")],
+        },
+      ],
+    };
+    expect(adfToMarkdown(document)).toBe("✅ ❌");
+  });
 });
