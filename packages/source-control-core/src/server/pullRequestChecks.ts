@@ -77,6 +77,12 @@ export function dedupeChecks(
     const key = JSON.stringify([entry.workflowName ?? "", entry.check.name]);
     const kept = newestByCheck.get(key);
     if (kept !== undefined) {
+      // A skipped run did not execute the check, so it must not hide or replace a run that did.
+      if (entry.check.status === "skipped" && kept.check.status !== "skipped") continue;
+      if (kept.check.status === "skipped" && entry.check.status !== "skipped") {
+        newestByCheck.set(key, entry);
+        continue;
+      }
       if (!isAtLeastAsNew(entry.at, kept.at)) continue;
       if (
         entry.sequence !== undefined &&

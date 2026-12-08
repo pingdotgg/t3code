@@ -4669,21 +4669,27 @@ export const make = Effect.gen(function* () {
         : project.api.getChangeRequestChecks(ref)
     ).pipe(Effect.mapError(toPullRequestError(operation)));
     const named = input.check?.trim().toLowerCase();
-    const matches =
-      named === undefined
-        ? checks.filter((check) => check.status === "failure" || check.status === "cancelled")
-        : checks.filter((check) => check.name.toLowerCase() === named);
-    if (named !== undefined && matches.length === 0) {
+    const isFailedOrCancelled = (status: string) => status === "failure" || status === "cancelled";
+    const namedMatches =
+      named === undefined ? checks : checks.filter((check) => check.name.toLowerCase() === named);
+    if (named !== undefined && namedMatches.length === 0) {
       return yield* new PullRequestOperationError({
         operation,
         detail: `No check is named ${input.check}. Checks: ${checks.map((check) => check.name).join(", ") || "none"}.`,
       });
     }
-    return matches.map(({ name, url, nativeId }) => ({
-      name,
-      url,
-      ...(nativeId === undefined ? {} : { nativeId }),
-    }));
+    const matches =
+      named === undefined || operation === "rerunChecks"
+        ? namedMatches.filter((check) => isFailedOrCancelled(check.status))
+        : namedMatches;
+    return {
+      checks: matches.map(({ name, url, nativeId }) => ({
+        name,
+        url,
+        ...(nativeId === undefined ? {} : { nativeId }),
+      })),
+      skippedNamed: matches.length === 0 && named !== undefined ? namedMatches : [],
+    };
   });
 
   const DEFAULT_CHECK_LOGS = 5;
@@ -4698,7 +4704,7 @@ export const make = Effect.gen(function* () {
         detail: "This host cannot read check logs.",
       });
     }
-    const checks = yield* selectChecks(project, input, "checkLogs");
+    const { checks } = yield* selectChecks(project, input, "checkLogs");
     if (checks.length === 0) return [];
     // Many failing checks would flood the agent's context; the rest stay a name away.
     const [shown, rest] =
@@ -4742,8 +4748,14 @@ export const make = Effect.gen(function* () {
         number: input.number,
       }) ?? Effect.void
     );
-    const checks = yield* selectChecks(project, input, "rerunChecks");
-    if (checks.length === 0) return [];
+    const { checks, skippedNamed } = yield* selectChecks(project, input, "rerunChecks");
+    if (checks.length === 0) {
+      return skippedNamed.map((check) => ({
+        name: check.name,
+        rerun: false,
+        detail: `No failed or cancelled candidate found for ${check.name} (status: ${check.status}).`,
+      }));
+    }
     const ref = {
       ...input,
       projectId: project.project.id,

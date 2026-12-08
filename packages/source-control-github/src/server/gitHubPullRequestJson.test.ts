@@ -626,6 +626,36 @@ describe("pull request detail decoding", () => {
     },
   );
 
+  it("keeps an older failed run's url and status when a newer run of the same workflow is skipped", () => {
+    const failedUrl = "https://github.com/octo/repo/actions/runs/100/jobs/101";
+    const skippedUrl = "https://github.com/octo/repo/actions/runs/200/jobs/201";
+    const detail = detailOf([
+      inWorkflow({
+        name: "e2e",
+        workflowName: "CI",
+        runNumber: 41,
+        conclusion: "FAILURE",
+        detailsUrl: failedUrl,
+        startedAt: "2026-10-30T10:00:00Z",
+        completedAt: "2026-10-30T10:01:00Z",
+      }),
+      inWorkflow({
+        name: "e2e",
+        workflowName: "CI",
+        runNumber: 42,
+        conclusion: "SKIPPED",
+        detailsUrl: skippedUrl,
+        startedAt: "2026-10-30T10:05:00Z",
+        completedAt: "2026-10-30T10:05:01Z",
+      }),
+    ]);
+
+    expect(detail.checks.map((check) => [check.name, check.status, check.url])).toEqual([
+      ["e2e", "failure", failedUrl],
+    ]);
+    expect(detail.checksState).toBe("failing");
+  });
+
   it("merges reviews with comments in time order and keeps a bodyless approval", () => {
     const detail = expectSuccess(activity(JSON.parse(detailJson) as Record<string, unknown>));
     expect(detail.comments.map((comment) => comment.id)).toEqual(["r1", "c1", "r2"]);

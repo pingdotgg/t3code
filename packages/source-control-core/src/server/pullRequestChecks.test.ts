@@ -84,4 +84,25 @@ describe("dedupeChecks", () => {
       ["CI / build", "success"],
     ]);
   });
+
+  // regression: #51133 a newer skipped run must not hide or replace an older run that executed
+  it("keeps a non-skipped run over a newer skipped run in either listing order", () => {
+    const failed = entry("e2e", "failure", { workflowName: "CI", at: "2026-10-30T10:00:00Z" });
+    const skipped = entry("e2e", "skipped", { workflowName: "CI", at: "2026-10-30T10:05:00Z" });
+
+    expect(
+      [
+        [failed, skipped],
+        [skipped, failed],
+      ].map((runs) => dedupeChecks(runs)[0]?.status),
+    ).toEqual(["failure", "failure"]);
+  });
+
+  it("keeps the newer skipped run when both runs were skipped", () => {
+    const older = entry("e2e", "skipped", { workflowName: "CI", at: "2026-10-30T10:00:00Z" });
+    const newer = entry("e2e", "skipped", { workflowName: "CI", at: "2026-10-30T10:05:00Z" });
+
+    expect(dedupeChecks([older, newer])).toHaveLength(1);
+    expect(dedupeChecks([older, newer])[0]?.status).toBe("skipped");
+  });
 });
