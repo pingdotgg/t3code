@@ -43,7 +43,6 @@ import {
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
@@ -163,9 +162,9 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
 ): AcpAdapterV2Flavor {
   const { profileDirectory } = options;
-  const antigravityClientFileRoots = (policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) => [
-    ...(policy.cwd === null ? [] : [policy.cwd]),
-    ...(policy.workspace?.extraRoots ?? []),
+  const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
+    ...(cwd === null ? [] : [cwd]),
+    ...extraRoots,
   ];
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
@@ -297,6 +296,7 @@ export function makeAntigravityAcpAdapterFlavor(
         Effect.provideService(Path.Path, options.path),
       ),
     // Loading history replays tool calls; resume avoids replay.
+    preferResumeSession: true,
     subagentsIdleOnTurnCompletion: true,
     // A finished background command or timer wakes the agent with no prompt open: it streams a
     // reply and asks for permissions, and no prompt response ever ends that reply.
@@ -337,14 +337,14 @@ export function makeAntigravityAcpAdapterFlavor(
     fallbackUnregisteredSubagentAttachments: true,
     readPermissionPathKeys: ANTIGRAVITY_READ_PERMISSION_PATH_KEYS,
     clientFileSystem: {
-      readTextFile: (request, context) =>
+      readTextFile: (request, cwd, extraRoots, canReadAttachment) =>
         readAntigravityClientTextFile({
           fileSystem: options.fileSystem,
           path: options.path,
-          cwd: context.policy.cwd,
-          allowedRoots: antigravityClientFileRoots(context.policy),
+          cwd,
+          allowedRoots: antigravityClientFileRoots(cwd, extraRoots),
           attachmentsDir: options.host.paths.attachmentsDir,
-          isAllowedAttachment: context.canReadAttachment,
+          isAllowedAttachment: canReadAttachment,
           request,
         }),
     },
