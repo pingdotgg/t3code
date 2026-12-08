@@ -1114,7 +1114,7 @@ export interface AcpSessionRuntimeStartResult {
     | EffectAcpSchema.NewSessionResponse
     | EffectAcpSchema.ResumeSessionResponse;
   readonly modelConfigId: string | undefined;
-  readonly sessionStartMethod?: "new" | "load" | "resume" | "fork";
+  readonly sessionStartMethod?: "new" | "load" | "resume";
 }
 
 export interface AcpSessionActivationOptions {
@@ -2473,64 +2473,43 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     );
 
     const setupSession = Effect.gen(function* () {
-      let sessionId: string;
-      let sessionStartMethod: "new" | "load" | "resume";
-      let sessionSetupResult:
-        | EffectAcpSchema.LoadSessionResponse
-        | EffectAcpSchema.NewSessionResponse
-        | EffectAcpSchema.ResumeSessionResponse;
-      const additionalDirectories = sessionSetupFields(initializeResult);
-      if (options.resumeSessionId) {
-        sessionId = options.resumeSessionId;
-        const canResume = initializeResult.agentCapabilities?.sessionCapabilities?.resume != null;
-        if (
-          initializeResult.agentCapabilities?.loadSession === true &&
-          (options.resumeMethod !== "resume" || !canResume)
-        ) {
-          const loadPayload = {
-            sessionId,
-            cwd: options.cwd,
-            ...additionalDirectories,
-            mcpServers: sessionMcpServers(initializeResult),
-          } satisfies EffectAcpSchema.LoadSessionRequest;
-          sessionSetupResult = yield* runLoadSessionWithReplayIdle(loadPayload, initializeResult);
-          sessionStartMethod = "load";
-        } else if (canResume) {
-          const resumePayload = {
-            sessionId,
-            cwd: options.cwd,
-            ...additionalDirectories,
-            mcpServers: sessionMcpServers(initializeResult),
-          } satisfies EffectAcpSchema.ResumeSessionRequest;
-          sessionSetupResult = yield* runLoggedRequest(
-            "session/resume",
-            resumePayload,
-            withStartupTimeout("session/resume", acp.agent.resumeSession(resumePayload)),
-          );
-          sessionStartMethod = "resume";
-        } else {
-          return yield* new EffectAcpErrors.AcpRequestError({
-            code: -32601,
-            errorMessage: "ACP agent does not advertise session/load or session/resume support",
-          });
-        }
-      } else {
-        const createPayload = {
-          cwd: options.cwd,
-          mcpServers: sessionMcpServers(initializeResult),
-          ...additionalDirectories,
-        } satisfies EffectAcpSchema.NewSessionRequest;
+      const setup = {
+        cwd: options.cwd,
+        ...sessionSetupFields(initializeResult),
+        mcpServers: sessionMcpServers(initializeResult),
+      };
+      const sessionId = options.resumeSessionId;
+      if (!sessionId) {
         const created = yield* runLoggedRequest(
           "session/new",
-          createPayload,
-          withStartupTimeout("session/new", acp.agent.createSession(createPayload)),
+          setup,
+          withStartupTimeout("session/new", acp.agent.createSession(setup)),
         );
-        sessionId = created.sessionId;
-        sessionSetupResult = created;
-        sessionStartMethod = "new";
+        return {
+          sessionId: created.sessionId,
+          sessionSetupResult: created,
+          sessionStartMethod: "new" as const,
+        };
       }
-
-      return { sessionId, sessionSetupResult, sessionStartMethod };
+      const request = { ...setup, sessionId };
+      const capabilities = initializeResult.agentCapabilities;
+      const canResume = capabilities?.sessionCapabilities?.resume != null;
+      if (capabilities?.loadSession && (options.resumeMethod !== "resume" || !canResume)) {
+        const loaded = yield* runLoadSessionWithReplayIdle(request, initializeResult);
+        return { sessionId, sessionSetupResult: loaded, sessionStartMethod: "load" as const };
+      }
+      if (canResume) {
+        const resumed = yield* runLoggedRequest(
+          "session/resume",
+          request,
+          withStartupTimeout("session/resume", acp.agent.resumeSession(request)),
+        );
+        return { sessionId, sessionSetupResult: resumed, sessionStartMethod: "resume" as const };
+      }
+      return yield* new EffectAcpErrors.AcpRequestError({
+        code: -32601,
+        errorMessage: "ACP agent does not advertise session/load or session/resume support",
+      });
     });
 
     if (options.authenticateEagerly === true) {

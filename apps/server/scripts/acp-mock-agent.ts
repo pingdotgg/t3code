@@ -134,7 +134,8 @@ const permissionOptionIds = {
   allowAlways: "allow-always",
   rejectOnce: "reject-once",
 };
-const sessionId = "mock-session-1";
+const sessionId =
+  process.env.T3_ACP_UNIQUE_SESSION_IDS === "1" ? "mock-session-" + process.pid : "mock-session-1";
 
 let currentModeId = antigravityProfile
   ? (process.env.T3_ACP_INITIAL_MODE ?? "default")

@@ -419,6 +419,90 @@ const layerTest = ProviderHostLive.layer.pipe(
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
   it.effect.skipIf(windowsHost)(
+    "isolates concurrent sessions and tears down the slot owner before restarting it",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          environment: [{ name: "T3_ACP_UNIQUE_SESSION_IDS", value: "1" }],
+        });
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          cwd: yield* h.fs.makeTempDirectoryScoped(),
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        });
+        const open = Effect.fnUntraced(function* (name: string) {
+          const threadId = ThreadId.make(name);
+          const session = yield* h.instance.orchestrationAdapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make(name),
+            modelSelection,
+            runtimePolicy,
+          });
+          const thread = yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+          const slot = (yield* h.fs.readFileString(
+            h.path.join(h.profileDirectory, "session-slots", thread.nativeThreadRef!.nativeId!),
+          )).trim();
+          return { session, thread, threadId, appDataDir: "sessions/" + slot };
+        });
+        const [first, second] = yield* Effect.all(
+          [open("thread-a"), Effect.scoped(open("thread-b"))],
+          { concurrency: "unbounded" },
+        );
+        const agents = () => h.launches.filter((launch) => launch.agent);
+        const appDataDir = (launch: (typeof h.launches)[number]) =>
+          launch.args[launch.args.indexOf("--app-data-dir") + 1];
+        expect(first.appDataDir).not.toBe(second.appDataDir);
+        expect(agents().map(appDataDir).sort()).toEqual(
+          [first.appDataDir, second.appDataDir].sort(),
+        );
+
+        const resume = (policy: typeof runtimePolicy) =>
+          first.session.resumeThread({
+            providerThread: second.thread,
+            modelSelection,
+            runtimePolicy: policy,
+          });
+        yield* resume(runtimePolicy);
+        expect(agents()).toHaveLength(3);
+        const previous = agents().at(-1)!;
+        expect(appDataDir(previous)).toBe(second.appDataDir);
+
+        const snapshot = yield* first.session.readThreadSnapshot({ providerThread: second.thread });
+        expect(snapshot.messages.map((message) => message.text)).toContain("replay");
+
+        const moved = { ...runtimePolicy, cwd: yield* h.fs.makeTempDirectoryScoped() };
+        h.controls.beforeAcquire = Effect.gen(function* () {
+          expect(yield* previous.handle.isRunning.pipe(Effect.orDie)).toBe(false);
+        });
+        h.controls.failResolution = true;
+        const failure = yield* resume(moved).pipe(Effect.flip);
+        expect(failure._tag).toBe("ProviderAdapterResumeThreadError");
+        const inactive = yield* first.session
+          .ensureThread({
+            threadId: second.threadId,
+            modelSelection,
+            runtimePolicy: moved,
+          })
+          .pipe(Effect.flip);
+        expect(inactive.cause).toMatchObject({
+          detail: "ACP runtime did not produce a session id",
+        });
+        h.controls.failResolution = false;
+        yield* resume(moved);
+        const recovered = agents().at(-1)!;
+        expect(recovered.cwd).toBe(moved.cwd);
+        expect(appDataDir(recovered)).toBe(second.appDataDir);
+        const resumes = (yield* h.readRequests).filter(
+          (request) => request.method === "session/resume",
+        );
+        expect(new Set(resumes.map((request) => request.params?.sessionId))).toEqual(
+          new Set([second.thread.nativeThreadRef!.nativeId]),
+        );
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "refreshes the selected executable and limits form capabilities to chat",
     () =>
       Effect.gen(function* () {
@@ -700,6 +784,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           const methods = (yield* h.readRequests).map((request) => request.method);
           expect(methods).toContain("initialize");
           expect(methods).not.toContain("session/new");
+          expect(yield* h.fs.readDirectory(h.path.join(h.profileDirectory, "sessions"))).toEqual(
+            [],
+          );
           yield* h.assertClosed;
         }),
     );

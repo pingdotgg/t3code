@@ -61,6 +61,7 @@ import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
+  authSupportError,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
@@ -683,77 +684,47 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
-      let appDataDir: string;
+      let appDataDir = ANTIGRAVITY_SHARED_APP_DATA_DIR;
       let bindSessionId: (sessionId: string) => Effect.Effect<void, AcpErrors.AcpError> = () =>
         Effect.void;
-      if (appDataMode === "shared") {
-        appDataDir = ANTIGRAVITY_SHARED_APP_DATA_DIR;
-      } else if (appDataMode === "disposable") {
-        const slotId = yield* random.uuidV4();
-        const slotDirectory = path.join(profile.geminiHome, ANTIGRAVITY_DISPOSABLE_DIR, slotId);
-        yield* Effect.addFinalizer(() =>
-          fileSystem
-            .remove(slotDirectory, { recursive: true, force: true })
-            .pipe(
-              Effect.catch(() =>
-                Effect.logWarning("Could not remove an Antigravity disposable session directory."),
-              ),
+      if (appDataMode !== "shared") {
+        const kind = appDataMode === "disposable" ? appDataMode : appDataMode.kind;
+        const resumeId = appDataMode === "disposable" ? undefined : appDataMode.resumeSessionId;
+        const root = yield* fileSystem
+          .realPath(profile.geminiHome)
+          .pipe(
+            Effect.mapError((cause) =>
+              authSupportError("Could not resolve the Antigravity profile.", cause),
             ),
-        );
-        const prepared = yield* prepareAntigravitySessionAppDataDir({
-          profile,
-          auth,
-          kind: "disposable",
-          slotId,
-        }).pipe(provideSlotServices);
-        appDataDir = prepared.appDataDir;
-      } else {
-        const profileRoot = yield* fileSystem.realPath(profile.geminiHome).pipe(
-          Effect.mapError(
-            (cause) =>
-              new AcpErrors.AcpTransportError({
-                detail: "Could not resolve the Antigravity profile.",
-                cause,
-              }),
-          ),
-        );
-        const resumeId =
-          appDataMode.resumeSessionId !== undefined &&
-          isValidAntigravityNativeId(appDataMode.resumeSessionId)
-            ? appDataMode.resumeSessionId
-            : undefined;
+          );
         const resolved =
-          resumeId === undefined
-            ? { slotId: yield* random.uuidV4(), isNewSlot: true, clearSummaryState: false }
+          resumeId === undefined || !isValidAntigravityNativeId(resumeId)
+            ? { slotId: yield* random.uuidV4(), retained: false }
             : yield* migrationLock.withPermit(
                 Effect.gen(function* () {
-                  const existingSlot = yield* Effect.promise(() =>
-                    readAntigravitySessionSlotId(profileRoot, resumeId),
+                  const existing = yield* Effect.promise(() =>
+                    readAntigravitySessionSlotId(root, resumeId),
                   );
-                  if (existingSlot !== undefined) {
-                    return { slotId: existingSlot, isNewSlot: false, clearSummaryState: true };
-                  }
-                  const candidateSlot = yield* random.uuidV4();
+                  if (existing) return { slotId: existing, retained: true };
+                  const slotId = yield* random.uuidV4();
                   const migrated = yield* migrateLegacyAntigravitySession({
-                    profileDirectory: profileRoot,
+                    profileDirectory: root,
                     sessionId: resumeId,
-                    slotId: candidateSlot,
+                    slotId,
                   }).pipe(provideSlotServices);
-                  return {
-                    slotId: candidateSlot,
-                    isNewSlot: !migrated,
-                    clearSummaryState: false,
-                  };
+                  return { slotId, retained: migrated };
                 }),
               );
-        let bound = !resolved.isNewSlot;
-        const slotDirectory = path.join(profileRoot, ANTIGRAVITY_SESSIONS_DIR, resolved.slotId);
-        if (resolved.isNewSlot) {
+        const { slotId } = resolved;
+        let retained = resolved.retained;
+        const parent = kind === "session" ? ANTIGRAVITY_SESSIONS_DIR : ANTIGRAVITY_DISPOSABLE_DIR;
+        const directory = path.join(root, parent, slotId);
+        if (!retained) {
           yield* Effect.addFinalizer(() =>
-            bound
+            retained
               ? Effect.void
               : fileSystem
-                  .remove(slotDirectory, { recursive: true, force: true })
+                  .remove(directory, { recursive: true, force: true })
                   .pipe(
                     Effect.catch(() =>
                       Effect.logWarning(
@@ -766,22 +737,18 @@ export const AntigravityDriver: ProviderDriver<
         const prepared = yield* prepareAntigravitySessionAppDataDir({
           profile,
           auth,
-          kind: "session",
-          slotId: resolved.slotId,
-          clearSummaryState: resolved.clearSummaryState,
+          kind,
+          slotId,
+          clearSummaryState: retained,
         }).pipe(provideSlotServices);
         appDataDir = prepared.appDataDir;
-        bindSessionId = (sessionId: string) =>
-          !bound || sessionId !== resumeId
-            ? writeAntigravitySessionSlot(profileRoot, sessionId, resolved.slotId).pipe(
-                provideSlotServices,
-                Effect.tap(() =>
-                  Effect.sync(() => {
-                    bound = true;
-                  }),
-                ),
-              )
-            : Effect.void;
+        if (kind === "session") {
+          bindSessionId = Effect.fnUntraced(function* (sessionId: string) {
+            if (retained && sessionId === resumeId) return;
+            yield* writeAntigravitySessionSlot(root, sessionId, slotId).pipe(provideSlotServices);
+            retained = true;
+          });
+        }
       }
 
       return {

@@ -20,7 +20,10 @@ import {
   isValidAntigravitySlotId,
 } from "./AntigravityProfilePaths.ts";
 import { retiredRuntimePrefix, RETIRED_RUNTIME_SUBDIR } from "./AntigravitySessionFiles.ts";
-import { readAntigravityInvokeChildIds } from "./AntigravityChildWork.ts";
+import {
+  readAntigravityInvokeChildIds,
+  readAntigravitySwarmChildIds,
+} from "./AntigravityChildWork.ts";
 import {
   antigravityProfileSettings,
   authSupportError,
@@ -40,17 +43,12 @@ const hasCode = (error: unknown, ...codes: ReadonlyArray<string>) =>
 const linkFallbackReason = (error: unknown) =>
   hasCode(error, "EXDEV", "EPERM", "ENOTSUP", "ENOSYS", "EACCES");
 
-const lstatOrUndefined = (filePath: string) =>
-  NodeFSP.lstat(filePath).catch((error: unknown) => {
-    if (hasCode(error, "ENOENT")) return undefined;
-    throw error;
-  });
+function unlessMissing(error: unknown): undefined {
+  if (!hasCode(error, "ENOENT")) throw error;
+}
 
-const statOrUndefined = (filePath: string) =>
-  NodeFSP.stat(filePath).catch((error: unknown) => {
-    if (hasCode(error, "ENOENT")) return undefined;
-    throw error;
-  });
+const lstatOrUndefined = (filePath: string) => NodeFSP.lstat(filePath).catch(unlessMissing);
+const statOrUndefined = (filePath: string) => NodeFSP.stat(filePath).catch(unlessMissing);
 
 async function ensurePrivateDirectory(directory: string, platform: NodeJS.Platform) {
   await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
@@ -87,15 +85,10 @@ async function symlinkPreservingExisting(
 async function seedEmptyJsonFile(source: string) {
   const temp = NodePath.join(
     NodePath.dirname(source),
-    `.mcp_oauth_tokens.${process.pid}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`,
+    `.mcp_oauth_tokens.${NodeCrypto.randomUUID()}.tmp`,
   );
   try {
-    const handle = await NodeFSP.open(temp, "wx", 0o600);
-    try {
-      await handle.writeFile("{}\n", "utf8");
-    } finally {
-      await handle.close();
-    }
+    await NodeFSP.writeFile(temp, "{}\n", { flag: "wx", mode: 0o600 });
     await NodeFSP.link(temp, source).catch(async (error: unknown) => {
       if (hasCode(error, "EEXIST")) return;
       if (!linkFallbackReason(error)) throw error;
@@ -110,96 +103,69 @@ async function seedEmptyJsonFile(source: string) {
   }
 }
 
-async function ensurePosixFileSymlink(
-  source: string,
-  target: string,
-  existing: NodeFS.Stats | undefined,
-) {
-  if (
-    existing?.isSymbolicLink() &&
-    (await NodeFSP.readlink(target).catch(() => undefined)) === source
-  ) {
-    return;
-  }
-  if (existing !== undefined) await NodeFSP.rm(target, { force: true });
-  await symlinkPreservingExisting(source, target, "file");
-}
+// agy writes OAuth refreshes in place. All slots must address the same file.
+async function linkSharedFile(profile: AntigravityProfile, directory: string, name: string) {
+  const source = NodePath.join(profile.acpDirectory, name);
+  const target = NodePath.join(directory, name);
+  const isMcp = name === MCP_TOKENS_FILE;
+  if (isMcp && !(await lstatOrUndefined(source))) await seedEmptyJsonFile(source);
 
-// `agy` updates OAuth and MCP token files in place, so a per-file link shares refreshes across slots.
-async function linkSharedFile(
-  source: string,
-  target: string,
-  platform: NodeJS.Platform,
-  options: { readonly seedEmptyJson: boolean; readonly removeWhenMissing: boolean },
-) {
-  let sourceEntry = await lstatOrUndefined(source);
-  if (options.seedEmptyJson && sourceEntry === undefined) {
-    await seedEmptyJsonFile(source);
-    sourceEntry = await lstatOrUndefined(source);
-  }
-
-  // Follow a user-configured canonical symlink (e.g. pointing to antigravity-cli).
-  const sourceInfo = await statOrUndefined(source);
-  if (sourceInfo === undefined) {
-    const existing = await lstatOrUndefined(target);
-    if (platform !== "win32" && options.seedEmptyJson && sourceEntry?.isSymbolicLink()) {
-      await ensurePosixFileSymlink(source, target, existing);
-      return;
-    }
-    if (existing !== undefined && (options.removeWhenMissing || existing.isSymbolicLink())) {
+  const lstatTarget = () => NodeFSP.lstat(target, { bigint: true }).catch(unlessMissing);
+  const existing = await lstatTarget();
+  const windows = profile.platform === "win32";
+  const canonical = windows ? await NodeFSP.realpath(source).catch(unlessMissing) : source;
+  const stat = windows ? NodeFSP.lstat : NodeFSP.stat;
+  const info =
+    canonical === undefined
+      ? undefined
+      : await stat(canonical, { bigint: true }).catch(unlessMissing);
+  // A dangling canonical MCP symlink can be populated by the first POSIX slot that writes it.
+  const danglingMcp =
+    !windows && isMcp && !info && (await lstatOrUndefined(source))?.isSymbolicLink();
+  if (canonical === undefined || (!info && !danglingMcp)) {
+    if (
+      existing &&
+      (existing.isSymbolicLink() || SHARED_AUTH_FILES.some((file) => file === name))
+    ) {
       await NodeFSP.rm(target, { force: true });
     }
     return;
   }
-  if (!sourceInfo.isFile()) {
+  if (info && !info.isFile()) {
     throw new Error("Expected a regular Antigravity profile file.");
   }
 
-  if (platform === "win32") {
-    const canonicalSource = await NodeFSP.realpath(source);
-    const canonicalInfo = await NodeFSP.lstat(canonicalSource, { bigint: true });
-    if (!canonicalInfo.isFile()) throw new Error("Expected a regular Antigravity profile file.");
-    const existingBigInt = await NodeFSP.lstat(target, { bigint: true }).catch((error: unknown) => {
-      if (hasCode(error, "ENOENT")) return undefined;
-      throw error;
-    });
-    if (
-      existingBigInt !== undefined &&
-      existingBigInt.isFile() &&
-      canonicalInfo.ino !== 0n &&
-      existingBigInt.dev === canonicalInfo.dev &&
-      existingBigInt.ino === canonicalInfo.ino
-    ) {
-      return;
-    }
-    if (
-      existingBigInt?.isSymbolicLink() &&
-      (await NodeFSP.readlink(target).catch(() => undefined)) === canonicalSource
-    ) {
-      return;
-    }
-    if (existingBigInt !== undefined) await NodeFSP.rm(target, { force: true });
-    // Never copy: agy refreshes tokens in place, so a copy would diverge from the canonical file.
-    await NodeFSP.link(canonicalSource, target).catch(async (error: unknown) => {
-      if (!linkFallbackReason(error)) throw error;
-      await symlinkPreservingExisting(canonicalSource, target, "file");
-    });
+  if (
+    existing?.isSymbolicLink() &&
+    (await NodeFSP.readlink(target).catch(unlessMissing)) === canonical
+  )
     return;
+  const sameInode = (other: NodeFS.BigIntStats | undefined) =>
+    Boolean(
+      info &&
+      other?.isFile() &&
+      info.ino !== 0n &&
+      other.dev === info.dev &&
+      other.ino === info.ino,
+    );
+  if (windows && sameInode(existing)) return;
+  if (existing) await NodeFSP.rm(target, { force: true });
+  if (windows) {
+    try {
+      await NodeFSP.link(canonical, target);
+      return;
+    } catch (error) {
+      if (hasCode(error, "EEXIST") && sameInode(await lstatTarget())) return;
+      if (!linkFallbackReason(error)) throw error;
+    }
   }
-
-  await ensurePosixFileSymlink(source, target, await lstatOrUndefined(target));
+  await symlinkPreservingExisting(canonical, target, "file");
 }
 
 async function linkPluginData(source: string, target: string, platform: NodeJS.Platform) {
-  const sourceEntry = await lstatOrUndefined(source);
-  if (sourceEntry === undefined) {
+  if (!(await lstatOrUndefined(source))) {
     await ensurePrivateDirectory(source, platform);
-  } else if (sourceEntry.isSymbolicLink()) {
-    const resolved = await statOrUndefined(source);
-    if (resolved === undefined || !resolved.isDirectory()) {
-      throw new Error("Expected a managed Antigravity directory.");
-    }
-  } else if (!sourceEntry.isDirectory()) {
+  } else if (!(await statOrUndefined(source))?.isDirectory()) {
     throw new Error("Expected a managed Antigravity directory.");
   }
   const existing = await lstatOrUndefined(target);
@@ -276,27 +242,11 @@ export const prepareAntigravitySessionAppDataDir = Effect.fn("prepareAntigravity
     );
 
     yield* profileIO("Could not link shared Antigravity profile files.", async () => {
-      for (const name of SHARED_AUTH_FILES) {
-        await linkSharedFile(
-          path.join(profile.acpDirectory, name),
-          path.join(directory, name),
-          profile.platform,
-          { seedEmptyJson: false, removeWhenMissing: true },
-        );
+      for (const name of [...SHARED_AUTH_FILES, "installation_id"]) {
+        await linkSharedFile(profile, directory, name);
       }
-      await linkSharedFile(
-        path.join(profile.acpDirectory, "installation_id"),
-        path.join(directory, "installation_id"),
-        profile.platform,
-        { seedEmptyJson: false, removeWhenMissing: false },
-      );
       if (kind === "session") {
-        await linkSharedFile(
-          path.join(profile.acpDirectory, MCP_TOKENS_FILE),
-          path.join(directory, MCP_TOKENS_FILE),
-          profile.platform,
-          { seedEmptyJson: true, removeWhenMissing: false },
-        );
+        await linkSharedFile(profile, directory, MCP_TOKENS_FILE);
         await linkPluginData(
           path.join(profile.acpDirectory, "plugin_data"),
           path.join(directory, "plugin_data"),
@@ -319,9 +269,8 @@ export const prepareAntigravitySessionAppDataDir = Effect.fn("prepareAntigravity
         if (cacheEntry !== undefined && !cacheEntry.isDirectory()) {
           throw new Error("Expected a managed Antigravity cache directory.");
         }
-        if (cacheEntry !== undefined) {
+        if (cacheEntry)
           await NodeFSP.rm(path.join(cache, "conversation_metadata.json"), { force: true });
-        }
       }
     });
 
@@ -343,7 +292,7 @@ export const writeAntigravitySessionSlot = Effect.fn("writeAntigravitySessionSlo
   yield* profileIO("Could not create the Antigravity session slot index.", () =>
     ensurePrivateDirectory(directory, platform),
   );
-  return yield* Effect.asVoid(writeManagedFile(path.join(directory, sessionId), `${slotId}\n`));
+  yield* writeManagedFile(path.join(directory, sessionId), `${slotId}\n`);
 });
 
 async function copyManagedFile(source: string, destination: string, platform: NodeJS.Platform) {
@@ -391,94 +340,73 @@ export const migrateLegacyAntigravitySession = Effect.fn("migrateLegacyAntigravi
     const platform = yield* HostProcess.Platform;
     const sessionsDir = path.join(root, ANTIGRAVITY_SESSIONS_DIR);
     const directory = path.join(sessionsDir, slotId);
-    const legacyArtifacts: Array<ReadonlyArray<string>> = [];
-    let createdDirectory = false;
+    const legacyArtifacts: Array<{ segments: string[]; kind: "directory" | "file" }> = [];
 
+    yield* profileIO("Could not create the Antigravity migration directory.", async () => {
+      await ensurePrivateDirectory(sessionsDir, platform);
+      await NodeFSP.mkdir(directory, { mode: 0o700 });
+    });
     yield* Effect.gen(function* () {
       yield* profileIO("Could not copy legacy Antigravity session files.", async () => {
-        await ensurePrivateDirectory(sessionsDir, platform);
-        await NodeFSP.mkdir(directory, { mode: 0o700 });
-        createdDirectory = true;
         for (const folder of ["conversations", "brain", "annotations"]) {
           await ensurePrivateDirectory(path.join(directory, folder), platform);
         }
 
-        let mtimeMs = database.info.mtimeMs;
+        const copyArtifact = async (segments: string[], kind: "file" | "directory") => {
+          const entry = await source(segments, kind);
+          if (!entry) return;
+          const destination = path.join(directory, ...segments);
+          if (kind === "file") await copyManagedFile(entry.path, destination, platform);
+          else await copyManagedTree(entry.path, destination, platform);
+          legacyArtifacts.push({ segments, kind });
+          return entry.info;
+        };
+
+        let modifiedMs = database.info.mtimeMs;
         for (const suffix of [".db", ".db-wal", ".db-shm", ".db-journal", ".meta"]) {
-          const segments = ["conversations", `${sessionId}${suffix}`];
-          const entry = await source(segments, "file");
-          if (entry === undefined) continue;
-          if (suffix === ".db-wal") mtimeMs = Math.max(mtimeMs, entry.info.mtimeMs);
-          await copyManagedFile(entry.path, path.join(directory, ...segments), platform);
-          legacyArtifacts.push(segments);
+          const info = await copyArtifact(["conversations", sessionId + suffix], "file");
+          if (suffix === ".db-wal" && info) modifiedMs = Math.max(modifiedMs, info.mtimeMs);
         }
-        const seconds = mtimeMs / 1000;
-        await NodeFSP.utimes(
-          path.join(directory, "conversations", `${sessionId}.db`),
-          seconds,
-          seconds,
-        );
+        const copiedDb = path.join(directory, "conversations", sessionId + ".db");
+        const seconds = modifiedMs / 1_000;
+        await NodeFSP.utimes(copiedDb, seconds, seconds);
+        await copyArtifact(["annotations", sessionId + ".pbtxt"], "file");
+        await copyArtifact(["brain", sessionId], "directory");
 
-        const annotation = await source(["annotations", `${sessionId}.pbtxt`], "file");
-        if (annotation !== undefined) {
-          const segments = ["annotations", `${sessionId}.pbtxt`];
-          await copyManagedFile(annotation.path, path.join(directory, ...segments), platform);
-          legacyArtifacts.push(segments);
+        const childIds = new Set(readAntigravityInvokeChildIds(copiedDb));
+        // The managed copy contains only regular files and directories.
+        const systemGenerated = path.join(directory, "brain", sessionId, ".system_generated");
+        const manifests = path.join(systemGenerated, "subagents");
+        for (const name of (await NodeFSP.readdir(manifests).catch(unlessMissing)) ?? []) {
+          if (
+            name.endsWith(".json") &&
+            (await lstatOrUndefined(path.join(manifests, name)))?.isFile()
+          ) {
+            childIds.add(path.basename(name, ".json"));
+          }
         }
-
-        const brain = await source(["brain", sessionId], "directory");
-        if (brain !== undefined) {
-          const segments = ["brain", sessionId];
-          await copyManagedTree(brain.path, path.join(directory, ...segments), platform);
-          legacyArtifacts.push(segments);
-        }
-
-        const childIds = new Set<string>();
-        for (const childId of readAntigravityInvokeChildIds(
-          path.join(directory, "conversations", `${sessionId}.db`),
+        for (const id of await readAntigravitySwarmChildIds(
+          path.join(systemGenerated, "swarm", "members.json"),
         )) {
-          if (childId !== sessionId && isValidAntigravityNativeId(childId)) childIds.add(childId);
+          childIds.add(id);
         }
-        const subagents = await source(
-          ["brain", sessionId, ".system_generated", "subagents"],
-          "directory",
-        );
-        if (subagents !== undefined) {
-          for (const child of await NodeFSP.readdir(subagents.path, { withFileTypes: true })) {
-            const childId = child.name.slice(0, -5);
-            if (
-              child.isFile() &&
-              child.name.endsWith(".json") &&
-              childId !== sessionId &&
-              isValidAntigravityNativeId(childId)
-            ) {
-              childIds.add(childId);
-            }
-          }
-        }
-        for (const childId of childIds) {
-          const childBrain = await source(["brain", childId], "directory");
-          if (childBrain !== undefined) {
-            const segments = ["brain", childId];
-            await copyManagedTree(childBrain.path, path.join(directory, ...segments), platform);
-            legacyArtifacts.push(segments);
-          }
+        for (const id of childIds) {
+          if (id !== sessionId && isValidAntigravityNativeId(id))
+            await copyArtifact(["brain", id], "directory");
         }
       });
       yield* writeAntigravitySessionSlot(root, sessionId, slotId);
     }).pipe(
       Effect.onError(() =>
-        createdDirectory
-          ? profileIO("Could not remove incomplete Antigravity migration directory.", () =>
-              NodeFSP.rm(directory, { recursive: true, force: true }),
-            ).pipe(Effect.ignore)
-          : Effect.void,
+        profileIO("Could not remove incomplete Antigravity migration directory.", () =>
+          NodeFSP.rm(directory, { recursive: true, force: true }),
+        ).pipe(Effect.ignore({ log: true })),
       ),
     );
 
-    for (const segments of legacyArtifacts) {
+    for (const { segments, kind } of legacyArtifacts) {
       yield* profileIO("Could not remove migrated Antigravity artifact.", async () => {
-        const entry = await source(segments, segments[0] === "brain" ? "directory" : "file");
+        const entry = await source(segments, kind);
         if (entry !== undefined) await NodeFSP.rm(entry.path, { recursive: true, force: true });
       }).pipe(Effect.catch((error) => Effect.logWarning(error.detail, { segments })));
     }
@@ -498,34 +426,33 @@ export const clearAntigravitySessionAuthFiles = Effect.fn("clearAntigravitySessi
         path.join(root, ANTIGRAVITY_DISPOSABLE_DIR),
       ];
       let firstError: unknown;
-      try {
-        for (const entry of await NodeFSP.readdir(root, { withFileTypes: true })) {
-          if (
-            entry.isDirectory() &&
-            entry.name.startsWith(retiredRuntimePrefix(ANTIGRAVITY_DISPOSABLE_DIR))
-          ) {
-            slotParents.push(path.join(root, entry.name, RETIRED_RUNTIME_SUBDIR));
-          }
-        }
-      } catch (error) {
+      const recordError = (error: unknown) => {
         if (!hasCode(error, "ENOENT")) firstError ??= error;
+      };
+      const list = (dir: string) =>
+        NodeFSP.readdir(dir).catch((error: unknown) => {
+          recordError(error);
+          return [];
+        });
+      const isDirectory = async (dir: string) =>
+        (await NodeFSP.lstat(dir).catch(recordError))?.isDirectory();
+      for (const name of await list(root)) {
+        const retired = path.join(root, name);
+        if (
+          name.startsWith(retiredRuntimePrefix(ANTIGRAVITY_DISPOSABLE_DIR)) &&
+          (await isDirectory(retired))
+        ) {
+          slotParents.push(path.join(retired, RETIRED_RUNTIME_SUBDIR));
+        }
       }
       for (const directory of slotParents) {
-        try {
-          const parent = await lstatOrUndefined(directory);
-          if (parent === undefined || !parent.isDirectory()) continue;
-          for (const slot of await NodeFSP.readdir(directory, { withFileTypes: true })) {
-            if (!slot.isDirectory()) continue;
-            for (const name of SHARED_AUTH_FILES) {
-              await NodeFSP.rm(path.join(directory, slot.name, name), { force: true }).catch(
-                (error: unknown) => {
-                  if (!hasCode(error, "ENOENT")) firstError ??= error;
-                },
-              );
-            }
+        if (!(await isDirectory(directory))) continue;
+        for (const slot of await list(directory)) {
+          const slotDir = path.join(directory, slot);
+          if (!(await isDirectory(slotDir))) continue;
+          for (const name of SHARED_AUTH_FILES) {
+            await NodeFSP.rm(path.join(slotDir, name), { force: true }).catch(recordError);
           }
-        } catch (error) {
-          if (!hasCode(error, "ENOENT")) firstError ??= error;
         }
       }
       if (firstError !== undefined) throw firstError;

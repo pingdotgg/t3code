@@ -81,12 +81,16 @@ export async function readAntigravitySessionSlotId(
   }
 }
 
-export async function resolveAntigravitySessionAppDataSegments(
-  profileRoot: string,
-  sessionId: string,
-): Promise<readonly [string] | readonly [string, string]> {
-  const slotId = await readAntigravitySessionSlotId(profileRoot, sessionId);
-  return slotId !== undefined
-    ? [ANTIGRAVITY_SESSIONS_DIR, slotId]
-    : [ANTIGRAVITY_SHARED_APP_DATA_DIR];
+export async function antigravitySessionPaths(profileDirectory: string, sessionId: string) {
+  const root = await antigravityProfileRoot(profileDirectory);
+  if (root === undefined) return undefined;
+  const slotId = await readAntigravitySessionSlotId(root, sessionId);
+  const prefix =
+    slotId === undefined ? [ANTIGRAVITY_SHARED_APP_DATA_DIR] : [ANTIGRAVITY_SESSIONS_DIR, slotId];
+  return {
+    root,
+    directory: NodePath.join(root, ...prefix),
+    managed: (segments: ReadonlyArray<string>, kind: "file" | "directory") =>
+      antigravityManagedPath(root, [...prefix, ...segments], kind),
+  };
 }

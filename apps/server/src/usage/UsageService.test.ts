@@ -49,6 +49,7 @@ import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAcco
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import { AntigravityDriver } from "../provider/Drivers/AntigravityDriver.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
@@ -1479,44 +1480,79 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect("keeps Antigravity history from a removed instance's T3-managed profile", () =>
-    Effect.gen(function* () {
-      const { settings, home } = yield* setup;
-      const prefix = "usage-service-antigravity-removed-profile-test";
-      const stateDir = NodePath.join(home, prefix, "userdata");
-      const profile = NodePath.join(
-        stateDir,
-        "providers",
-        "antigravity",
-        // sha256("antigravity-2"), a profile whose instance is no longer in providerInstances.
-        "97f81140feefaccf1e7435718682af520bf6d1a03bfba6ea2eed5c2cabf8be73",
-      );
-      for (const [index, conversations] of [
-        NodePath.join(profile, "antigravity-acp", "conversations"),
-        NodePath.join(profile, "sessions", "0f9c6c2e-0e43-4a5f-9a43-5b8f3d2a1c11", "conversations"),
-      ].entries())
-        yield* Effect.promise(() => writeAntigravityStep(conversations, `profile-${index}.db`));
-      yield* Effect.gen(function* () {
-        assert.notProperty(settings.providerInstances, "antigravity-2");
-        const service = yield* UsageService.make;
-        const summary = yield* service.readSummary(WINDOW);
-        const root = yield* Effect.promise(() => NodeFSP.realpath(profile));
-        assert.strictEqual(
-          summary.buckets
-            .filter(
-              (bucket) =>
-                bucket.provider === "antigravity" &&
-                bucket.sourcePath?.startsWith(`${root}${NodePath.sep}`) === true,
-            )
-            .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
-          14,
+  it.effect(
+    "groups isolated Antigravity histories and serves fresh and provisional reads without rediscovery",
+    () =>
+      Effect.gen(function* () {
+        const { settings, home } = yield* setup;
+        const prefix = "antigravity-slot-usage";
+        const sessions = NodePath.join(
+          home,
+          prefix,
+          "userdata",
+          "providers",
+          "antigravity",
+          "removed-instance",
+          "sessions",
         );
-      }).pipe(
-        Effect.provide(
-          layerService({ prefix, home, settings: withDefaultInstances(settings, "antigravity") }),
-        ),
-      );
-    }),
+        for (const [index, slot] of [
+          "11111111-1111-4111-8111-111111111111",
+          "22222222-2222-4222-8222-222222222222",
+        ].entries()) {
+          yield* Effect.promise(() =>
+            writeAntigravityStep(
+              NodePath.join(sessions, slot, "conversations"),
+              "session-" + index + ".db",
+            ),
+          );
+        }
+        if (HostProcess.Platform.defaultValue() !== "win32") {
+          const loop = NodePath.join(sessions, "33333333-3333-4333-8333-333333333333");
+          yield* Effect.promise(() => NodeFSP.symlink(loop, loop));
+        }
+        const root = yield* Effect.promise(() => NodeFSP.realpath(sessions));
+        yield* Effect.gen(function* () {
+          const usage = yield* AntigravityUsage.AntigravityUsage;
+          const input = {
+            instances: [
+              {
+                instanceId: ProviderInstanceId.make("antigravity"),
+                environment: {},
+                configured: true,
+                config: AntigravityDriver.defaultConfig(),
+              },
+            ],
+            unreadInstanceIds: [],
+            windowStartMs: 0,
+          };
+          yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+          const scanned = yield* usage.scan(input);
+          const source = scanned.find((entry) => entry.dir === root);
+          assert.isDefined(source);
+          assert.equal(source.status, "ok");
+          assert.deepEqual(
+            source?.files?.map((file) => file.records.length),
+            [1, 1],
+          );
+          const fs = yield* FileSystem.FileSystem;
+          using listing = vi.spyOn(fs, "readDirectory");
+          using resolve = vi.spyOn(fs, "realPath");
+          const reads = () =>
+            [NodeFSP.realpath, NodeFSP.readdir, NodeFSP.stat, NodeFSP.lstat].map(
+              (fn) => vi.mocked(fn).mock.calls.length,
+            );
+          const before = reads();
+          assert.deepEqual(yield* usage.scan({ ...input, maxStaleMs: 60_000 }), scanned);
+          const provisional = yield* usage.scan({ ...input, fromMemory: true });
+          assert.deepEqual(
+            provisional.find((entry) => entry.dir === root),
+            { ...source, refreshing: true },
+          );
+          assert.deepEqual(reads(), before);
+          assert.lengthOf(listing.mock.calls, 0);
+          assert.lengthOf(resolve.mock.calls, 0);
+        }).pipe(Effect.provide(layerService({ prefix, home, settings })));
+      }),
   );
 
   it.effect(

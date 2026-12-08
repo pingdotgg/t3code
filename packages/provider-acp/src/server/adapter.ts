@@ -9082,18 +9082,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* publishSessionConfiguration(targetRuntime);
         });
 
+        const liveFilePolicy = Effect.map(clientPolicyContext, ({ policy }) => policy);
         const wireAcpRuntimeFileSystem = Effect.fnUntraced(function* (
           targetRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"],
-          overridePolicy?: Effect.Effect<
-            ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined
-          >,
+          resolvePolicy: Effect.Effect<ProviderAdapter.ProviderAdapterV2RuntimePolicy> = liveFilePolicy,
         ) {
           const clientFileSystem = flavor.clientFileSystem;
           if (clientFileSystem === undefined) return;
-          const resolvePolicy = Effect.gen(function* () {
-            const override = overridePolicy === undefined ? undefined : yield* overridePolicy;
-            return override ?? (yield* clientPolicyContext).policy;
-          });
           yield* targetRuntime.handleReadTextFile((request) =>
             resolvePolicy.pipe(
               Effect.flatMap((policy) =>
@@ -9684,17 +9679,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const startReplacementAcpRuntime = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
-          commitSessionState: (
-            replacement: AcpSessionRuntime.AcpSessionRuntimeStartResult,
-          ) => Effect.Effect<void>,
+          candidatePolicy = latestRuntimePolicy,
           resumeSessionId?: string,
-          replacementOptions?: {
-            readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
-            readonly beforeCommit?: Effect.Effect<
-              void,
-              ProviderAdapter.ProviderAdapterProtocolError
-            >;
-          },
+          beforeCommit: Effect.Effect<
+            void,
+            ProviderAdapter.ProviderAdapterProtocolError
+          > = Effect.void,
         ) {
           const previousScope = runtimeScope;
           const previousGeneration = yield* Ref.get(runtimeCallbackGeneration);
@@ -9732,7 +9722,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               stagedSessionUpdates.push(notification);
             });
           let replacementMcpBridge: AcpMcpOverAcpBridge | undefined;
-          const candidatePolicy = replacementOptions?.runtimePolicy ?? latestRuntimePolicy;
           const startup = Effect.gen(function* () {
             const mcpContext = yield* readMcpContext(threadId);
             replacementMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, replacementScope);
@@ -9760,8 +9749,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* wireAcpRuntimeMcpHandlers(replacementRuntime, replacementMcpBridge);
             yield* wireAcpRuntimeFileSystem(
               replacementRuntime,
-              Effect.map(Ref.get(candidateLifecycle), (state) =>
-                state._tag === "Committed" ? undefined : candidatePolicy,
+              Effect.flatMap(Ref.get(candidateLifecycle), (state) =>
+                state._tag === "Committed" ? liveFilePolicy : Effect.succeed(candidatePolicy),
               ),
             );
             const started = yield* replacementRuntime.start();
@@ -9798,9 +9787,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       scope: replacementScope,
                     },
                   );
-                  if (replacementOptions?.beforeCommit !== undefined) {
-                    yield* replacementOptions.beforeCommit;
-                  }
+                  yield* beforeCommit;
                   const lifecycle = yield* Ref.modify(
                     candidateLifecycle,
                     (current): readonly [CandidateLifecycle, CandidateLifecycle] =>
@@ -9824,7 +9811,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     replacementExit.value.started.sessionId,
                   );
                   yield* wireAcpRuntimeTerminalHandlers(replacementExit.value.replacementRuntime);
-                  yield* commitSessionState(replacementExit.value.started);
+                  yield* commitReplacementSession(threadId, replacementExit.value.started);
                   if (resumeSessionId !== undefined) {
                     yield* Ref.set(loadingSessionId, replacementExit.value.started.sessionId);
                   }
@@ -9994,17 +9981,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             started.initializeResult.agentCapabilities?.promptCapabilities?.image === true,
         });
 
+        const checkInitialActivation = Effect.fnUntraced(function* (sessionId: string) {
+          const error = yield* Ref.modify(initialSessionActivationFailure, (failure) =>
+            failure?.sessionId === sessionId ? [failure.error, null] : [undefined, failure],
+          );
+          if (error !== undefined) return yield* error;
+        });
+
         const activateSession = Effect.fnUntraced(function* (
           sessionId: string,
           threadId: ThreadId | null,
           resetSnapshot: boolean | undefined,
         ) {
-          const initialFailure = yield* Ref.modify(initialSessionActivationFailure, (failure) =>
-            failure?.sessionId === sessionId ? [failure.error, null] : [undefined, failure],
-          );
-          if (initialFailure !== undefined) {
-            return yield* initialFailure;
-          }
           if (resetSnapshot) {
             yield* Ref.set(snapshot, emptySnapshotState());
             snapshotLoadedForSessionId = null;
@@ -11253,30 +11241,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return true;
           }
           const carryover = yield* Ref.get(carryoverSubagents);
-          if (carryover !== null && carryover.subagents.some(acpSubagentHasPendingBackgroundWork)) {
-            return true;
-          }
-          return false;
-        });
-        const hasActiveSessionWork = Effect.gen(function* () {
-          return (yield* Ref.get(activeTurn)) !== null || (yield* sessionHasPendingBackgroundWork);
+          return (
+            carryover !== null && carryover.subagents.some(acpSubagentHasPendingBackgroundWork)
+          );
         });
         const rejectIfActiveWork = Effect.fnUntraced(function* (detail: string) {
-          if (yield* hasActiveSessionWork) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({ driver, detail });
-          }
+          yield* continuationPermit.withPermit(
+            Effect.gen(function* () {
+              if (
+                (yield* Ref.get(activeTurn)) !== null ||
+                (yield* sessionHasPendingBackgroundWork)
+              ) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({ driver, detail });
+              }
+            }),
+          );
         });
-        const guardSessionReplacement = continuationPermit.withPermit(
-          rejectIfActiveWork(
-            "Cannot replace ACP session while a turn or background work is active",
-          ),
+        const guardSessionReplacement = rejectIfActiveWork(
+          "Cannot replace ACP session while a turn or background work is active",
         );
 
         const ensureSessionActive = Effect.fnUntraced(function* (input: {
           readonly threadId: ThreadId | null;
           readonly sessionId: string;
           readonly resetSnapshot?: boolean;
-          readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+          readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined;
         }) {
           const { threadId, sessionId } = input;
           const previousPolicy = latestRuntimePolicy;
@@ -11296,15 +11285,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               Effect.gen(function* () {
                 const restarted = yield* restartRuntimeAfterTeardownIfRequired(threadId);
                 if (!restarted && (yield* Ref.get(activeSessionId)) === sessionId) return undefined;
+                yield* checkInitialActivation(sessionId);
                 return yield* activateSession(sessionId, threadId, input.resetSnapshot);
               }),
             );
           }
 
-          const initialFailure = yield* Ref.modify(initialSessionActivationFailure, (failure) =>
-            failure?.sessionId === sessionId ? [failure.error, null] : [undefined, failure],
-          );
-          if (initialFailure !== undefined) return yield* initialFailure;
+          yield* checkInitialActivation(sessionId);
           const needsRestart = yield* Ref.get(runtimeRestartRequired);
           const currentSession = yield* Ref.get(activeSessionId);
           const sameSlot =
@@ -11338,6 +11325,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* runtimeCallbackPermit.withPermit(
                 Effect.gen(function* () {
                   yield* guardSessionReplacement;
+                  yield* awaitAdmittedNativeResponses;
                   yield* quarantineNativeTransportAtGeneration(
                     yield* Ref.get(runtimeCallbackGeneration),
                   );
@@ -11346,8 +11334,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* Ref.set(activeSessionId, null);
                 }),
               );
+              yield* cancelPendingRuntimeRequests();
               yield* discardRuntime;
               yield* Ref.set(snapshot, emptySnapshotState());
+              snapshotLoadedForSessionId = null;
               const candidate = yield* withCandidatePolicy(startAcpRuntime(threadId, sessionId));
               yield* commitReplacementSession(threadId, candidate, { clearSnapshot: false });
               yield* Ref.set(loadingSessionId, null);
@@ -11355,12 +11345,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             return yield* startReplacementAcpRuntime(
               threadId,
-              (candidate) => commitReplacementSession(threadId, candidate),
+              candidatePolicy,
               sessionId,
-              {
-                runtimePolicy: candidatePolicy,
-                beforeCommit: guardSessionReplacement,
-              },
+              guardSessionReplacement,
             );
           }).pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))));
         });
@@ -12583,12 +12570,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     prepareTerminalEnvironment(yield* readMcpContext(threadInput.threadId));
                     yield* startReplacementAcpRuntime(
                       threadInput.threadId,
-                      (candidate) => commitReplacementSession(threadInput.threadId, candidate),
+                      threadInput.runtimePolicy,
                       undefined,
-                      {
-                        runtimePolicy: threadInput.runtimePolicy,
-                        beforeCommit: guardSessionReplacement,
-                      },
+                      guardSessionReplacement,
                     ).pipe(
                       Effect.tapError(() =>
                         Effect.sync(() => {
@@ -12674,9 +12658,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     threadId: threadInput.providerThread.appThreadId,
                     sessionId,
                     resetSnapshot: true,
-                    ...(threadInput.runtimePolicy === undefined
-                      ? {}
-                      : { runtimePolicy: threadInput.runtimePolicy }),
+                    runtimePolicy: threadInput.runtimePolicy,
                   }).pipe(Effect.tapError(() => restorePrevious));
                   if (activated !== undefined) {
                     const nextSelection = threadInput.modelSelection ?? input.modelSelection;
@@ -13413,8 +13395,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   );
                   const replacement = yield* startReplacementAcpRuntime(
                     rollbackInput.providerThread.appThreadId,
-                    (candidate) =>
-                      commitReplacementSession(rollbackInput.providerThread.appThreadId, candidate),
                   ).pipe(Effect.retry({ times: 1 }));
                   const now = yield* DateTime.now;
                   return {
