@@ -119,6 +119,26 @@ describe("readHtmlRenderImageRequest", () => {
     expect(readHtmlRenderImageRequest(image({ src: "data:text/html,<p>" }))).toBeUndefined();
     expect(readHtmlRenderImageRequest(image({ src: "blob:null/1" }))).toBeUndefined();
   });
+
+  it("opens an image the page rendered from an octet-stream data URL", () => {
+    const src = "data:application/octet-stream;base64,/9j/4AAQSkZJRg==";
+    expect(
+      readHtmlRenderImageRequest({
+        jsonrpc: "2.0",
+        method: "t3/notifications/open-image",
+        params: { src, name: "Photo", images: [{ src, name: "Photo" }], index: 0 },
+      }),
+    ).toEqual({ images: [{ src, name: "Photo" }], index: 0 });
+    for (const generic of ["data:binary/octet-stream;base64,AA", "data:;base64,AA"]) {
+      expect(
+        readHtmlRenderImageRequest({
+          jsonrpc: "2.0",
+          method: "t3/notifications/open-image",
+          params: { src: generic },
+        }),
+      ).toEqual({ images: [{ src: generic, name: "Image" }], index: 0 });
+    }
+  });
 });
 
 describe("htmlRenderFromToolItem", () => {
