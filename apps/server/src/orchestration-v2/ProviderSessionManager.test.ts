@@ -5661,6 +5661,7 @@ it.effect(
         const initialConfig = yield* mcpSessions.read(threadId);
         assert.isFalse(initialConfig?.configuredDelegationTarget);
         const initialRoles = initialConfig?.delegateRoles;
+        assert.isTrue(initialRoles?.some((role) => role.id === "reviewer"));
         const initialToken = initialConfig?.authorizationHeader.replace(/^Bearer\s+/, "");
         assert.isDefined(initialToken);
 

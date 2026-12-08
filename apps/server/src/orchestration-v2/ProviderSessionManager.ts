@@ -768,7 +768,10 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
-        prepareOptions: { readonly keepLiveCredential?: boolean } = {},
+        prepareOptions: {
+          readonly keepLiveCredential?: boolean;
+          readonly liveCredentialId?: string | undefined;
+        } = {},
       ): Effect.Effect<PreparedMcpCredential> =>
         options.configureMcp === false
           ? mcpSessions
@@ -814,12 +817,23 @@ export const layerWithOptions = (
                       Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
                       Effect.orElseSucceed(() => false),
                     );
+                    const keepLiveCredential = prepareOptions.keepLiveCredential === true;
                     const existing = yield* mcpSessions.read(threadId);
                     if (existing !== undefined) {
                       // Reserve before async validation so release cannot revoke between validation and reservation.
                       reserveMcpCredential(threadId, existing.providerSessionId);
                       reservedForCleanup = existing.providerSessionId;
                       const rawToken = existing.authorizationHeader.replace(/^Bearer\s+/, "");
+                      // A pinned session can outlive the 24h liveness window; renew only the
+                      // credential recorded for this runtime so expiry alone does not rotate a
+                      // bearer the live client still holds. Revoked records are gone so touch is a no-op.
+                      if (
+                        keepLiveCredential &&
+                        prepareOptions.liveCredentialId !== undefined &&
+                        existing.providerSessionId === prepareOptions.liveCredentialId
+                      ) {
+                        yield* mcpSessionRegistry.touch(threadId);
+                      }
                       const resolved = yield* mcpSessionRegistry.resolve(rawToken);
                       const liveCredential =
                         resolved !== undefined &&
@@ -837,23 +851,40 @@ export const layerWithOptions = (
                       // A running provider captured this bearer at startup; rotating it here would
                       // leave its MCP bridge holding a revoked credential. Access changes take
                       // effect on the next open, which starts a new provider client.
-                      if (
-                        capabilitiesMatch ||
-                        (prepareOptions.keepLiveCredential === true && liveCredential)
-                      ) {
+                      if (capabilitiesMatch || (keepLiveCredential && liveCredential)) {
                         // The credential stays; user tools are re-read on every prepare so a reopened
-                        // process picks up edits, while delegation prompt settings stay frozen on the
-                        // live session so mid-thread changes never bust the provider's KV prompt cache.
-                        yield* mcpSessions.set({
-                          ...existing,
-                          ...gatewaySignInRequiredFor(threadId),
-                          tools: yield* routeThroughGateway(
-                            threadId,
-                            providerInstanceId,
-                            existing,
-                            tools,
-                          ),
-                        });
+                        // process picks up edits. Delegation prompt settings stay frozen on a live
+                        // runtime refresh so mid-thread changes never bust the KV prompt cache, while
+                        // a new runtime open loads current settings even when reusing the bearer.
+                        const {
+                          delegateRoles: _previousDelegateRoles,
+                          ...existingWithoutDelegateRoles
+                        } = existing;
+                        yield* mcpSessions.set(
+                          keepLiveCredential
+                            ? {
+                                ...existing,
+                                ...gatewaySignInRequiredFor(threadId),
+                                tools: yield* routeThroughGateway(
+                                  threadId,
+                                  providerInstanceId,
+                                  existing,
+                                  tools,
+                                ),
+                              }
+                            : {
+                                ...existingWithoutDelegateRoles,
+                                ...gatewaySignInRequiredFor(threadId),
+                                configuredDelegationTarget,
+                                ...(delegateRoles === undefined ? {} : { delegateRoles }),
+                                tools: yield* routeThroughGateway(
+                                  threadId,
+                                  providerInstanceId,
+                                  existing,
+                                  tools,
+                                ),
+                              },
+                        );
                         return { mcpCredentialId: existing.providerSessionId, issued: false };
                       }
                       reservedForCleanup = undefined;
@@ -2265,15 +2296,17 @@ export const layerWithOptions = (
                 }
               }
             } else {
-              const alreadyAttached = (yield* Ref.get(sessions))
-                .get(sessionKey(input.providerSessionId))
-                ?.attachedThreadIds.has(input.threadId);
+              const existingEntry = (yield* Ref.get(sessions)).get(
+                sessionKey(input.providerSessionId),
+              );
+              const alreadyAttached = existingEntry?.attachedThreadIds.has(input.threadId) ?? false;
               if (alreadyAttached) {
                 const prepared = yield* prepareMcpSession(
                   input.threadId,
                   input.providerInstanceId,
                   {
                     keepLiveCredential: true,
+                    liveCredentialId: existingEntry?.mcpCredentialIdByThread.get(input.threadId),
                   },
                 );
                 preparedForCleanup = prepared;
@@ -3673,7 +3706,9 @@ export const layerWithOptions = (
                   published === undefined
                     ? Effect.void
                     : Ref.modify(sessions, (current) => {
-                        if (current.get(key) !== published) return [false, current] as const;
+                        if (current.get(key)?.openGeneration !== published.openGeneration) {
+                          return [false, current] as const;
+                        }
                         const updated = new Map(current);
                         updated.delete(key);
                         if (latestOpenGeneration.get(key) === published.openGeneration) {

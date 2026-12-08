@@ -175,9 +175,23 @@ const make = Effect.gen(function* () {
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  // A launch whose reply was lost has no local receipt yet. Its key stays here
-  // until a retry records it, so that retry can still recover the accepted launch.
-  const pendingLaunches = yield* Ref.make(new Set<CommandId>());
+  // A launch whose reply was lost has no local receipt yet. Its resolved launch
+  // config stays here until a retry records it, so recovery never depends on
+  // rereading current settings or re-validating a role disabled after launch.
+  const pendingLaunches = yield* Ref.make(
+    new Map<CommandId, { readonly task: string; readonly title: string }>(),
+  );
+  const clearPendingLaunch = (id: CommandId) =>
+    Ref.update(pendingLaunches, (entries) => {
+      if (!entries.has(id)) return entries;
+      const next = new Map(entries);
+      next.delete(id);
+      return next;
+    });
+  const launchDefinitelyNotSent = (error: OrchestratorMcpFailure): boolean =>
+    error.code !== "orchestration_error" ||
+    error.message.includes("did not run there") ||
+    error.message.includes("Linked environments turned off");
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -381,55 +395,66 @@ const make = Effect.gen(function* () {
         `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
       );
       const isRetryOfAcceptedDelegation = yield* threads.hasReceipt(commandId);
-      const hasPendingLaunch = yield* Ref.get(pendingLaunches).pipe(
-        Effect.map((keys) => keys.has(commandId)),
+      const pendingLaunch = yield* Ref.get(pendingLaunches).pipe(
+        Effect.map((entries) => entries.get(commandId)),
       );
-      const isReplay = isRetryOfAcceptedDelegation || hasPendingLaunch;
-      // The peer runs the task elsewhere, but role checks and prompt resolve from the LOCAL parent project.
-      const { roleDisabled, roleUnknown, rolePrefix } = yield* serverSettings.getSettings.pipe(
-        Effect.map((settings) => {
-          const resolved = resolveProjectSettings(settings, parent.thread.projectId).settings;
-          return {
-            roleDisabled: !isReplay && isDelegateRoleDisabled(resolved, input.role),
-            roleUnknown:
-              !isReplay &&
-              input.role !== undefined &&
-              !listAllDelegateRoles(resolved).some((role) => role.id === input.role),
-            rolePrefix: resolveDelegateRolePrompt(settings, parent.thread.projectId, input.role),
-          };
-        }),
-        Effect.mapError(
-          () =>
+      let task: string;
+      let title: string;
+      if (pendingLaunch !== undefined) {
+        task = pendingLaunch.task;
+        title = pendingLaunch.title;
+      } else if (isRetryOfAcceptedDelegation) {
+        task = taskPrompt(input, undefined);
+        title = input.title ?? parent.thread.title;
+      } else {
+        // The peer runs the task elsewhere, but role checks and prompt resolve from the LOCAL parent project.
+        const { roleDisabled, roleUnknown, rolePrefix } = yield* serverSettings.getSettings.pipe(
+          Effect.map((settings) => {
+            const resolved = resolveProjectSettings(settings, parent.thread.projectId).settings;
+            return {
+              roleDisabled: isDelegateRoleDisabled(resolved, input.role),
+              roleUnknown:
+                input.role !== undefined &&
+                !listAllDelegateRoles(resolved).some((role) => role.id === input.role),
+              rolePrefix: resolveDelegateRolePrompt(settings, parent.thread.projectId, input.role),
+            };
+          }),
+          Effect.mapError(
+            () =>
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "Unable to read server settings.",
+              }),
+          ),
+        );
+        if (roleDisabled) {
+          return yield* Effect.fail(
             new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: "Unable to read server settings.",
+              code: "invalid_request",
+              message: `Delegation role "${input.role}" is disabled.`,
             }),
-        ),
-      );
-      if (roleDisabled) {
-        return yield* Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: `Delegation role "${input.role}" is disabled.`,
-          }),
-        );
+          );
+        }
+        if (roleUnknown) {
+          return yield* Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Delegation role "${input.role}" is not configured.`,
+            }),
+          );
+        }
+        task = taskPrompt(input, rolePrefix);
+        title = input.title ?? parent.thread.title;
       }
-      if (roleUnknown) {
-        return yield* Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: `Delegation role "${input.role}" is not configured.`,
-          }),
-        );
+      if (!isRetryOfAcceptedDelegation && pendingLaunch === undefined) {
+        yield* Ref.update(pendingLaunches, (entries) => {
+          const next = new Map(entries);
+          next.set(commandId, { task, title });
+          return next;
+        });
       }
-      const task = taskPrompt(input, rolePrefix);
-      const title = input.title ?? parent.thread.title;
-      yield* Ref.update(pendingLaunches, (keys) => new Set([...keys, commandId]));
-      const launched = yield* forwarding.call(
-        scope,
-        ProjectToolkit.tools.t3_thread_launch,
-        target.environmentId,
-        {
+      const launched = yield* forwarding
+        .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
           title,
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
@@ -443,8 +468,12 @@ const make = Effect.gen(function* () {
             threadId: parent.thread.id,
             title: parent.thread.title,
           },
-        },
-      );
+        })
+        .pipe(
+          Effect.tapError((error) =>
+            launchDefinitelyNotSent(error) ? clearPendingLaunch(commandId) : Effect.void,
+          ),
+        );
       const link = yield* links.get(target.environmentId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
@@ -515,12 +544,7 @@ const make = Effect.gen(function* () {
           message: "The delegated task was not recorded.",
         });
       }
-      yield* Ref.update(pendingLaunches, (keys) => {
-        if (!keys.has(commandId)) return keys;
-        const next = new Set(keys);
-        next.delete(commandId);
-        return next;
-      });
+      yield* clearPendingLaunch(commandId);
       yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
       return { taskId };
     },
