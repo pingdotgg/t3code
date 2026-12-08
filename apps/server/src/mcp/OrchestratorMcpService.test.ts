@@ -4139,7 +4139,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               threadId === parentThreadId
                 ? parentProjection(commands.length > 0 ? [task] : [], {
                     instanceId: codexInstanceId,
-                    model: "gpt-5.4",
+                    model: "gpt-5.4-parent",
                   })
                 : childProjection,
             ),
@@ -4161,7 +4161,15 @@ describe("OrchestratorMcpService provider resolution", () => {
               instanceId: codexInstanceId,
               driver: ProviderDriverKind.make("codex"),
             }),
-            models: [{ slug: "gpt-5.4", name: "gpt-5.4", isCustom: false, capabilities: null }],
+            models: [
+              { slug: "gpt-5.4", name: "gpt-5.4", isCustom: false, capabilities: null },
+              {
+                slug: "gpt-5.4-parent",
+                name: "gpt-5.4-parent",
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
           },
         ]),
         adapterRegistryLayer([codexInstanceId]),
@@ -4227,7 +4235,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 threadId === parentThreadId
                   ? parentProjection(commands.length > 0 ? [task] : [], {
                       instanceId: codexInstanceId,
-                      model: roleDelegate.model,
+                      model: "gpt-5.4-parent",
                     })
                   : childProjection,
               ),
@@ -4253,6 +4261,12 @@ describe("OrchestratorMcpService provider resolution", () => {
               models: [
                 { slug: "gpt-5.4", name: "gpt-5.4", isCustom: false, capabilities: null },
                 { slug: "gpt-5.4-role", name: "gpt-5.4-role", isCustom: false, capabilities: null },
+                {
+                  slug: "gpt-5.4-parent",
+                  name: "gpt-5.4-parent",
+                  isCustom: false,
+                  capabilities: null,
+                },
               ],
             },
           ]),
@@ -4601,9 +4615,13 @@ describe("OrchestratorMcpService provider resolution", () => {
       Effect.gen(function* () {
         const childThreadId = ThreadId.make("thread:mcp-custom-role-child");
         const taskId = NodeId.make("node:mcp-custom-role-task");
+        const defaultSelection = {
+          instanceId: codexInstanceId,
+          model: "gpt-5.4-default",
+        } as const;
         const customSelection = {
           instanceId: codexInstanceId,
-          model: "gpt-5.4",
+          model: "gpt-5.4-custom",
         } as const;
         const commands: Array<{
           readonly modelSelection?: unknown;
@@ -4632,7 +4650,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 threadId === parentThreadId
                   ? parentProjection(commands.length > 0 ? [task] : [], {
                       instanceId: codexInstanceId,
-                      model: "gpt-5.4",
+                      model: "gpt-5.4-parent",
                     })
                   : childProjection,
               ),
@@ -4654,13 +4672,14 @@ describe("OrchestratorMcpService provider resolution", () => {
               }),
           }),
           ServerSettings.layerTest({
-            defaultDelegateModelSelection: customSelection,
+            defaultDelegateModelSelection: defaultSelection,
             delegateRoles: {
               review: { enabled: false },
               "security-audit": {
                 modelSelection: customSelection,
                 prompt: "Audit auth boundaries.",
               },
+              constructor: {},
             },
           }),
           providerRegistryLayer([
@@ -4669,7 +4688,26 @@ describe("OrchestratorMcpService provider resolution", () => {
                 instanceId: codexInstanceId,
                 driver: ProviderDriverKind.make("codex"),
               }),
-              models: [{ slug: "gpt-5.4", name: "gpt-5.4", isCustom: false, capabilities: null }],
+              models: [
+                {
+                  slug: "gpt-5.4-default",
+                  name: "gpt-5.4-default",
+                  isCustom: false,
+                  capabilities: null,
+                },
+                {
+                  slug: "gpt-5.4-custom",
+                  name: "gpt-5.4-custom",
+                  isCustom: false,
+                  capabilities: null,
+                },
+                {
+                  slug: "gpt-5.4-parent",
+                  name: "gpt-5.4-parent",
+                  isCustom: false,
+                  capabilities: null,
+                },
+              ],
             },
           ]),
           adapterRegistryLayer([codexInstanceId]),
@@ -4703,7 +4741,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.deepEqual(commands[0]?.modelSelection, customSelection);
         assert.equal(commands[0]?.task, "Audit auth boundaries.\n\ncheck token validation");
 
-        // A valid slug matching an Object.prototype key must fall back to the default target and no prompt prefix.
+        // A configured role with no override still falls back to the default target and has no prompt prefix.
         yield* Effect.gen(function* () {
           const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
           return yield* mcp.delegateTask(scope, {
@@ -4712,8 +4750,21 @@ describe("OrchestratorMcpService provider resolution", () => {
             mode: "async",
           });
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
-        assert.deepEqual(commands[1]?.modelSelection, customSelection);
+        assert.deepEqual(commands[1]?.modelSelection, defaultSelection);
         assert.equal(commands[1]?.task, "verify prototype lookup");
+
+        const unknownError = yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* mcp
+            .delegateTask(scope, {
+              task: "unknown role",
+              role: "typo-role",
+              mode: "async",
+            })
+            .pipe(Effect.flip);
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+        assert.equal(unknownError.code, "invalid_request");
+        assert.equal(unknownError.message, 'Delegation role "typo-role" is not configured.');
 
         // Retrying an already-accepted delegation with a now-disabled role replays its receipt instead of failing.
         const retryKey = "accepted-review-retry";
@@ -4730,6 +4781,198 @@ describe("OrchestratorMcpService provider resolution", () => {
           });
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
         assert.equal(commands.length, 3);
+      }),
+  );
+
+  it.effect(
+    "keeps configured role options, clears them on request, and replays an accepted request without settings or catalog checks",
+    () =>
+      Effect.gen(function* () {
+        const childThreadId = ThreadId.make("thread:mcp-role-options-child");
+        const taskId = NodeId.make("node:mcp-role-options-task");
+        const roleInstanceId = ProviderInstanceId.make("codex-role-options");
+        const roleModel = "gpt-5.4-role-options";
+        const commands: Array<{
+          readonly modelSelection?: {
+            readonly options?: ReadonlyArray<{ readonly id: string; readonly value: unknown }>;
+          };
+        }> = [];
+        const acceptedCommandIds = new Set<string>();
+        const failSettings = yield* Ref.make(false);
+        const task = {
+          id: taskId,
+          threadId: parentThreadId,
+          origin: "app_owned",
+          childThreadId,
+          providerInstanceId: roleInstanceId,
+          model: roleModel,
+          status: "running",
+          result: null,
+        };
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: (commandId) => Effect.succeed(acceptedCommandIds.has(commandId)),
+            assertProviderInstanceEnabled: () => Effect.void,
+            getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? parentProjection(commands.length > 0 ? [task] : [], {
+                      instanceId: codexInstanceId,
+                      model: "gpt-5.4-parent",
+                    })
+                  : childProjection,
+              ),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                if ("commandId" in command && typeof command.commandId === "string") {
+                  acceptedCommandIds.add(command.commandId);
+                }
+                commands.push(command as (typeof commands)[number]);
+                return {
+                  sequence: 1,
+                  storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
+                } as never;
+              }),
+          }),
+          Layer.effect(
+            ServerSettings.ServerSettingsService,
+            Effect.gen(function* () {
+              const service = yield* ServerSettings.ServerSettingsService;
+              return ServerSettings.ServerSettingsService.of({
+                ...service,
+                getSettings: Ref.get(failSettings).pipe(
+                  Effect.flatMap((fail) =>
+                    fail
+                      ? Effect.fail(
+                          new ServerSettingsError({
+                            settingsPath: "settings.json",
+                            operation: "read-secret",
+                          }),
+                        )
+                      : service.getSettings,
+                  ),
+                ),
+              });
+            }),
+          ).pipe(
+            Layer.provide(
+              ServerSettings.layerTest({
+                defaultDelegateModelSelection: {
+                  instanceId: codexInstanceId,
+                  model: "gpt-5.4-parent",
+                },
+                delegateRoles: {
+                  review: {
+                    modelSelection: {
+                      instanceId: roleInstanceId,
+                      model: roleModel,
+                      options: [
+                        { id: "effort", value: "high" },
+                        { id: "serviceTier", value: "priority" },
+                      ],
+                    },
+                  },
+                },
+              }),
+            ),
+          ),
+          providerRegistryLayer([
+            {
+              ...providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+              }),
+              models: [
+                {
+                  slug: "gpt-5.4-parent",
+                  name: "gpt-5.4-parent",
+                  isCustom: false,
+                  capabilities: null,
+                },
+              ],
+            },
+            {
+              ...providerSnapshot({
+                instanceId: roleInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+              }),
+              models: [
+                {
+                  slug: roleModel,
+                  name: roleModel,
+                  isCustom: false,
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "effort",
+                        label: "Effort",
+                        type: "select",
+                        options: [
+                          { id: "high", label: "High" },
+                          { id: "max", label: "Max" },
+                        ],
+                      },
+                      {
+                        id: "serviceTier",
+                        label: "Service tier",
+                        type: "select",
+                        options: [
+                          { id: "standard", label: "Standard" },
+                          { id: "priority", label: "Priority" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ]),
+          adapterRegistryLayer([codexInstanceId, roleInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        const delegate = (options: unknown, clientRequestId: string) =>
+          Effect.gen(function* () {
+            const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+            return yield* mcp.delegateTask(scope, {
+              task: "check token validation",
+              role: "review",
+              target: yield* decodeTarget({ options }),
+              mode: "async",
+              clientRequestId,
+            });
+          }).pipe(
+            Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))),
+            Effect.exit,
+          );
+        const diagnostic = (exit: Exit.Exit<unknown, unknown>) =>
+          Exit.isFailure(exit) ? String(exit.cause) : "";
+
+        const overridden = yield* delegate({ effort: "max" }, "options-override");
+        assert.isTrue(Exit.isSuccess(overridden), diagnostic(overridden));
+        assert.deepEqual(commands[0]?.modelSelection?.options, [
+          { id: "effort", value: "max" },
+          { id: "serviceTier", value: "priority" },
+        ]);
+
+        const clearedArray = yield* delegate([], "options-clear-array");
+        assert.isTrue(Exit.isSuccess(clearedArray), diagnostic(clearedArray));
+        const clearedObject = yield* delegate({}, "options-clear-object");
+        assert.isTrue(Exit.isSuccess(clearedObject), diagnostic(clearedObject));
+        assert.deepEqual(commands[1]?.modelSelection?.options, []);
+        assert.deepEqual(commands[2]?.modelSelection?.options, []);
+
+        // The option is not in the parent's catalog and settings are now unreadable,
+        // but this key already has an accepted receipt: replay must reach dispatch.
+        yield* Ref.set(failSettings, true);
+        const replayed = yield* delegate({ effort: "max" }, "options-override");
+        assert.isTrue(Exit.isSuccess(replayed), diagnostic(replayed));
+        assert.equal(commands.length, 4);
       }),
   );
 

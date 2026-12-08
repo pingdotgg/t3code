@@ -77,6 +77,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   isDelegateRoleDisabled,
+  listAllDelegateRoles,
   resolveDelegateRoleModelSelection,
   resolveDelegateRolePrompt,
 } from "@t3tools/shared/delegateRoles";
@@ -3189,46 +3190,79 @@ const make = Effect.gen(function* () {
         input.target?.providerInstanceId !== undefined ||
         input.target?.driverKind !== undefined ||
         input.target?.model !== undefined;
-      // One settings read serves role enablement, model routing, and prompt prefixing.
-      const { roleDisabled, resolvedDelegateDefault, rolePrefix } =
-        yield* serverSettings.getSettings.pipe(
-          Effect.map((settings) => {
-            const resolved = resolveProjectSettings(settings, parent.thread.projectId).settings;
-            return {
-              roleDisabled:
-                !isRetryOfAcceptedDelegation && isDelegateRoleDisabled(resolved, input.role),
-              resolvedDelegateDefault:
-                hasExplicitTarget || isRetryOfAcceptedDelegation
-                  ? null
-                  : resolveDelegateRoleModelSelection(resolved, input.role),
-              rolePrefix: resolveDelegateRolePrompt(settings, parent.thread.projectId, input.role),
-            };
-          }),
-          Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
-        );
+      // A receipt replay starts no work: dispatch replays the committed command,
+      // so it must not depend on current settings or the parent's provider catalog.
+      const { roleDisabled, roleUnknown, resolvedDelegateDefault, rolePrefix } =
+        isRetryOfAcceptedDelegation
+          ? {
+              roleDisabled: false,
+              roleUnknown: false,
+              resolvedDelegateDefault: null,
+              rolePrefix: null,
+            }
+          : yield* serverSettings.getSettings.pipe(
+              Effect.map((settings) => {
+                const resolved = resolveProjectSettings(settings, parent.thread.projectId).settings;
+                return {
+                  roleDisabled: isDelegateRoleDisabled(resolved, input.role),
+                  roleUnknown:
+                    input.role !== undefined &&
+                    !listAllDelegateRoles(resolved).some((role) => role.id === input.role),
+                  resolvedDelegateDefault: hasExplicitTarget
+                    ? null
+                    : resolveDelegateRoleModelSelection(resolved, input.role),
+                  rolePrefix: resolveDelegateRolePrompt(
+                    settings,
+                    parent.thread.projectId,
+                    input.role,
+                  ),
+                };
+              }),
+              Effect.mapError(() =>
+                failure("orchestration_error", "Unable to read server settings."),
+              ),
+            );
       if (roleDisabled) {
         return yield* failure("invalid_request", `Delegation role "${input.role}" is disabled.`);
       }
+      if (roleUnknown) {
+        return yield* failure(
+          "invalid_request",
+          `Delegation role "${input.role}" is not configured.`,
+        );
+      }
+      const configuredOptions = resolvedDelegateDefault?.options;
+      const callerOptions = input.target?.options;
+      const mergedOptions =
+        callerOptions === undefined
+          ? configuredOptions
+          : callerOptions.length === 0 || configuredOptions === undefined
+            ? callerOptions
+            : [
+                ...new Map(
+                  [...configuredOptions, ...callerOptions].map((option) => [option.id, option]),
+                ).values(),
+              ];
       const effectiveTarget =
-        hasExplicitTarget || !resolvedDelegateDefault
+        isRetryOfAcceptedDelegation || hasExplicitTarget || !resolvedDelegateDefault
           ? input.target
           : {
               ...input.target,
               providerInstanceId: resolvedDelegateDefault.instanceId,
               model: resolvedDelegateDefault.model,
-              ...(input.target?.options === undefined &&
-              resolvedDelegateDefault.options !== undefined
-                ? { options: resolvedDelegateDefault.options }
-                : {}),
+              ...(mergedOptions === undefined ? {} : { options: mergedOptions }),
             };
-      const target = yield* resolveTargetRechecking({
-        parent,
-        target: effectiveTarget,
-        providers,
-        cwd: yield* parentWorkspaceCwd(parent),
-        skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
-        skipAgentModeRefusal: isRetryOfAcceptedDelegation,
-      });
+      const target = isRetryOfAcceptedDelegation
+        ? {
+            modelSelection: parent.thread.modelSelection,
+            supportedRuntimeModes: undefined,
+          }
+        : yield* resolveTargetRechecking({
+            parent,
+            target: effectiveTarget,
+            providers,
+            cwd: yield* parentWorkspaceCwd(parent),
+          });
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
