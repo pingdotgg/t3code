@@ -1632,6 +1632,164 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
+  it.live(
+    "does not keep the agent's error chat message when the outcome check fails the turn",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-acp-error-chat-",
+        });
+        const statusPath = path.join(directory, "status.json");
+        const instanceId = ProviderInstanceId.make("acp-test-error-chat");
+        const threadId = ThreadId.make("thread-acp-error-chat");
+        const sessionId = "error-chat-session";
+        const errorChat =
+          "\n\u26a0 INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n";
+        const invalidArgument = {
+          class: "provider_error",
+          message: "Request contains an invalid argument.",
+          code: "INVALID_ARGUMENT",
+          retryable: false,
+        } as const;
+        // Antigravity reports an upstream API failure as a chat message and `end_turn`;
+        // its session log's error step is what fails the turn.
+        const transcript = yield* decodeAcpReplayTranscript(
+          {
+            provider: ACP_TEST_DRIVER,
+            protocol: "acp.ndjson-jsonrpc",
+            version: "1",
+            scenario: "error-chat",
+            entries: [
+              {
+                type: "expect_outbound",
+                frame: { kind: "request", method: "initialize", params: "<any>" },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "response",
+                  method: "initialize",
+                  result: {
+                    protocolVersion: 1,
+                    agentCapabilities: { sessionCapabilities: { close: {} } },
+                    authMethods: [],
+                  },
+                },
+              },
+              {
+                type: "expect_outbound",
+                frame: { kind: "request", method: "session/new", params: "<any>" },
+              },
+              {
+                type: "emit_inbound",
+                frame: { kind: "response", method: "session/new", result: { sessionId } },
+              },
+              {
+                type: "expect_outbound",
+                frame: { kind: "request", method: "session/prompt", params: "<any>" },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "notification",
+                  method: "session/update",
+                  params: {
+                    sessionId,
+                    update: {
+                      sessionUpdate: "agent_message_chunk",
+                      messageId: "error-chat",
+                      content: { type: "text", text: errorChat },
+                    },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "response",
+                  method: "session/prompt",
+                  result: { stopReason: "end_turn" },
+                },
+              },
+            ],
+          } as never,
+          ACP_TEST_DRIVER,
+        );
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            watchPromptOutcome: () =>
+              Effect.succeed(() =>
+                Effect.succeed({
+                  failure: invalidArgument,
+                  threadDisposition: "reusable" as const,
+                }),
+              ),
+            makeRuntime: makeAcpReplayRuntime({
+              transcript,
+              statusPath,
+              scriptPath: yield* bundledReplayAgentPath,
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              fileSystem,
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: directory,
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-error-chat"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        const events = Array.from(
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const terminal = events.at(-1);
+        if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
+          return assert.fail("expected a failed terminal");
+        }
+        assert.deepEqual(terminal.failure, invalidArgument);
+        // The failure card already shows this error; the agent's copy must not stay in the transcript.
+        const finalMessages = new Map<string, string>();
+        for (const event of events) {
+          if (event.type === "message.updated") {
+            finalMessages.set(event.message.id, event.message.text);
+          }
+        }
+        for (const text of finalMessages.values()) {
+          assert.notInclude(text, "INVALID_ARGUMENT (code 400)");
+        }
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.live.each(["details"] as const)(
     "fails the turn on an ACP v2 idle error with %s, settles its open tool, and accepts the next prompt",
     (details) =>
