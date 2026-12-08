@@ -14,7 +14,7 @@ import {
   type EnvironmentId,
   type ForkBot,
   type ForkBotQuestion,
-  forkBotItemDueMs,
+  type ForkBotQueueEntry,
   ForkBotsListResult,
   type ScopedThreadRef,
   ThreadId,
@@ -115,7 +115,7 @@ const botQuestionsAtom = Atom.family((environmentIds: string) =>
   Atom.make((get) => {
     let pending = false;
     const questions: Array<ForkBotQuestion & { readonly environmentId: EnvironmentId }> = [];
-    const dueByBot = new Map<string, number>();
+    const items: Array<ForkBotQueueEntry & { readonly environmentId: EnvironmentId }> = [];
     for (const id of environmentIds.split(",").filter(Boolean)) {
       const environmentId = id as EnvironmentId;
       const result = get(forkBotsEnvironment.questions({ environmentId, input: {} }));
@@ -124,14 +124,11 @@ const botQuestionsAtom = Atom.family((environmentIds: string) =>
         questions.push({ ...question, environmentId });
       }
       const queue = get(forkBotsEnvironment.queue({ environmentId, input: {} }));
-      for (const { botId, item } of AsyncResult.getOrElse(queue, () => null)?.entries ?? []) {
-        if (item.due === undefined) continue;
-        const key = forkBotKey(environmentId, botId);
-        const dueMs = forkBotItemDueMs(item.due);
-        if (dueMs < (dueByBot.get(key) ?? Infinity)) dueByBot.set(key, dueMs);
+      for (const entry of AsyncResult.getOrElse(queue, () => null)?.entries ?? []) {
+        items.push({ ...entry, environmentId });
       }
     }
-    return { pending, questions, dueByBot };
+    return { pending, questions, items };
   }),
 );
 
@@ -156,9 +153,9 @@ const botSidebarOrderAtom = Atom.make((get) => {
   return rows.map((row) => forkBotKey(row.thread.environmentId, row.thread.id)).join(",");
 });
 
-export const forkBotKey = (environmentId: string, id: string) => `${environmentId}\n${id}`;
+const forkBotKey = (environmentId: string, id: string) => `${environmentId}\n${id}`;
 
-/** Every open picker on the bots' threads, with each bot's soonest due item and sidebar order. */
+/** Every open picker on the bots' threads, every item their reports log, and sidebar order. */
 export function useForkBotQuestions() {
   const data = useAtomValue(botQuestionsAtom(useAtomValue(botEnvironmentIdsAtom)));
   const sidebarOrder = useAtomValue(botSidebarOrderAtom);

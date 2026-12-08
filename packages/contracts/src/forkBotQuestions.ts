@@ -11,8 +11,8 @@ export const ForkBotQuestion = Schema.Struct({
   createdAt: IsoDateTime,
   questions: Schema.Array(OrchestrationV2UserInputQuestion),
   responseCapability: Schema.Literals(["live", "message", "not_resumable"]),
-  /** The bot's last assistant message or `send_to_user` text before the picker. */
-  context: Schema.NullOr(Schema.String),
+  /** Every assistant message and `send_to_user` text since the user's last turn or answer, oldest first. */
+  context: Schema.Array(Schema.String),
 });
 export type ForkBotQuestion = typeof ForkBotQuestion.Type;
 

@@ -11,6 +11,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 const decodeQuestions = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(OrchestrationV2UserInputQuestion)),
 );
+const decodeContext = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 
 interface QuestionRow {
   readonly threadId: ForkBotQuestion["threadId"];
@@ -38,26 +41,35 @@ export const makeForkBotQuestions = Effect.gen(function* () {
         json_extract(r.payload_json, '$.responseCapability.type') AS capability,
         json_extract(i.payload_json, '$.questions') AS questions,
         (
-          SELECT CASE c.type
-            WHEN 'assistant_message' THEN (
-              SELECT json_extract(m.payload_json, '$.text')
-              FROM orchestration_v2_projection_messages m
-              WHERE m.message_id = json_extract(c.payload_json, '$.messageId')
-            )
-            ELSE json_extract(c.payload_json, '$.input.message')
-          END
-          FROM orchestration_v2_projection_turn_items c
-          WHERE c.thread_id = r.thread_id
-            AND c.ordinal < i.ordinal
-            AND (
-              c.type = 'assistant_message'
-              OR (
-                c.type = 'dynamic_tool'
-                AND json_extract(c.payload_json, '$.toolName') LIKE '%send_to_user'
+          SELECT json_group_array(text) FROM (
+            SELECT CASE c.type
+              WHEN 'assistant_message' THEN (
+                SELECT json_extract(m.payload_json, '$.text')
+                FROM orchestration_v2_projection_messages m
+                WHERE m.message_id = json_extract(c.payload_json, '$.messageId')
               )
-            )
-          ORDER BY c.ordinal DESC
-          LIMIT 1
+              ELSE json_extract(c.payload_json, '$.input.message')
+            END AS text
+            FROM orchestration_v2_projection_turn_items c
+            WHERE c.thread_id = r.thread_id
+              AND c.ordinal < i.ordinal
+              -- Since the user's last turn or answer: a bot splits long context across messages.
+              AND c.ordinal > COALESCE((
+                SELECT MAX(b.ordinal)
+                FROM orchestration_v2_projection_turn_items b
+                WHERE b.thread_id = r.thread_id
+                  AND b.ordinal < i.ordinal
+                  AND b.type IN ('user_message', 'user_input_request')
+              ), -1)
+              AND (
+                c.type = 'assistant_message'
+                OR (
+                  c.type = 'dynamic_tool'
+                  AND json_extract(c.payload_json, '$.toolName') LIKE '%send_to_user'
+                )
+              )
+            ORDER BY c.ordinal
+          ) WHERE text IS NOT NULL AND trim(text) <> ''
         ) AS context
       FROM orchestration_v2_projection_runtime_requests r
       JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
@@ -86,7 +98,7 @@ export const makeForkBotQuestions = Effect.gen(function* () {
             row.capability === "live" || row.capability === "message"
               ? row.capability
               : "not_resumable",
-          context: row.context,
+          context: Option.getOrElse(decodeContext(row.context ?? "[]"), () => []),
         },
       ];
     });
