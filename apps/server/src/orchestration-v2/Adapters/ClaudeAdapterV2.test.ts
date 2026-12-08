@@ -8901,6 +8901,71 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("does not hold an extra-usage credit refusal until the weekly reset", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const weeklyResetsAt = 1790298600;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-out-of-credits"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      // The weekly plan window is spent; extra usage is refused only until auto-reload tops it up.
+      const rateLimitInfo = {
+        status: "rejected",
+        rateLimitType: "seven_day",
+        resetsAt: weeklyResetsAt,
+        overageStatus: "rejected",
+        overageDisabledReason: "out_of_credits",
+        isUsingOverage: false,
+      };
+      yield* Queue.offerAll(harness.sdkMessages, [
+        claudeSdkFrame({
+          type: "rate_limit_event",
+          rate_limit_info: rateLimitInfo,
+          uuid: "00000000-0000-4000-8000-000000000640",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        makeAssistantErrorFrame({
+          uuid: "00000000-0000-4000-8000-000000000641",
+          error: "rate_limit",
+          apiErrorParams: { rate_limit_info: rateLimitInfo },
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000642",
+          result: "API Error",
+          isError: true,
+          apiErrorStatus: 429,
+          terminalReason: "api_error",
+        }),
+      ]);
+
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, "usage_limit");
+      assert.notEqual(
+        terminal.failure.resetAt,
+        DateTime.formatIso(DateTime.makeUnsafe(weeklyResetsAt * 1000)),
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     { status: 503, cooldown: "4m 6s", seconds: 246 },
     { status: 503, cooldown: "1h 2m 3s", seconds: 3723 },
