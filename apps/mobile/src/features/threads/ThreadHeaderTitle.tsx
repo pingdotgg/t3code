@@ -7,6 +7,14 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { HeaderItemsWidthContext } from "../../native/header-items-width";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 
+// The header's item estimate leaves out UIKit's gap between the title and each bar item group and
+// the glass padding around the trailing usage ring, so a long title ran under the ring.
+const TITLE_BAR_GAPS = 34;
+
+export function threadHeaderTitleMaxWidth(contentWidth: number, headerItemsWidth: number) {
+  return Math.max(110, contentWidth - headerItemsWidth - TITLE_BAR_GAPS);
+}
+
 interface ThreadHeaderTitleProps {
   readonly title: string;
   /** Transient status or link origin — takes precedence over project/branch when present. */
@@ -29,7 +37,7 @@ export function ThreadHeaderTitle(props: ThreadHeaderTitleProps) {
   // leading/trailing buttons so the title centers cleanly without overflowing or clipping.
   const isCenteredNativeSlot = headerItemsWidth !== null;
   const maxWidth = isCenteredNativeSlot
-    ? Math.max(110, (settledWidth ?? windowWidth) - headerItemsWidth)
+    ? threadHeaderTitleMaxWidth(settledWidth ?? windowWidth, headerItemsWidth)
     : undefined;
 
   const statusText = props.statusSubtitle?.trim() || null;
@@ -56,6 +64,9 @@ export function ThreadHeaderTitle(props: ThreadHeaderTitleProps) {
       <Text
         numberOfLines={1}
         ellipsizeMode="tail"
+        // A long title shrinks a little before it truncates.
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
         className="font-t3-medium text-header-foreground"
         style={[styles.title, isCenteredNativeSlot ? styles.centeredText : null]}
       >

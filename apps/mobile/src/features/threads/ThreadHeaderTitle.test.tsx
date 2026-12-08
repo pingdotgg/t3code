@@ -47,7 +47,7 @@ vi.mock("../layout/workspace-content-width", () => ({
   useWorkspaceSettledContentWidth: () => 390,
 }));
 
-import { ThreadHeaderTitle } from "./ThreadHeaderTitle";
+import { ThreadHeaderTitle, threadHeaderTitleMaxWidth } from "./ThreadHeaderTitle";
 
 it("renders environment in the subheader for drafts and opens the environment picker on press", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -111,4 +111,10 @@ it("keeps project and branch in the subheader when no environment label is passe
     act(() => root.unmount());
     vi.unstubAllGlobals();
   }
+});
+
+it("keeps a long title clear of the trailing usage ring", () => {
+  // A 440pt phone: drawer button, usage ring, and menu leave about 245pt between the glass groups.
+  expect(threadHeaderTitleMaxWidth(440, 164)).toBeLessThanOrEqual(245);
+  expect(threadHeaderTitleMaxWidth(320, 300)).toBe(110);
 });
