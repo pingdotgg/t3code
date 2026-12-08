@@ -43,13 +43,13 @@ const orgAccess = {
   security: { bearer: HttpApiSecurity.bearer },
 } as const;
 
-/** Admin, read, or this org's scoped token. */
+/** The read token, this org's scoped tokens, or a Clerk admin of this org. */
 export class PolicyReadAccess extends HttpApiMiddleware.Service<
   PolicyReadAccess,
   { provides: PolicyActor }
 >()("PolicyReadAccess", orgAccess) {}
 
-/** Admin token or this org's scoped admin token. */
+/** This org's scoped admin token, or a Clerk admin of this org. */
 export class PolicyAdminAccess extends HttpApiMiddleware.Service<
   PolicyAdminAccess,
   { provides: PolicyActor }

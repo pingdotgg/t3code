@@ -23,6 +23,7 @@ import {
   PolicyRequestErrors,
   PolicyUnauthorized,
 } from "./api.ts";
+import { CLERK_ORG_ADMIN_ROLE, type ClerkTokenVerifier } from "./clerkAuth.ts";
 import { timingSafeEqual, type SecretCryptoError } from "./crypto.ts";
 import type { PolicyValidationError } from "./policyResolution.ts";
 import {
@@ -38,7 +39,8 @@ export interface OrgScopedTokens {
 }
 
 export interface PolicyHttpAuthConfig {
-  readonly adminToken: Redacted.Redacted<string>;
+  /** Verifies a signed-in user's Clerk token; an organization admin may manage that organization. */
+  readonly verifyClerkToken: ClerkTokenVerifier;
   readonly readToken?: Redacted.Redacted<string> | undefined;
   /** Per-org scoped tokens; a token listed here can only access its own `orgId`. */
   readonly orgTokens?: Readonly<Record<string, OrgScopedTokens>> | undefined;
@@ -86,7 +88,8 @@ const layerNotFoundRoute = HttpRouter.add(
 );
 
 interface AuthPrincipal {
-  readonly level: "read" | "admin";
+  /** "none": a real Clerk user who is not an admin of the organization in their token. */
+  readonly level: "none" | "read" | "admin";
   readonly scopedOrgId: string | null;
   readonly identity: string;
 }
@@ -96,9 +99,6 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
   auth: PolicyHttpAuthConfig,
 ): Effect.fn.Return<AuthPrincipal | null> {
   if (!token) return null;
-  if (yield* timingSafeEqual(token, Redacted.value(auth.adminToken))) {
-    return { level: "admin", scopedOrgId: null, identity: "super-admin" };
-  }
   if (
     auth.readToken !== undefined &&
     (yield* timingSafeEqual(token, Redacted.value(auth.readToken)))
@@ -121,7 +121,16 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
       }
     }
   }
-  return null;
+  const claims = yield* auth
+    .verifyClerkToken(token)
+    .pipe(Effect.catchTags({ ClerkTokenRejected: () => Effect.succeed(null) }));
+  if (claims === null) return null;
+  const identity = `clerk:${claims.userId}`;
+  // The organization comes from the token, never from the request, so an admin of one
+  // organization cannot reach another by changing the URL.
+  return claims.orgId !== null && claims.orgRole === CLERK_ORG_ADMIN_ROLE
+    ? { level: "admin", scopedOrgId: claims.orgId, identity }
+    : { level: "none", scopedOrgId: claims.orgId, identity };
 });
 
 const sanitizeActorLabel = (identity: string, raw: string | undefined): string => {
@@ -145,6 +154,7 @@ const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: AuthPrincipal["level"]
     const principal = yield* resolveAuthPrincipal(Redacted.value(credential).trim(), auth);
     if (principal === null) return yield* new PolicyUnauthorized({ error: "Unauthorized" });
     if (
+      principal.level === "none" ||
       (level === "admin" && principal.level !== "admin") ||
       (principal.scopedOrgId !== null && principal.scopedOrgId !== orgId)
     ) {
