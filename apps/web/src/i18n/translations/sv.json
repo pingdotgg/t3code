@@ -22906,5 +22906,22 @@
   "e7099a2abf7a2773": "tts text till tal uppläsning läs upp röst uppspelning Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
   "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön.",
-  "636ff2633ab8e813": "Använd det medföljande gränssnittet"
+  "636ff2633ab8e813": "Använd det medföljande gränssnittet",
+  "030f6584ad775d4b": "Utvecklingsserverns URL eller byggmapp",
+  "f427f8404f3b7237": "Bläddra...",
+  "a8e56abd26998b17": "T3 Code läser in det här gränssnittet vid start. Byt tillbaka när som helst via Visa.",
+  "695b01539d4d1e72": "Använd bara kod du litar på.",
+  "01029aef92921a85": "Det här gränssnittet och framtida ändringar kan komma åt dina anslutna miljöer och köra kommandon med dina behörigheter.",
+  "abfe2e1c28669b73": "Den här adressen är inte krypterad. Andra i ditt nätverk kan ändra det som läses in.",
+  "ef9cf8a049813576": "Guide för eget gränssnitt",
+  "884112bec24dafe1": "Lita på och använd",
+  "12f145073e2895ea": [
+    "Använd på egen risk. T3 Tools ansvar är begränsat.",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Användarvillkor"
+    }
+  ]
 }

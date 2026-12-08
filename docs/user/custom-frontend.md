@@ -9,7 +9,7 @@ Use it to:
 
 This page is written so you can hand it to a coding agent: "Read `docs/user/custom-frontend.md` and set up a custom frontend from this checkout."
 
-> **Trust**: The interface runs with the app's full access to your machine, including your agents and terminals. Load only code you trust. The app accepts local folders and dev servers on `localhost`, `127.0.0.1`, or `[::1]`, never remote URLs.
+> **Trust**: The interface runs with the app's full access to your machine, including your connected environments and terminals. Load only code you trust, from a server you trust. Plain `http://` to another machine is unencrypted unless it goes over Tailscale, so others on that network could change what loads.
 
 ## Before you start
 
@@ -52,9 +52,11 @@ Then point the app at `http://127.0.0.1:5799`. Pick any free port.
 
 `HOST` is required: it pins the hot-reload connection to that address. Without it, the page loads but edits do not appear until you reload.
 
+The dev server can run on another machine, such as the one your agents work on. Set `HOST` to that machine's Tailscale or LAN address and point the app at it, for example `HOST=100.101.102.103 PORT=5799 vp dev` and `http://100.101.102.103:5799`. `*.ts.net` names work too. Other hostnames must be added to `T3CODE_DEV_ALLOWED_HOSTS` (comma-separated) (Vite rejects unknown hosts).
+
 ## Switch frontends
 
-- **Menu**: **View → Use Custom Frontend…** picks a build folder. **View → Use Bundled Frontend** switches back.
+- **Menu**: **View → Use Custom Frontend…** opens a dialog where you paste a dev server URL or choose a build folder, then choose **Trust and Use**. While a custom frontend is active, the View menu shows its source and **Restore Bundled Frontend** switches back.
 - **Command line**: Launch the app with `--custom-frontend=<folder or URL>`. If the app is already running, it switches the open window in place. `--custom-frontend=bundled` switches back.
 
   ```sh
@@ -72,7 +74,7 @@ The choice persists across restarts until you switch back.
 
 - **Dev server stopped or folder not built yet**: The window shows **Custom frontend unavailable**. Start the server or finish the build, then choose **Try again**, or choose **Use bundled frontend**.
 - **The UI crashes**: The error page has a **Use bundled frontend** button.
-- **The window is blank or stuck**: Use **View → Use Bundled Frontend**, or relaunch with `--custom-frontend=bundled`.
+- **The window is blank or stuck**: Use **View → Restore Bundled Frontend**, or relaunch with `--custom-frontend=bundled`.
 
 ## Keep these as they are
 
@@ -83,6 +85,7 @@ The app loads your build at its own `t3code://app` address and relies on a few t
 - **The desktop bridge contract** (`DesktopBridge` in `packages/contracts/src/ipc.ts`). The bridge comes from the installed app, not your build, so new bridge methods do nothing until the app ships them.
 - **Hash routing on desktop.** Reloads keep your place because routes live in the URL hash.
 - **The router's error page** (`RootRouteErrorView` in `apps/web/src/routes/__root.tsx`). Keep its **Use bundled frontend** button so a broken build always has a way back.
+- **The Use Custom Frontend dialog** (`apps/web/src/components/desktop/CustomFrontendDialog.tsx`). The menu item opens whatever your build shows for it, so keep it if you want to switch sources from the menu.
 
 For T3 Connect sign-in in a source build, copy `.env.example` to `.env` at the repository root before building. It holds the same public identifiers as official builds.
 

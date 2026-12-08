@@ -17,7 +17,11 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
-import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
+import {
+  CustomFrontendDialogHost,
+  CustomSnoozeDialogHost,
+  UseInAnotherAppDialogHost,
+} from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
@@ -209,6 +213,7 @@ function RootRouteBranch() {
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
+      {isElectron ? <CustomFrontendDialogHost /> : null}
       <ThreadGroupDialogHost />
       <GuestShareDialogHost />
       <ThreadHandoffDialogHost />
@@ -285,7 +290,7 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
           <Button
             size="sm"
             variant="outline"
-            onClick={() => void window.desktopBridge?.customFrontend?.clear()}
+            onClick={() => void window.desktopBridge?.customFrontend?.set(null)}
           >
             <T>Use bundled frontend</T>
           </Button>

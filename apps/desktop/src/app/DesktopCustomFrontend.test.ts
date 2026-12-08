@@ -6,20 +6,18 @@ import * as Path from "effect/Path";
 import { parseCustomFrontend } from "./DesktopCustomFrontend.ts";
 
 describe("parseCustomFrontend", () => {
-  // The renderer holds the preload bridge, so a remote origin would get the app's full trust.
-  it.effect("accepts only loopback dev servers and absolute folders", () =>
+  it.effect("accepts http(s) dev servers and absolute folders only", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
-      const tag = (value: string) => parseCustomFrontend(value, path)._tag;
+      const parse = (value: string) => parseCustomFrontend(value, path);
 
-      assert.equal(tag("http://127.0.0.1:5799/some/path"), "DevServer");
-      assert.equal(tag("http://localhost:5799"), "DevServer");
-      assert.equal(tag("http://[::1]:5799"), "DevServer");
-      assert.equal(tag("/tmp/build"), "Directory");
-      assert.equal(tag("http://192.168.1.10:5799"), "DesktopCustomFrontendInvalidError");
-      assert.equal(tag("https://evil.example"), "DesktopCustomFrontendInvalidError");
-      assert.equal(tag("http://localhost.evil.example"), "DesktopCustomFrontendInvalidError");
-      assert.equal(tag("relative/dist"), "DesktopCustomFrontendInvalidError");
+      const lan = parse("http://192.168.1.10:5799/some/path");
+      assert.deepEqual(lan, { _tag: "DevServer", origin: new URL("http://192.168.1.10:5799") });
+      assert.equal(parse("https://desk.example.ts.net:7305")._tag, "DevServer");
+      assert.equal(parse("/tmp/build")._tag, "Directory");
+      assert.equal(parse("file:///tmp/build")._tag, "DesktopCustomFrontendInvalidError");
+      assert.equal(parse("javascript:alert(1)")._tag, "DesktopCustomFrontendInvalidError");
+      assert.equal(parse("relative/dist")._tag, "DesktopCustomFrontendInvalidError");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

@@ -16,7 +16,7 @@ import {
   getLocalEnvironmentEnabled,
   setLocalEnvironmentEnabled,
 } from "./methods/localEnvironment.ts";
-import { getCustomFrontend, useBundledFrontend } from "./methods/customFrontend.ts";
+import { getCustomFrontend, setCustomFrontend } from "./methods/customFrontend.ts";
 import {
   getAdvertisedEndpoints,
   getServerExposureState,
@@ -119,7 +119,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handleSync(getLocalEnvironmentEnabled);
   yield* ipc.handle(setLocalEnvironmentEnabled);
   yield* ipc.handleSync(getCustomFrontend);
-  yield* ipc.handle(useBundledFrontend);
+  yield* ipc.handle(setCustomFrontend);
   yield* ipc.handle(getHostEnvironmentId);
   yield* ipc.handle(getLocalEnvironmentBearerToken);
 

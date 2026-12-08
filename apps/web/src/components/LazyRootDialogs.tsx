@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+
+import { registerMenuAction } from "../shortcuts/dispatcher";
 
 import { finishCustomSnooze, useCustomSnoozeRequest } from "./customSnoozeDialogStore";
 import { mcpAppDialogRequestAtom } from "./mcp/useInAnotherAppDialogStore";
@@ -12,6 +14,25 @@ const LazyUseInAnotherAppDialog = lazy(() =>
     default: module.UseInAnotherAppDialog,
   })),
 );
+
+const LazyCustomFrontendDialog = lazy(() =>
+  import("./desktop/CustomFrontendDialog").then((module) => ({
+    default: module.CustomFrontendDialog,
+  })),
+);
+
+/** Desktop only: View → Use Custom Frontend… opens it. */
+export function CustomFrontendDialogHost() {
+  const [open, setOpen] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the desktop menu, an external event source
+  useEffect(() => registerMenuAction("use-custom-frontend", () => setOpen(true)), []);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyCustomFrontendDialog onClose={() => setOpen(false)} />
+    </Suspense>
+  );
+}
 
 export function CustomSnoozeDialogHost() {
   const request = useCustomSnoozeRequest((state) => state.request);

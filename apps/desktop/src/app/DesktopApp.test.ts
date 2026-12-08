@@ -168,6 +168,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(DesktopCustomFrontend.DesktopCustomFrontend, {
           current: () => null,
           start: Effect.void,
+          onChange: () => Effect.void,
           set: () => Effect.void,
         }),
         Effect.provideService(DesktopLegacyLocalStorage.DesktopLegacyLocalStorage, {

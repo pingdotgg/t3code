@@ -155,6 +155,7 @@ const configureMenu = (
           Layer.succeed(DesktopCustomFrontend.DesktopCustomFrontend, {
             current: () => null,
             start: Effect.void,
+            onChange: () => Effect.void,
             set: () => Effect.void,
           }),
         ),

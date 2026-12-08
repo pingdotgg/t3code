@@ -23168,5 +23168,22 @@
   "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
   "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement.",
-  "636ff2633ab8e813": "Utiliser le frontend intégré"
+  "636ff2633ab8e813": "Utiliser le frontend intégré",
+  "030f6584ad775d4b": "URL du serveur de développement ou dossier de build",
+  "f427f8404f3b7237": "Parcourir...",
+  "a8e56abd26998b17": "T3 Code chargera ce frontend au démarrage. Revenez en arrière à tout moment depuis Présentation.",
+  "695b01539d4d1e72": "N’utilisez que du code de confiance.",
+  "01029aef92921a85": "Ce frontend et ses modifications futures peuvent accéder à vos environnements connectés et exécuter des commandes avec vos autorisations.",
+  "abfe2e1c28669b73": "Cette adresse n’est pas chiffrée. D’autres personnes sur votre réseau pourraient modifier ce qui est chargé.",
+  "ef9cf8a049813576": "Guide du frontend personnalisé",
+  "884112bec24dafe1": "Faire confiance et utiliser",
+  "12f145073e2895ea": [
+    "Utilisation à vos risques. La responsabilité de T3 Tools est limitée.",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Conditions d’utilisation"
+    }
+  ]
 }

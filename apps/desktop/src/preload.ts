@@ -360,7 +360,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       const result = ipcRenderer.sendSync(IpcChannels.GET_CUSTOM_FRONTEND_CHANNEL);
       return typeof result === "string" ? result : null;
     },
-    clear: () => ipcRenderer.invoke(IpcChannels.USE_BUNDLED_FRONTEND_CHANNEL),
+    set: (value) => ipcRenderer.invoke(IpcChannels.SET_CUSTOM_FRONTEND_CHANNEL, value),
   },
   cliCommand: {
     getState: () => ipcRenderer.invoke(IpcChannels.CLI_COMMAND_GET_STATE_CHANNEL),

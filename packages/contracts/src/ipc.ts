@@ -1252,8 +1252,11 @@ export interface DesktopBridge {
   customFrontend?: {
     /** The directory or dev server origin in use, or null on the bundled frontend. */
     get: () => string | null;
-    /** Switches back to the bundled frontend. */
-    clear: () => Promise<void>;
+    /**
+     * A folder path or http(s) URL; null switches back to the bundled frontend. Resolves with why
+     * the value was refused, or null once the window reloads on it.
+     */
+    set: (value: string | null) => Promise<string | null>;
   };
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;

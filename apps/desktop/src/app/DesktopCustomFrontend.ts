@@ -18,21 +18,17 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 const ARGUMENT_PREFIX = "--custom-frontend=";
-const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 export class DesktopCustomFrontendInvalidError extends Schema.TaggedError<DesktopCustomFrontendInvalidError>()(
   "DesktopCustomFrontendInvalidError",
   { value: Schema.String, reason: Schema.String },
 ) {
   override get message(): string {
-    return `Cannot use "${this.value}" as the frontend: ${this.reason}`;
+    return `Cannot use "${this.value}" as the frontend. ${this.reason}`;
   }
 }
 
-/**
- * Accepts a loopback http(s) dev server or an absolute directory. Only loopback servers: the
- * renderer holds the preload bridge, so whatever it loads runs with the app's full trust.
- */
+/** Accepts an http(s) dev server, such as one on this machine, the LAN or a tailnet, or an absolute directory. */
 export function parseCustomFrontend(
   value: string,
   path: Path.Path,
@@ -40,12 +36,9 @@ export function parseCustomFrontend(
   if (/^https?:\/\//i.test(value)) {
     const url = URL.canParse(value) ? new URL(value) : null;
     if (url === null) {
-      return new DesktopCustomFrontendInvalidError({ value, reason: "not a valid URL" });
-    }
-    if (!LOOPBACK_HOSTNAMES.has(url.hostname.toLowerCase())) {
       return new DesktopCustomFrontendInvalidError({
         value,
-        reason: "dev server URLs must be on localhost, 127.0.0.1 or [::1]",
+        reason: m(msg("This is not a valid URL.")),
       });
     }
     return { _tag: "DevServer", origin: new URL(url.origin) };
@@ -53,7 +46,7 @@ export function parseCustomFrontend(
   if (!path.isAbsolute(value)) {
     return new DesktopCustomFrontendInvalidError({
       value,
-      reason: "use an absolute directory path or a loopback http:// URL",
+      reason: m(msg("Use an absolute folder path or an http:// or https:// URL.")),
     });
   }
   return { _tag: "Directory", path: path.resolve(value) };
@@ -76,6 +69,8 @@ export class DesktopCustomFrontend extends Context.Service<
     readonly current: () => DesktopFrontendSource | null;
     /** Applies the saved choice and launch arguments, then follows later launches' arguments. */
     readonly start: Effect.Effect<void, never, Scope.Scope>;
+    /** Runs `listener` after each switch, until the scope closes. */
+    readonly onChange: (listener: () => void) => Effect.Effect<void, never, Scope.Scope>;
     readonly set: (
       value: string | null,
     ) => Effect.Effect<
@@ -97,6 +92,7 @@ const make = Effect.gen(function* () {
   const runFork = Effect.runForkWith(context);
 
   let current: DesktopFrontendSource | null = null;
+  const listeners = new Set<() => void>();
 
   const reloadMain = desktopWindow.runMainContentsCommand("forceReload");
 
@@ -119,6 +115,7 @@ const make = Effect.gen(function* () {
     source: DesktopFrontendSource | null,
   ) {
     current = source;
+    for (const listener of listeners) listener();
     yield* FiberHandle.clear(watcher);
     if (source?._tag === "Directory") {
       yield* FiberHandle.run(watcher, watchDirectory(source.path));
@@ -135,7 +132,7 @@ const make = Effect.gen(function* () {
         if (stat._tag === "None" || stat.value.type !== "Directory") {
           return yield* new DesktopCustomFrontendInvalidError({
             value,
-            reason: "the directory does not exist",
+            reason: m(msg("This folder does not exist.")),
           });
         }
       }
@@ -159,7 +156,7 @@ const make = Effect.gen(function* () {
               type: "warning",
               title: m(msg("Custom frontend")),
               message: m(msg("Could not use this as the frontend.")),
-              detail: error.message,
+              detail: `${error.value}\n\n${error.reason}`,
               buttons: [m(msg("OK"))],
             })
             .pipe(Effect.asVoid),
@@ -185,7 +182,13 @@ const make = Effect.gen(function* () {
     });
   }).pipe(Effect.withSpan("desktop.customFrontend.start"));
 
-  return DesktopCustomFrontend.of({ current: () => current, start, set });
+  const onChange = (listener: () => void) =>
+    Effect.acquireRelease(
+      Effect.sync(() => listeners.add(listener)),
+      () => Effect.sync(() => listeners.delete(listener)),
+    ).pipe(Effect.asVoid);
+
+  return DesktopCustomFrontend.of({ current: () => current, start, onChange, set });
 });
 
 export const layer = Layer.effect(DesktopCustomFrontend, make);

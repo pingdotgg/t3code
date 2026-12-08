@@ -71,33 +71,10 @@ const runMainContentsCommand = Effect.fn("desktop.menu.runMainContentsCommand")(
   yield* desktopWindow.runMainContentsCommand(command);
 });
 
-const useCustomFrontendFromMenu = Effect.gen(function* () {
-  const customFrontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
-  const electronDialog = yield* ElectronDialog.ElectronDialog;
-  const current = customFrontend.current();
-  const folder = yield* electronDialog.pickFolder({
-    owner: Option.none(),
-    defaultPath: Option.fromNullishOr(current?._tag === "Directory" ? current.path : null),
-  });
-  if (Option.isNone(folder)) return;
-  yield* customFrontend.set(folder.value).pipe(
-    Effect.catchTags({
-      DesktopCustomFrontendInvalidError: (error) =>
-        electronDialog.showMessageBox({
-          type: "warning",
-          title: m(msg("Custom frontend")),
-          message: m(msg("Could not use this folder as the frontend.")),
-          detail: error.reason,
-          buttons: [m(msg("OK"))],
-        }),
-    }),
-  );
-}).pipe(Effect.withSpan("desktop.menu.useCustomFrontend"));
-
-const useBundledFrontendFromMenu = Effect.gen(function* () {
+const restoreBundledFrontendFromMenu = Effect.gen(function* () {
   const customFrontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
   yield* customFrontend.set(null);
-}).pipe(Effect.withSpan("desktop.menu.useBundledFrontend"));
+}).pipe(Effect.withSpan("desktop.menu.restoreBundledFrontend"));
 
 const trackLabel = (channel: DesktopUpdateChannel) =>
   channel === "nightly"
@@ -204,6 +181,7 @@ export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const electronApp = yield* ElectronApp.ElectronApp;
   const clientSettings = yield* Effect.serviceOption(DesktopClientSettings.DesktopClientSettings);
+  const customFrontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
   const context = yield* Effect.context<DesktopApplicationMenuRuntimeServices>();
   const runPromise = Effect.runPromiseWith(context);
   const runFork = Effect.runForkWith(context);
@@ -253,6 +231,7 @@ export const make = Effect.gen(function* () {
     const mainContentsClick = (command: DesktopWindow.MainWindowContentsCommand) => () => {
       runMenuEffect(command, runMainContentsCommand(command));
     };
+    const currentFrontend = customFrontend.current();
     const template: Electron.MenuItemConstructorOptions[] = [];
 
     if (environment.platform === "darwin") {
@@ -374,11 +353,24 @@ export const make = Effect.gen(function* () {
           },
           {
             label: m(msg("Use Custom Frontend...")),
-            click: () => runMenuEffect("use-custom-frontend", useCustomFrontendFromMenu),
+            click: () =>
+              runMenuEffect("use-custom-frontend", dispatchMenuAction("use-custom-frontend")),
           },
+          ...(currentFrontend === null
+            ? []
+            : [
+                {
+                  label:
+                    currentFrontend._tag === "Directory"
+                      ? currentFrontend.path
+                      : currentFrontend.origin.origin,
+                  enabled: false,
+                },
+              ]),
           {
-            label: m(msg("Use Bundled Frontend")),
-            click: () => runMenuEffect("use-bundled-frontend", useBundledFrontendFromMenu),
+            label: m(msg("Restore Bundled Frontend")),
+            enabled: currentFrontend !== null,
+            click: () => runMenuEffect("restore-bundled-frontend", restoreBundledFrontendFromMenu),
           },
           { type: "separator" },
           { label: m(msg("Actual Size")), accelerator: "CmdOrCtrl+0", click: zoomClick("reset") },
@@ -466,6 +458,8 @@ export const make = Effect.gen(function* () {
       );
     }
   });
+
+  yield* customFrontend.onChange(() => runFork(configure));
 
   let rebuildsOnLocaleChange = false;
   return DesktopApplicationMenu.of({

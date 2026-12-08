@@ -289,7 +289,7 @@ button{font:inherit;padding:6px 12px;border-radius:6px;border:1px solid color-mi
 <code>${escapeHtml(describeFrontendSource(source))}</code>
 <div class="actions">
 <button onclick="location.reload()">${escapeHtml(m(msg("Try again")))}</button>
-<button onclick="window.desktopBridge?.customFrontend?.clear()">${escapeHtml(m(msg("Use bundled frontend")))}</button>
+<button onclick="window.desktopBridge?.customFrontend?.set(null)">${escapeHtml(m(msg("Use bundled frontend")))}</button>
 </div>
 </main></body></html>`;
   return new Response(html, {
