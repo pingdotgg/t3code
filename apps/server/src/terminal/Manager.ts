@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- an aborted executable probe must not wait for the child to exit a stalled mount.
 import * as NodeChildProcess from "node:child_process";
 
-import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import { withTerminalLease } from "../workspace/workspaceLease.ts";
 import {
   DEFAULT_TERMINAL_ID,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
@@ -3991,7 +3991,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     input: TerminalOpenInput & LaunchEnvironmentUnset,
     supportsSnapshotSequenceState?: boolean,
   ) =>
-    withWorkspaceLease(
+    withTerminalLease(
       path.resolve(input.worktreePath ?? input.cwd),
       openWithWorkspaceLease(input).pipe(
         Effect.scoped,
