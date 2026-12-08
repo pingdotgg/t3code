@@ -1377,20 +1377,40 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     }),
   );
 
-  it.effect.skipIf(windowsHost)("keeps API-key limits unsupported without asking for access", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness({
-        config: { authMethod: "gemini-api-key", apiKey: "test-key" },
-        usageAccess: Effect.succeed(false),
-        signedIn: true,
-        usageVersion: "1.5.22",
-      });
-      const snapshot = yield* usageLimitsMatching(h);
-      expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
-      expect(snapshot.usageLimits?.needsUsageAccess).toBeUndefined();
-      expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
-      yield* h.assertClosed;
-    }),
+  it.effect.skipIf(windowsHost)(
+    "keeps non-personal auth limits unsupported without asking for access",
+    () =>
+      Effect.gen(function* () {
+        for (const entry of [
+          {
+            config: { authMethod: "gemini-api-key" as const, apiKey: "test-key" },
+            signedIn: true,
+            expectedMessage: undefined,
+          },
+          {
+            config: {
+              authMethod: "oauth-business" as const,
+              gcpProject: "enterprise-project",
+              gcpLocation: "us-central1",
+            },
+            signedIn: false,
+            expectedMessage: expect.stringContaining("shared quota pool"),
+          },
+        ]) {
+          const h = yield* makeHarness({
+            config: entry.config,
+            usageAccess: Effect.succeed(false),
+            signedIn: entry.signedIn,
+            usageVersion: "1.5.22",
+          });
+          const snapshot = yield* usageLimitsMatching(h);
+          expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
+          expect(snapshot.usageLimits?.unavailable?.message).toEqual(entry.expectedMessage);
+          expect(snapshot.usageLimits?.needsUsageAccess).toBeUndefined();
+          expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
+          yield* h.assertClosed;
+        }
+      }),
   );
 
   it.effect.skipIf(windowsHost)("stops reading usage as soon as usage access is denied", () =>

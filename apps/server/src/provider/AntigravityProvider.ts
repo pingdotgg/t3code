@@ -353,11 +353,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
   const scope = yield* Effect.scope;
-  // API-key and Agent Platform sign-ins have no quota: the probe reports them unsupported
-  // without reading a sign-in, so they never ask for access.
-  const usageAccess = usesCredentials
-    ? Effect.succeed(true)
-    : (options.usageAccess ?? Effect.succeed(false));
+  // Only personal Google sign-ins read quota through `agy usage`; other methods report
+  // unsupported without reading a sign-in, so they never ask for access.
+  const readsUsageSignIn = (options.auth?.type ?? "oauth-personal") === "oauth-personal";
+  const usageAccess = readsUsageSignIn
+    ? (options.usageAccess ?? Effect.succeed(false))
+    : Effect.succeed(true);
   let lastUsageReadAt: number | undefined;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
     if (!options.probeUsage || (yield* PublishingUsage)) return;
