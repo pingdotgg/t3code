@@ -12,6 +12,7 @@ import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as DesktopCustomFrontend from "../app/DesktopCustomFrontend.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { applyLanguage, m, onLocaleChange } from "../i18n/messages.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
@@ -38,6 +39,7 @@ export class DesktopApplicationMenu extends Context.Service<
 >()("@t3tools/desktop/window/DesktopApplicationMenu") {}
 
 type DesktopApplicationMenuRuntimeServices =
+  | DesktopCustomFrontend.DesktopCustomFrontend
   | DesktopUpdates.DesktopUpdates
   | DesktopWindow.DesktopWindow
   | ElectronDialog.ElectronDialog;
@@ -68,6 +70,34 @@ const runMainContentsCommand = Effect.fn("desktop.menu.runMainContentsCommand")(
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   yield* desktopWindow.runMainContentsCommand(command);
 });
+
+const useCustomFrontendFromMenu = Effect.gen(function* () {
+  const customFrontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
+  const electronDialog = yield* ElectronDialog.ElectronDialog;
+  const current = customFrontend.current();
+  const folder = yield* electronDialog.pickFolder({
+    owner: Option.none(),
+    defaultPath: Option.fromNullishOr(current?._tag === "Directory" ? current.path : null),
+  });
+  if (Option.isNone(folder)) return;
+  yield* customFrontend.set(folder.value).pipe(
+    Effect.catchTags({
+      DesktopCustomFrontendInvalidError: (error) =>
+        electronDialog.showMessageBox({
+          type: "warning",
+          title: m(msg("Custom frontend")),
+          message: m(msg("Could not use this folder as the frontend.")),
+          detail: error.reason,
+          buttons: [m(msg("OK"))],
+        }),
+    }),
+  );
+}).pipe(Effect.withSpan("desktop.menu.useCustomFrontend"));
+
+const useBundledFrontendFromMenu = Effect.gen(function* () {
+  const customFrontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
+  yield* customFrontend.set(null);
+}).pipe(Effect.withSpan("desktop.menu.useBundledFrontend"));
 
 const trackLabel = (channel: DesktopUpdateChannel) =>
   channel === "nightly"
@@ -341,6 +371,14 @@ export const make = Effect.gen(function* () {
             label: m(msg("Toggle Developer Tools")),
             accelerator: environment.platform === "darwin" ? "Alt+Command+I" : "Ctrl+Shift+I",
             click: mainContentsClick("toggleDevTools"),
+          },
+          {
+            label: m(msg("Use Custom Frontend...")),
+            click: () => runMenuEffect("use-custom-frontend", useCustomFrontendFromMenu),
+          },
+          {
+            label: m(msg("Use Bundled Frontend")),
+            click: () => runMenuEffect("use-bundled-frontend", useBundledFrontendFromMenu),
           },
           { type: "separator" },
           { label: m(msg("Actual Size")), accelerator: "CmdOrCtrl+0", click: zoomClick("reset") },

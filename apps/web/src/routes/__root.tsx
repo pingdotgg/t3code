@@ -262,6 +262,7 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
   // Router pathname rather than window.location: desktop uses hash history, where the window path is always "/".
   const pathname = useLocation({ select: (location) => location.pathname });
   const report = errorReport(error, pathname);
+  const customFrontend = window.desktopBridge?.customFrontend?.get() ?? null;
 
   return (
     <StandalonePage>
@@ -280,6 +281,15 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
           <T>Reload app</T>
         </Button>
         <CopyErrorButton report={report} />
+        {customFrontend !== null ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void window.desktopBridge?.customFrontend?.clear()}
+          >
+            <T>Use bundled frontend</T>
+          </Button>
+        ) : null}
       </div>
 
       <div className="mt-5 overflow-hidden rounded-lg border border-border/70 bg-background/55">

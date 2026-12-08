@@ -1248,6 +1248,13 @@ export interface DesktopBridge {
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
+  /** Absent in desktop builds that cannot load a custom frontend. */
+  customFrontend?: {
+    /** The directory or dev server origin in use, or null on the bundled frontend. */
+    get: () => string | null;
+    /** Switches back to the bundled frontend. */
+    clear: () => Promise<void>;
+  };
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;
     install: () => Promise<DesktopCliCommandState>;

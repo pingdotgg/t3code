@@ -11,6 +11,9 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
+import { msg } from "gt-i18n";
+
+import { m } from "../i18n/messages.ts";
 
 export const DESKTOP_HOST = "app";
 const DESKTOP_PRODUCTION_SCHEME = "t3code";
@@ -52,10 +55,17 @@ export class ElectronProtocolUnregistrationError extends Schema.TaggedError<Elec
   }
 }
 
+export type DesktopFrontendSource =
+  | { readonly _tag: "DevServer"; readonly origin: URL }
+  | { readonly _tag: "Directory"; readonly path: string };
+
 export type DesktopProtocolRegistrationInput = {
   readonly scheme: string;
   readonly clerkFrontendApiHostname: string | undefined;
-} & ({ readonly targetOrigin: URL } | { readonly assetDirectory: string });
+  readonly bundled: DesktopFrontendSource;
+  /** Read on every request, so switching frontends only needs a reload. */
+  readonly custom: () => DesktopFrontendSource | null;
+};
 
 export class ElectronProtocol extends Context.Service<
   ElectronProtocol,
@@ -245,6 +255,81 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   });
 });
 
+const escapeHtml = (value: string) =>
+  value.replace(
+    /[&<>"']/g,
+    (char) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char,
+  );
+
+function describeFrontendSource(source: DesktopFrontendSource): string {
+  return source._tag === "DevServer" ? source.origin.origin : source.path;
+}
+
+/** Shown instead of a blank window, so a stopped dev server or missing build always has a way out. */
+function customFrontendUnavailablePage(source: DesktopFrontendSource): Response {
+  const detail =
+    source._tag === "DevServer"
+      ? m(msg("Start the dev server, then try again."))
+      : m(msg("Build the web app into this folder. The window reloads when index.html appears."));
+  const html = `<!doctype html>
+<html><head><meta charset="utf-8"><title>${escapeHtml(m(msg("Custom frontend unavailable")))}</title>
+<style>
+:root{color-scheme:light dark;font:14px/1.5 system-ui,sans-serif}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:Canvas;color:CanvasText}
+main{max-width:480px;padding:24px}
+h1{font-size:16px;margin:0 0 8px}
+code{font-size:12px;word-break:break-all;opacity:.8}
+.actions{display:flex;gap:8px;margin-top:16px}
+button{font:inherit;padding:6px 12px;border-radius:6px;border:1px solid color-mix(in srgb,CanvasText 25%,transparent);background:transparent;color:inherit;cursor:pointer}
+</style></head>
+<body><main>
+<h1>${escapeHtml(m(msg("Custom frontend unavailable")))}</h1>
+<p>${escapeHtml(detail)}</p>
+<code>${escapeHtml(describeFrontendSource(source))}</code>
+<div class="actions">
+<button onclick="location.reload()">${escapeHtml(m(msg("Try again")))}</button>
+<button onclick="window.desktopBridge?.customFrontend?.clear()">${escapeHtml(m(msg("Use bundled frontend")))}</button>
+</div>
+</main></body></html>`;
+  return new Response(html, {
+    status: 503,
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
+const isDocumentRequest = (request: Request) =>
+  request.headers.get("sec-fetch-dest") === "document" ||
+  request.headers.get("accept")?.includes("text/html") === true;
+
+const serveFrontendSource = Effect.fn("desktop.protocol.serveFrontendSource")(function* (
+  request: Request,
+  source: DesktopFrontendSource,
+  contentSecurityPolicy: string,
+  isCustom: boolean,
+) {
+  if (source._tag === "Directory") {
+    const response = yield* serveDesktopAsset(request, source.path);
+    if (isCustom && response.status === 404 && isDocumentRequest(request)) {
+      return customFrontendUnavailablePage(source);
+    }
+    response.headers.set("Content-Security-Policy", contentSecurityPolicy);
+    return response;
+  }
+  return yield* proxyRequest(request, source.origin, contentSecurityPolicy).pipe(
+    Effect.catchTags({
+      ElectronProtocolFetchError: (error) =>
+        isCustom
+          ? Effect.succeed(
+              isDocumentRequest(request)
+                ? customFrontendUnavailablePage(source)
+                : new Response(null, { status: 502 }),
+            )
+          : Effect.die(error.cause),
+    }),
+  );
+});
+
 /** @public */
 export const make = Effect.gen(function* () {
   const registered = yield* Ref.make(false);
@@ -260,17 +345,14 @@ export const make = Effect.gen(function* () {
       yield* Effect.acquireRelease(
         Effect.try({
           try: () => {
-            Electron.protocol.handle(input.scheme, async (request) => {
-              if ("assetDirectory" in input) {
-                const response = await runPromise(serveDesktopAsset(request, input.assetDirectory));
-                response.headers.set("Content-Security-Policy", contentSecurityPolicy);
-                return response;
-              }
+            Electron.protocol.handle(input.scheme, (request) => {
+              const custom = input.custom();
               return runPromise(
-                proxyRequest(request, input.targetOrigin, contentSecurityPolicy).pipe(
-                  Effect.catchTags({
-                    ElectronProtocolFetchError: (error) => Effect.die(error.cause),
-                  }),
+                serveFrontendSource(
+                  request,
+                  custom ?? input.bundled,
+                  contentSecurityPolicy,
+                  custom !== null,
                 ),
               );
             });

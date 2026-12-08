@@ -83,6 +83,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [Appearance and themes](./appearance.md) — Built-in themes, custom palettes/CSS, background images, LaTeX math, and environment themes.
 - [Keybindings](./keybindings.md) — Shortcuts, `keybindings.json` syntax, `when` conditions, and hardware keyboards.
 - [Keyboard focus](./keyboard-focus.md) — Full keyboard workspace navigation (`F6`, sidebar, and settings).
+- [Custom frontend](./custom-frontend.md) — Run the desktop app with your own UI build or a hot-reloading dev server, against your real data.
 
 ### Providers
 

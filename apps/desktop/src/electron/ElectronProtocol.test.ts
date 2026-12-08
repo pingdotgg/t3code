@@ -40,7 +40,8 @@ describe("ElectronProtocol", () => {
       const protocol = yield* ElectronProtocol.ElectronProtocol;
       yield* protocol.registerDesktopProtocol({
         scheme: "t3code",
-        assetDirectory: directory,
+        bundled: { _tag: "Directory", path: directory },
+        custom: () => null,
         clerkFrontendApiHostname: undefined,
       });
       const request = (pathname: string, init?: RequestInit) =>
@@ -79,7 +80,8 @@ describe("ElectronProtocol", () => {
           const protocol = yield* ElectronProtocol.ElectronProtocol;
           yield* protocol.registerDesktopProtocol({
             scheme: "t3code-dev",
-            targetOrigin: new URL("http://127.0.0.1:3773/"),
+            bundled: { _tag: "DevServer", origin: new URL("http://127.0.0.1:3773/") },
+            custom: () => null,
             clerkFrontendApiHostname: "clerk.t3.codes",
           });
           assert.isDefined(handler);
