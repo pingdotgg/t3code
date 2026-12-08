@@ -17,7 +17,7 @@ import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
@@ -29,6 +29,18 @@ import {
   removeComposerDraftAttachment,
 } from "../../state/use-composer-drafts";
 import { questionAttachmentDraftKey } from "../../state/question-attachments";
+import type { ComposerEditorSelection } from "../../components/ComposerEditor";
+import {
+  ComposerDictationCancelAction,
+  ComposerDictationError,
+  ComposerDictationPrimaryAction,
+  ComposerDictationStartAction,
+  ComposerDictationStatus,
+  ComposerDictationToolbar,
+  useDictationAccessibilityFocus,
+} from "../voice-input/ComposerDictationControl";
+import { useVoiceInputController } from "../voice-input/useVoiceInputController";
+import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import {
   pickQuestionAttachments,
   startQuestionImagePreparation,
@@ -44,6 +56,7 @@ export function QuestionAttachments(props: {
   onInputFocusChange?: ((focused: boolean) => void) | undefined;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { selectedThread } = useThreadSelection();
   const navigation = useNavigation();
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
@@ -73,14 +86,57 @@ export function QuestionAttachments(props: {
   // iOS's pending autocorrection. The input owns its text; the only outside write is an option
   // selection clearing the draft.
   const inputRef = useRef<TextInputInstance>(null);
-  const [initialText] = useState(props.value);
+  // The ref API can only clear the native text, so a transcript remounts the input with it.
+  const [input, setInput] = useState({ generation: 0, text: props.value });
   const nativeText = useRef(props.value);
+  const [selection, setSelection] = useState<ComposerEditorSelection>({
+    start: props.value.length,
+    end: props.value.length,
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes an option selection's cleared draft into the uncontrolled native input
   useEffect(() => {
     if (props.value !== "" || nativeText.current === "") return;
     nativeText.current = "";
     inputRef.current?.clear();
   }, [props.value]);
+  const voiceInput = useVoiceInputController({
+    ownerKey:
+      selectedThread && props.question.allowCustomAnswer !== false
+        ? questionAttachmentDraftKey(
+            selectedThread.environmentId,
+            selectedThread.id,
+            props.requestId,
+            props.question.id,
+          )
+        : null,
+    label: selectedThread?.title || gt`Untitled thread`,
+    readDraftMessage: () => nativeText.current,
+    selection,
+    disabled: props.disabled,
+    onChangeDraftMessage: (text) => {
+      if (text === nativeText.current) return;
+      if (focusedRef.current) {
+        focusedRef.current = false;
+        onInputFocusChange?.(false);
+      }
+      nativeText.current = text;
+      setInput((current) => ({ generation: current.generation + 1, text }));
+      props.onChangeText(text);
+    },
+    onChangeSelection: setSelection,
+  });
+  const voicePresentation = resolveVoiceComposerPresentation(
+    voiceInput.state,
+    voiceInput.elapsedSeconds,
+    messages,
+  );
+  const dictating = voicePresentation.statusKind === "active";
+  const {
+    startRef: dictationStartRef,
+    finishRef: dictationFinishRef,
+    focusStart,
+    focusFinish,
+  } = useDictationAccessibilityFocus();
   const append = (
     key: string,
     attachments: Parameters<typeof appendComposerDraftAttachments>[1],
@@ -192,29 +248,75 @@ export function QuestionAttachments(props: {
       />
       <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
       <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
-      <TextInputWrapper onPaste={paste}>
-        <TextInput
-          ref={inputRef}
-          defaultValue={initialText}
-          multiline={props.question.initialAnswer !== undefined}
-          submitBehavior={props.question.initialAnswer !== undefined ? "newline" : undefined}
-          editable={!props.disabled}
-          onChangeText={(text) => {
-            nativeText.current = text;
-            props.onChangeText(text);
-          }}
-          onFocus={() => {
-            focusedRef.current = true;
-            onInputFocusChange?.(true);
-          }}
-          onBlur={() => {
-            focusedRef.current = false;
-            onInputFocusChange?.(false);
-          }}
-          placeholder={gt`Or type a custom answer`}
-          className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground"
-        />
-      </TextInputWrapper>
+      <View className="min-h-[54px] flex-row items-end rounded-2xl border border-input-border bg-input">
+        <TextInputWrapper onPaste={paste} style={{ flex: 1 }}>
+          <TextInput
+            key={input.generation}
+            ref={inputRef}
+            defaultValue={input.text}
+            multiline={props.question.initialAnswer !== undefined}
+            submitBehavior={props.question.initialAnswer !== undefined ? "newline" : undefined}
+            editable={!props.disabled && !voiceInput.freezesEditor}
+            onChangeText={(text) => {
+              nativeText.current = text;
+              props.onChangeText(text);
+            }}
+            onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
+            onFocus={() => {
+              focusedRef.current = true;
+              onInputFocusChange?.(true);
+            }}
+            onBlur={() => {
+              focusedRef.current = false;
+              onInputFocusChange?.(false);
+            }}
+            placeholder={gt`Or type a custom answer`}
+            className="min-h-[52px] px-3.5 py-3 font-sans text-base text-foreground"
+          />
+        </TextInputWrapper>
+        {voiceInput.isAvailable && !dictating ? (
+          <View className="p-1">
+            <ComposerDictationStartAction
+              ref={dictationStartRef}
+              state={voiceInput.state}
+              isAvailable={voiceInput.isAvailable}
+              disabled={props.disabled}
+              onStart={voiceInput.start}
+              onCancel={voiceInput.cancel}
+            />
+          </View>
+        ) : null}
+      </View>
+      <ComposerDictationError
+        error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
+        onDismiss={voiceInput.cancel}
+      />
+      {dictating ? (
+        <ComposerDictationToolbar showsDictation onShown={focusFinish} onHidden={focusStart}>
+          <View className="h-11 flex-row items-center">
+            <ComposerDictationCancelAction
+              presentation={voicePresentation}
+              onCancel={voiceInput.cancel}
+            />
+            <ComposerDictationStatus
+              audioLevels={voiceInput.audioLevels}
+              elapsedSeconds={voiceInput.elapsedSeconds}
+              phase={voiceInput.state.phase}
+              presentation={voicePresentation}
+            />
+            <ComposerDictationPrimaryAction
+              ref={dictationFinishRef}
+              state={voiceInput.state}
+              presentation={voicePresentation}
+              isAvailable={voiceInput.isAvailable}
+              disabled={props.disabled}
+              onStart={voiceInput.start}
+              onConfirm={voiceInput.stop}
+              onCancel={voiceInput.cancel}
+            />
+          </View>
+        </ComposerDictationToolbar>
+      ) : null}
     </View>
   );
 }
