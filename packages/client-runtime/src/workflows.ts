@@ -418,8 +418,12 @@ export function defaultWorkflowListTab(groups: WorkflowRunGroups): WorkflowListT
 const CHIP_TONES = 5;
 const CHIP_WORDS = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
 
+// graphemeCutIndex walks back over a cluster on every call, so scan a bounded prefix: a chip shows at
+// most two graphemes, and real ones (ZWJ families with skin tones) stay well under this many code points.
+const CHIP_SCAN_CODE_POINTS = 32;
+
 function firstGraphemes(value: string, count: number): string {
-  const characters = [...value];
+  const characters = [...value].slice(0, CHIP_SCAN_CODE_POINTS);
   let end = 0;
   for (let taken = 0; taken < count && end < characters.length; taken += 1) {
     end += 1;
