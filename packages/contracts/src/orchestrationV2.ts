@@ -1522,6 +1522,31 @@ export function isQueuedProviderThreadPlaceholder(
   );
 }
 
+export function shouldActivateProviderThread(
+  incoming: OrchestrationV2ProviderThread,
+  thread: Pick<OrchestrationV2AppThread, "id" | "activeProviderThreadId">,
+  previous: OrchestrationV2ProviderThread | undefined,
+): boolean {
+  if (incoming.appThreadId !== thread.id || isQueuedProviderThreadPlaceholder(incoming)) {
+    return false;
+  }
+  if (
+    thread.activeProviderThreadId === null ||
+    thread.activeProviderThreadId === incoming.id ||
+    previous === undefined
+  ) {
+    return true;
+  }
+  // A suspended session can still report late background work. It only takes over again
+  // when it starts a newer run or receives a handoff, which can restart the same run.
+  const incomingOrdinal = incoming.lastRunOrdinal ?? incoming.firstRunOrdinal;
+  const previousOrdinal = previous.lastRunOrdinal ?? previous.firstRunOrdinal;
+  return (
+    (incomingOrdinal !== null && (previousOrdinal === null || incomingOrdinal > previousOrdinal)) ||
+    incoming.handoffIds.length > previous.handoffIds.length
+  );
+}
+
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
   nodeId: NodeId,

@@ -770,27 +770,40 @@ describe("provider-thread.updated", () => {
       payload,
     } as OrchestrationV2DomainEvent);
 
-  it("moves the thread's active provider thread to the new one", () => {
-    // The shell already knows the old thread, as it would after a provider switch.
+  it("keeps the new provider thread active when the old one reports finishing work", () => {
+    const previous = providerThread("provider-thread-previous", {
+      pendingBackgroundTasks: [{ kind: "command", taskId: "bg-1" }],
+    });
+    const incoming = providerThread("provider-thread-next");
     const projection = applyOrchestrationV2ProjectionEvent(emptyProjection, {
-      id: "event-previous-thread",
+      id: EventId.make("event-previous-thread"),
       type: "provider-thread.updated",
       threadId,
       occurredAt: now,
-      payload: providerThread("provider-thread-previous"),
-    } as OrchestrationV2DomainEvent);
-    expect(projection?.thread.activeProviderThreadId).toBe(
-      ProviderThreadId.make("provider-thread-previous"),
-    );
+      payload: previous,
+    });
+    expect(projection?.thread.activeProviderThreadId).toBe(previous.id);
 
     const next = applyOrchestrationV2ProjectionEvent(projection, {
-      id: "event-next-thread",
+      id: EventId.make("event-next-thread"),
       type: "provider-thread.updated",
       threadId,
       occurredAt: now,
-      payload: providerThread("provider-thread-next"),
-    } as OrchestrationV2DomainEvent);
-    expect(next?.thread.activeProviderThreadId).toBe(ProviderThreadId.make("provider-thread-next"));
+      payload: incoming,
+    });
+    expect(next?.thread.activeProviderThreadId).toBe(incoming.id);
+
+    const settled = applyOrchestrationV2ProjectionEvent(next, {
+      id: EventId.make("event-previous-thread-settled"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...previous, pendingBackgroundTasks: [] },
+    });
+    expect(settled?.thread.activeProviderThreadId).toBe(incoming.id);
+    expect(
+      settled?.providerThreads.find(({ id }) => id === previous.id)?.pendingBackgroundTasks,
+    ).toEqual([]);
   });
 
   it("keeps the active provider thread for queued placeholders and other threads", () => {

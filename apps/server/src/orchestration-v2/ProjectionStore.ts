@@ -67,6 +67,7 @@ import {
   idleCompactionOf,
   isProviderNativeSubagentThread,
   isQueuedProviderThreadPlaceholder,
+  shouldActivateProviderThread,
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
   OrchestrationV2CheckpointJson as OrchestrationV2CheckpointJsonSchema,
   OrchestrationV2CheckpointScopeJson as OrchestrationV2CheckpointScopeJsonSchema,
@@ -1337,26 +1338,22 @@ export function applyToProjection(
           (session) => session.id !== event.payload.providerSessionId,
         ),
       };
-    case "provider-thread.updated":
+    case "provider-thread.updated": {
+      const previous = base.providerThreads.find((thread) => thread.id === event.payload.id);
       return {
         ...base,
-        thread:
-          event.payload.appThreadId === base.thread.id &&
-          !isQueuedProviderThreadPlaceholder(event.payload)
-            ? {
-                ...base.thread,
-                activeProviderThreadId: event.payload.id,
-              }
-            : base.thread,
+        thread: shouldActivateProviderThread(event.payload, base.thread, previous)
+          ? {
+              ...base.thread,
+              activeProviderThreadId: event.payload.id,
+            }
+          : base.thread,
         providerThreads: upsertById(
           base.providerThreads,
-          attributePendingBackgroundTasks(
-            event.payload,
-            base.providerThreads.find((thread) => thread.id === event.payload.id),
-            event,
-          ),
+          attributePendingBackgroundTasks(event.payload, previous, event),
         ),
       };
+    }
     case "provider-turn.updated":
       return {
         ...base,
@@ -3253,25 +3250,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "provider-thread.updated": {
-              const existingRows = pendingBackgroundTasksNeedStamps(
-                event.payload.pendingBackgroundTasks ?? [],
-              )
-                ? yield* sql<PayloadRow>`
-                    SELECT payload_json
-                    FROM orchestration_v2_projection_provider_threads
-                    WHERE provider_thread_id = ${event.payload.id}
-                    LIMIT 1
-                  `
-                : [];
-              const existing = existingRows[0];
+              const threadRows =
+                event.payload.appThreadId !== null &&
+                !isQueuedProviderThreadPlaceholder(event.payload)
+                  ? yield* sql<PayloadRow>`
+                      SELECT payload_json
+                      FROM orchestration_v2_projection_threads
+                      WHERE thread_id = ${event.payload.appThreadId}
+                      LIMIT 1
+                    `
+                  : [];
+              const thread =
+                threadRows[0] === undefined
+                  ? undefined
+                  : yield* decodeThreadPayload(threadRows[0].payload_json);
+              const existingRows =
+                (thread !== undefined &&
+                  thread.activeProviderThreadId !== null &&
+                  thread.activeProviderThreadId !== event.payload.id) ||
+                pendingBackgroundTasksNeedStamps(event.payload.pendingBackgroundTasks ?? [])
+                  ? yield* sql<PayloadRow>`
+                      SELECT payload_json
+                      FROM orchestration_v2_projection_provider_threads
+                      WHERE provider_thread_id = ${event.payload.id}
+                      LIMIT 1
+                    `
+                  : [];
+              const existing =
+                existingRows[0] === undefined
+                  ? undefined
+                  : yield* decodeProviderThreadPayload(existingRows[0].payload_json);
               const payloadJson = yield* encodeProviderThreadPayload(
-                attributePendingBackgroundTasks(
-                  event.payload,
-                  existing === undefined
-                    ? undefined
-                    : yield* decodeProviderThreadPayload(existing.payload_json),
-                  event,
-                ),
+                attributePendingBackgroundTasks(event.payload, existing, event),
               );
               const payload = parseEncodedPayload(payloadJson);
               yield* sql`
@@ -3318,33 +3328,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = excluded.payload_json
             `;
               if (
-                event.payload.appThreadId !== null &&
-                !isQueuedProviderThreadPlaceholder(event.payload)
+                thread !== undefined &&
+                shouldActivateProviderThread(event.payload, thread, existing)
               ) {
-                const threadRows = yield* sql<PayloadRow>`
-                SELECT payload_json
-                FROM orchestration_v2_projection_threads
-                WHERE thread_id = ${event.payload.appThreadId}
-                LIMIT 1
-              `;
-                const threadRow = threadRows[0];
-                if (threadRow !== undefined) {
-                  const thread = yield* decodeThreadPayload(threadRow.payload_json);
-                  const updatedThread = {
-                    ...thread,
-                    activeProviderThreadId: event.payload.id,
-                    updatedAt: event.payload.updatedAt,
-                  };
-                  const updatedThreadPayloadJson = yield* encodeThreadPayload(updatedThread);
-                  yield* sql`
+                const updatedThreadPayloadJson = yield* encodeThreadPayload({
+                  ...thread,
+                  activeProviderThreadId: event.payload.id,
+                  updatedAt: event.payload.updatedAt,
+                });
+                yield* sql`
                   UPDATE orchestration_v2_projection_threads
                   SET
                     active_provider_thread_id = ${event.payload.id},
                     updated_at = ${stringField(parseEncodedPayload(updatedThreadPayloadJson), "updatedAt")},
                     payload_json = ${updatedThreadPayloadJson}
-                  WHERE thread_id = ${event.payload.appThreadId}
+                  WHERE thread_id = ${thread.id}
                 `;
-                }
               }
               break;
             }

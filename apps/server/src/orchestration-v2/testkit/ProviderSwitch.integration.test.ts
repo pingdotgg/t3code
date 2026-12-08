@@ -3504,30 +3504,34 @@ describe("orchestration v2 provider switching", () => {
   const steerProviderSwitchHarness = Effect.fn("steerProviderSwitchHarness")(function* (
     key: string,
     holdOpenSession?: Deferred.Deferred<void>,
+    restart = false,
   ) {
     const cwd = yield* checkpointWorkspace(`steer-provider-switch-${key}`);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const threadId = ThreadId.make(`thread:steer-provider-switch:${key}`);
+    const firstSelection = restart ? CODEX_MODEL_SELECTION : CLAUDE_MODEL_SELECTION;
+    const secondSelection = restart ? CLAUDE_MODEL_SELECTION : CODEX_MODEL_SELECTION;
+    const firstDriver = restart ? CODEX_DRIVER : CLAUDE_DRIVER;
     const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
       makeTestAdapter({
-        instanceId: CLAUDE_MODEL_SELECTION.instanceId,
-        driver: CLAUDE_DRIVER,
-        capabilities: ClaudeProviderCapabilitiesV2,
-        modelSelection: CLAUDE_MODEL_SELECTION,
-        responseByRunOrdinal: { 1: "Claude finished the current turn" },
+        instanceId: firstSelection.instanceId,
+        driver: firstDriver,
+        capabilities: restart ? CodexProviderCapabilitiesV2 : ClaudeProviderCapabilitiesV2,
+        modelSelection: firstSelection,
+        responseByRunOrdinal: { 1: `${restart ? "Codex" : "Claude"} finished the current turn` },
         capturedTurns,
         holdFirstTurn: started,
         releaseFirstTurn: release,
         ...(holdOpenSession === undefined ? {} : { holdOpenSession }),
       }),
       makeTestAdapter({
-        instanceId: CODEX_MODEL_SELECTION.instanceId,
-        driver: CODEX_DRIVER,
-        capabilities: CodexProviderCapabilitiesV2,
-        modelSelection: CODEX_MODEL_SELECTION,
-        responseByRunOrdinal: { 2: "Codex continued" },
+        instanceId: secondSelection.instanceId,
+        driver: restart ? CLAUDE_DRIVER : CODEX_DRIVER,
+        capabilities: restart ? ClaudeProviderCapabilitiesV2 : CodexProviderCapabilitiesV2,
+        modelSelection: secondSelection,
+        responseByRunOrdinal: restart ? { 1: "Claude continued" } : { 2: "Codex continued" },
         capturedTurns,
       }),
     ]);
@@ -3546,7 +3550,7 @@ describe("orchestration v2 provider switching", () => {
       },
       layerRegistry,
     );
-    const startClaudeTurn = Effect.gen(function* () {
+    const startFirstTurn = Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -3556,7 +3560,7 @@ describe("orchestration v2 provider switching", () => {
         threadId,
         projectId: ProjectId.make(`project:steer-provider-switch:${key}`),
         title: "Steer provider switch",
-        modelSelection: CLAUDE_MODEL_SELECTION,
+        modelSelection: firstSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
@@ -3569,16 +3573,16 @@ describe("orchestration v2 provider switching", () => {
         commandId: CommandId.make(`command:steer-provider-switch:${key}:first`),
         threadId,
         messageId: MessageId.make(`message:steer-provider-switch:${key}:first`),
-        text: "Current Claude turn",
+        text: restart ? "Current Codex turn" : "Current Claude turn",
         attachments: [],
-        modelSelection: CLAUDE_MODEL_SELECTION,
+        modelSelection: firstSelection,
         dispatchMode: { type: "start_immediately" },
       });
     });
-    const markClaudeTurnRunning = Effect.gen(function* () {
+    const markFirstTurnRunning = Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
-      const [claudeRun] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      const [run] = (yield* orchestrator.getThreadProjection(threadId)).runs;
       const now = yield* DateTime.now;
       yield* eventSink.write({
         events: [
@@ -3586,17 +3590,17 @@ describe("orchestration v2 provider switching", () => {
             id: EventId.make(`event:steer-provider-switch:${key}:first-turn-running`),
             type: "provider-turn.updated",
             threadId,
-            runId: claudeRun!.id,
-            nodeId: claudeRun!.rootNodeId!,
-            driver: CLAUDE_DRIVER,
-            providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            runId: run!.id,
+            nodeId: run!.rootNodeId!,
+            driver: firstDriver,
+            providerInstanceId: firstSelection.instanceId,
             occurredAt: now,
             payload: {
               // The adapter's own turn id, so its completion ends this turn.
-              id: ProviderTurnId.make(`provider-turn:${CLAUDE_DRIVER}:${threadId}:1`),
-              providerThreadId: claudeRun!.providerThreadId!,
-              nodeId: claudeRun!.rootNodeId!,
-              runAttemptId: claudeRun!.activeAttemptId!,
+              id: ProviderTurnId.make(`provider-turn:${firstDriver}:${threadId}:1`),
+              providerThreadId: run!.providerThreadId!,
+              nodeId: run!.rootNodeId!,
+              runAttemptId: run!.activeAttemptId!,
               nativeTurnRef: null,
               ordinal: 1,
               status: "running",
@@ -3607,19 +3611,19 @@ describe("orchestration v2 provider switching", () => {
         ],
       });
     });
-    const steerToCodex = Effect.gen(function* () {
+    const switchProvider = Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       return yield* orchestrator.dispatch({
         type: "message.dispatch",
         createdBy: "user",
         creationSource: "web",
-        commandId: CommandId.make(`command:steer-provider-switch:${key}:codex`),
+        commandId: CommandId.make(`command:steer-provider-switch:${key}:switch`),
         threadId,
-        messageId: MessageId.make(`message:steer-provider-switch:${key}:codex`),
-        text: "Continue with Codex",
+        messageId: MessageId.make(`message:steer-provider-switch:${key}:switch`),
+        text: restart ? "Continue with Claude" : "Continue with Codex",
         attachments: [],
-        modelSelection: CODEX_MODEL_SELECTION,
-        deliveryIntent: "steer",
+        modelSelection: secondSelection,
+        deliveryIntent: restart ? "restart" : "steer",
         dispatchMode: { type: "start_immediately" },
       });
     });
@@ -3629,9 +3633,9 @@ describe("orchestration v2 provider switching", () => {
       release,
       capturedTurns,
       layer,
-      startClaudeTurn,
-      markClaudeTurnRunning,
-      steerToCodex,
+      startFirstTurn,
+      markFirstTurnRunning,
+      switchProvider,
     };
   });
 
@@ -3660,18 +3664,18 @@ describe("orchestration v2 provider switching", () => {
               Stream.runHead,
               Effect.andThen(worker.drain()),
             );
-          yield* harness.startClaudeTurn;
+          yield* harness.startFirstTurn;
           if (phase === "is running") {
             yield* Deferred.await(harness.started);
             yield* worker.drain();
-            yield* harness.markClaudeTurnRunning;
+            yield* harness.markFirstTurnRunning;
           } else {
             const beforeSession = yield* orchestrator.getThreadProjection(harness.threadId);
             assert.include(["preparing", "starting"], beforeSession.runs[0]?.status);
             assert.lengthOf(beforeSession.providerSessions, 0);
           }
           // Claude cannot restart its turn for new input, so the switch waits for the turn.
-          yield* harness.steerToCodex;
+          yield* harness.switchProvider;
           const queued = (yield* orchestrator.getThreadProjection(harness.threadId)).runs.at(-1);
           assert.equal(queued?.status, "queued");
           assert.equal(queued?.providerInstanceId, CODEX_MODEL_SELECTION.instanceId);
@@ -3701,6 +3705,47 @@ describe("orchestration v2 provider switching", () => {
           assert.include(codexTurn.text, "Claude finished the current turn");
         }).pipe(Effect.provide(harness.layer));
       }),
+  );
+
+  it.live("keeps the new provider active when an interrupted attempt reports a late update", () =>
+    Effect.gen(function* () {
+      const harness = yield* steerProviderSwitchHarness("restart", undefined, true);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        yield* harness.startFirstTurn;
+        yield* Deferred.await(harness.started);
+        yield* worker.drain();
+        yield* harness.markFirstTurnRunning;
+        yield* harness.switchProvider;
+        const restarted = yield* orchestrator.getThreadProjection(harness.threadId);
+        const oldThread = restarted.providerThreads.find(
+          (thread) => thread.providerInstanceId === CODEX_MODEL_SELECTION.instanceId,
+        )!;
+        const newThread = restarted.providerThreads.find(
+          (thread) => thread.providerInstanceId === CLAUDE_MODEL_SELECTION.instanceId,
+        )!;
+        assert.equal(restarted.runs[0]?.providerThreadId, newThread.id);
+        assert.equal(oldThread.lastRunOrdinal, newThread.lastRunOrdinal);
+        assert.equal(restarted.thread.activeProviderThreadId, newThread.id);
+
+        const settledAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:steer-provider-switch:restart:old-attempt-settled"),
+              type: "provider-thread.updated",
+              threadId: harness.threadId,
+              occurredAt: settledAt,
+              payload: { ...oldThread, status: "idle", updatedAt: settledAt },
+            },
+          ],
+        });
+        const settled = yield* orchestrator.getThreadProjection(harness.threadId);
+        assert.equal(settled.thread.activeProviderThreadId, newThread.id);
+      }).pipe(Effect.provide(harness.layer));
+    }),
   );
 
   it.live.each([
@@ -4341,6 +4386,45 @@ describe("orchestration v2 provider switching", () => {
               ?.status,
             "ready",
           );
+          const firstProviderThread = afterHandoff.providerThreads.find(
+            (providerThread) =>
+              providerThread.providerInstanceId === CLAUDE_MODEL_SELECTION.instanceId,
+          );
+          const secondProviderThreadId = afterHandoff.thread.activeProviderThreadId;
+          assert.isDefined(firstProviderThread);
+          assert.isNotNull(secondProviderThreadId);
+          assert.notEqual(secondProviderThreadId, firstProviderThread!.id);
+
+          // When the superseded session's background work finishes, its roster update must not
+          // reclaim activeProviderThreadId or trigger another handoff on the next turn.
+          const eventSink = yield* EventSink.EventSinkV2;
+          const settledAt = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("event:handoff-releases-session:old-session-settled"),
+                type: "provider-thread.updated",
+                threadId: handoffThreadId,
+                occurredAt: settledAt,
+                payload: {
+                  ...firstProviderThread!,
+                  pendingBackgroundTasks: [],
+                  updatedAt: settledAt,
+                },
+              },
+            ],
+          });
+          const afterOldSettled = yield* orchestrator.getThreadProjection(handoffThreadId);
+          assert.equal(afterOldSettled.thread.activeProviderThreadId, secondProviderThreadId);
+
+          yield* send(3, secondSelection);
+          yield* worker.drain();
+          const afterThird = yield* waitForIdle(handoffThreadId);
+          assert.equal(afterThird.thread.activeProviderThreadId, secondProviderThreadId);
+          assert.lengthOf(afterThird.contextHandoffs, 1);
+          const turns = yield* Ref.get(capturedTurns);
+          assert.equal(turns[2]?.providerThreadId, turns[1]?.providerThreadId);
+          assert.equal(turns[2]?.text, "Prompt 3");
           return;
         }
 
