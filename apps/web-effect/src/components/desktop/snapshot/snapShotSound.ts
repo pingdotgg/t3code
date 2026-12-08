@@ -6,17 +6,20 @@ import * as Stream from "effect/Stream";
 
 import * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
 import type { SnapShotArrival } from "../../../services/desktop/SnapShots.ts";
-import clickUrl from "./assets/snap-shot-click.mp3";
-import whooshUrl from "./assets/snap-shot-whoosh.mp3";
 
 /** apps/web's playSnapShotSound: plays a capture sound once, ignoring a refused autoplay. */
 const playSnapShotSound = (sound: SnapShotSound) =>
-  Effect.sync(() => {
-    const audio = new Audio(sound === "soft-pop" ? whooshUrl : clickUrl);
-    audio.preload = "auto";
-    audio.currentTime = 0;
-    void audio.play().catch(() => undefined);
-  });
+  Effect.promise(() =>
+    (sound === "soft-pop"
+      ? import("./assets/snap-shot-whoosh.mp3")
+      : import("./assets/snap-shot-click.mp3")
+    ).then((module) => {
+      const audio = new Audio(module.default);
+      audio.preload = "auto";
+      audio.currentTime = 0;
+      void audio.play().catch(() => undefined);
+    }),
+  );
 
 export const PlaySnapShotSound = Command.make(
   "PlaySnapShotSound",

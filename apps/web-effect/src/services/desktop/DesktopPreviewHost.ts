@@ -35,7 +35,6 @@ import { desktopBridge } from "../../lib/desktop.ts";
 import * as PreviewApi from "../PreviewApi.ts";
 import * as T3Rpc from "../T3Rpc.ts";
 import type { BrowserAction } from "../../domain/preview.ts";
-import { createRecordingCompositor } from "./recordingCompositor.ts";
 
 export class DesktopPreviewError extends Schema.TaggedError<DesktopPreviewError>()(
   "DesktopPreviewError",
@@ -644,6 +643,7 @@ const make = Effect.gen(function* () {
       );
       recording.stream = await granted;
       throwIfCancelled();
+      const { createRecordingCompositor } = await import("./recordingCompositor.ts");
       const compositor = await createRecordingCompositor(
         recording.stream,
         options,

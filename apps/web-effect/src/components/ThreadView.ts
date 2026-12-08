@@ -120,8 +120,12 @@ import {
 } from "./composer/noticeDismissals.ts";
 import { CustomSnoozeDialog } from "./CustomSnoozeDialog.ts";
 import { FileDropOverlay } from "./composer/FileDropOverlay.ts";
-import { PreviewMiniPlayer } from "./preview/PreviewMiniPlayer.ts";
-import { DeviceMiniPlayer } from "./preview/DeviceMiniPlayer.ts";
+const PreviewMiniPlayer = Component.lazy("PreviewMiniPlayer", () =>
+  import("./preview/PreviewMiniPlayer.ts").then((module) => module.PreviewMiniPlayer),
+);
+const DeviceMiniPlayer = Component.lazy("DeviceMiniPlayer", () =>
+  import("./preview/DeviceMiniPlayer.ts").then((module) => module.DeviceMiniPlayer),
+);
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   CloseFloatingDevice,

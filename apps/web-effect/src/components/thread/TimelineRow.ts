@@ -133,8 +133,7 @@ import {
   reviewCommentSectionText,
 } from "../panel/reviewCommentContext.ts";
 import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
-import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
-import { renderCodexDirectivesForCopy } from "@t3tools/shared/codexMarkdownDirectives";
+import { ArtifactTemplate, CODEX_DIRECTIVE_CANDIDATE } from "../../lib/markdown/codexDirectives.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { isThreadActiveStatus } from "../../model.ts";
 import {
@@ -330,7 +329,12 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   FailedReadAloud: { id: Schema.String, error: Schema.String },
   ToggledItem: { disclosure: Schema.String, open: Schema.Boolean },
   ToggledCitedPlan: { open: Schema.Boolean },
-  PressedCopy: { id: Schema.String, text: Schema.String, kind: Schema.Literals(["text", "plan"]) },
+  PressedCopy: {
+    id: Schema.String,
+    text: Schema.String,
+    kind: Schema.Literals(["text", "plan"]),
+    renderDirectives: Schema.optional(Schema.Boolean),
+  },
   SucceededCopyText: { id: Schema.String },
   FailedCopyText: { kind: Schema.Literals(["text", "plan"]), message: Schema.String },
   ElapsedCopyFeedback: { id: Schema.String },
@@ -451,10 +455,20 @@ const CopyText = Command.make(
       kind: Schema.Literals(["text", "plan"]),
       /** A sent message's records, for a paste into a composer to bring back. */
       fragment: Schema.optional(Schema.String),
+      /** Assistant replies may contain Codex directives that copy as plain links/labels. */
+      renderDirectives: Schema.optional(Schema.Boolean),
     },
   },
-  ({ id, text, kind, fragment }) =>
-    copyWithContext(text, fragment ?? null).pipe(
+  ({ id, text, kind, fragment, renderDirectives }) =>
+    (renderDirectives === true && CODEX_DIRECTIVE_CANDIDATE.test(text)
+      ? Effect.promise(() =>
+          import("@t3tools/shared/codexMarkdownDirectives").then((m) =>
+            m.renderCodexDirectivesForCopy(text),
+          ),
+        )
+      : Effect.succeed(text)
+    ).pipe(
+      Effect.flatMap((resolved) => copyWithContext(resolved, fragment ?? null)),
       Effect.mapError(({ cause }) => (cause instanceof Error ? cause.message : String(cause))),
       Effect.match({
         onSuccess: () => TimelineRowMessage.SucceededCopyText({ id }),
@@ -657,13 +671,19 @@ function copyButton(
   text: string,
   label: string,
   icon: "copy" | "link" = "copy",
+  renderDirectives = false,
 ) {
   const copied = model.copiedId === id;
   return Button(h, {
     variant: "ghost-muted",
     size: "icon-xs",
     disabled: copied,
-    onPress: TimelineRowMessage.PressedCopy({ id, text, kind: "text" }),
+    onPress: TimelineRowMessage.PressedCopy({
+      id,
+      text,
+      kind: "text",
+      ...(renderDirectives ? { renderDirectives: true } : {}),
+    }),
   })
     .attr("aria-label", label)
     .attr("title", label)
@@ -1749,8 +1769,10 @@ function renderAssistantMessage(
               model,
               row.id,
               // apps/web: a citation copies as its link, a follow-up as its label, a template as its name.
-              renderCodexDirectivesForCopy(row.text),
+              row.text,
               m(msg("Copy message")),
+              "copy",
+              true,
             ),
           row.canFork &&
             !props.readOnly &&
@@ -4748,7 +4770,7 @@ export const TimelineRow = Html.component({
         $.emit(TimelineRowEvents.ChangedAppFullscreen({ rowId: $.props.row.id, fullscreen })),
       FailedReadAloud: ($, { id, error }) =>
         $.send(Toast.Owner, readAloudJumpFailed(messagesFor($.reads.i18n.locale), id, error)),
-      PressedCopy: ($, { id, text, kind }) => {
+      PressedCopy: ($, { id, text, kind, renderDirectives }) => {
         // apps/web's MessageCopyButton: a sent message's copy carries its records beside the text.
         const row = $.props.row;
         const fragment =
@@ -4763,7 +4785,15 @@ export const TimelineRow = Html.component({
                 records: [...row.records],
               })
             : null;
-        return $.run(CopyText.make({ id, text, kind, ...(fragment === null ? {} : { fragment }) }));
+        return $.run(
+          CopyText.make({
+            id,
+            text,
+            kind,
+            ...(fragment === null ? {} : { fragment }),
+            ...(renderDirectives === true ? { renderDirectives: true } : {}),
+          }),
+        );
       },
       SucceededCopyText: ($, { id }) =>
         $.evolve({ copiedId: id }).run(WaitBeforeCopyReset.make({ id })),

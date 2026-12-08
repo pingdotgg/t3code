@@ -45,7 +45,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
-import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 
@@ -1449,8 +1448,12 @@ function fileChips(node: HTMLElement, cwd: string | undefined, mode: ChipMode, r
  * `<li>`, loose ones in its first `<p>`) drops its bullet for the checkbox, which stays read-only
  * unless `editable` names the source: then it records its `[ ]` marker's offset for a toggle.
  */
-function taskLists(node: HTMLElement, editable: { markdown: string; resolve: M } | null) {
+function taskLists(
+  node: HTMLElement,
+  editable: { markdown: string; resolve: M } | null,
+): Array<{ readonly input: HTMLInputElement; readonly offset: number }> {
   const offsetOf = editable === null ? null : utf16Offsets(editable.markdown);
+  const pending: Array<{ readonly input: HTMLInputElement; readonly offset: number }> = [];
   for (const input of node.querySelectorAll<HTMLInputElement>(
     "li > input, li > p:first-child > input",
   )) {
@@ -1463,19 +1466,12 @@ function taskLists(node: HTMLElement, editable: { markdown: string; resolve: M }
     item.classList.add("task-list-item");
     item.parentElement?.classList.add("contains-task-list");
     const start = Number(item.getAttribute("data-sourcepos")?.split("-")[0]);
-    const marker =
-      editable === null || offsetOf === null || !Number.isSafeInteger(start)
-        ? null
-        : taskListMarkerOffset(editable.markdown, offsetOf(start));
-    if (editable === null || marker === null) {
-      input.disabled = true;
-      continue;
+    input.disabled = true;
+    if (editable !== null && offsetOf !== null && Number.isSafeInteger(start)) {
+      pending.push({ input, offset: offsetOf(start) });
     }
-    input.disabled = false;
-    input.name = "markdown-task";
-    input.setAttribute("aria-label", editable.resolve(msg("Toggle task")));
-    input.dataset.taskMarker = String(marker);
   }
+  return pending;
 }
 
 interface RenderHandlers {
@@ -1549,7 +1545,10 @@ function renderMarkdown(
     }
     fileChips(node, input.cwd, handlers.chips, resolve);
     decorateLinks(node, input, resolve);
-    taskLists(node, input.editableTasks === true ? { markdown: input.markdown, resolve } : null);
+    const pendingTasks = taskLists(
+      node,
+      input.editableTasks === true ? { markdown: input.markdown, resolve } : null,
+    );
     for (const table of node.querySelectorAll("table")) {
       tableFrame(table, resolve, handlers.onTableCopy);
     }
@@ -1566,13 +1565,36 @@ function renderMarkdown(
         blocks.push({ pre, code });
       }
     }
-    return blocks;
+    return { blocks, pendingTasks };
   })();
-  return Effect.forEach(
-    blocks,
-    ({ pre, code }) =>
-      highlightCodeElement(pre, code, input.theme, isStale, resolve, handlers.onRun),
-    { concurrency: "unbounded", discard: true },
+  const enableTasks =
+    blocks.pendingTasks.length === 0
+      ? Effect.void
+      : Effect.promise(() => import("@t3tools/shared/markdownTaskEdits")).pipe(
+          Effect.tap(({ taskListMarkerOffset }) =>
+            Effect.sync(() => {
+              if (isStale()) return;
+              for (const { input: checkbox, offset } of blocks.pendingTasks) {
+                const marker = taskListMarkerOffset(input.markdown, offset);
+                if (marker === null) continue;
+                checkbox.disabled = false;
+                checkbox.name = "markdown-task";
+                checkbox.setAttribute("aria-label", resolve(msg("Toggle task")));
+                checkbox.dataset.taskMarker = String(marker);
+              }
+            }),
+          ),
+          Effect.asVoid,
+        );
+  return enableTasks.pipe(
+    Effect.andThen(
+      Effect.forEach(
+        blocks.blocks,
+        ({ pre, code }) =>
+          highlightCodeElement(pre, code, input.theme, isStale, resolve, handlers.onRun),
+        { concurrency: "unbounded", discard: true },
+      ),
+    ),
   );
 }
 

@@ -7,8 +7,8 @@ import {
   type ThemeAppearance,
   type ThemeColorRole,
   type ThemeColors,
+  type ThemeSyntax,
 } from "@t3tools/shared/themePalettes";
-import { parseThemeSyntax } from "@t3tools/shared/themeFile";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { m } from "../../i18n/messages.ts";
@@ -249,6 +249,33 @@ export function themeIdFromName(name: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// Local copy of themeFile.parseThemeSyntax so boot does not pull themeColors/culori.
+function parseThemeSyntax(
+  value: unknown,
+): Partial<Record<ThemeAppearance, ThemeSyntax>> | undefined {
+  if (!isRecord(value)) return undefined;
+  const syntax: Partial<Record<ThemeAppearance, ThemeSyntax>> = {};
+  for (const appearance of ["light", "dark"] as const) {
+    const styles = value[appearance];
+    if (!isRecord(styles)) continue;
+    const parsed: Record<string, ThemeSyntax[string]> = {};
+    for (const [tokenType, style] of Object.entries(styles)) {
+      if (!isRecord(style)) continue;
+      const { font_style, font_weight } = style;
+      const parsedStyle: ThemeSyntax[string] = {
+        ...(typeof style.color === "string" && /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(style.color)
+          ? { color: style.color }
+          : {}),
+        ...(font_style === "italic" || font_style === "normal" ? { font_style } : {}),
+        ...(font_weight === 700 || font_weight === 400 ? { font_weight } : {}),
+      };
+      if (Object.keys(parsedStyle).length > 0) parsed[tokenType] = parsedStyle;
+    }
+    if (Object.keys(parsed).length > 0) syntax[appearance] = parsed;
+  }
+  return Object.keys(syntax).length > 0 ? syntax : undefined;
 }
 
 // Hex, rgb(), hsl(), oklch() and friends; the browser rejects anything else when it paints.
