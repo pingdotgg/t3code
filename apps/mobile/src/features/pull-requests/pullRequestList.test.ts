@@ -20,15 +20,17 @@ import {
 } from "./pullRequestList";
 
 function entry(number: number, patch: Partial<PullRequestListEntry> = {}): PullRequestListEntry {
+  const host = patch.host ?? "github.com";
+  const repository = patch.repository ?? "org/repo";
   return {
     number,
     provider: SourceControlProviderKind.make("github"),
-    host: "github.com",
-    repository: "org/repo",
+    host,
+    repository,
     projectId: "project" as PullRequestListEntry["projectId"],
     projectTitle: "Project",
     title: `Change ${number}`,
-    url: `https://github.com/org/repo/pull/${number}`,
+    url: `https://${host}/${repository}/pull/${number}`,
     author: { login: "octocat", name: null, avatarUrl: null },
     headBranch: `branch-${number}`,
     baseBranch: "main",
@@ -216,21 +218,31 @@ describe("mobile PR scan and filters", () => {
     expect(pick(new Set(["laptop", "server"]))).toEqual(["laptop"]);
     expect(pick(new Set())).toEqual(["laptop"]);
 
-    // Drops stale offline rows for shared repositories answered by a connected environment, while
-    // keeping offline rows when the repository failed (even with a second checkout on that host)
-    // or exists only on the offline environment.
+    // Drops stale offline rows for shared repositories answered by a connected environment
+    // (including Azure DevOps entries whose short `repository` is matched via canonical URL),
+    // while keeping offline rows for failed repos, offline-only repos, other Azure orgs, and
+    // viewer-scoped queries from a different account.
     const connected = new Set(["desktop"]);
     const covered = pullRequestListCoveredRepositories(
       [
         {
           environmentId: "desktop",
           head: {
+            viewers: { "github.com": "alice", "dev.azure.com": "alice@example.com" },
             providers: [
               {
                 host: "github.com",
                 kind: SourceControlProviderKind.make("github"),
                 searchesOnHost: true,
                 projectCount: 3,
+                configured: true,
+                detail: null,
+              },
+              {
+                host: "dev.azure.com",
+                kind: SourceControlProviderKind.make("azure-devops"),
+                searchesOnHost: false,
+                projectCount: 1,
                 configured: true,
                 detail: null,
               },
@@ -262,6 +274,11 @@ describe("mobile PR scan and filters", () => {
           repositoryIdentity: { canonicalKey: "github.com/org/errored" },
         },
         {
+          id: "desktop-azure",
+          environmentId: "desktop",
+          repositoryIdentity: { canonicalKey: "dev.azure.com/org-a/project/_git/web" },
+        },
+        {
           id: "laptop-only",
           environmentId: "laptop",
           repositoryIdentity: { canonicalKey: "github.com/org/only-laptop" },
@@ -274,6 +291,24 @@ describe("mobile PR scan and filters", () => {
       { ...entry(2, { repository: "org/shared" }), environmentId: "laptop" },
       { ...entry(3, { repository: "org/errored" }), environmentId: "laptop" },
       { ...entry(4, { repository: "org/only-laptop" }), environmentId: "laptop" },
+      {
+        ...entry(5, {
+          provider: SourceControlProviderKind.make("azure-devops"),
+          host: "dev.azure.com",
+          repository: "web",
+          url: "https://dev.azure.com/org-a/project/_git/web/pullrequest/5",
+        }),
+        environmentId: "laptop",
+      },
+      {
+        ...entry(6, {
+          provider: SourceControlProviderKind.make("azure-devops"),
+          host: "dev.azure.com",
+          repository: "web",
+          url: "https://dev.azure.com/org-b/project/_git/web/pullrequest/6",
+        }),
+        environmentId: "laptop",
+      },
     ];
     expect(
       filterPullRequestList(
@@ -291,6 +326,35 @@ describe("mobile PR scan and filters", () => {
       [1, "desktop"],
       [3, "laptop"],
       [4, "laptop"],
+      [6, "laptop"],
     ]);
+
+    const viewerRows = [
+      {
+        ...entry(10, {
+          repository: "org/shared",
+          author: { login: "alice", name: null, avatarUrl: null },
+        }),
+        environmentId: "laptop",
+      },
+      {
+        ...entry(11, {
+          repository: "org/shared",
+          author: { login: "bob", name: null, avatarUrl: null },
+        }),
+        environmentId: "other-laptop",
+      },
+    ];
+    expect(
+      filterPullRequestList(
+        viewerRows,
+        { ...DEFAULT_PR_LIST_CONTROLS, involvement: "authored" },
+        { "laptop github.com": "alice", "other-laptop github.com": "bob" },
+        "",
+        new Set(),
+        connected,
+        covered,
+      ).map((row) => row.number),
+    ).toEqual([11]);
   });
 });

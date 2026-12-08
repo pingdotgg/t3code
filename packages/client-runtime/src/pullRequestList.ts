@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
+import { sourceControlClients } from "./sourceControlClients.ts";
 
 /** A pull request list's saved filters, per environment scope. */
 export const PullRequestListControls = Schema.Struct({
@@ -176,13 +177,13 @@ export interface PullRequestListAnsweredHead {
   readonly environmentId: string;
   readonly projectId?: string | undefined;
   readonly projectIds?: readonly string[] | undefined;
-  readonly head: Pick<PullRequestListResult, "errors" | "providers">;
+  readonly head: Pick<PullRequestListResult, "errors" | "providers" | "viewers">;
 }
 
 /**
- * Lowercased `host/repository` keys that a connected environment listed without error on a
- * configured provider, so an offline environment's cached rows do not keep closed or merged pull
- * requests in the list for those repositories.
+ * Canonical repository keys (`host/path`, lowercased) mapped to the lowercased viewer logins that
+ * listed them without error on a connected environment, so an offline environment's cached rows do
+ * not keep closed or merged pull requests in the list for those repositories.
  */
 export function pullRequestListCoveredRepositories(
   answeredHeads: readonly PullRequestListAnsweredHead[],
@@ -193,8 +194,8 @@ export function pullRequestListCoveredRepositories(
     readonly repositoryIdentity?: { readonly canonicalKey?: string | null } | null;
   }[],
   connectedEnvironmentIds: ReadonlySet<string>,
-): ReadonlySet<string> {
-  const covered = new Set<string>();
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const covered = new Map<string, Set<string>>();
   for (const source of answeredHeads) {
     if (!connectedEnvironmentIds.has(source.environmentId)) continue;
     const failedProjectIds = new Set<string>(source.head.errors.map((error) => error.projectId));
@@ -205,15 +206,24 @@ export function pullRequestListCoveredRepositories(
       if (project.environmentId !== source.environmentId || !failedProjectIds.has(project.id))
         continue;
       const canonicalKey = project.repositoryIdentity?.canonicalKey?.toLowerCase();
-      if (canonicalKey) failedCanonicalKeys.add(canonicalKey);
+      if (canonicalKey)
+        failedCanonicalKeys.add(sourceControlClients.canonicalRepositoryKey(canonicalKey));
     }
+    const viewersByHost = new Map(
+      Object.entries(source.head.viewers).map(([host, viewer]) => [
+        host.toLowerCase(),
+        viewer.trim().toLowerCase(),
+      ]),
+    );
     for (const project of projects) {
       if (project.isScratch || project.environmentId !== source.environmentId) continue;
       if (source.projectId !== undefined && project.id !== source.projectId) continue;
       if (source.projectIds !== undefined && !source.projectIds.includes(project.id)) continue;
       if (failedProjectIds.has(project.id)) continue;
-      const canonicalKey = project.repositoryIdentity?.canonicalKey?.toLowerCase();
-      if (!canonicalKey || failedCanonicalKeys.has(canonicalKey)) continue;
+      const rawCanonicalKey = project.repositoryIdentity?.canonicalKey?.toLowerCase();
+      if (!rawCanonicalKey) continue;
+      const canonicalKey = sourceControlClients.canonicalRepositoryKey(rawCanonicalKey);
+      if (failedCanonicalKeys.has(canonicalKey)) continue;
       const slash = canonicalKey.indexOf("/");
       if (slash <= 0) continue;
       const keyHost = canonicalKey.slice(0, slash);
@@ -222,10 +232,37 @@ export function pullRequestListCoveredRepositories(
         source.head.providers.find((item) => item.projectIds?.some((id) => id === project.id)) ??
         source.head.providers.find((item) => item.host.toLowerCase() === keyHost);
       if (!provider?.configured) continue;
-      covered.add(`${provider.host.toLowerCase()}/${repoPath}`);
+      const providerHost = provider.host.toLowerCase();
+      const key = sourceControlClients.canonicalRepositoryKey(`${providerHost}/${repoPath}`);
+      let viewers = covered.get(key);
+      if (viewers === undefined) {
+        viewers = new Set();
+        covered.set(key, viewers);
+      }
+      const viewer = viewersByHost.get(providerHost);
+      if (viewer) viewers.add(viewer);
     }
   }
   return covered;
+}
+
+function pullRequestListEntryRepositoryKey(
+  entry: Pick<PullRequestListEntry, "host" | "repository" | "url">,
+): string {
+  const parsed = sourceControlClients.parseChangeRequestUrl(entry.url);
+  if (parsed !== null) {
+    const parsedHost = (parsed.link.authority ?? parsed.link.host).toLowerCase();
+    const canonicalParsed = sourceControlClients.canonicalRepositoryKey(
+      `${parsedHost}/${parsed.link.repository}`.toLowerCase(),
+    );
+    const entryHost = entry.host.toLowerCase();
+    if (parsedHost === entryHost || canonicalParsed.startsWith(`${entryHost}/`)) {
+      return canonicalParsed;
+    }
+  }
+  return sourceControlClients.canonicalRepositoryKey(
+    `${entry.host}/${entry.repository}`.toLowerCase(),
+  );
 }
 
 export function filterPullRequestList<
@@ -237,7 +274,7 @@ export function filterPullRequestList<
   query: string,
   localSearchHosts: ReadonlySet<string>,
   connectedEnvironmentIds?: ReadonlySet<string>,
-  coveredRepositories?: ReadonlySet<string>,
+  coveredRepositories?: ReadonlyMap<string, ReadonlySet<string>>,
 ) {
   const normalize = (value: string) => value.toLowerCase();
   const parsed = parsePullRequestQuery(query);
@@ -279,17 +316,23 @@ export function filterPullRequestList<
     }
     return true;
   });
+  const viewerScoped =
+    controls.involvement === "authored" ||
+    controls.involvement === "reviewing" ||
+    (filters.author !== undefined && /^@?me$/i.test(filters.author.trim()));
   const reachable = (entry: Entry) =>
     !connectedEnvironmentIds ||
     (entry.environmentId !== undefined && connectedEnvironmentIds.has(entry.environmentId));
   const unique = new Map<string, Entry>();
   for (const entry of filtered) {
-    if (
-      coveredRepositories &&
-      !reachable(entry) &&
-      coveredRepositories.has(`${entry.host}/${entry.repository}`.toLowerCase())
-    ) {
-      continue;
+    if (coveredRepositories && !reachable(entry)) {
+      const coveredViewers = coveredRepositories.get(pullRequestListEntryRepositoryKey(entry));
+      if (coveredViewers !== undefined) {
+        if (!viewerScoped) continue;
+        const viewerKey = entry.environmentId ? `${entry.environmentId} ${entry.host}` : entry.host;
+        const entryViewer = viewers[viewerKey]?.trim().toLowerCase();
+        if (entryViewer && coveredViewers.has(entryViewer)) continue;
+      }
     }
     const key = pullRequestListKey(entry);
     const held = unique.get(key);
