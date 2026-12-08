@@ -14,6 +14,7 @@ const require = NodeModule.createRequire(import.meta.url);
 
 interface ListInternals {
   readonly checkAtBottom: (ctx: unknown) => void;
+  readonly recordUserScrollRelease: (ctx: unknown) => void;
   readonly settleUserScroll: (ctx: unknown) => void;
 }
 
@@ -21,7 +22,7 @@ interface ListInternals {
 function loadPatchedListInternals(): ListInternals {
   const webBundlePath = require.resolve("@legendapp/list/react-native");
   const bundlePath = NodePath.join(NodePath.dirname(webBundlePath), "react-native.js");
-  const source = `${NodeFS.readFileSync(bundlePath, "utf8")}\nmodule.exports.internals = { checkAtBottom, settleUserScroll };`;
+  const source = `${NodeFS.readFileSync(bundlePath, "utf8")}\nmodule.exports.internals = { checkAtBottom, recordUserScrollRelease, settleUserScroll };`;
   const inert: object = new Proxy(function () {}, {
     get: (_target, key) => (key === Symbol.toPrimitive ? () => "" : inert),
     apply: () => inert,
@@ -43,7 +44,7 @@ function loadPatchedListInternals(): ListInternals {
   return internals;
 }
 
-const { checkAtBottom, settleUserScroll } = loadPatchedListInternals();
+const { checkAtBottom, recordUserScrollRelease, settleUserScroll } = loadPatchedListInternals();
 
 // iPhone 17 Pro thread feed: header inset 116, composer inset 142.5, rows 693.29,
 // so the end rests at -38.21 and the start at -116.
@@ -94,31 +95,51 @@ describe("patched LegendList end detection in the thread feed", () => {
     expect(isAtEnd(-114), "a feed just below its start edge is 75.8pt from its end").toBe(false);
   });
 
-  it("does not follow the end when older rows grow while the reader is away from it", () => {
-    const contentSizeAtRelease = 2_000;
-    const measuredContentSize = 2_200;
+  describe("after a drag settles while rows grow", () => {
+    const rowLength = 200;
+    const rowCount = 10;
+    const growth = 200;
 
-    const isFollowingAfterMeasurement = (distanceFromEnd: number) => {
+    function settleAfterGrowth(options: { distanceFromEnd: number; grownRow: number }) {
+      const rows = Array.from({ length: rowCount }, (_, index) => ({ id: `row-${index}` }));
+      const positions = rows.map((_, index) => index * rowLength);
+      const rowsLength = rowCount * rowLength;
       const { ctx, values } = createFeedList(
-        measuredContentSize - scrollLength - distanceFromEnd,
-        measuredContentSize - insetBottom,
+        rowsLength + insetBottom - scrollLength - options.distanceFromEnd,
+        rowsLength,
       );
       const state = {
         ...ctx.state,
+        props: { ...ctx.state.props, data: rows, keyExtractor: (row: { id: string }) => row.id },
+        idCache: [] as string[],
+        indexByKey: new Map(rows.map((row, index) => [row.id, index])),
+        positions,
+        sizes: new Map(rows.map((row) => [row.id, rowLength])),
+        sizesKnown: new Map(rows.map((row) => [row.id, rowLength])),
         refScroller: { current: null },
         pendingMaintainScrollAtEnd: false,
-        userScrollContentSize: contentSizeAtRelease,
-        // Measuring rows above the viewport shifts the offset by the same amount.
-        visibleContentAnchor: { sizeOnly: true },
       };
-      settleUserScroll({ ...ctx, state });
-      return {
-        following: values.get("isFollowingEnd"),
-        pendingScroll: state.pendingMaintainScrollAtEnd,
-      };
-    };
+      const list = { ...ctx, state };
 
-    expect(isFollowingAfterMeasurement(0)).toEqual({ following: true, pendingScroll: false });
-    expect(isFollowingAfterMeasurement(150)).toEqual({ following: false, pendingScroll: false });
+      recordUserScrollRelease(list);
+      const grownId = rows[options.grownRow]!.id;
+      state.sizes.set(grownId, rowLength + growth);
+      state.sizesKnown.set(grownId, rowLength + growth);
+      for (let index = options.grownRow + 1; index < rowCount; index++) positions[index]! += growth;
+      values.set("totalSize", rowsLength + growth);
+      // The platform keeps visible content in place, so growth above the viewport moves the offset.
+      if (positions[options.grownRow]! + rowLength <= state.scroll) state.scroll += growth;
+      settleUserScroll(list);
+
+      return values.get("isFollowingEnd");
+    }
+
+    it("keeps following when output streams in below a reader released at the end", () => {
+      expect(settleAfterGrowth({ distanceFromEnd: 0, grownRow: rowCount - 1 })).toBe(true);
+    });
+
+    it("does not follow when rows above a reader in the history grow", () => {
+      expect(settleAfterGrowth({ distanceFromEnd: 150, grownRow: 0 })).toBe(false);
+    });
   });
 });
