@@ -385,6 +385,53 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
   return definitions;
 }
 
+/** Definitions each independent fragment uses, keeping the reply's first definition of a label. */
+export function markdownReferenceDefinitionsForFragments(
+  markdown: string,
+  fragments: ReadonlyArray<string>,
+): ReadonlyArray<ReadonlyArray<string>> {
+  if (fragments.length === 0) return [];
+  const definitions = markdownReferenceDefinitions(markdown);
+  if (definitions.length === 0) return fragments.map(() => []);
+  const prefix = `${definitions.join("\n")}\n\n`;
+  const starts: number[] = [];
+  let source = prefix;
+  for (const fragment of fragments) {
+    starts.push(source.length);
+    source += `${splitLeadingBom(markdownWithHtml(fragment))[1]}\n\n`;
+  }
+  const firstDefinitions = new Map<string, string>();
+  const used = fragments.map(() => new Set<string>());
+  let fragmentIndex = 0;
+  const visit = (node: MarkdownNode) => {
+    const start = node.position?.start.offset;
+    if (node.type === "definition" && start !== undefined && start < prefix.length) {
+      if (!firstDefinitions.has(node.identifier))
+        firstDefinitions.set(node.identifier, source.slice(start, node.position?.end.offset));
+    } else if (
+      (node.type === "imageReference" || node.type === "linkReference") &&
+      start !== undefined &&
+      start >= prefix.length
+    ) {
+      while (fragmentIndex + 1 < starts.length && starts[fragmentIndex + 1]! <= start)
+        fragmentIndex += 1;
+      used[fragmentIndex]?.add(node.identifier);
+    }
+    if ("children" in node) node.children.forEach(visit);
+  };
+  // One parse supplies reference identities for every fragment, without repeating all definitions.
+  visit(parse(source));
+  const order = new Map(
+    [...firstDefinitions.keys()].map((identifier, index) => [identifier, index]),
+  );
+  return used.map((identifiers) =>
+    [...identifiers]
+      .filter((identifier) => firstDefinitions.has(identifier))
+      .sort((a, b) => order.get(a)! - order.get(b)!)
+      .map((identifier) => firstDefinitions.get(identifier)!),
+  );
+}
+
 /**
  * A reply split into folds and cards renders each fragment as its own document, so each one
  * carries the reply's definitions. The first definition of a label wins, so the fragment's own

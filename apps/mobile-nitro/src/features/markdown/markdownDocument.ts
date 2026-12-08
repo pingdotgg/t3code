@@ -1,7 +1,8 @@
 import {
   markdownCodeRanges,
   markdownReferenceDefinitionUrls,
-  markdownReferenceDefinitions,
+  markdownReferenceDefinitionsForFragments,
+  splitLeadingBom,
   markdownTableLineRanges,
   markdownWithTableBreaks,
 } from "@t3tools/shared/markdownNativeDocument";
@@ -187,7 +188,7 @@ export const markdownWithMultilineFileLinks = (markdown: string) =>
 /** Both visible and prewarmed documents need paragraph starts for md4c tables. */
 export const markdownForNativeRendering = cached((markdown: string): string =>
   markdownWithTableBreaks(
-    rewriteImageUrls(markdownWithMultilineFileLinks(markdown), new Map(), true),
+    rewriteImageUrls(markdownWithMultilineFileLinks(splitLeadingBom(markdown)[1]), new Map(), true),
   ),
 );
 
@@ -257,7 +258,7 @@ export type MarkdownPart =
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
-const HTML_IMG_TAG = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+const HTML_IMG_TAG = /<img(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 
 function fenceMarker(line: string, fence: string | null) {
@@ -504,7 +505,10 @@ function codeSkipper(markdown: string) {
 }
 
 function imageDestination(url: string | undefined) {
-  return url?.replace(/[\r\n]/g, "").replace(/[<>|]/g, encodeURIComponent);
+  return url
+    ?.replace(/[\r\n]/g, "")
+    .replace(/&/g, "&amp;")
+    .replace(/[<>|]/g, encodeURIComponent);
 }
 
 interface LineImageToken {
@@ -551,7 +555,7 @@ function findLineImages(
         continue;
       }
     }
-    if (ch === "<" && !isEscapedAt(line, pos) && /^<img\b/i.test(line.slice(pos))) {
+    if (ch === "<" && !isEscapedAt(line, pos) && /^<img(?=[\s/>])/i.test(line.slice(pos))) {
       HTML_IMG_TAG.lastIndex = pos;
       const match = HTML_IMG_TAG.exec(line);
       if (match !== null && match.index === pos) {
@@ -575,7 +579,7 @@ function splitParagraphLineImages(
   skipCode: (position: number) => number,
   lineStart: number,
 ): { readonly prefix: string; readonly images: ReadonlyArray<MarkdownImage> } | null {
-  if (!line.includes("![") && !/<img\b/i.test(line)) return null;
+  if (!line.includes("![") && !/<img(?=[\s/>])/i.test(line)) return null;
   if (BLOCK_PREFIX.test(line)) return null;
 
   const tokens = findLineImages(line, definitions, skipCode, lineStart);
@@ -605,7 +609,7 @@ function splitParagraphLineImages(
  * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
  */
 export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPart> => {
-  if (!markdown.includes("![") && !/<img\b/i.test(markdown)) {
+  if (!markdown.includes("![") && !/<img(?=[\s/>])/i.test(markdown)) {
     return [{ kind: "markdown", line: 0, text: markdown }];
   }
   const rawLines = markdown.split(/\r\n|[\r\n]/);
@@ -621,19 +625,12 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const skipCode = codeSkipper(markdown);
   let offset = 0;
   let retainedTableImages = false;
-  let referenceDefinitions: string[] | undefined;
+  const retainedTables: number[] = [];
   const flush = () => {
     const text = lines.join("\n");
     if (text.trim().length > 0) {
-      const references = retainedTableImages
-        ? (referenceDefinitions ??= markdownReferenceDefinitions(markdown))
-        : [];
-      // Whole-document definitions lead so first-definition precedence survives a split.
-      parts.push({
-        kind: "markdown",
-        line: start,
-        text: references.length > 0 ? `${references.join("\n")}\n\n${text}` : text,
-      });
+      if (retainedTableImages) retainedTables.push(parts.length);
+      parts.push({ kind: "markdown", line: start, text });
     }
     lines = [];
     retainedTableImages = false;
@@ -666,6 +663,16 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     lines.push(line);
   }
   flush();
+  const fragments = retainedTables.map((index) =>
+    parts[index]?.kind === "markdown" ? parts[index].text : "",
+  );
+  const references = markdownReferenceDefinitionsForFragments(markdown, fragments);
+  for (const [index, partIndex] of retainedTables.entries()) {
+    const part = parts[partIndex];
+    if (part?.kind !== "markdown" || references[index]!.length === 0) continue;
+    const [bom, text] = splitLeadingBom(part.text);
+    parts[partIndex] = { ...part, text: `${bom}${references[index]!.join("\n")}\n\n${text}` };
+  }
   return parts;
 });
 
@@ -674,7 +681,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
  * (e.g. inside bullet lists, blockquotes, tables, or mid-sentence prose), outside fenced code.
  */
 export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<string> {
-  if (!markdown.includes("![") && !/<img\b/i.test(markdown)) return [];
+  if (!markdown.includes("![") && !/<img(?=[\s/>])/i.test(markdown)) return [];
   const rawLines = markdown.split(/\r\n|[\r\n]/);
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(markdown)
@@ -716,7 +723,7 @@ function rewriteImageUrls(
   replacements: ReadonlyMap<string, string>,
   normalizeHtml: boolean,
 ): string {
-  const hasHtmlImage = /<img\b/i.test(markdown);
+  const hasHtmlImage = /<img(?=[\s/>])/i.test(markdown);
   if (
     (replacements.size === 0 && (!normalizeHtml || !hasHtmlImage)) ||
     (!markdown.includes("![") && !hasHtmlImage)
@@ -737,7 +744,7 @@ function rewriteImageUrls(
       (markdown[offset + line.length] === "\r" && markdown[offset + line.length + 1] === "\n"
         ? 2
         : 1);
-    if (!line.includes("![") && !/<img\b/i.test(line)) return line;
+    if (!line.includes("![") && !/<img(?=[\s/>])/i.test(line)) return line;
 
     let out = "";
     let cursor = 0;
@@ -770,7 +777,7 @@ function rewriteImageUrls(
           continue;
         }
       }
-      if (ch === "<" && !isEscapedAt(line, pos) && /^<img\b/i.test(line.slice(pos))) {
+      if (ch === "<" && !isEscapedAt(line, pos) && /^<img(?=[\s/>])/i.test(line.slice(pos))) {
         HTML_IMG_TAG.lastIndex = pos;
         const match = HTML_IMG_TAG.exec(line);
         if (match !== null && match.index === pos) {
