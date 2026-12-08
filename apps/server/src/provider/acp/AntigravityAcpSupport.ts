@@ -9,6 +9,7 @@ import {
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -578,33 +579,114 @@ const decodeAntigravityMcpConfig = Schema.decodeEffect(
   ),
 );
 
-/**
- * agy loads `config/mcp_config.json` servers after the session starts, so a prompt sent right away
- * misses their tools, and delegated tasks start a new agy process every turn. agy rewrites
- * `antigravity-acp/mcp/<server>/` once a server lists its tools; a broken server costs the cap.
- */
-export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
-  function* (profileDirectory: string, spawnedAt: number) {
+const decodeAntigravityPluginPreferences = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      plugins: Schema.optional(
+        Schema.Record(Schema.String, Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
+      ),
+    }),
+  ),
+);
+
+const readEnabledMcpNames = Effect.fn("readEnabledMcpNames")(function* (configFile: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const config = yield* fs
+    .readFileString(configFile)
+    .pipe(Effect.flatMap(decodeAntigravityMcpConfig), Effect.option);
+  if (Option.isNone(config)) return [];
+  return Object.entries(config.value.mcpServers)
+    .filter(([, server]) => server.disabled !== true)
+    .map(([name]) => name);
+});
+
+export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileMcpNames")(
+  function* (profileDirectory: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const config = yield* fs
-      .readFileString(path.join(profileDirectory, "config", "mcp_config.json"))
-      .pipe(Effect.flatMap(decodeAntigravityMcpConfig), Effect.option);
-    if (Option.isNone(config)) return;
-    const names = Object.entries(config.value.mcpServers)
-      .filter(([, server]) => server.disabled !== true)
-      .map(([name]) => name);
-    const loaded = (name: string) =>
-      fs.stat(path.join(profileDirectory, "antigravity-acp", "mcp", name)).pipe(
-        Effect.map((info) => Option.exists(info.mtime, (mtime) => mtime.getTime() >= spawnedAt)),
-        Effect.orElseSucceed(() => false),
+    const configDirectory = path.join(profileDirectory, "config");
+    const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
+
+    const pluginsDirectory = path.join(configDirectory, "plugins");
+    const plugins = yield* fs
+      .readDirectory(pluginsDirectory)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    if (plugins.length === 0) return names;
+    const preferences = yield* fs
+      .readFileString(path.join(configDirectory, "config.json"))
+      .pipe(Effect.flatMap(decodeAntigravityPluginPreferences), Effect.option);
+    const pluginPreferences = Option.isSome(preferences) ? preferences.value.plugins : undefined;
+    for (const plugin of plugins.toSorted()) {
+      if (pluginPreferences?.[plugin]?.enabled === false) continue;
+      // agy reports a plugin's server as `<plugin>_<server>` in GetMcpServerStates.
+      const pluginNames = yield* readEnabledMcpNames(
+        path.join(pluginsDirectory, plugin, "mcp_config.json"),
       );
-    yield* Effect.forEach(names, loaded).pipe(
-      Effect.repeat({
-        schedule: Schedule.spaced("100 millis"),
-        while: (ready) => !ready.every(Boolean),
+      names.push(...pluginNames.map((name) => `${plugin}_${name}`));
+    }
+    return names;
+  },
+);
+
+const AntigravityMcpStates = Schema.Struct({
+  states: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        spec: Schema.Struct({ serverName: Schema.String }),
+        status: Schema.String,
       }),
-      Effect.timeoutOption("5 seconds"),
+    ),
+  ),
+});
+
+const terminalProfileMcpStatuses = new Set([
+  "MCP_SERVER_STATUS_READY",
+  "MCP_SERVER_STATUS_ERROR",
+  "MCP_SERVER_STATUS_DISABLED_BY_ADMIN",
+]);
+
+// agy registers profile MCP tools asynchronously. The language server in this process knows
+// which servers have settled; the shared schema cache belongs to the whole profile.
+export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
+  function* (profileDirectory: string, logFile: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const names = yield* readAntigravityProfileMcpNames(profileDirectory);
+    if (names.length === 0) return;
+
+    const log = yield* fs.readFileString(logFile).pipe(Effect.option);
+    if (Option.isNone(log)) return;
+    const port = Number(
+      /^I.* server\.go:\d+\] Language server listening on random port at (\d+) for HTTP\r?$/m.exec(
+        log.value,
+      )?.[1],
+    );
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) return;
+
+    const settled = HttpClient.post(
+      `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,
+      {
+        headers: { "Connect-Protocol-Version": "1" },
+        body: HttpBody.text("{}", "application/json"),
+      },
+    ).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(AntigravityMcpStates)),
+      Effect.map(({ states = [] }) => {
+        const complete = new Set(
+          states
+            .filter(({ status }) => terminalProfileMcpStatuses.has(status))
+            .map(({ spec }) => spec.serverName),
+        );
+        return names.every((name) => complete.has(name));
+      }),
+      Effect.orElseSucceed(() => true),
+    );
+    yield* settled.pipe(
+      Effect.repeat({ schedule: Schedule.spaced("250 millis"), while: (ready) => !ready }),
+      Effect.timeoutOption("10 seconds"),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.provide(FetchHttpClient.layer),
     );
   },
 );
