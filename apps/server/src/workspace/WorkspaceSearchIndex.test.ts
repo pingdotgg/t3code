@@ -403,6 +403,125 @@ it.live.each([
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("finds indexed whole-word hits past the line preview", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-long-line-" });
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "long.ts"),
+      [
+        `${" ".repeat(600)}needle`,
+        `${" ".repeat(600)}needleSuffix`,
+        // The preview is cut right after these hits, and inside the é.
+        `${" ".repeat(505)}needle\u00e9`,
+        `${" ".repeat(506)}needle ${"x".repeat(100)}`,
+      ].join("\n"),
+    );
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (options: { wholeWord: boolean; useRegex: boolean }) =>
+      searchIndex
+        .searchContents({ query: "needle", limit: 10, caseSensitive: true, ...options })
+        .pipe(Effect.map((result) => result.matches.map((match) => match.lineNumber)));
+
+    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual([1, 2, 3, 4]);
+    expect(yield* search({ wholeWord: true, useRegex: false })).toEqual([1, 4]);
+    expect(yield* search({ wholeWord: true, useRegex: true })).toEqual([1, 4]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("finds plain whole-word phrase hits past the line preview", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-long-phrase-" });
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "long.ts"),
+      `${" ".repeat(600)}user.id\n${" ".repeat(600)}user.idle\n${" ".repeat(600)}User.Id here\n`,
+    );
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (options: { wholeWord: boolean; caseSensitive: boolean }) =>
+      searchIndex
+        .searchContents({ query: "user.id", limit: 10, useRegex: false, ...options })
+        .pipe(Effect.map((result) => result.matches.map((match) => match.lineNumber)));
+
+    expect(yield* search({ wholeWord: false, caseSensitive: true })).toEqual([1, 2]);
+    expect(yield* search({ wholeWord: true, caseSensitive: true })).toEqual([1]);
+    expect(yield* search({ wholeWord: true, caseSensitive: false })).toEqual([1, 3]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("finds non-ASCII capitals as typed with match case off", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-capitals-" });
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "notes.md"),
+      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\n",
+    );
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "words.md"),
+      `${"Überall\n".repeat(150)}Über\n`,
+    );
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (query: string, wholeWord = false) =>
+      searchIndex
+        .searchContents({ query, limit: 10, caseSensitive: false, wholeWord, useRegex: false })
+        .pipe(
+          Effect.map((result) =>
+            result.matches
+              .filter((match) => wholeWord || match.path === "notes.md")
+              .map(({ path, lineNumber, matchRanges }) => [path, lineNumber, matchRanges]),
+          ),
+        );
+
+    const ueber = [
+      ["notes.md", 1, [{ start: 0, end: 4 }]],
+      ["notes.md", 2, [{ start: 0, end: 4 }]],
+    ];
+    expect(yield* search("Über")).toEqual(ueber);
+    expect(yield* search("ÜBER")).toEqual(ueber);
+    // A lowered capital still finds the lowercase letter, final sigma included, as before.
+    expect(yield* search("CAFÉ")).toEqual([["notes.md", 3, [{ start: 0, end: 4 }]]]);
+    expect(yield* search("ΟΔΟΣ")).toEqual([["notes.md", 4, [{ start: 2, end: 6 }]]]);
+    // A whole word is still found past 100 lines that hold it inside longer words.
+    expect(yield* search("Über", true)).toEqual([
+      ...ueber,
+      ["words.md", 151, [{ start: 0, end: 4 }]],
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live(
+  "whole-word regex search finds a word past 100 lines that hold it inside longer words",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-regex-cap-" });
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "words.ts"),
+        `${"getUserName\n".repeat(110)}getUser\n`,
+      );
+
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+      const result = yield* searchIndex.searchContents({
+        query: "get[U]ser",
+        limit: 10,
+        caseSensitive: true,
+        wholeWord: true,
+        useRegex: true,
+      });
+      expect(result.matches.map((match) => [match.lineNumber, match.matchRanges])).toEqual([
+        [111, [{ start: 0, end: 7 }]],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("maps fff content match ranges on non-UTF-8 lines", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
