@@ -78,12 +78,19 @@ const frontendRequest = {
   cache: "no-store",
 } satisfies RequestInit;
 
-function frontendOrigin(value: string) {
+function frontendOrigins(value: string) {
   if (!/^https?:\/\/[^\s\\/?#@]+\/?$/i.test(value)) return;
   const url = URL.parse(value);
   if (!url || url.port === "0" || isWildcardHost(url.hostname)) return;
   if (!isPrivateNetworkHost(url.hostname) && !url.hostname.endsWith(".lan")) return;
-  return url;
+  if (url.hostname !== "localhost" || url.protocol !== "http:") return [url];
+  // Numeric loopback, as in scripts/dev-runner.ts: resolving `localhost` could reach another
+  // account's listener on the other family. IPv6 is tried only when nothing answers on IPv4.
+  return ["127.0.0.1", "[::1]"].map((hostname) => {
+    const loopback = new URL(url);
+    loopback.hostname = hostname;
+    return loopback;
+  });
 }
 
 function verifyServer(headers: Headers, challenge: string) {
@@ -120,17 +127,21 @@ export const openDevFrontend = Effect.fn("desktop.protocol.openDevFrontend")(fun
   readonly server: string;
   readonly publicKey?: string;
 }) {
-  const targetOrigin = frontendOrigin(frontend.server);
-  if (!targetOrigin) return;
   const challenge = NodeCrypto.randomBytes(16).toString("hex");
-  const response = yield* netFetch(new URL(DESKTOP_FRONTEND_WATCH_PATH, targetOrigin).href, {
-    ...frontendRequest,
-    headers: { [DESKTOP_FRONTEND_HEADER]: challenge },
-  }).pipe(
-    Effect.timeout("3 seconds"),
-    Effect.orElseSucceed(() => null),
-  );
-  if (!response?.body) return;
+  let targetOrigin: URL | undefined;
+  let response: Response | null = null;
+  for (const candidate of frontendOrigins(frontend.server) ?? []) {
+    targetOrigin = candidate;
+    response = yield* netFetch(new URL(DESKTOP_FRONTEND_WATCH_PATH, candidate).href, {
+      ...frontendRequest,
+      headers: { [DESKTOP_FRONTEND_HEADER]: challenge },
+    }).pipe(
+      Effect.timeout("3 seconds"),
+      Effect.orElseSucceed(() => null),
+    );
+    if (response) break;
+  }
+  if (!targetOrigin || !response?.body) return;
   const body = response.body;
   const cancel = Effect.promise(() => body.cancel().catch(() => {}));
   const verified = verifyServer(response.headers, challenge);
