@@ -1163,7 +1163,9 @@ function scriptWrappedCommand(tokens: ReadonlyArray<string>, index: number) {
   for (let i = index + 1, token = tokens[i]; token !== undefined; token = tokens[++i]) {
     if (token.startsWith("--command=")) return token.slice("--command=".length);
     if (/^(?:-[adefkpqr]*c|--command)$/u.test(token)) return tokens[i + 1] ?? null;
-    if (/^-[adefkpqr]+$/u.test(token)) continue;
+    const attachedCommand = /^-[adefkpqr]*c(.+)$/su.exec(token);
+    if (attachedCommand) return attachedCommand[1]!;
+    if (/^(?:-[adefkpqr]+|--(?:append|flush|force|quiet|return))$/u.test(token)) continue;
     if (token.startsWith("-") || SHELL_REDIRECTION_OPERATOR.test(token)) return null;
     if (fileIndex) return fileIndex > index + 1 ? i : null;
     fileIndex = i;
