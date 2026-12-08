@@ -2520,8 +2520,9 @@ describe("AcpRegistryAdapterV2", () => {
             label: "stop-request",
             frame: { kind: "request", method, params },
           },
-          claudeFrames.closeRequest,
-          claudeFrames.closed,
+          ...(testCase.status === "completed"
+            ? [claudeFrames.closeRequest, claudeFrames.closed]
+            : []),
           {
             type: "expect_outbound",
             frame: {
@@ -2597,13 +2598,16 @@ describe("AcpRegistryAdapterV2", () => {
         assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
       }
       gate.release("stop-request");
-      yield* Queue.take(session.offered);
-      yield* session.runtime.interruptTurn({
-        providerThread: session.providerThread,
-        providerTurnId: terminal.providerTurnId,
-        requestRuntimeRestart: true,
-      });
+      if (terminal.status === "completed") {
+        yield* Queue.take(session.offered);
+        yield* session.runtime.interruptTurn({
+          providerThread: session.providerThread,
+          providerTurnId: terminal.providerTurnId,
+          requestRuntimeRestart: true,
+        });
+      }
       const cancelled = yield* session.throughMarker("detached request cancelled");
+      assert.lengthOf(session.offers, testCase.status === "failed" ? 1 : 2);
       assert.isFalse(
         cancelled.some(
           (event) =>
