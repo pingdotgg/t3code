@@ -39,8 +39,13 @@ export const FitDetailsDensity = Mount.makeStream(
         let density = initial.density;
         let heights = { full: 0, compact: 0 };
         let width = 0;
+        let lastPipTop: string | null = null;
+        let lastMaxHeight = "";
         const aside = () => card.parentElement;
-        const canvas = () => aside()?.offsetParent as HTMLElement | null;
+        // Finding `[data-chat-canvas]` via the DOM avoids reading `offsetParent`, which forces layout on mount.
+        const canvas = () =>
+          aside()?.closest<HTMLElement>("[data-chat-canvas]") ??
+          (aside()?.offsetParent as HTMLElement | null);
         const available = () => {
           const frame = aside();
           const area = canvas();
@@ -53,9 +58,14 @@ export const FitDetailsDensity = Mount.makeStream(
         const measure = () => {
           const height = available();
           if (height === null) return;
-          card.style.maxHeight = `${Math.max(0, height)}px`;
-          if (card.offsetWidth !== width) {
-            width = card.offsetWidth;
+          const nextMaxHeight = `${Math.max(0, height)}px`;
+          if (nextMaxHeight !== lastMaxHeight) {
+            lastMaxHeight = nextMaxHeight;
+            card.style.maxHeight = nextMaxHeight;
+          }
+          const cardWidth = card.offsetWidth;
+          if (cardWidth !== width) {
+            width = cardWidth;
             heights = { full: 0, compact: 0 };
           }
           if (density !== "essential") {
@@ -89,8 +99,15 @@ export const FitDetailsDensity = Mount.makeStream(
             };
             const rows = new MutationObserver(watch);
             rows.observe(card, { childList: true });
-            const preview = new MutationObserver(measure);
             const area = canvas();
+            lastPipTop = area?.style.getPropertyValue("--details-card-pip-top") ?? null;
+            const preview = new MutationObserver(() => {
+              const currentArea = canvas();
+              const pipTop = currentArea?.style.getPropertyValue("--details-card-pip-top") ?? null;
+              if (pipTop === lastPipTop) return;
+              lastPipTop = pipTop;
+              measure();
+            });
             if (area) preview.observe(area, { attributes: true, attributeFilter: ["style"] });
             // No measure here: the observer's first report comes after layout, before paint,
             // instead of forcing a layout of the card while the view is still being built.

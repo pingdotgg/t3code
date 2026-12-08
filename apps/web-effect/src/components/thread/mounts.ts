@@ -1171,6 +1171,9 @@ export const PrefetchEarlierHistory = Mount.makeStream(
         let args = initial;
         let state = INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE;
         let frame: number | null = null;
+        let pendingType: "scroll" | "sync" | null = null;
+        const canSkipIdleRead = () =>
+          !args.edge.hasEarlier && args.edge.gaps.length === 0 && state.phase === "idle";
         const gapOffset = (seamItemId: string, atEnd: boolean) => {
           const gap = [...scroller.querySelectorAll<HTMLElement>("[data-history-gap]")].find(
             (element) => element.dataset["historyGap"] === seamItemId,
@@ -1184,6 +1187,7 @@ export const PrefetchEarlierHistory = Mount.makeStream(
         };
         const dispatch = (type: "scroll" | "intent-up" | "sync" | "layout-settled") => {
           const { edge } = args;
+          if ((type === "scroll" || type === "sync") && canSkipIdleRead()) return;
           const next = transitionThreadHistoryAutoLoad(state, {
             type,
             viewport: {
@@ -1210,25 +1214,46 @@ export const PrefetchEarlierHistory = Mount.makeStream(
             Queue.offerUnsafe(queue, target.kind === "top" ? null : target.seamItemId);
           }
         };
-        const cancelSettle = () => {
+        const cancelFrame = () => {
           if (frame !== null) cancelAnimationFrame(frame);
           frame = null;
+          pendingType = null;
         };
         // A landed page settles once the list has laid it out, the frame after.
         const settleLater = () => {
-          cancelSettle();
           if (state.phase !== "settling") return;
+          if (frame !== null) cancelAnimationFrame(frame);
+          pendingType = null;
           frame = requestAnimationFrame(() => {
             frame = null;
             if (state.phase === "settling") dispatch("layout-settled");
           });
         };
+        // Reads run in rAF so scroll and prop updates never force layout mid-patch.
+        const scheduleDispatch = (type: "scroll" | "sync") => {
+          if (canSkipIdleRead()) return;
+          if (pendingType === "scroll" && type === "sync") {
+            // Keep scroll priority if both arrive before the next frame.
+          } else {
+            pendingType = type;
+          }
+          if (frame !== null) return;
+          frame = requestAnimationFrame(() => {
+            const nextType = pendingType ?? "sync";
+            frame = null;
+            pendingType = null;
+            dispatch(nextType);
+            settleLater();
+          });
+        };
         const atTop = () => scroller.scrollTop <= 1;
-        const onScroll = () => dispatch("scroll");
+        const onScroll = () => scheduleDispatch("scroll");
         const onWheel = (event: WheelEvent) => {
+          if (canSkipIdleRead()) return;
           if (!event.ctrlKey && event.deltaY < 0 && atTop()) dispatch("intent-up");
         };
         const onKey = (event: KeyboardEvent) => {
+          if (canSkipIdleRead()) return;
           if (scrollsUp(event) && !event.defaultPrevented && atTop()) dispatch("intent-up");
         };
         yield* Effect.acquireRelease(
@@ -1239,27 +1264,22 @@ export const PrefetchEarlierHistory = Mount.makeStream(
           }),
           () =>
             Effect.sync(() => {
-              cancelSettle();
+              cancelFrame();
               scroller.removeEventListener("scroll", onScroll);
               scroller.removeEventListener("wheel", onWheel);
               scroller.ownerDocument.removeEventListener("keydown", onKey);
             }),
         );
         // A frame later, once the new view is laid out, so the mount doesn't force that layout.
-        frame = requestAnimationFrame(() => {
-          frame = null;
-          dispatch("sync");
-          settleLater();
-        });
+        scheduleDispatch("sync");
         yield* Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
             if (next.threadId !== args.threadId) {
-              cancelSettle();
+              cancelFrame();
               state = transitionThreadHistoryAutoLoad(state, { type: "reset" }).state;
             }
             args = next;
-            dispatch("sync");
-            settleLater();
+            scheduleDispatch("sync");
           }),
         ).pipe(Effect.forkScoped);
       }),
