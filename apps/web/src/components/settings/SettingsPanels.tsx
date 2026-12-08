@@ -724,7 +724,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       notifyThemeRestoreFailure();
       return;
     }
-    updateSettings({
+    const result = await updateSettings({
       appearanceContrast: DEFAULT_UNIFIED_SETTINGS.appearanceContrast,
       diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
       chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
@@ -806,7 +806,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       enableCua: DEFAULT_UNIFIED_SETTINGS.enableCua,
     });
     setHiddenNavigationEntries([]);
-    onRestored?.();
+    if (result.saved) onRestored?.();
   };
 
   return {

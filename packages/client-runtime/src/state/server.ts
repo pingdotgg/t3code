@@ -2107,7 +2107,6 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetProviderRuntimeModeLimits,
       staleTimeMs: 5_000,
     }),
-    /** Whether the host can run computer use; rechecked when the switch flips. */
     computerUse: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:computer-use",
       tag: WS_METHODS.serverCheckComputerUse,
