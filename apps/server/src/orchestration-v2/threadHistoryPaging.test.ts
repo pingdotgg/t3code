@@ -19,6 +19,7 @@ import {
   computeLatestLocalTurnOrdinal,
   decodeThreadHistoryCursor,
   encodeThreadHistoryCursor,
+  findCursorEndIndex,
   OLDER_THREAD_HISTORY_PAGE_POLICY,
   projectedRowBoundedSnapshotEncodedBytes,
   projectedRowEncodedBytes,
@@ -1830,5 +1831,31 @@ describe("threadHistoryPaging", () => {
         snapshotSequence: 9,
       }),
     ).toThrow("Invalid thread history cursor.");
+  });
+
+  it("bounds cursors for oversized provider item IDs and still locates the anchor row", () => {
+    const oversizedItemId = TurnItemId.make(
+      `turn-item:provider:pi:native-item:call_1858327478202799560__thought__${"A".repeat(31_300)}`,
+    );
+    const rows = [
+      makeRow(0),
+      {
+        ...makeRow(1),
+        sourceItemId: oversizedItemId,
+      },
+      makeRow(2),
+    ];
+    const targetRow = rows[1]!;
+    const cursor = encodeThreadHistoryCursor({
+      snapshotSequence: 505907,
+      sourceThreadId: THREAD,
+      sourceItemId: targetRow.sourceItemId,
+      position: targetRow.position,
+      ordinal: targetRow.item.ordinal,
+    });
+    expect(cursor.length).toBeLessThan(512);
+    const decoded = decodeThreadHistoryCursor(cursor);
+    expect(decoded.si.startsWith("sha256:")).toBe(true);
+    expect(findCursorEndIndex(rows, decoded)).toBe(1);
   });
 });
