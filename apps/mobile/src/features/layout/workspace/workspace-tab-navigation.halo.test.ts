@@ -17,14 +17,14 @@ const names = (state: { routes: readonly { name: string }[] }) =>
   state.routes.map((route) => route.name);
 
 describe("Settings links", () => {
-  it("opens Usage links directly above Home without Settings on iPhone", () => {
+  it("opens Usage links in the iPhone Usage tab with the requested view", () => {
     const linked = restoreSettingsLinkState(
       { routes: [{ name: "Home" }, { name: "SettingsUsage", params: { tab: "limits" } }] },
       undefined,
       { phoneTabs: true },
     );
-    expect(names(linked!)).toEqual(["Home", "SettingsUsage"]);
-    expect(linked?.routes[1]?.params).toMatchObject({ tab: "limits" });
+    expect(names(linked!)).toEqual(["Home"]);
+    expect(linked?.routes[0]?.params).toMatchObject({ haloTab: "usage", tab: "limits" });
 
     const screens = {
       Home: "",
@@ -35,51 +35,43 @@ describe("Settings links", () => {
     };
     const router = StackRouter({});
     const options = { routeNames: Object.keys(screens), routeParamList: {}, routeGetIdList: {} };
-    const usageLink = getStateFromPath("settings/usage?tab=limits", {
-      initialRouteName: "Home",
-      screens,
-    })!;
+    // The app restores each link before choosing its action, so the test does too.
+    const usageLink = () =>
+      restoreSettingsLinkState(
+        getStateFromPath("settings/usage?tab=limits", { initialRouteName: "Home", screens }),
+        undefined,
+        { phoneTabs: true },
+      )!;
 
-    const fromThread = router.getRehydratedState(
-      {
-        index: 1,
-        routes: [
-          { name: "Home" },
-          { name: "Thread", params: { environmentId: "e", threadId: "t" } },
-        ],
-      },
+    for (const routes of [
+      [{ name: "Home" }, { name: "Thread", params: { environmentId: "e", threadId: "t" } }],
+      [{ name: "Home" }, { name: "Settings" }, { name: "SettingsAbout" }],
+    ]) {
+      const current = router.getRehydratedState({ index: routes.length - 1, routes }, options);
+      const next = router.getStateForAction(
+        current,
+        settingsLinkAction(usageLink(), current, { phoneTabs: true })!,
+        options,
+      )!;
+      expect(names(next)).toEqual(["Home"]);
+      expect(next.routes[0]!.key).toBe(current.routes[0]!.key);
+      expect(next.routes[0]!.params).toMatchObject({ haloTab: "usage", tab: "limits" });
+    }
+
+    // Each link stamps a fresh request, so tapping the widget again reapplies it.
+    const home = router.getRehydratedState({ index: 0, routes: [{ name: "Home" }] }, options);
+    const first = router.getStateForAction(
+      home,
+      settingsLinkAction(usageLink(), home, { phoneTabs: true })!,
       options,
-    );
-    const overThread = router.getStateForAction(
-      fromThread,
-      settingsLinkAction(usageLink, fromThread, { phoneTabs: true })!,
+    )! as typeof home;
+    const second = router.getStateForAction(
+      first,
+      settingsLinkAction(usageLink(), first, { phoneTabs: true })!,
       options,
     )!;
-    expect(names(overThread)).toEqual(["Home", "Thread", "SettingsUsage"]);
-    expect(overThread.routes[2]!.params).toMatchObject({ tab: "limits" });
-
-    const fromSettings = router.getRehydratedState(
-      { index: 2, routes: [{ name: "Home" }, { name: "Settings" }, { name: "SettingsAbout" }] },
-      options,
-    );
-    const overHome = router.getStateForAction(
-      fromSettings,
-      settingsLinkAction(usageLink, fromSettings, { phoneTabs: true })!,
-      options,
-    )!;
-    expect(names(overHome)).toEqual(["Home", "SettingsUsage"]);
-    expect(overHome.routes[1]!.params).toMatchObject({ tab: "limits" });
-
-    // Reopening Usage via the widget while Usage is already open stamps a fresh tabRequestId.
-    const overHomeState = overHome as typeof fromSettings;
-    const reopened = router.getStateForAction(
-      overHomeState,
-      settingsLinkAction(usageLink, overHomeState, { phoneTabs: true })!,
-      options,
-    )!;
-    expect(reopened.routes[1]!.key).toBe(overHome.routes[1]!.key);
-    expect((reopened.routes[1]!.params as { tabRequestId?: number }).tabRequestId).not.toBe(
-      (overHome.routes[1]!.params as { tabRequestId?: number }).tabRequestId,
+    expect((second.routes[0]!.params as { tabRequestId: number }).tabRequestId).not.toBe(
+      (first.routes[0]!.params as { tabRequestId: number }).tabRequestId,
     );
   });
 });

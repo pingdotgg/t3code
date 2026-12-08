@@ -61,3 +61,19 @@ export function isHaloMovedSettingsPage(
 export function isHaloWorkspaceLinkPage(name: string) {
   return isHaloMovedSettingsPage(name) || name === "SettingsScheduledTaskNew";
 }
+
+/** Home's params for an iPhone Usage link; the Usage tab reads `tab` for the view it opens on. */
+export interface HaloUsageLinkParams {
+  readonly haloTab: "usage";
+  readonly tab?: string;
+  readonly tabRequestId: number;
+}
+
+export function isHaloUsageLinkParams(params: unknown): params is HaloUsageLinkParams {
+  return (
+    typeof params === "object" &&
+    params !== null &&
+    "haloTab" in params &&
+    params.haloTab === "usage"
+  );
+}

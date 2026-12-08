@@ -53,6 +53,7 @@ import {
 import { openSettings } from "../../settings/settings-navigation";
 import { WorkspaceHubScreen } from "../../workspace-hub/WorkspaceHubScreen";
 import { useHaloWorkspaceBackHeaderItems } from "./useHaloWorkspaceBack";
+import { useHaloUsageLinkTab } from "./useHaloUsageLinkTab";
 import { HaloChatsScreen } from "../../chats/HaloChatsScreen";
 import { HALO_PHONE_TABS } from "./halo-phone-tabs-platform";
 import { haloTabBarHeight } from "./halo-phone-tabs";
@@ -124,6 +125,7 @@ function WorkspaceRootContent() {
   const settingsOpen = workspace.settingsOpen;
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const workspaceBackItems = useHaloWorkspaceBackHeaderItems(state.selectedTab, settingsOpen);
+  useHaloUsageLinkTab();
   // A split view keeps upstream's list beside the open chat.
   const haloChatsTab = HALO_PHONE_TABS && !layout.usesSplitView;
   const renderHeaderTitle = () => (

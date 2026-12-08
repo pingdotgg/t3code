@@ -7,7 +7,11 @@ import {
   type RootStackNavigation,
 } from "../../lib/root-stack-reset";
 
-import { isHaloWorkspaceLinkPage } from "../layout/workspace/halo-phone-tabs";
+import {
+  isHaloUsageLinkParams,
+  isHaloWorkspaceLinkPage,
+  type HaloUsageLinkParams,
+} from "../layout/workspace/halo-phone-tabs";
 
 type RootParams = ReactNavigation.RootParamList;
 
@@ -41,14 +45,14 @@ export function settingsOpenIn(workspaceRoutes: readonly { readonly name: string
 
 let nextUsageTabRequestId = 0;
 
-/** A fresh request id lets a repeated Usage link switch the open page's view again. */
-function usageLinkParams(params: object | undefined) {
+/** Home's params for an iPhone Usage link; a fresh request id lets a repeated link apply again. */
+function usageTabLinkParams(params: object | undefined): HaloUsageLinkParams {
   const tabRequestId = ++nextUsageTabRequestId;
-  return params && typeof params === "object" ? { ...params, tabRequestId } : { tabRequestId };
+  return { ...params, haloTab: "usage", tabRequestId };
 }
 
 export interface SettingsLinkOptions {
-  /** On iPhone, Usage and the Workspace tab's pages open over Home, not under the Settings list. */
+  /** On iPhone, Usage links open the Usage tab and the Workspace tab's pages open over Home. */
   readonly phoneTabs?: boolean;
 }
 
@@ -67,13 +71,19 @@ export function restoreSettingsLinkState(
   const first = routes.findIndex((route) => isSettingsRoute(route.name));
   if (first < 0) return state;
   const top = routes.at(-1);
+  if (options?.phoneTabs && list < 0 && top?.name === "SettingsUsage") {
+    return {
+      ...state,
+      index: 0,
+      routes: [{ name: "Home", params: usageTabLinkParams(top.params) }],
+    };
+  }
   if (options?.phoneTabs && list < 0 && top && isHaloWorkspaceLinkPage(top.name)) {
-    const params = top.name === "SettingsUsage" ? usageLinkParams(top.params) : top.params;
     const nextRoutes = routes.slice(0, -1);
     if (!nextRoutes.some((route) => route.name === "Home")) {
       nextRoutes.unshift({ name: "Home" });
     }
-    nextRoutes.push({ ...top, params });
+    nextRoutes.push(top);
     return { ...state, index: nextRoutes.length - 1, routes: nextRoutes };
   }
   if (list < 0) routes.splice(first, 0, { name: "Settings" });
@@ -126,13 +136,23 @@ export function settingsLinkAction(
   options?: SettingsLinkOptions,
 ) {
   const top = link.routes.at(-1);
+  // restoreSettingsLinkState has already turned an iPhone Usage link into Home with these params.
+  if (options?.phoneTabs && current && top?.name === "Home" && isHaloUsageLinkParams(top.params)) {
+    const home = current.routes.find((route) => route.name === "Home") ?? { name: "Home" };
+    const routes = [{ ...home, params: top.params }];
+    return {
+      type: "RESET" as const,
+      payload: { ...current, index: 0, routes },
+      target: current.key,
+    };
+  }
   if (!current || !top || top.state || !isSettingsRoute(top.name)) return undefined;
   if (options?.phoneTabs && isHaloWorkspaceLinkPage(top.name)) {
     const activeRoutes = current.routes.slice(0, current.index + 1);
     const home = activeRoutes.find((route) => route.name === "Home") ?? { name: "Home" };
-    const existingUsage = activeRoutes.find((route) => route.name === top.name);
-    const baseCandidates = existingUsage
-      ? activeRoutes.slice(0, activeRoutes.indexOf(existingUsage))
+    const existingPage = activeRoutes.find((route) => route.name === top.name);
+    const baseCandidates = existingPage
+      ? activeRoutes.slice(0, activeRoutes.indexOf(existingPage))
       : activeRoutes;
     const base =
       baseCandidates.length === 2 &&
@@ -140,11 +160,10 @@ export function settingsLinkAction(
       baseCandidates[1]?.name === "Thread"
         ? baseCandidates
         : [home];
-    const params = top.name === "SettingsUsage" ? usageLinkParams(top.params) : top.params;
-    const usageRoute = existingUsage
-      ? { key: existingUsage.key, name: top.name, params }
-      : { name: top.name, params };
-    const routes = [...base, usageRoute];
+    const page = existingPage
+      ? { key: existingPage.key, name: top.name, params: top.params }
+      : { name: top.name, params: top.params };
+    const routes = [...base, page];
     return {
       type: "RESET" as const,
       payload: { ...current, index: routes.length - 1, routes },
