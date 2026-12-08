@@ -227,6 +227,38 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
   });
 }
 
+// regression: #51232 the boring sidebar listed a group's active threads loose in their project folder
+describe("sidebar thread groups", () => {
+  it.each(["normal", "boring"] as const)(
+    "%s sidebar shows the group of active threads",
+    async (mode) => {
+      using stack = new DisposableStack();
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        boringSidebarEnabled: mode === "boring",
+      });
+      const web = project("web");
+      vi.mocked(useProjects).mockReturnValue([web]);
+      const group = { id: "feature-x", name: "Feature X" };
+      vi.mocked(useQuietThreadShells).mockReturnValue([
+        { ...threadShell(web.id, 0), group },
+        { ...threadShell(web.id, 1), group },
+      ]);
+
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+
+      await expect.element(screen.getByText("Thread 1")).toBeInTheDocument();
+      await expect.element(screen.getByText("Feature X")).toBeVisible();
+    },
+  );
+});
+
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {
