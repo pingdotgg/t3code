@@ -15,7 +15,10 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  type EnvironmentProject,
+  SYNCING_SHOW_DELAY_MS,
+} from "@t3tools/client-runtime/state/shell";
 import {
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
@@ -25,7 +28,10 @@ import {
   formatModelSelectionEffort,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  threadErrorText,
+} from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
@@ -47,6 +53,8 @@ import {
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -88,10 +96,13 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  environmentThreads,
   projectAtomOrNone,
   threadEnvironment,
+  unconfirmedEnvironmentAtom,
   visitThread,
 } from "../../state/threads.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -226,6 +237,7 @@ const sameEntryRow = (
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
+  left.data.dimmed === right.data.dimmed &&
   sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
 
 const sameHistoryRow = (
@@ -308,6 +320,35 @@ export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
   readonly onMaximize: () => void;
 };
 
+/**
+ * apps/mobile's thread sync status: cached messages are checking in while the environment is
+ * connected, shown once that has lasted `SYNCING_SHOW_DELAY_MS`. A thread that reads live can
+ * still be behind while its socket has not answered since the app came back.
+ */
+function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
+  const { environmentId, threadId } = threadRef;
+  // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
+  const status = useAtomValue(environmentThreads.stateAtom(environmentId, threadId), (result) => {
+    const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
+    return Option.isSome(state.error) ? null : state.status;
+  });
+  const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
+  const connected =
+    useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
+  const checkingIn =
+    hasDetail &&
+    connected &&
+    (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live"));
+  const [shown, setShown] = useState(false);
+  if (!checkingIn && shown) setShown(false);
+  useEffect(() => {
+    if (!checkingIn) return;
+    const timer = setTimeout(() => setShown(true), SYNCING_SHOW_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [checkingIn]);
+  return checkingIn && shown;
+}
+
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
   const insets = useSafeArea("bottom");
@@ -332,6 +373,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
+  const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
   const windowsHost =
@@ -1130,6 +1172,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           showAssistantMeta,
           compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
+          dimmed: syncingMessages,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
       };
@@ -1258,6 +1301,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     rows,
     runlessWorkStartedAt,
     setupTurnStarted,
+    syncingMessages,
     theme,
     threadId,
     toolCallVisibility,
@@ -1365,9 +1409,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               // A running git action shows here, like apps/mobile's progress toast.
               subtitle:
                 gitMenu.busy ??
-                (environmentLabel !== undefined
-                  ? `${projectTitle} · ${environmentLabel}`
-                  : projectTitle),
+                (syncingMessages
+                  ? m(msg("Syncing messages…"))
+                  : environmentLabel !== undefined
+                    ? `${projectTitle} · ${environmentLabel}`
+                    : projectTitle),
             }}
             {...(inspectorPreview !== undefined
               ? {}

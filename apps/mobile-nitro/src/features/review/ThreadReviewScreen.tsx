@@ -484,6 +484,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={{ flex: 1 }}
           >
             {selectionTitle}
