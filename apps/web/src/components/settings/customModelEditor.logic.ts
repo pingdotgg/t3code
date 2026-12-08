@@ -24,6 +24,7 @@ export interface EditorDescriptor {
   readonly choices: ReadonlyArray<EditorChoice>;
   readonly currentBooleanValue?: boolean | undefined;
   readonly description?: string | undefined;
+  readonly role?: ProviderOptionDescriptor["role"];
 }
 
 export interface CustomModelDraft {
@@ -194,6 +195,7 @@ function descriptorToEditor(descriptor: ProviderOptionDescriptor): EditorDescrip
     id: descriptor.id,
     label: descriptor.label,
     ...(descriptor.description !== undefined ? { description: descriptor.description } : {}),
+    ...(descriptor.role !== undefined ? { role: descriptor.role } : {}),
     ...(descriptor.type === "boolean" && descriptor.currentValue !== undefined
       ? { currentBooleanValue: descriptor.currentValue }
       : {}),
@@ -266,6 +268,7 @@ export function definitionFromDraft(draft: CustomModelDraft): CustomModelDefinit
         ...(descriptor.currentBooleanValue !== undefined
           ? { currentValue: descriptor.currentBooleanValue }
           : {}),
+        ...(descriptor.role === "mode" ? { role: descriptor.role } : {}),
       };
     }
     const options = descriptor.choices.map((choice) => ({
@@ -282,6 +285,7 @@ export function definitionFromDraft(draft: CustomModelDraft): CustomModelDefinit
       ...(descriptor.description !== undefined ? { description: descriptor.description } : {}),
       options,
       ...(currentValue ? { currentValue } : {}),
+      ...(descriptor.role !== undefined ? { role: descriptor.role } : {}),
     };
   });
   const name = draft.name.trim();

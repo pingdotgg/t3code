@@ -118,6 +118,7 @@ export function CustomModelEditor({
       choices: (preset.choices ?? []).map(choiceFromPreset),
       currentBooleanValue: undefined,
       description: undefined,
+      role: undefined,
     });
   };
 

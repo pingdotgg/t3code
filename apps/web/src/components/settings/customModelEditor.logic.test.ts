@@ -1,7 +1,9 @@
+import { createModelCapabilities } from "@t3tools/shared/model";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   definitionFromDraft,
+  descriptorsFromCapabilities,
   draftFromDefinition,
   type CustomModelDraft,
 } from "./customModelEditor.logic";
@@ -64,5 +66,45 @@ describe("customModelEditor.logic", () => {
       false,
       true,
     ]);
+  });
+
+  it("keeps option roles through copy and edit, dropping reasoning when a select becomes a toggle", () => {
+    const capabilities = createModelCapabilities({
+      optionDescriptors: [
+        {
+          id: "thinking_budget",
+          label: "Thinking",
+          type: "select",
+          role: "reasoning",
+          options: [{ id: "low", label: "Low", isDefault: true }],
+        },
+        {
+          id: "session_mode",
+          label: "Mode",
+          type: "select",
+          role: "mode",
+          options: [{ id: "ask", label: "Ask", isDefault: true }],
+        },
+        { id: "yolo", label: "Yolo", type: "boolean", role: "mode" },
+      ],
+    });
+    const roles = (next: CustomModelDraft) =>
+      definitionFromDraft(next).capabilities?.optionDescriptors?.map(
+        (descriptor) => descriptor.role,
+      );
+    const edited = draftFromDefinition({ slug: "my-model", name: "my-model", capabilities });
+
+    expect(roles(draft({ descriptors: descriptorsFromCapabilities(capabilities, null) }))).toEqual([
+      "reasoning",
+      "mode",
+      "mode",
+    ]);
+    expect(roles(edited)).toEqual(["reasoning", "mode", "mode"]);
+    expect(
+      roles({
+        ...edited,
+        descriptors: edited.descriptors.map((descriptor) => ({ ...descriptor, type: "boolean" })),
+      }),
+    ).toEqual([undefined, "mode", "mode"]);
   });
 });
