@@ -13988,6 +13988,7 @@
       "v": "v"
     }
   ],
+  "bb09c0d4b4b87d51": "Revue de code",
   "f86e230035fbc5eb": "Filtrer les tickets",
   "34bb3200495d37ad": "Filtrer les pull requests",
   "57779b58cfeec59d": "Démarrer une nouvelle discussion",
@@ -14028,6 +14029,8 @@
   "a7d580b66c9dff55": [["product"], ", ", ["title"]],
   "d818bb7d6e141dec": "Conversations",
   "266afba0a5935799": "PR",
+  "cdf8d97e6ca4c833": "Espace de travail",
+  "2300e3c84bc2f112": "Retour à l’espace de travail",
   "d25bb6870d32fe56": [
     "Démarré",
     " ",

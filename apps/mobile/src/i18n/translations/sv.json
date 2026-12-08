@@ -13801,6 +13801,7 @@
       "v": "v"
     }
   ],
+  "bb09c0d4b4b87d51": "Kodgranskning",
   "f86e230035fbc5eb": "Filtrera ärenden",
   "34bb3200495d37ad": "Filtrera pull requests",
   "57779b58cfeec59d": "Starta en ny chatt",
@@ -13841,6 +13842,8 @@
   "a7d580b66c9dff55": [["product"], ", ", ["title"]],
   "d818bb7d6e141dec": "Trådar",
   "266afba0a5935799": "PR",
+  "cdf8d97e6ca4c833": "Arbetsyta",
+  "2300e3c84bc2f112": "Tillbaka till arbetsytan",
   "d25bb6870d32fe56": [
     "Startad",
     " ",

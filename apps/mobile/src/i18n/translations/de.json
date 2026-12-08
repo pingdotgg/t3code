@@ -13979,6 +13979,7 @@
       "v": "v"
     }
   ],
+  "bb09c0d4b4b87d51": "Code-Review",
   "f86e230035fbc5eb": "Issues filtern",
   "34bb3200495d37ad": "Pull Requests filtern",
   "57779b58cfeec59d": "Neuen Chat starten",
@@ -14019,6 +14020,8 @@
   "a7d580b66c9dff55": [["product"], ", ", ["title"]],
   "d818bb7d6e141dec": "Threads",
   "266afba0a5935799": "Pulls",
+  "cdf8d97e6ca4c833": "Arbeitsbereich",
+  "2300e3c84bc2f112": "Zurück zum Arbeitsbereich",
   "d25bb6870d32fe56": [
     "Gestartet",
     " ",

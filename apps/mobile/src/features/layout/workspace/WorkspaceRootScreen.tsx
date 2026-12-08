@@ -54,6 +54,7 @@ import { openSettings } from "../../settings/settings-navigation";
 import { usePhoneWorkspaceDrawer } from "./phone-workspace-drawer-context";
 import { PhoneChatLauncher } from "./PhoneChatLauncher";
 import { WorkspaceHubScreen } from "../../workspace-hub/WorkspaceHubScreen";
+import { useHaloWorkspaceBackHeaderItems } from "./useHaloWorkspaceBack";
 import { withNativeGlassHeaderItem } from "../native-glass-header-items";
 
 const TAB_TITLES = WORKSPACE_TAB_LABELS;
@@ -123,6 +124,7 @@ function WorkspaceRootContent() {
   // Settings is a workspace tab too; its list takes the place of the selected tab's.
   const settingsOpen = workspace.settingsOpen;
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const workspaceBackItems = useHaloWorkspaceBackHeaderItems(state.selectedTab, settingsOpen);
   const renderHeaderTitle = () => (
     <WorkspaceRootTitle
       columnWidth={width}
@@ -186,18 +188,20 @@ function WorkspaceRootContent() {
               ? { headerSearchBarOptions: undefined, unstable_headerRightItems: () => [] }
               : {}),
             unstable_headerLeftItems: () =>
-              drawer
-                ? [
-                    withNativeGlassHeaderItem({
-                      type: "button",
-                      identifier: "phone-workspace-drawer",
-                      accessibilityLabel: gt`Show sidebar`,
-                      label: gt`Show sidebar`,
-                      icon: { type: "sfSymbol", name: "line.3.horizontal" },
-                      onPress: drawer.open,
-                    }),
-                  ]
-                : [],
+              workspaceBackItems.length > 0
+                ? workspaceBackItems
+                : drawer
+                  ? [
+                      withNativeGlassHeaderItem({
+                        type: "button",
+                        identifier: "phone-workspace-drawer",
+                        accessibilityLabel: gt`Show sidebar`,
+                        label: gt`Show sidebar`,
+                        icon: { type: "sfSymbol", name: "line.3.horizontal" },
+                        onPress: drawer.open,
+                      }),
+                    ]
+                  : [],
             // Beside a detail column the tab bar names the tab and the detail header the page,
             // so the sidebar keeps the brand.
             headerTitle:

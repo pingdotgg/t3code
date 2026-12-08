@@ -528,7 +528,10 @@ function RootStackLayout(props: {
         ({ name }) =>
           name === "SettingsProjectOverview" ||
           name === "SettingsScheduledTasks" ||
-          name === "SettingsEnvironments",
+          name === "SettingsEnvironments" ||
+          name === "SettingsPermissions" ||
+          name === "SettingsEnvironmentSourceControl" ||
+          name === "SettingsWorktrees",
       ));
   // The flow follows the draft route even while a pushed Thread covers it, so
   // its state lives exactly as long as the route.
