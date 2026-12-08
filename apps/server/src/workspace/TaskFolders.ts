@@ -548,7 +548,10 @@ const make = Effect.gen(function* () {
     fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
   // For comparing only: macOS opens either Unicode form of a name, and Git on macOS writes NFC
   // (core.precomposeunicode) while the project path can arrive as NFD. realpath keeps both forms.
-  const comparable = (target: string) => real(target).pipe(Effect.map((p) => p.normalize("NFC")));
+  // Elsewhere the two forms name different folders.
+  const unicodeForm = (target: string) =>
+    hostPlatform === "darwin" ? target.normalize("NFC") : target;
+  const comparable = (target: string) => real(target).pipe(Effect.map(unicodeForm));
 
   /** Where a folder's `.git` file points, or null when `.git` is a directory or absent. */
   const gitDirPointer = Effect.fnUntraced(function* (folder: string) {
@@ -581,7 +584,7 @@ const make = Effect.gen(function* () {
     if (
       !isWithinRoot(
         path,
-        realResolved.normalize("NFC"),
+        unicodeForm(realResolved),
         path.join(yield* comparable(yield* commonGitDir(checkout.repositoryPath)), "worktrees"),
       )
     )
