@@ -9655,6 +9655,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           )!;
           const sessionId = ProviderSessionId.make(`${threadId}:session`);
           yield* (yield* EventSink.EventSinkV2).write({
+            commandId: CommandId.make(`command:runtime-reconcile:${threadId}:background-fixture`),
             events: [
               {
                 id: EventId.make(`${threadId}:background-session`),
