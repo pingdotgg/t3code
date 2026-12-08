@@ -6876,15 +6876,39 @@ describe("AcpAdapterV2", () => {
   );
 
   it.effect.each([
-    { label: "a command that keeps reporting", kind: "execute", reports: true },
-    { label: "a tool that is not a command", kind: "read", reports: false },
-  ] as const)("keeps holding the inactivity timeout for $label", ({ kind, reports }) =>
+    { label: "a command that keeps reporting", kind: "execute", reports: true, beside: false },
+    { label: "a tool that is not a command", kind: "read", reports: false, beside: false },
+    { label: "a tool beside a silent command", kind: "execute", reports: false, beside: true },
+  ] as const)("keeps holding the inactivity timeout for $label", ({ kind, reports, beside }) =>
     Effect.gen(function* () {
       const harness = yield* makePromptInactivityHarness({
         environment: () => ({ T3_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: kind }),
         postSettleCommandHold: silentCommandHold,
       });
       yield* startTrackedTool(harness);
+      if (beside) {
+        const running = yield* harness.runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === "beside-tool" &&
+              event.turnItem.status === "running",
+          ),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* harness.emitUpdate({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "beside-tool",
+            title: "Read notes.md",
+            kind: "read",
+            status: "in_progress",
+          },
+        });
+        yield* Fiber.join(running);
+      }
       for (const minute of [20, 40, 60]) {
         yield* TestClock.adjust("20 minutes");
         if (reports) {
@@ -6901,6 +6925,37 @@ describe("AcpAdapterV2", () => {
       }
       assert.isTrue(yield* harness.nextTurnRejected(2));
       assert.lengthOf(harness.natives, 1);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("does not count host sleep toward a silent command's hold", () =>
+    Effect.gen(function* () {
+      const testClock = yield* TestClock.testClockWith(Effect.succeed);
+      const awake = yield* Latch.make(true);
+      // macOS and Windows timers count sleep and fire on the first tick after wake.
+      const hostClock: TestClock.TestClock = {
+        ...testClock,
+        sleep: (duration) => testClock.sleep(duration).pipe(Effect.andThen(awake.await)),
+      };
+      yield* Effect.gen(function* () {
+        const harness = yield* makePromptInactivityHarness({
+          environment: (runtimeOrdinal) =>
+            runtimeOrdinal === 1 ? { T3_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: "execute" } : {},
+          postSettleCommandHold: silentCommandHold,
+        });
+        yield* startTrackedTool(harness);
+        yield* TestClock.adjust("5 minutes");
+        yield* awake.close;
+        yield* TestClock.adjust("2 hours");
+        yield* awake.open;
+        yield* TestClock.adjust(Duration.millis(30 * 60_000 - 1));
+        assert.isTrue(yield* harness.nextTurnRejected(2));
+
+        yield* TestClock.adjust("2 minutes");
+        const [silent] = yield* harness.terminals(1);
+        assert.equal(silent?.status, "failed");
+        assert.include(silent?.failure?.message, "30 minutes");
+      }).pipe(Effect.provideService(Clock.Clock, hostClock));
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
