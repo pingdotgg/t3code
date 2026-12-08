@@ -506,6 +506,7 @@ export const CodexDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
+      customHomePath: homeLayout.effectiveHomePath,
       snapshot,
       snapshotForCwd,
       consumeResetCredit,

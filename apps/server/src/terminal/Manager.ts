@@ -94,6 +94,11 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import { HOST_RUNTIME_KEY } from "../projectRuntimes/runtimeExec.ts";
+import {
+  RuntimeTerminal,
+  type RuntimeTerminalHandle,
+} from "../projectRuntimes/terminal/RuntimeTerminal.ts";
 
 export {
   TerminalCwdError,
@@ -152,6 +157,8 @@ const TERMINAL_ENV_BLOCKLIST = new Set([
   "ZELLIJ_PANE_ID",
 ]);
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+// The old shell is hung up right after, so its listeners see the exit a hangup would report.
+const RESTART_EXIT: PtyAdapter.PtyExitEvent = { exitCode: 129, signal: 1 };
 const MAX_TERMINAL_LABEL_LENGTH = 128;
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
@@ -273,6 +280,16 @@ export class TerminalManager extends Context.Service<
 
     readonly hasActiveSubprocess: (input: { readonly threadId: string }) => Effect.Effect<boolean>;
 
+    /**
+     * Restarts the thread's running terminals in its new folder when the move changed the runtime
+     * they run in. Each one reports its exit before it restarts.
+     */
+    readonly restartForWorkspaceMove: (input: {
+      readonly threadId: string;
+      readonly cwd: string;
+      readonly worktreePath: string | null;
+    }) => Effect.Effect<void>;
+
     readonly subscribe: (
       listener: (event: TerminalEvent) => Effect.Effect<void>,
       registerCleanup?: (stop: () => void) => void,
@@ -366,6 +383,8 @@ interface TerminalSessionState {
   rows: number;
   process: PtyAdapter.PtyProcess | null;
   shell: string | null;
+  runtime: RuntimeTerminalHandle | null;
+  runtimeKey: string;
   unsubscribeData: (() => void) | null;
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
@@ -376,6 +395,12 @@ interface TerminalSessionState {
   stopOnSettle: boolean;
   startupError: string | null;
 }
+
+// A runtime session's pid is the exec client on the host; its shell and jobs live in the runtime.
+const hasInspectablePid = (
+  session: TerminalSessionState,
+): session is TerminalSessionState & { pid: number } =>
+  session.status === "running" && Number.isInteger(session.pid) && session.runtime === null;
 
 interface TerminalGrid {
   readonly cols: number;
@@ -418,6 +443,7 @@ type DrainProcessEventAction =
       sequence: number;
       exitCode: number | null;
       exitSignal: number | null;
+      error: string | null;
     };
 
 interface TerminalManagerState {
@@ -1981,6 +2007,7 @@ interface TerminalManagerOptions {
     ProviderInstanceTerminalEnvironment,
     TerminalProviderInstanceNotFoundError | TerminalProviderEnvironmentError
   >;
+  runtimeTerminal?: RuntimeTerminal["Service"];
 }
 
 interface ProviderInstanceTerminalEnvironment {
@@ -2066,6 +2093,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const path = yield* Path.Path;
+  const runtimeTerminal = yield* RuntimeTerminal;
   const resolveProviderInstanceEnvironment = Effect.fn(
     "terminal.resolveProviderInstanceEnvironment",
   )((rawProviderInstanceId: string, env: Record<string, string> | undefined) =>
@@ -2090,6 +2118,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
     registerTerminalProcesses: portDiscovery.registerTerminalProcesses,
     unregisterTerminal: portDiscovery.unregisterTerminal,
     resolveProviderInstanceEnvironment,
+    runtimeTerminal,
   });
 });
 
@@ -3164,7 +3193,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.pid = null;
         session.hasRunningSubprocess = false;
         session.childCommandLabel = null;
-        session.status = "exited";
+        const runtimeFailure = session.runtime?.failureMessage(nextEvent.event.exitCode) ?? null;
+        session.status = runtimeFailure === null ? "exited" : "error";
+        if (runtimeFailure !== null) session.startupError = runtimeFailure;
         session.pendingHistoryControlSequence = "";
         session.pendingProcessEvents = [];
         session.pendingProcessEventIndex = 0;
@@ -3185,6 +3216,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           sequence: eventStamp.sequence,
           exitCode: session.exitCode,
           exitSignal: session.exitSignal,
+          error: runtimeFailure,
         } as const;
       });
 
@@ -3212,14 +3244,24 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         threadId: action.threadId,
         terminalId: action.terminalId,
       });
-      yield* publishEvent({
-        type: "exited",
-        threadId: action.threadId,
-        terminalId: action.terminalId,
-        sequence: action.sequence,
-        exitCode: action.exitCode,
-        exitSignal: action.exitSignal,
-      });
+      yield* publishEvent(
+        action.error === null
+          ? {
+              type: "exited",
+              threadId: action.threadId,
+              terminalId: action.terminalId,
+              sequence: action.sequence,
+              exitCode: action.exitCode,
+              exitSignal: action.exitSignal,
+            }
+          : {
+              type: "error",
+              threadId: action.threadId,
+              terminalId: action.terminalId,
+              sequence: action.sequence,
+              message: action.error,
+            },
+      );
       yield* evictInactiveSessionsIfNeeded();
       return;
     }
@@ -3365,6 +3407,43 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     );
   });
 
+  const spawnTerminal = Effect.fn("terminal.spawnTerminal")(function* (
+    shellCandidates: ReadonlyArray<ShellCandidate>,
+    spawnEnv: NodeJS.ProcessEnv,
+    session: TerminalSessionState,
+  ) {
+    if (options.runtimeTerminal !== undefined) {
+      const launched = yield* options.runtimeTerminal.launch({
+        threadId: session.threadId,
+        cwd: session.cwd,
+        worktreePath: session.worktreePath,
+        cols: session.cols,
+        rows: session.rows,
+        env: createTerminalSpawnEnv(
+          {},
+          session.runtimeEnv,
+          session.runtimeUnsetEnv,
+          platform,
+          yield* HostProcess.HomeDirectory,
+          session.threadId,
+        ),
+        hostEnv: spawnEnv,
+        spawn: options.ptyAdapter.spawn,
+      });
+      if (Option.isSome(launched)) return launched.value;
+    }
+    return {
+      ...(yield* trySpawn(shellCandidates, spawnEnv, session)),
+      handle: null,
+      runtimeKey: HOST_RUNTIME_KEY,
+    };
+  });
+
+  const runtimeKeyFor = (threadId: string, cwd: string) =>
+    options.runtimeTerminal === undefined
+      ? Effect.succeed(HOST_RUNTIME_KEY)
+      : options.runtimeTerminal.runtimeKey({ threadId, cwd });
+
   const startSession = Effect.fn("terminal.startSession")(function* (
     session: TerminalSessionState,
     input: TerminalStartInput,
@@ -3456,7 +3535,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 }
               }
             }
-            const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
+            const spawnResult = yield* spawnTerminal(shellCandidates, terminalEnv, session);
             ptyProcess = spawnResult.process;
             startedShell = spawnResult.shellLabel;
 
@@ -3470,6 +3549,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             yield* modifyManagerState((state) => {
               session.process = ptyProcess;
               session.shell = spawnResult.shell;
+              session.runtime = spawnResult.handle;
+              session.runtimeKey = spawnResult.runtimeKey;
               session.pid = processPid;
               session.status = "running";
               // onExit may replay an exit immediately; accept it before subscribing.
@@ -3628,10 +3709,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const pollSubprocessActivity = Effect.fn("terminal.pollSubprocessActivity")(function* () {
     const state = yield* readManagerState;
     const runningSessions = [...state.sessions.values()]
-      .filter(
-        (session): session is TerminalSessionState & { pid: number } =>
-          session.status === "running" && Number.isInteger(session.pid),
-      )
+      .filter(hasInspectablePid)
       .map((session) => ({
         session,
         terminalPid: session.pid,
@@ -3888,6 +3966,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         rows,
         process: null,
         shell: null,
+        runtime: null,
+        runtimeKey: HOST_RUNTIME_KEY,
         unsubscribeData: null,
         unsubscribeExit: null,
         hasRunningSubprocess: false,
@@ -3938,7 +4018,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const launchContextChanged =
       liveSession.cwd !== input.cwd ||
       runtimeEnvChanged ||
-      liveSession.worktreePath !== nextWorktreePath;
+      liveSession.worktreePath !== nextWorktreePath ||
+      (liveSession.process !== null &&
+        (yield* runtimeKeyFor(liveSession.threadId, input.cwd).pipe(
+          Effect.orElseSucceed(() => liveSession.runtimeKey),
+        )) !== liveSession.runtimeKey);
 
     if (launchContextChanged) {
       yield* stopProcess(liveSession);
@@ -4017,6 +4101,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (session.status !== "running" || session.shell === null) {
       return yield* new TerminalNotRunningError(input);
     }
+    if (session.runtime !== null) return yield* session.runtime.shell;
     return session.shell;
   });
 
@@ -4738,8 +4823,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       Effect.gen(function* () {
         const running = (yield* sessionsForThread(input.threadId)).filter(
           (session): session is TerminalSessionState & { pid: number } =>
-            session.status === "running" &&
-            Number.isInteger(session.pid) &&
+            hasInspectablePid(session) &&
             (input.terminalId === undefined || session.terminalId === input.terminalId),
         );
         if (running.length === 0) return;
@@ -4791,13 +4875,76 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     yield* closeIdle(input);
   });
 
+  // A stop drops queued output and reports no exit, so a script watching this terminal would hang.
+  const endForRestart = Effect.fn("terminal.endForRestart")(function* (
+    session: TerminalSessionState,
+  ) {
+    const { process, pid } = session;
+    if (process === null || pid === null || session.status !== "running") return;
+    const ended = yield* Deferred.make<void>();
+    const stopListening = yield* subscribe((event) =>
+      event.threadId === session.threadId &&
+      event.terminalId === session.terminalId &&
+      (event.type === "exited" || event.type === "error")
+        ? Deferred.succeed(ended, undefined).pipe(Effect.asVoid)
+        : Effect.void,
+    );
+    yield* Effect.gen(function* () {
+      if (enqueueProcessEvent(session, pid, { type: "exit", event: RESTART_EXIT })) {
+        yield* drainProcessEvents(session, pid);
+      }
+      yield* Deferred.await(ended);
+    }).pipe(Effect.ensuring(Effect.sync(stopListening)));
+    yield* startKillEscalation(process, session.threadId, session.terminalId);
+  });
+
+  const restartForWorkspaceMove: TerminalManager["Service"]["restartForWorkspaceMove"] = (input) =>
+    withThreadLock(
+      input.threadId,
+      Effect.gen(function* () {
+        const running = (yield* sessionsForThread(input.threadId)).filter(
+          (session) => session.process !== null,
+        );
+        if (running.length === 0) return;
+        const runtimeKey = yield* runtimeKeyFor(input.threadId, input.cwd);
+        for (const session of running) {
+          if (session.runtimeKey === runtimeKey) continue;
+          reservedSessions.add(session);
+          yield* withTerminalLease(
+            path.resolve(input.worktreePath ?? input.cwd),
+            endForRestart(session).pipe(
+              Effect.andThen(
+                startSession(
+                  session,
+                  {
+                    cwd: input.cwd,
+                    worktreePath: input.worktreePath,
+                    cols: session.cols,
+                    rows: session.rows,
+                  },
+                  "restarted",
+                ),
+              ),
+            ),
+          ).pipe(Effect.ensuring(Effect.sync(() => reservedSessions.delete(session))));
+        }
+      }),
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("failed to restart terminals after a workspace move", {
+          threadId: input.threadId,
+          error: error.message,
+        }),
+      ),
+    );
+
   const hasActiveSubprocess = Effect.fn("terminal.hasActiveSubprocess")(function* (input: {
     readonly threadId: string;
   }) {
     // Settling closes stopOnSettle sessions, so their work must not hold settlement back.
     const running = (yield* sessionsForThread(input.threadId)).filter(
       (session): session is TerminalSessionState & { pid: number } =>
-        session.status === "running" && Number.isInteger(session.pid) && !session.stopOnSettle,
+        hasInspectablePid(session) && !session.stopOnSettle,
     );
     if (running.length === 0) return false;
     const { inspector } = yield* acquireSubprocessInspector(
@@ -4829,6 +4976,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     closeIdle,
     closeOnSettle,
     hasActiveSubprocess,
+    restartForWorkspaceMove,
     subscribe,
     listMetadata,
     subscribeMetadata,

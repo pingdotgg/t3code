@@ -51,6 +51,10 @@ import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { resolveSpawnCommand, runsGitWithoutConsole } from "@t3tools/shared/shell";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
+import {
+  runtimeGitFailureDetail,
+  runtimeGitTempDirectory,
+} from "../projectRuntimes/git/RuntimeGitRouter.ts";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
@@ -905,6 +909,7 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const traceFilePath = yield* fs.makeTempFileScoped({
+    directory: yield* runtimeGitTempDirectory(input.cwd),
     prefix: `t3code-git-trace2-${process.pid}-`,
     suffix: ".json",
   });
@@ -1416,7 +1421,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* fileSystem.chmod(file, 0o755);
     });
     const write = Effect.gen(function* () {
-      const parent = path.join(stateDir, "push-hooks");
+      const parent = path.join(
+        (yield* runtimeGitTempDirectory(input.cwd)) ?? stateDir,
+        "push-hooks",
+      );
       yield* fileSystem.makeDirectory(parent, { recursive: true });
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         directory: parent,
@@ -1565,7 +1573,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const spawnError = (cause: unknown) =>
           new GitCommandError({
             ...gitCommandContext(commandInput),
-            detail: "Failed to spawn Git process.",
+            detail: runtimeGitFailureDetail(cause) ?? "Failed to spawn Git process.",
             cause,
           });
         // cmd wrappers truncate multiline commits; leave git.cmd handling to Node lookup.
@@ -1611,7 +1619,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 (cause) =>
                   new GitCommandError({
                     ...gitCommandContext(commandInput),
-                    detail: "Failed to read Git process exit code.",
+                    detail:
+                      runtimeGitFailureDetail(cause) ?? "Failed to read Git process exit code.",
                     cause,
                   }),
               ),
@@ -4585,6 +4594,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const physicalCwd = yield* fileSystem.realPath(cwd);
           const indexPath = path.resolve(physicalCwd, indexValue.trim());
           const directory = yield* fileSystem.makeTempDirectoryScoped({
+            directory: yield* runtimeGitTempDirectory(cwd),
             prefix: "t3code-commit-index-",
           });
           const tempIndexPath = path.join(directory, "index");
@@ -5788,8 +5798,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // The pathspec excludes every other entry, so an index holding only the added paths diffs
     // the same as a copy of the real one. Git reads the missing file as an empty index.
     const tempIndexPath = isolated
-      ? path.join(yield* fileSystem.makeTempDirectoryScoped({ prefix }), "index")
-      : yield* fileSystem.makeTempFileScoped({ prefix });
+      ? path.join(
+          yield* fileSystem.makeTempDirectoryScoped({
+            directory: yield* runtimeGitTempDirectory(cwd),
+            prefix,
+          }),
+          "index",
+        )
+      : yield* fileSystem.makeTempFileScoped({
+          directory: yield* runtimeGitTempDirectory(cwd),
+          prefix,
+        });
     const env = { GIT_INDEX_FILE: tempIndexPath } satisfies NodeJS.ProcessEnv;
     const tempIndexConfig = [
       ...gitConfigArgs,

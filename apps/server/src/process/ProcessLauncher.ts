@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import { decorateContext } from "../projectRuntimes/git/GitRuntimeSpawner.ts";
 import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
 
 /**
@@ -69,6 +70,6 @@ const make = Effect.fn("ProcessLauncher.make")(function* (responseTimeout?: Dura
  * The server's one spawner: memoized, so every build site shares a single launcher. The provided
  * spawner stays the fallback when the launcher cannot start.
  */
-export const layerServer = Layer.effectContext(make()).pipe(
+export const layerServer = Layer.effectContext(make().pipe(Effect.map(decorateContext))).pipe(
   Layer.provide(NonBlockingSpawner.layer),
 );

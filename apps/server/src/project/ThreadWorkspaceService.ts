@@ -24,7 +24,9 @@ import {
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
+import { makeFindOwningProject } from "./owningProject.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceError>()(
@@ -60,7 +62,14 @@ export class ThreadWorkspaceService extends Context.Service<
       readonly threadId: ThreadId;
       readonly target: ThreadWorkspaceDestination;
     }) => Effect.Effect<
-      { readonly projectId: ProjectId; readonly cwd: string },
+      {
+        readonly projectId: ProjectId;
+        readonly cwd: string;
+        /** Set when a directory move joined the project that owns the directory. */
+        readonly adoptedProjectId?: ProjectId;
+        /** Set when the directory belongs to an archived project, so the thread stayed put. */
+        readonly archivedOwnerProjectId?: ProjectId;
+      },
       ThreadWorkspaceError
     >;
     /**
@@ -78,6 +87,8 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+  const terminals = yield* TerminalManager.TerminalManager;
+  const findOwningProject = yield* makeFindOwningProject;
   const random = yield* SecureRandom.SecureRandom;
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -154,6 +165,11 @@ const make = Effect.gen(function* () {
               projectId,
             })
             .pipe(Effect.mapError(fail(`Could not move "${candidate.title}". Try again.`)));
+          yield* terminals.restartForWorkspaceMove({
+            threadId: candidate.id,
+            cwd: folder,
+            worktreePath: null,
+          });
         }
         return { projectId };
       }),
@@ -222,25 +238,6 @@ const make = Effect.gen(function* () {
               : "This thread is still saving a checkpoint. Try again after it finishes.",
         });
       }
-      const projectId =
-        target.type === "scratch"
-          ? (yield* managedFolders.ensureScratchProject.pipe(
-              Effect.mapError(fail("Could not open No project.")),
-            )).projectId
-          : target.type === "project"
-            ? target.projectId
-            : thread.projectId;
-      const project = Option.getOrUndefined(
-        yield* projects
-          .getById(projectId)
-          .pipe(Effect.mapError(fail("Could not read the project."))),
-      );
-      if (project === undefined || project.archivedAt != null) {
-        return yield* new ThreadWorkspaceError({
-          reason: "The destination project is unavailable.",
-        });
-      }
-      const isScratch = yield* managedFolders.isScratchProject(projectId);
       const directoryTarget =
         target.type === "directory" || target.type === "project-directory"
           ? {
@@ -253,6 +250,51 @@ const make = Effect.gen(function* () {
           reason: "Enter an absolute path on the thread's machine.",
         });
       }
+      const directory =
+        directoryTarget?.type === "directory"
+          ? yield* fileSystem
+              .realPath(directoryTarget.path)
+              .pipe(
+                Effect.mapError(
+                  fail(`The destination directory is unavailable: ${directoryTarget.path}`),
+                ),
+              )
+          : null;
+      const findProject = (id: ProjectId) =>
+        projects
+          .getById(id)
+          .pipe(
+            Effect.map(Option.getOrUndefined),
+            Effect.mapError(fail("Could not read the project.")),
+          );
+      const activeProject = (id: ProjectId) =>
+        findProject(id).pipe(
+          Effect.map((found) => (found?.archivedAt == null ? found : undefined)),
+        );
+      const owner = directory === null ? undefined : yield* findOwningProject(directory);
+      const owningProject =
+        owner === undefined || owner.projectId === thread.projectId
+          ? undefined
+          : yield* findProject(owner.projectId);
+      // An archived owner would make the move fail, so the thread stays in its project instead.
+      const adopted = owningProject?.archivedAt == null ? owningProject : undefined;
+      const archivedOwnerProjectId =
+        owningProject?.archivedAt == null ? undefined : owningProject.id;
+      const projectId =
+        target.type === "scratch"
+          ? (yield* managedFolders.ensureScratchProject.pipe(
+              Effect.mapError(fail("Could not open No project.")),
+            )).projectId
+          : target.type === "project"
+            ? target.projectId
+            : (adopted?.id ?? thread.projectId);
+      const project = adopted ?? (yield* activeProject(projectId));
+      if (project === undefined) {
+        return yield* new ThreadWorkspaceError({
+          reason: "The destination project is unavailable.",
+        });
+      }
+      const isScratch = yield* managedFolders.isScratchProject(projectId);
       if (directoryTarget?.type === "project-directory") {
         if (isScratch || thread.worktreePath !== null) {
           return yield* new ThreadWorkspaceError({
@@ -320,19 +362,16 @@ const make = Effect.gen(function* () {
                 }),
               ),
             );
+          yield* terminals.restartForWorkspaceMove({
+            threadId: candidate.id,
+            cwd: repaired.workspaceRoot,
+            worktreePath: null,
+          });
         }
         return { projectId, cwd: repaired.workspaceRoot };
       }
       const worktreePath = yield* Effect.gen(function* () {
-        if (directoryTarget?.type === "directory") {
-          return yield* fileSystem
-            .realPath(directoryTarget.path)
-            .pipe(
-              Effect.mapError(
-                fail(`The destination directory is unavailable: ${directoryTarget.path}`),
-              ),
-            );
-        }
+        if (directory !== null) return directory;
         if (!isScratch) return null;
         if (thread.projectId === projectId && thread.worktreePath !== null) {
           const worktreePath = thread.worktreePath;
@@ -387,7 +426,14 @@ const make = Effect.gen(function* () {
             );
         }),
       );
-      return { projectId, cwd: worktreePath ?? project.workspaceRoot };
+      const cwd = worktreePath ?? project.workspaceRoot;
+      yield* terminals.restartForWorkspaceMove({ threadId, cwd, worktreePath });
+      return {
+        projectId,
+        cwd,
+        ...(adopted === undefined ? {} : { adoptedProjectId: adopted.id }),
+        ...(archivedOwnerProjectId === undefined ? {} : { archivedOwnerProjectId }),
+      };
     },
     (effect, input) => moves.withLock(input.threadId, effect),
   );

@@ -404,6 +404,51 @@ it.effect("hands out a link code or a guest link only within what the session it
   }).pipe(Effect.scoped),
 );
 
+it.effect(
+  "runs a runtime check only for a session that may write settings and manage providers",
+  () =>
+    Effect.gen(function* () {
+      const tags = [WS_METHODS.serverCheckProjectRuntime, WS_METHODS.serverDetectProjectRuntime];
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tags)[number]> =>
+            !(tags as ReadonlyArray<string>).includes(tag),
+        ),
+      );
+      const handlers = group.toLayer({
+        [WS_METHODS.serverCheckProjectRuntime]: () =>
+          Effect.succeed({ status: { _tag: "Running" as const } }),
+        [WS_METHODS.serverDetectProjectRuntime]: () => Effect.succeed({ _tag: "NoMatch" as const }),
+      });
+      const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+        RpcTest.makeClient(group).pipe(
+          Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+        );
+      const check = {
+        runtimeId: "dev" as never,
+        projectId: ProjectId.make("project-a"),
+        checkPaths: false,
+      };
+
+      const settingsOnly = yield* clientWith([AuthSettingsWriteScope]);
+      expect(
+        yield* settingsOnly[WS_METHODS.serverCheckProjectRuntime](check).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+
+      const both = yield* clientWith([AuthSettingsWriteScope, AuthProvidersManageScope]);
+      expect((yield* both[WS_METHODS.serverCheckProjectRuntime](check)).status._tag).toBe(
+        "Running",
+      );
+
+      const reader = yield* clientWith([AuthOrchestrationReadScope]);
+      expect(
+        (yield* reader[WS_METHODS.serverDetectProjectRuntime]({
+          projectId: ProjectId.make("project-a"),
+        }))._tag,
+      ).toBe("NoMatch");
+    }).pipe(Effect.scoped),
+);
+
 describe("settings mutation authorization", () => {
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(

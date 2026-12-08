@@ -4,7 +4,9 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type ManagedPolicyDocument,
   ModelSelection,
+  PROJECT_RUNTIME_PRESETS,
   ProjectId,
+  ProjectRuntimeId,
   ProjectScript,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -48,6 +50,9 @@ const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
     Schema.Struct({ ...UsageLimitSourceConfig.fields, kind: Schema.Literal("cliproxy") }),
   ),
 );
+
+const devRuntime = PROJECT_RUNTIME_PRESETS.find((preset) => preset.id === "dev")!.runtime;
+const devRuntimeId = ProjectRuntimeId.make("dev");
 
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings));
@@ -313,6 +318,67 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         });
         assert.equal(edited.observability.otlpTracesUrl, "https://otel.example/v1/traces");
       }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("never sends a runtime variable's value to a client", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const saved = yield* serverSettings.updateSettings({
+        runtimes: {
+          [devRuntimeId]: { ...devRuntime, env: { API_TOKEN: "runtime-secret-token", EMPTY: "" } },
+        },
+      });
+
+      for (const secretReferences of [true, false]) {
+        const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+          secretReferences,
+        });
+        assert.notInclude(JSON.stringify(client), "runtime-secret-token");
+        assert.deepEqual(client.runtimes?.[devRuntimeId]?.env, {
+          API_TOKEN: SECRET_REDACTED,
+          EMPTY: "",
+        });
+      }
+      const forServer = yield* serverSettings.getSettings;
+      assert.equal(forServer.runtimes?.[devRuntimeId]?.env?.API_TOKEN, "runtime-secret-token");
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("a runtime saved back from a client keeps redacted values and applies its edits", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const saved = yield* serverSettings.updateSettings({
+        runtimes: {
+          [devRuntimeId]: {
+            ...devRuntime,
+            env: { KEEP: "keep-secret", CHANGE: "old-secret", REMOVE: "remove-secret" },
+          },
+        },
+      });
+      const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+        secretReferences: true,
+      });
+      const shown = client.runtimes?.[devRuntimeId];
+      assert.isDefined(shown);
+      if (shown === undefined) return;
+
+      const { REMOVE: _removed, ...kept } = shown.env ?? {};
+      const edited = yield* serverSettings.updateSettings({
+        runtimes: {
+          [devRuntimeId]: {
+            ...shown,
+            env: { ...kept, CHANGE: "new-value", UNSAVED: SECRET_REDACTED },
+          },
+        },
+      });
+
+      const expected = { KEEP: "keep-secret", CHANGE: "new-value" };
+      assert.deepEqual(edited.runtimes?.[devRuntimeId]?.env, expected);
+      const onDisk = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
+      assert.deepEqual(onDisk.runtimes?.[devRuntimeId]?.env, expected);
+    }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("keeps an external settings edit that the watcher has not reloaded yet", () =>

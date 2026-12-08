@@ -36,6 +36,7 @@ import {
   reconcileOptimisticUserMessages,
 } from "./chat/optimisticUserMessages";
 import { useTimelineRewind } from "./chat/useTimelineRewind";
+import { useRuntimeTabOffer } from "./runtime/useRuntimeTabOffer";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
@@ -60,7 +61,7 @@ import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
+import type { RunId, UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
@@ -115,6 +116,7 @@ import {
   pendingProviderStartup,
   deriveThreadStructureRuntime,
   limitRecoveryOwnsSnooze,
+  runtimeRetryRunId,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   resolveWorkflowOpening,
@@ -3263,6 +3265,7 @@ export default function ChatView(props: ChatViewProps) {
     (citation: AssistantCitation) =>
       void sideChat.openDraft(formatAssistantCitationForComposer(citation)),
   );
+  const addRuntimeSurface = useRuntimeTabOffer(activeThreadRef, activeProject);
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
@@ -3435,6 +3438,16 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
+  const runtimeFailureRunId =
+    isServerThread && serverProjection !== null ? runtimeRetryRunId(serverProjection) : null;
+  const retryableTimelineRunIds =
+    runtimeFailureRunId === null
+      ? retryableWorkspacePreparationRunIds
+      : new Set([...retryableWorkspacePreparationRunIds, runtimeFailureRunId]);
+  const onRetryTimelineRunStable = useStableCallback((runId: RunId) => {
+    if (runId === runtimeFailureRunId) void onResume();
+    else onRetryWorkspacePreparationStable(runId);
+  });
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Read from the projection the footer renders, so the scroll below sees the new message.
   const pendingGuestMessageIds =
@@ -4007,8 +4020,8 @@ export default function ChatView(props: ChatViewProps) {
                   }
                   worktreeSetup={worktreeSetup}
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
-                  retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
-                  onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
+                  retryableWorkspacePreparationRunIds={retryableTimelineRunIds}
+                  onRetryWorkspacePreparation={onRetryTimelineRunStable}
                   {...(draftId
                     ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                     : {})}
@@ -4611,6 +4624,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+          onAddRuntime={addRuntimeSurface}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={diffAvailable}

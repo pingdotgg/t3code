@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 
 import type { VcsDriverKind, VcsError, VcsRepositoryIdentity } from "@t3tools/contracts";
 import { VcsUnsupportedOperationError } from "@t3tools/contracts";
+import { runsGitInRuntime } from "../projectRuntimes/git/RuntimeGitRouter.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
@@ -87,12 +88,17 @@ export const make = Effect.gen(function* () {
     cwd: string,
   ) {
     // Status, review and source control show a repository Git cannot read as none at all.
-    // Checkpoints need the failure, so CheckpointStore asks the driver directly.
+    // Checkpoints need the failure, so CheckpointStore asks the driver directly. In a runtime the
+    // failure is usually the runtime's, and reading it as no repository would offer to init one.
     const repository = yield* driver.detectRepository(cwd).pipe(
       Effect.catchTags({
         VcsProcessExitError: (error) =>
           error.operation === GitVcsDriver.WORK_TREE_PROBE_OPERATION
-            ? Effect.succeed(null)
+            ? runsGitInRuntime(cwd).pipe(
+                Effect.flatMap((inRuntime) =>
+                  inRuntime ? Effect.fail(error) : Effect.succeed(null),
+                ),
+              )
             : Effect.fail(error),
       }),
     );

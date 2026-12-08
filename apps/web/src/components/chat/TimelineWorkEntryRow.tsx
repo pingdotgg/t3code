@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  isProjectRuntimeFailureCode,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -493,7 +494,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     const retryRunId =
       item.runId !== null &&
       retryableWorkspacePreparationRunIds.has(item.runId) &&
-      item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE
+      (item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE ||
+        isProjectRuntimeFailureCode(item.failure.code))
         ? item.runId
         : null;
     return (

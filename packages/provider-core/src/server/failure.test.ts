@@ -18,6 +18,7 @@ import {
   knownProviderFailureMessage,
   makeProviderFailure,
   makeProviderFailureTurnItem,
+  runtimeFailureIn,
   MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
   ContextHandoffBudgetError,
   ContextHandoffBackgroundWorkError,
@@ -284,3 +285,43 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
     assert.equal(firstAttempt.ordinal, 101);
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
+
+it("keeps a runtime error's code and message when providers wrap it", () => {
+  const runtimeError = {
+    _tag: "RuntimePathCheckError",
+    code: "t3_runtime_path_check_failed",
+    message: "The runtime can't see /Users/me/w. Mount it, then Retry.",
+  };
+  const wrapped = new Error("process exited", {
+    cause: { _tag: "ProviderAdapterOpenSessionError", message: "open failed", cause: runtimeError },
+  });
+
+  const failure = makeProviderFailure({ cause: wrapped, class: "provider_error" });
+
+  assert.equal(failure.code, "t3_runtime_path_check_failed");
+  assert.equal(failure.message, runtimeError.message);
+  assert.deepEqual(runtimeFailureIn(wrapped), {
+    code: runtimeError.code,
+    message: runtimeError.message,
+  });
+});
+
+it("leaves causes without a runtime code unchanged", () => {
+  const cause = Object.assign(new Error("no such file"), { code: "ENOENT" });
+
+  assert.equal(makeProviderFailure({ cause, class: "provider_error" }).code, "ENOENT");
+  assert.isUndefined(runtimeFailureIn(cause));
+});
+
+it("derives the shared provider session id per runtime and project root", () => {
+  const providerInstanceId = ProviderInstanceId.make("codex");
+  const host = IdAllocator.derive.providerSession({ providerInstanceId });
+  const inRuntime = (runtimeId: string, projectRoot: string) =>
+    IdAllocator.derive.providerSession({ providerInstanceId, runtime: { runtimeId, projectRoot } });
+
+  assert.equal(host, "provider-session:provider-instance:codex:shared");
+  assert.notEqual(inRuntime("dev", "/w/a"), host);
+  assert.notEqual(inRuntime("dev", "/w/a"), inRuntime("other", "/w/a"));
+  assert.notEqual(inRuntime("dev", "/w/a"), inRuntime("dev", "/w/b"));
+  assert.equal(inRuntime("dev", "/w/a"), inRuntime("dev", "/w/a"));
+});

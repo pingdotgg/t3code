@@ -102,6 +102,16 @@ describe("searchSettings", () => {
     }
   });
 
+  it("registers Runtimes right after Providers in the Agents nav group and in search", () => {
+    const agents = settingsNavGroups(false, false).find((group) =>
+      group.paths.includes("/settings/providers"),
+    );
+    const paths = agents?.paths ?? [];
+    expect(paths[paths.indexOf("/settings/providers") + 1]).toBe("/settings/runtimes");
+    expect(SETTINGS_SECTION_LABELS["/settings/runtimes"]).toBeDefined();
+    expect(searchSettings("devcontainer").map((item) => item.id)).toContain("runtimes");
+  });
+
   it("matches query words across fields and ranks the strongest result first", () => {
     expect(searchSettings("pairing remote", ITEMS).map((item) => item.id)).toEqual([
       "network-access",

@@ -57,10 +57,11 @@ const writeClaudeSession = Effect.fnUntraced(function* (
       content: [{ type: "text", text: "hi" }],
     }),
   ],
+  projectFolder = "-repo",
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const projectDir = path.join(configDir, "projects", "-repo");
+  const projectDir = path.join(configDir, "projects", projectFolder);
   yield* fileSystem.makeDirectory(projectDir, { recursive: true });
   yield* fileSystem.writeFileString(
     path.join(projectDir, `${FORK_SESSION_ID}.jsonl`),
@@ -170,6 +171,72 @@ it.effect("resumes a session whose history exceeds the status-probe output limit
     yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
     assert.equal(querySpy.mock.calls.length, 1);
     assert.equal(querySpy.mock.calls[0]?.[0].options?.resume, FORK_SESSION_ID);
+  }).pipe(Effect.provide(Layer.merge(realQueryRunner, NodeServices.layer))),
+);
+
+// An interrupted turn makes the resume point the last reply, so it shows which transcript was read.
+const interruptedAfter = (replyUuid: string) => [
+  sessionEntry("aaaaaaaa-0000-4000-8000-000000000001", null, { role: "user", content: "hello" }),
+  sessionEntry(replyUuid, "aaaaaaaa-0000-4000-8000-000000000001", {
+    role: "assistant",
+    content: [{ type: "text", text: "hi" }],
+  }),
+  {
+    ...sessionEntry("aaaaaaaa-0000-4000-8000-000000000009", replyUuid, {
+      role: "user",
+      content: "[Request interrupted by user]",
+    }),
+    type: "user",
+  },
+];
+
+const resumeAtFromHistory = (cwd: string) =>
+  Effect.gen(function* () {
+    const querySpy = vi
+      .spyOn(ClaudeSdk, "query")
+      .mockImplementation(() => ({ close: vi.fn() }) as unknown as ClaudeSdk.Query);
+    yield* Effect.addFinalizer(() => Effect.sync(() => querySpy.mockRestore()));
+    const configDir = yield* FileSystem.FileSystem.pipe(
+      Effect.flatMap((fileSystem) =>
+        fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-moved-history-" }),
+      ),
+    );
+    return {
+      configDir,
+      open: Effect.gen(function* () {
+        const runner = yield* ClaudeAgentSdkQueryRunner;
+        const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
+        const session = yield* runner.open({
+          ...resumedMcpQueryInput,
+          resume: true,
+          options: { ...options, cwd, env: { ...process.env, CLAUDE_CONFIG_DIR: configDir } },
+        });
+        yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
+        return querySpy.mock.calls[0]?.[0].options?.resumeSessionAt;
+      }),
+    };
+  });
+
+it.effect("resumes from a transcript left under the cwd the thread had before it moved", () =>
+  Effect.gen(function* () {
+    const { configDir, open } = yield* resumeAtFromHistory("/new-repo");
+    const reply = "aaaaaaaa-0000-4000-8000-000000000002";
+    yield* writeClaudeSession(configDir, interruptedAfter(reply), "-old-repo");
+    assert.equal(yield* open, reply);
+  }).pipe(Effect.provide(Layer.merge(realQueryRunner, NodeServices.layer))),
+);
+
+it.effect("reads the transcript under the thread's cwd before any other copy", () =>
+  Effect.gen(function* () {
+    const { configDir, open } = yield* resumeAtFromHistory("/repo");
+    const reply = "aaaaaaaa-0000-4000-8000-000000000002";
+    yield* writeClaudeSession(
+      configDir,
+      interruptedAfter("aaaaaaaa-0000-4000-8000-000000000003"),
+      "-a-moved",
+    );
+    yield* writeClaudeSession(configDir, interruptedAfter(reply), "-repo");
+    assert.equal(yield* open, reply);
   }).pipe(Effect.provide(Layer.merge(realQueryRunner, NodeServices.layer))),
 );
 

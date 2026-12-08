@@ -36,6 +36,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
+import { RunInRow } from "./RunInRow";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import {
   useScopedSettings,
@@ -358,6 +359,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           {modelRow}
           {fallbackRow}
           {workspaceRow}
+          <RunInRow />
         </>
       ) : category === "general" ? (
         <>

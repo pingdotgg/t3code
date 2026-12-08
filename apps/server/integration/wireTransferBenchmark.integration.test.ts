@@ -180,6 +180,10 @@ import * as PullRequestReviewGuideService from "../src/pullRequest/PullRequestRe
 import * as PullRequestService from "../src/pullRequest/PullRequestService.ts";
 import * as DesktopTelemetryReceiver from "../src/resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as HostResources from "../src/resourceTelemetry/HostResources.ts";
+import * as RuntimePanels from "../src/projectRuntimes/panels/RuntimePanels.ts";
+import * as RuntimeService from "../src/projectRuntimes/RuntimeService.ts";
+// oxlint-disable-next-line t3code/no-layout-command-approval-writes -- Test harness mounts Ws.layer which requires RuntimeStartApprovalWrites.
+import * as RuntimeStartApprovalWrites from "../src/projectRuntimes/RuntimeStartApprovalWrites.ts";
 import * as NativeTelemetryClient from "../src/resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "../src/resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceTelemetry from "../src/resourceTelemetry/ResourceTelemetry.ts";
@@ -307,6 +311,7 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   environmentThemes: true,
   usageLimitSources: true,
   hostPressure: true,
+  runtimeStates: true,
   usageLimitsCommand: true,
   workspaceSnapshotsOnDemand: true,
   providerCatalogsOnDemand: true,
@@ -1335,6 +1340,8 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(DeviceService.DeviceService)({}),
         Layer.mock(EnvironmentTheme.EnvironmentThemeService)({ streamChanges: Stream.never }),
         Layer.mock(HostResources.HostResources)({ pressure: Stream.never }),
+        Layer.mock(RuntimeService.RuntimeService)({ streamStates: Stream.never }),
+        Layer.mock(RuntimePanels.RuntimePanels)({}),
         Layer.mock(McpAppRequests.McpAppRequests)({}),
         Layer.mock(McpSignIn.McpSignIn)({}),
         Layer.mock(ModelManifest.ModelManifest)({}),
@@ -1408,6 +1415,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(TaskFolders.TaskFolders)({}),
         Layer.mock(ThreadWorktreeRestore)({}),
         Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
+        Layer.mock(RuntimeStartApprovalWrites.RuntimeStartApprovalWrites)({}),
         Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
         Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),

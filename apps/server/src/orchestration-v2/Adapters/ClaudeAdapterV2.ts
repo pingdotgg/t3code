@@ -86,6 +86,15 @@ import {
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import {
+  claudeRuntimeSpawn,
+  type ClaudeRuntimeSpawn,
+} from "../../projectRuntimes/sessions/agentLaunch.ts";
+import {
+  RuntimeSessions,
+  runtimeCwd,
+  withRuntimeMcpEndpoint,
+} from "../../projectRuntimes/sessions/RuntimeSessions.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
@@ -101,6 +110,7 @@ import {
 import {
   type AgentFeedbackMode,
   type ChatAttachment,
+  type ProjectRuntimeTarget,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ClaudeSettings,
   TrimmedNonEmptyString,
@@ -852,6 +862,7 @@ export type ClaudeAgentSdkQueryOptions = Omit<
 
 export interface ClaudeAgentSdkQueryOpenInput {
   readonly resume?: true;
+  readonly runtime?: ProjectRuntimeTarget;
   readonly options: ClaudeAgentSdkQueryOptions;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
@@ -1719,6 +1730,7 @@ export const layerQueryRunner: Layer.Layer<
     const path = yield* Path.Path;
     const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
     const agentScope = yield* AgentScope;
+    const runtimeSessions = yield* RuntimeSessions;
     const providerProcesses = yield* ProviderProcesses.ProviderProcesses;
     const platform = yield* HostProcess.Platform;
     const runFork = Effect.runForkWith(yield* Effect.context<never>());
@@ -1861,17 +1873,26 @@ export const layerQueryRunner: Layer.Layer<
       let resumeSessionAt = sdkOptions.resumeSessionAt;
       let endsOnFailedRequest = false;
       if (input.resume && sdkOptions.resume !== undefined) {
-        const messages = yield* runClaudeWorker({
-          method: "getSessionMessages",
-          sessionId: sdkOptions.resume,
-          options: sdkOptions.cwd === undefined ? {} : { dir: sdkOptions.cwd },
-          environment: sdkOptions.env ?? hostEnvironment,
-        }).pipe(
-          Effect.flatMap(decodeClaudeHistoryMessages),
-          Effect.mapError((cause) => queryRunnerError(cause, "getSessionMessages")),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provideService(Path.Path, path),
+        const sessionId = sdkOptions.resume;
+        const readHistory = (options: ForkSessionOptions) =>
+          runClaudeWorker({
+            method: "getSessionMessages",
+            sessionId,
+            options,
+            environment: sdkOptions.env ?? hostEnvironment,
+          }).pipe(
+            Effect.flatMap(decodeClaudeHistoryMessages),
+            Effect.mapError((cause) => queryRunnerError(cause, "getSessionMessages")),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(Path.Path, path),
+          );
+        const inCwd = yield* readHistory(
+          sdkOptions.cwd === undefined ? {} : { dir: runtimeCwd(sdkOptions.cwd, input.runtime) },
         );
+        // A thread moved to another project keeps its transcript under the old cwd;
+        // without `dir` the SDK finds the session by ID in any project folder.
+        const messages =
+          inCwd.length > 0 || sdkOptions.cwd === undefined ? inCwd : yield* readHistory({});
         const boundary =
           resumeSessionAt === undefined
             ? messages.length
@@ -1903,7 +1924,9 @@ export const layerQueryRunner: Layer.Layer<
       // The SDK can prepend a scope wrapper to native binaries; script entries run through node.
       const binaryPath = queryOptions.pathToClaudeCodeExecutable;
       const launch =
-        binaryPath === undefined || CLAUDE_SCRIPT_EXTENSIONS.some((ext) => binaryPath.endsWith(ext))
+        input.runtime !== undefined ||
+        binaryPath === undefined ||
+        CLAUDE_SCRIPT_EXTENSIONS.some((ext) => binaryPath.endsWith(ext))
           ? undefined
           : yield* agentScope.wrap({
               command: binaryPath,
@@ -1934,9 +1957,34 @@ export const layerQueryRunner: Layer.Layer<
         stderrTail = (stderrTail + text).slice(-CLAUDE_STDERR_TAIL_LENGTH);
       };
       let descendants: ReturnType<typeof trackDescendants> | undefined;
+      let runtimeLaunch: ClaudeRuntimeSpawn | undefined;
       const spawnProcess =
         options.spawnClaudeCodeProcess ??
         ((spawnOptions: ClaudeSpawnOptions) => {
+          if (input.runtime !== undefined && platform !== "win32") {
+            let stderrDone = () => {};
+            stderrClosed = new Promise((resolve) => (stderrDone = resolve));
+            runtimeLaunch = claudeRuntimeSpawn({
+              target: input.runtime,
+              spawnOptions,
+              hostLauncherArgCount:
+                (options.executableArgs?.length ?? 0) +
+                (binaryPath !== undefined &&
+                CLAUDE_SCRIPT_EXTENSIONS.some((ext) => binaryPath.endsWith(ext))
+                  ? 1
+                  : 0),
+              hostEnvironment,
+              runtimeSessions,
+              fileSystem,
+              runFork,
+              spawnGroup: spawnClaudeProcessGroup,
+              onStderr: appendStderr,
+              onStderrClose: stderrDone,
+              register: providerProcesses.register,
+              launchChild,
+            });
+            return runtimeLaunch.child;
+          }
           if (platform !== "win32") {
             // Node can report "exit" before it has read the stderr the CLI wrote.
             let stderrDone = () => {};
@@ -2099,6 +2147,11 @@ export const layerQueryRunner: Layer.Layer<
           Stream.catch((cause) =>
             Stream.fromEffect(
               Effect.gen(function* () {
+                const runtimeFailure =
+                  runtimeLaunch === undefined ? undefined : yield* runtimeLaunch.classifyExit;
+                if (runtimeFailure !== undefined) {
+                  return yield* queryRunnerError(runtimeFailure, "fromAsyncIterable");
+                }
                 if (!answered) {
                   yield* Effect.promise(() => stderrClosed).pipe(
                     Effect.timeoutOption(CLAUDE_STDERR_DRAIN_TIMEOUT),
@@ -14809,7 +14862,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }),
             );
           const mcpOverrides = claudeMcpQueryOverrides({
-            mcpSession,
+            mcpSession: withRuntimeMcpEndpoint(mcpSession, turnInput.runtimePolicy),
             readOnlySandbox:
               sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
             ...(queryPolicy.allowedTools === undefined
@@ -15119,6 +15172,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   providerSessionId: input.providerSessionId,
                   options: queryOptions,
                   ...(turnInput.resume ? { resume: true } : {}),
+                  ...(turnInput.runtimePolicy.runtime === undefined
+                    ? {}
+                    : { runtime: turnInput.runtimePolicy.runtime }),
                   onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
                 })
                 .pipe(

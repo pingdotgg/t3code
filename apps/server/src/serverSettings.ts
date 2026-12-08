@@ -4,6 +4,7 @@ import {
   type McpServerProjectOverride,
   ModelSelection,
   ProjectId,
+  type ProjectRuntimeId,
   ProjectScript,
   PROVIDER_DISPLAY_NAMES,
   keepUnknownOverrideKeys,
@@ -62,6 +63,10 @@ import {
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
+import {
+  ensureProjectRuntimeWritesAllowed,
+  warnAboutInvalidRuntimes,
+} from "./projectRuntimes/projectRuntimeSettingsValidation.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
   readSecretFieldValues,
@@ -192,8 +197,12 @@ export function redactServerSettingsForClient(
     : mapSettingsSecretValues(redacted, (value) =>
         isSecretReference(value) ? SECRET_REDACTED : value,
       );
+  // Runtime variables carry no sensitive flag, so every value is hidden.
+  const withRuntimeEnv = mapRuntimeEnv(shaped, (_runtimeId, _name, value) =>
+    value.length > 0 ? SECRET_REDACTED : value,
+  );
   return redactMcpServerSecrets({
-    ...shaped,
+    ...withRuntimeEnv,
     observability: mapObservabilityUrls(shaped.observability, redactConfiguredUrl),
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),
     // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
@@ -228,6 +237,42 @@ function withEchoedObservabilityUrls(
       return url !== saved && url === redactConfiguredUrl(saved) ? saved : url;
     }),
   };
+}
+
+function mapRuntimeEnv(
+  settings: ServerSettings,
+  map: (runtimeId: ProjectRuntimeId, name: string, value: string) => string | undefined,
+): ServerSettings {
+  if (settings.runtimes === undefined) return settings;
+  const runtimes = Object.fromEntries(
+    Object.entries(settings.runtimes).map(([runtimeId, runtime]) => [
+      runtimeId,
+      runtime.env === undefined
+        ? runtime
+        : {
+            ...runtime,
+            env: Object.fromEntries(
+              Object.entries(runtime.env).flatMap(([name, value]) => {
+                const next = map(runtimeId as ProjectRuntimeId, name, value);
+                return next === undefined ? [] : [[name, next]];
+              }),
+            ),
+          },
+    ]),
+  ) as NonNullable<ServerSettings["runtimes"]>;
+  return { ...settings, runtimes };
+}
+
+/** A runtime variable sent back as the redacted marker keeps its saved value, or is dropped without one. */
+function withEchoedRuntimeEnv(current: ServerSettings, next: ServerSettings): ServerSettings {
+  const savedRuntimes = current.runtimes ?? {};
+  return mapRuntimeEnv(next, (runtimeId, name, value) => {
+    if (value !== SECRET_REDACTED) return value;
+    const saved = Object.hasOwn(savedRuntimes, runtimeId)
+      ? savedRuntimes[runtimeId]?.env
+      : undefined;
+    return saved !== undefined && Object.hasOwn(saved, name) ? saved[name] : undefined;
+  });
 }
 
 /** A client shown a reference as a saved secret sends that marker back; it keeps the reference. */
@@ -1064,7 +1109,8 @@ const make = Effect.gen(function* () {
     let parseFailure = Option.none<unknown>();
 
     if (yield* readConfigExists) {
-      const file = decodeSettingsFile(yield* readRawConfig, managed);
+      const rawSettings = yield* readRawConfig;
+      const file = decodeSettingsFile(rawSettings, managed);
       if (file.legacy !== undefined) {
         legacyProviders = file.legacy.providers;
         legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
@@ -1077,6 +1123,8 @@ const make = Effect.gen(function* () {
           issues: Cause.pretty(file.failure),
           cause: file.failure,
         });
+      } else {
+        yield* warnAboutInvalidRuntimes(rawSettings, settingsPath);
       }
     }
     // Settings saved by a server that kept the mode in `compactIdleThreads` move
@@ -1506,9 +1554,12 @@ const make = Effect.gen(function* () {
         // a removed provider's reference is cleared below rather than restored by persistence.
         const updated = withoutRedirectedSecrets(
           current,
-          withEchoedObservabilityUrls(
+          withEchoedRuntimeEnv(
             current,
-            withEchoedSecretReferences(current, yield* update(current)),
+            withEchoedObservabilityUrls(
+              current,
+              withEchoedSecretReferences(current, yield* update(current)),
+            ),
           ),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
@@ -1732,6 +1783,11 @@ const make = Effect.gen(function* () {
     updateSettings: (patch) =>
       updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+          Effect.andThen(
+            ensureProjectRuntimeWritesAllowed(patch, settingsPath).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs),
+            ),
+          ),
           Effect.as(applyServerSettingsPatch(current, patch)),
         ),
       ),
@@ -1739,6 +1795,9 @@ const make = Effect.gen(function* () {
       updateAndPersistSettings(patch, (current) =>
         Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
+          yield* ensureProjectRuntimeWritesAllowed(patch, settingsPath).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+          );
           yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
           const patched = applyServerSettingsPatch(current, patch);
           return applyProviderInstanceMutation(patched, mutation);

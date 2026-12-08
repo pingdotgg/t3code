@@ -6,6 +6,7 @@ import {
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
+import { isProjectRuntimeRetryableFailure } from "@t3tools/shared/projectRuntimes";
 import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
@@ -455,8 +456,9 @@ export function deriveResumableRunId(
   const resumable =
     run?.status === "interrupted" ||
     (run?.status === "failed" &&
-      runtime?.lastErrorClass === "usage_limit" &&
-      latestRootProviderFailure(run, projection.turnItems)?.class === "usage_limit");
+      ((runtime?.lastErrorClass === "usage_limit" &&
+        latestRootProviderFailure(run, projection.turnItems)?.class === "usage_limit") ||
+        isProjectRuntimeRetryableFailure(latestRootProviderFailure(run, projection.turnItems))));
   if (!resumable) return null;
   // Without native resume the server can only resend a message the provider never received.
   if (
@@ -466,6 +468,17 @@ export function deriveResumableRunId(
     return null;
   }
   return run.id;
+}
+
+/** The latest run when it failed to reach its runtime, so its Retry resumes it. */
+export function runtimeRetryRunId(
+  projection: Pick<ThreadStructure, "runs" | "turnItems">,
+): RunId | null {
+  const run = latestExecutedRun(projection.runs);
+  return run?.status === "failed" &&
+    isProjectRuntimeRetryableFailure(latestRootProviderFailure(run, projection.turnItems))
+    ? run.id
+    : null;
 }
 
 function runProviderSession(

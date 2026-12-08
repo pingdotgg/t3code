@@ -141,6 +141,15 @@ export const T3ProjectFile = Schema.Struct({
       T3_PROJECT_FILE_PATH_MAX_LENGTH,
     ),
   ),
+  runIn: Schema.optionalKey(
+    trimmedNonEmpty(
+      {
+        description:
+          'Where this repository\'s agents, terminals and git run: "auto" picks the first configured runtime whose detect paths exist, "host" runs on this machine, any other value names a runtime from Settings → Runtimes. A per-project setting in T3 Code overrides this.',
+      },
+      64,
+    ),
+  ),
   scripts: Schema.optionalKey(
     Schema.Array(T3ProjectFileScript)
       .annotate({
@@ -159,6 +168,7 @@ export type T3ProjectFile = typeof T3ProjectFile.Type;
 export const PROJECT_FILE_BACKED_SETTINGS = {
   defaultThreadEnvMode: { field: "defaultThreadEnvMode", builtIn: "local" },
   worktreeSubmodules: { field: "worktreeSubmodules", builtIn: "recursive" },
+  runIn: { field: "runIn", builtIn: "auto" },
 } as const satisfies {
   // providerInstances overrides individual fields, so it cannot use whole-setting file inheritance.
   readonly [K in ProjectScopedServerSettingKey & keyof ServerSettings]?: {

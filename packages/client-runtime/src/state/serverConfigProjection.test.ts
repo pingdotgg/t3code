@@ -17,6 +17,7 @@ import {
   applyServerConfigProjection,
   expandServerConfigStreamEvent,
   reuseUnchanged,
+  withoutEnvironmentThemes,
 } from "./serverConfigProjection.ts";
 
 describe("reuseUnchanged", () => {
@@ -486,5 +487,68 @@ describe("applyServerConfigProjection checkStampsUpdated", () => {
       },
     });
     expect(Option.getOrThrow(unchanged).config).toBe(config);
+  });
+});
+
+describe("runtime states", () => {
+  const states = [
+    {
+      projectId: "project-a",
+      runtimeId: "dev",
+      state: "running",
+      source: "auto",
+      since: "2026-10-25T00:00:00.000Z",
+    },
+  ] as unknown as NonNullable<ServerConfig["runtimeStates"]>;
+  const heldProjection = (runtimeStates?: ServerConfig["runtimeStates"]) =>
+    Option.some({
+      config: {
+        providers: [],
+        settings: DEFAULT_SERVER_SETTINGS,
+        ...(runtimeStates === undefined ? {} : { runtimeStates }),
+      } as unknown as ServerConfig,
+      latestEvent: {} as ServerConfigStreamEvent,
+      source: "live" as const,
+    });
+  const updated = (projects: ReadonlyArray<unknown>) =>
+    ({
+      version: 1,
+      type: "runtimeStatesUpdated",
+      payload: { projects },
+    }) as unknown as ServerConfigStreamEvent;
+  const snapshot = (runtimeStatesCapability: boolean) =>
+    ({
+      version: 1,
+      type: "snapshot",
+      config: {
+        providers: [],
+        settings: DEFAULT_SERVER_SETTINGS,
+        environment: { capabilities: { runtimeStates: runtimeStatesCapability } },
+      },
+    }) as unknown as ServerConfigStreamEvent;
+
+  it("runtimeStatesUpdated sets the list and drops it when empty", () => {
+    const set = applyServerConfigProjection(heldProjection(), updated(states));
+    expect(Option.getOrThrow(set).config.runtimeStates).toEqual(states);
+    const cleared = applyServerConfigProjection(set, updated([]));
+    expect(Option.getOrThrow(cleared).config).not.toHaveProperty("runtimeStates");
+  });
+
+  it("returns the same projection for an identical repeated list", () => {
+    const first = applyServerConfigProjection(heldProjection(), updated(states));
+    const again = applyServerConfigProjection(first, updated(structuredClone(states)));
+    expect(again).toBe(first);
+  });
+
+  it("keeps held states on a snapshot only when the capability is true", () => {
+    const withCapability = applyServerConfigProjection(heldProjection(states), snapshot(true));
+    expect(Option.getOrThrow(withCapability).config.runtimeStates).toEqual(states);
+    const without = applyServerConfigProjection(heldProjection(states), snapshot(false));
+    expect(Option.getOrThrow(without).config).not.toHaveProperty("runtimeStates");
+  });
+
+  it("withoutEnvironmentThemes strips them", () => {
+    const config = Option.getOrThrow(heldProjection(states)).config;
+    expect(withoutEnvironmentThemes(config)).not.toHaveProperty("runtimeStates");
   });
 });

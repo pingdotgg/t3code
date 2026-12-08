@@ -34,6 +34,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckOtlpEndpoint]: AuthSettingsWriteScope,
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
+  [WS_METHODS.serverCheckProjectRuntime]: AuthSettingsWriteScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
   [WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,
   [WS_METHODS.serverRefreshProviders]: AuthOrchestrationReadScope,
@@ -113,6 +114,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  // Runs the runtime's configured commands, which starts or ends work there, as a thread action does.
+  [WS_METHODS.runtimesStart]: AuthOrchestrationOperateScope,
+  [WS_METHODS.runtimesStop]: AuthOrchestrationOperateScope,
+  [WS_METHODS.runtimesCheck]: AuthOrchestrationOperateScope,
+  // Runs a command from the runtime's settings, as Force stop does.
+  [WS_METHODS.runtimePanelRunAction]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
@@ -147,6 +154,10 @@ export function clientRpcRequiredScopes(
   }
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
+    return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  // Checking a runtime runs the host commands saved in its settings.
+  if (method === WS_METHODS.serverCheckProjectRuntime) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)

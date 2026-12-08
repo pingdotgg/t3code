@@ -25,6 +25,7 @@ import {
   deriveThreadRuntime,
   isBackgroundWorkStopPending,
   presentRunStop,
+  runtimeRetryRunId,
   threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
 
@@ -440,5 +441,51 @@ describe("isBackgroundWorkStopPending", () => {
     expect(isBackgroundWorkStopPending(accepted, "env:thread", [{ taskId: "next" }], false)).toBe(
       false,
     );
+  });
+});
+
+describe("runtime failure retry", () => {
+  const failedRunWithCode = (code: string) => {
+    const failed = {
+      ...run("runtime-failed", 1, "failed"),
+      rootNodeId: NodeId.make("root"),
+      completedAt: now,
+    };
+    const item = {
+      id: TurnItemId.make("runtime-error"),
+      threadId: v2Projection.thread.id,
+      runId: failed.id,
+      nodeId: failed.rootNodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      type: "error" as const,
+      status: "failed" as const,
+      title: "Runtime didn't start",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      failure: {
+        class: "provider_error" as const,
+        message: "The runtime didn't start.",
+        code,
+        retryable: null,
+      },
+    };
+    return { failed, projection: { ...v2Projection, runs: [failed], turnItems: [item] } };
+  };
+
+  it("resumes a failed run whose root error is a runtime failure", () => {
+    const { failed, projection } = failedRunWithCode("t3_runtime_start_failed");
+    expect(deriveResumableRunId(projection, deriveThreadRuntime(projection))).toBe(failed.id);
+    expect(runtimeRetryRunId(projection)).toBe(failed.id);
+  });
+
+  it("does not resume a failed run with another error code", () => {
+    const { projection } = failedRunWithCode("provider_error_x");
+    expect(deriveResumableRunId(projection, deriveThreadRuntime(projection))).toBeNull();
+    expect(runtimeRetryRunId(projection)).toBeNull();
   });
 });

@@ -61,6 +61,12 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import {
+  ProjectRuntimeCheckInput,
+  ProjectRuntimeCheckResult,
+  ProjectRuntimeDetectInput,
+  ProjectRuntimeDetectResult,
+} from "./projectRuntimeCheck.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -515,6 +521,17 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import {
+  RUNTIME_WS_METHODS,
+  WsRuntimesCheckRpc,
+  WsRuntimesStartRpc,
+  WsRuntimesStopRpc,
+} from "./projectRuntimeState.ts";
+import {
+  RUNTIME_PANEL_WS_METHODS,
+  WsRuntimePanelRunActionRpc,
+  WsSubscribeRuntimePanelRpc,
+} from "./projectRuntimePanels.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -656,6 +673,8 @@ export const WS_METHODS = {
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
+  serverCheckProjectRuntime: "server.checkProjectRuntime",
+  serverDetectProjectRuntime: "server.detectProjectRuntime",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
@@ -787,6 +806,8 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+  ...RUNTIME_WS_METHODS,
+  ...RUNTIME_PANEL_WS_METHODS,
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -1171,6 +1192,18 @@ const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourc
 const WsServerCheckSecretSourceRpc = Rpc.make(WS_METHODS.serverCheckSecretSource, {
   payload: Schema.Struct({ source: SecretReference }),
   success: SecretSourceCheckResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerCheckProjectRuntimeRpc = Rpc.make(WS_METHODS.serverCheckProjectRuntime, {
+  payload: ProjectRuntimeCheckInput,
+  success: ProjectRuntimeCheckResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerDetectProjectRuntimeRpc = Rpc.make(WS_METHODS.serverDetectProjectRuntime, {
+  payload: ProjectRuntimeDetectInput,
+  success: ProjectRuntimeDetectResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -1828,7 +1861,14 @@ const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
     threadId: ThreadId,
     target: ThreadWorkspaceDestination,
   }),
-  success: Schema.Struct({ projectId: ProjectId, cwd: TrimmedNonEmptyString }),
+  success: Schema.Struct({
+    projectId: ProjectId,
+    cwd: TrimmedNonEmptyString,
+    /** Set when a directory move joined the project that owns the directory. */
+    adoptedProjectId: Schema.optional(ProjectId),
+    /** Set when the directory belongs to an archived project, so the thread stayed put. */
+    archivedOwnerProjectId: Schema.optional(ProjectId),
+  }),
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
@@ -2500,6 +2540,8 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     environmentThemes: Schema.optional(Schema.Boolean),
     usageLimitSources: Schema.optional(Schema.Boolean),
     hostPressure: Schema.optional(Schema.Boolean),
+    /** Send `runtimeStatesUpdated`; older clients reject the event type. */
+    runtimeStates: Schema.optional(Schema.Boolean),
     /** Advertise client handling before the server offers /usage-limits, or older clients send it as a prompt. */
     usageLimitsCommand: Schema.optional(Schema.Boolean),
     /** Omit per-cwd provider snapshots; the client fetches its cwd through `server.refreshProviders`. */
@@ -2752,6 +2794,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksPairLinkRpc,
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
+  WsServerCheckProjectRuntimeRpc,
+  WsServerDetectProjectRuntimeRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,
@@ -2939,6 +2983,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
   WsSubscribeResourceTelemetryRpc,
+  WsRuntimesStartRpc,
+  WsRuntimesStopRpc,
+  WsRuntimesCheckRpc,
+  WsSubscribeRuntimePanelRpc,
+  WsRuntimePanelRunActionRpc,
   WsOrchestrationV2DispatchCommandRpc,
   WsOrchestrationV2GetWorkflowScriptRpc,
   WsOrchestrationV2GetNativeChildWorkRpc,

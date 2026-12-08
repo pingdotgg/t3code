@@ -72,6 +72,13 @@ model.
   read. A command that waited for another one's turn is checked again, who asked, file and
   approval, before it starts; one refused then ran nothing, so the project's `remove` does not run
   for it either.
+- **T3 Code starts a project's runtime on its own only after a person started it.** Repository
+  content (a detected `devcontainer.json` or compose file, or `t3.json` `runIn`) can pick the
+  runtime, whose start command runs as the server's OS user. So every automatic start goes
+  through [`RuntimeService`](../../apps/server/src/projectRuntimes/RuntimeService.ts), which
+  refuses a stopped runtime unless the `runtimes.start` client RPC recorded an approval for that
+  project and runtime in the server's database. The same lint rule keeps that write side out of
+  MCP tools; `t3_runtime_control` still starts a runtime but records nothing.
 - **A repository's push hooks run for an agent below Full access only as a person approved
   them.** `pull_request_create` pushes as the server's OS user, and Git would run the checkout's
   `pre-push` and `reference-transaction` hooks, which the agent may have written. By the rule

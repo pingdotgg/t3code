@@ -1001,3 +1001,30 @@ export function newThreadNoProjectIndex(
   const pinnedCount = projects.filter((entry) => entry.pinned).length;
   return Math.min(pinnedCount + 1, projects.length);
 }
+
+export type MoveWorkspaceNotice =
+  | { readonly kind: "adopted"; readonly projectTitle: string }
+  | { readonly kind: "archived-owner"; readonly ownerTitle: string; readonly currentTitle: string }
+  | { readonly kind: "updated" };
+
+export function chooseMoveWorkspaceNotice(
+  result: {
+    readonly projectId: ProjectId;
+    readonly adoptedProjectId?: ProjectId | undefined;
+    readonly archivedOwnerProjectId?: ProjectId | undefined;
+  },
+  projectTitle: (projectId: ProjectId) => string | undefined,
+): MoveWorkspaceNotice {
+  if (result.adoptedProjectId !== undefined) {
+    const title = projectTitle(result.adoptedProjectId);
+    if (title !== undefined) return { kind: "adopted", projectTitle: title };
+  }
+  if (result.archivedOwnerProjectId !== undefined) {
+    const ownerTitle = projectTitle(result.archivedOwnerProjectId);
+    const currentTitle = projectTitle(result.projectId);
+    if (ownerTitle !== undefined && currentTitle !== undefined) {
+      return { kind: "archived-owner", ownerTitle, currentTitle };
+    }
+  }
+  return { kind: "updated" };
+}

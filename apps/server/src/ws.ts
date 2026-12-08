@@ -297,6 +297,9 @@ import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
+import * as RuntimePanels from "./projectRuntimes/panels/RuntimePanels.ts";
+import * as RuntimeService from "./projectRuntimes/RuntimeService.ts";
+import * as RuntimeStartApprovalWrites from "./projectRuntimes/RuntimeStartApprovalWrites.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
@@ -2169,6 +2172,10 @@ export const layerWsRpc = (
       const processDiagnostics = yield* ProcessDiagnostics.ProcessDiagnostics;
       const triage = yield* TriageService.TriageService;
       const hostResources = yield* HostResources.HostResources;
+      const runtimes = yield* RuntimeService.RuntimeService;
+      const runtimeStartApprovalWrites =
+        yield* RuntimeStartApprovalWrites.RuntimeStartApprovalWrites;
+      const runtimePanels = yield* RuntimePanels.RuntimePanels;
       const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
       const relayClient = yield* RelayClient.RelayClient;
@@ -3684,6 +3691,13 @@ export const layerWsRpc = (
           }),
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
         [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
+        [WS_METHODS.serverCheckProjectRuntime]: (input) => runtimes.checkRuntime(input),
+        [WS_METHODS.serverDetectProjectRuntime]: (input) => runtimes.detectRuntime(input.projectId),
+        [WS_METHODS.runtimesStart]: (input) => runtimeStartApprovalWrites.start(input.projectId),
+        [WS_METHODS.runtimesStop]: (input) => runtimes.stop(input.projectId),
+        [WS_METHODS.runtimesCheck]: (input) => runtimes.check(input.projectId),
+        [WS_METHODS.subscribeRuntimePanel]: (input) => runtimePanels.stream(input),
+        [WS_METHODS.runtimePanelRunAction]: (input) => runtimePanels.runAction(input),
         [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
           TraceDiagnostics.readTraceDiagnostics({
             traceFilePath: config.serverTracePath,
@@ -4524,6 +4538,16 @@ export const layerWsRpc = (
                       })),
                     )
                   : Stream.empty;
+              const runtimeStateUpdates =
+                input.runtimeStates === true
+                  ? runtimes.streamStates.pipe(
+                      Stream.map((projects) => ({
+                        version: 1 as const,
+                        type: "runtimeStatesUpdated" as const,
+                        payload: { projects },
+                      })),
+                    )
+                  : Stream.empty;
               const settingsUpdates = settingsChanges.pipe(
                 Stream.map((settings) =>
                   ServerSettings.redactServerSettingsForClient(settings, settingsClient),
@@ -4543,7 +4567,10 @@ export const layerWsRpc = (
                     settingsUpdates,
                     Stream.merge(
                       environmentThemeUpdates,
-                      Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),
+                      Stream.merge(
+                        usageLimitSourceUpdates,
+                        Stream.merge(hostPressureUpdates, runtimeStateUpdates),
+                      ),
                     ),
                   ),
                 ),

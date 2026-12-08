@@ -47,6 +47,7 @@ const makeHarness = Effect.fn(function* (options: {
   readonly command?: string;
   readonly history?: string;
   readonly opening?: Deferred.Deferred<void>;
+  readonly opened?: TerminalSessionSnapshot;
   readonly previousSession?: TerminalSessionSnapshot;
   readonly shell?: string | null;
   readonly trigger?: "setup" | "settle";
@@ -67,7 +68,7 @@ const makeHarness = Effect.fn(function* (options: {
             : Effect.void,
         ),
         Effect.map(() => {
-          session ??= openSnapshot(options.history ?? "");
+          session ??= options.opened ?? openSnapshot(options.history ?? "");
           openedSessions.push(session);
           return session;
         }),
@@ -147,6 +148,7 @@ const setup = Effect.fn(function* (
     readonly canWriteCommand?: Effect.Effect<boolean>;
     readonly command?: string;
     readonly history?: string;
+    readonly opened?: TerminalSessionSnapshot;
     readonly previousSession?: TerminalSessionSnapshot;
     readonly shell?: string | null;
     readonly trigger?: "setup" | "settle";
@@ -364,5 +366,41 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
         const result = yield* runObservedSetup(command);
         assert.equal(result.exitCode, exitCode);
       }),
+  );
+});
+
+describe("ProjectSetupScriptRunner terminal errors", () => {
+  it.effect("settles the script with the reason when the terminal reports an error", () =>
+    Effect.gen(function* () {
+      const { completion, writes, emit } = yield* setup();
+      yield* emit({ ...event, type: "output", data: "% \x1b[?2004h" });
+      yield* Queue.take(writes);
+
+      yield* emit({ ...event, type: "error", message: "Devcontainer isn't available: nope" });
+
+      expect(yield* completion).toMatchObject({
+        exitCode: null,
+        error: "Devcontainer isn't available: nope",
+      });
+    }),
+  );
+
+  it.effect("keeps the open-time error when the terminal never started a shell", () =>
+    Effect.gen(function* () {
+      const { completion } = yield* setup({
+        shell: null,
+        opened: {
+          ...openSnapshot(""),
+          status: "error",
+          pid: null,
+          error: "Devcontainer isn't available: nope",
+        },
+      });
+
+      expect(yield* completion).toMatchObject({
+        exitCode: null,
+        error: "Devcontainer isn't available: nope",
+      });
+    }),
   );
 });

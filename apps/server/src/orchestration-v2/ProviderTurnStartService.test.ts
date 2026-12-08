@@ -21,6 +21,9 @@ import {
   ScheduledTaskId,
   ThreadId,
   ProjectId,
+  PROJECT_RUNTIME_PRESETS,
+  ProjectRuntimeId,
+  RuntimeStartNotApprovedError,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
   type OrchestrationV2Checkpoint,
@@ -79,6 +82,10 @@ import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import {
+  RuntimeSessions,
+  type RuntimeSessionsShape,
+} from "../projectRuntimes/sessions/RuntimeSessions.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 const isDomainEvent = Schema.is(OrchestrationV2DomainEvent);
@@ -1499,6 +1506,7 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open,
+          isLive: () => Effect.succeed(false),
           get: () =>
             Effect.succeed(
               input.previousTurn?.liveSession === false
@@ -2802,6 +2810,95 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
         },
       },
     ]);
+  }),
+);
+
+effectIt.effect("fails the run without a retry when the runtime cannot be reached", () =>
+  Effect.gen(function* () {
+    const message = "The runtime can't see /Users/me/w. Mount it, then Retry.";
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      openFailure: {
+        _tag: "RuntimePathCheckError",
+        code: "t3_runtime_path_check_failed",
+        message,
+      },
+    });
+
+    yield* harness.startWithRetry;
+
+    expect(harness.open).toHaveBeenCalledOnce();
+    expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+    expect(harness.projection().turnItems).toMatchObject([
+      {
+        type: "error",
+        status: "failed",
+        failure: { code: "t3_runtime_path_check_failed", message },
+      },
+    ]);
+  }),
+);
+
+effectIt.effect("fails the turn until a person starts its runtime, then starts the runtime", () =>
+  Effect.gen(function* () {
+    const approved = { current: false };
+    let starts = 0;
+    const displayName = "Devcontainer (dev)";
+    const runtimeSessions: RuntimeSessionsShape = {
+      target: () => Effect.undefined,
+      ensureReady: ({ projectId }) =>
+        approved.current
+          ? Effect.sync(() => {
+              starts += 1;
+              return null;
+            })
+          : Effect.fail(
+              new RuntimeStartNotApprovedError({ projectId, runtimeId: "dev", displayName }),
+            ),
+      sessionKey: () => undefined,
+      recordSessionKey: () => {},
+      stopInside: () => Effect.void,
+      reportExecExit: () => Effect.void,
+    };
+    const startInRuntime = (harness: ReturnType<typeof makeLocalCommandHarness>) => {
+      harness.resolveRuntimePolicy.mockReturnValue(
+        Effect.succeed({
+          cwd: "/tmp/native-account-command",
+          runtime: {
+            projectId: ProjectId.make("runtime-project"),
+            runtimeId: ProjectRuntimeId.make("dev"),
+            projectRoot: "/tmp/native-account-project",
+            runtime: PROJECT_RUNTIME_PRESETS[0]!.runtime,
+          },
+        } as never),
+      );
+      return harness.start.pipe(Effect.provideService(RuntimeSessions, runtimeSessions));
+    };
+
+    const before = makeLocalCommandHarness({ text: "Continue" });
+    yield* startInRuntime(before);
+    expect(before.open).not.toHaveBeenCalled();
+    expect(before.projection().runs.at(-1)?.status).toBe("failed");
+    expect(before.projection().turnItems).toMatchObject([
+      {
+        type: "error",
+        status: "failed",
+        title: "Runtime is stopped",
+        failure: {
+          code: "t3_runtime_start_not_approved",
+          message: expect.stringContaining(`${displayName} is stopped. Start it from the header`),
+        },
+      },
+    ]);
+
+    approved.current = true;
+    const after = makeLocalCommandHarness({
+      text: "Continue",
+      openFailure: new Error("provider session rejected"),
+    });
+    yield* startInRuntime(after);
+    expect(starts).toBe(1);
+    expect(after.open).toHaveBeenCalledOnce();
   }),
 );
 

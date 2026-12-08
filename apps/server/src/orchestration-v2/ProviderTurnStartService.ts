@@ -41,6 +41,11 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
 import {
+  prepareRuntimeSession,
+  runtimeFailureTitle,
+  RuntimeSessions,
+} from "../projectRuntimes/sessions/RuntimeSessions.ts";
+import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
 } from "./Adapters/ClaudeAdapterV2.ts";
@@ -85,6 +90,7 @@ import {
   ContextHandoffBackgroundWorkError,
   knownProviderFailureMessage,
   makeProviderFailure,
+  runtimeFailureIn,
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -434,6 +440,7 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+    const runtimeSessions = yield* RuntimeSessions;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -918,6 +925,18 @@ export const layer: Layer.Layer<
           });
         },
       );
+      const settleRuntimeFailure = (
+        error: Error,
+        runtimeFailure: { readonly code: string; readonly message: string } | undefined,
+      ) =>
+        settleStartFailure({
+          signal: "project-runtime-failure",
+          title: runtimeFailureTitle(runtimeFailure?.code ?? ""),
+          error,
+          ...(runtimeFailure === undefined
+            ? {}
+            : { message: runtimeFailure.message, code: runtimeFailure.code }),
+        });
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -1151,6 +1170,12 @@ export const layer: Layer.Layer<
         .pipe(Effect.result);
       if (resolvedPolicy._tag === "Failure") {
         const error = resolvedPolicy.failure;
+        const runtimeFailure = runtimeFailureIn(error);
+        if (runtimeFailure !== undefined) {
+          // Settled even when the worker would retry: a missing runtime does not fix itself.
+          yield* settleRuntimeFailure(error, runtimeFailure);
+          return;
+        }
         if (error._tag !== "RuntimePolicyAboveCeilingError") return yield* error;
         yield* settleStartFailure({
           signal: "runtime-mode-above-ceiling",
@@ -1162,6 +1187,28 @@ export const layer: Layer.Layer<
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      const prepared = yield* Effect.result(
+        prepareRuntimeSession({
+          runtimeSessions,
+          providerSessions,
+          policy: resolvedRuntimePolicy,
+          projectId: projection.thread.projectId,
+          providerSessionId,
+          driver: providerThread.driver,
+          notice: {
+            eventSink,
+            idAllocator,
+            run,
+            attempt,
+            rootNode,
+            providerThreadId: providerThread.id,
+          },
+        }),
+      );
+      if (prepared._tag === "Failure") {
+        yield* settleRuntimeFailure(prepared.failure, runtimeFailureIn(prepared.failure));
+        return;
+      }
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );
@@ -1276,7 +1323,19 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
-        if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
+        const runtimeFailure = runtimeFailureIn(failure);
+        if (
+          input.willRetry === true &&
+          !requiresSignIn &&
+          !workspaceMissing &&
+          runtimeFailure === undefined
+        ) {
+          return yield* failure;
+        }
+        if (runtimeFailure !== undefined) {
+          yield* settleRuntimeFailure(failure, runtimeFailure);
+          return;
+        }
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",
@@ -1428,6 +1487,11 @@ export const layer: Layer.Layer<
       ) {
         const loaded = yield* Effect.result(load);
         if (loaded._tag === "Success") return loaded.success;
+        const runtimeFailure = runtimeFailureIn(loaded.failure);
+        if (runtimeFailure !== undefined) {
+          yield* settleRuntimeFailure(loaded.failure, runtimeFailure);
+          return undefined;
+        }
         if (input.willRetry === true && !outcomeUnknown(loaded.failure)) {
           return yield* loaded.failure;
         }

@@ -17,8 +17,10 @@ const presentationConfigAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const config = get(serverEnvironment.configValueAtom(environmentId));
     if (config === null) return null;
-    const { hostPressure: _hostPressure, ...presentation } = config;
-    const previous = Option.getOrNull(get.self<Omit<ServerConfig, "hostPressure"> | null>());
+    const { hostPressure: _hostPressure, runtimeStates: _runtimeStates, ...presentation } = config;
+    const previous = Option.getOrNull(
+      get.self<Omit<ServerConfig, "hostPressure" | "runtimeStates"> | null>(),
+    );
     return previous !== null && shallow(previous, presentation) ? previous : presentation;
   }).pipe(Atom.withLabel(`web-environment-presentation-config:${environmentId}`)),
 );

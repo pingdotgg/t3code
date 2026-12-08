@@ -5,6 +5,7 @@ import { makeThreadFixture } from "../test-fixtures";
 import {
   buildProjectActionItems,
   buildThreadActionItems,
+  chooseMoveWorkspaceNotice,
   filterCommandPaletteGroups,
   reduceCommandPaletteUiState,
   resolveAddProjectEntry,
@@ -370,5 +371,36 @@ describe("command palette search return", () => {
     state = reduceCommandPaletteSearchState(state, { type: "back" });
     expect(state.query).toBe(">new thread");
     expect(state.views).toHaveLength(0);
+  });
+});
+
+describe("chooseMoveWorkspaceNotice", () => {
+  const home = ProjectId.make("home");
+  const owner = ProjectId.make("owner");
+  const titles: Record<string, string> = { home: "Home", owner: "Owner" };
+  const title = (id: ProjectId) => titles[id];
+
+  it("names the project the thread joined", () => {
+    expect(chooseMoveWorkspaceNotice({ projectId: owner, adoptedProjectId: owner }, title)).toEqual(
+      { kind: "adopted", projectTitle: "Owner" },
+    );
+  });
+
+  it("explains an archived owner and the project the thread stays in", () => {
+    expect(
+      chooseMoveWorkspaceNotice({ projectId: home, archivedOwnerProjectId: owner }, title),
+    ).toEqual({ kind: "archived-owner", ownerTitle: "Owner", currentTitle: "Home" });
+  });
+
+  it("falls back to the generic notice when nothing was adopted or a name is unknown", () => {
+    expect(chooseMoveWorkspaceNotice({ projectId: home }, title)).toEqual({ kind: "updated" });
+    expect(
+      chooseMoveWorkspaceNotice({ projectId: owner, adoptedProjectId: owner }, () => undefined),
+    ).toEqual({ kind: "updated" });
+    expect(
+      chooseMoveWorkspaceNotice({ projectId: home, archivedOwnerProjectId: owner }, (id) =>
+        id === home ? "Home" : undefined,
+      ),
+    ).toEqual({ kind: "updated" });
   });
 });

@@ -98,6 +98,8 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import { RuntimeProviderUnsupportedError } from "../projectRuntimes/sessions/errors.ts";
+import { RuntimeSessions } from "../projectRuntimes/sessions/RuntimeSessions.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -487,6 +489,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   RuntimeLayer.layerEventSink,
   EffectOutbox.layer,
   ProjectionStore.layer,
+  ProjectStore.layer,
   ThreadCommandExecutor.layer,
 ).pipe(
   Layer.provide(
@@ -11152,12 +11155,22 @@ it.layer(layerTest)("snooze queued runs", (it) => {
 
 const SCRATCH_ROOT = "/tmp/runtime-layer-promotion-scratch";
 const SCRATCH_PROJECT_ID = ProjectId.make("runtime-layer-promotion-scratch");
+const terminalRestarts: Array<{
+  readonly threadId: string;
+  readonly cwd: string;
+  readonly worktreePath: string | null;
+}> = [];
 const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
   Layer.provide(
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
       isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
       namedProjectsRoot: "/projects",
+    }),
+  ),
+  Layer.provide(
+    Layer.mock(TerminalManager.TerminalManager)({
+      restartForWorkspaceMove: (input) => Effect.sync(() => void terminalRestarts.push(input)),
     }),
   ),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -11309,6 +11322,139 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
 
       const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
       assert.match(error.message, /Finish or stop/);
+    }).pipe(Effect.scoped),
+  );
+
+  const directoryMoveSetup = Effect.fn(function* (name: string) {
+    const projects = yield* ProjectService.ProjectService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: `t3-directory-move-${name}-` }),
+    );
+    const folder = (...parts: ReadonlyArray<string>) =>
+      fileSystem
+        .makeDirectory(path.join(base, ...parts), { recursive: true })
+        .pipe(Effect.as(path.join(base, ...parts)));
+    const addProject = (suffix: string, workspaceRoot: string) =>
+      projects
+        .create({
+          commandId: CommandId.make(`directory-move-${name}-${suffix}-create`),
+          projectId: ProjectId.make(`directory-move-${name}-${suffix}`),
+          title: suffix,
+          workspaceRoot,
+        })
+        .pipe(Effect.as(ProjectId.make(`directory-move-${name}-${suffix}`)));
+    const homeProjectId = yield* addProject("home", yield* folder("home"));
+    const threadId = ThreadId.make(`directory-move-${name}`);
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make(`directory-move-${name}-thread-create`),
+      threadId,
+      projectId: homeProjectId,
+      title: name,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+    });
+    terminalRestarts.length = 0;
+    return { base, folder, addProject, homeProjectId, threadId };
+  });
+
+  it.effect("a directory move joins the project that owns the directory", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const { folder, addProject, threadId } = yield* directoryMoveSetup("owned");
+      const ownerId = yield* addProject("owner", yield* folder("owner"));
+      yield* folder("owner", ".git");
+      const directory = yield* folder("owner", "packages", "app");
+
+      const moved = yield* workspace.moveWorkspace({
+        threadId,
+        target: { type: "directory", path: directory },
+      });
+
+      assert.deepEqual(moved, { projectId: ownerId, cwd: directory, adoptedProjectId: ownerId });
+      const shell = yield* shellOf(threadId);
+      assert.equal(shell?.projectId, ownerId);
+      assert.equal(shell?.worktreePath, directory);
+      assert.deepEqual(terminalRestarts, [{ threadId, cwd: directory, worktreePath: directory }]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a directory move no project owns keeps the thread's project", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const { folder, homeProjectId, threadId } = yield* directoryMoveSetup("unowned");
+      yield* folder("loose", ".git");
+      const directory = yield* folder("loose", "src");
+
+      const moved = yield* workspace.moveWorkspace({
+        threadId,
+        target: { type: "directory", path: directory },
+      });
+
+      assert.deepEqual(moved, { projectId: homeProjectId, cwd: directory });
+      assert.equal((yield* shellOf(threadId))?.projectId, homeProjectId);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "a directory move into an archived project's folder reports it and keeps the project",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
+        const { folder, addProject, homeProjectId, threadId } =
+          yield* directoryMoveSetup("archived-owner");
+        const ownerId = yield* addProject("owner", yield* folder("owner"));
+        yield* folder("owner", ".git");
+        const directory = yield* folder("owner", "src");
+        yield* projects.update({
+          commandId: CommandId.make("directory-move-archived-owner-archive"),
+          projectId: ownerId,
+          archived: true,
+        });
+
+        const moved = yield* workspace.moveWorkspace({
+          threadId,
+          target: { type: "directory", path: directory },
+        });
+
+        assert.deepEqual(moved, {
+          projectId: homeProjectId,
+          cwd: directory,
+          archivedOwnerProjectId: ownerId,
+        });
+        assert.equal((yield* shellOf(threadId))?.projectId, homeProjectId);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("a directory move into a linked worktree joins its main checkout's project", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { folder, addProject, threadId } = yield* directoryMoveSetup("worktree");
+      const main = yield* folder("repo");
+      const repoId = yield* addProject("repo", main);
+      const gitDir = yield* folder("repo", ".git", "worktrees", "feature");
+      yield* fileSystem.writeFileString(path.join(gitDir, "commondir"), "../..\n");
+      const worktree = yield* folder("worktrees", "repo", "feature");
+      yield* fileSystem.writeFileString(path.join(worktree, ".git"), `gitdir: ${gitDir}\n`);
+
+      const moved = yield* workspace.moveWorkspace({
+        threadId,
+        target: { type: "directory", path: worktree },
+      });
+
+      assert.deepEqual(moved, { projectId: repoId, cwd: worktree, adoptedProjectId: repoId });
+      assert.equal((yield* shellOf(threadId))?.projectId, repoId);
     }).pipe(Effect.scoped),
   );
 
@@ -13080,3 +13226,71 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
     );
   },
 );
+
+const layerProviderUnsupportedInRuntime = layerTest.pipe(
+  Layer.provide(
+    Layer.succeed(RuntimeSessions, {
+      ...RuntimeSessions.defaultValue(),
+      target: () =>
+        Effect.fail(
+          new RuntimeProviderUnsupportedError({
+            providerLabel: "Codex",
+            runtimeDisplayName: "Devcontainer (dev)",
+          }),
+        ),
+    }),
+  ),
+);
+
+it.layer(layerProviderUnsupportedInRuntime)("runtime failures at dispatch", (it) => {
+  it.effect("accepts the message and settles its run with the runtime error at turn start", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const projectId = ProjectId.make("runtime-dispatch-unsupported-project");
+      const threadId = ThreadId.make("runtime-dispatch-unsupported");
+      yield* seedProject({
+        projectId,
+        title: "Runtime project",
+        workspaceRoot: "/tmp/t3-runtime-dispatch-unsupported",
+        defaultModelSelection: null,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId,
+        title: "Runtime project",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:message`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:message`),
+        text: "Start work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const [run] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      assert.equal(run?.status, "starting");
+
+      yield* worker.drain();
+
+      const settled = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(settled.runs[0]?.status, "failed");
+      const error = settled.turnItems.find((item) => item.type === "error");
+      if (error?.type !== "error") throw new Error("Expected the runtime error on the run");
+      assert.equal(error.failure.code, "t3_runtime_provider_unsupported");
+    }),
+  );
+});

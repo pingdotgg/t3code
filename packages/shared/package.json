@@ -232,6 +232,10 @@
       "types": "./src/projectScripts.ts",
       "import": "./src/projectScripts.ts"
     },
+    "./projectRuntimes": {
+      "types": "./src/projectRuntimes.ts",
+      "import": "./src/projectRuntimes.ts"
+    },
     "./projectSettings": {
       "types": "./src/projectSettings.ts",
       "import": "./src/projectSettings.ts"

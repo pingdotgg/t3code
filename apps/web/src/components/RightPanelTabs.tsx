@@ -56,6 +56,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Container,
   FileDiff,
   Files,
   Globe2,
@@ -184,6 +185,8 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent unless the project runs in a runtime. */
+  onAddRuntime?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -372,6 +375,8 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent unless the project runs in a runtime. */
+  onAddRuntime?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -457,6 +462,19 @@ function RightPanelEmptyState(props: {
             disabledReason:
               props.sideChatDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.sideChat),
             onClick: props.onAddSideChat,
+          },
+        ]
+      : []),
+    ...(props.onAddRuntime
+      ? [
+          {
+            label: msg("Runtime"),
+            description: msg("See the runtime this project runs in, and its panels."),
+            icon: Container,
+            shortcut: "R",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddRuntime,
           },
         ]
       : []),
@@ -651,6 +669,8 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return resolve(msg("Linked items"));
+    case "runtime":
+      return resolve(msg("Runtime"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -751,6 +771,8 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "runtime":
+      return <Container className="size-3 shrink-0" />;
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -1376,6 +1398,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...(props.onAddRuntime
+      ? [
+          {
+            label: msg("Runtime"),
+            icon: Container,
+            shortcut: "R",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddRuntime,
+          },
+        ]
+      : []),
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
@@ -1893,6 +1927,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSideChat={props.onAddSideChat}
+            onAddRuntime={props.onAddRuntime}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}

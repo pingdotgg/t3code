@@ -17,6 +17,9 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  PROJECT_RUNTIME_PRESETS,
+  ProjectRuntimeId,
+  RuntimeStartNotApprovedError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -48,6 +51,10 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
+import {
+  RuntimeSessions,
+  type RuntimeSessionsShape,
+} from "../projectRuntimes/sessions/RuntimeSessions.ts";
 
 const unrelatedProject = Option.some({
   workspaceRoot: "/nonexistent/t3-rollback-project",
@@ -590,6 +597,143 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
         );
       }).pipe(Effect.provide(testLayer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("fails a rollback until a person starts the project's runtime, then starts it", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const workspaceRoot = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-rollback-runtime-" }),
+    );
+    const worktreesDir = path.join(workspaceRoot, "worktrees");
+    const worktreePath = path.join(worktreesDir, "repo", "feature");
+    yield* fileSystem.makeDirectory(path.join(worktreePath, ".git"), { recursive: true });
+    const threadId = ThreadId.make("rollback-runtime");
+    const providerThreadId = ProviderThreadId.make("rollback-runtime-provider-thread");
+    const providerInstanceId = ProviderInstanceId.make("rollback-runtime-provider");
+    const checkpointId = CheckpointId.make("rollback-runtime-checkpoint");
+    const scopeId = CheckpointScopeId.make("rollback-runtime-scope");
+    const projectId = ProjectId.make("rollback-runtime-project");
+    const displayName = "Devcontainer (dev)";
+    const approved = { current: false };
+    let starts = 0;
+    const open = vi.fn(() => Effect.succeed({} as never));
+    const runtimeSessions: RuntimeSessionsShape = {
+      target: () => Effect.undefined,
+      ensureReady: (input) =>
+        approved.current
+          ? Effect.sync(() => {
+              starts += 1;
+              return null;
+            })
+          : Effect.fail(
+              new RuntimeStartNotApprovedError({
+                projectId: input.projectId,
+                runtimeId: "dev",
+                displayName,
+              }),
+            ),
+      sessionKey: () => undefined,
+      recordSessionKey: () => {},
+      stopInside: () => Effect.void,
+      reportExecExit: () => Effect.void,
+    };
+    const projection = {
+      thread: {
+        id: threadId,
+        projectId,
+        worktreePath,
+        branch: "feature/rollback-runtime",
+        activeProviderThreadId: providerThreadId,
+        modelSelection: { instanceId: providerInstanceId, model: "test-model" },
+        deletedAt: null,
+      },
+      providerThread: {
+        id: providerThreadId,
+        providerSessionId: ProviderSessionId.make("rollback-runtime-session"),
+        providerInstanceId,
+      },
+      providerSession: undefined,
+      checkpoint: { id: checkpointId, scopeId, status: "ready", appRunOrdinal: 0 },
+      scope: { id: scopeId, cwd: worktreePath },
+      runsToRollback: [],
+      targetAttempt: undefined,
+      rolledBackAttemptIds: [],
+      staleCheckpoints: [],
+      rootNodes: [],
+      providerTurns: [],
+    } as unknown as ProjectionStore.ProjectionCheckpointRollbackContext;
+    const testLayer = CheckpointRollbackService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ThreadCommandExecutor.layer,
+          NodeServices.layer,
+          Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as never),
+          ServerSettings.layerTest(),
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            get: () => Effect.succeedSome({ workspaceRoot } as never),
+          }),
+          layerNoTaskFolders,
+          Layer.mock(GitWorkflow.GitWorkflowService)({}),
+          Layer.mock(CheckpointService.CheckpointServiceV2)({
+            discardRepositorySnapshots: () => Effect.void,
+            restore: () => Effect.void,
+          }),
+          Layer.mock(EventSink.EventSinkV2)({ write: () => Effect.succeed([]) }),
+          IdAllocator.layer,
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThread: () => Effect.succeed(projection.thread),
+            getCheckpointRollbackContext: () => Effect.succeed(projection),
+            getShellSnapshot: () =>
+              Effect.succeed({
+                schemaVersion: 1,
+                snapshotSequence: 0,
+                threads: [],
+                archivedThreads: [],
+              }),
+          }),
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            isLive: () => Effect.succeed(false),
+            open,
+          }),
+          Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+            resolve: () =>
+              Effect.succeed({
+                cwd: worktreePath,
+                runtime: {
+                  projectId,
+                  runtimeId: ProjectRuntimeId.make("dev"),
+                  projectRoot: workspaceRoot,
+                  runtime: PROJECT_RUNTIME_PRESETS[0]!.runtime,
+                },
+              } as never),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
+      const rollback = service.execute({
+        threadId,
+        providerThreadId,
+        checkpointId,
+        scopeId,
+        restoreFiles: true,
+      });
+      const error = yield* rollback.pipe(Effect.flip);
+      assert.include(
+        CheckpointRollbackService.rollbackFailureClientMessage(error),
+        `${displayName} is stopped. Start it from the header`,
+      );
+      assert.equal(open.mock.calls.length, 0);
+
+      approved.current = true;
+      yield* rollback;
+      assert.equal(starts, 1);
+      assert.equal(open.mock.calls.length, 1);
+    }).pipe(Effect.provide(testLayer), Effect.provideService(RuntimeSessions, runtimeSessions));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 const seedRollbackHistory = Effect.gen(function* () {

@@ -46,6 +46,8 @@ export interface ProjectSetupScriptCompletion {
   readonly exitCode: number | null;
   readonly durationMs: number;
   readonly skipped?: true;
+  /** Why the terminal failed, when it stopped on an error instead of exiting. */
+  readonly error?: string;
 }
 
 export interface ProjectSetupScriptOutputLine {
@@ -298,7 +300,7 @@ export const make = Effect.gen(function* () {
       let reading = false;
       let carry = "";
 
-      const settle = (exitCode: number | null, skipped?: true) =>
+      const settle = (exitCode: number | null, skipped?: true, error?: string) =>
         Effect.suspend(() => {
           if (settled) return Effect.void;
           settled = true;
@@ -308,6 +310,7 @@ export const make = Effect.gen(function* () {
                 exitCode,
                 durationMs: nowMs - startedAtMs,
                 ...(skipped === undefined ? {} : { skipped }),
+                ...(error === undefined ? {} : { error }),
               }),
             ),
             Effect.asVoid,
@@ -372,6 +375,11 @@ export const make = Effect.gen(function* () {
         if (event.type === "exited" || event.type === "closed") {
           return settle(null).pipe(Effect.andThen(Deferred.succeed(promptReturned, undefined)));
         }
+        if (event.type === "error") {
+          return settle(null, undefined, event.message).pipe(
+            Effect.andThen(Deferred.succeed(promptReturned, undefined)),
+          );
+        }
         return Effect.void;
       });
 
@@ -386,8 +394,10 @@ export const make = Effect.gen(function* () {
         lineBuffer = "";
         return handleLine(partial);
       });
-      const abandon = (skipped?: true) =>
-        settle(null, skipped).pipe(Effect.andThen(Deferred.succeed(promptReturned, undefined)));
+      const abandon = (skipped?: true, error?: string) =>
+        settle(null, skipped, error).pipe(
+          Effect.andThen(Deferred.succeed(promptReturned, undefined)),
+        );
       // Programs the script runs can toggle bracketed paste too, so only the startup prompt decides.
       const expectLineEditor = Effect.sync(() => {
         lineEditor = true;
@@ -426,7 +436,7 @@ export const make = Effect.gen(function* () {
           carry = text.slice(-(BRACKETED_PASTE_ON.length - 1));
           reading = lineEditorReading(text, reading);
         }
-        if (event.type === "exited" || event.type === "closed") {
+        if (event.type === "exited" || event.type === "closed" || event.type === "error") {
           return Deferred.succeed(outcome, "exited").pipe(Effect.asVoid);
         }
         return reading ? Deferred.succeed(outcome, "ready").pipe(Effect.asVoid) : Effect.void;
@@ -592,7 +602,7 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((snapshot) =>
             terminalManager.getShell({ threadId: input.threadId, terminalId }).pipe(
               Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) }),
-              Effect.map((shell) => ({ shell, pid: snapshot.pid })),
+              Effect.map((shell) => ({ shell, pid: snapshot.pid, error: snapshot.error })),
             ),
           ),
           Effect.mapError(
@@ -606,7 +616,7 @@ export const make = Effect.gen(function* () {
         );
       const { shell } = opened;
       if (shell === null) {
-        yield* observed?.abandon() ?? Effect.void;
+        yield* observed?.abandon(undefined, opened.error ?? undefined) ?? Effect.void;
         return { completionShell: null, commandLine: null, shellPid: null };
       }
       const completionShell = resolveCompletionShell(shell);

@@ -74,6 +74,9 @@ and permission claims match what the protocol can enforce.
   bypass a provider's sandbox or approval rules.
 - **T3 MCP tools.** Inject the thread's authenticated MCP server so agents can reach T3 tools, and
   keep turns working if that server is unreachable.
+- **Runtime sessions.** Only Claude and Codex run in a runtime, through its exec launcher. Killing
+  the host process does not stop them, so stop them inside. Argv, env, and protocol cwds use
+  runtime paths; T3's host reads keep host paths.
 
 ## Model manifest
 

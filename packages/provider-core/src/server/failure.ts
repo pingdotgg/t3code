@@ -1,5 +1,6 @@
 import {
   GoogleAccountVerificationUrl,
+  isProjectRuntimeFailureCode,
   type NodeId,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderFailureClass,
@@ -100,6 +101,37 @@ const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   attachment_unreadable: "an attachment could not be read",
 };
 
+// A runtime error wins over the provider wrapper around it, such as a process exit it explains.
+export function runtimeFailureIn(
+  cause: unknown,
+): { readonly code: string; readonly message: string } | undefined {
+  const seen = new Set<unknown>();
+  for (let depth = 0; depth < 16 && cause != null && !seen.has(cause); depth++) {
+    seen.add(cause);
+    try {
+      if (Cause.isCause(cause)) {
+        cause = Cause.squash(cause);
+        continue;
+      }
+      if (typeof cause !== "object") break;
+      const code = stringField(cause, "code");
+      const message = stringField(cause, "message");
+      if (
+        typeof (cause as Record<string, unknown>)._tag === "string" &&
+        code !== undefined &&
+        message !== undefined &&
+        isProjectRuntimeFailureCode(code)
+      ) {
+        return { code, message };
+      }
+      cause = (cause as Record<string, unknown>).cause;
+    } catch {
+      break;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Walks a cause chain for curated text without reading arbitrary provider
  * defect text. `known` is the message of a domain error T3 raised itself;
@@ -108,7 +140,12 @@ const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
 function curatedCauseMessages(cause: unknown): {
   readonly known: string | undefined;
   readonly category: string | undefined;
+  readonly runtimeCode?: string;
 } {
+  const runtime = runtimeFailureIn(cause);
+  if (runtime !== undefined) {
+    return { known: runtime.message, category: undefined, runtimeCode: runtime.code };
+  }
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
   let reason: string | undefined;
@@ -343,7 +380,7 @@ export function makeProviderFailure(input: {
     ? REQUEST_TOO_LARGE_MESSAGE
     : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
-  const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
+  const rawCode = input.code ?? stringField(input.cause, "code") ?? curated.runtimeCode ?? null;
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));

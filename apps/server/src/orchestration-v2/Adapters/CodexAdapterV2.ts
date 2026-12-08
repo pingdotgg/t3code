@@ -59,6 +59,12 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { codexRuntimeAppServer } from "../../projectRuntimes/sessions/agentLaunch.ts";
+import {
+  RuntimeSessions,
+  runtimeCwd,
+  runtimeMcpEndpoint,
+} from "../../projectRuntimes/sessions/RuntimeSessions.ts";
 import {
   COMPUTER_USE_TOOL_SOURCE,
   dynamicToolSurface,
@@ -1037,7 +1043,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       threadId: input.nativeThreadId,
       input: input.codexInput,
       ...(additionalContext ? { additionalContext } : {}),
-      cwd: input.runtimePolicy.cwd,
+      cwd: runtimeCwd(input.runtimePolicy.cwd, input.runtimePolicy.runtime),
       model: input.modelSelection.model,
       // Catalogues can default summaries to "none", and turn/start overrides the user's config,
       // so pass theirs through or `auto`: some providers (Amazon Bedrock) reject `detailed`.
@@ -1785,13 +1791,18 @@ function codexThreadRuntimeParams(input: {
     mcpSession === undefined
       ? undefined
       : {
-          url: mcpSession.endpoint,
+          url:
+            input.runtimePolicy === undefined
+              ? mcpSession.endpoint
+              : runtimeMcpEndpoint(mcpSession.endpoint, input.runtimePolicy),
           tool_timeout_sec: CODEX_T3_MCP_TOOL_TIMEOUT_SEC,
           http_headers: { Authorization: mcpSession.authorizationHeader },
         };
   const tools = mcpSession?.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   return {
-    ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
+    ...(input.runtimePolicy?.cwd == null
+      ? {}
+      : { cwd: runtimeCwd(input.runtimePolicy.cwd, input.runtimePolicy.runtime) }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
@@ -2107,6 +2118,8 @@ export const layerAppServerClientFactory: Layer.Layer<
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
     const agentScope = yield* AgentScope;
+    const runtimeSessions = yield* RuntimeSessions;
+    const hostEnvironment = yield* HostProcess.Environment;
     const portDiscovery = yield* PortScanner.PortDiscovery;
 
     return CodexAppServerClientFactory.of({
@@ -2123,14 +2136,37 @@ export const layerAppServerClientFactory: Layer.Layer<
           cwd: yield* HostProcess.WorkingDirectory,
           environment,
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-        const { command, unit } = yield* makeCodexAppServerSpawnCommand({
-          command: binaryPath,
-          args,
-          env: environment,
-          threadId: input.threadId,
-        }).pipe(Effect.provideService(AgentScope, agentScope));
+        const runtimeLaunch =
+          input.runtimePolicy.runtime === undefined
+            ? undefined
+            : yield* codexRuntimeAppServer({
+                target: input.runtimePolicy.runtime,
+                args,
+                environment,
+                hostEnvironment,
+                runtimeSessions,
+              }).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterOpenSessionError({
+                      driver: CODEX_PROVIDER,
+                      providerSessionId: input.providerSessionId,
+                      cause,
+                    }),
+                ),
+              );
+        const { command, unit } =
+          runtimeLaunch === undefined
+            ? yield* makeCodexAppServerSpawnCommand({
+                command: binaryPath,
+                args,
+                env: environment,
+                threadId: input.threadId,
+              }).pipe(Effect.provideService(AgentScope, agentScope))
+            : { command: runtimeLaunch.command, unit: undefined };
         // Finalizers run in reverse order: reap detached work after terminating the app-server.
         if (unit !== undefined) yield* Scope.addFinalizer(scope, agentScope.stop(unit));
+        if (runtimeLaunch !== undefined) yield* Scope.addFinalizer(scope, runtimeLaunch.stop);
         const handle = yield* spawner.spawn(command).pipe(
           Effect.provideService(Scope.Scope, scope),
           Effect.mapError(
@@ -2158,10 +2194,13 @@ export const layerAppServerClientFactory: Layer.Layer<
                 logOutgoing: true,
                 logger: protocolLogger,
               };
-        const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
-        return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
+        const context = yield* Layer.build(
+          CodexClient.layerChildProcess(runtimeLaunch?.wrapHandle(handle) ?? handle, clientOptions),
+        );
+        const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
           Effect.provide(context),
         );
+        return runtimeLaunch?.mapClient(client) ?? client;
       }),
     });
   }),
@@ -2474,7 +2513,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           ensureInitialized.pipe(
             Effect.andThen(
               client.request("config/read", {
-                ...(cwd == null ? {} : { cwd }),
+                ...(cwd == null ? {} : { cwd: runtimeCwd(cwd, input.runtimePolicy.runtime) }),
                 includeLayers: false,
               }),
             ),
@@ -8430,7 +8469,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const config = yield* client
-              .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
+              .request("config/read", {
+                cwd: runtimeCwd(turnInput.runtimePolicy.cwd, turnInput.runtimePolicy.runtime),
+                includeLayers: false,
+              })
               .pipe(
                 Effect.map((response) => response.config),
                 Effect.catch(() =>

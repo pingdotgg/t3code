@@ -35,6 +35,11 @@ import {
 import { CheckpointRestoreError, CheckpointServiceV2 } from "./CheckpointService.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { runtimeFailureIn } from "@t3tools/provider-core/server/failure";
+import {
+  prepareRuntimeSession,
+  RuntimeSessions,
+} from "../projectRuntimes/sessions/RuntimeSessions.ts";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -90,6 +95,8 @@ const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingErro
  */
 export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionError): string {
   if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
+  const runtimeMessage = runtimeFailureIn(error.cause)?.message;
+  if (runtimeMessage !== undefined) return runtimeMessage;
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
   return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
     ? GIT_INDEX_LOCKED_DETAIL
@@ -140,6 +147,7 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStoreV2;
     const sessions = yield* ProviderSessionManagerV2;
     const runtimePolicy = yield* RuntimePolicyV2;
+    const runtimeSessions = yield* RuntimeSessions;
     const fileSystem = yield* FileSystem.FileSystem;
     const projects = yield* ProjectStore.ProjectStoreV2;
     const path = yield* Path.Path;
@@ -409,6 +417,13 @@ export const layer: Layer.Layer<
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
         thread: context.thread,
         modelSelection,
+      });
+      yield* prepareRuntimeSession({
+        runtimeSessions,
+        providerSessions: sessions,
+        policy: resolvedRuntimePolicy,
+        projectId: context.thread.projectId,
+        providerSessionId: providerThread.providerSessionId,
       });
       const existingSession = context.providerSession;
       const session = yield* sessions.open({

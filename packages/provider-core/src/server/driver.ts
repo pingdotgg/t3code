@@ -48,6 +48,8 @@ export interface ProviderInstance {
   readonly displayName: string | undefined;
   readonly accentColor?: string | undefined;
   readonly enabled: boolean;
+  /** The provider's config home, only when T3 points it somewhere other than the default. */
+  readonly customHomePath?: string | undefined;
   readonly snapshot: ManagedServerProvider;
   readonly snapshotForCwd?: (
     cwd: string,

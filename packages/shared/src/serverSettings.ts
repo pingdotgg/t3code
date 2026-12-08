@@ -409,6 +409,7 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    runtimes: runtimesPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -504,6 +505,12 @@ export function applyServerSettingsPatch(
     };
   }
   const next = deepMerge(current, patchForMerge);
+  const runtimes =
+    runtimesPatch === undefined
+      ? undefined
+      : mergeSettingsEntries(current.runtimes ?? {}, runtimesPatch);
+  // An emptied map returns to the fresh-install shape, where the key is absent.
+  if (runtimes !== undefined) Reflect.deleteProperty(next, "runtimes");
   const nextWithReplacementsBase = {
     ...next,
     favorites,
@@ -649,6 +656,7 @@ export function applyServerSettingsPatch(
     ...(mcpServersPatch !== undefined
       ? { mcpServers: mergeSettingsEntries(current.mcpServers, mcpServersPatch) }
       : {}),
+    ...(runtimes !== undefined && Object.keys(runtimes).length > 0 ? { runtimes } : {}),
     ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined
       ? { sourceControlWriterModelSelection: patch.sourceControlWriterModelSelection }

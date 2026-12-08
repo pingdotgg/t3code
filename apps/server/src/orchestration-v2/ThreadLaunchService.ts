@@ -1186,14 +1186,17 @@ const make = Effect.gen(function* () {
               threadId,
               "setup-script",
               completion.exitCode === 0 ? "done" : "failed",
-              `exited with ${completion.exitCode ?? "no exit code"}`,
+              completion.error ?? `exited with ${completion.exitCode ?? "no exit code"}`,
             );
             if (completion.exitCode !== 0 && !setup.async)
               return yield* mapError(
                 input,
                 "run-setup-script",
                 threadId,
-              )(`Setup script exited with ${completion.exitCode ?? "no exit code"}.`);
+              )(
+                completion.error ??
+                  `Setup script exited with ${completion.exitCode ?? "no exit code"}.`,
+              );
           });
           if (setup.async) {
             // Record the result when the script ends, not after the agent starts.

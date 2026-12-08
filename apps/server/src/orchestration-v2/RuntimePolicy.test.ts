@@ -4,7 +4,10 @@ import {
   type ManagedPolicySummary,
   type ModelSelection,
   type OrchestrationV2AppThread,
+  PROJECT_RUNTIME_PRESETS,
   ProjectId,
+  type ProjectRuntimeId,
+  type ProjectRuntimeTarget,
   ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
@@ -16,6 +19,8 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { RuntimeProviderUnsupportedError } from "../projectRuntimes/sessions/errors.ts";
+import { RuntimeSessions } from "../projectRuntimes/sessions/RuntimeSessions.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -248,6 +253,67 @@ it.layer(
       const allowed = yield* resolve("auto-accept-edits");
       assert.equal(allowed.runtimeMode, "auto-accept-edits");
       assert.equal(allowed.maxRuntimeMode, "auto-accept-edits");
+    }),
+  );
+});
+
+const runtimeTarget: ProjectRuntimeTarget = {
+  projectId,
+  runtimeId: "dev" as ProjectRuntimeId,
+  projectRoot: "/project-root",
+  runtime: PROJECT_RUNTIME_PRESETS[0]!.runtime,
+};
+const hostInstanceId = ProviderInstanceId.make("host-codex");
+const cursorInstanceId = ProviderInstanceId.make("cursor");
+
+const layerWithRuntimeSessions = layerWithPolicy().pipe(
+  Layer.provide(
+    Layer.succeed(RuntimeSessions, {
+      ...RuntimeSessions.defaultValue(),
+      target: ({ instanceId }) =>
+        instanceId === hostInstanceId
+          ? Effect.undefined
+          : instanceId === cursorInstanceId
+            ? Effect.fail(
+                new RuntimeProviderUnsupportedError({
+                  providerLabel: "Cursor",
+                  runtimeDisplayName: runtimeTarget.runtime.displayName,
+                }),
+              )
+            : Effect.succeed(runtimeTarget),
+    }),
+  ),
+);
+
+it.layer(layerWithRuntimeSessions)("RuntimePolicyV2 with runtime sessions", (it) => {
+  const resolveFor = (instanceId: ProviderInstanceId) =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      return yield* policy.resolve({
+        thread: makeThread({ now: yield* DateTime.now, worktreePath: "/worktrees/task" }),
+        modelSelection: { instanceId, model: "test-model" },
+      });
+    });
+
+  it.effect("attaches the project's runtime target", () =>
+    Effect.gen(function* () {
+      const resolved = yield* resolveFor(providerInstanceId);
+      assert.deepEqual(resolved.runtime, runtimeTarget);
+      assert.equal(resolved.cwd, "/worktrees/task");
+    }),
+  );
+
+  it.effect("leaves the runtime key off a host project's policy", () =>
+    Effect.gen(function* () {
+      assert.isFalse("runtime" in (yield* resolveFor(hostInstanceId)));
+    }),
+  );
+
+  it.effect("refuses a provider that cannot run in the runtime", () =>
+    Effect.gen(function* () {
+      const refused = yield* resolveFor(cursorInstanceId).pipe(Effect.flip);
+      assert.equal(refused._tag, "RuntimeProviderUnsupportedError");
+      assert.include(refused.message, "Cursor");
     }),
   );
 });

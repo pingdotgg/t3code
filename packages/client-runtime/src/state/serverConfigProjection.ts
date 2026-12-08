@@ -20,14 +20,15 @@ export interface ServerConfigProjection {
 }
 
 /**
- * Published themes, usage-limit sources and host pressure are current machine
+ * Published themes, usage-limit sources, host pressure and runtime states are current machine
  * state, so a cache could restore a set the machine no longer reports.
  */
 export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
   if (
     config.environmentThemes === undefined &&
     config.usageLimitSources === undefined &&
-    config.hostPressure === undefined
+    config.hostPressure === undefined &&
+    config.runtimeStates === undefined
   ) {
     return config;
   }
@@ -35,6 +36,7 @@ export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
     environmentThemes: _themes,
     usageLimitSources: _sources,
     hostPressure: _pressure,
+    runtimeStates: _runtimeStates,
     ...rest
   } = config;
   return rest;
@@ -191,6 +193,14 @@ export function applyServerConfigProjection(
         heldPressure !== undefined && event.config.environment.capabilities.hostPressure === true
           ? heldPressure
           : undefined;
+      const heldRuntimeStates = Option.isSome(current)
+        ? current.value.config.runtimeStates
+        : undefined;
+      const carriedRuntimeStates =
+        heldRuntimeStates !== undefined &&
+        event.config.environment.capabilities.runtimeStates === true
+          ? heldRuntimeStates
+          : undefined;
       const config: ServerConfig = {
         ...event.config,
         providers: withHeldProviderCatalogs(
@@ -200,6 +210,7 @@ export function applyServerConfigProjection(
         ...(carriedThemes === undefined ? {} : { environmentThemes: carriedThemes }),
         ...(carriedSources === undefined ? {} : { usageLimitSources: carriedSources }),
         ...(carriedPressure === undefined ? {} : { hostPressure: carriedPressure }),
+        ...(carriedRuntimeStates === undefined ? {} : { runtimeStates: carriedRuntimeStates }),
       };
       return Option.some({
         // Every reconnect re-sends the whole config, usually unchanged apart from timestamps.
@@ -273,6 +284,20 @@ export function applyServerConfigProjection(
               },
           latestEvent: event,
           source: "live",
+        });
+      });
+    case "runtimeStatesUpdated":
+      return Option.flatMap(current, (projection) => {
+        const { runtimeStates: previous, ...config } = projection.config;
+        const next =
+          event.payload.projects.length === 0
+            ? undefined
+            : reuseUnchanged(previous, event.payload.projects);
+        if (next === previous) return current;
+        return Option.some({
+          config: next === undefined ? config : { ...config, runtimeStates: next },
+          latestEvent: event,
+          source: "live" as const,
         });
       });
     case "usageLimitSourcesUpdated":

@@ -359,6 +359,7 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
       layerManagedProjectFoldersProvided,
       layerThreadManagementProvided,
       layerScheduledTaskProvided,
+      ProjectStore.layer,
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );

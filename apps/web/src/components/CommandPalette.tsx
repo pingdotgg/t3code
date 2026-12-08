@@ -230,6 +230,7 @@ import {
   getCommandPaletteMode,
   ITEM_ICON_CLASS,
   RECENT_THREAD_LIMIT,
+  chooseMoveWorkspaceNotice,
   createCommandPaletteSearchState,
   type CommandPaletteGroup,
   resolveAddProjectEntry,
@@ -305,6 +306,7 @@ import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { useRuntimePaletteItems } from "./runtime/useRuntimePaletteItems";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
@@ -568,6 +570,9 @@ function OpenCommandPaletteDialog(props: {
   );
   const canShareActiveThreadWithGuest = useAtomValue(
     canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
+  );
+  const runtimePaletteItems = useRuntimePaletteItems(
+    activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
   const activeThreadReferenceCopyTarget =
     referenceThreadRef === null || (pathname === "/pull-requests" && !openPanelPullRequestUrl)
@@ -1719,6 +1724,8 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  actionItems.push(...runtimePaletteItems);
+
   if (activeThread !== null) {
     const thread = activeThread;
     actionItems.push({
@@ -2384,12 +2391,25 @@ function OpenCommandPaletteDialog(props: {
         }
         return;
       }
+      const notice = chooseMoveWorkspaceNotice(
+        result.value,
+        (projectId) =>
+          projects.find(
+            (project) =>
+              project.environmentId === workspaceFolder.thread.environmentId &&
+              project.id === projectId,
+          )?.title,
+      );
       toastManager.add({
         type: "success",
         title:
-          workspaceFolder.mode === "project-directory"
-            ? gt`Project folder updated`
-            : gt`Thread workspace updated`,
+          notice.kind === "adopted"
+            ? gt`Thread moved to ${{ project: notice.projectTitle }}`
+            : notice.kind === "archived-owner"
+              ? gt`${{ folder: path }} belongs to archived project ${{ owner: notice.ownerTitle }}, so the thread stays in ${{ current: notice.currentTitle }}`
+              : workspaceFolder.mode === "project-directory"
+                ? gt`Project folder updated`
+                : gt`Thread workspace updated`,
       });
       close();
       return;

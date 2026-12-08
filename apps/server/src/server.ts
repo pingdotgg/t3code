@@ -252,6 +252,14 @@ import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import * as ProjectRuntimeResolver from "./projectRuntimes/ProjectRuntimeResolver.ts";
+import * as RuntimeGitRouter from "./projectRuntimes/git/RuntimeGitRouter.ts";
+import * as RuntimePanels from "./projectRuntimes/panels/RuntimePanels.ts";
+import * as RuntimeService from "./projectRuntimes/RuntimeService.ts";
+import * as RuntimeStartApprovals from "./projectRuntimes/RuntimeStartApprovals.ts";
+import * as RuntimeStartApprovalWrites from "./projectRuntimes/RuntimeStartApprovalWrites.ts";
+import * as RuntimeSessions from "./projectRuntimes/sessions/RuntimeSessions.ts";
+import * as RuntimeTerminal from "./projectRuntimes/terminal/RuntimeTerminal.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
@@ -571,6 +579,14 @@ const layerTerminal = TerminalManager.layer(
   Layer.provide(layerPtyAdapter),
   Layer.provide(layerPortScanner),
   Layer.provide(layerNativeTelemetry),
+  // Declared inline because layerProjectRuntimeResolver is defined further down.
+  Layer.provide(
+    RuntimeTerminal.layer.pipe(
+      Layer.provide(ProjectRuntimeResolver.layer.pipe(Layer.provide(T3ProjectFileLoader.layer))),
+      Layer.provide(ProcessRunner.layer),
+      Layer.provide(Layer.merge(ProjectionStoreV2.layer, ProjectStore.layer)),
+    ),
+  ),
 );
 
 const layerPreview = Layer.empty.pipe(
@@ -757,6 +773,33 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+const layerProjectRuntimeResolver = ProjectRuntimeResolver.layer.pipe(
+  Layer.provide(T3ProjectFileLoader.layer),
+);
+
+// Read at build time by the policy and the Claude and Codex adapters, so it sits below hydration.
+const layerRuntimes = RuntimeSessions.layer.pipe(
+  Layer.provideMerge(
+    RuntimePanels.layer.pipe(
+      Layer.provide(layerProjectRuntimeResolver),
+      Layer.provide(ProcessRunner.layer),
+      Layer.provide(ProjectStore.layer),
+      Layer.provide(ProjectionStoreV2.layer),
+      Layer.provideMerge(
+        RuntimeService.layer.pipe(
+          Layer.provide(layerProjectRuntimeResolver),
+          Layer.provide(ProcessRunner.layer),
+          Layer.provide(ProjectStore.layer),
+          Layer.provide(RuntimeStartApprovals.layer),
+          Layer.provide(layerServerSettings),
+        ),
+      ),
+    ),
+  ),
+  Layer.provide(layerProjectRuntimeResolver),
+  Layer.provide(ProcessRunner.layer),
+);
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -811,7 +854,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
   Layer.provideMerge(MilestoneHub.layer),
-  Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      layerTaskFolders,
+      LayoutCommandApprovalWrites.layer,
+      RuntimeStartApprovalWrites.layer,
+    ),
+  ),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
   Layer.provideMerge(
@@ -848,6 +897,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ),
       CodexInstallation.CodexInstallation.layer,
       VendorCliInstallation.layer,
+      layerRuntimes,
     ),
   ),
 );
@@ -898,7 +948,10 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
-const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
+const layerRuntimeDependencies = RuntimeGitRouter.layer.pipe(
+  Layer.provide(layerProjectRuntimeResolver),
+  Layer.provide(ProcessRunner.layer),
+  Layer.provideMerge(layerRuntimeCoreDependencies),
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
