@@ -103,7 +103,6 @@ import {
   visitThread,
 } from "../../state/threads.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { useDeadlinePassed } from "../../state/threadList.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -340,12 +339,13 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     hasDetail &&
     connected &&
     (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live"));
-  const [since, setSince] = useState(() => (checkingIn ? Date.now() : null));
-  // oxlint-disable-next-line react/purity -- reads the clock only in the render-phase adjustment that runs when syncing starts
-  if (checkingIn !== (since !== null)) setSince(checkingIn ? Date.now() : null);
-  const shown = useDeadlinePassed(
-    checkingIn && since !== null ? since + SYNCING_SHOW_DELAY_MS : null,
-  );
+  const [shown, setShown] = useState(false);
+  if (!checkingIn && shown) setShown(false);
+  useEffect(() => {
+    if (!checkingIn) return;
+    const timer = setTimeout(() => setShown(true), SYNCING_SHOW_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [checkingIn]);
   return checkingIn && shown;
 }
 
