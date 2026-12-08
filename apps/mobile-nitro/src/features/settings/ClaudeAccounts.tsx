@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -6,28 +7,41 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   isManagedSettingPath,
+  type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ProviderInstanceMutation,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { Switch } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import {
   claudeConfigDir,
   DEFAULT_CLAUDE_INSTANCE_ID,
+  parseRoutingPriority,
+  planAccountFieldMutation,
   planClaudeAccountSave,
+  PROVIDER_BILLING_CHOICES,
+  resolveAccountBillingState,
+  withAccountApiSpending,
+  withAccountAutoRouting,
+  withAccountBilling,
+  withAccountRoutingPriority,
   type ClaudeAccountDraft,
+  type ProviderBillingChoice,
 } from "./claudeAccounts.ts";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 
@@ -84,12 +98,11 @@ export function ClaudeAccount(props: {
         : !provider.installed
           ? m(msg("Not installed"))
           : null;
-  const removable =
-    provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
-    !isManagedSettingPath(
-      environment.serverConfig.managedPolicy,
-      `providerInstances.${provider.instanceId}`,
-    );
+  const managed = isManagedSettingPath(
+    environment.serverConfig.managedPolicy,
+    `providerInstances.${provider.instanceId}`,
+  );
+  const removable = provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID && !managed;
   const remove = async () => {
     const choice = await showAlert(
       m(msg`Remove ${{ account: name }}?`),
@@ -152,12 +165,21 @@ export function ClaudeAccount(props: {
         )}
       </View>
       {editing ? (
-        <ClaudeAccountForm
-          environment={environment}
-          instanceId={provider.instanceId}
-          initial={{ name: instance?.displayName ?? "", configDir }}
-          onDone={() => setEditing(false)}
-        />
+        <View>
+          <ClaudeAccountForm
+            environment={environment}
+            instanceId={provider.instanceId}
+            initial={{ name: instance?.displayName ?? "", configDir }}
+            onDone={() => setEditing(false)}
+          />
+          <ClaudeAccountBillingSection
+            environment={environment}
+            provider={provider}
+            instance={instance}
+            displayName={name}
+            readOnly={managed}
+          />
+        </View>
       ) : error !== null ? (
         <Text
           fontSize={15}
@@ -297,6 +319,296 @@ function ClaudeAccountForm(props: {
           disabled={pending}
           onPress={save}
         />
+      </View>
+    </View>
+  );
+}
+
+function AccountSettingRow(props: {
+  readonly title: string;
+  readonly description?: string;
+  readonly control: ReactNode;
+}) {
+  const theme = useTheme();
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text fontSize={16} color={theme.foreground} numberOfLines={0}>
+          {props.title}
+        </Text>
+        {props.description === undefined ? null : (
+          <Text fontSize={13} color={theme.secondary} numberOfLines={0}>
+            {props.description}
+          </Text>
+        )}
+      </View>
+      {props.control}
+    </View>
+  );
+}
+
+function ClaudeAccountBillingSection(props: {
+  readonly environment: SettingsTarget;
+  readonly provider: ServerProvider;
+  readonly instance: ProviderInstanceConfig | undefined;
+  readonly displayName: string;
+  readonly readOnly: boolean;
+}) {
+  const { environment, provider, instance, displayName, readOnly } = props;
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const theme = useTheme();
+  const { run, pending, error, setError } = useProviderInstanceMutation(environment);
+  const activityResult = useAtomValue(
+    serverEnvironment.providerAccountActivity({
+      environmentId: environment.environmentId,
+      input: {},
+    }),
+  );
+  const activity = AsyncResult.getOrElse(activityResult, () => null);
+  const state = resolveAccountBillingState({
+    driver: provider.driver,
+    snapshot: provider,
+    config: instance,
+  });
+  const disabled = readOnly || pending;
+  const [priorityDraft, setPriorityDraft] = useState<{
+    readonly base: string;
+    readonly text: string;
+  }>({ base: state.routingPriorityText, text: state.routingPriorityText });
+  const priorityValue =
+    priorityDraft.base === state.routingPriorityText
+      ? priorityDraft.text
+      : state.routingPriorityText;
+  const parsedPriority = parseRoutingPriority(priorityValue);
+  const priorityDirty =
+    priorityValue.trim() !== state.routingPriorityText &&
+    (!parsedPriority.valid || parsedPriority.value !== instance?.routingPriority);
+
+  const choiceLabel: Record<ProviderBillingChoice, string> = {
+    subscription: m(msg("Subscription")),
+    api: m(msg("API, billed per use")),
+    unknown: m(msg("Not known")),
+  };
+
+  const applyUpdate = (
+    next: (current: ProviderInstanceConfig | undefined) => ProviderInstanceConfig | null,
+  ) => {
+    const plan = planAccountFieldMutation(
+      {
+        providerInstances: environment.serverConfig.settings.providerInstances,
+        policy: environment.serverConfig.managedPolicy,
+        instanceId: provider.instanceId,
+        driver: provider.driver,
+        next,
+      },
+      m,
+    );
+    if (plan === null) return;
+    if ("error" in plan) {
+      setError(plan.error);
+      return;
+    }
+    void run(plan.mutation);
+  };
+
+  const updateSpending = async (authorize: boolean) => {
+    if (!authorize) {
+      applyUpdate((current) => withAccountApiSpending(current, provider.driver, false));
+      return;
+    }
+    const choice = await showAlert(
+      m(msg("Automated spending")),
+      m(
+        msg`Let agents, delegated tasks, workflows and scheduled tasks spend on ${{ account: displayName }}? Each request is charged to this API account. You can revoke this at any time.`,
+      ),
+      [
+        { title: m(msg("Cancel")), style: "cancel" },
+        { title: m(msg("Allow")), style: "destructive" },
+      ],
+    );
+    if (choice === 1) {
+      applyUpdate((current) => withAccountApiSpending(current, provider.driver, true));
+    }
+  };
+
+  const savePriority = () => {
+    if (!parsedPriority.valid || parsedPriority.value === instance?.routingPriority) return;
+    applyUpdate((current) => withAccountRoutingPriority(current, provider.driver, priorityValue));
+  };
+
+  const lastUsedAt = activity?.accounts.find(
+    (account) => account.instanceId === provider.instanceId,
+  )?.lastUsedAt;
+  const lastUsedTime = lastUsedAt === undefined ? Number.NaN : Date.parse(lastUsedAt);
+  const lastUsedLabel = Number.isFinite(lastUsedTime)
+    ? new Intl.DateTimeFormat(locale, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(lastUsedTime)
+    : activity === null && activityResult._tag !== "Failure"
+      ? m(msg("Loading"))
+      : m(msg("Never on this environment"));
+
+  const billingControl = !state.billingEditable ? (
+    <Text fontSize={14} color={theme.secondary}>
+      {choiceLabel[state.billing.billing]}
+    </Text>
+  ) : (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        minHeight: 36,
+        paddingLeft: 14,
+        paddingRight: 12,
+      }}
+      style={{
+        background: theme.secondaryButton,
+        cornerRadius: 18,
+        opacity: disabled ? 0.5 : 1,
+      }}
+    >
+      <Text
+        fontSize={14}
+        fontWeight="medium"
+        color={theme.secondaryButtonForeground}
+        numberOfLines={1}
+      >
+        {choiceLabel[state.billingChoice]}
+      </Text>
+      <Icon name="chevron.up.chevron.down" size={12} color={theme.secondaryButtonForeground} />
+      {disabled ? null : (
+        <MenuOverlay
+          accessibilityTitle={m(msg`Billing for ${{ account: displayName }}`)}
+          items={PROVIDER_BILLING_CHOICES.map((choice) => ({
+            id: choice,
+            title: choiceLabel[choice],
+            group: "",
+            on: choice === state.billingChoice,
+          }))}
+          onSelect={(id) => {
+            const choice = id as ProviderBillingChoice;
+            if (PROVIDER_BILLING_CHOICES.includes(choice)) {
+              applyUpdate((current) => withAccountBilling(current, provider.driver, choice));
+            }
+          }}
+        />
+      )}
+    </View>
+  );
+
+  return (
+    <View>
+      <View
+        layout={{ height: 1, marginLeft: 18, marginRight: 18 }}
+        style={{ background: theme.separator }}
+      />
+      <View
+        layout={{ gap: 12, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 14 }}
+      >
+        <Text fontSize={13} fontWeight="medium" color={theme.secondary}>
+          {m(msg("Billing and routing"))}
+        </Text>
+        <AccountSettingRow
+          title={m(msg("Billing"))}
+          description={
+            state.billing.source === "detected"
+              ? m(msg("Read from this account's sign-in."))
+              : m(
+                  msg(
+                    "The sign-in does not say how this account is billed. Choose API if it charges per use, so automated work asks first.",
+                  ),
+                )
+          }
+          control={billingControl}
+        />
+        {state.showAutomatedSpending ? (
+          <AccountSettingRow
+            title={m(msg("Automated spending"))}
+            description={m(
+              msg(
+                "Agents, delegated tasks, workflows and scheduled tasks can use this account only while this is on. You can always pick it yourself. T3 Code cannot cap spending: costs are estimated after the fact, so set a limit in the provider's billing console.",
+              ),
+            )}
+            control={
+              <Switch
+                value={state.apiSpendingAuthorized}
+                disabled={disabled}
+                onChange={(checked) => void updateSpending(checked)}
+              />
+            }
+          />
+        ) : null}
+        <AccountSettingRow
+          title={m(msg("Automatic routing"))}
+          description={m(
+            msg(
+              "Lets automatic routing choose this account once it is available. It does not allow API spending.",
+            ),
+          )}
+          control={
+            <Switch
+              value={state.autoRouting}
+              disabled={disabled}
+              onChange={(checked) =>
+                applyUpdate((current) => withAccountAutoRouting(current, provider.driver, checked))
+              }
+            />
+          }
+        />
+        <AccountSettingRow
+          title={m(msg("Priority"))}
+          description={m(
+            msg(
+              "Lower numbers are tried first. Leave empty to rank after accounts with a priority.",
+            ),
+          )}
+          control={
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <TextInput
+                key={`priority:${state.routingPriorityText}`}
+                placeholder={m(msg("None"))}
+                defaultValue={state.routingPriorityText}
+                onTextChanged={(change) =>
+                  setPriorityDraft({ base: state.routingPriorityText, text: change.text })
+                }
+                onBeforeTextChange={(edit) => (disabled ? edit.text : edit.proposedText)}
+                layout={{
+                  width: 76,
+                  height: 38,
+                  paddingLeft: 10,
+                  paddingRight: 10,
+                  borderWidth: 1,
+                }}
+                style={{ cornerRadius: 10, borderColor: theme.borderSubtle }}
+              />
+              {priorityDirty ? (
+                <Button
+                  label={m(msg("Save"))}
+                  tone="secondary"
+                  compact
+                  disabled={disabled || !parsedPriority.valid}
+                  onPress={savePriority}
+                />
+              ) : null}
+            </View>
+          }
+        />
+        <AccountSettingRow
+          title={m(msg("Last used"))}
+          control={
+            <Text fontSize={14} color={theme.secondary}>
+              {lastUsedLabel}
+            </Text>
+          }
+        />
+        {error !== null ? (
+          <Text fontSize={15} color={theme.danger} numberOfLines={0}>
+            {error}
+          </Text>
+        ) : null}
       </View>
     </View>
   );

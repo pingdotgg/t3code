@@ -13943,5 +13943,31 @@
   "ee904ce2d9eb12e8": "Dieses Bild konnte nicht geladen werden.",
   "3b4425712658dc07": "Erlaube T3 Code in den Einstellungen, Fotos hinzuzufügen.",
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
-  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung."
+  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung.",
+  "ce99757e34a5c625": "Abonnement",
+  "f51bb7f35a619de3": "API, nutzungsbasiert abgerechnet",
+  "47ec6adb824e5a49": "Unbekannt",
+  "f7c149fc13e6af38": "Automatisierte Ausgaben",
+  "d14ede6a3daa8908": [
+    "Agenten, delegierten Aufgaben, Workflows und geplanten Aufgaben erlauben, über ",
+    ["account"],
+    " Kosten zu verursachen? Jede Anfrage wird diesem API-Konto berechnet. Du kannst das jederzeit widerrufen."
+  ],
+  "3fa8f2db539948b2": "Wird geladen",
+  "10fb82a9e46c19d1": "Nie in dieser Umgebung",
+  "16906afc670acf7d": ["Abrechnung für ", ["account"]],
+  "ec9c7709d67a68d4": "Abrechnung und Routing",
+  "10f7496b4760e1b9": "Abrechnung",
+  "4d8c6031c5076a5e": "Aus der Anmeldung dieses Kontos gelesen.",
+  "63f3daae905ae457": "Die Anmeldung zeigt nicht, wie dieses Konto abgerechnet wird. Wähle API, wenn pro Nutzung berechnet wird, damit automatisierte Arbeit zuerst fragt.",
+  "0e5fde6e6734e893": "Agenten, delegierte Aufgaben, Workflows und geplante Aufgaben können dieses Konto nur nutzen, solange dies aktiviert ist. Du kannst es jederzeit selbst auswählen. T3 Code kann Ausgaben nicht begrenzen: Kosten werden nachträglich geschätzt, lege daher ein Limit in der Abrechnungskonsole des Anbieters fest.",
+  "98a72bda5f8d979d": "Automatisches Routing",
+  "a33dec30ca17b271": "Erlaubt dem automatischen Routing, dieses Konto zu wählen, sobald es verfügbar ist. API-Ausgaben werden dadurch nicht erlaubt.",
+  "a4627c1533e29c7d": "Priorität",
+  "e01e0f1244ef0404": "Niedrigere Zahlen werden zuerst versucht. Leer lassen, um nach Konten mit Priorität eingeordnet zu werden.",
+  "ba30007427030d21": "Keine",
+  "57d8044d716d2202": "Zuletzt verwendet",
+  "1dfd776d75ccabcb": ["Automatisierte Ausgaben über ", ["account"], " erlauben"],
+  "cc78f9534f4a05b3": ["Automatisches Routing für ", ["account"]],
+  "3cdaecfc421d9e65": ["Priorität für ", ["account"]]
 }

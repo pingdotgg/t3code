@@ -2,7 +2,9 @@ import {
   AuthProvidersManageScope,
   EnvironmentId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -10,6 +12,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildProviderEnvironmentOptions,
   buildProviderInstanceOverridePatch,
+  providerAccountMatches,
   resolveRemoteOperateAccess,
   resolveSelectedProviderEnvironmentId,
 } from "./ProviderSettingsPanel.logic";
@@ -124,5 +127,72 @@ describe("buildProviderEnvironmentOptions", () => {
     expect(ordered.map((env) => env.environmentId)).toEqual([beta, zeta, primary, alpha]);
     // Implicit selection ignores pin order so pinning does not silently switch the active server.
     expect(resolveSelectedProviderEnvironmentId(ordered, null, null)).toBe(alpha);
+  });
+});
+
+describe("providerAccountMatches", () => {
+  const live = (instanceId: string, type: string, email: string): ServerProvider => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make("claudeAgent"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated", type, email },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  });
+  const accounts = [
+    {
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      live: live("claudeAgent", "max", "me@home.example"),
+    },
+    {
+      instanceId: "claude_api",
+      driver: "claudeAgent",
+      live: live("claude_api", "apiKey", "ops@work.example"),
+      name: "Work API",
+    },
+    { instanceId: "codex", driver: "codex", live: undefined },
+  ];
+  const matching = (filters: {
+    query?: string;
+    driverFilter?: string;
+    billingFilter?: "all" | "subscription" | "api" | "unknown";
+  }) =>
+    accounts
+      .filter((account) =>
+        providerAccountMatches({
+          query: filters.query ?? "",
+          driverFilter: filters.driverFilter ?? "all",
+          billingFilter: filters.billingFilter ?? "all",
+          instanceId: ProviderInstanceId.make(account.instanceId),
+          driver: account.driver,
+          driverLabel: account.driver === "codex" ? "Codex" : "Claude",
+          instance:
+            account.name === undefined
+              ? undefined
+              : { driver: ProviderDriverKind.make(account.driver), displayName: account.name },
+          liveProvider: account.live,
+        }),
+      )
+      .map((account) => account.instanceId);
+
+  it("searches names, emails and provider labels", () => {
+    expect(matching({ query: "work" })).toEqual(["claude_api"]);
+    expect(matching({ query: "HOME.example" })).toEqual(["claudeAgent"]);
+    expect(matching({ query: "codex" })).toEqual(["codex"]);
+    expect(matching({ query: "nothing like it" })).toEqual([]);
+  });
+
+  it("filters by provider and by billing", () => {
+    expect(matching({ driverFilter: "claudeAgent" })).toEqual(["claudeAgent", "claude_api"]);
+    expect(matching({ billingFilter: "api" })).toEqual(["claude_api"]);
+    expect(matching({ billingFilter: "subscription" })).toEqual(["claudeAgent"]);
+    expect(matching({ billingFilter: "unknown" })).toEqual(["codex"]);
+    expect(matching({ driverFilter: "codex", billingFilter: "api" })).toEqual([]);
   });
 });

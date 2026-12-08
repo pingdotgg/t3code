@@ -7,9 +7,11 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   sessionGrantsScope,
+  type ServerProvider,
   type ServerSettings,
   type SessionGrantInput,
 } from "@t3tools/contracts";
+import { resolveProviderAccountBilling } from "@t3tools/shared/providerAccounts";
 
 export interface ProviderEnvironmentOptionLike {
   readonly environmentId: EnvironmentId;
@@ -162,4 +164,39 @@ export function classifyProviderEnvironmentAccess(input: {
     return { kind: "read-only" };
   }
   return { kind: "editable" };
+}
+
+export type ProviderAccountBillingFilter = "all" | "subscription" | "api" | "unknown";
+
+/** Whether one account row matches the list's search text, provider and billing filters. */
+export function providerAccountMatches(input: {
+  readonly query: string;
+  readonly driverFilter: string;
+  readonly billingFilter: ProviderAccountBillingFilter;
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: string;
+  readonly driverLabel: string | undefined;
+  readonly instance: ProviderInstanceConfig | undefined;
+  readonly liveProvider: ServerProvider | undefined;
+}): boolean {
+  if (input.driverFilter !== "all" && input.driver !== input.driverFilter) return false;
+  if (input.billingFilter !== "all") {
+    const { billing } = resolveProviderAccountBilling({
+      driver: input.driver,
+      snapshot: input.liveProvider,
+      config: input.instance,
+    });
+    if (billing !== input.billingFilter) return false;
+  }
+  const query = input.query.trim().toLocaleLowerCase();
+  if (query === "") return true;
+  return [
+    input.instanceId,
+    input.driver,
+    input.driverLabel,
+    input.instance?.displayName,
+    input.liveProvider?.displayName,
+    input.liveProvider?.auth.email,
+    input.liveProvider?.auth.label,
+  ].some((text) => text?.toLocaleLowerCase().includes(query) === true);
 }

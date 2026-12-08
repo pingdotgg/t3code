@@ -71,6 +71,7 @@ import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { ProviderAccountSection } from "./ProviderAccountSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import {
   type CustomModelSave,
@@ -1462,6 +1463,18 @@ export function ProviderInstanceCard({
           />
         ) : null}
       </SettingsSection>
+
+      {driverKind !== null ? (
+        <ProviderAccountSection
+          instanceId={instanceId}
+          instance={instance}
+          liveProvider={liveProvider}
+          displayName={displayName}
+          environmentId={environmentId}
+          readOnly={readOnly}
+          onUpdate={onUpdate}
+        />
+      ) : null}
 
       {setup || environmentFields.length > 0 ? (
         <SettingsSection title={gt`Setup`}>

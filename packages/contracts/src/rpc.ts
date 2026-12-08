@@ -410,6 +410,7 @@ import {
   ServerProviderUpdatedPayload,
   ProviderRuntimeModeLimitsInput,
   ProviderRuntimeModeLimitsResult,
+  ProviderAccountActivityResult,
   ServerSelfUpdateError,
   ServerNpmRelease,
   ServerNpmReleaseError,
@@ -628,6 +629,7 @@ export const WS_METHODS = {
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
+  serverGetProviderAccountActivity: "server.getProviderAccountActivity",
   serverUpdateProvider: "server.updateProvider",
   serverUpdateServer: "server.updateServer",
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
@@ -866,6 +868,15 @@ const WsServerGetProviderRuntimeModeLimitsRpc = Rpc.make(
   {
     payload: ProviderRuntimeModeLimitsInput,
     success: ProviderRuntimeModeLimitsResult,
+    error: EnvironmentAuthorizationError,
+  },
+);
+
+const WsServerGetProviderAccountActivityRpc = Rpc.make(
+  WS_METHODS.serverGetProviderAccountActivity,
+  {
+    payload: Schema.Struct({}),
+    success: ProviderAccountActivityResult,
     error: EnvironmentAuthorizationError,
   },
 );
@@ -2761,6 +2772,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerDeleteAcpRegistrySessionRpc,
   WsServerListAcpRegistryProvidersRpc,
   WsServerGetProviderRuntimeModeLimitsRpc,
+  WsServerGetProviderAccountActivityRpc,
   WsServerSetAcpRegistryProviderRpc,
   WsServerDisableAcpRegistryProviderRpc,
   WsServerLogoutAcpRegistryRpc,

@@ -112,6 +112,8 @@ import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSectio
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { getProviderReinstallCommand } from "./providerStatus";
 import { providerClients } from "./providerDriverMeta";
+import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useSearchableSetting } from "./settingsSearch";
 import { CompactIdleThreadsRow } from "./SettingsPanels";
 import {
@@ -135,6 +137,8 @@ import {
   compareProviderEnvironmentBaseOrder,
   isProviderSettingsEnvironmentAvailable,
   providerInstanceFieldsDropped,
+  providerAccountMatches,
+  type ProviderAccountBillingFilter,
   type ProviderEnvironmentAccess,
   type ProviderOperateAccess,
   resolveRemoteOperateAccess,
@@ -611,6 +615,10 @@ export function EnvironmentProviderSettings({
   });
   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
   const [isAddInstanceDialogOpen, setIsAddInstanceDialogOpen] = useState(false);
+  const [accountQuery, setAccountQuery] = useState("");
+  const [accountDriverFilter, setAccountDriverFilter] = useState("all");
+  const [accountBillingFilter, setAccountBillingFilter] =
+    useState<ProviderAccountBillingFilter>("all");
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | null>(
     targetInstanceId ?? null,
   );
@@ -818,6 +826,28 @@ export function EnvironmentProviderSettings({
       });
     }
   }
+
+  const accountDrivers = [...new Set(rows.map((row) => row.driver))];
+  const accountFiltersActive =
+    accountQuery.trim() !== "" || accountDriverFilter !== "all" || accountBillingFilter !== "all";
+  const visibleRows = rows.filter((row) =>
+    providerAccountMatches({
+      query: accountQuery,
+      driverFilter: accountDriverFilter,
+      billingFilter: accountBillingFilter,
+      instanceId: row.instanceId,
+      driver: row.driver,
+      driverLabel: providerClients.get(row.driver)?.label,
+      instance: row.explicitInstance,
+      liveProvider: serverProviders.find((candidate) => candidate.instanceId === row.instanceId),
+    }),
+  );
+  const billingFilterLabel: Record<ProviderAccountBillingFilter, string> = {
+    all: gt`All billing`,
+    subscription: gt`Subscription`,
+    api: gt`API, billed per use`,
+    unknown: gt`Billing not known`,
+  };
 
   const targetInstanceMissing =
     targetInstanceId !== undefined &&
@@ -1125,8 +1155,94 @@ export function EnvironmentProviderSettings({
               chainVerticalScroll
               className="@min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1"
             >
+              {rows.length > 1 ? (
+                <div
+                  role="search"
+                  aria-label={gt`Filter accounts`}
+                  className="flex flex-col gap-2 border-b border-border/50 px-3 py-3 sm:px-4"
+                >
+                  <Input
+                    type="search"
+                    size="sm"
+                    value={accountQuery}
+                    onChange={(event) => setAccountQuery(event.currentTarget.value)}
+                    placeholder={gt`Search accounts`}
+                    aria-label={gt`Search accounts`}
+                  />
+                  <div className="flex gap-2">
+                    <Select
+                      value={accountDriverFilter}
+                      onValueChange={(value) => {
+                        if (value !== null) setAccountDriverFilter(value);
+                      }}
+                    >
+                      <SelectTrigger
+                        aria-label={gt`Filter by provider`}
+                        className="min-w-0 flex-1"
+                        size="sm"
+                      >
+                        <SelectValue>
+                          {accountDriverFilter === "all"
+                            ? gt`All providers`
+                            : (providerClients.get(accountDriverFilter as ProviderDriverKind)
+                                ?.label ?? accountDriverFilter)}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        <SelectItem value="all">{gt`All providers`}</SelectItem>
+                        {accountDrivers.map((driver) => (
+                          <SelectItem key={driver} value={driver}>
+                            {providerClients.get(driver)?.label ?? driver}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                    <Select
+                      value={accountBillingFilter}
+                      onValueChange={(value) => {
+                        if (value !== null)
+                          setAccountBillingFilter(value as ProviderAccountBillingFilter);
+                      }}
+                    >
+                      <SelectTrigger
+                        aria-label={gt`Filter by billing`}
+                        className="min-w-0 flex-1"
+                        size="sm"
+                      >
+                        <SelectValue>{billingFilterLabel[accountBillingFilter]}</SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {(["all", "subscription", "api", "unknown"] as const).map((choice) => (
+                          <SelectItem key={choice} value={choice}>
+                            {billingFilterLabel[choice]}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </div>
+                </div>
+              ) : null}
               <div className="divide-y divide-border/50">
-                {rows.map((row) => renderProviderInstance(row, "list"))}
+                {visibleRows.map((row) => renderProviderInstance(row, "list"))}
+                {accountFiltersActive && visibleRows.length === 0 ? (
+                  <div
+                    role="status"
+                    className="flex flex-col items-start gap-2 px-3 py-4 text-sm text-muted-foreground sm:px-4"
+                  >
+                    <T>No accounts match these filters.</T>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setAccountQuery("");
+                        setAccountDriverFilter("all");
+                        setAccountBillingFilter("all");
+                      }}
+                    >
+                      <T>Clear filters</T>
+                    </Button>
+                  </div>
+                ) : null}
                 {canAddProvider ? (
                   <button
                     type="button"

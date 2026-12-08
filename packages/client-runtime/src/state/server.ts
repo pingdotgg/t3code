@@ -2102,6 +2102,12 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetProviderRuntimeModeLimits,
       staleTimeMs: 5_000,
     }),
+    /** When each account last ran a turn; read on demand for account settings. */
+    providerAccountActivity: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:provider-account-activity",
+      tag: WS_METHODS.serverGetProviderAccountActivity,
+      staleTimeMs: 30_000,
+    }),
     traceDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:trace-diagnostics",
       tag: WS_METHODS.serverGetTraceDiagnostics,

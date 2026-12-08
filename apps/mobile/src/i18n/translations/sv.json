@@ -13755,5 +13755,31 @@
   "ee904ce2d9eb12e8": "Det gick inte att läsa in den här bilden.",
   "3b4425712658dc07": "Tillåt T3 Code att lägga till bilder i Inställningar.",
   "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
-  "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön."
+  "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön.",
+  "ce99757e34a5c625": "Prenumeration",
+  "f51bb7f35a619de3": "API, debiteras per användning",
+  "47ec6adb824e5a49": "Okänt",
+  "f7c149fc13e6af38": "Automatiserade utgifter",
+  "d14ede6a3daa8908": [
+    "Låta agenter, delegerade uppgifter, arbetsflöden och schemalagda uppgifter spendera på ",
+    ["account"],
+    "? Varje begäran debiteras detta API-konto. Du kan återkalla det när som helst."
+  ],
+  "3fa8f2db539948b2": "Läser in",
+  "10fb82a9e46c19d1": "Aldrig i den här miljön",
+  "16906afc670acf7d": ["Fakturering för ", ["account"]],
+  "ec9c7709d67a68d4": "Fakturering och routning",
+  "10f7496b4760e1b9": "Fakturering",
+  "4d8c6031c5076a5e": "Läst från kontots inloggning.",
+  "63f3daae905ae457": "Inloggningen visar inte hur kontot faktureras. Välj API om det debiteras per användning, så frågar automatiserat arbete först.",
+  "0e5fde6e6734e893": "Agenter, delegerade uppgifter, arbetsflöden och schemalagda uppgifter kan bara använda kontot medan detta är på. Du kan alltid välja det själv. T3 Code kan inte begränsa utgifter: kostnaderna uppskattas i efterhand, så ange en gräns i leverantörens faktureringskonsol.",
+  "98a72bda5f8d979d": "Automatisk routning",
+  "a33dec30ca17b271": "Låter automatisk routning välja kontot när den finns. Tillåter inte API-utgifter.",
+  "a4627c1533e29c7d": "Prioritet",
+  "e01e0f1244ef0404": "Lägre nummer provas först. Lämna tomt för att hamna efter konton med prioritet.",
+  "ba30007427030d21": "Ingen",
+  "57d8044d716d2202": "Senast använd",
+  "1dfd776d75ccabcb": ["Tillåt automatiserade utgifter på ", ["account"]],
+  "cc78f9534f4a05b3": ["Automatisk routning för ", ["account"]],
+  "3cdaecfc421d9e65": ["Prioritet för ", ["account"]]
 }

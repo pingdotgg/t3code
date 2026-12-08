@@ -203,6 +203,19 @@ export const ProviderRuntimeModeLimitsResult = Schema.Struct({
 });
 export type ProviderRuntimeModeLimitsResult = typeof ProviderRuntimeModeLimitsResult.Type;
 
+/** When an account last started a provider turn in this environment. */
+export const ProviderAccountActivity = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  lastUsedAt: TrimmedNonEmptyString,
+});
+export type ProviderAccountActivity = typeof ProviderAccountActivity.Type;
+
+/** Accounts that have never run a turn here are absent. */
+export const ProviderAccountActivityResult = Schema.Struct({
+  accounts: ForwardCompatibleArray(ProviderAccountActivity),
+});
+export type ProviderAccountActivityResult = typeof ProviderAccountActivityResult.Type;
+
 /** Unavailable snapshots must set installed and enabled false. */
 export const ServerProviderAvailability = Schema.Literals(["available", "unavailable"]);
 export type ServerProviderAvailability = typeof ServerProviderAvailability.Type;
