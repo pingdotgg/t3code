@@ -20,6 +20,7 @@ import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as ExternalLauncher from "./externalLauncher.ts";
+import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 
 // Windows drive letters break mocked POSIX PATH splitting; these tests also require /bin/sh stubs.
@@ -68,6 +69,7 @@ const layerTest = (input: {
   readonly onUnref?: () => void;
   readonly spawnResult?: (command: ChildProcess.StandardCommand) => MockSpawnResult | undefined;
   readonly existingPaths?: ReadonlyArray<string>;
+  readonly revealInDesktopApp?: (path: string) => boolean;
 }) => {
   const layerSpawner = Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
@@ -95,6 +97,11 @@ const layerTest = (input: {
           NodeServices.layer,
           layerSpawner,
           input.path ? Layer.succeed(Path.Path, input.path) : Layer.empty,
+          input.revealInDesktopApp
+            ? DesktopTelemetryReceiver.layerTest({
+                revealItemInFolder: (path) => Effect.sync(() => input.revealInDesktopApp!(path)),
+              })
+            : Layer.empty,
           // Reveal fixtures name paths that do not exist on the test host.
           Layer.effect(
             FileSystem.FileSystem,
@@ -674,6 +681,13 @@ const stockShellVerb = (command: ChildProcess.StandardCommand) => ({
 it.effect.each([
   ["selects the file with Explorer on stock Windows", undefined, true],
   [
+    "selects the file through the desktop app that hosts the server",
+    undefined,
+    true,
+    undefined,
+    true,
+  ],
+  [
     "keeps the PowerShell reveal for a replacement file manager",
     { stdout: "    (Default)    REG_SZ    open\r\n" },
     false,
@@ -685,7 +699,7 @@ it.effect.each([
     "Folder",
   ],
   ["keeps the PowerShell reveal when the registry lookup fails", { exitCode: 1 }, false],
-] as const)("%s", ([, registry, native, only]) =>
+] as const)("%s", ([, registry, native, only, desktopHosted = false]) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -693,6 +707,7 @@ it.effect.each([
     yield* fileSystem.writeFileString(path.join(binDir, "explorer.EXE"), "");
     const spawned: ChildProcess.StandardCommand[] = [];
     const verbatim: Array<readonly [string, ReadonlyArray<string>]> = [];
+    const desktopReveals: string[] = [];
     const exit = yield* Effect.gen(function* () {
       const launcher = yield* ExternalLauncher.ExternalLauncher;
       return yield* launcher
@@ -712,6 +727,10 @@ it.effect.each([
           env: { PATH: binDir, PATHEXT: ".COM;.EXE;.BAT;.CMD", SYSTEMROOT: "C:\\Windows" },
           existingPaths: ["C:/Users/t3/my project/a,b.ts"],
           onSpawn: (command) => spawned.push(command),
+          revealInDesktopApp: (path) => {
+            desktopReveals.push(path);
+            return desktopHosted;
+          },
           spawnResult: (command) =>
             !command.command.endsWith("reg.exe")
               ? undefined
@@ -729,10 +748,15 @@ it.effect.each([
     );
     if (native) {
       assert.isTrue(Exit.isSuccess(exit));
-      assert.deepEqual(verbatim, [
-        ["C:\\Windows\\explorer.exe", ['/select,"C:\\Users\\t3\\my project\\a,b.ts"']],
-      ]);
+      assert.deepEqual(desktopReveals, ["C:\\Users\\t3\\my project\\a,b.ts"]);
+      assert.deepEqual(
+        verbatim,
+        desktopHosted
+          ? []
+          : [["C:\\Windows\\explorer.exe", ['/select,"C:\\Users\\t3\\my project\\a,b.ts"']]],
+      );
     } else {
+      assert.deepEqual(desktopReveals, []);
       assert.deepEqual(verbatim, []);
       // The PowerShell launch is reached; this host has no powershell.exe to run it.
       assert.isTrue(Exit.isFailure(exit));
