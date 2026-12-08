@@ -973,6 +973,74 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
   }),
 );
 
+it.effect("a moved thread does not land on a provider this environment does not have", () =>
+  Effect.gen(function* () {
+    const providers: ServerProvider[] = ["claudeAgent", "codex"].map((driver) => ({
+      instanceId: ProviderInstanceId.make(driver),
+      driver: ProviderDriverKind.make(driver),
+      enabled: true,
+      installed: true,
+      status: "ready",
+      version: null,
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    }));
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+      linked: true,
+      providers,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const imported: Array<string> = [];
+    const imports = Layer.mock(ThreadImportService.ThreadImportService)({
+      importThread: (input) =>
+        Effect.sync(() => {
+          imported.push(input.modelSelection.instanceId);
+          return {
+            threadId: ThreadId.make("thread:import:missing-provider"),
+            projectId,
+            created: true,
+            runId: null,
+          };
+        }),
+    });
+    yield* toolkit
+      .handle("t3_thread_import", {
+        source: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread-there"),
+          handoffId: "handoff-missing-provider",
+        },
+        projectId,
+        title: "Moved",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("antigravity"),
+          model: "gemini-4-neon",
+        },
+        messages: [],
+        continuationPrompt: "Continue where it left off.",
+      })
+      .pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.provide(
+          Layer.mergeAll(dependencies, imports, Layer.mock(HandoffImport.HandoffImport)({})),
+        ),
+      );
+    // Landing on an instance this side lacks leaves the thread with no agent to answer it.
+    const available = providers.map((provider) => provider.instanceId as string);
+    for (const instanceId of imported) expect(available).toContain(instanceId);
+  }),
+);
+
 it.effect("a client launches with the fallback for an exhausted default", () =>
   Effect.gen(function* () {
     const launched: ThreadLaunch.ThreadLaunchInput[] = [];
