@@ -1,7 +1,15 @@
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  OrchestrationV2ThreadShell,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import { activeOrderKeyAt } from "@t3tools/client-runtime/state/thread-sort";
 import { assert, describe, it } from "@effect/vitest";
 
+import { projectShellSnapshot } from "../../model.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import {
   environmentConnectionOf,
@@ -68,5 +76,90 @@ describe("active order", () => {
       now: "2026-12-07T00:00:00.000Z",
     }).active.map((row) => row.id);
     assert.deepStrictEqual(order, ["dropped", "returned"]);
+  });
+});
+
+const decodeShell = Schema.decodeSync(OrchestrationV2ThreadShell);
+
+describe("pending requests from the shell, as apps/web (#51045)", () => {
+  const shell = (id: string, fields: object = {}) =>
+    decodeShell({
+      id,
+      projectId: "proj-1",
+      title: id,
+      providerInstanceId: "devReplay",
+      modelSelection: { instanceId: "devReplay", model: "showcase" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+      forkedFrom: null,
+      createdBy: "user",
+      creationSource: "web",
+      latestRunId: null,
+      activeRunId: null,
+      status: "completed",
+      pendingRuntimeRequest: null,
+      latestVisibleMessage: null,
+      latestUserMessageAt: null,
+      hasActionableProposedPlan: false,
+      itemCount: 0,
+      visibleItemCount: 0,
+      createdAt: DateTime.makeUnsafe("2026-12-07T10:00:00.000Z"),
+      updatedAt: DateTime.makeUnsafe("2026-12-07T10:00:00.000Z"),
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+      ...fields,
+    });
+  const statuses = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+    Object.fromEntries(
+      projectShellSnapshot(memoryEnvironmentId, {
+        schemaVersion: 1,
+        snapshotSequence: 1,
+        projects: [],
+        threads,
+        archivedThreads: [],
+      }).threads.map((row) => [row.id, resolveThreadStatus(sidebarThreadOf(row))]),
+    );
+
+  it("asks for input while the agent waits on work only the user can finish", () => {
+    const login = (needsUserAction: object) => ({
+      pendingBackgroundTasks: [
+        { taskId: "login", kind: "command", awaited: true, ...needsUserAction },
+      ],
+    });
+    assert.notStrictEqual(statuses([shell("plain", login({}))]).plain, "input");
+    assert.deepStrictEqual(
+      statuses([
+        shell("login", login({ needsUserAction: true, needsUserActionAt: "2026-12-07T11:00:00Z" })),
+      ]),
+      { login: "input" },
+    );
+  });
+
+  it("flags a parent while its subagent waits on the user", () => {
+    const parent = shell("parent");
+    const child = shell("child", {
+      lineage: {
+        rootThreadId: "parent",
+        parentThreadId: "parent",
+        relationshipToParent: "subagent",
+      },
+      pendingBackgroundTasks: [
+        {
+          taskId: "login",
+          kind: "command",
+          awaited: true,
+          needsUserAction: true,
+          needsUserActionAt: "2026-12-07T11:00:00Z",
+        },
+      ],
+    });
+    assert.strictEqual(statuses([parent, child]).parent, "input");
   });
 });

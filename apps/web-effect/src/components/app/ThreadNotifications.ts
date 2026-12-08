@@ -1,6 +1,7 @@
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { pendingRequestOf } from "../sidebar/sidebarLogic.ts";
 import { ScopedThreadRef } from "@t3tools/contracts";
 import { sameThreadRef } from "../../model.ts";
 import { NotificationMode } from "@t3tools/contracts/settings";
@@ -108,9 +109,8 @@ export const notificationKindOf = (
   thread: ThreadItem,
   prev: SeenThread,
 ): ThreadNotificationKind | null => {
-  if (thread.hasPendingApproval && !prev.approval) {
-    return thread.pendingRequestKind === "user_input" ? "input" : "approval";
-  }
+  const request = pendingRequestOf(thread);
+  if (request !== null && !prev.approval) return request;
   // apps/web's coordinator also announces a run that failed or hit a usage limit, and a guest's
   // new message waiting for the host.
   if (threadFailed(thread) && !prev.failed) {
@@ -296,7 +296,7 @@ export const ThreadNotificationsNoDeps = Html.component({
       const seen: Record<string, SeenThread> = {};
       for (const thread of threads) {
         seen[threadKey(threadRefOf(thread))] = {
-          approval: thread.hasPendingApproval === true,
+          approval: pendingRequestOf(thread) !== null,
           completedAt: thread.latestRunCompletedAt ?? null,
           failed: threadFailed(thread),
           guestMessages: thread.pendingGuestMessageCount ?? 0,

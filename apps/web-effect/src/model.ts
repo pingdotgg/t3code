@@ -30,6 +30,8 @@ import {
 } from "@t3tools/contracts";
 import { contextCompactionLabel } from "@t3tools/client-runtime/work-log/presentation";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
+import { pendingSubagentRequestsByThread } from "@t3tools/client-runtime/state/threads";
+import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   threadAwaitsAdoption,
   threadCanStartHandoff,
@@ -185,6 +187,12 @@ export const ThreadItem = Schema.Struct({
   /** What the user wrote, not agents posting as the user; absent from older servers. */
   latestUserAuthoredMessageAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   pendingRequestKind: Schema.optional(Schema.NullOr(Schema.String)),
+  /** When the newest open question or wait on the user began, so it wakes a snooze once. */
+  pendingUserInputAt: Schema.optional(Schema.NullOr(Schema.String)),
+  /** What a subagent or side chat under this thread waits on the user for. */
+  pendingSubagentRequest: Schema.optional(
+    Schema.NullOr(Schema.Literals(["approval", "user_input"])),
+  ),
   pendingGuestMessageCount: Schema.optional(Schema.Number),
   lastErrorClass: Schema.optional(Schema.NullOr(Schema.String)),
   titleRegenerating: Schema.optional(Schema.Boolean),
@@ -567,7 +575,10 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   branch: thread.branch,
   updatedAt: formatIso(thread.updatedAt),
   latestMessagePreview: thread.latestVisibleMessage?.text ?? null,
-  hasPendingApproval: thread.pendingRuntimeRequest !== null,
+  // A wait only the user can finish counts as a question, as apps/web's: it has no card.
+  hasPendingApproval:
+    thread.pendingRuntimeRequest !== null ||
+    backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []),
   lastError: thread.lastError ?? null,
   pinned: thread.pinnedAt != null,
   settled: thread.settledOverride === "settled",
@@ -602,7 +613,10 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
             ? null
             : formatIso(thread.latestUserAuthoredMessageAt),
       }),
-  pendingRequestKind: thread.pendingRuntimeRequest?.kind ?? null,
+  pendingRequestKind:
+    thread.pendingRuntimeRequest?.kind ??
+    (backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []) ? "user_input" : null),
+  pendingUserInputAt: pendingUserInputAt(thread),
   pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,
   lastErrorClass: thread.lastErrorClass ?? null,
   titleRegenerating: thread.titleRegeneration != null,
@@ -619,6 +633,20 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
     (thread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "subagent").length,
   linkOrigin: thread.linkOrigin?.label ?? null,
 });
+
+/** apps/web's presentThreadShell: the newest of an open question and every marked wait. */
+const pendingUserInputAt = (thread: ShellThread) =>
+  (thread.pendingBackgroundTasks ?? []).reduce<string | null>(
+    (newest, task) =>
+      task.needsUserAction === true &&
+      task.needsUserActionAt !== undefined &&
+      (newest === null || task.needsUserActionAt > newest)
+        ? task.needsUserActionAt
+        : newest,
+    thread.pendingRuntimeRequest?.kind === "user_input"
+      ? formatIso(thread.pendingRuntimeRequest.createdAt)
+      : null,
+  );
 
 const byNewest = (a: ThreadItem, b: ThreadItem) => b.updatedAt.localeCompare(a.updatedAt);
 
@@ -641,30 +669,51 @@ export function makeShellProjector(
     if (row === undefined) threads.set(source, (row = projectShellThread(environmentId, source)));
     return row;
   };
-  const mapThreads = (list: ReadonlyArray<ShellThread>, listed = true) =>
+  // A parent flagged for a child's request gets its own copy, kept while the flag holds.
+  const flagged = new WeakMap<ThreadItem, ThreadItem>();
+  const withRequest = (row: ThreadItem, request: "approval" | "user_input" | undefined) => {
+    if (request === undefined) return row;
+    let copy = flagged.get(row);
+    if (copy?.pendingSubagentRequest !== request) {
+      copy = { ...row, pendingSubagentRequest: request };
+      flagged.set(row, copy);
+    }
+    return copy;
+  };
+  const mapThreads = (
+    list: ReadonlyArray<ShellThread>,
+    listed = true,
+    requests: ReturnType<typeof pendingSubagentRequestsByThread> = new Map(),
+  ) =>
     list
       .filter((source) => isListedThreadLineage(source.lineage) === listed)
-      .map(thread)
+      .map((source) => {
+        const request = requests.get(source.id);
+        return withRequest(thread(source), request === "user_only_input" ? "user_input" : request);
+      })
       .toSorted(byNewest);
-  return (snapshot) => ({
-    projects: snapshot.projects.map(project),
-    threads: mapThreads(snapshot.threads),
-    archivedThreads: mapThreads(snapshot.archivedThreads),
-    unlistedThreads: mapThreads(snapshot.threads, false),
-    olderSettled:
-      snapshot.olderSettled === undefined
-        ? null
-        : {
-            before: snapshot.olderSettled.before,
-            count: snapshot.olderSettled.counts.reduce((sum, entry) => sum + entry.count, 0),
-            byProject: Object.fromEntries(
-              snapshot.olderSettled.counts.map((entry) => [
-                projectKey({ environmentId, projectId: entry.projectId }),
-                entry.count,
-              ]),
-            ),
-          },
-  });
+  return (snapshot) => {
+    const requests = pendingSubagentRequestsByThread(snapshot.threads);
+    return {
+      projects: snapshot.projects.map(project),
+      threads: mapThreads(snapshot.threads, true, requests),
+      archivedThreads: mapThreads(snapshot.archivedThreads),
+      unlistedThreads: mapThreads(snapshot.threads, false, requests),
+      olderSettled:
+        snapshot.olderSettled === undefined
+          ? null
+          : {
+              before: snapshot.olderSettled.before,
+              count: snapshot.olderSettled.counts.reduce((sum, entry) => sum + entry.count, 0),
+              byProject: Object.fromEntries(
+                snapshot.olderSettled.counts.map((entry) => [
+                  projectKey({ environmentId, projectId: entry.projectId }),
+                  entry.count,
+                ]),
+              ),
+            },
+    };
+  };
 }
 
 export const projectShellSnapshot = (

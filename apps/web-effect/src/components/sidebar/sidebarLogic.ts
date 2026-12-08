@@ -80,6 +80,10 @@ export const SidebarThread = Schema.Struct({
   worktreePath: Schema.optional(Schema.NullOr(Schema.String)),
   latestUserMessageAt: Schema.optional(Schema.NullOr(Schema.String)),
   pendingRequestKind: Schema.optional(Schema.NullOr(Schema.String)),
+  pendingUserInputAt: Schema.optional(Schema.NullOr(Schema.String)),
+  pendingSubagentRequest: Schema.optional(
+    Schema.NullOr(Schema.Literals(["approval", "user_input"])),
+  ),
   pendingGuestMessageCount: Schema.optional(Schema.Number),
   lastErrorClass: Schema.optional(Schema.NullOr(Schema.String)),
   titleRegenerating: Schema.optional(Schema.Boolean),
@@ -206,6 +210,8 @@ function snoozeShellOf(thread: ThreadState): ThreadSnoozeShell {
     snoozedAt: thread.snoozedAt ?? null,
     hasPendingApprovals: thread.hasPendingApproval && !isUserInput,
     hasPendingUserInput: thread.hasPendingApproval && isUserInput,
+    pendingUserInputAt: thread.pendingUserInputAt ?? null,
+    pendingSubagentRequest: thread.pendingSubagentRequest ?? null,
     pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,
     latestUserMessageAt: thread.latestUserMessageAt ?? null,
     runtime: { status: thread.status, updatedAt: thread.updatedAt },
@@ -233,10 +239,25 @@ export function wokeAtUnseen(thread: SidebarThread, now: string): string | null 
   return Number.isNaN(visited) || visited < Date.parse(wokeAt) ? wokeAt : null;
 }
 
+/**
+ * What the thread, or a subagent or side chat under it, waits on the user for, in apps/web's
+ * order: approvals first, its own then a child's.
+ */
+export function pendingRequestOf(
+  thread: Pick<ThreadState, "hasPendingApproval" | "pendingRequestKind" | "pendingSubagentRequest">,
+): "approval" | "input" | null {
+  const own = thread.hasPendingApproval
+    ? thread.pendingRequestKind === "user_input"
+      ? "input"
+      : "approval"
+    : null;
+  if (own === "approval" || thread.pendingSubagentRequest === "approval") return "approval";
+  return own ?? (thread.pendingSubagentRequest === "user_input" ? "input" : null);
+}
+
 export function resolveThreadStatus(thread: ThreadState): SidebarThreadStatus {
-  if (thread.hasPendingApproval) {
-    return thread.pendingRequestKind === "user_input" ? "input" : "approval";
-  }
+  const request = pendingRequestOf(thread);
+  if (request !== null) return request;
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return "request";
   if (thread.status === "preparing") return "preparing";
   if (RUN_ACTIVE.has(thread.status)) return "working";
