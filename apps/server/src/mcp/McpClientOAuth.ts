@@ -106,8 +106,6 @@ const MAX_RESPONSE_BYTES = 256 * 1024;
  */
 const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set(["invalid_grant"]);
 const REQUEST_TIMEOUT = "15 seconds";
-/** Short enough that the root fallback still fits a caller's status budget when the probe stalls. */
-const CHALLENGE_TIMEOUT = "3 seconds";
 
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -329,7 +327,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-      Effect.timeout(CHALLENGE_TIMEOUT),
+      Effect.timeout(REQUEST_TIMEOUT),
       Effect.map((response) => {
         const challenge = response.headers["www-authenticate"] ?? "";
         const named = /resource_metadata="([^"]+)"/i.exec(challenge)?.[1];
@@ -354,10 +352,18 @@ const make = Effect.gen(function* () {
     const resource = parseCredentialDestination(url);
     if (resource === undefined) return null;
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
-    const protectedResource =
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`)) ??
-      (yield* challengedMetadata(resource)) ??
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`));
+    let protectedResource = yield* metadata(
+      `${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`,
+    );
+    if (protectedResource === undefined) {
+      const root = yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`);
+      const rootNamed = stringOf(root?.resource);
+      // Root metadata for another resource on the origin yields to the endpoint's own challenge.
+      protectedResource =
+        root !== undefined && (rootNamed === undefined || sameIdentifier(rootNamed, url))
+          ? root
+          : ((yield* challengedMetadata(resource)) ?? root);
+    }
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
     if (named !== undefined && !sameIdentifier(named, url)) {
