@@ -573,6 +573,54 @@ describe("DelegationSettings", () => {
     expect(document.getElementById("delegate-role-security-audit")).toBeNull();
   });
 
+  it("renames a custom role while preserving its configuration", async () => {
+    await using _screen = await setup({
+      delegateRoles: {
+        "security-audit": {
+          enabled: false,
+          description: "audit auth boundaries and secrets",
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          prompt: "Focus strictly on threat modeling.",
+        },
+      },
+    });
+
+    const row = page.elementLocator(document.getElementById("delegate-role-security-audit")!);
+    await userEvent.click(row.getByRole("button", { name: "Rename security-audit role" }));
+
+    const nameInput = row.getByRole("textbox", { name: "Rename security-audit role" });
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "reviewer");
+    await expect
+      .element(row.getByText('A role named "reviewer" already exists.'))
+      .toBeInTheDocument();
+    await expect.element(row.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Threat Model");
+    await expect.element(row.getByText('Will be saved as "threat-model".')).toBeInTheDocument();
+    await userEvent.click(row.getByRole("button", { name: "Save" }));
+
+    expect(state.updateSettings).toHaveBeenLastCalledWith({
+      delegateRoles: {
+        "security-audit": null,
+        "threat-model": {
+          enabled: false,
+          description: "audit auth boundaries and secrets",
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          prompt: "Focus strictly on threat modeling.",
+        },
+      },
+    });
+    expect(document.getElementById("delegate-role-security-audit")).toBeNull();
+
+    const renamedRow = page.elementLocator(document.getElementById("delegate-role-threat-model")!);
+    await expect.element(renamedRow.getByText("threat-model", { exact: true })).toBeInTheDocument();
+    await expect
+      .element(renamedRow.getByText("audit auth boundaries and secrets", { exact: true }))
+      .toBeInTheDocument();
+  });
+
   it("keeps role switches out of mixed state when only another target's model differs", async () => {
     await using screen = await setup({
       scopeKind: "all",
