@@ -81,14 +81,16 @@ catalog:
   lightningcss: 1.33.0
   objc-js: 1.5.0
   pele: ^1.8.0
+  # The relay deploy runs Alchemy migrations, whose Postgres executor needs the raw pg driver.
+  pg: 8.23.1
   plist: 3.1.1
   react: 19.3.0
   react-dom: 19.3.0
   tailwindcss: 4.3.3
   tldts: 7.4.2
   undici: 8.12.4
-  vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
-  vite-plus: 1.8.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vite-plus: 1.9.0
   ws: 8.22.0
   yaml: ^2.9.0
   # Markdown pipeline: the server counts find matches with the same parser the
@@ -132,7 +134,7 @@ overrides:
   "@react-navigation/native-stack": 7.21.0
   dbus-next: 0.10.2
   node-pty: 1.2.0-beta.15
-  "@vitest/browser": 5.1.1
+  "@vitest/browser": 5.1.2
   react-native-gesture-handler: 3.5.0
   react-native-reanimated: 4.8.0
   react-native-worklets: 0.14.0
@@ -305,17 +307,12 @@ patchedDependencies:
   # A browser test's first tester socket can close before opening on a busy runner; the
   # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.
   # https://github.com/vitest-dev/vitest/issues/10166
-  "@vitest/browser@5.1.1": patches/@vitest__browser@5.1.1.patch
+  "@vitest/browser@5.1.2": patches/@vitest__browser@5.1.2.patch
   # Hermes cannot parse the computed import for optional external codecs. Built-in ZIP codecs still work.
   "@zip.js/zip.js@2.25.0": patches/@zip.js__zip.js@2.25.0.patch
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
   # SVG icons on Hermes.
   "@react-native/normalize-colors@0.88.1": patches/@react-native__normalize-colors@0.88.1.patch
-  # knip --cache: plugins reading one config file overwrote each other's cached result, so warm
-  # runs reported setup files and their packages unused, and a cached config ignored edits to
-  # the files it imports. Config files are now loaded on every run. The cache also re-added each
-  # package import on every warm run and grew without bound.
-  knip@6.34.0: patches/knip@6.34.0.patch
   # The v2 SSE reader rescanned its whole buffer on every chunk, so one large OpenCode event
   # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
   "@opencode-ai/sdk@1.15.13": patches/@opencode-ai__sdk@1.15.13.patch
@@ -323,6 +320,11 @@ patchedDependencies:
   nitro-ui-cli@0.4.0: patches/nitro-ui-cli@0.4.0.patch
   nitro-ui-renderer@0.4.0: patches/nitro-ui-renderer@0.4.0.patch
   nitro-ui-navigation@0.4.0: patches/nitro-ui-navigation@0.4.0.patch
+  # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
+  nitro-ui-dev@0.4.0: patches/nitro-ui-dev@0.4.0.patch
+  # knip --cache reuses a config file's result while the config is unchanged, even after a file it
+  # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
+  knip@6.53.0: patches/knip@6.53.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -388,16 +390,16 @@ minimumReleaseAgeExclude:
   - "@effect/sql-sqlite-do@4.2.0"
   - "@effect/vitest@4.2.0"
   - effect@4.2.0
-  - "@voidzero-dev/vite-plus-core@8.3.8001"
-  - "@voidzero-dev/vite-plus-darwin-arm64@1.8.0"
-  - "@voidzero-dev/vite-plus-darwin-x64@1.8.0"
-  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.8.0"
-  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.8.0"
-  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.8.0"
-  - "@voidzero-dev/vite-plus-linux-x64-musl@1.8.0"
-  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.8.0"
-  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.8.0"
-  - vite-plus@1.8.0
+  - "@voidzero-dev/vite-plus-core@8.4.0"
+  - "@voidzero-dev/vite-plus-darwin-arm64@1.9.0"
+  - "@voidzero-dev/vite-plus-darwin-x64@1.9.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.9.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.9.0"
+  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.9.0"
+  - "@voidzero-dev/vite-plus-linux-x64-musl@1.9.0"
+  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.9.0"
+  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.9.0"
+  - vite-plus@1.9.0
   - "@clerk/backend@3.36.0"
   - "@clerk/clerk-js@6.50.1"
   - "@clerk/electron@0.1.25"
@@ -437,3 +439,4 @@ minimumReleaseAgeExclude:
   - nitro-ui-navigation@0.4.0
   - nitro-ui-renderer@0.4.0
   - nitro-ui-runtime@0.4.0
+  - knip@6.53.0
