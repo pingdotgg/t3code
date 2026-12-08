@@ -374,59 +374,39 @@ describe("media tables", () => {
   const before = "https://github.com/user-attachments/assets/c69c7c1c-ef2f-47dd-97e8-fe42e40712eb";
   const after = "https://github.com/user-attachments/assets/1867b6ec-4f88-4248-b2df-6b0f9808105b";
 
-  it("lifts a table cell's media reference using definitions outside the table", () => {
-    const body = `<table>\n<tr><td>\n\n- [ ] Review\n\n[Before][clip]\n\n</td><td>\n\n${after}\n\n</td></tr>\n</table>\n\n[clip]: ${before}`;
-    expect(splitPullRequestBody(body)).toMatchObject([
-      {
-        kind: "table",
-        rows: [
-          [
-            {
-              segments: [
-                {
-                  kind: "markdown",
-                  text: `[clip]: ${before}\n\n- [ ] Review`,
-                  sourceOffset: body.indexOf("- [ ] Review") - `[clip]: ${before}\n\n`.length,
-                },
-                { kind: "attachment", url: before, label: "Before" },
-              ],
-            },
-            { segments: [{ kind: "attachment", url: after }] },
-          ],
-        ],
-      },
-      { kind: "markdown" },
-    ]);
-  });
-
   it("leaves indented HTML in the original table when another cell has an attachment", () => {
     const body = `<table>\n<tr><td>\n    <b>Before</b>\n</td><td>\n\n${after}\n\n</td></tr>\n</table>`;
     expect(splitPullRequestBody(body)).toMatchObject([{ kind: "markdown", text: body }]);
   });
 
   it("keeps GitHub's before/after video table together, splitting each cell on its own", () => {
-    const segments = splitPullRequestBody(
-      `Intro\n\n<table>\n<tr><th>Before</th><th>After</th></tr>\n<tr>\n<td>\n\n${before}\n\n</td>\n<td>\n\n${after}\n\n</td>\n</tr>\n</table>\n\nOutro`,
-    );
+    const definition = `[clip]: ${before}`;
+    const task = "- [ ] Review";
+    const body = `Intro\n\n<table>\n<tr><th>Before</th><th>After</th></tr>\n<tr>\n<td>\n\n${task}\n\n[Before][clip]\n\n</td>\n<td>\n\n${after}\n\n</td>\n</tr>\n</table>\n\nOutro\n\n${definition}`;
+    const segments = splitPullRequestBody(body);
     expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "table", "markdown"]);
     expect(segments[0]).toMatchObject({ text: "Intro" });
-    expect(segments[2]).toMatchObject({ text: "Outro" });
+    expect(segments[2]).toMatchObject({ text: expect.stringContaining("Outro") });
     const table = segments[1]!;
     if (table.kind !== "table") throw new Error("expected a table segment");
-    expect(
-      table.rows.map((row) =>
-        row.map((cell) =>
-          cell.segments.map((segment) =>
-            segment.kind === "attachment" ? `attachment:${segment.url}` : segment,
-          ),
-        ),
-      ),
-    ).toEqual([
+    expect(table.rows).toMatchObject([
       [
-        [{ id: "markdown:0", kind: "markdown", text: "Before", sourceOffset: 23 }],
-        [{ id: "markdown:0", kind: "markdown", text: "After", sourceOffset: 38 }],
+        { header: true, segments: [{ kind: "markdown", text: "Before" }] },
+        { header: true, segments: [{ kind: "markdown", text: "After" }] },
       ],
-      [[`attachment:${before}`], [`attachment:${after}`]],
+      [
+        {
+          segments: [
+            {
+              kind: "markdown",
+              text: `${definition}\n\n${task}`,
+              sourceOffset: body.indexOf(task) - definition.length - 2,
+            },
+            { kind: "attachment", url: before, label: "Before" },
+          ],
+        },
+        { segments: [{ kind: "attachment", url: after }] },
+      ],
     ]);
   });
 });

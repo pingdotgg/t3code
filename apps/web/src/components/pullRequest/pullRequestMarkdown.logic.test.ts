@@ -109,9 +109,11 @@ describe("withPullRequestFootnotes", () => {
 describe("inline PR media", () => {
   it("lifts only standalone media links and retains footnotes and task positions in the same tree", () => {
     const media = "https://example.com/demo.mp4";
+    const signedMedia = `${media}?token=abc_`;
     const body = [
       "Before[^note].",
       `[**Demo**][video]\nAfter the demo.`,
+      `${signedMedia}\nAfter the signed demo.`,
       "- [ ] Verify playback",
       `See [the recording](${media}) for context.\n\n\`\`\`md\n${media}\n\`\`\``,
       `[video]: ${media}\n[^note]: First note`,
@@ -128,6 +130,8 @@ describe("inline PR media", () => {
       "p",
       "div",
       "p",
+      "div",
+      "p",
       "ul",
       "p",
       "pre",
@@ -140,8 +144,10 @@ describe("inline PR media", () => {
       label: "Demo",
     });
     expect(blocks[2]?.children).toEqual([{ type: "text", value: "After the demo." }]);
+    expect(pullRequestAttachmentFromNode(blocks[3])?.url).toBe(signedMedia);
+    expect(blocks[4]?.children).toEqual([{ type: "text", value: "After the signed demo." }]);
     expect(
-      blocks[3]?.children.find((node) => node.type === "element")?.position?.start.offset,
+      blocks[5]?.children.find((node) => node.type === "element")?.position?.start.offset,
     ).toBe(body.indexOf("- [ ]"));
   });
 });
