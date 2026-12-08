@@ -149,6 +149,7 @@ import {
 } from "./SidebarThreadHostPressure";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import {
+  joinSidebarRowLines,
   resolveSidebarRowLines,
   sidebarRowItemFlexClassName,
   type SidebarRowItemId,
@@ -769,18 +770,6 @@ function ThreadRenameInput(props: {
         props.className,
       )}
     />
-  );
-}
-
-/** Lines joined into one keep a spacer only where it separates two items. */
-function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
-  return tokens.filter(
-    (token, index) =>
-      token.id !== "spacer" ||
-      (index > 0 &&
-        index < tokens.length - 1 &&
-        tokens[index - 1]?.id !== "spacer" &&
-        tokens.slice(index + 1).some((next) => next.id !== "spacer")),
   );
 }
 
@@ -1666,25 +1655,24 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const inFolderVariant = variant === "folder" || variant === "folder-multiline";
   // Folder rows sit under their project and draw the title themselves: the title's line keeps its
   // other items, and every other line joins one line under it.
-  const withoutFolderItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
-    tokens.filter(
-      // Folder rows show the time in their own slot.
-      (token) =>
-        token.id !== "projectIcon" &&
-        token.id !== "projectName" &&
-        token.id !== "title" &&
-        token.id !== "time",
-    );
+  // Folder rows show the time in their own slot.
+  const isRowItem = (token: SidebarRowToken) =>
+    token.id !== "projectIcon" &&
+    token.id !== "projectName" &&
+    token.id !== "title" &&
+    token.id !== "time";
+  const withoutFolderItems = (tokens: ReadonlyArray<SidebarRowToken>) => tokens.filter(isRowItem);
   const resolvedLines = resolveSidebarRowLines(
     inFolderVariant
       ? {
           lines: {
             top: [],
             middle: withoutFolderItems(props.layout[titleLine]),
-            bottom: withoutStraySpacers(
+            bottom: joinSidebarRowLines(
               (["top", "middle", "bottom"] as const)
                 .filter((line) => line !== titleLine)
-                .flatMap((line) => withoutFolderItems(props.layout[line])),
+                .map((line) => props.layout[line]),
+              isRowItem,
             ),
           },
           titleLine: "middle",
