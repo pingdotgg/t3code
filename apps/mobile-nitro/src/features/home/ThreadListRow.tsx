@@ -316,7 +316,7 @@ export interface ThreadRowContext {
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
   readonly searchQuery: string;
   readonly rowLayout: SidebarRowLayout;
-  readonly groupedThreadRowsUseLayout: boolean;
+  readonly groupedThreadRowLayout: SidebarRowLayout | null;
   readonly selected: boolean;
   readonly selectionMode: boolean;
   readonly multiSelected: boolean;
@@ -644,7 +644,7 @@ type CardContext = Pick<
   | "searchMatch"
   | "searchQuery"
   | "rowLayout"
-  | "groupedThreadRowsUseLayout"
+  | "groupedThreadRowLayout"
   | "selected"
   | "syncing"
 >;
@@ -750,7 +750,8 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context.selected, context.syncing);
   const pr = threadPrBadge(thread);
-  const differences = context.groupedThreadRowsUseLayout ? undefined : props.outline?.differences;
+  const groupLayout = props.outline ? context.groupedThreadRowLayout : null;
+  const differences = groupLayout ? undefined : props.outline?.differences;
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
@@ -762,7 +763,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
     (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
   return (
     <ThreadRowLines
-      layout={differences?.layout ?? context.rowLayout}
+      layout={groupLayout ?? differences?.layout ?? context.rowLayout}
       content={{
         tone,
         environmentId: thread.environmentId,

@@ -23148,5 +23148,8 @@
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
   "7fb949a3145125c8": "Wird gekoppelt…",
-  "3103b80be038478b": "Dieses Layout für gruppierte Threads verwenden"
+  "86dc39cfca5ed391": "Thread-Zeilentyp",
+  "cedf711130ebda80": "Normale Threads",
+  "351c45bafb56f54b": "Gruppierte Threads",
+  "6b62fe5034e4c288": "Nur Unterschiede anzeigen"
 }

@@ -38,7 +38,11 @@ import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import {
+  __setClientSettingsForTests,
+  getClientSettings,
+  persistClientSettingsPatch,
+} from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
 import {
@@ -107,27 +111,28 @@ function project(id: string): Project {
   };
 }
 
-it("uses the configured card layout for grouped threads when enabled", async () => {
+it("keeps the grouped layout independent from the regular thread layout", async () => {
   using stack = new DisposableStack();
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
   const settings = {
     ...DEFAULT_CLIENT_SETTINGS,
-    sidebarRowLayout: { top: ["title"], middle: ["branch"], bottom: ["projectName"] },
+    sidebarRowLayout: { hidden: ["branch", "projectName"] },
+    groupedThreadRowLayout: { top: ["title"], middle: ["branch"], bottom: ["projectName"] },
   };
   __setClientSettingsForTests(settings);
   const workspace = project("grouped-project");
   const group = { id: "grouped-rows", name: "Sidebar improvements" };
   vi.mocked(useProjects).mockReturnValue([workspace]);
   vi.mocked(useQuietThreadShells).mockReturnValue(
-    ["Review layout", "Verify settings"].map((title, index) =>
+    ["Review layout", "Verify settings", "Independent chat"].map((title, index) =>
       makeThreadFixture({
         id: ThreadId.make(`group-member-${index}`),
         environmentId: workspace.environmentId,
         projectId: workspace.id,
         branch: "demo-branch",
         title,
-        group,
+        group: index < 2 ? group : null,
       }),
     ),
   );
@@ -140,9 +145,15 @@ it("uses the configured card layout for grouped threads when enabled", async () 
   const row = screen.getByTestId("sidebar-row-outline").first();
   await expect.element(row.getByText("demo-branch")).not.toBeInTheDocument();
 
-  await act(() => __setClientSettingsForTests({ ...settings, groupedThreadRowsUseLayout: true }));
+  await act(() => persistClientSettingsPatch({ groupedThreadRowsUseLayout: true }, async () => {}));
   await expect.element(row.getByText("demo-branch")).toBeVisible();
   await expect.element(row.getByText(workspace.title)).toBeVisible();
+  const regular = screen.getByTestId("sidebar-row-card");
+  await expect.element(regular.getByText("demo-branch")).not.toBeInTheDocument();
+  await act(() =>
+    persistClientSettingsPatch({ groupedThreadRowsUseLayout: false }, async () => {}),
+  );
+  await expect.element(row.getByText("demo-branch")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: /^Sidebar improvements/ })).toBeVisible();
 });
 

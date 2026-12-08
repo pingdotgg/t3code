@@ -92,6 +92,7 @@ import {
 } from "../ui/menu";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Switch } from "../ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   Dialog,
@@ -107,10 +108,6 @@ import {
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
-function saveLayout(layout: SidebarRowLayout) {
-  updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) });
-}
-
 function useItemLabel() {
   const m = useMessages();
   return (id: SidebarRowItemId) =>
@@ -123,12 +120,33 @@ export function SidebarRowLayoutRow() {
   const groupedThreadRowsUseLayout = useClientSettings(
     (settings) => settings.groupedThreadRowsUseLayout,
   );
+  const [rowType, setRowType] = useState<"regular" | "grouped">("regular");
+  const grouped = rowType === "grouped";
+  const regularLayout = resolveSidebarRowLayout(
+    useClientSettings((settings) => settings.sidebarRowLayout),
+  );
+  const groupedLayout = resolveSidebarRowLayout(
+    useClientSettings((settings) => settings.groupedThreadRowLayout),
+  );
+  const layout = grouped ? groupedLayout : regularLayout;
   const isDefault =
-    isDefaultSidebarRowLayout(
-      resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
-    ) && !groupedThreadRowsUseLayout;
+    isDefaultSidebarRowLayout(regularLayout) &&
+    isDefaultSidebarRowLayout(groupedLayout) &&
+    !groupedThreadRowsUseLayout;
   const reset = () =>
-    updateClientSettings({ sidebarRowLayout: {}, groupedThreadRowsUseLayout: false });
+    updateClientSettings({
+      sidebarRowLayout: {},
+      groupedThreadRowLayout: {},
+      groupedThreadRowsUseLayout: false,
+    });
+  const saveLayout = (next: SidebarRowLayout) => {
+    const stored = storedSidebarRowLayout(next);
+    updateClientSettings(
+      grouped
+        ? { groupedThreadRowLayout: stored, groupedThreadRowsUseLayout: true }
+        : { sidebarRowLayout: stored },
+    );
+  };
   const doneRef = useRef<HTMLButtonElement>(null);
   const sensorRef = useRef<SidebarPointerSensor | null>(null);
   return (
@@ -165,24 +183,54 @@ export function SidebarRowLayoutRow() {
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
-              <label className="mb-4 flex items-center gap-3 text-sm">
-                <Switch
-                  checked={groupedThreadRowsUseLayout}
-                  onCheckedChange={(checked) =>
-                    updateClientSettings({ groupedThreadRowsUseLayout: checked })
-                  }
-                />
-                <T>Use this layout for grouped threads</T>
-              </label>
-              <SidebarRowLayoutEditor sensorRef={sensorRef} />
+              <div className="mb-4 flex flex-wrap items-center gap-4">
+                <ToggleGroup
+                  value={[rowType]}
+                  onValueChange={(value) => {
+                    if (value[0] === "regular" || value[0] === "grouped") setRowType(value[0]);
+                  }}
+                  aria-label={gt`Thread row type`}
+                >
+                  <ToggleGroupItem value="regular">
+                    <T>Regular threads</T>
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="grouped">
+                    <T>Grouped threads</T>
+                  </ToggleGroupItem>
+                </ToggleGroup>
+                {grouped ? (
+                  <label className="flex items-center gap-3 text-sm">
+                    <Switch
+                      checked={!groupedThreadRowsUseLayout}
+                      onCheckedChange={(checked) =>
+                        updateClientSettings({ groupedThreadRowsUseLayout: !checked })
+                      }
+                    />
+                    <T>Show only differences</T>
+                  </label>
+                ) : null}
+              </div>
+              <SidebarRowLayoutEditor
+                key={rowType}
+                grouped={grouped}
+                sensorRef={sensorRef}
+                layout={layout}
+                saveLayout={saveLayout}
+              />
             </DialogPanel>
             <DialogFooter variant="bare">
               <Button
                 type="button"
                 variant="ghost"
-                disabled={isDefault}
+                disabled={
+                  isDefaultSidebarRowLayout(layout) && !(grouped && groupedThreadRowsUseLayout)
+                }
                 onClick={() => {
-                  reset();
+                  updateClientSettings(
+                    grouped
+                      ? { groupedThreadRowLayout: {}, groupedThreadRowsUseLayout: false }
+                      : { sidebarRowLayout: {} },
+                  );
                   // Reset disables itself, which would drop focus out of the dialog.
                   doneRef.current?.focus();
                 }}
@@ -204,14 +252,17 @@ const LINES = ["top", "middle", "bottom", "hidden"] as const;
 
 function SidebarRowLayoutEditor({
   sensorRef,
+  grouped,
+  layout,
+  saveLayout,
 }: {
   sensorRef: RefObject<SidebarPointerSensor | null>;
+  grouped: boolean;
+  layout: SidebarRowLayout;
+  saveLayout: (next: SidebarRowLayout) => void;
 }) {
   const gt = useGT();
   const label = useItemLabel();
-  const layout = resolveSidebarRowLayout(
-    useClientSettings((settings) => settings.sidebarRowLayout),
-  );
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -393,7 +444,7 @@ function SidebarRowLayoutEditor({
           {announcement}
         </div>
         <section className="flex flex-col gap-2">
-          <PreviewSidebar layout={layout} />
+          <PreviewSidebar layout={layout} grouped={grouped} />
         </section>
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
@@ -426,6 +477,7 @@ function SidebarRowLayoutEditor({
                 insertAt={drag?.target?.line === line ? drag.target.index : null}
                 refusesDrag={line === "hidden" && draggedToken?.id === "title"}
                 onKeyMove={moveWithKey}
+                saveLayout={saveLayout}
               />
             ))}
           </div>
@@ -436,7 +488,7 @@ function SidebarRowLayoutEditor({
             hidden, the status stays at the end of the top line.
           </T>
         </p>
-        <RowHeightChoice layout={layout} />
+        <RowHeightChoice layout={layout} saveLayout={saveLayout} />
       </div>
       {/* The dialog animates with a transform, which would offset a fixed overlay inside it.
           Outside it, the overlay must let the release through, or the next click closes the dialog. */}
@@ -462,6 +514,7 @@ function Lane(props: {
   insertAt: number | null;
   refusesDrag: boolean;
   onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
+  saveLayout: (next: SidebarRowLayout) => void;
 }) {
   const hidden = props.line === "hidden";
   // The insertion index skips the dragged item, matching how a move removes it first.
@@ -479,6 +532,7 @@ function Lane(props: {
         line={props.line}
         dragging={token.key === props.draggingKey}
         onKeyMove={props.onKeyMove}
+        saveLayout={props.saveLayout}
       />,
     );
   }
@@ -514,6 +568,7 @@ function DraggableChip(props: {
   line: SidebarRowLine;
   dragging: boolean;
   onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
+  saveLayout: (next: SidebarRowLayout) => void;
 }) {
   const gt = useGT();
   const label = useItemLabel();
@@ -553,7 +608,12 @@ function DraggableChip(props: {
       )}
     >
       {tooltip}
-      <ItemFormMenu layout={props.layout} token={props.token} name={name} />
+      <ItemFormMenu
+        layout={props.layout}
+        token={props.token}
+        name={name}
+        saveLayout={props.saveLayout}
+      />
     </span>
   );
 }
@@ -572,7 +632,12 @@ function useFormLabel() {
 }
 
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
-function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken; name: string }) {
+function ItemFormMenu(props: {
+  layout: SidebarRowLayout;
+  token: SidebarRowToken;
+  name: string;
+  saveLayout: (next: SidebarRowLayout) => void;
+}) {
   const gt = useGT();
   const formLabel = useFormLabel();
   return (
@@ -595,7 +660,7 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
           <MenuRadioGroup
             value={props.token.form}
             onValueChange={(form: SidebarRowItemForm) =>
-              saveLayout(setSidebarRowTokenForm(props.layout, props.token.key, form))
+              props.saveLayout(setSidebarRowTokenForm(props.layout, props.token.key, form))
             }
           >
             {sidebarRowItemForms(props.token.id).map((form) => (
@@ -704,7 +769,7 @@ function PreviewWidthHandle(props: {
 }
 
 /** Sample threads drawn by the sidebar's own row, so the preview cannot drift from the sidebar. */
-function PreviewSidebar(props: { layout: SidebarRowLayout }) {
+function PreviewSidebar(props: { layout: SidebarRowLayout; grouped: boolean }) {
   const gt = useGT();
   const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
@@ -796,7 +861,8 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 key={sample.thread.id}
                 preview
                 thread={sample.thread}
-                variant="card"
+                variant={props.grouped ? "outline" : "card"}
+                useGroupRowLayout={props.grouped}
                 layout={layout}
                 variantAction="settle"
                 settlementSupported
@@ -888,11 +954,14 @@ function ItemFace(props: { token: SidebarRowToken }) {
 }
 
 /** Two sketched choices: rows that fold empty lines, or rows that all keep every line. */
-function RowHeightChoice(props: { layout: SidebarRowLayout }) {
+function RowHeightChoice(props: {
+  layout: SidebarRowLayout;
+  saveLayout: (next: SidebarRowLayout) => void;
+}) {
   const gt = useGT();
   const fixed = props.layout.keepLines.length > 0;
   const setFixed = (kept: boolean) =>
-    saveLayout(
+    props.saveLayout(
       setSidebarRowLineKept(setSidebarRowLineKept(props.layout, "middle", kept), "bottom", kept),
     );
   return (

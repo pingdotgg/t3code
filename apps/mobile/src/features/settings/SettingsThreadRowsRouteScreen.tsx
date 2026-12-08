@@ -32,6 +32,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/time";
@@ -243,8 +244,11 @@ export function SettingsThreadRowsRouteScreen() {
     random: seed === null ? null : seededPreviewRandom(seed),
   });
 
+  const [rowType, setRowType] = useState<"regular" | "grouped">("regular");
+  const grouped = rowType === "grouped";
+  const layoutKey = grouped ? "groupedThreadRowLayout" : "threadRowLayout";
   const layout = resolveSidebarRowLayout(
-    AsyncResult.isSuccess(preferences) ? (preferences.value.threadRowLayout ?? {}) : {},
+    AsyncResult.isSuccess(preferences) ? (preferences.value[layoutKey] ?? {}) : {},
     MOBILE_DEFAULT_STORED_LAYOUT,
   );
   // The thread list does not track terminals, so the preview leaves them out as the list does.
@@ -253,10 +257,9 @@ export function SettingsThreadRowsRouteScreen() {
   const edit = (change: (current: SidebarRowLayout) => SidebarRowLayout) => {
     void save({
       transform: (current) => ({
-        threadRowLayout: storedSidebarRowLayout(
-          change(
-            resolveSidebarRowLayout(current.threadRowLayout ?? {}, MOBILE_DEFAULT_STORED_LAYOUT),
-          ),
+        ...(grouped ? { groupedThreadRowsUseLayout: true } : {}),
+        [layoutKey]: storedSidebarRowLayout(
+          change(resolveSidebarRowLayout(current[layoutKey] ?? {}, MOBILE_DEFAULT_STORED_LAYOUT)),
           MOBILE_DEFAULT_STORED_LAYOUT,
         ),
       }),
@@ -280,15 +283,28 @@ export function SettingsThreadRowsRouteScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         scrollEnabled={!dragging}
       >
-        <SettingsSection>
-          <SettingsSwitchRow
-            icon="square.grid.2x2"
-            label={gt`Use this layout for grouped threads`}
-            value={groupedThreadRowsUseLayout}
-            disabled={!ready}
-            onValueChange={(value) => void save({ groupedThreadRowsUseLayout: value })}
-          />
-        </SettingsSection>
+        <SegmentedControl
+          options={[
+            { value: "regular", label: gt`Regular threads` },
+            { value: "grouped", label: gt`Grouped threads` },
+          ]}
+          selected={rowType}
+          onSelect={(value) => {
+            setFormKey(null);
+            setRowType(value);
+          }}
+        />
+        {grouped ? (
+          <SettingsSection>
+            <SettingsSwitchRow
+              icon="square.grid.2x2"
+              label={gt`Show only differences`}
+              value={!groupedThreadRowsUseLayout}
+              disabled={!ready}
+              onValueChange={(value) => void save({ groupedThreadRowsUseLayout: !value })}
+            />
+          </SettingsSection>
+        ) : null}
         <View className="gap-2">
           <View className="flex-row items-center justify-between gap-2 px-2">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
@@ -475,12 +491,16 @@ export function SettingsThreadRowsRouteScreen() {
             fullWidth
             disabled={
               !ready ||
-              (!groupedThreadRowsUseLayout &&
-                isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT))
+              (isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT) &&
+                !(grouped && groupedThreadRowsUseLayout))
             }
-            onPress={() => {
-              void save({ threadRowLayout: {}, groupedThreadRowsUseLayout: false });
-            }}
+            onPress={() =>
+              void save(
+                grouped
+                  ? { groupedThreadRowLayout: {}, groupedThreadRowsUseLayout: false }
+                  : { threadRowLayout: {} },
+              )
+            }
           />
         </View>
       </ScreenScrollView>

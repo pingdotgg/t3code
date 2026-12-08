@@ -95,6 +95,7 @@ describe("decodePreferences", () => {
       navigationTabOrder: ["threads", "issues", "pullRequests", "usage"],
       hiddenNavigationTabs: ["usage"],
       groupedThreadRowsUseLayout: true,
+      groupedThreadRowLayout: { top: ["title"], bottom: ["branch:wide"] },
       threadRowLayout: {
         top: ["projectIcon", "title:truncate", "time"],
         middle: [],

@@ -29,10 +29,20 @@ export function useThreadRowLayout() {
   );
 }
 
-export function useGroupedThreadRowsUseLayout() {
-  return useAtomValue(
-    mobilePreferencesAtom,
-    (preferences) =>
-      AsyncResult.isSuccess(preferences) && preferences.value.groupedThreadRowsUseLayout === true,
+export function useGroupedThreadRowLayout() {
+  const stored = useAtomValue(mobilePreferencesAtom, (preferences) =>
+    AsyncResult.isSuccess(preferences) && preferences.value.groupedThreadRowsUseLayout
+      ? (preferences.value.groupedThreadRowLayout ?? EMPTY_LAYOUT)
+      : null,
+  );
+  return useMemo(
+    () =>
+      stored === null
+        ? null
+        : withoutSidebarRowItem(
+            resolveSidebarRowLayout(stored, MOBILE_DEFAULT_STORED_LAYOUT),
+            "terminals",
+          ),
+    [stored],
   );
 }

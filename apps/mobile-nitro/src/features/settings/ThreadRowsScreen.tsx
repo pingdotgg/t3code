@@ -38,6 +38,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { threadCardLines } from "../home/ThreadListRow.tsx";
 import { SettingsPage, ToggleRow } from "./controls.tsx";
@@ -181,21 +182,25 @@ export function ThreadRowsScreen() {
   const m = useMessages();
   const theme = useTheme();
   const preferences = useAtomValue(preferencesAtom);
-  const layout = resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT);
+  const [rowType, setRowType] = useState<"regular" | "grouped">("regular");
+  const grouped = rowType === "grouped";
+  const layoutKey = grouped ? "groupedThreadRowLayout" : "threadRowLayout";
+  const layout = resolveSidebarRowLayout(preferences[layoutKey], MOBILE_DEFAULT_STORED_LAYOUT);
   const rowLayout = withoutSidebarRowItem(layout, "terminals");
   const isDefault =
-    !preferences.groupedThreadRowsUseLayout &&
-    isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT);
+    isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT) &&
+    !(grouped && preferences.groupedThreadRowsUseLayout);
   const sameHeight = layout.keepLines.length > 0;
 
   const edit = (change: (current: SidebarRowLayout) => SidebarRowLayout) => {
     const current = resolveSidebarRowLayout(
-      readPreferences().threadRowLayout,
+      readPreferences()[layoutKey],
       MOBILE_DEFAULT_STORED_LAYOUT,
     );
     const next = change(current);
     void savePreferences({
-      threadRowLayout: storedSidebarRowLayout(next, MOBILE_DEFAULT_STORED_LAYOUT),
+      ...(grouped ? { groupedThreadRowsUseLayout: true } : {}),
+      [layoutKey]: storedSidebarRowLayout(next, MOBILE_DEFAULT_STORED_LAYOUT),
     });
   };
 
@@ -321,13 +326,23 @@ export function ThreadRowsScreen() {
 
   return (
     <SettingsPage>
-      <GroupedSection>
-        <ToggleRow
-          title={m(msg("Use this layout for grouped threads"))}
-          value={preferences.groupedThreadRowsUseLayout}
-          onChange={(value) => void savePreferences({ groupedThreadRowsUseLayout: value })}
-        />
-      </GroupedSection>
+      <SegmentedControl
+        options={[
+          { value: "regular", label: m(msg("Regular threads")) },
+          { value: "grouped", label: m(msg("Grouped threads")) },
+        ]}
+        selected={rowType}
+        onSelect={setRowType}
+      />
+      {grouped ? (
+        <GroupedSection>
+          <ToggleRow
+            title={m(msg("Show only differences"))}
+            value={!preferences.groupedThreadRowsUseLayout}
+            onChange={(value) => void savePreferences({ groupedThreadRowsUseLayout: !value })}
+          />
+        </GroupedSection>
+      ) : null}
       <View layout={{ gap: 8 }}>
         <View
           layout={{
@@ -425,7 +440,7 @@ export function ThreadRowsScreen() {
                       searchMatch: undefined,
                       searchQuery: "",
                       rowLayout,
-                      groupedThreadRowsUseLayout: false,
+                      groupedThreadRowLayout: null,
                       selected,
                     },
                   },
@@ -572,7 +587,11 @@ export function ThreadRowsScreen() {
           tone="secondary"
           disabled={isDefault}
           onPress={() =>
-            void savePreferences({ threadRowLayout: {}, groupedThreadRowsUseLayout: false })
+            void savePreferences(
+              grouped
+                ? { groupedThreadRowLayout: {}, groupedThreadRowsUseLayout: false }
+                : { threadRowLayout: {} },
+            )
           }
         />
       </Fragment>

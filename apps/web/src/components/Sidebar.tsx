@@ -1056,9 +1056,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
-  const groupedThreadRowsUseLayout = useClientSettings(
-    (settings) => settings.groupedThreadRowsUseLayout,
+  const storedGroupedRowLayout = useClientSettings((settings) =>
+    settings.groupedThreadRowsUseLayout ? settings.groupedThreadRowLayout : null,
   );
+  const groupedRowLayout =
+    storedGroupedRowLayout === null ? null : resolveSidebarRowLayout(storedGroupedRowLayout);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
@@ -3943,6 +3945,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
+                      const customGroupLayout = outline ? groupedRowLayout : null;
                       const rowVariant = outline
                         ? "outline"
                         : folderRow
@@ -3964,9 +3967,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
-                          useGroupRowLayout={outline !== undefined && groupedThreadRowsUseLayout}
+                          useGroupRowLayout={customGroupLayout !== null}
                           showsModelName={
-                            groupedThreadRowsUseLayout ? undefined : outline?.differences.model
+                            customGroupLayout ? undefined : outline?.differences.model
                           }
                           lastInGroup={outline?.members.at(-1) === thread}
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
@@ -3977,11 +3980,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : null
                           }
                           activeGroup={outline?.active}
-                          layout={
-                            (groupedThreadRowsUseLayout
-                              ? undefined
-                              : outline?.differences.layout) ?? rowLayout
-                          }
+                          layout={customGroupLayout ?? outline?.differences.layout ?? rowLayout}
                           navigationParent={
                             outline?.id ??
                             folderRow ??

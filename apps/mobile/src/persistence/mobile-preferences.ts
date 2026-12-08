@@ -175,6 +175,7 @@ export interface Preferences {
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly groupedThreadRowsUseLayout?: boolean;
+  readonly groupedThreadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly workingShelfEnabled?: boolean;
   readonly boringSidebarEnabled?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
@@ -281,6 +282,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     toolCallVisibility?: ToolCallVisibility;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     groupedThreadRowsUseLayout?: boolean;
+    groupedThreadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
     workflowQuestionKind?: string;
@@ -451,9 +453,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.groupedThreadRowsUseLayout === "boolean") {
     preferences.groupedThreadRowsUseLayout = parsed.groupedThreadRowsUseLayout;
   }
-  if (typeof parsed.threadRowLayout === "object" && parsed.threadRowLayout !== null) {
-    preferences.threadRowLayout = Object.fromEntries(
-      Object.entries(parsed.threadRowLayout).flatMap(([line, ids]) =>
+  for (const layoutKey of ["threadRowLayout", "groupedThreadRowLayout"] as const) {
+    const layout = parsed[layoutKey];
+    if (typeof layout !== "object" || layout === null) continue;
+    preferences[layoutKey] = Object.fromEntries(
+      Object.entries(layout).flatMap(([line, ids]) =>
         Array.isArray(ids) ? [[line, ids.filter((id) => typeof id === "string")]] : [],
       ),
     );

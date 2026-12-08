@@ -13974,5 +13974,7 @@
   "5a6ecd53c23f1ef1": [["address"], " · associé directement"],
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
-  "2da3e4341b8623f5": "Utiliser cette disposition pour les fils groupés"
+  "41754936eef427d6": "Fils ordinaires",
+  "564059b4ec46d1d9": "Fils groupés",
+  "6eb24a40c935115a": "Afficher uniquement les différences"
 }
