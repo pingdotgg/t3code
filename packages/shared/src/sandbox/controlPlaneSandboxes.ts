@@ -1,0 +1,359 @@
+/**
+ * Sandboxes through an sbxctl control plane, as plain promises: what the server's SandboxService
+ * does when a request carries a control plane, and what the mobile app does on its own when it
+ * has no S3 Code server to ask. Failures are `SandboxOperationError`s.
+ */
+import {
+  type SandboxActionResult,
+  type SandboxConnectionInfo,
+  type SandboxControlPlane,
+  type SandboxEnsureEvent,
+  type SandboxEnsureInput,
+  type SandboxEnsureStage,
+  SandboxOperationError,
+  type SandboxProfileSettingsResult,
+  type SandboxStatusResult,
+} from "@t3tools/contracts";
+
+import {
+  classifyEnsureLogLine,
+  generateSandboxName,
+  inferRepoDirname,
+  parseProfileListOutput,
+  parseSandboxListOutput,
+  validateSandboxName,
+} from "./cliParser.ts";
+import {
+  callControlPlane,
+  type ControlPlaneFetch,
+  controlPlaneError,
+  parseProfileHistory,
+  parseProfileSettingsDocument,
+  parseUpResult,
+  runControlPlane,
+} from "./controlPlane.ts";
+
+/** What every operation can be handed: the `fetch` to send with (the runtime's own otherwise). */
+export interface ControlPlaneSandboxOptions {
+  readonly fetch?: ControlPlaneFetch | undefined;
+}
+
+const failure = (message: string) => new SandboxOperationError({ message });
+
+/** The last few lines of what a command said, without blank ones. */
+export function lastMeaningfulLines(output: string, maxLines = 6): string {
+  const lines = output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  return lines.slice(-maxLines).join("\n");
+}
+
+/** The provider asked for a new sandbox, if any, as `sbx up --provider` takes it. */
+export function requestedSandboxProvider(
+  input: Pick<SandboxEnsureInput, "provider">,
+): string | undefined {
+  const provider = input.provider?.trim() ?? "";
+  if (!provider) return undefined;
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(provider)) throw failure(`"${provider}" is not a provider.`);
+  return provider;
+}
+
+/** Why a profile setting's name cannot be one, or null: SECTION.KEY, or a top-level key. */
+export function profileSettingNameProblem(setting: string): string | null {
+  return /^[\w-]+(\.[\w.-]+)?$/.test(setting)
+    ? null
+    : `"${setting}" is not a setting (SECTION.KEY).`;
+}
+
+const fetchOf = (options: ControlPlaneSandboxOptions | undefined) => options?.fetch ?? fetch;
+
+/** The person's profiles and sandboxes on the control plane. */
+export async function status(
+  controlPlane: SandboxControlPlane,
+  options?: ControlPlaneSandboxOptions,
+): Promise<SandboxStatusResult> {
+  const get = fetchOf(options);
+  const profileRes = await callControlPlane(
+    controlPlane,
+    { argv: ["profile", "ls", "--json"] },
+    get,
+  );
+  const parsedProfiles = parseProfileListOutput(profileRes.stdout);
+  if (profileRes.exit !== 0 && parsedProfiles.profiles.length === 0) {
+    return {
+      available: true,
+      sbxPath: controlPlane.url,
+      defaultProfile: null,
+      untrustedRepoConfig: null,
+      profiles: [],
+      sandboxes: [],
+      error: controlPlaneError(profileRes, "Failed to list the control plane's profiles."),
+    };
+  }
+  // A control plane answers `ls` for the profile it is asked about only (its default without
+  // one), so each of its profiles is asked, all at once.
+  const listed = await Promise.all(
+    parsedProfiles.profiles.map((profile) =>
+      callControlPlane(controlPlane, { profile: profile.name, argv: ["ls", "--json"] }, get),
+    ),
+  );
+  const seen = new Set<string>();
+  const sandboxes = listed
+    .flatMap((lsRes) => parseSandboxListOutput(lsRes.stdout, parsedProfiles.profiles))
+    .filter((sandbox) => {
+      if (seen.has(sandbox.name)) return false;
+      seen.add(sandbox.name);
+      return true;
+    });
+  const failed = listed.find((lsRes) => lsRes.exit !== 0);
+  return {
+    available: true,
+    sbxPath: controlPlane.url,
+    defaultProfile: parsedProfiles.defaultProfile,
+    untrustedRepoConfig: null,
+    profiles: parsedProfiles.profiles,
+    sandboxes,
+    error:
+      failed && sandboxes.length === 0
+        ? controlPlaneError(failed, "Failed to list the control plane's sandboxes.")
+        : null,
+  };
+}
+
+export interface EnsureOptions extends ControlPlaneSandboxOptions {
+  /** Each step, as it happens; the last is `ready`, with how to reach the sandbox. */
+  readonly onEvent: (event: SandboxEnsureEvent) => void;
+  /** Stops waiting for `sbx up` (the control plane may finish it anyway). */
+  readonly signal?: AbortSignal | undefined;
+  /** A random UUID, for a name made up for a new sandbox. */
+  readonly uuid: () => string;
+}
+
+/**
+ * Makes a sandbox, or wakes one, on the control plane, and says how to reach it: through S3
+ * Connect, as the sandbox is linked to the person's S3 account. Starts with `checking`.
+ */
+export async function ensure(
+  controlPlane: SandboxControlPlane,
+  input: SandboxEnsureInput,
+  options: EnsureOptions,
+): Promise<SandboxEnsureEvent & { readonly connection: SandboxConnectionInfo }> {
+  const get = fetchOf(options);
+  const emit = options.onEvent;
+  emit({ stage: "checking", message: "Checking sbxctl configuration…" });
+  const initialStatus = await status(controlPlane, { fetch: get });
+  let sandboxName: string;
+  let profile: string | undefined;
+  let knownRepo: string | null = input.repo?.trim() || null;
+  if (input.mode === "new") {
+    const requested = input.name?.trim() ?? "";
+    if (requested.length > 0) {
+      const validated = validateSandboxName(requested);
+      if (!validated) {
+        throw failure(
+          "Sandbox name must start with a letter or digit and contain only lowercase letters, digits, and hyphens (max 31 characters).",
+        );
+      }
+      sandboxName = validated;
+    } else {
+      const hex = options.uuid().replace(/-/g, "").slice(0, 4);
+      sandboxName = generateSandboxName(knownRepo ?? undefined, hex);
+    }
+    profile = input.profile?.trim() || initialStatus.defaultProfile || undefined;
+  } else {
+    const validated = validateSandboxName(input.name?.trim() ?? "");
+    if (!validated) throw failure("Select an existing sandbox to connect.");
+    sandboxName = validated;
+    const existing = initialStatus.sandboxes.find((entry) => entry.name === sandboxName);
+    profile =
+      existing?.profile ?? (input.profile?.trim() || initialStatus.defaultProfile || undefined);
+    knownRepo = knownRepo ?? existing?.repo ?? null;
+  }
+
+  let stage: SandboxEnsureStage = input.mode === "new" ? "creating" : "waking";
+  let message =
+    input.mode === "new"
+      ? `Creating sandbox "${sandboxName}"…`
+      : `Waking sandbox "${sandboxName}"…`;
+  const where = { sandboxName, ...(profile ? { profile } : {}) };
+  emit({ stage, message, ...where });
+
+  const argv = ["up", sandboxName];
+  if (input.mode === "new") {
+    if (knownRepo) argv.push("--repo", knownRepo);
+    const branch = input.branch?.trim();
+    if (branch) argv.push("--branch", branch);
+    const provider = requestedSandboxProvider(input);
+    if (provider) argv.push("--provider", provider);
+  }
+  argv.push("--no-open", "--json");
+
+  // What it says while it works, as it comes.
+  const result = await runControlPlane(
+    controlPlane,
+    { profile, argv },
+    (line) => {
+      const classified = classifyEnsureLogLine(line, input.mode);
+      if (classified) {
+        stage = classified.stage;
+        message = classified.message;
+      }
+      emit({ stage, message, logLine: line, ...where });
+    },
+    get,
+    options.signal,
+  );
+  if (result.exit !== 0) {
+    throw failure(controlPlaneError(result, `sbx up exited with code ${result.exit}.`));
+  }
+  const made = parseUpResult(result.stdout);
+  if (!made.s3EnvironmentId) {
+    throw failure(
+      `"${sandboxName}" is up, but it is not linked to your S3 Connect account: the profile needs [s3], and the control plane an S3 account for you.`,
+    );
+  }
+  const repoDir = inferRepoDirname(knownRepo);
+  const connection: SandboxConnectionInfo = {
+    kind: "relay",
+    environmentId: made.s3EnvironmentId,
+    sandboxWorkdir: made.workdir ?? (repoDir ? `/work/${repoDir}` : "/work"),
+  };
+  emit({
+    stage: "connecting",
+    message: `Connecting to "${sandboxName}" through S3 Connect…`,
+    ...where,
+  });
+  const ready = {
+    stage: "ready" as const,
+    message: `Sandbox "${sandboxName}" ready`,
+    ...where,
+    connection,
+  };
+  emit(ready);
+  return ready;
+}
+
+/** sleep and rm: long enough that only the streamed request outlasts the proxies in front. */
+async function act(
+  controlPlane: SandboxControlPlane,
+  argv: ReadonlyArray<string>,
+  done: string,
+  failed: string,
+  options: ControlPlaneSandboxOptions | undefined,
+  signal: AbortSignal | undefined,
+): Promise<SandboxActionResult> {
+  const result = await runControlPlane(controlPlane, { argv }, () => {}, fetchOf(options), signal);
+  if (result.exit !== 0) throw failure(controlPlaneError(result, failed));
+  return {
+    ok: true,
+    message: lastMeaningfulLines(result.stderr, 2).replace(/^sbx:\s*/gm, "") || done,
+  };
+}
+
+const sandboxNameOrFail = (name: string): string => {
+  const validated = validateSandboxName(name);
+  if (!validated) throw failure(`Invalid sandbox name "${name}".`);
+  return validated;
+};
+
+/** Puts a sandbox to sleep; its files stay. */
+export async function sleep(
+  controlPlane: SandboxControlPlane,
+  name: string,
+  options?: ControlPlaneSandboxOptions & { readonly signal?: AbortSignal | undefined },
+): Promise<SandboxActionResult> {
+  const validated = sandboxNameOrFail(name);
+  return act(
+    controlPlane,
+    ["sleep", validated, "--json"],
+    `Put "${validated}" to sleep.`,
+    `Failed to sleep sandbox "${validated}".`,
+    options,
+    options?.signal,
+  );
+}
+
+/**
+ * Removes a sandbox. The control plane cannot ask whether to, so a caller that already asked
+ * passes `force` (the server always has).
+ */
+export async function remove(
+  controlPlane: SandboxControlPlane,
+  name: string,
+  force: boolean,
+  options?: ControlPlaneSandboxOptions & { readonly signal?: AbortSignal | undefined },
+): Promise<SandboxActionResult> {
+  const validated = sandboxNameOrFail(name);
+  return act(
+    controlPlane,
+    ["rm", validated, ...(force ? ["--force"] : []), "--json"],
+    `Removed sandbox "${validated}".`,
+    `Failed to remove sandbox "${validated}".`,
+    options,
+    options?.signal,
+  );
+}
+
+/** A profile's settings as the control plane has them, its team's changes, and whether the person is an admin. */
+export async function profileSettings(
+  controlPlane: SandboxControlPlane,
+  profile: string,
+  options?: ControlPlaneSandboxOptions,
+): Promise<SandboxProfileSettingsResult> {
+  const get = fetchOf(options);
+  const [result, history] = await Promise.all([
+    callControlPlane(
+      controlPlane,
+      { profile, argv: ["profile", "settings", profile, "--json"] },
+      get,
+    ),
+    // Older control planes have no history: that is no history, not a failure.
+    callControlPlane(
+      controlPlane,
+      { profile, argv: ["profile", "history", profile, "--json"] },
+      get,
+    ).catch(() => null),
+  ]);
+  if (result.exit !== 0) {
+    throw failure(controlPlaneError(result, `Could not read ${profile}'s settings.`));
+  }
+  const parsed = parseProfileSettingsDocument(result.stdout);
+  return {
+    profile,
+    settings: parsed.settings,
+    ...(parsed.admin !== undefined ? { admin: parsed.admin } : {}),
+    history: history && history.exit === 0 ? parseProfileHistory(history.stdout) : [],
+  };
+}
+
+/** Sets one of a profile's settings (the person's own, or the team's for an admin); null resets it. */
+export async function setProfileSetting(
+  controlPlane: SandboxControlPlane,
+  input: { readonly profile: string; readonly setting: string; readonly value: string | null },
+  options?: ControlPlaneSandboxOptions,
+): Promise<SandboxActionResult> {
+  const problem = profileSettingNameProblem(input.setting);
+  if (problem) throw failure(problem);
+  const argv =
+    input.value === null
+      ? ["profile", "unset", input.profile, input.setting, "--json"]
+      : ["profile", "set", input.profile, input.setting, "--", input.value, "--json"];
+  const result = await callControlPlane(
+    controlPlane,
+    { profile: input.profile, argv },
+    fetchOf(options),
+  );
+  if (result.exit !== 0) {
+    throw failure(controlPlaneError(result, `Could not change ${input.setting}.`));
+  }
+  const told = lastMeaningfulLines(result.stderr, 1).replace(/^sbx:\s*/gm, "");
+  return {
+    ok: true,
+    message:
+      told ||
+      (input.value === null
+        ? `${input.setting} is the team's again.`
+        : `${input.setting} is now yours.`),
+  };
+}

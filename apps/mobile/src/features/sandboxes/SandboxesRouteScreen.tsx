@@ -26,14 +26,13 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadShells } from "../../state/entities";
-import type { EnvironmentPresentation } from "../../state/environments";
 import { saveMobilePreferences } from "../../state/preferences";
-import { useEnvironmentQuery } from "../../state/query";
 import {
   connectAllSandboxes,
   invalidateSandboxStatus,
   sandboxEnvironment,
 } from "../../state/sandbox";
+import { isControlPlaneSandboxHost } from "../../state/sandbox-host";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { SettingsRow } from "../settings/components/SettingsRow";
@@ -45,10 +44,12 @@ import {
   sandboxSourceLabel,
   sandboxStatusLabel,
   sandboxStatusProblem,
+  type SandboxHost,
   type SandboxStatusFilter,
 } from "./sandbox-presentation";
 import { useSandboxActions, useSandboxConnections } from "./useSandboxActions";
 import { useSandboxHost, useSandboxPreferences } from "./useSandboxHost";
+import { useSandboxStatus } from "./useSandboxStatus";
 
 export function SandboxesRouteScreen() {
   const gt = useGT();
@@ -72,17 +73,17 @@ export function SandboxesRouteScreen() {
 }
 
 function HostSandboxes(props: {
-  readonly host: EnvironmentPresentation;
-  readonly candidates: ReadonlyArray<EnvironmentPresentation>;
+  readonly host: SandboxHost;
+  readonly candidates: ReadonlyArray<SandboxHost>;
 }) {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const hostId = props.host.environmentId;
-  const status = useEnvironmentQuery(
-    sandboxEnvironment.status({ environmentId: hostId, input: {} }),
-  );
+  // With a control plane set, this device asks it itself: no environment is involved.
+  const direct = isControlPlaneSandboxHost(hostId);
+  const status = useSandboxStatus(hostId);
   const actions = useSandboxActions(hostId);
   const connectionOf = useSandboxConnections();
   const { controlPlaneUrl } = useSandboxPreferences();
@@ -143,17 +144,26 @@ function HostSandboxes(props: {
   };
 
   const menuItems: AppBarMenuItem[] = [
-    {
-      id: "host",
-      title: gt`Managed through ${{ host: props.host.label }}`,
-      items: props.candidates.map((candidate) => ({
-        id: `host:${candidate.environmentId}`,
-        title: candidate.label,
-        subtitle: candidate.displayUrl ?? undefined,
-        selected: candidate.environmentId === hostId,
-        onPress: () => void savePreferences({ sandboxHostEnvironmentId: candidate.environmentId }),
-      })),
-    },
+    direct
+      ? {
+          id: "host",
+          title: gt`This device talks to the control plane directly`,
+          subtitle: props.host.displayUrl ?? props.host.label,
+          disabled: true,
+          onPress: () => {},
+        }
+      : {
+          id: "host",
+          title: gt`Managed through ${{ host: props.host.label }}`,
+          items: props.candidates.map((candidate) => ({
+            id: `host:${candidate.environmentId}`,
+            title: candidate.label,
+            subtitle: candidate.displayUrl ?? undefined,
+            selected: candidate.environmentId === hostId,
+            onPress: () =>
+              void savePreferences({ sandboxHostEnvironmentId: candidate.environmentId }),
+          })),
+        },
     {
       id: "connect-all",
       title: unconnected.some((sandbox) => sandbox.status === "asleep")
@@ -163,12 +173,17 @@ function HostSandboxes(props: {
       onPress: () =>
         void connectAllSandboxes({ hostEnvironmentId: hostId, sandboxes: unconnected }),
     },
-    {
-      id: "sync-sessions",
-      title: gt`Sync shared sessions`,
-      disabled: syncing || !actions.canOperate,
-      onPress: () => void runSyncSessions(),
-    },
+    // Shared sessions are synced by an S3 Code server, which direct mode has none of.
+    ...(direct
+      ? []
+      : [
+          {
+            id: "sync-sessions",
+            title: gt`Sync shared sessions`,
+            disabled: syncing || !actions.canOperate,
+            onPress: () => void runSyncSessions(),
+          },
+        ]),
   ];
 
   return (
@@ -205,7 +220,11 @@ function HostSandboxes(props: {
         {status.error ? (
           <EmptyState
             title={gt`Could not load sandboxes`}
-            detail={gt`${{ error: status.error }} Sandbox requests go through ${{ host: props.host.label }}. A sandbox cannot answer them: connect a computer running ${{ product: "S3 Code" }}.`}
+            detail={
+              direct
+                ? gt`${{ error: status.error }} This device asks the control plane at ${{ url: props.host.label }} itself, with your ${{ account: "S3 Account" }}.`
+                : gt`${{ error: status.error }} Sandbox requests go through ${{ host: props.host.label }}. A sandbox cannot answer them: connect a computer running ${{ product: "S3 Code" }}.`
+            }
             actionLabel={gt`Retry`}
             onAction={refresh}
           />
@@ -238,7 +257,7 @@ function HostSandboxes(props: {
               title={gt`Sandboxes`}
               footer={
                 controlPlane
-                  ? gt`From the control plane at ${{ url: controlPlane }}, through ${{ host: props.host.label }}.`
+                  ? gt`From the control plane at ${{ url: controlPlane }}, asked directly from this device.`
                   : gt`From sbxctl on ${{ host: props.host.label }}.`
               }
             >

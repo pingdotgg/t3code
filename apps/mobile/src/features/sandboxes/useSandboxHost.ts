@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
 import { AsyncResult } from "effect/reactivity";
 
 import { useEnvironments } from "../../state/environments";
@@ -18,20 +19,26 @@ export function useSandboxPreferences() {
 }
 
 /**
- * The connected environment sandbox requests go through, and the ones that could take over. An
- * environment that cannot answer them is passed over for the next one.
+ * Where sandbox requests go: the control plane itself, asked from this device, when one is set
+ * (`CONTROL_PLANE_SANDBOX_HOST`); otherwise the connected environment whose server runs them,
+ * and the ones that could take over. An environment that cannot answer them is passed over for
+ * the next one.
  */
 export function useSandboxHost() {
   const { environments } = useEnvironments();
-  const { hostEnvironmentId, sandboxEnvironments } = useSandboxPreferences();
+  const { controlPlaneUrl, hostEnvironmentId, sandboxEnvironments } = useSandboxPreferences();
+  const controlPlane = normalizeSandboxControlPlaneUrl(controlPlaneUrl);
   const selection = {
     environments,
     preferredEnvironmentId: hostEnvironmentId,
     sandboxEnvironments,
+    controlPlaneUrl: controlPlane,
   };
-  const order = resolveSandboxHost(selection).candidates.map(
-    (candidate) => candidate.environmentId,
-  );
+  // In direct mode no environment is asked, so none needs to be tried.
+  const order =
+    controlPlane === null
+      ? resolveSandboxHost(selection).candidates.map((candidate) => candidate.environmentId)
+      : [];
   const failed = useAtomValue(failedSandboxHostsAtom(order.join("\n")));
   return resolveSandboxHost({ ...selection, failed });
 }

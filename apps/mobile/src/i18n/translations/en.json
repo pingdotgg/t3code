@@ -10657,6 +10657,7 @@
     ["url"],
     "."
   ],
+  "f8d0135b23d745f6": "Set a control plane in Settings → Sandboxes to manage sandboxes from here.",
   "0e3ca59c02131255": "Could not start or connect to the sandbox.",
   "259e16a6497d937d": "The sandbox did not become ready with a connection.",
   "34aa5793cea0e379": "Could not build the sandbox image.",
@@ -12009,6 +12010,7 @@
   "251da9652a115544": "No sandbox profile is configured",
   "02ee20f92bb50b52": ["Clones this project on ", ["profile"]],
   "78e9f2a7ab54284f": ["An empty sandbox on ", ["profile"]],
+  "3e73e89d68c664f0": "New sandboxes for this project start from this image. Building one needs sbxctl on a computer: with a control plane set, this device talks to it directly and cannot build images.",
   "17160d644848a732": "New sandboxes for this project start from this image. Build one here to bake in tools, or the repository and its dependencies, so sandboxes start faster.",
   "c3bcab3c644a0832": "Base image or built image ID",
   "bfe26ebd9eb97d4f": "Default",
@@ -12026,10 +12028,10 @@
   "f40d6ab535d08bd9": "Optional, such as pnpm install",
   "60bead9869e8d36c": "Build image",
   "c1d1f15e2c0afb89": "Bake with repository",
-  "4ef985a181625f42": [
-    "The address of an sbxctl control plane. When set, sandboxes are listed, made and woken through it with your ",
+  "e1541a40fbee2514": [
+    "The address of an sbxctl control plane. When set, this device asks it directly, with your ",
     ["account"],
-    ", and each one you make appears in your ",
+    ", to list, make and wake sandboxes, so no computer needs to be online; each one you make appears in your ",
     ["connect"],
     " environments. Leave blank to use sbxctl on a connected machine."
   ],
@@ -12102,6 +12104,7 @@
     ["reloaded"],
     "."
   ],
+  "7e4dc57e17823738": "This device talks to the control plane directly",
   "4d7ddf1e4c229851": ["Managed through ", ["host"]],
   "074cf02d0b62da66": ["Wake & connect all (", ["count"], ")"],
   "394899b54177029d": ["Connect all (", ["count"], ")"],
@@ -12109,6 +12112,14 @@
   "f521ba506542db04": "Refresh sandboxes",
   "f32b25fca47f6fa0": "Sandbox options",
   "a1ab6178d9e02a79": "Could not load sandboxes",
+  "f784bddfe9c85640": [
+    ["error"],
+    " This device asks the control plane at ",
+    ["url"],
+    " itself, with your ",
+    ["account"],
+    "."
+  ],
   "b3d32de7e73f3a09": [
     ["error"],
     " Sandbox requests go through ",
@@ -12122,7 +12133,7 @@
   "cc61c0e08d01bcfe": "All",
   "00f15881481a736f": "Awake",
   "aa1e798abc8cc7a3": "Asleep",
-  "f60d73d968d9bc7d": ["From the control plane at ", ["url"], ", through ", ["host"], "."],
+  "0a56d4f8d0c138ec": ["From the control plane at ", ["url"], ", asked directly from this device."],
   "0e43a6852405d1c6": ["From sbxctl on ", ["host"], "."],
   "dd638e9b16d7b036": "No sandboxes yet. Create one with the plus button.",
   "4abe0d7d7b26c7cb": "No sandboxes match.",

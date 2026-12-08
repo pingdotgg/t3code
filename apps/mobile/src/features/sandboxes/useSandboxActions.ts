@@ -21,11 +21,13 @@ import {
   findLiveSandboxWorkspace,
   findSandboxEnvironmentId,
   forgetRemovedSandbox,
+  controlPlaneSignedInAtom,
   openSandbox,
-  sandboxEnvironment,
+  sandboxHostCommands,
   sandboxOperationAtom,
   type PreparedSandboxWorkspace,
 } from "../../state/sandbox";
+import { isControlPlaneSandboxHost } from "../../state/sandbox-host";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -47,17 +49,31 @@ export function useSandboxConnections() {
   };
 }
 
-/** What a person can do to a sandbox from a list row or its page, through the host's server. */
+/** Whether this device may run sandbox commands on a host: signed in, in direct mode. */
+export function useCanOperateSandboxHost(hostEnvironmentId: EnvironmentId | null): boolean {
+  const direct = isControlPlaneSandboxHost(hostEnvironmentId);
+  const scoped = useEnvironmentScope(
+    direct ? null : hostEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const signedIn = useAtomValue(controlPlaneSignedInAtom);
+  return direct ? signedIn : scoped;
+}
+
+/**
+ * What a person can do to a sandbox from a list row or its page, through the host's server, or
+ * the control plane itself in direct mode.
+ */
 export function useSandboxActions(hostEnvironmentId: EnvironmentId | null) {
   const gt = useGT();
   const selectDetail = useSelectWorkspaceDetail();
-  const canOperate = useEnvironmentScope(hostEnvironmentId, AuthOrchestrationOperateScope);
+  const canOperate = useCanOperateSandboxHost(hostEnvironmentId);
   const busy = useAtomValue(sandboxOperationAtom)?.phase === "running";
-  const sleepSandbox = useAtomCommand(sandboxEnvironment.sleep, {
+  const sleepSandbox = useAtomCommand(sandboxHostCommands.sleep, {
     label: "sandbox sleep",
     reportFailure: false,
   });
-  const removeSandbox = useAtomCommand(sandboxEnvironment.remove, {
+  const removeSandbox = useAtomCommand(sandboxHostCommands.remove, {
     label: "sandbox remove",
     reportFailure: false,
   });

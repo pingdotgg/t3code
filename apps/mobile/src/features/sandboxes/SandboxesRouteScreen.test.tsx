@@ -18,6 +18,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     forget: vi.fn(),
     live: null as { environmentId: string; project: { id: string } } | null,
     host: null as { environmentId: string; label: string; displayUrl: string | null } | null,
+    controlPlaneUrl: "",
     status: { data: null as unknown, error: null as string | null, isPending: false },
   },
 }));
@@ -116,10 +117,13 @@ vi.mock("../../state/sandbox", async () => {
     invalidateSandboxStatus: vi.fn(),
     openSandbox: mocks.openSandbox,
     sandboxOperationAtom: Atom.make(null),
-    sandboxEnvironment: {
-      status: () => ({}),
+    controlPlaneSignedInAtom: Atom.make(true),
+    sandboxStatusAtom: () => ({}),
+    sandboxHostCommands: {
       sleep: { run: mocks.sleep },
       remove: { run: mocks.remove },
+    },
+    sandboxEnvironment: {
       syncSessions: { run: vi.fn() },
     },
   };
@@ -177,12 +181,13 @@ vi.mock("./SandboxOperationCard", () => ({ SandboxOperationCard: () => null }));
 vi.mock("./useSandboxHost", () => ({
   useSandboxHost: () => ({ host: mocks.host, candidates: mocks.host ? [mocks.host] : [] }),
   useSandboxPreferences: () => ({
-    controlPlaneUrl: "",
+    controlPlaneUrl: mocks.controlPlaneUrl,
     hostEnvironmentId: undefined,
     sandboxEnvironments: {},
   }),
 }));
 
+import { CONTROL_PLANE_SANDBOX_HOST } from "../../state/sandbox-host";
 import { SandboxesRouteScreen } from "./SandboxesRouteScreen";
 
 const hostId = EnvironmentId.make("mac");
@@ -242,6 +247,7 @@ describe("SandboxesRouteScreen", () => {
     vi.clearAllMocks();
     mocks.live = null;
     mocks.host = { environmentId: hostId, label: "MacBook", displayUrl: null };
+    mocks.controlPlaneUrl = "";
     mocks.status = { data: status(), error: null, isPending: false };
     mocks.sleep.mockResolvedValue({ _tag: "Success", value: { ok: true, message: "" } });
     mocks.remove.mockResolvedValue({ _tag: "Success", value: { ok: true, message: "" } });
@@ -374,5 +380,30 @@ describe("SandboxesRouteScreen", () => {
       [...container.querySelectorAll("button")].find((b) => b.textContent === "New sandbox")
         ?.disabled,
     ).toBe(true);
+  });
+
+  it("talks to the control plane itself when one is set", async () => {
+    mocks.controlPlaneUrl = "https://sbx.example.com";
+    mocks.host = {
+      environmentId: CONTROL_PLANE_SANDBOX_HOST,
+      label: "sbx.example.com",
+      displayUrl: "https://sbx.example.com",
+    };
+    await render();
+    expect(container.textContent).toContain("This device talks to the control plane directly");
+    expect(container.textContent).toContain(
+      "From the control plane at https://sbx.example.com, asked directly from this device.",
+    );
+    expect(container.textContent).not.toContain("Sync shared sessions");
+    await press("Sleep");
+    expect(mocks.sleep).toHaveBeenCalledWith({
+      environmentId: CONTROL_PLANE_SANDBOX_HOST,
+      input: { name: "api-fix" },
+    });
+    await press("Wake & open");
+    expect(mocks.openSandbox).toHaveBeenCalledWith({
+      hostEnvironmentId: CONTROL_PLANE_SANDBOX_HOST,
+      rpcInput: { mode: "existing", name: "docs", profile: "team" },
+    });
   });
 });

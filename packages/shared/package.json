@@ -744,6 +744,18 @@
       "types": "./src/hostRequest.ts",
       "import": "./src/hostRequest.ts"
     },
+    "./sandbox/cliParser": {
+      "types": "./src/sandbox/cliParser.ts",
+      "import": "./src/sandbox/cliParser.ts"
+    },
+    "./sandbox/controlPlane": {
+      "types": "./src/sandbox/controlPlane.ts",
+      "import": "./src/sandbox/controlPlane.ts"
+    },
+    "./sandbox/controlPlaneSandboxes": {
+      "types": "./src/sandbox/controlPlaneSandboxes.ts",
+      "import": "./src/sandbox/controlPlaneSandboxes.ts"
+    },
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"

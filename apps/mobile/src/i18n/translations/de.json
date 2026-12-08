@@ -10876,6 +10876,7 @@
     ["url"],
     " zu nutzen."
   ],
+  "f8d0135b23d745f6": "Lege unter Einstellungen → Sandboxes eine Steuerungsebene fest, um Sandboxes von hier aus zu verwalten.",
   "0e3ca59c02131255": "Die Sandbox konnte nicht gestartet oder verbunden werden.",
   "259e16a6497d937d": "Die Sandbox ist nicht mit einer Verbindung bereit geworden.",
   "34aa5793cea0e379": "Das Sandbox-Image konnte nicht gebaut werden.",
@@ -12236,6 +12237,7 @@
   "251da9652a115544": "Kein Sandbox-Profil konfiguriert",
   "02ee20f92bb50b52": ["Klont dieses Projekt auf ", ["profile"]],
   "78e9f2a7ab54284f": ["Eine leere Sandbox auf ", ["profile"]],
+  "3e73e89d68c664f0": "Neue Sandboxes für dieses Projekt starten von diesem Image. Zum Bauen braucht es sbxctl auf einem Computer: Mit einer festgelegten Steuerungsebene spricht dieses Gerät direkt mit ihr und kann keine Images bauen.",
   "17160d644848a732": "Neue Sandboxes für dieses Projekt starten von diesem Image. Baue hier eines, um Tools oder das Repository samt seinen Abhängigkeiten einzubacken, damit Sandboxes schneller starten.",
   "c3bcab3c644a0832": "Basis-Image oder ID eines gebauten Images",
   "bfe26ebd9eb97d4f": "Standard",
@@ -12253,10 +12255,10 @@
   "f40d6ab535d08bd9": "Optional, etwa pnpm install",
   "60bead9869e8d36c": "Image bauen",
   "c1d1f15e2c0afb89": "Mit Repository backen",
-  "4ef985a181625f42": [
-    "Die Adresse einer sbxctl-Steuerungsebene. Wenn sie festgelegt ist, werden Sandboxes darüber mit deinem ",
+  "e1541a40fbee2514": [
+    "Die Adresse einer sbxctl-Steuerungsebene. Wenn sie festgelegt ist, fragt dieses Gerät sie direkt mit deinem ",
     ["account"],
-    " aufgelistet, erstellt und aufgeweckt, und jede, die du erstellst, erscheint in deinen ",
+    ", um Sandboxes aufzulisten, zu erstellen und aufzuwecken, sodass kein Computer online sein muss; jede, die du erstellst, erscheint in deinen ",
     ["connect"],
     "-Umgebungen. Leer lassen, um sbxctl auf einem verbundenen Rechner zu verwenden."
   ],
@@ -12332,6 +12334,7 @@
     ["reloaded"],
     " neu geladen."
   ],
+  "7e4dc57e17823738": "Dieses Gerät spricht direkt mit der Steuerungsebene",
   "4d7ddf1e4c229851": ["Verwaltet über ", ["host"]],
   "074cf02d0b62da66": ["Alle aufwecken & verbinden (", ["count"], ")"],
   "394899b54177029d": ["Alle verbinden (", ["count"], ")"],
@@ -12339,6 +12342,14 @@
   "f521ba506542db04": "Sandboxes aktualisieren",
   "f32b25fca47f6fa0": "Sandbox-Optionen",
   "a1ab6178d9e02a79": "Sandboxes konnten nicht geladen werden",
+  "f784bddfe9c85640": [
+    ["error"],
+    " Dieses Gerät fragt die Steuerungsebene unter ",
+    ["url"],
+    " selbst, mit deinem ",
+    ["account"],
+    "."
+  ],
   "b3d32de7e73f3a09": [
     ["error"],
     " Sandbox-Anfragen laufen über ",
@@ -12352,7 +12363,11 @@
   "cc61c0e08d01bcfe": "Alle",
   "00f15881481a736f": "Wach",
   "aa1e798abc8cc7a3": "Im Ruhezustand",
-  "f60d73d968d9bc7d": ["Von der Steuerungsebene unter ", ["url"], ", über ", ["host"], "."],
+  "0a56d4f8d0c138ec": [
+    "Von der Steuerungsebene unter ",
+    ["url"],
+    ", direkt von diesem Gerät abgefragt."
+  ],
   "0e43a6852405d1c6": ["Von sbxctl auf ", ["host"], "."],
   "dd638e9b16d7b036": "Noch keine Sandboxes. Erstelle eine mit der Plus-Schaltfläche.",
   "4abe0d7d7b26c7cb": "Keine passenden Sandboxes.",

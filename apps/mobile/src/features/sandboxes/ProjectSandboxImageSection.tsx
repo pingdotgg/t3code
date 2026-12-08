@@ -1,3 +1,4 @@
+import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
 import {
   parseSandboxImageCommandsText,
   resolveEffectiveProfile,
@@ -15,8 +16,8 @@ import { useState } from "react";
 import { View } from "react-native";
 
 import { Button } from "../../components/ui/Button";
-import { useEnvironmentQuery } from "../../state/query";
-import { buildSandboxBaseImage, sandboxEnvironment } from "../../state/sandbox";
+import { buildSandboxBaseImage } from "../../state/sandbox";
+import { CONTROL_PLANE_SANDBOX_HOST } from "../../state/sandbox-host";
 import { useEnvironmentScope } from "../../state/session";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
@@ -29,6 +30,8 @@ import { useSettingsWriter } from "../settings/useSettingsWriter";
 import { MenuSelectRow, TextFieldRow } from "./SandboxFormRows";
 import { SandboxOperationCard } from "./SandboxOperationCard";
 import { useSandboxActions } from "./useSandboxActions";
+import { useSandboxPreferences } from "./useSandboxHost";
+import { useSandboxStatus } from "./useSandboxStatus";
 
 /**
  * The image new sandboxes for one project checkout start from, and building one on the
@@ -48,8 +51,12 @@ export function ProjectSandboxImageSection(props: {
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const actions = useSandboxActions(environmentId);
-  const status = useEnvironmentQuery(
-    sandboxEnvironment.status({ environmentId, input: { projectCwd: member.workspaceRoot } }),
+  // With a control plane set, this device asks it for sandboxes itself. It builds no images:
+  // that is sbxctl on a computer, which this section then cannot reach.
+  const direct = normalizeSandboxControlPlaneUrl(useSandboxPreferences().controlPlaneUrl) !== null;
+  const status = useSandboxStatus(
+    direct ? CONTROL_PLANE_SANDBOX_HOST : environmentId,
+    direct ? {} : { projectCwd: member.workspaceRoot },
   );
 
   const savedImage = settings?.sandboxBaseImage ?? "";
@@ -111,7 +118,12 @@ export function ProjectSandboxImageSection(props: {
     }
   };
   const buildDisabled =
-    !canWrite || !canOperate || actions.busy || invalidCommand !== null || profile === null;
+    direct ||
+    !canWrite ||
+    !canOperate ||
+    actions.busy ||
+    invalidCommand !== null ||
+    profile === null;
 
   // Shown only where sandboxes can be made: most machines have neither sbxctl nor a control plane.
   if (!settings || !status.data?.available) return null;
@@ -120,7 +132,11 @@ export function ProjectSandboxImageSection(props: {
       {startedBuild ? <SandboxOperationCard /> : null}
       <SettingsSection
         title={props.title}
-        footer={gt`New sandboxes for this project start from this image. Build one here to bake in tools, or the repository and its dependencies, so sandboxes start faster.`}
+        footer={
+          direct
+            ? gt`New sandboxes for this project start from this image. Building one needs sbxctl on a computer: with a control plane set, this device talks to it directly and cannot build images.`
+            : gt`New sandboxes for this project start from this image. Build one here to bake in tools, or the repository and its dependencies, so sandboxes start faster.`
+        }
       >
         <TextFieldRow
           label={gt`Base image or built image ID`}

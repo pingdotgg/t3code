@@ -1,0 +1,372 @@
+import type { SandboxEnsureEvent } from "@t3tools/contracts";
+import { describe, expect, it } from "@effect/vitest";
+
+import type { ControlPlaneFetch } from "./controlPlane.ts";
+import * as ControlPlaneSandboxes from "./controlPlaneSandboxes.ts";
+
+const CONTROL_PLANE = { url: "https://sbx.example.com", token: "clerk-token" };
+
+interface Asked {
+  readonly path: string;
+  readonly authorization: string | null;
+  readonly body: { readonly profile?: string; readonly argv: ReadonlyArray<string> };
+}
+
+/** A control plane in this process: answers `/v1/call` and `/v1/run` by the command asked. */
+const controlPlane = (answer: (asked: Asked) => Response) => {
+  const asked: Asked[] = [];
+  const fetch: ControlPlaneFetch = async (url, init) => {
+    const one: Asked = {
+      path: new URL(url).pathname,
+      authorization: new Headers(init.headers).get("authorization"),
+      body: JSON.parse(String(init.body)) as Asked["body"],
+    };
+    asked.push(one);
+    return answer(one);
+  };
+  return { asked, fetch };
+};
+
+const called = (exit: number, stdout: string, stderr = "") =>
+  new Response(JSON.stringify({ exit, stdout, stderr }), {
+    headers: { "content-type": "application/json" },
+  });
+
+const streamed = (events: ReadonlyArray<object>) =>
+  new Response(events.map((event) => `${JSON.stringify(event)}\n`).join(""), {
+    headers: { "content-type": "application/x-ndjson" },
+  });
+
+const PROFILES = JSON.stringify({
+  defaultProfile: "team",
+  profiles: [
+    { name: "team", provider: "modal", sandboxCount: 1, plugins: ["s3"], isDefault: true },
+  ],
+});
+const SANDBOXES = JSON.stringify([
+  { name: "api-fix", profile: "team", status: "awake", repo: "https://github.com/acme/api.git" },
+]);
+
+const listing = (asked: Asked) =>
+  asked.body.argv[0] === "profile" ? called(0, PROFILES) : called(0, SANDBOXES);
+
+describe("control plane sandboxes", () => {
+  it("lists the person's profiles and sandboxes", async () => {
+    const plane = controlPlane(listing);
+    const status = await ControlPlaneSandboxes.status(CONTROL_PLANE, { fetch: plane.fetch });
+    expect(status.available).toBe(true);
+    expect(status.sbxPath).toBe("https://sbx.example.com");
+    expect(status.defaultProfile).toBe("team");
+    expect(status.profiles.map((profile) => profile.name)).toEqual(["team"]);
+    expect(status.sandboxes.map((sandbox) => [sandbox.name, sandbox.status])).toEqual([
+      ["api-fix", "awake"],
+    ]);
+    expect(status.error).toBeNull();
+    expect(
+      plane.asked.map((one) => [one.path, one.authorization, one.body.profile, one.body.argv]),
+    ).toEqual([
+      ["/v1/call", "Bearer clerk-token", undefined, ["profile", "ls", "--json"]],
+      ["/v1/call", "Bearer clerk-token", "team", ["ls", "--json"]],
+    ]);
+  });
+
+  it("asks each profile for its sandboxes: a control plane lists only the one it is asked about", async () => {
+    const two = JSON.stringify({
+      defaultProfile: "empty",
+      profiles: [
+        { name: "empty", provider: "modal", sandboxCount: 0, plugins: ["s3"], isDefault: true },
+        { name: "busy", provider: "modal", sandboxCount: 2, plugins: ["s3"] },
+      ],
+    });
+    const plane = controlPlane((asked) => {
+      if (asked.body.argv[0] === "profile") return called(0, two);
+      if (asked.body.profile === "busy") {
+        return called(
+          0,
+          JSON.stringify({
+            sandboxes: [
+              { name: "one", profile: "busy", status: "awake" },
+              { name: "two", profile: "busy", status: "asleep" },
+            ],
+          }),
+        );
+      }
+      return called(0, JSON.stringify({ sandboxes: [] }));
+    });
+    const status = await ControlPlaneSandboxes.status(CONTROL_PLANE, { fetch: plane.fetch });
+    expect(status.sandboxes.map((sandbox) => [sandbox.name, sandbox.profile])).toEqual([
+      ["one", "busy"],
+      ["two", "busy"],
+    ]);
+    expect(status.error).toBeNull();
+  });
+
+  it("says why the profiles could not be listed", async () => {
+    const plane = controlPlane((asked) =>
+      asked.body.argv[0] === "profile"
+        ? called(1, "", "sbx: no profiles for bob@example.com\n")
+        : called(0, "[]"),
+    );
+    const status = await ControlPlaneSandboxes.status(CONTROL_PLANE, { fetch: plane.fetch });
+    expect(status.profiles).toEqual([]);
+    expect(status.error).toBe("no profiles for bob@example.com");
+  });
+
+  it("makes a sandbox, saying each step as it comes, and reaches it through S3 Connect", async () => {
+    const plane = controlPlane((asked) =>
+      asked.path === "/v1/run"
+        ? streamed([
+            { err: "sbx: creating sandbox api-a1b2\n" },
+            { err: "sbx: cloning acme/api\n" },
+            { out: '{"sandbox":{"workdir":"/work/api","s3EnvironmentId":"env-1"}}\n' },
+            { exit: 0 },
+          ])
+        : listing(asked),
+    );
+    const events: SandboxEnsureEvent[] = [];
+    const ready = await ControlPlaneSandboxes.ensure(
+      CONTROL_PLANE,
+      { mode: "new", repo: "https://github.com/acme/api.git", provider: "aws" },
+      { fetch: plane.fetch, onEvent: (event) => events.push(event), uuid: () => "a1b2c3d4-0000" },
+    );
+    expect(ready).toEqual({
+      stage: "ready",
+      message: 'Sandbox "api-a1b2" ready',
+      sandboxName: "api-a1b2",
+      profile: "team",
+      connection: { kind: "relay", environmentId: "env-1", sandboxWorkdir: "/work/api" },
+    });
+    expect(events[0]?.stage).toBe("checking");
+    expect(events[1]).toEqual({
+      stage: "creating",
+      message: 'Creating sandbox "api-a1b2"…',
+      sandboxName: "api-a1b2",
+      profile: "team",
+    });
+    expect(events.filter((event) => event.logLine).map((event) => event.logLine)).toEqual([
+      "sbx: creating sandbox api-a1b2",
+      "sbx: cloning acme/api",
+    ]);
+    expect(events.slice(-2).map((event) => event.stage)).toEqual(["connecting", "ready"]);
+    const up = plane.asked.find((one) => one.path === "/v1/run");
+    expect(up?.body).toEqual({
+      profile: "team",
+      argv: [
+        "up",
+        "api-a1b2",
+        "--repo",
+        "https://github.com/acme/api.git",
+        "--provider",
+        "aws",
+        "--no-open",
+        "--json",
+      ],
+    });
+  });
+
+  it("wakes an existing sandbox with its own profile", async () => {
+    const plane = controlPlane((asked) =>
+      asked.path === "/v1/run"
+        ? streamed([{ out: '{"sandbox":{"s3EnvironmentId":"env-2"}}' }, { exit: 0 }])
+        : listing(asked),
+    );
+    const ready = await ControlPlaneSandboxes.ensure(
+      CONTROL_PLANE,
+      { mode: "existing", name: "api-fix" },
+      { fetch: plane.fetch, onEvent: () => {}, uuid: () => "unused" },
+    );
+    // No workdir from `sbx up`: the repository's checkout under /work.
+    expect(ready.connection).toEqual({
+      kind: "relay",
+      environmentId: "env-2",
+      sandboxWorkdir: "/work/api",
+    });
+    expect(plane.asked.at(-1)?.body).toEqual({
+      profile: "team",
+      argv: ["up", "api-fix", "--no-open", "--json"],
+    });
+  });
+
+  it("fails with what sbx up said", async () => {
+    const plane = controlPlane((asked) =>
+      asked.path === "/v1/run"
+        ? streamed([{ err: "sbx: modal: quota exceeded\n" }, { exit: 1 }])
+        : listing(asked),
+    );
+    const events: SandboxEnsureEvent[] = [];
+    await expect(
+      ControlPlaneSandboxes.ensure(
+        CONTROL_PLANE,
+        { mode: "existing", name: "api-fix" },
+        { fetch: plane.fetch, onEvent: (event) => events.push(event), uuid: () => "unused" },
+      ),
+    ).rejects.toMatchObject({ message: "modal: quota exceeded" });
+    expect(events.some((event) => event.stage === "ready")).toBe(false);
+  });
+
+  it("refuses a name sbx would not take, before asking for anything but the list", async () => {
+    const plane = controlPlane(listing);
+    await expect(
+      ControlPlaneSandboxes.ensure(
+        CONTROL_PLANE,
+        { mode: "new", name: "Not A Name" },
+        { fetch: plane.fetch, onEvent: () => {}, uuid: () => "unused" },
+      ),
+    ).rejects.toMatchObject({ message: expect.stringContaining("Sandbox name must start") });
+    expect(plane.asked.every((one) => one.path === "/v1/call")).toBe(true);
+  });
+
+  it("fails when the sandbox is not linked to an S3 account", async () => {
+    const plane = controlPlane((asked) =>
+      asked.path === "/v1/run" ? streamed([{ out: "{}" }, { exit: 0 }]) : listing(asked),
+    );
+    await expect(
+      ControlPlaneSandboxes.ensure(
+        CONTROL_PLANE,
+        { mode: "existing", name: "api-fix" },
+        { fetch: plane.fetch, onEvent: () => {}, uuid: () => "unused" },
+      ),
+    ).rejects.toMatchObject({ message: expect.stringContaining("not linked to your S3") });
+  });
+
+  it("puts a sandbox to sleep and removes one, through the streamed request", async () => {
+    const plane = controlPlane(() => streamed([{ err: "sbx: done with api-fix\n" }, { exit: 0 }]));
+    expect(
+      await ControlPlaneSandboxes.sleep(CONTROL_PLANE, "api-fix", { fetch: plane.fetch }),
+    ).toEqual({ ok: true, message: "done with api-fix" });
+    expect(
+      await ControlPlaneSandboxes.remove(CONTROL_PLANE, "api-fix", true, { fetch: plane.fetch }),
+    ).toEqual({ ok: true, message: "done with api-fix" });
+    expect(plane.asked.map((one) => [one.path, one.body.argv])).toEqual([
+      ["/v1/run", ["sleep", "api-fix", "--json"]],
+      ["/v1/run", ["rm", "api-fix", "--force", "--json"]],
+    ]);
+    await expect(
+      ControlPlaneSandboxes.sleep(CONTROL_PLANE, "../etc", { fetch: plane.fetch }),
+    ).rejects.toMatchObject({ message: 'Invalid sandbox name "../etc".' });
+  });
+
+  it("says why a sandbox could not be removed", async () => {
+    const plane = controlPlane(() => streamed([{ err: "sbx: not yours\n" }, { exit: 1 }]));
+    await expect(
+      ControlPlaneSandboxes.remove(CONTROL_PLANE, "api-fix", true, { fetch: plane.fetch }),
+    ).rejects.toMatchObject({ message: "not yours" });
+  });
+
+  it("reads a profile's settings, the team's changes, and whether the person is an admin", async () => {
+    const plane = controlPlane((asked) =>
+      asked.body.argv[1] === "settings"
+        ? called(
+            0,
+            JSON.stringify({
+              admin: true,
+              sections: [
+                {
+                  name: "modal",
+                  entries: [
+                    { key: "gpu", value: "A10G", from: "yours", changeable: true, scope: "yours" },
+                  ],
+                },
+                {
+                  name: "",
+                  entries: [
+                    {
+                      setting: "provider",
+                      value: "modal",
+                      from: "team (alice)",
+                      changeable: true,
+                      scope: "team",
+                    },
+                  ],
+                },
+              ],
+            }),
+          )
+        : called(
+            0,
+            JSON.stringify({
+              changes: [
+                {
+                  person: "alice@example.com",
+                  setting: "provider",
+                  before: "aws",
+                  after: "modal",
+                  at: "2026-12-01T10:00:00Z",
+                },
+              ],
+            }),
+          ),
+    );
+    const result = await ControlPlaneSandboxes.profileSettings(CONTROL_PLANE, "team", {
+      fetch: plane.fetch,
+    });
+    expect(result).toEqual({
+      profile: "team",
+      admin: true,
+      settings: [
+        { setting: "modal.gpu", value: "A10G", from: "yours", changeable: true, scope: "yours" },
+        {
+          setting: "provider",
+          value: "modal",
+          from: "team (alice)",
+          changeable: true,
+          scope: "team",
+        },
+      ],
+      history: [
+        {
+          person: "alice@example.com",
+          setting: "provider",
+          before: "aws",
+          after: "modal",
+          at: "2026-12-01T10:00:00Z",
+        },
+      ],
+    });
+    expect(plane.asked.map((one) => one.body)).toEqual([
+      { profile: "team", argv: ["profile", "settings", "team", "--json"] },
+      { profile: "team", argv: ["profile", "history", "team", "--json"] },
+    ]);
+  });
+
+  it("takes a control plane without history as one with no changes", async () => {
+    const plane = controlPlane((asked) =>
+      asked.body.argv[1] === "settings"
+        ? called(0, JSON.stringify({ sections: [] }))
+        : new Response("not found", { status: 404 }),
+    );
+    const result = await ControlPlaneSandboxes.profileSettings(CONTROL_PLANE, "team", {
+      fetch: plane.fetch,
+    });
+    expect(result).toEqual({ profile: "team", settings: [], history: [] });
+  });
+
+  it("sets a profile's top-level setting, and resets one", async () => {
+    const plane = controlPlane(() => called(0, "{}", ""));
+    expect(
+      await ControlPlaneSandboxes.setProfileSetting(
+        CONTROL_PLANE,
+        { profile: "team", setting: "provider", value: "aws" },
+        { fetch: plane.fetch },
+      ),
+    ).toEqual({ ok: true, message: "provider is now yours." });
+    expect(
+      await ControlPlaneSandboxes.setProfileSetting(
+        CONTROL_PLANE,
+        { profile: "team", setting: "modal.gpu", value: null },
+        { fetch: plane.fetch },
+      ),
+    ).toEqual({ ok: true, message: "modal.gpu is the team's again." });
+    expect(plane.asked.map((one) => one.body)).toEqual([
+      { profile: "team", argv: ["profile", "set", "team", "provider", "--", "aws", "--json"] },
+      { profile: "team", argv: ["profile", "unset", "team", "modal.gpu", "--json"] },
+    ]);
+    await expect(
+      ControlPlaneSandboxes.setProfileSetting(
+        CONTROL_PLANE,
+        { profile: "team", setting: "a b", value: "x" },
+        { fetch: plane.fetch },
+      ),
+    ).rejects.toMatchObject({ message: '"a b" is not a setting (SECTION.KEY).' });
+  });
+});

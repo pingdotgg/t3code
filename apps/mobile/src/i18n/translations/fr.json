@@ -10900,6 +10900,7 @@
     ["url"],
     "."
   ],
+  "f8d0135b23d745f6": "Définissez un plan de contrôle dans Réglages → Bacs à sable pour gérer les bacs à sable d’ici.",
   "0e3ca59c02131255": "Impossible de démarrer le bac à sable ou de s’y connecter.",
   "259e16a6497d937d": "Le bac à sable n’est pas devenu prêt avec une connexion.",
   "34aa5793cea0e379": "Impossible de construire l’image du bac à sable.",
@@ -12258,6 +12259,7 @@
   "251da9652a115544": "Aucun profil de bac à sable n’est configuré",
   "02ee20f92bb50b52": ["Clone ce projet sur ", ["profile"]],
   "78e9f2a7ab54284f": ["Un bac à sable vide sur ", ["profile"]],
+  "3e73e89d68c664f0": "Les nouveaux bacs à sable de ce projet démarrent à partir de cette image. En construire une nécessite sbxctl sur un ordinateur : avec un plan de contrôle défini, cet appareil communique directement avec lui et ne peut pas construire d’images.",
   "17160d644848a732": "Les nouveaux bacs à sable de ce projet démarrent à partir de cette image. Construisez-en une ici pour y intégrer des outils, ou le dépôt et ses dépendances, afin que les bacs à sable démarrent plus vite.",
   "c3bcab3c644a0832": "Image de base ou ID d’image construite",
   "bfe26ebd9eb97d4f": "Par défaut",
@@ -12275,10 +12277,10 @@
   "f40d6ab535d08bd9": "Facultatif, par exemple pnpm install",
   "60bead9869e8d36c": "Construire l’image",
   "c1d1f15e2c0afb89": "Intégrer le dépôt",
-  "4ef985a181625f42": [
-    "L’adresse d’un plan de contrôle sbxctl. Lorsqu’elle est définie, les bacs à sable sont listés, créés et réveillés par son intermédiaire avec votre ",
+  "e1541a40fbee2514": [
+    "L’adresse d’un plan de contrôle sbxctl. Lorsqu’elle est définie, cet appareil s’adresse directement à lui, avec votre ",
     ["account"],
-    ", et chacun de ceux que vous créez apparaît dans vos environnements ",
+    ", pour lister, créer et réveiller les bacs à sable, sans qu’aucun ordinateur n’ait besoin d’être en ligne ; chacun de ceux que vous créez apparaît dans vos environnements ",
     ["connect"],
     ". Laissez vide pour utiliser sbxctl sur une machine connectée."
   ],
@@ -12351,6 +12353,7 @@
     ["reloaded"],
     "."
   ],
+  "7e4dc57e17823738": "Cet appareil communique directement avec le plan de contrôle",
   "4d7ddf1e4c229851": ["Gérés via ", ["host"]],
   "074cf02d0b62da66": ["Tout réveiller et connecter (", ["count"], ")"],
   "394899b54177029d": ["Tout connecter (", ["count"], ")"],
@@ -12358,6 +12361,14 @@
   "f521ba506542db04": "Actualiser les bacs à sable",
   "f32b25fca47f6fa0": "Options des bacs à sable",
   "a1ab6178d9e02a79": "Impossible de charger les bacs à sable",
+  "f784bddfe9c85640": [
+    ["error"],
+    " Cet appareil interroge lui-même le plan de contrôle à l’adresse ",
+    ["url"],
+    ", avec votre ",
+    ["account"],
+    "."
+  ],
   "b3d32de7e73f3a09": [
     ["error"],
     " Les requêtes de bac à sable passent par ",
@@ -12371,7 +12382,11 @@
   "cc61c0e08d01bcfe": "Tous",
   "00f15881481a736f": "Éveillé",
   "aa1e798abc8cc7a3": "En veille",
-  "f60d73d968d9bc7d": ["Depuis le plan de contrôle à l’adresse ", ["url"], ", via ", ["host"], "."],
+  "0a56d4f8d0c138ec": [
+    "Depuis le plan de contrôle à l’adresse ",
+    ["url"],
+    ", interrogé directement depuis cet appareil."
+  ],
   "0e43a6852405d1c6": ["Depuis sbxctl sur ", ["host"], "."],
   "dd638e9b16d7b036": "Aucun bac à sable pour l’instant. Créez-en un avec le bouton plus.",
   "4abe0d7d7b26c7cb": "Aucun bac à sable ne correspond.",

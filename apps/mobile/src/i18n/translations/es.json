@@ -10847,6 +10847,7 @@
     ["url"],
     "."
   ],
+  "f8d0135b23d745f6": "Define un plano de control en Ajustes → Sandboxes para gestionar sandboxes desde aquí.",
   "0e3ca59c02131255": "No se pudo iniciar el sandbox ni conectarse a él.",
   "259e16a6497d937d": "El sandbox no llegó a estar listo con una conexión.",
   "34aa5793cea0e379": "No se pudo compilar la imagen del sandbox.",
@@ -12203,6 +12204,7 @@
   "251da9652a115544": "No hay ningún perfil de sandbox configurado",
   "02ee20f92bb50b52": ["Clona este proyecto en ", ["profile"]],
   "78e9f2a7ab54284f": ["Un sandbox vacío en ", ["profile"]],
+  "3e73e89d68c664f0": "Los sandboxes nuevos de este proyecto parten de esta imagen. Compilar una requiere sbxctl en un ordenador: con un plano de control definido, este dispositivo habla directamente con él y no puede compilar imágenes.",
   "17160d644848a732": "Los sandboxes nuevos de este proyecto parten de esta imagen. Compila una aquí para integrar herramientas, o el repositorio y sus dependencias, y que los sandboxes se inicien más rápido.",
   "c3bcab3c644a0832": "Imagen base o ID de imagen compilada",
   "bfe26ebd9eb97d4f": "Predeterminado",
@@ -12220,10 +12222,10 @@
   "f40d6ab535d08bd9": "Opcional, como pnpm install",
   "60bead9869e8d36c": "Compilar imagen",
   "c1d1f15e2c0afb89": "Integrar el repositorio",
-  "4ef985a181625f42": [
-    "La dirección de un plano de control de sbxctl. Si se define, los sandboxes se listan, se crean y se reactivan a través de él con tu ",
+  "e1541a40fbee2514": [
+    "La dirección de un plano de control de sbxctl. Si se define, este dispositivo se lo pide directamente, con tu ",
     ["account"],
-    ", y cada uno que crees aparece en tus entornos de ",
+    ", para listar, crear y reactivar sandboxes, sin necesidad de que haya un ordenador en línea; cada uno que crees aparece en tus entornos de ",
     ["connect"],
     ". Déjala en blanco para usar sbxctl en una máquina conectada."
   ],
@@ -12300,6 +12302,7 @@
     ["reloaded"],
     "."
   ],
+  "7e4dc57e17823738": "Este dispositivo habla directamente con el plano de control",
   "4d7ddf1e4c229851": ["Gestionados a través de ", ["host"]],
   "074cf02d0b62da66": ["Reactivar y conectar todos (", ["count"], ")"],
   "394899b54177029d": ["Conectar todos (", ["count"], ")"],
@@ -12307,6 +12310,14 @@
   "f521ba506542db04": "Actualizar sandboxes",
   "f32b25fca47f6fa0": "Opciones de sandboxes",
   "a1ab6178d9e02a79": "No se pudieron cargar los sandboxes",
+  "f784bddfe9c85640": [
+    ["error"],
+    " Este dispositivo consulta por sí mismo el plano de control en ",
+    ["url"],
+    ", con tu ",
+    ["account"],
+    "."
+  ],
   "b3d32de7e73f3a09": [
     ["error"],
     " Las solicitudes de sandbox pasan por ",
@@ -12320,7 +12331,11 @@
   "cc61c0e08d01bcfe": "Todos",
   "00f15881481a736f": "Activo",
   "aa1e798abc8cc7a3": "En reposo",
-  "f60d73d968d9bc7d": ["Desde el plano de control en ", ["url"], ", a través de ", ["host"], "."],
+  "0a56d4f8d0c138ec": [
+    "Desde el plano de control en ",
+    ["url"],
+    ", consultado directamente desde este dispositivo."
+  ],
   "0e43a6852405d1c6": ["Desde sbxctl en ", ["host"], "."],
   "dd638e9b16d7b036": "Aún no hay sandboxes. Crea uno con el botón de más.",
   "4abe0d7d7b26c7cb": "Ningún sandbox coincide.",

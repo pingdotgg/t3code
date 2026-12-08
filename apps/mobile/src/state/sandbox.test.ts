@@ -1,0 +1,200 @@
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentId, type SandboxEnsureEvent } from "@t3tools/contracts";
+import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+const mocks = vi.hoisted(() => ({
+  fetch: vi.fn(),
+  hostSleep: vi.fn(),
+  hostStatusAtom: { host: "status" },
+  registry: null as unknown,
+}));
+
+vi.mock("expo/fetch", () => ({ fetch: mocks.fetch }));
+vi.mock("./atom-registry", async () => {
+  const { AtomRegistry: Registry } = await import("effect/reactivity");
+  const registry = Registry.make();
+  mocks.registry = registry;
+  return { appAtomRegistry: registry };
+});
+vi.mock("./preferences", async () => {
+  const { Atom: A, AsyncResult: R } = await import("effect/reactivity");
+  return {
+    mobilePreferencesAtom: A.make(
+      R.success({ sandboxControlPlaneUrl: "https://sbx.example.com/" }),
+    ),
+    saveMobilePreferences: { label: "save", run: () => null },
+  };
+});
+vi.mock("@t3tools/client-runtime/state/sandbox", async (importOriginal) => {
+  const { Atom: A } = await import("effect/reactivity");
+  const { Effect: E } = await import("effect");
+  const hostCommand = (run: (target: unknown) => unknown) => ({
+    label: "host",
+    run: (_registry: unknown, target: unknown) => E.promise(async () => run(target)),
+    permissionAtom: () => A.make(false),
+  });
+  return {
+    ...(await importOriginal<typeof import("@t3tools/client-runtime/state/sandbox")>()),
+    createSandboxEnvironmentAtoms: () => ({
+      invalidateStatus: vi.fn(),
+      status: () => mocks.hostStatusAtom,
+      profileSettings: () => mocks.hostStatusAtom,
+      sleep: hostCommand(mocks.hostSleep),
+      remove: hostCommand(vi.fn()),
+      setProfileSetting: hostCommand(vi.fn()),
+      ensure: hostCommand(vi.fn()),
+      buildBaseImage: hostCommand(vi.fn()),
+    }),
+  };
+});
+vi.mock("../connection/catalog", () => ({ environmentCatalog: {} }));
+vi.mock("../connection/onboarding", () => ({ connectPairingUrl: {} }));
+vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+vi.mock("../lib/uuid", () => ({ uuidv4: () => "c0ffee00-0000-4000-8000-000000000000" }));
+vi.mock("./entities", () => ({ waitForProject: vi.fn() }));
+vi.mock("./projects", () => ({ environmentProjects: {}, projectEnvironment: {} }));
+vi.mock("./relay", () => ({ relayEnvironmentDiscovery: {} }));
+vi.mock("./server", () => ({ serverEnvironment: {} }));
+vi.mock("./session", () => ({ environmentSession: {}, sessionHasScope: () => true }));
+vi.mock("./shell", () => ({ environmentShell: {} }));
+vi.mock("./threads", () => ({ environmentThreadShells: {} }));
+
+import {
+  controlPlaneSignedInAtom,
+  sandboxHostCommands,
+  sandboxStatusAtom,
+  setSandboxControlPlaneTokenReader,
+  streamSandboxEnsure,
+} from "./sandbox";
+import { CONTROL_PLANE_SANDBOX_HOST } from "./sandbox-host";
+
+const registry = () => mocks.registry as AtomRegistry.AtomRegistry;
+const hostId = EnvironmentId.make("mac");
+
+const called = (exit: number, stdout: string, stderr = "") =>
+  new Response(JSON.stringify({ exit, stdout, stderr }));
+const streamed = (events: ReadonlyArray<object>) =>
+  new Response(events.map((event) => `${JSON.stringify(event)}\n`).join(""));
+
+/** What the control plane was asked: the path, the token, and the command. */
+const asked = () =>
+  mocks.fetch.mock.calls.map((call) => {
+    const [url, init] = call as [string, RequestInit];
+    return [
+      new URL(url).pathname,
+      new Headers(init.headers).get("authorization"),
+      (JSON.parse(String(init.body)) as { argv: string[] }).argv,
+    ];
+  });
+
+/** The settled value of a query atom, kept mounted until it settles. */
+const settle = async <A>(atom: Atom.Atom<AsyncResult.AsyncResult<A, unknown>>) => {
+  const result = await executeAtomQuery(registry(), atom);
+  if (result._tag !== "Success") throw new Error("The query failed.");
+  return result.value;
+};
+
+describe("sandboxes in direct mode", () => {
+  beforeEach(() => {
+    mocks.fetch.mockReset();
+    mocks.hostSleep.mockReset();
+    setSandboxControlPlaneTokenReader(async () => "clerk-sbx-token");
+  });
+
+  it("lists sandboxes by asking the control plane itself, with the person's token", async () => {
+    mocks.fetch.mockImplementation(async (_url: string, init: RequestInit) =>
+      String(init.body).includes('"profile","ls"')
+        ? called(0, JSON.stringify({ defaultProfile: "team", profiles: [{ name: "team" }] }))
+        : called(0, JSON.stringify([{ name: "api", profile: "team", status: "asleep" }])),
+    );
+    const status = await settle(sandboxStatusAtom(CONTROL_PLANE_SANDBOX_HOST));
+    expect(status.sandboxes.map((sandbox) => sandbox.name)).toEqual(["api"]);
+    expect(status.sbxPath).toBe("https://sbx.example.com");
+    expect(asked()).toEqual([
+      ["/v1/call", "Bearer clerk-sbx-token", ["profile", "ls", "--json"]],
+      ["/v1/call", "Bearer clerk-sbx-token", ["ls", "--json"]],
+    ]);
+  });
+
+  it("still asks a host's server for an environment", () => {
+    expect(sandboxStatusAtom(hostId)).toBe(mocks.hostStatusAtom);
+  });
+
+  it("sends a command to the control plane in direct mode, and to the host otherwise", async () => {
+    mocks.fetch.mockResolvedValue(streamed([{ err: "sbx: api is asleep\n" }, { exit: 0 }]));
+    mocks.hostSleep.mockResolvedValue({ ok: true, message: "host" });
+    const direct = await runAtomCommand(registry(), sandboxHostCommands.sleep, {
+      environmentId: CONTROL_PLANE_SANDBOX_HOST,
+      input: { name: "api" },
+    });
+    expect(direct).toMatchObject({
+      _tag: "Success",
+      value: { ok: true, message: "api is asleep" },
+    });
+    expect(asked()).toEqual([["/v1/run", "Bearer clerk-sbx-token", ["sleep", "api", "--json"]]]);
+
+    const viaHost = await runAtomCommand(registry(), sandboxHostCommands.sleep, {
+      environmentId: hostId,
+      input: { name: "api" },
+    });
+    expect(viaHost).toMatchObject({ _tag: "Success", value: { message: "host" } });
+    expect(mocks.hostSleep).toHaveBeenCalledWith({ environmentId: hostId, input: { name: "api" } });
+    expect(mocks.fetch).toHaveBeenCalledOnce();
+  });
+
+  it("lets a signed-in person run commands in direct mode", () => {
+    const permission = sandboxHostCommands.sleep.permissionAtom(CONTROL_PLANE_SANDBOX_HOST);
+    expect(permission).toBe(controlPlaneSignedInAtom);
+    expect(registry().get(permission)).toBe(true);
+    setSandboxControlPlaneTokenReader(null);
+    expect(registry().get(permission)).toBe(false);
+  });
+
+  it("says to sign in when nobody is", async () => {
+    setSandboxControlPlaneTokenReader(null);
+    const result = await runAtomCommand(registry(), sandboxHostCommands.sleep, {
+      environmentId: CONTROL_PLANE_SANDBOX_HOST,
+      input: { name: "api" },
+    });
+    expect(result._tag).toBe("Failure");
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("wakes a sandbox through the control plane and reaches it through S3 Connect", async () => {
+    mocks.fetch.mockImplementation(async (url: string, init: RequestInit) =>
+      url.endsWith("/v1/run")
+        ? streamed([
+            { err: "sbx: waking api\n" },
+            { out: '{"sandbox":{"workdir":"/work/api","s3EnvironmentId":"env-api"}}' },
+            { exit: 0 },
+          ])
+        : String(init.body).includes('"profile","ls"')
+          ? called(0, JSON.stringify({ defaultProfile: "team", profiles: [{ name: "team" }] }))
+          : called(0, JSON.stringify([{ name: "api", profile: "team", status: "asleep" }])),
+    );
+    const events: SandboxEnsureEvent[] = [];
+    const ready = await streamSandboxEnsure({
+      environmentId: CONTROL_PLANE_SANDBOX_HOST,
+      rpcInput: { mode: "existing", name: "api" },
+      onEvent: (event) => events.push(event),
+    });
+    expect(ready.connection).toEqual({
+      kind: "relay",
+      environmentId: "env-api",
+      sandboxWorkdir: "/work/api",
+    });
+    expect(events.map((event) => event.stage)).toEqual([
+      "checking",
+      "waking",
+      "waking",
+      "connecting",
+      "ready",
+    ]);
+    expect(asked().at(-1)).toEqual([
+      "/v1/run",
+      "Bearer clerk-sbx-token",
+      ["up", "api", "--no-open", "--json"],
+    ]);
+  });
+});

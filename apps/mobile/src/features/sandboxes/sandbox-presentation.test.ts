@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
 import { m } from "../../i18n/messages";
+import { CONTROL_PLANE_SANDBOX_HOST, isControlPlaneSandboxHost } from "../../state/sandbox-host";
 import {
   EMPTY_NEW_SANDBOX_DRAFT,
   filterSandboxes,
@@ -50,6 +51,35 @@ describe("resolveSandboxHost", () => {
   const mac = environment("env-mac", "MacBook");
   const box = environment("env-box", "api-fix");
   const sandboxEnvironments = { "env-box": "api-fix" };
+
+  it("asks the control plane directly when one is set, with no environment needed", () => {
+    for (const environments of [[], [box, mac]]) {
+      const result = resolveSandboxHost({
+        environments,
+        preferredEnvironmentId: "env-mac",
+        sandboxEnvironments,
+        controlPlaneUrl: "https://sbx.example.com",
+      });
+      expect(result.host).toEqual({
+        environmentId: CONTROL_PLANE_SANDBOX_HOST,
+        label: "sbx.example.com",
+        displayUrl: "https://sbx.example.com",
+        controlPlane: true,
+      });
+      expect(isControlPlaneSandboxHost(result.host?.environmentId)).toBe(true);
+    }
+  });
+
+  it("uses a host's server when no control plane is set", () => {
+    const result = resolveSandboxHost({
+      environments: [mac],
+      preferredEnvironmentId: undefined,
+      sandboxEnvironments,
+      controlPlaneUrl: null,
+    });
+    expect(result.host).toBe(mac);
+    expect(isControlPlaneSandboxHost(result.host?.environmentId)).toBe(false);
+  });
 
   it("prefers a connected machine over a connected sandbox", () => {
     expect(

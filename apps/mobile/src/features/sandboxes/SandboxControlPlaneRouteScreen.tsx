@@ -19,8 +19,8 @@ import { ListRow } from "../../components/ui/ListRow";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { saveMobilePreferences } from "../../state/preferences";
-import { useEnvironmentQuery } from "../../state/query";
-import { invalidateSandboxStatus, sandboxEnvironment } from "../../state/sandbox";
+import { invalidateSandboxStatus, sandboxHostCommands } from "../../state/sandbox";
+import { CONTROL_PLANE_SANDBOX_HOST } from "../../state/sandbox-host";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { SettingsRow } from "../settings/components/SettingsRow";
@@ -28,6 +28,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { TextFieldRow } from "./SandboxFormRows";
 import { useSandboxHost, useSandboxPreferences } from "./useSandboxHost";
+import { useSandboxProfileSettings, useSandboxStatus } from "./useSandboxStatus";
 
 export function SandboxControlPlaneRouteScreen() {
   const gt = useGT();
@@ -40,11 +41,7 @@ export function SandboxControlPlaneRouteScreen() {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   // Null until edited, so an address that loads or changes elsewhere still shows.
   const [draft, setDraft] = useState<string | null>(null);
-  const status = useEnvironmentQuery(
-    hostId === null || saved === null
-      ? null
-      : sandboxEnvironment.status({ environmentId: hostId, input: {} }),
-  );
+  const status = useSandboxStatus(saved === null ? null : hostId);
 
   const commit = async () => {
     if (draft === null) return;
@@ -53,6 +50,8 @@ export function SandboxControlPlaneRouteScreen() {
     if (next === saved) return;
     await savePreferences({ sandboxControlPlaneUrl: next ?? "" });
     if (hostId !== null) invalidateSandboxStatus(hostId, true);
+    // Set, this device asks the control plane itself; read it anew at its new address.
+    invalidateSandboxStatus(CONTROL_PLANE_SANDBOX_HOST);
   };
 
   return (
@@ -67,7 +66,7 @@ export function SandboxControlPlaneRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <SettingsSection
-          footer={gt`The address of an sbxctl control plane. When set, sandboxes are listed, made and woken through it with your ${{ account: "S3 Account" }}, and each one you make appears in your ${{ connect: "S3 Connect" }} environments. Leave blank to use sbxctl on a connected machine.`}
+          footer={gt`The address of an sbxctl control plane. When set, this device asks it directly, with your ${{ account: "S3 Account" }}, to list, make and wake sandboxes, so no computer needs to be online; each one you make appears in your ${{ connect: "S3 Connect" }} environments. Leave blank to use sbxctl on a connected machine.`}
         >
           <TextFieldRow
             label={gt`Address`}
@@ -161,11 +160,7 @@ export function SandboxProfileRouteScreen({
   const { host } = useSandboxHost();
   const hostId = host?.environmentId ?? null;
   const profile = route.params.profile;
-  const settings = useEnvironmentQuery(
-    hostId === null
-      ? null
-      : sandboxEnvironment.profileSettings({ environmentId: hostId, input: { profile } }),
-  );
+  const settings = useSandboxProfileSettings(hostId, profile);
   const all = settings.data?.settings ?? [];
   const yours = all.filter((setting) => settingScope(setting) === "yours");
   // The team's changed on the control plane first, then the rest.
@@ -276,12 +271,12 @@ function ProfileSettingRow(props: {
 }) {
   const gt = useGT();
   const { setting } = props;
-  const setProfileSetting = useAtomCommand(sandboxEnvironment.setProfileSetting, {
+  const setProfileSetting = useAtomCommand(sandboxHostCommands.setProfileSetting, {
     label: "sandbox profile setting",
     reportFailure: false,
   });
   const canOperate = useAtomValue(
-    sandboxEnvironment.setProfileSetting.permissionAtom(props.hostId),
+    sandboxHostCommands.setProfileSetting.permissionAtom(props.hostId),
   );
   const value = settingValueText(setting.value);
   // What can be taken back out: a value of the person's own, or one the team set here.

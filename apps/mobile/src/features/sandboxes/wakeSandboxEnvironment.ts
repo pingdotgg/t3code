@@ -1,3 +1,4 @@
+import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react-native";
@@ -12,9 +13,9 @@ import { dismissSandboxOperation, openSandbox, sandboxOperationAtom } from "../.
 import { resolveSandboxHost } from "./sandbox-presentation";
 
 /**
- * Wakes the sandbox behind a saved environment, through a connected host, and reconnects it. A
- * sandbox that went to sleep cannot be reached by retrying its own connection. False when the
- * environment is not a known sandbox or no other environment is connected to wake it.
+ * Wakes the sandbox behind a saved environment, through a connected host or the control plane
+ * itself, and reconnects it. A sandbox that went to sleep cannot be reached by retrying its own
+ * connection. False when the environment is not a known sandbox or nothing can wake it.
  */
 export async function wakeSandboxEnvironment(environmentId: EnvironmentId): Promise<boolean> {
   const preferences = appAtomRegistry.get(mobilePreferencesAtom);
@@ -30,6 +31,7 @@ export async function wakeSandboxEnvironment(environmentId: EnvironmentId): Prom
       ),
     preferredEnvironmentId: saved.sandboxHostEnvironmentId,
     sandboxEnvironments,
+    controlPlaneUrl: normalizeSandboxControlPlaneUrl(saved.sandboxControlPlaneUrl),
   });
   if (host === null) return false;
   const workspace = await openSandbox({

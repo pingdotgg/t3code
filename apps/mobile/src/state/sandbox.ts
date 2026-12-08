@@ -9,6 +9,7 @@ import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
+  type AtomCommand,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -32,10 +33,22 @@ import {
   type SandboxEnsureEvent,
   type SandboxEnsureInput,
   type SandboxEntry,
+  type SandboxActionResult,
+  SandboxOperationError,
+  type SandboxProfileSettingsResult,
+  type SandboxRemoveInput,
+  type SandboxSetProfileSettingInput,
+  type SandboxSleepInput,
+  type SandboxStatusInput,
+  type SandboxStatusResult,
 } from "@t3tools/contracts";
+import type { ControlPlaneFetch } from "@t3tools/shared/sandbox/controlPlane";
+import * as ControlPlaneSandboxes from "@t3tools/shared/sandbox/controlPlaneSandboxes";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { fetch as expoFetch, type FetchRequestInit } from "expo/fetch";
 import { msg } from "gt-react-native";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -49,6 +62,7 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "./preferences";
 import { createSandboxOperations, sandboxOperationAtom } from "./sandbox-operation";
 import { environmentProjects, projectEnvironment } from "./projects";
 import { relayEnvironmentDiscovery } from "./relay";
+import { isControlPlaneSandboxHost } from "./sandbox-host";
 import { serverEnvironment } from "./server";
 import { environmentSession, sessionHasScope } from "./session";
 import { environmentShell } from "./shell";
@@ -65,11 +79,20 @@ function savedPreferences() {
 
 let readControlPlaneToken: (() => Promise<string | null>) | null = null;
 
+/** Whether an S3 account is signed in to take to the control plane. */
+export const controlPlaneSignedInAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("sandbox:control-plane-signed-in"),
+);
+
 /** Set by the S3 account service when an account signs in, and cleared when it signs out. */
 export function setSandboxControlPlaneTokenReader(
   reader: (() => Promise<string | null>) | null,
 ): void {
   readControlPlaneToken = reader;
+  appAtomRegistry.set(controlPlaneSignedInAtom, reader !== null);
+  // What was read without a sign-in, or as another account, is not this one's.
+  invalidateDirectSandboxStatus();
 }
 
 /**
@@ -92,6 +115,155 @@ export const sandboxEnvironment = createSandboxEnvironmentAtoms(connectionAtomRu
   controlPlane: controlPlaneForRequest,
 });
 
+// Direct mode: with a control plane set, this device asks it itself (the same requests an S3
+// Code server would make), so sandboxes work with no computer online. The sandbox "host" is then
+// `CONTROL_PLANE_SANDBOX_HOST`; the functions below take either it or a real environment.
+
+/** expo/fetch: unlike the global fetch in React Native, it streams a response's body. */
+const controlPlaneFetch: ControlPlaneFetch = (url, init) =>
+  expoFetch(url, init as FetchRequestInit) as unknown as Promise<Response>;
+
+/** The control plane set in Settings, with a fresh token: a failure when there is none. */
+async function requireControlPlane(): Promise<SandboxControlPlane> {
+  const controlPlane = await controlPlaneForRequest();
+  if (!controlPlane) {
+    throw new SandboxOperationError({
+      message: m(msg("Set a control plane in Settings → Sandboxes to manage sandboxes from here.")),
+    });
+  }
+  return controlPlane;
+}
+
+const isSandboxOperationError = Schema.is(SandboxOperationError);
+
+const toSandboxOperationError = (cause: unknown) =>
+  isSandboxOperationError(cause)
+    ? cause
+    : new SandboxOperationError({
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+
+/** A control plane operation as an Effect; interrupting it aborts its request. */
+const viaControlPlane = <A>(
+  run: (controlPlane: SandboxControlPlane, signal: AbortSignal) => Promise<A>,
+) =>
+  Effect.tryPromise({
+    try: async (signal) => run(await requireControlPlane(), signal),
+    catch: toSandboxOperationError,
+  });
+
+/** The control plane's address as saved: what the direct atoms are read again for. */
+const controlPlaneUrlAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return normalizeSandboxControlPlaneUrl(
+    AsyncResult.isSuccess(preferences) ? preferences.value.sandboxControlPlaneUrl : undefined,
+  );
+}).pipe(Atom.withLabel("sandbox:control-plane-url"));
+
+const directStatusRevisionAtom = Atom.make(0).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("sandbox:direct-status-revision"),
+);
+
+function invalidateDirectSandboxStatus(): void {
+  appAtomRegistry.update(directStatusRevisionAtom, (revision) => revision + 1);
+}
+
+const directSandboxStatusAtom = Atom.make((get) => {
+  get(directStatusRevisionAtom);
+  get(controlPlaneUrlAtom);
+  return viaControlPlane((controlPlane) =>
+    ControlPlaneSandboxes.status(controlPlane, { fetch: controlPlaneFetch }),
+  );
+}).pipe(Atom.setIdleTTL(2 * 60_000), Atom.withLabel("sandbox:direct-status"));
+
+const directProfileSettingsAtom = Atom.family((profile: string) =>
+  Atom.make((get) => {
+    get(directStatusRevisionAtom);
+    get(controlPlaneUrlAtom);
+    return viaControlPlane((controlPlane) =>
+      ControlPlaneSandboxes.profileSettings(controlPlane, profile, { fetch: controlPlaneFetch }),
+    );
+  }).pipe(Atom.setIdleTTL(60_000), Atom.withLabel("sandbox:direct-profile-settings")),
+);
+
+/** The sandboxes and profiles a host lists: the control plane's own in direct mode. */
+export function sandboxStatusAtom(
+  hostEnvironmentId: EnvironmentId,
+  input: SandboxStatusInput = {},
+): Atom.Atom<AsyncResult.AsyncResult<SandboxStatusResult, unknown>> {
+  return isControlPlaneSandboxHost(hostEnvironmentId)
+    ? directSandboxStatusAtom
+    : sandboxEnvironment.status({ environmentId: hostEnvironmentId, input });
+}
+
+/** A profile's settings, as the control plane keeps them, through a host or directly. */
+export function sandboxProfileSettingsAtom(
+  hostEnvironmentId: EnvironmentId,
+  profile: string,
+): Atom.Atom<AsyncResult.AsyncResult<SandboxProfileSettingsResult, unknown>> {
+  return isControlPlaneSandboxHost(hostEnvironmentId)
+    ? directProfileSettingsAtom(profile)
+    : sandboxEnvironment.profileSettings({ environmentId: hostEnvironmentId, input: { profile } });
+}
+
+type SandboxHostTarget<Input> = {
+  readonly environmentId: EnvironmentId;
+  readonly input: Input;
+};
+
+/**
+ * A sandbox command that goes to the control plane in direct mode, and to the host's server
+ * otherwise; `permissionAtom` is the signed-in state in direct mode.
+ */
+function sandboxHostCommand<Input, A, E>(
+  hostCommand: AtomCommand<SandboxHostTarget<Input>, A, E> & {
+    readonly permissionAtom: (environmentId: EnvironmentId | null) => Atom.Atom<boolean>;
+  },
+  direct: (controlPlane: SandboxControlPlane, input: Input, signal: AbortSignal) => Promise<A>,
+) {
+  return {
+    label: hostCommand.label,
+    run: (registry: AtomRegistry.AtomRegistry, target: SandboxHostTarget<Input>) =>
+      isControlPlaneSandboxHost(target.environmentId)
+        ? viaControlPlane((controlPlane, signal) =>
+            direct(controlPlane, target.input, signal),
+          ).pipe(Effect.tap(() => Effect.sync(invalidateDirectSandboxStatus)))
+        : hostCommand.run(registry, target),
+    permissionAtom: (environmentId: EnvironmentId | null) =>
+      isControlPlaneSandboxHost(environmentId)
+        ? controlPlaneSignedInAtom
+        : hostCommand.permissionAtom(environmentId),
+  } satisfies AtomCommand<SandboxHostTarget<Input>, A, E | SandboxOperationError> & {
+    readonly permissionAtom: (environmentId: EnvironmentId | null) => Atom.Atom<boolean>;
+  };
+}
+
+/** What can be done to sandboxes through a host, or the control plane in direct mode. */
+export const sandboxHostCommands = {
+  sleep: sandboxHostCommand<SandboxSleepInput, SandboxActionResult, unknown>(
+    sandboxEnvironment.sleep,
+    (controlPlane, input, signal) =>
+      ControlPlaneSandboxes.sleep(controlPlane, input.name, { fetch: controlPlaneFetch, signal }),
+  ),
+  remove: sandboxHostCommand<SandboxRemoveInput, SandboxActionResult, unknown>(
+    sandboxEnvironment.remove,
+    (controlPlane, input, signal) =>
+      // Only after the person said yes: the control plane cannot ask.
+      ControlPlaneSandboxes.remove(controlPlane, input.name, input.force ?? true, {
+        fetch: controlPlaneFetch,
+        signal,
+      }),
+  ),
+  setProfileSetting: sandboxHostCommand<
+    SandboxSetProfileSettingInput,
+    SandboxActionResult,
+    unknown
+  >(sandboxEnvironment.setProfileSetting, (controlPlane, input) =>
+    ControlPlaneSandboxes.setProfileSetting(controlPlane, input, { fetch: controlPlaneFetch }),
+  ),
+};
+
 /**
  * Of these environments, in the order they are tried as hosts, the leading ones whose server
  * failed its sandbox status request. It stops at the first that did not, so later ones are
@@ -112,6 +284,10 @@ export const failedSandboxHostsAtom = Atom.family((orderedEnvironmentIds: string
 );
 
 export function invalidateSandboxStatus(environmentId: EnvironmentId, forceRefresh = false): void {
+  if (isControlPlaneSandboxHost(environmentId)) {
+    invalidateDirectSandboxStatus();
+    return;
+  }
   sandboxEnvironment.invalidateStatus(appAtomRegistry, environmentId, forceRefresh);
 }
 
@@ -190,6 +366,7 @@ export async function streamSandboxEnsure(input: {
   readonly signal?: AbortSignal;
 }): Promise<SandboxEnsureEvent & { readonly connection: SandboxConnectionInfo }> {
   throwIfAborted(input.signal);
+  if (isControlPlaneSandboxHost(input.environmentId)) return ensureDirectly(input);
   let ready: SandboxEnsureEvent | null = null;
   let last: SandboxEnsureEvent | null = null;
   const controlPlane = await controlPlaneForRequest();
@@ -224,6 +401,31 @@ export async function streamSandboxEnsure(input: {
   if (!event.connection)
     throw new Error(m(msg("The sandbox did not become ready with a connection.")));
   return { ...event, connection: event.connection };
+}
+
+/** `streamSandboxEnsure` in direct mode: the control plane makes or wakes it, asked from here. */
+async function ensureDirectly(input: {
+  readonly rpcInput: SandboxEnsureInput;
+  readonly onEvent?: (event: SandboxEnsureEvent) => void;
+  readonly signal?: AbortSignal;
+}): Promise<SandboxEnsureEvent & { readonly connection: SandboxConnectionInfo }> {
+  const controlPlane = await requireControlPlane();
+  try {
+    return await raceWithAbort(
+      ControlPlaneSandboxes.ensure(controlPlane, input.rpcInput, {
+        fetch: controlPlaneFetch,
+        onEvent: (event) => input.onEvent?.(event),
+        signal: input.signal,
+        uuid: uuidv4,
+      }),
+      input.signal,
+    );
+  } catch (error) {
+    if (input.signal?.aborted) throw new SandboxCancelled({});
+    throw error;
+  } finally {
+    invalidateDirectSandboxStatus();
+  }
 }
 
 export async function streamSandboxBuildBaseImage(input: {

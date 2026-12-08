@@ -12,6 +12,7 @@ import type {
 import { msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
+import { CONTROL_PLANE_SANDBOX_HOST, controlPlaneHostLabel } from "../../state/sandbox-host";
 
 export type SandboxStatusFilter = "all" | "awake" | "asleep";
 
@@ -22,17 +23,45 @@ export interface SandboxHostCandidate {
   readonly connection: { readonly phase: string };
 }
 
+/** Where sandbox requests go: an environment's server, or the control plane itself. */
+export interface SandboxHost {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly displayUrl: string | null;
+}
+
+/** This device asking the control plane itself, in place of an environment. */
+export interface ControlPlaneSandboxHost extends SandboxHost {
+  readonly environmentId: typeof CONTROL_PLANE_SANDBOX_HOST;
+  readonly controlPlane: true;
+}
+
+export function controlPlaneSandboxHost(url: string): ControlPlaneSandboxHost {
+  return {
+    environmentId: CONTROL_PLANE_SANDBOX_HOST,
+    label: controlPlaneHostLabel(url),
+    displayUrl: url,
+    controlPlane: true,
+  };
+}
+
 /**
- * The environment whose server sandbox requests go through, and every connected one in the order
- * they are tried: the one the person chose, then machines, then sandboxes. One that failed a
- * sandbox request is passed over, since a sandbox's own server has no sandbox API.
+ * Where sandbox requests go, and every connected environment in the order they are tried: the
+ * one the person chose, then machines, then sandboxes. One that failed a sandbox request is
+ * passed over, since a sandbox's own server has no sandbox API. With a control plane set, this
+ * device asks it directly, and no environment is needed.
  */
 export function resolveSandboxHost<Candidate extends SandboxHostCandidate>(input: {
   readonly environments: ReadonlyArray<Candidate>;
   readonly preferredEnvironmentId: string | undefined;
   readonly sandboxEnvironments: Readonly<Record<string, string>>;
   readonly failed?: ReadonlyArray<EnvironmentId>;
-}): { readonly host: Candidate | null; readonly candidates: ReadonlyArray<Candidate> } {
+  /** The control plane set in Settings, normalized; null or absent when there is none. */
+  readonly controlPlaneUrl?: string | null;
+}): {
+  readonly host: Candidate | ControlPlaneSandboxHost | null;
+  readonly candidates: ReadonlyArray<Candidate>;
+} {
   const rank = (environment: Candidate) =>
     environment.environmentId === input.preferredEnvironmentId
       ? 0
@@ -45,10 +74,11 @@ export function resolveSandboxHost<Candidate extends SandboxHostCandidate>(input
     .sort((left, right) => rank(left) - rank(right));
   return {
     candidates,
-    host:
-      candidates.find((environment) => !input.failed?.includes(environment.environmentId)) ??
-      candidates[0] ??
-      null,
+    host: input.controlPlaneUrl
+      ? controlPlaneSandboxHost(input.controlPlaneUrl)
+      : (candidates.find((environment) => !input.failed?.includes(environment.environmentId)) ??
+        candidates[0] ??
+        null),
   };
 }
 

@@ -18,13 +18,13 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { useEnvironmentServerConfig } from "../../state/entities";
-import { useEnvironmentQuery } from "../../state/query";
 import {
   findLiveSandboxWorkspace,
   openSandbox,
   sandboxEnvironment,
   type PreparedSandboxWorkspace,
 } from "../../state/sandbox";
+import { isControlPlaneSandboxHost } from "../../state/sandbox-host";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNewTaskFlow } from "../threads/new-task-flow-provider";
 import { SandboxOperationCard } from "./SandboxOperationCard";
@@ -35,6 +35,7 @@ import {
 } from "./sandbox-presentation";
 import { useSandboxActions, useSandboxConnections } from "./useSandboxActions";
 import { useSandboxHost, useSandboxPreferences } from "./useSandboxHost";
+import { useSandboxStatus } from "./useSandboxStatus";
 
 /**
  * Sandboxes as places to run a new thread, under the machines in the draft's environment
@@ -46,32 +47,30 @@ export function NewTaskSandboxSection(props: { readonly onPicked: () => void }) 
   const flow = useNewTaskFlow();
   const preferred = useSandboxHost();
   const { sandboxEnvironments } = useSandboxPreferences();
-  // The draft's own machine knows the project's sandbox settings, so it hosts when it can.
+  // The draft's own machine knows the project's sandbox settings, so it hosts when it can. With
+  // a control plane set, this device asks it directly, and the machine only names the project.
+  const direct = isControlPlaneSandboxHost(preferred.host?.environmentId);
   const draftMachine = preferred.candidates.find(
     (candidate) =>
       candidate.environmentId === flow.selectedEnvironmentId &&
       !(candidate.environmentId in sandboxEnvironments),
   );
-  const host = draftMachine ?? preferred.host;
+  const host = direct ? preferred.host : (draftMachine ?? preferred.host);
   const hostId = host?.environmentId ?? null;
   const sourceProject = draftMachine ? flow.selectedProject : null;
   const projectCwd = sourceProject?.workspaceRoot;
-  const status = useEnvironmentQuery(
-    hostId === null
-      ? null
-      : sandboxEnvironment.status({
-          environmentId: hostId,
-          input: projectCwd ? { projectCwd } : {},
-        }),
-  );
-  const hostConfig = useEnvironmentServerConfig(hostId);
+  const status = useSandboxStatus(hostId, projectCwd ? { projectCwd } : {});
+  const hostConfig = useEnvironmentServerConfig(direct ? null : hostId);
   const actions = useSandboxActions(hostId);
   const connectionOf = useSandboxConnections();
   const trustRepo = useAtomCommand(sandboxEnvironment.trustRepo, {
     label: "sandbox trust repo",
     reportFailure: false,
   });
-  const canTrust = useAtomValue(sandboxEnvironment.trustRepo.permissionAtom(hostId));
+  // Only a host's own sbxctl trusts a repository's config; a control plane has none to trust.
+  const canTrust = useAtomValue(
+    sandboxEnvironment.trustRepo.permissionAtom(direct ? null : hostId),
+  );
 
   if (hostId === null || !status.data?.available) return null;
   const { sandboxes, profiles, defaultProfile, untrustedRepoConfig } = status.data;

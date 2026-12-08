@@ -10,8 +10,6 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { relativeTime } from "../../lib/time";
 import { useThreadShells } from "../../state/entities";
-import { useEnvironmentQuery } from "../../state/query";
-import { sandboxEnvironment } from "../../state/sandbox";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -21,6 +19,7 @@ import { SandboxOperationCard } from "./SandboxOperationCard";
 import { sandboxRepoLabel, sandboxStatusLabel } from "./sandbox-presentation";
 import { useSandboxActions, useSandboxConnections } from "./useSandboxActions";
 import { useSandboxHost } from "./useSandboxHost";
+import { useSandboxStatus } from "./useSandboxStatus";
 
 const VISIBLE_CHATS = 10;
 
@@ -32,9 +31,7 @@ export function SandboxDetailRouteScreen({ route }: StaticScreenProps<{ readonly
   const selectDetail = useSelectWorkspaceDetail();
   const { host } = useSandboxHost();
   const hostId = host?.environmentId ?? null;
-  const status = useEnvironmentQuery(
-    hostId === null ? null : sandboxEnvironment.status({ environmentId: hostId, input: {} }),
-  );
+  const status = useSandboxStatus(hostId);
   const actions = useSandboxActions(hostId);
   const connectionOf = useSandboxConnections();
   const threadShells = useThreadShells();

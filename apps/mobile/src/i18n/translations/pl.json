@@ -11650,6 +11650,7 @@
     ["url"],
     "."
   ],
+  "f8d0135b23d745f6": "Ustaw warstwę sterowania w Ustawienia → Sandboxy, aby zarządzać sandboxami stąd.",
   "0e3ca59c02131255": "Nie udało się uruchomić sandboxa ani się z nim połączyć.",
   "259e16a6497d937d": "Sandbox nie osiągnął gotowości z połączeniem.",
   "34aa5793cea0e379": "Nie udało się zbudować obrazu sandboxa.",
@@ -13232,6 +13233,7 @@
   "251da9652a115544": "Nie skonfigurowano profilu sandboxa",
   "02ee20f92bb50b52": ["Klonuje ten projekt z profilem ", ["profile"]],
   "78e9f2a7ab54284f": ["Pusty sandbox z profilem ", ["profile"]],
+  "3e73e89d68c664f0": "Nowe sandboxy dla tego projektu startują z tego obrazu. Do zbudowania obrazu potrzebny jest sbxctl na komputerze: gdy ustawiona jest warstwa sterowania, to urządzenie komunikuje się z nią bezpośrednio i nie może budować obrazów.",
   "17160d644848a732": "Nowe sandboxy dla tego projektu startują z tego obrazu. Zbuduj go tutaj, aby wbudować w niego narzędzia albo repozytorium z jego zależnościami, dzięki czemu sandboxy będą startować szybciej.",
   "c3bcab3c644a0832": "Obraz bazowy lub ID zbudowanego obrazu",
   "bfe26ebd9eb97d4f": "Domyślny",
@@ -13249,10 +13251,10 @@
   "f40d6ab535d08bd9": "Opcjonalne, np. pnpm install",
   "60bead9869e8d36c": "Zbuduj obraz",
   "c1d1f15e2c0afb89": "Wypiecz z repozytorium",
-  "4ef985a181625f42": [
-    "Adres warstwy sterowania sbxctl. Gdy jest ustawiony, sandboxy są wyświetlane, tworzone i budzone za jej pośrednictwem z użyciem Twojego ",
+  "e1541a40fbee2514": [
+    "Adres warstwy sterowania sbxctl. Gdy jest ustawiony, to urządzenie zwraca się do niej bezpośrednio, z użyciem Twojego ",
     ["account"],
-    ", a każdy utworzony przez Ciebie sandbox pojawia się w Twoich środowiskach ",
+    ", aby wyświetlać, tworzyć i budzić sandboxy, więc żaden komputer nie musi być online; każdy utworzony przez Ciebie sandbox pojawia się w Twoich środowiskach ",
     ["connect"],
     ". Zostaw puste, aby używać sbxctl na połączonej maszynie."
   ],
@@ -13329,6 +13331,7 @@
     ["reloaded"],
     "."
   ],
+  "7e4dc57e17823738": "To urządzenie komunikuje się bezpośrednio z warstwą sterowania",
   "4d7ddf1e4c229851": ["Zarządzane przez ", ["host"]],
   "074cf02d0b62da66": ["Obudź i połącz wszystkie (", ["count"], ")"],
   "394899b54177029d": ["Połącz wszystkie (", ["count"], ")"],
@@ -13336,6 +13339,14 @@
   "f521ba506542db04": "Odśwież sandboxy",
   "f32b25fca47f6fa0": "Opcje sandboxów",
   "a1ab6178d9e02a79": "Nie udało się wczytać sandboxów",
+  "f784bddfe9c85640": [
+    ["error"],
+    " To urządzenie samo pyta warstwę sterowania pod adresem ",
+    ["url"],
+    ", z użyciem Twojego ",
+    ["account"],
+    "."
+  ],
   "b3d32de7e73f3a09": [
     ["error"],
     " Żądania dotyczące sandboxów przechodzą przez ",
@@ -13349,7 +13360,11 @@
   "cc61c0e08d01bcfe": "Wszystkie",
   "00f15881481a736f": "Działa",
   "aa1e798abc8cc7a3": "Śpi",
-  "f60d73d968d9bc7d": ["Z warstwy sterowania pod adresem ", ["url"], ", przez ", ["host"], "."],
+  "0a56d4f8d0c138ec": [
+    "Z warstwy sterowania pod adresem ",
+    ["url"],
+    ", pobrane bezpośrednio przez to urządzenie."
+  ],
   "0e43a6852405d1c6": ["Z sbxctl na ", ["host"], "."],
   "dd638e9b16d7b036": "Nie ma jeszcze sandboxów. Utwórz pierwszy przyciskiem plusa.",
   "4abe0d7d7b26c7cb": "Żaden sandbox nie pasuje.",
