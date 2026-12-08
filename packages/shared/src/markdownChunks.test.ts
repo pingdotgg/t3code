@@ -438,6 +438,8 @@ describe("chunked Markdown footnotes", () => {
     ["multiline double-dollar math before a footnote", "a $$x[^1]\ny$$ z[^2] $$", ["2"]],
     ["double dollars followed by a line ending", "a $$\n[^1]\ny$$ z", ["1"]],
     ["double dollars across a quoted blank line", "> a $$x[^1]\n>\n> y$$ z", ["1"]],
+    ["multiline TeX math in prose", "See \\( x\n[^1] \\) and \\[\ny[^1]\n\\] plus[^2].", ["2"]],
+    ["escaped backslash before TeX paren", "See \\\\( x[^1] \\) and real[^2].", ["1", "2"]],
     ["inline math pipes in body", "| a | b |\n| --- | --- |\n| $|x|$ | [^1] |", ["1"]],
     [
       "math after a short HTML comment",
@@ -521,6 +523,7 @@ describe("chunked Markdown footnotes", () => {
 
   it.each([
     ["dollar math", "Tickets cost $5[^1]-$10 and $x[^2]+y$.", ["1", "2"]],
+    ["TeX math in prose", "See \\( x[^1] \\) and \\[ y[^2] \\].", ["1", "2"]],
     ["TeX math in a table", "| a | b |\n| --- | --- |\n| \\([^1]\\) | $[^2]$ |", ["1", "2"]],
     ["a table pipe inside dollars", "| a | b |\n| --- | --- |\n| $x|y|[^2]z$ |\n\nSee[^1].", ["1"]],
   ])("matches footnotes in %s when math rendering is off", (_name, body, refs) => {

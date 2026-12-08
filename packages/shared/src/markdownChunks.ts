@@ -579,7 +579,7 @@ interface TableMathScanState {
   bracketFailedUntil: number;
 }
 
-function matchTableTexMathEnd(
+function matchTexMathEnd(
   text: string,
   start: number,
   next: "(" | "[",
@@ -655,7 +655,7 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
     if (ch === "\\") {
       const next = text[i + 1];
       if (next === "(" || next === "[") {
-        const closed = matchTableTexMathEnd(text, i, next, mathState);
+        const closed = matchTexMathEnd(text, i, next, mathState);
         if (closed !== -1) {
           i = closed;
           continue;
@@ -773,7 +773,7 @@ function splitTableCells(line: string, math: boolean): string[] {
     if (ch === "\\") {
       const next = trimmed[i + 1];
       if (math && (next === "(" || next === "[") && !isInLiteralRange(i)) {
-        const closed = matchTableTexMathEnd(trimmed, i, next, mathState);
+        const closed = matchTexMathEnd(trimmed, i, next, mathState);
         if (closed !== -1) {
           i = closed;
           continue;
@@ -842,9 +842,9 @@ function extractFootnoteRefs(
     const ch = text[i];
     if (ch === "\\") {
       const next = text[i + 1];
-      if (math && tableCell && (next === "(" || next === "[")) {
+      if (math && (next === "(" || next === "[")) {
         texMathState ??= { parenFailedUntil: 0, bracketFailedUntil: 0 };
-        const end = matchTableTexMathEnd(text, i, next, texMathState);
+        const end = matchTexMathEnd(text, i, next, texMathState);
         if (end !== -1) {
           i = end;
           continue;
