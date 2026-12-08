@@ -606,7 +606,7 @@ it.layer(NodeServices.layer)("waitForAntigravityProfileMcpServers", (it) => {
       }
       yield* fs.writeFileString(
         path.join(profile, "config", "config.json"),
-        JSON.stringify({ plugins: { off: { enabled: false } } }),
+        JSON.stringify({ plugins: { fast: { enabled: null }, off: { enabled: false } } }),
       );
       for (const server of ["fast_srv", "off_srv", "bare_srv"]) {
         yield* fs.makeDirectory(path.join(profile, "antigravity-acp", "mcp", server), {
