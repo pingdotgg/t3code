@@ -1,4 +1,5 @@
 import { it, assert } from "@effect/vitest";
+import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -10,7 +11,6 @@ import { applyAiGatewayPolicy } from "./aiGateway.ts";
 import { ClerkTokenRejected } from "./clerkAuth.ts";
 import * as PolicyHttp from "./http.ts";
 import { PolicyControlPlane, PolicyKek, layerMemory } from "./service.ts";
-import { STARTING_ORG_POLICY } from "./startingPolicy.ts";
 
 const makeTestLayer = () => {
   const kekLayer = Layer.succeed(PolicyKek, {

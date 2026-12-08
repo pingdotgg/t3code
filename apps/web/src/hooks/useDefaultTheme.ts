@@ -1,3 +1,4 @@
+import { STARTING_LOOK } from "../plana/startingLook";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { themeEnvironmentIdAtom, themeServerSettingsAtom } from "../state/server";
 import { getThemeDefinition, singleAppearanceOf, subscribeToCustomThemes } from "../themePalette";
@@ -60,7 +61,10 @@ function writeAppliedGeneration(storageKey: string, generation: string): boolean
 
 function adoptDefaultTheme(): void {
   if (typeof window === "undefined") return;
-  const environmentId = appAtomRegistry.get(themeEnvironmentIdAtom);
+  // Until an environment connects, a Plana build adopts its starting theme like an environment's.
+  const environmentId =
+    appAtomRegistry.get(themeEnvironmentIdAtom) ??
+    (STARTING_LOOK === null ? null : "starting-look");
   if (environmentId === null) return;
   const settings = appAtomRegistry.get(themeServerSettingsAtom);
   const { defaultTheme, defaultThemeSetAt } = settings;

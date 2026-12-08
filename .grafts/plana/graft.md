@@ -32,8 +32,9 @@ What the fork adds:
   (`ui.hidden`: command palette rows, thread actions, shortcuts, sidebar footer links) and presets
   upstream's client settings (`clientSettings`), such as one-line sidebar rows. Each new
   organization starts from Plana's starting policy, which the policy service creates the first
-  time the organization's policy is read. `ui.shell: "plana"` implies nothing else. Plana uses
-  upstream's sidebar; the policy can rename and re-logo the app (`ui.appName`, `ui.logoUrl`).
+  time the organization's policy is read, and which a Plana web build shows before sign-in.
+  `ui.shell: "plana"` implies nothing else. Plana uses upstream's sidebar; the policy can rename
+  and re-logo the app (`ui.appName`, `ui.logoUrl`).
 - **Policy from a URL.** The server reads managed policy from `T3CODE_POLICY_URL` and keeps
   polling it. Locks and per-provider environment pins reach the providers, Claude Code first.
 - **App pages outside threads.** Executor's MCP apps open as pages on upstream's MCP app frame,
@@ -93,6 +94,12 @@ directory with `vp test run <file>`.
   creates it from the starting policy (Plana's hidden surfaces, locked `defaultTheme: "plana"`, and
   client defaults including the row layout), once. `infra/plana/src/service.test.ts` ("HTTP handler
   enforces auth").
+- **Before sign-in, a Plana build looks like the starting policy.** With `VITE_PLANA_POLICY_URL`
+  set and no environment connected, the web app takes the starting policy
+  (`packages/shared/src/planaStartingPolicy.ts`) as its policy and adopts its `plana` theme from
+  the sandbox image's `plana.json`. An environment's own policy and themes replace them.
+  `apps/web/src/state/server.test.ts` ("shows the starting policy in a Plana build until an
+  environment's own policy arrives").
 - **Policy names the app.** `ui.appName` and `ui.logoUrl` replace T3 Code's name, sidebar mark
   and favicon; without them the built-ins stay. On dark surfaces (dark mode or stage backdrops),
   `ui.darkLogoUrl` swaps the logo and `ui.monochromeLogo` inverts a single dark monochrome mark.

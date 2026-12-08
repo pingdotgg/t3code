@@ -370,6 +370,45 @@ it("takes theme settings from the global environment when there is no local one"
   expect(registry.get(themeServerEnvironmentThemesAtom)).toBe(published);
 });
 
+// Before sign-in the hosted Plana app has no environment, so it shows the policy a new organization starts with.
+it("shows the starting policy in a Plana build until an environment's own policy arrives", async () => {
+  vi.resetModules();
+  vi.doMock("../plana/companyPolicy.logic", () => ({
+    resolvePolicyApiUrl: () => "https://policy.example.com",
+  }));
+  const plana = await import("./server");
+  const { primaryEnvironmentIdAtom: planaPrimaryAtom } = await import("./primaryEnvironment");
+  vi.doUnmock("../plana/companyPolicy.logic");
+
+  const signedOut = AtomRegistry.make();
+  registries.push(signedOut);
+  expect(signedOut.get(plana.globalUiPolicyAtom)).toMatchObject({
+    appName: "Plana",
+    logoUrl: "https://planasolutions.ai/favicon.svg",
+  });
+  expect(signedOut.get(plana.globalManagedPolicyAtom)?.clientSettings?.language?.value).toBe("sv");
+  expect(signedOut.get(plana.themeServerSettingsAtom).defaultTheme).toBe("plana");
+  expect(signedOut.get(plana.themeServerEnvironmentThemesAtom)?.map((theme) => theme.id)).toEqual([
+    "plana",
+  ]);
+
+  const orgPolicy = {
+    ...config([], undefined, { appName: "Acme" }),
+    settings: DEFAULT_SERVER_SETTINGS,
+  } as ServerConfig;
+  const signedIn = AtomRegistry.make({
+    initialValues: [
+      [planaPrimaryAtom, PRIMARY],
+      [plana.primaryServerConfigAtom, orgPolicy],
+      [plana.globalEnvironmentIdAtom, PRIMARY],
+      [plana.serverEnvironment.configValueAtom(PRIMARY), orgPolicy],
+    ],
+  });
+  registries.push(signedIn);
+  expect(signedIn.get(plana.globalUiPolicyAtom)).toEqual({ appName: "Acme" });
+  expect(signedIn.get(plana.themeServerSettingsAtom).defaultTheme).toBe("");
+});
+
 describe("web server config subscription options", () => {
   it("enables on-demand provider catalogs, digests, and status deltas for web and desktop", () => {
     expect(WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS).toMatchObject({

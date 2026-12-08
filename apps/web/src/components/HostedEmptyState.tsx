@@ -12,6 +12,7 @@ import { ensureManagedRelaySandboxCommand } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import { globalUiPolicyAtom } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { INITIAL_SANDBOX_SETUP_STATE, nextSandboxSetupStep } from "./HostedEmptyState.logic";
 import { InstallT3Commands } from "./InstallT3Commands";
@@ -27,6 +28,7 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
 export function HostedEmptyState() {
   const cloudEnabled = hasCloudPublicConfig();
   const localEnvironmentOff = isLocalEnvironmentDisabled();
+  const appName = useAtomValue(globalUiPolicyAtom)?.appName ?? APP_DISPLAY_NAME;
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -34,7 +36,7 @@ export function HostedEmptyState() {
         <WorkspacePageHeader electron={isElectron} className="border-b border-border">
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium text-foreground md:text-muted-foreground/60">
-              {APP_DISPLAY_NAME}
+              {appName}
             </span>
           </div>
         </WorkspacePageHeader>

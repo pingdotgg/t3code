@@ -2,6 +2,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
   type EnvironmentTheme,
+  type ManagedPolicySummary,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerLifecycleLegacyThreadMigrationPayload,
@@ -27,6 +28,7 @@ import {
   connectionAtomRuntime,
   WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
 } from "../connection/runtime";
+import { STARTING_LOOK } from "../plana/startingLook";
 import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
@@ -190,9 +192,10 @@ export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom(global
 
 const globalConfigAtom = createGlobalConfigAtom(globalConfigSources);
 
-export const globalManagedPolicyAtom = Atom.make(
-  (get) => get(globalConfigAtom)?.managedPolicy,
-).pipe(Atom.withLabel("web-global-managed-policy"));
+export const globalManagedPolicyAtom = Atom.make((get): ManagedPolicySummary | undefined => {
+  const config = get(globalConfigAtom);
+  return config === null ? STARTING_LOOK?.policy : config.managedPolicy;
+}).pipe(Atom.withLabel("web-global-managed-policy"));
 
 /** The environment app-wide UI follows: the primary, else the first connected one with a config. */
 export const globalEnvironmentIdAtom = Atom.make(
@@ -228,7 +231,7 @@ const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
 export const themeServerEnvironmentThemesAtom = Atom.make(
   (get): ReadonlyArray<EnvironmentTheme> | null => {
     const config = get(themeServerConfigAtom);
-    if (config === null) return null;
+    if (config === null) return STARTING_LOOK?.environmentThemes ?? null;
     if (config.environmentThemes !== undefined) return config.environmentThemes;
     return config.environment.capabilities.environmentThemes === true
       ? null
@@ -236,8 +239,13 @@ export const themeServerEnvironmentThemesAtom = Atom.make(
   },
 ).pipe(Atom.withLabel("web-theme-server-environment-themes"));
 
+const STARTING_THEME_SETTINGS: ServerSettings =
+  STARTING_LOOK === null
+    ? DEFAULT_SERVER_SETTINGS
+    : { ...DEFAULT_SERVER_SETTINGS, defaultTheme: STARTING_LOOK.defaultTheme };
+
 export const themeServerSettingsAtom = Atom.make(
-  (get): ServerSettings => get(themeServerConfigAtom)?.settings ?? DEFAULT_SERVER_SETTINGS,
+  (get): ServerSettings => get(themeServerConfigAtom)?.settings ?? STARTING_THEME_SETTINGS,
 ).pipe(Atom.withLabel("web-theme-server-settings"));
 
 export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
