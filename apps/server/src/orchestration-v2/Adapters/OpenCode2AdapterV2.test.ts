@@ -2160,6 +2160,68 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // OpenCode asks MCP elicitations under the "global" session, not the session calling the tool.
+  it.effect(
+    "asks an MCP elicitation OpenCode files under the global session on the running turn",
+    () =>
+      Effect.gen(function* () {
+        const form = {
+          id: "frm_256af196c001VknAeJFIQoWQrL",
+          sessionID: "global",
+          title: "approver is requesting input",
+          metadata: {
+            kind: "mcp-elicitation",
+            server: "approver",
+            message:
+              "This agent wants to read mail from an external user. Do you want to allow this?",
+          },
+          fields: [
+            {
+              key: "approval_choice",
+              title: "approval_choice",
+              required: true,
+              type: "string",
+              options: [
+                { value: "ALLOW_ONCE", label: "ALLOW_ONCE" },
+                { value: "DENY_ONCE", label: "DENY_ONCE" },
+              ],
+              custom: false,
+            },
+          ],
+        };
+        const { runtime, thread } = yield* resumed([
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("form.created", { form }),
+          out("session.form.reply", {
+            sessionID: "global",
+            formID: form.id,
+            answer: { approval_choice: "ALLOW_ONCE" },
+          }),
+          reply("session.form.reply", null),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ]);
+        const requested = yield* requestOf(runtime).pipe(
+          Effect.timeoutOption("1 minute"),
+          Effect.forkScoped,
+        );
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        yield* runtime.startTurn(turnInput(thread));
+        yield* TestClock.adjust("1 minute");
+        const request = Option.getOrUndefined(yield* Fiber.join(requested));
+        assert.equal(
+          request?.nativeRequestRef?.nativeId,
+          form.id,
+          "no question reached the thread",
+        );
+        yield* runtime.respondToRuntimeRequest({
+          requestId: request!.id,
+          answers: { approval_choice: "ALLOW_ONCE" },
+        });
+        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      }),
+  );
+
   it.effect("asks a subagent's permission request on the parent thread's turn", () =>
     Effect.gen(function* () {
       const child = "ses_f0e5aa64cffelFnoQRL0DAA9BH";
