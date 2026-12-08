@@ -96,8 +96,14 @@ function defaultableSelection(
   selection: ModelSelection | null | undefined,
   projectId: ProjectId | null,
 ): ModelSelection | null {
-  if (!selection) return null;
-  return isModelSelectionUnavailable(config, selection, projectId) ? null : selection;
+  if (!selection || isModelSelectionUnavailable(config, selection, projectId)) return null;
+  const provider = config?.providers.find((item) => item.instanceId === selection.instanceId);
+  if (!config || provider?.driver === "antigravity") return selection;
+  return provider?.installed &&
+    provider.auth.status !== "unauthenticated" &&
+    provider.models.find((model) => model.slug === selection.model)?.isLegacy !== true
+    ? selection
+    : null;
 }
 
 export function scheduledTaskDefaultModel(

@@ -103,6 +103,43 @@ describe("scheduledTaskDraft", () => {
     expect(scheduledTaskDefaultModel(config, null)).toEqual(saved);
   });
 
+  it("skips a saved default whose provider is signed out", () => {
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const config = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: { instanceId: claude, model: "claude-opus" },
+      },
+      providers: [
+        {
+          instanceId: claude,
+          driver: "claudeAgent",
+          enabled: true,
+          installed: true,
+          auth: { status: "unauthenticated" },
+          models: [{ slug: "claude-opus", name: "Opus", isCustom: false, capabilities: null }],
+        },
+        {
+          instanceId: selection.instanceId,
+          driver: "codex",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            {
+              slug: selection.model,
+              name: "GPT",
+              isCustom: false,
+              isDefault: true,
+              capabilities: null,
+            },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(config, null)).toEqual(selection);
+  });
+
   it("detects draft changes accurately", () => {
     const initial = createDraft(projectA, selection);
     expect(hasScheduledTaskDraftChanges(initial, { ...initial })).toBe(false);
