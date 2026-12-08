@@ -1106,3 +1106,49 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
     ),
   ),
 );
+
+it.effect("an auto thread groups a full-access thread, since a group changes no modes", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server
+      .callTool({
+        name: "t3_thread_group",
+        arguments: {
+          action: "group",
+          threadId: "full-access-thread",
+          group: { id: "sidebar-group", name: "Sidebar" },
+        },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...scope,
+          threadGroups: true,
+        }),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(declaredFailure(result)).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({ sequence: 7 });
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed(
+                McpToolAccessTestkit.liveThreadShell(id, {
+                  runtimeMode: id === threadId ? "auto" : "full-access",
+                }),
+              ),
+            getProjectThreadRecords: () =>
+              Effect.succeed({
+                thread: { id: ThreadId.make("full-access-thread"), group: null },
+              } as never),
+            dispatch: () => Effect.succeed({ sequence: 7, storedEvents: [] }),
+          }),
+        ),
+      ),
+    ),
+  ),
+);
