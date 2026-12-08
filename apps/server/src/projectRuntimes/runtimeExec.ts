@@ -15,6 +15,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ProcessRunner } from "../processRunner.ts";
+import { CLAUDE_HOST_SESSION_VARIABLES } from "../provider/Drivers/ClaudeHome.ts";
 import { RuntimeExecFailedError } from "./sessions/errors.ts";
 
 /**
@@ -36,6 +37,44 @@ const MARKER_SCAN_MAX_CHARS = 8 * 1024;
 const REASON_MAX_CHARS = 300;
 const ENV_PREFIXES = ["CLAUDE_", "T3CODE_", "MCP_"] as const;
 const ENV_NEVER_FORWARDED: ReadonlySet<string> = new Set(["HOME", "PATH", "USER", "TMPDIR"]);
+// Prefixed host variables that name a host path, binary or socket, or bind to the host's Claude
+// session. A runtime gets them only from its own `env` or `envPassthrough`.
+const HOST_ONLY_PREFIXED_ENV: ReadonlySet<string> = new Set([
+  ...CLAUDE_HOST_SESSION_VARIABLES,
+  "CLAUDE_CLIENT_PRESENCE_FILE",
+  "CLAUDE_CODE_AUTOMOUNT_ROOTS",
+  "CLAUDE_CODE_CLIENT_CERT",
+  "CLAUDE_CODE_CLIENT_KEY",
+  "CLAUDE_CODE_DEBUG_LOGS_DIR",
+  "CLAUDE_CODE_GIT_BASH_PATH",
+  "CLAUDE_CODE_PLUGIN_CACHE_DIR",
+  "CLAUDE_CODE_PLUGIN_DIRS",
+  "CLAUDE_CODE_PLUGIN_SEED_DIR",
+  "CLAUDE_CODE_PROCESS_WRAPPER",
+  "CLAUDE_CODE_SHELL",
+  "CLAUDE_CODE_SHELL_PREFIX",
+  "CLAUDE_CODE_TMPDIR",
+  "CLAUDE_CONFIG_DIR",
+  "CLAUDE_ENV_FILE",
+  "CLAUDE_JOB_DIR",
+  "T3CODE_BOOTSTRAP_FD",
+  "T3CODE_CLAUDE_CLI",
+  "T3CODE_CLI_PATH",
+  "T3CODE_CLOUDFLARED_PATH",
+  "T3CODE_DESKTOP_LAUNCHER_PATH",
+  "T3CODE_DEV_MANAGED_POLICY_PATH",
+  "T3CODE_HOME",
+  "T3CODE_INSTALL_BIN_DIR",
+  "T3CODE_NPM_LAUNCHER_PATH",
+  "T3CODE_PROJECT_ROOT",
+  "T3CODE_RESOURCE_MONITOR_PATH",
+  "T3CODE_TERMINAL_SHELL",
+  "T3CODE_TRACE_FILE",
+  "T3CODE_WORKTREE_PATH",
+]);
+
+const isForwardedByPrefix = (name: string) =>
+  ENV_PREFIXES.some((prefix) => name.startsWith(prefix)) && !HOST_ONLY_PREFIXED_ENV.has(name);
 const STOP_POLL_SECONDS = 0.2;
 const STOP_RUN_SLACK_SECONDS = 10;
 
@@ -103,7 +142,7 @@ export function runtimeEnvironment(input: {
   const merged: Record<string, string> = {};
   for (const [name, value] of Object.entries(input.hostEnv)) {
     if (value === undefined) continue;
-    if (passthrough.has(name) || ENV_PREFIXES.some((prefix) => name.startsWith(prefix))) {
+    if (passthrough.has(name) || isForwardedByPrefix(name)) {
       merged[name] = value;
     }
   }

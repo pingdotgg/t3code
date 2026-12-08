@@ -51,7 +51,7 @@ export const makeClaudeEnvironment = Effect.fn("makeClaudeEnvironment")(function
 
 // A Claude Code session that launched T3 exports these. A claude spawned with them acts as part of
 // that session: its session id, messaging socket and token, and effort.
-const CLAUDE_HOST_SESSION_VARIABLES = [
+export const CLAUDE_HOST_SESSION_VARIABLES = [
   "CLAUDECODE",
   "CLAUDE_CODE_SESSION_ID",
   "CLAUDE_CODE_HOST_SESSION_ID",

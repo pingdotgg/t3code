@@ -29,6 +29,8 @@ Claude and Codex keep their history in `~/.claude` and `~/.codex`. Mount these i
 
 T3 Code never sends the values under **Variables** to any connected app; they show as `••••••`, and saving keeps them. They are still stored in plain text in the server's settings file, so for a secret, add its name under **Passed through from this machine** instead. That forwards the variable from the environment T3 Code runs in.
 
+T3 Code also forwards its own `CLAUDE_`, `T3CODE_` and `MCP_` variables, such as `CLAUDE_CODE_OAUTH_TOKEN`. It skips the ones that point at a file, folder or program on this machine, such as `CLAUDE_CONFIG_DIR` or `CLAUDE_CODE_SHELL_PREFIX`, because that path usually doesn't exist in the runtime. If it does, add the name under **Passed through from this machine**.
+
 ## Runtime tab
 
 A project that runs in a runtime shows a container icon in the sidebar and a button in the thread header. The color is the state: green is running, grey is stopped, amber is starting, and red is an error. The header button lets you change **Run in** and start a stopped runtime.
