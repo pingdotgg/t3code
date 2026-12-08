@@ -32,6 +32,7 @@ const workspaceFiles = [
   "apps/mobile-nitro/Modules/T3Voice/package.json",
   "apps/docs/package.json",
   "apps/marketing/package.json",
+  "infra/executor/package.json",
   "infra/relay/package.json",
   "oxlint-plugin-t3code/package.json",
   "packages/audio-cpp/package.json",

@@ -33,6 +33,7 @@ catalog:
   "@alchemy.run/axiom": 2.0.0-beta.88
   "@alchemy.run/cloudflare": 2.0.0-beta.88
   "@alchemy.run/drizzle": 2.0.0-beta.88
+  "@alchemy.run/hetzner": 2.0.0-beta.88
   "@alchemy.run/infisical": 2.0.0-beta.88
   "@alchemy.run/planetscale": 2.0.0-beta.88
   "@alchemy.run/test": 2.0.0-beta.88
@@ -351,6 +352,10 @@ patchedDependencies:
   nitro-ui-cli@0.3.0: patches/nitro-ui-cli@0.3.0.patch
   nitro-ui-renderer@0.3.0: patches/nitro-ui-renderer@0.3.0.patch
   nitro-ui-navigation@0.3.0: patches/nitro-ui-navigation@0.3.0.patch
+  # Hetzner.Service could only run a bundled program or a locally built image. This lets it pull
+  # and run a published image, with a command and mounts (infra/executor). Drop it once Alchemy
+  # ships the same: https://github.com/alchemy-run/alchemy/issues/4234
+  "@alchemy.run/hetzner@2.0.0-beta.88": patches/@alchemy.run__hetzner@2.0.0-beta.88.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.

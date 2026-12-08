@@ -164,6 +164,9 @@
         "src/preload.mjs",
       ],
     },
+    "infra/executor": {
+      "entry": ["alchemy.run.ts!"],
+    },
     "infra/plana": {
       // Alchemy loads each Worker's `main` as its entry and reads its default export.
       "entry": [
