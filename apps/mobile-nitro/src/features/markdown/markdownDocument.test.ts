@@ -27,6 +27,26 @@ describe("markdownParts", () => {
         text: "```\n![code](./code.png)\n```\n- ![listed](./listed.png)",
       },
     ]);
+
+    const listedExample = [
+      "- ```markdown",
+      "  ![code](./code.png)",
+      "  ```",
+      "![after](./after.png)",
+    ].join("\n");
+    expect(markdownParts(listedExample).map((part) => part.kind)).toEqual(["markdown", "image"]);
+
+    // A fence left of the item's content column ends the item and opens a new code block.
+    const outdentedFence = ["- ```", "  sample", "```", "![code](./code.png)", "```"].join("\n");
+    expect(markdownParts(outdentedFence).map((part) => part.kind)).toEqual(["markdown"]);
+
+    // An unclosed list fence ends with its list item.
+    const leftList = ["- ```md", "    example", "", "![outside](./outside.png)"].join("\n");
+    expect(markdownParts(leftList).map((part) => part.kind)).toEqual(["markdown", "image"]);
+    expect(extractInlineMarkdownImageUrls(leftList)).toEqual(["./outside.png"]);
+    expect(
+      rewriteInlineMarkdownImageUrls(leftList, new Map([["./outside.png", "https://signed"]])),
+    ).toContain("![outside](<https://signed>)");
   });
 
   it("splits consecutive absolute-path images directly under a heading/caption line", () => {
@@ -121,6 +141,26 @@ describe("inline markdown image extraction and rewriting", () => {
     expect(rewritten).toContain("| ![Table](<http://127.0.0.1:4100/api/assets/signed-b>) |");
     expect(rewritten).toContain("`![Ignored](/Users/julius/c.png)`");
     expect(rewritten).toContain("![Code](/Users/julius/d.png)");
+  });
+
+  it("keeps fenced images literal after a fence line with trailing text", () => {
+    for (const fence of ["~~~", "```"]) {
+      const markdown = [fence, `${fence}not-a-close`, "![code](./code.png)", fence].join("\n");
+      expect(markdownParts(markdown)).toEqual([{ kind: "markdown", line: 0, text: markdown }]);
+      expect(extractInlineMarkdownImageUrls(markdown)).toEqual([]);
+      expect(
+        rewriteInlineMarkdownImageUrls(markdown, new Map([["./code.png", "https://signed"]])),
+      ).toBe(markdown);
+    }
+  });
+
+  it("still opens a fence with an info string and closes it with trailing spaces", () => {
+    const markdown = ["~~~md", "![code](./code.png)", "~~~ \t", "![shot](./shot.png)"].join("\n");
+    expect(markdownParts(markdown)).toEqual([
+      { kind: "markdown", line: 0, text: "~~~md\n![code](./code.png)\n~~~ \t" },
+      { kind: "image", line: 3, image: { alt: "shot", url: "./shot.png" } },
+    ]);
+    expect(extractInlineMarkdownImageUrls(markdown)).toEqual(["./shot.png"]);
   });
 });
 

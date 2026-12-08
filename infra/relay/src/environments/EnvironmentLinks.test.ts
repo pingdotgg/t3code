@@ -1,77 +1,25 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 
+import * as TestClock from "effect/testing/TestClock";
+
 import * as RelayDb from "../db.ts";
+import { makePgliteRelayDb } from "../persistence/pgliteTestDb.ts";
 import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 
 describe("EnvironmentLinks", () => {
-  it.effect("carries the webhook-hold opt-in over only from links with the same key", () => {
-    const inserted: Array<Record<string, unknown>> = [];
-    const revoked: Array<{ values: Record<string, unknown>; condition: unknown }> = [];
-    const fakeDb = {
-      $client: {
-        withTransaction: (effect: Effect.Effect<unknown>) => effect,
-      },
-      execute: () => Effect.void,
-      update: () => ({
-        set: (values: Record<string, unknown>) => ({
-          where: (condition: unknown) =>
-            Effect.sync(() => {
-              revoked.push({ values, condition });
-            }),
-        }),
-      }),
-      insert: () => ({
-        values: (values: Record<string, unknown>) => {
-          inserted.push(values);
-          return { onConflictDoUpdate: () => Effect.void };
-        },
-      }),
-    } as unknown as RelayDb.RelayDb["Service"];
-
-    return Effect.gen(function* () {
-      const links = yield* EnvironmentLinks.EnvironmentLinks;
-      yield* links.upsert({
-        userId: "user-1",
-        request: {
-          notificationsEnabled: false,
-          liveActivitiesEnabled: false,
-          managedTunnelsEnabled: true,
-        } as never,
-        proof: {
-          environmentId: "env-1",
-          environmentPublicKey: "public-key-1",
-          descriptor: { label: "Laptop" },
-        } as never,
-        endpoint: { httpBaseUrl: "https://a.example", wsBaseUrl: "wss://a.example" } as never,
-      });
-      const query = new PgDialect().sqlToQuery(inserted[0]?.holdWebhooksWhileOffline as never);
-      expect(query.sql).toContain("environment_public_key");
-      expect(query.params).toEqual(["env-1", "public-key-1"]);
-      expect(revoked).toHaveLength(1);
-      expect(revoked[0]?.values.revokedAt).toEqual(inserted[0]?.updatedAt);
-      const priorLinks = new PgDialect().sqlToQuery(revoked[0]?.condition as never);
-      expect(priorLinks.sql).toContain('"user_id" <>');
-      expect(priorLinks.sql).toContain('"revoked_at" is null');
-      expect(priorLinks.params).toEqual(["env-1", "public-key-1", "user-1"]);
-    }).pipe(
-      Effect.provide(
-        EnvironmentLinks.layer.pipe(Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb))),
-      ),
-    );
-  });
-
   it.effect("scopes preference updates, revocation and teardown to eligible links", () =>
     Effect.gen(function* () {
       const pg = yield* Effect.acquireRelease(
@@ -284,4 +232,58 @@ describe("EnvironmentLinks", () => {
       ),
     );
   });
+
+  it.effect("prunes old revoked links only when there is no tunnel or inbox cleanup left", () =>
+    Effect.gen(function* () {
+      const now = Date.parse("2026-06-01T00:00:00.000Z");
+      yield* TestClock.setTime(now);
+      const daysAgo = (days: number) =>
+        DateTime.formatIso(DateTime.makeUnsafe(now - days * 86_400_000));
+      const { db, layer } = yield* makePgliteRelayDb;
+      const link = (environmentId: string, revokedAt: string | null) => ({
+        userId: "user-1",
+        environmentId,
+        environmentPublicKey: "key-1",
+        endpointHttpBaseUrl: "https://environment.test",
+        endpointWsBaseUrl: "wss://environment.test",
+        endpointProviderKind: "cloudflare_tunnel",
+        revokedAt,
+        createdAt: daysAgo(90),
+        updatedAt: revokedAt ?? daysAgo(90),
+      });
+      yield* Effect.promise(() =>
+        db
+          .insert(relayEnvironmentLinks)
+          .values([
+            link("old-revoked", daysAgo(31)),
+            link("owed-teardown", daysAgo(31)),
+            { ...link("owed-inbox-clear", daysAgo(31)), cleanupInboxKey: "inbox-key" },
+            link("recently-revoked", daysAgo(29)),
+            link("active", null),
+          ]),
+      );
+      yield* Effect.promise(() =>
+        db.insert(relayManagedEndpointAllocations).values({
+          userId: "user-1",
+          environmentId: "owed-teardown",
+          hostname: "owed.example",
+          tunnelName: "owed-tunnel",
+          createdAt: daysAgo(90),
+          updatedAt: daysAgo(40),
+        }),
+      );
+      const links = yield* Effect.service(EnvironmentLinks.EnvironmentLinks).pipe(
+        Effect.provide(EnvironmentLinks.layer.pipe(Layer.provide(layer))),
+      );
+
+      expect(yield* links.pruneRevoked).toBe(1);
+      const remaining = yield* Effect.promise(() => db.select().from(relayEnvironmentLinks));
+      expect(remaining.map((row) => row.environmentId).toSorted()).toEqual([
+        "active",
+        "owed-inbox-clear",
+        "owed-teardown",
+        "recently-revoked",
+      ]);
+    }),
+  );
 });

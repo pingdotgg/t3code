@@ -1,3 +1,4 @@
+import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
 import { useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
@@ -105,14 +106,27 @@ export function ChoiceRow(props: {
   return props.disabled === true ? body : <Pressable onPress={props.onPress}>{body}</Pressable>;
 }
 
-/** alpha.17 has no UISwitch host, so this draws one; it only draws, the caller handles taps. */
-export function SwitchGlyph(props: { readonly on: boolean; readonly disabled: boolean }) {
+/**
+ * alpha.17 has no UISwitch host, so this draws one; it only draws, the caller handles taps. It is
+ * apps/mobile's ThemedSwitch: iOS 26's wide capsule on the theme's switch track. `classic` keeps
+ * the earlier round green switch for the model picker, whose look is its own.
+ */
+export function SwitchGlyph(props: {
+  readonly on: boolean;
+  readonly disabled: boolean;
+  readonly classic?: boolean;
+}) {
   const theme = useTheme();
+  const classic = props.classic === true || Platform.OS !== "ios";
+  const width = classic ? 51 : 63;
+  const height = classic ? 31 : 28;
+  const thumbWidth = classic ? 27 : 39;
+  const thumbHeight = classic ? 27 : 24;
   return (
     <View
       layout={{
-        width: 51,
-        height: 31,
+        width,
+        height,
         paddingLeft: 2,
         paddingRight: 2,
         justifyContent: "center",
@@ -121,17 +135,19 @@ export function SwitchGlyph(props: { readonly on: boolean; readonly disabled: bo
       style={{
         // UISwitch's off track is the system fill, not a border color.
         background: props.on
-          ? theme.online
+          ? props.classic === true
+            ? theme.online
+            : theme.switchActiveTrack
           : theme.appearance === "light"
             ? "rgba(120, 120, 128, 0.16)"
             : "rgba(120, 120, 128, 0.32)",
-        cornerRadius: 15.5,
+        cornerRadius: height / 2,
         opacity: props.disabled ? 0.5 : 1,
       }}
     >
       <View
-        layout={{ width: 27, height: 27 }}
-        style={{ background: "#ffffff", cornerRadius: 13.5 }}
+        layout={{ width: thumbWidth, height: thumbHeight }}
+        style={{ background: "#ffffff", cornerRadius: thumbHeight / 2 }}
       />
     </View>
   );

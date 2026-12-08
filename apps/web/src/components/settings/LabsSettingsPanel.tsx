@@ -39,12 +39,14 @@ export function LabsSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
+        <ThreadGroupsRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <PromptSuggestionsRow />
+        <McpGatewayRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
@@ -77,6 +79,29 @@ function BoringSidebarRow() {
         </div>
       ) : null}
     </SettingsRow>
+  );
+}
+
+function ThreadGroupsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("thread-groups")}
+      settingKeys={["threadGroupsEnabled"]}
+      description={gt`Keep this machine's related threads together in the sidebar, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. While off, its threads keep their groups but nothing shows them.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["threadGroupsEnabled"]}
+          checked={settings.threadGroupsEnabled}
+          onCheckedChange={(checked) => updateSettings({ threadGroupsEnabled: Boolean(checked) })}
+          aria-label={gt`Thread groups`}
+        />
+      }
+    />
   );
 }
 
@@ -228,7 +253,7 @@ function WorkflowsRow() {
 
 const NO_GROUPING: Intl.NumberFormatOptions = { useGrouping: false };
 
-export function WorkflowSkippedRunsRow() {
+function WorkflowSkippedRunsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -298,6 +323,29 @@ function PromptSuggestionsRow() {
             updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
           }
           aria-label={gt`Suggest next prompt`}
+        />
+      }
+    />
+  );
+}
+
+function McpGatewayRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("mcp-gateway-beta")}
+      settingKeys={["mcpGatewayEnabled"]}
+      description={gt`Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["mcpGatewayEnabled"]}
+          checked={settings.mcpGatewayEnabled}
+          onCheckedChange={(checked) => updateSettings({ mcpGatewayEnabled: Boolean(checked) })}
+          aria-label={gt`MCP gateway`}
         />
       }
     />

@@ -49,7 +49,7 @@ export interface IncomingSharePayload {
   readonly sizeBytes: number;
 }
 
-/** Platform services Hermes lacks under React Nitro: secure randomness, digests, P-256 and secret storage. */
+/** Platform services Hermes lacks under Nitro UI: secure randomness, digests, P-256 and secret storage. */
 @iOS({ language: "swift", implementation: { className: "HybridT3Platform" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3Platform" } })
 export declare class T3Platform extends HybridObject {
@@ -206,6 +206,9 @@ export declare class T3Platform extends HybridObject {
    * Always performs disk/IPC work off the JS/main critical path.
    */
   setWidgetSnapshot(kind: string, json: string, expiryTimestampsMs: number[]): void;
+
+  /** Whether the user has a widget of `kind` on a Home Screen. True when the OS cannot say. */
+  hasInstalledWidget(kind: string): Promise<boolean>;
 
   /** Whether iOS ActivityKit Live Activities (or Android notifications) are currently enabled. */
   areLiveActivitiesEnabled(): boolean;

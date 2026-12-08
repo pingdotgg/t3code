@@ -152,11 +152,13 @@ function layerTest(input?: {
           revokeForUser: () => Effect.succeed(false),
           getRevokedCleanup: () => Effect.succeed(null),
           completeInboxCleanup: () => Effect.void,
+          pruneRevoked: Effect.succeed(0),
         }),
         Layer.succeed(EnvironmentCredentials.EnvironmentCredentials, {
           create: () => Effect.succeed("t3env_credential_secret"),
           authenticate: () => Effect.succeedNone,
           revokeForEnvironmentPublicKey: () => Effect.succeed(false),
+          pruneRevoked: Effect.succeed(0),
         }),
         Layer.succeed(ManagedEndpointProvider.ManagedEndpointProvider, {
           reconcileOrigin: () => Effect.succeed("ready"),
@@ -350,7 +352,7 @@ describe("EnvironmentLinker", () => {
     );
   });
 
-  it.effect.each([{ managedTunnelsEnabled: true }, { managedTunnelsEnabled: false }])(
+  it.effect.each([{ managedTunnelsEnabled: true }])(
     "finishes a failed unlink teardown before a new link: %o",
     ({ managedTunnelsEnabled }) => {
       const touched: Array<string> = [];

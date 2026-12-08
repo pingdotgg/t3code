@@ -236,7 +236,7 @@ for (const token of tokens) {
   fileEntries.push(`  ${token}: file_${token},`);
 }
 
-// React Nitro's bundler files each imported image in the asset catalog under a hash of its bytes
+// Nitro UI's bundler files each imported image in the asset catalog under a hash of its bytes
 // (nitro-ui-bundler readImageAsset); native views that draw icons themselves load them by it.
 const vectorAssetName = (svg: string) =>
   `nitro_image_${NodeCrypto.createHash("sha256").update("svg").update(svg).digest("hex")}`;

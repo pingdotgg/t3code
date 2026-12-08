@@ -79,11 +79,22 @@ export class WorkspaceFolders extends Context.Service<
 >()("t3/workspace/WorkspaceFolders") {}
 
 const DETECTION_CONCURRENCY = 8;
+const nameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 // What `ProjectTrackedFolder.name` allows.
 const FOLDER_NAME_MAX = 128;
 const boundedName = (name: string) => {
-  const trimmed = name.trimStart();
-  const end = splitsSurrogatePair(trimmed, FOLDER_NAME_MAX) ? FOLDER_NAME_MAX - 1 : FOLDER_NAME_MAX;
+  const trimmed = name.trim();
+  if (trimmed.length <= FOLDER_NAME_MAX) return trimmed;
+  // Cut between grapheme clusters so a flag, joined emoji, or combining mark is never split.
+  let end = 0;
+  for (const { segment } of nameGraphemes.segment(trimmed)) {
+    if (end + segment.length > FOLDER_NAME_MAX) break;
+    end += segment.length;
+  }
+  if (end === 0) {
+    // A single cluster past the limit (possible on NTFS) still needs a non-empty bounded name.
+    end = splitsSurrogatePair(trimmed, FOLDER_NAME_MAX) ? FOLDER_NAME_MAX - 1 : FOLDER_NAME_MAX;
+  }
   return trimmed.slice(0, end).trimEnd();
 };
 const CODE_WORKSPACE_EXTENSION = ".code-workspace";
@@ -156,6 +167,15 @@ export const parseGitmodulesPaths = (text: string): ReadonlyArray<string> => {
   return [...paths.values()].filter((path) => path !== "");
 };
 
+// Only a regular file is read: a FIFO with no writer would block the read forever.
+const readRegularFile = Effect.fnUntraced(function* (filePath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  return yield* fileSystem.stat(filePath).pipe(
+    Effect.filterOrFail((info) => info.type === "File"),
+    Effect.flatMap(() => fileSystem.readFileString(filePath)),
+  );
+});
+
 // Built once per operation: the probes share the caller's file system and path services.
 const folderProbes = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -202,13 +222,9 @@ const readCodeWorkspaceFolders = Effect.fn("WorkspaceFolders.readCodeWorkspaceFo
   root: string,
   fileName: string,
 ) {
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const filePath = path.join(root, fileName);
-  // Only a regular file is read: a FIFO with no writer would block the scan.
-  const document = yield* fileSystem.stat(filePath).pipe(
-    Effect.filterOrFail((info) => info.type === "File"),
-    Effect.flatMap(() => fileSystem.readFileString(filePath)),
+  const document = yield* readRegularFile(filePath).pipe(
     Effect.flatMap(decodeCodeWorkspace),
     Effect.option,
   );
@@ -284,9 +300,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   );
   const submodules = new Set(
     parseGitmodulesPaths(
-      yield* fileSystem
-        .readFileString(path.join(root, ".gitmodules"))
-        .pipe(Effect.orElseSucceed(() => "")),
+      yield* readRegularFile(path.join(root, ".gitmodules")).pipe(Effect.orElseSucceed(() => "")),
     ),
   );
   const realRoot = yield* realPath(root);
@@ -337,15 +351,14 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
 export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* (
   workspaceRoot: string,
 ): Effect.fn.Return<ReadonlyArray<ProjectTrackedFolder>, never, FileSystem.FileSystem | Path.Path> {
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { realPath, ownsHistory } = yield* folderProbes;
   const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
   const ignored = (
     parseT3ProjectFile(
-      yield* fileSystem
-        .readFileString(path.join(root, T3_PROJECT_FILE_NAME))
-        .pipe(Effect.orElseSucceed(() => "")),
+      yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(
+        Effect.orElseSucceed(() => ""),
+      ),
     )?.ignoreRepositories ?? []
   ).map((entry) => path.resolve(root, entry));
   // Everything the scan could find would be dropped, so skip the walk.
