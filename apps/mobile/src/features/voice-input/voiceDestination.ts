@@ -149,6 +149,22 @@ function readSpeechLanguage(registry: AtomRegistry.AtomRegistry, signal: AbortSi
   );
 }
 
+const modelLanguageAliases = new Map([
+  ["tl", "fil"],
+  ["fil", "tl"],
+  ["jw", "jv"],
+  ["jv", "jw"],
+]);
+
+export function resolveDictationLanguage(
+  model: Parameters<typeof effectiveSpeechLanguage>[0],
+  intent: string,
+): string {
+  if (model.languages.includes(intent)) return intent;
+  // Older settings may contain the Intl spelling instead of the model's ID.
+  return effectiveSpeechLanguage(model, modelLanguageAliases.get(intent) ?? intent);
+}
+
 function environmentTranscriber(
   prepared: PreparedConnection,
   canSend: () => boolean,
@@ -164,7 +180,7 @@ function environmentTranscriber(
       checkCurrent();
       if (provider) {
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
-        return effectiveSpeechLanguage(cloudSpeechLanguages, requestedLanguage);
+        return resolveDictationLanguage(cloudSpeechLanguages, requestedLanguage);
       }
       const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
       if (!status.supported)
@@ -179,7 +195,7 @@ function environmentTranscriber(
           ),
         });
       return status.languages
-        ? effectiveSpeechLanguage(
+        ? resolveDictationLanguage(
             {
               languages: status.languages,
               supportsLanguageDetection: status.supportsLanguageDetection ?? false,

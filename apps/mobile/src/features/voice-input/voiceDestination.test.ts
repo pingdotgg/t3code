@@ -5,6 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
 import { readVoiceGrant } from "./voiceGrantStorage";
+import speechCatalog from "../../../../server/src/speech/catalog.json";
 
 const testPreferences = Atom.make(
   AsyncResult.success({ speechLanguage: "de" }) as AsyncResult.AsyncResult<{
@@ -253,6 +254,48 @@ it("keeps local as the default and never reuses consent for an offline or resele
     expect(appAtomRegistry.get(voiceGrantAtom)).toBeNull();
     await expect(current!.prepare(options)).rejects.toThrow("Your transcription choice changed.");
   } finally {
+    unmount();
+    appAtomRegistry.reset();
+  }
+});
+
+it.each([
+  ["Fun-ASR Nano Multilingual", "fil", "tl"],
+  ["Whisper Large v3 Turbo", "jv", "jw"],
+])("sends the %s model code for a saved %s alias", async (modelName, preference, expected) => {
+  const model = speechCatalog.models.find((entry) => entry.name === modelName)!;
+  const unmount = appAtomRegistry.mount(voiceRouteAtom);
+  try {
+    appAtomRegistry.set(testPreferences, AsyncResult.success({ speechLanguage: preference }));
+    chooseVoiceDestination(EnvironmentId.make("my-server"));
+    mocks.fetch
+      .mockResolvedValueOnce(
+        Response.json({
+          supported: true,
+          state: "ready",
+          modelId: model.id,
+          model: model.name,
+          size: model.size,
+          languages: model.languages,
+          supportsLanguageDetection: model.supportsLanguageDetection,
+          supportsStreaming: model.supportsStreaming,
+          supportsTranslation: model.supportsTranslation,
+          acceleration: "cpu",
+          modelUnloadTimeout: "never",
+          gpuDevices: [],
+          benchmarkTier: "cpu",
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ text: "transcript" }));
+    const options = { signal: new AbortController().signal };
+    const recording = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    await expect(recording.transcribe("file:///voice.m4a", options)).resolves.toBe("transcript");
+    expect(
+      decodeSpeechPcmRequest(new Uint8Array(mocks.fetch.mock.lastCall![1]!.body as ArrayBuffer))
+        .options.speechLanguage,
+    ).toBe(expected);
+  } finally {
+    mocks.fetch.mockReset();
     unmount();
     appAtomRegistry.reset();
   }

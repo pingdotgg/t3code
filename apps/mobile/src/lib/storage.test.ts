@@ -128,6 +128,13 @@ describe("mobile connection storage", () => {
       speechLanguage: "pt-BR",
       baseFontSize: 18,
     });
+    await expect(savePreferencesPatch({ speechLanguage: " TL " })).resolves.toEqual({
+      speechLanguage: "tl",
+      baseFontSize: 18,
+    });
+    await expect(loadPreferences()).resolves.toEqual({ speechLanguage: "tl", baseFontSize: 18 });
+    mocks.setPreferencesJson(JSON.stringify({ speechLanguage: "JW", baseFontSize: 18 }), 200);
+    await expect(loadPreferences()).resolves.toEqual({ speechLanguage: "jw", baseFontSize: 18 });
     await expect(savePreferencesPatch({ speechLanguage: "en-" })).resolves.toEqual({
       baseFontSize: 18,
     });

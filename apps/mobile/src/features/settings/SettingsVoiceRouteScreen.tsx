@@ -3,7 +3,7 @@ import { msg, useGT, useLocale, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import { cloudSpeechLanguages } from "@t3tools/shared/speech";
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
 import { useState } from "react";
 import { Linking, Platform, useWindowDimensions, View } from "react-native";
@@ -31,6 +31,7 @@ import { useEnvironments, type EnvironmentPresentation } from "../../state/envir
 import {
   chooseVoiceDestination,
   cloudVoiceConnectionAtom,
+  resolveDictationLanguage,
   voiceConnectionAtom,
   voiceGrantAtom,
   voiceSpeechModelsAtom,
@@ -243,7 +244,7 @@ function DictationLanguageRow({
     : "auto";
   if (!model || model.languages.length < 2) return null;
 
-  const resolved = effectiveSpeechLanguage(model, preference);
+  const resolved = resolveDictationLanguage(model, preference);
   const label = resolved === "auto" ? autoLabel : languageLabel(resolved, locale);
   const languages = [...model.languages].sort((left, right) =>
     languageLabel(left, locale).localeCompare(languageLabel(right, locale), locale),

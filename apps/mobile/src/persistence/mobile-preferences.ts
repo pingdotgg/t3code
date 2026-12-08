@@ -245,9 +245,12 @@ const isSpeechLanguage = Schema.is(SpeechLanguage);
 
 function normalizeSpeechLanguage(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  if (value === "auto") return value;
+  const code = value.trim().replaceAll("_", "-");
+  const lower = code.toLowerCase();
+  // These are model identifiers as well as language tags; Intl rewrites them.
+  if (lower === "auto" || lower === "tl" || lower === "jw") return lower;
   try {
-    const [canonical] = Intl.getCanonicalLocales(value.trim().replaceAll("_", "-"));
+    const [canonical] = Intl.getCanonicalLocales(code);
     return isSpeechLanguage(canonical) ? canonical : undefined;
   } catch {
     return undefined;
