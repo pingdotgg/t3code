@@ -414,6 +414,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         text.updateKeyboard()
+        if edit != nil, let current = navigationItem.pinnedTrailingGroup?.barButtonItems.last {
+            placeEditorAction(current)
+        }
         placeHistoryButtons()
         let available = floor(text.bounds.width - text.textContainerInset.left - text.textContainerInset.right - 10)
         if available > 0, width != available {
@@ -1322,11 +1325,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         else if hasSavedCopies { button = copiesButton }
         else if !canEditDraft { button = copyButton }
         else { button = needsRecovery ? saveButton : doneButton }
-        if navigationItem.pinnedTrailingGroup?.barButtonItems.last !== button {
-            if button === saveButton || button === copiesButton {
-                navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [doneButton, button], representativeItem: nil)
-            } else { setFileAction(button) }
-        }
+        placeEditorAction(button)
         doneButton.isEnabled = !saving
         button.isEnabled = button === savingStatus || !saving
         let enabled = canEditDraft && operation != .local
@@ -1337,6 +1336,19 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             notifyEditorChanged()
         }
         updateHistoryButtons()
+    }
+
+    private func placeEditorAction(_ button: UIBarButtonItem) {
+        // Two actions beside the cover clock push the filename into More.
+        let cover = (navigationController as? ThreadTools)?.source?.workspace?.hasHinge == true
+            && (view.window?.bounds.width ?? view.bounds.width) < 600
+        let showDone = !cover && (button === saveButton || button === copiesButton)
+        let pinned = navigationItem.pinnedTrailingGroup?.barButtonItems
+        if pinned?.last !== button || pinned?.count != (showDone ? 2 : 1) {
+            if showDone {
+                navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [doneButton, button], representativeItem: nil)
+            } else { setFileAction(button) }
+        }
     }
 
     private func done() {
