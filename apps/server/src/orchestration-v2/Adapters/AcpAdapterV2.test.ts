@@ -620,6 +620,7 @@ const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
   readonly environment: (runtimeOrdinal: number) => Readonly<Record<string, string>>;
   readonly runtimeMode?: "full-access" | "approval-required";
   readonly watchPromptOutcome?: AcpAdapterV2Flavor["watchPromptOutcome"];
+  readonly postSettleCommandHold?: AcpAdapterV2Flavor["postSettleCommandHold"];
   readonly wrapPrompt?: (
     prompt: AcpSessionRuntime.AcpSessionRuntime["Service"]["prompt"],
   ) => AcpSessionRuntime.AcpSessionRuntime["Service"]["prompt"];
@@ -640,6 +641,9 @@ const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
         ? {}
         : { watchPromptOutcome: input.watchPromptOutcome }),
       ...(input.followAgentWorkState === true ? { followAgentWorkState: true } : {}),
+      ...(input.postSettleCommandHold === undefined
+        ? {}
+        : { postSettleCommandHold: input.postSettleCommandHold }),
       makeRuntime: makeMockRuntime({
         childProcessSpawner,
         mockAgentPath: yield* bundledMockAgentPath,
@@ -6802,6 +6806,102 @@ describe("AcpAdapterV2", () => {
         assert.equal(silent?.status, "failed");
         assert.equal(next?.status, "completed");
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  // agy keeps session/prompt open while a backgrounded run_command runs; one that never
+  // returned held a review turn in Working for hours.
+  const silentCommandHold = {
+    timeout: "30 minutes",
+    isCommand: (tool) => tool.kind === "execute",
+  } satisfies AcpAdapterV2Flavor["postSettleCommandHold"];
+
+  const startTrackedTool = Effect.fnUntraced(function* (
+    harness: Effect.Success<ReturnType<typeof makePromptInactivityHarness>>,
+  ) {
+    const trackedTool = (status: string) =>
+      harness.runtime.events.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "tracked-tool-call" &&
+            event.turnItem.status === status,
+        ),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+    const pending = yield* trackedTool("pending");
+    yield* harness.startTurn(1);
+    yield* Fiber.join(pending);
+    const running = yield* trackedTool("running");
+    yield* harness.emitUpdate({
+      sessionId: "mock-session-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tracked-tool-call",
+        status: "in_progress",
+      },
+    });
+    yield* Fiber.join(running);
+  });
+
+  it.effect.each([
+    { label: "completes when the reply had finished", recorded: "completed", status: "completed" },
+    { label: "fails when the reply had not finished", recorded: undefined, status: "failed" },
+  ] as const)(
+    "retires a prompt held only by a command silent past the command hold and $label",
+    ({ recorded, status }) =>
+      Effect.gen(function* () {
+        const harness = yield* makePromptInactivityHarness({
+          environment: (runtimeOrdinal) =>
+            runtimeOrdinal === 1 ? { T3_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: "execute" } : {},
+          postSettleCommandHold: silentCommandHold,
+          watchPromptOutcome: () =>
+            Effect.succeed((_result, options) =>
+              Effect.succeed(options?.retired === true ? recorded : undefined),
+            ),
+        });
+        yield* startTrackedTool(harness);
+        yield* TestClock.adjust(Duration.millis(30 * 60_000 - 1));
+        assert.isTrue(yield* harness.nextTurnRejected(2));
+
+        yield* TestClock.adjust("1 millis");
+        const [silent] = yield* harness.terminals(1);
+        assert.equal(silent?.status, status);
+        if (status === "failed") assert.include(silent?.failure?.message, "30 minutes");
+        yield* harness.startTurn(2);
+        const [next] = yield* harness.terminals(1);
+        assert.equal(next?.status, "completed");
+        assert.lengthOf(harness.natives, 2, "the agent and its stray command are replaced");
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect.each([
+    { label: "a command that keeps reporting", kind: "execute", reports: true },
+    { label: "a tool that is not a command", kind: "read", reports: false },
+  ] as const)("keeps holding the inactivity timeout for $label", ({ kind, reports }) =>
+    Effect.gen(function* () {
+      const harness = yield* makePromptInactivityHarness({
+        environment: () => ({ T3_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: kind }),
+        postSettleCommandHold: silentCommandHold,
+      });
+      yield* startTrackedTool(harness);
+      for (const minute of [20, 40, 60]) {
+        yield* TestClock.adjust("20 minutes");
+        if (reports) {
+          yield* harness.emitUpdate({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "tracked-tool-call",
+              status: "in_progress",
+              rawOutput: { output: `${minute} minutes in` },
+            },
+          });
+        }
+      }
+      assert.isTrue(yield* harness.nextTurnRejected(2));
+      assert.lengthOf(harness.natives, 1);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.effect("delivers a follow-up the agent rejects while it is still processing", () =>

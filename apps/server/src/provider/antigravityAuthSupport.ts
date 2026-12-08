@@ -303,6 +303,7 @@ class AntigravitySkillLinkError extends Schema.TaggedError<AntigravitySkillLinkE
 const antigravityUserConfigFiles = [
   ["AGENTS.md"],
   ["GEMINI.md"],
+  ["config", "AGENTS.md"],
   ["config", "skills.json"],
   ["config", "mcp_config.json"],
 ] as const;
