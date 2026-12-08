@@ -29,6 +29,7 @@ import {
   type PullRequestCommentUpdateInput,
   type PullRequestDetail,
   type PullRequestPreview,
+  type PullRequestCheck,
   type PullRequestChecks,
   type PullRequestDiffFileContentsInput,
   type PullRequestDiffFileContentsResult,
@@ -96,6 +97,7 @@ import {
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
   type ProviderCheckLog,
+  type ProviderCheckReference,
   type ProviderCheckRerun,
   type ProviderDiffFilePaths,
   type ProviderFilterOptionPage,
@@ -815,6 +817,9 @@ const observeRead = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A,
   const observedAt = yield* Clock.currentTimeMillis;
   return { value: yield* read, observedAt };
 });
+
+const isFailedOrCancelled = (check: PullRequestCheck) =>
+  check.status === "failure" || check.status === "cancelled";
 
 export const make = Effect.gen(function* () {
   const mergedPullRequests = yield* PubSub.sliding<PullRequestMergeEvent>(64);
@@ -4669,27 +4674,22 @@ export const make = Effect.gen(function* () {
         : project.api.getChangeRequestChecks(ref)
     ).pipe(Effect.mapError(toPullRequestError(operation)));
     const named = input.check?.trim().toLowerCase();
-    const isFailedOrCancelled = (status: string) => status === "failure" || status === "cancelled";
-    const namedMatches =
-      named === undefined ? checks : checks.filter((check) => check.name.toLowerCase() === named);
-    if (named !== undefined && namedMatches.length === 0) {
+    const matches =
+      named === undefined
+        ? checks.filter(isFailedOrCancelled)
+        : checks.filter((check) => check.name.toLowerCase() === named);
+    if (named !== undefined && matches.length === 0) {
       return yield* new PullRequestOperationError({
         operation,
         detail: `No check is named ${input.check}. Checks: ${checks.map((check) => check.name).join(", ") || "none"}.`,
       });
     }
-    const matches =
-      named === undefined || operation === "rerunChecks"
-        ? namedMatches.filter((check) => isFailedOrCancelled(check.status))
-        : namedMatches;
-    return {
-      checks: matches.map(({ name, url, nativeId }) => ({
-        name,
-        url,
-        ...(nativeId === undefined ? {} : { nativeId }),
-      })),
-      skippedNamed: matches.length === 0 && named !== undefined ? namedMatches : [],
-    };
+    return matches;
+  });
+  const targetOf = ({ name, url, nativeId }: ProviderCheckReference) => ({
+    name,
+    url,
+    ...(nativeId === undefined ? {} : { nativeId }),
   });
 
   const DEFAULT_CHECK_LOGS = 5;
@@ -4704,7 +4704,7 @@ export const make = Effect.gen(function* () {
         detail: "This host cannot read check logs.",
       });
     }
-    const { checks } = yield* selectChecks(project, input, "checkLogs");
+    const checks = (yield* selectChecks(project, input, "checkLogs")).map(targetOf);
     if (checks.length === 0) return [];
     // Many failing checks would flood the agent's context; the rest stay a name away.
     const [shown, rest] =
@@ -4748,12 +4748,14 @@ export const make = Effect.gen(function* () {
         number: input.number,
       }) ?? Effect.void
     );
-    const { checks, skippedNamed } = yield* selectChecks(project, input, "rerunChecks");
+    const selected = yield* selectChecks(project, input, "rerunChecks");
+    // A named check may be skipped or passing; rerunning it would report success for nothing.
+    const checks = selected.filter(isFailedOrCancelled).map(targetOf);
     if (checks.length === 0) {
-      return skippedNamed.map((check) => ({
+      return selected.map((check) => ({
         name: check.name,
         rerun: false,
-        detail: `No failed or cancelled candidate found for ${check.name} (status: ${check.status}).`,
+        detail: `No failed or cancelled run of ${check.name} to rerun (status: ${check.status}).`,
       }));
     }
     const ref = {

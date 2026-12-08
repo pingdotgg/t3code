@@ -1027,9 +1027,10 @@ it.effect("does not rerun a named check when no failed or cancelled candidate ex
     const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
     const result = yield* service.rerunChecks({ ...reference, check: "E2E" });
     assert.isFalse(providerCalled);
-    assert.lengthOf(result, 1);
-    assert.isFalse(result[0]?.rerun);
-    assert.include(result[0]?.detail ?? "", "No failed or cancelled candidate found");
+    assert.deepStrictEqual(
+      result.map(({ name, rerun }) => [name, rerun]),
+      [["E2E", false]],
+    );
   }),
 );
 
