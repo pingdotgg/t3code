@@ -351,10 +351,18 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
   return originUrl ?? firstRemoteUrl;
 }
 
-// NFD makes composed and decomposed accents equal.
 // Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.
-export function foldRefSearchText(value: string): string {
-  return value.normalize("NFD").toLowerCase().replace(/ς/g, "σ");
+function foldRefSearchText(value: string): string {
+  return value.toLowerCase().replace(/ς/g, "σ");
+}
+
+// NFD makes composed and decomposed accents equal, but its mark reordering can split a
+// literal match (`café` in `café` + U+0327), so both comparisons count.
+export function refSearchMatches(name: string, query: string): boolean {
+  return (
+    foldRefSearchText(name).includes(foldRefSearchText(query)) ||
+    foldRefSearchText(name.normalize("NFD")).includes(foldRefSearchText(query.normalize("NFD")))
+  );
 }
 
 // Replace only Git-rejected whitespace; nonbreaking spaces are valid ref characters.
