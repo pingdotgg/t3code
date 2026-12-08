@@ -781,6 +781,11 @@ export function applyReviewDiffMetadata(
     { additions: 0, deletions: 0 },
   );
   const stats = new Map(selectedSection.files.map((file) => [file.path, file]));
+  const seenPaths = new Set<string>();
+  for (const file of previewDiff.files) {
+    if (seenPaths.has(file.path)) stats.delete(file.path);
+    seenPaths.add(file.path);
+  }
   const files = previewDiff.files.map((file) => {
     const stat = stats.get(file.path);
     // An unchanged file keeps its identity; the whole-file loaders are kept per file object.
