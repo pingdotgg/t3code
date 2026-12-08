@@ -983,6 +983,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly subscriptionSharing?: boolean;
     /** The managed `cua-driver` MCP server is attached to this thread. */
     readonly computerUse?: boolean;
+    /** The browser `chrome-devtools` drives, when browser tabs are attached. */
+    readonly browserTabs?: string;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
     /** Set only for a model that offers Cyber Access; custom models never do. */
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
@@ -1044,6 +1046,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               device: input.deviceToolsAvailable ?? false,
               nativeSubagents: input.subscriptionSharing !== true,
               computerUse: input.computerUse ?? false,
+              ...(input.browserTabs === undefined ? {} : { browserTabs: input.browserTabs }),
             },
           )
         : undefined;
@@ -1816,10 +1819,15 @@ export function codexThreadRuntimeParams(input: {
           http_headers: { Authorization: mcpSession.authorizationHeader },
         };
   const tools = mcpSession?.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
-  // The user's own `cua-driver` wins, so a thread never gets two drivers.
+  // The user's own `cua-driver` or `chrome-devtools` wins, so a thread never gets two.
   const cuaDriver = input.stdioMcpServers?.includes(McpProviderSession.CUA_MCP_SERVER_NAME)
     ? undefined
     : mcpSession?.cuaDriver;
+  const browserTabs = input.stdioMcpServers?.includes(
+    McpProviderSession.BROWSER_TABS_MCP_SERVER_NAME,
+  )
+    ? undefined
+    : mcpSession?.browserTabs;
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
@@ -1871,6 +1879,15 @@ export function codexThreadRuntimeParams(input: {
                     env: Object.fromEntries(
                       cuaDriver.environment.map(({ name, value }) => [name, value]),
                     ),
+                  },
+                }),
+            ...(browserTabs === undefined
+              ? {}
+              : {
+                  [`mcp_servers.${McpProviderSession.BROWSER_TABS_MCP_SERVER_NAME}`]: {
+                    command: browserTabs.command,
+                    args: [...browserTabs.args],
+                    env: { ...browserTabs.env },
                   },
                 }),
           }),
@@ -8553,6 +8570,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               computerUse:
                 mcpSession?.cuaDriver !== undefined &&
                 !(stdioMcpServers ?? []).includes(McpProviderSession.CUA_MCP_SERVER_NAME),
+              ...(mcpSession?.browserTabs === undefined ||
+              (stdioMcpServers ?? []).includes(McpProviderSession.BROWSER_TABS_MCP_SERVER_NAME)
+                ? {}
+                : { browserTabs: mcpSession.browserTabs.browserName }),
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });

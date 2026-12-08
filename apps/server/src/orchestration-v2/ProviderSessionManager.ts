@@ -59,6 +59,7 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
+  BROWSER_TABS_MCP_SERVER_NAME,
   CUA_MCP_SERVER_NAME,
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionConfig,
@@ -66,6 +67,7 @@ import {
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as CuaDriver from "../cua/CuaDriver.ts";
+import * as BrowserTabs from "../mcp/BrowserTabs.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -355,8 +357,8 @@ interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** null marks an unknown catalog; undefined means MCP refresh is not configured. */
-  readonly openedWithLinkedEnvironments: boolean | null | undefined;
-  readonly linkedEnvironmentsByThread: ReadonlyMap<ThreadId, boolean | null>;
+  readonly openedWithLinkedEnvironments: string | null | undefined;
+  readonly linkedEnvironmentsByThread: ReadonlyMap<ThreadId, string | null>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
@@ -540,6 +542,7 @@ export const layerWithOptions = (
        * as settings; acquiring it returns nothing while the setting is off.
        */
       const cuaDriver = yield* Effect.serviceOption(CuaDriver.CuaDriver);
+      const browserTabs = yield* Effect.serviceOption(BrowserTabs.BrowserTabs);
       /**
        * Records the thread's session with the managed Cua Driver, when it is
        * running. A session prepared while it is off keeps its stale answer
@@ -548,12 +551,33 @@ export const layerWithOptions = (
       const setMcpSession = Effect.fn("ProviderSessionManagerV2.setMcpSession")(function* (
         config: McpProviderSessionConfig,
       ) {
-        // A `cua-driver` the user added in settings wins, as one in Codex's own config does.
-        const userCua = config.tools?.servers.some((server) => server.name === CUA_MCP_SERVER_NAME);
+        // A `cua-driver` or `chrome-devtools` the user added in settings wins, as one in
+        // Codex's own config does.
+        const userServer = (name: string) =>
+          config.tools?.servers.some((server) => server.name === name) === true;
         const cua =
-          Option.isSome(cuaDriver) && !userCua ? yield* cuaDriver.value.acquire : Option.none();
-        const { cuaDriver: _previous, ...rest } = config;
-        yield* mcpSessions.set(Option.isSome(cua) ? { ...rest, cuaDriver: cua.value } : rest);
+          Option.isSome(cuaDriver) && !userServer(CUA_MCP_SERVER_NAME)
+            ? yield* cuaDriver.value.acquire
+            : Option.none();
+        const tabs =
+          Option.isSome(browserTabs) && !userServer(BROWSER_TABS_MCP_SERVER_NAME)
+            ? yield* browserTabs.value.server
+            : Option.none<BrowserTabs.BrowserTabsMcpServer>();
+        const { cuaDriver: _cua, browserTabs: _tabs, ...rest } = config;
+        yield* mcpSessions.set({
+          ...rest,
+          ...(Option.isSome(cua) ? { cuaDriver: cua.value } : {}),
+          ...(Option.isSome(tabs)
+            ? {
+                browserTabs: {
+                  command: tabs.value.command,
+                  args: tabs.value.args,
+                  env: tabs.value.env,
+                  browserName: tabs.value.browserName,
+                },
+              }
+            : {}),
+        });
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
@@ -661,10 +685,15 @@ export const layerWithOptions = (
           );
         },
       );
+      // Browser tab access is fixed when a runtime loads a thread, like Linked environments' tools,
+      // so a change to either reloads idle threads the same way.
       const readLinkedEnvironments = Effect.gen(function* () {
         if (options.configureMcp === false || Option.isNone(serverSettings)) return undefined;
         return yield* serverSettings.value.getSettings.pipe(
-          Effect.map((settings) => settings.linkedEnvironmentsEnabled),
+          Effect.map(
+            (settings) =>
+              `${settings.linkedEnvironmentsEnabled}:${settings.enableAgentBrowserTabs}`,
+          ),
           Effect.orElseSucceed(() => null),
         );
       });
@@ -898,6 +927,18 @@ export const layerWithOptions = (
                 return { mcpCredentialId: credential.config.providerSessionId, issued: true };
               }),
             );
+      /** Attached threads skip prepare, so a reload re-reads browser tabs and Cua Driver. */
+      const refreshLocalMcpServers = (threadId: ThreadId) =>
+        mcpPrepareLock.withLock(
+          threadId,
+          mcpSessions
+            .read(threadId)
+            .pipe(
+              Effect.flatMap((existing) =>
+                existing === undefined ? Effect.void : setMcpSession(existing),
+              ),
+            ),
+        );
       const clearMcpSession = (threadId: ThreadId, mcpCredentialId?: string) =>
         mcpCredentialId === undefined
           ? mcpSessionRegistry.revokeThread(threadId).pipe(
@@ -2149,7 +2190,7 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerThreadKey: string;
-        readonly linkedEnvironments: boolean | null | undefined;
+        readonly linkedEnvironments: string | null | undefined;
       }) =>
         Ref.update(sessions, (current) => {
           const key = sessionKey(input.providerSessionId);
@@ -2733,7 +2774,7 @@ export const layerWithOptions = (
           return;
         }
         const linkedEnvironments = yield* readLinkedEnvironments;
-        if (typeof linkedEnvironments !== "boolean" || linkedEnvironments === loadedWith) return;
+        if (typeof linkedEnvironments !== "string" || linkedEnvironments === loadedWith) return;
         yield* threadAttachment.withLock(
           threadAttachmentKey(input),
           Effect.gen(function* () {
@@ -2780,6 +2821,7 @@ export const layerWithOptions = (
                   return new Map(current).set(key, { ...latest, linkedEnvironmentsByThread });
                 }),
               ),
+              Effect.tap(() => refreshLocalMcpServers(input.threadId)),
               Effect.catchCause((cause) =>
                 Effect.logWarning("orchestration-v2.driver-session.links-unload-failed", {
                   providerSessionId: input.providerSessionId,
@@ -2806,7 +2848,7 @@ export const layerWithOptions = (
         }
         const linkedEnvironments = yield* readLinkedEnvironments;
         if (
-          typeof linkedEnvironments !== "boolean" ||
+          typeof linkedEnvironments !== "string" ||
           linkedEnvironments === entry.openedWithLinkedEnvironments
         ) {
           return;
@@ -2847,7 +2889,8 @@ export const layerWithOptions = (
         yield* releaseEntry({
           providerSessionId,
           reason: "idle_timeout",
-          detail: "Linked environments changed; reopening the provider session.",
+          detail:
+            "Linked environments or browser tab access changed; reopening the provider session.",
           onlyIfIdleGeneration: generation,
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));

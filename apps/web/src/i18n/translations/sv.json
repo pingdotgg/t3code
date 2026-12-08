@@ -22979,5 +22979,37 @@
   "f624d18fa6181f60": "Stoppa",
   "e08615e08e925ba9": "Svävande förhandsvisning av datoranvändning",
   "8ee720af9d54a762": "Förhandsvisning är inte tillgänglig",
-  "7d057a319b98d72b": "Väntar på agenten…"
+  "7d057a319b98d72b": "Väntar på agenten…",
+  "ac00adc55e3b05d2": "Chrome DevTools MCP installerades inte. Försök igen.",
+  "290cac9bd85be15a": "Använd dina webbläsarflikar",
+  "6111d0eef7c24b20": [
+    "Agenter ansluter till webbläsaren på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " som har fjärrfelsökning på. Öppna webbläsarens sida nedan på ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " och slå på fjärrfelsökning. Webbläsaren ber om att tillåta varje anslutning, så någon vid ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " måste godkänna den."
+  ],
+  "2e844dc004983ebb": "Ingen Chromium-webbläsare hittades. Installera Chrome, Edge, Brave, Helium eller Chromium.",
+  "99859ef84af13eb3": "På",
+  "d882534a4bae8f80": "Behöver konfigureras",
+  "b2aac709fba8e183": ["Använder ", ["browser"]],
+  "6e5f5bc208472dfd": "Slå på fjärrfelsökning i din webbläsare",
+  "7df85357924044d8": [
+    "Låt agenter använda de öppna flikarna och inloggningarna i din webbläsare på ",
+    ["host"],
+    " via Chrome DevTools MCP."
+  ],
+  "b0c12f08535754c6": "Agenters webbläsarflikar",
+  "bab6277cfa91f76f": "chrome devtools flikar inloggningar inloggad webbläsare fjärrfelsökning edge brave"
 }

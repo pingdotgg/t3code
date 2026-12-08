@@ -1,5 +1,6 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts";
 
+import { browserTabsInstructions } from "./mcpSession.ts";
 import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
 
 /** None while agent feedback is off, so users who never opt in pay no context for it. */
@@ -37,6 +38,8 @@ export function buildRuntimeInstructions(runtime: {
   readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;
   /** True when this session's tool list includes the managed `cua-driver` MCP server. */
   readonly computerUse?: boolean | undefined;
+  /** The browser `chrome-devtools` is attached to, when this session has browser tabs. */
+  readonly browserTabs?: string | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -58,6 +61,7 @@ export function buildRuntimeInstructions(runtime: {
   return [
     linked + feedback,
     ...(runtime.computerUse ? [COMPUTER_USE_INSTRUCTIONS] : []),
+    ...(runtime.browserTabs ? [browserTabsInstructions(toSingleLine(runtime.browserTabs))] : []),
     ...(workspace === "" ? [] : [workspace]),
   ].join("\n\n");
 }

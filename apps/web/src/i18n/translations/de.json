@@ -23206,5 +23206,37 @@
   "f624d18fa6181f60": "Stoppen",
   "e08615e08e925ba9": "Schwebende Vorschau der Computersteuerung",
   "8ee720af9d54a762": "Vorschau nicht verfügbar",
-  "7d057a319b98d72b": "Wartet auf den Agenten…"
+  "7d057a319b98d72b": "Wartet auf den Agenten…",
+  "ac00adc55e3b05d2": "Chrome DevTools MCP wurde nicht installiert. Versuch es erneut.",
+  "290cac9bd85be15a": "Deine Browser-Tabs verwenden",
+  "6111d0eef7c24b20": [
+    "Agenten verbinden sich mit dem Browser auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", in dem Remote-Debugging aktiviert ist. Öffne auf ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " die unten angezeigte Seite des Browsers und aktiviere Remote-Debugging. Der Browser fragt bei jeder Verbindung nach, daher muss jemand an ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " sie bestätigen."
+  ],
+  "2e844dc004983ebb": "Kein Chromium-Browser gefunden. Installiere Chrome, Edge, Brave, Helium oder Chromium.",
+  "99859ef84af13eb3": "An",
+  "d882534a4bae8f80": "Einrichtung nötig",
+  "b2aac709fba8e183": ["Verwendet ", ["browser"]],
+  "6e5f5bc208472dfd": "Aktiviere Remote-Debugging in deinem Browser",
+  "7df85357924044d8": [
+    "Agenten über Chrome DevTools MCP die offenen Tabs und Anmeldungen in deinem Browser auf ",
+    ["host"],
+    " nutzen lassen."
+  ],
+  "b0c12f08535754c6": "Browser-Tabs für Agenten",
+  "bab6277cfa91f76f": "chrome devtools tabs anmeldungen angemeldet browser remote-debugging edge brave"
 }

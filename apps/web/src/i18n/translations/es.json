@@ -23130,5 +23130,37 @@
   "f624d18fa6181f60": "Detener",
   "e08615e08e925ba9": "Vista previa flotante del uso del ordenador",
   "8ee720af9d54a762": "Vista previa no disponible",
-  "7d057a319b98d72b": "Esperando al agente…"
+  "7d057a319b98d72b": "Esperando al agente…",
+  "ac00adc55e3b05d2": "Chrome DevTools MCP no se instaló. Inténtalo de nuevo.",
+  "290cac9bd85be15a": "Usar las pestañas de tu navegador",
+  "6111d0eef7c24b20": [
+    "Los agentes se conectan al navegador de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " que tiene la depuración remota activada. En ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", abre la página del navegador que aparece abajo y activa la depuración remota. El navegador pide permitir cada conexión, así que alguien en ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " tiene que aprobarla."
+  ],
+  "2e844dc004983ebb": "No se encontró ningún navegador Chromium. Instala Chrome, Edge, Brave, Helium o Chromium.",
+  "99859ef84af13eb3": "Activada",
+  "d882534a4bae8f80": "Requiere configuración",
+  "b2aac709fba8e183": ["Usando ", ["browser"]],
+  "6e5f5bc208472dfd": "Activa la depuración remota en tu navegador",
+  "7df85357924044d8": [
+    "Permite que los agentes usen las pestañas abiertas y las sesiones iniciadas de tu navegador en ",
+    ["host"],
+    " mediante Chrome DevTools MCP."
+  ],
+  "b0c12f08535754c6": "Pestañas del navegador para agentes",
+  "bab6277cfa91f76f": "chrome devtools pestañas sesiones sesión iniciada navegador depuración remota edge brave"
 }

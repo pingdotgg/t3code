@@ -74,6 +74,7 @@ const mcpRules = (name: string) => [
     effect: "allow",
   },
   { action: "cua-driver-*", resource: "*", effect: "deny" },
+  { action: "chrome-devtools-*", resource: "*", effect: "deny" },
   { action: "t3u-*", resource: "*", effect: "deny" },
 ];
 const FULL_ACCESS = [{ action: "*", resource: "*", effect: "allow" }];

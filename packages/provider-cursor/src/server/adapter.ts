@@ -253,7 +253,7 @@ export function cursorMcpServers(
         Authorization: session.authorizationHeader,
       },
     },
-    ...McpProviderSession.cuaStdioMcpServers(session),
+    ...McpProviderSession.localStdioMcpServers(session),
   };
 }
 
@@ -2852,7 +2852,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         ) => {
           const { cwd } = runtimePolicy;
           return cwd === null
-            ? Effect.succeed({})
+            ? Effect.succeed({ servers: {}, configured: new Set<string>() })
             : cursorWorkspaceMcpServers(cwd, adapterOptions.environment, {
                 includeProject: cursorLoadsProjectConfig(runtimePolicy, platform),
               }).pipe(
@@ -2864,7 +2864,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   Effect.logWarning("orchestration-v2.cursor-workspace-mcp-unresolved", {
                     cwd,
                     cause,
-                  }).pipe(Effect.as({})),
+                  }).pipe(Effect.as({ servers: {}, configured: new Set<string>() })),
                 ),
               );
         };
@@ -3064,6 +3064,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             model: turnInput.modelSelection.model,
             runtimePolicy: turnInput.runtimePolicy,
             computerUse: mcpServers?.[McpProviderSession.CUA_MCP_SERVER_NAME] !== undefined,
+            browserTabs:
+              mcpServers?.[McpProviderSession.BROWSER_TABS_MCP_SERVER_NAME] === undefined
+                ? undefined
+                : (yield* mcpSessions.read(turnInput.threadId))?.browserTabs?.browserName,
           });
           // Resend only on a new/compacted/rewound conversation or when the instructions change.
           const sendRuntimeInstructions = delivered.runtime !== runtimeInstructions;
@@ -3142,11 +3146,18 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             let starting = true;
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
+              const workspace = yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy);
+              // The user's own `cua-driver` or `chrome-devtools` in Cursor's config wins, as in Codex.
+              const local = McpProviderSession.localStdioMcpServers(mcpSession);
               const sessionServers = cursorMcpServers(mcpSession);
               const mcpServers =
                 sessionServers &&
                 Object.fromEntries(
-                  Object.entries(sessionServers).filter(([name]) => !blocked.has(name)),
+                  Object.entries(sessionServers).filter(
+                    ([name]) =>
+                      !blocked.has(name) &&
+                      !(Object.hasOwn(local, name) && workspace.configured.has(name)),
+                  ),
                 );
               const hasT3Mcp = mcpServers?.[T3_MCP_SERVER] !== undefined;
               const hasDeviceTools = hasT3Mcp && mcpSession?.capabilities?.has("device") === true;
@@ -3178,7 +3189,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               // Every inline server goes only here, read again each turn: Cursor checks an agent's own
               // servers against team MCP policy on every run, even when a send replaces them.
               const turnMcpServers: Record<string, McpServerConfig> = {
-                ...(yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy)),
+                ...workspace.servers,
                 ...mcpServers,
               };
               for (const name of blocked) delete turnMcpServers[name];

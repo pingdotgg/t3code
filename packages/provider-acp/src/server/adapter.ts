@@ -1309,9 +1309,9 @@ export function acpMcpContext(
     })),
   ];
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
-  // The managed Cua Driver is already stdio, so every form lists it: the runtime sends the
-  // agent only one of them.
-  const cua = McpProviderSession.cuaAcpMcpServers(session);
+  // Cua Driver and browser tabs are already stdio servers, so every form lists them: the runtime
+  // sends the agent only one of them.
+  const local = McpProviderSession.localAcpMcpServers(session);
   return {
     servers: [
       {
@@ -1328,12 +1328,12 @@ export function acpMcpContext(
         ],
       },
       ...bridgedUserServers,
-      ...cua,
+      ...local,
     ],
     acpServers: [
       { type: "acp", name: "t3-code", serverId: "t3-code" },
       ...bridgedUserServers,
-      ...cua,
+      ...local,
     ],
     httpServers:
       mcpOverHttp === true
@@ -1350,7 +1350,7 @@ export function acpMcpContext(
               ],
             },
             ...userServers,
-            ...cua,
+            ...local,
           ]
         : [],
     endpoint: session.endpoint,
@@ -11130,6 +11130,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             runtimePolicy: turnInput.runtimePolicy,
             computerUse:
               mcpSession?.cuaDriver !== undefined && flavor.dropsStdioMcpServers !== true,
+            browserTabs:
+              flavor.dropsStdioMcpServers === true
+                ? undefined
+                : mcpSession?.browserTabs?.browserName,
             pullRequestLinking:
               sessionSetup === null ||
               flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,

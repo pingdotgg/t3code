@@ -32,8 +32,8 @@ the same version into T3 Code's home the first time an agent session needs it.
 To use your own build instead, set `T3CODE_CUA_DRIVER_PATH` to its executable
 before starting the server.
 
-If you already configured a `cua-driver` MCP server for Codex yourself, Codex
-keeps yours and T3 Code does not add a second one.
+If you already configured a `cua-driver` MCP server for Codex or Cursor
+yourself, that agent keeps yours and T3 Code does not add a second one.
 
 ## Watch the agent work
 
@@ -46,3 +46,21 @@ and refreshes while the turn runs, then keeps the last frame. The card follows
 stops the capture until the agent's next action. If the host cannot capture
 its screen, for example because Screen Recording is off on a Mac, the card
 says why.
+
+## Use your browser tabs
+
+**Agent browser tabs** lets agents work in the Chromium browser you already
+use on the host, with your open tabs and sign-ins, through Chrome DevTools
+MCP. It works with Chrome, Edge, Brave, Helium, and Chromium on every OS.
+
+Turn it on in **Settings → Devices → Computer**. Setup lists the browsers
+it finds on the host. Open the browser's page it shows, such as
+`chrome://inspect/#remote-debugging`, and turn on remote debugging. Choosing
+**Done** installs Chrome DevTools MCP on the host. The browser asks to allow
+each connection, so someone at the host has to approve it.
+
+Turning it on or off applies to running agent sessions from their next
+message, once they have no background work running.
+
+If you already configured a `chrome-devtools` MCP server for Codex or Cursor
+yourself, that agent keeps yours and T3 Code does not add a second one.

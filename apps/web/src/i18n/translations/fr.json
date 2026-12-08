@@ -23241,5 +23241,37 @@
   "f624d18fa6181f60": "Arrêter",
   "e08615e08e925ba9": "Aperçu flottant du contrôle de l’ordinateur",
   "8ee720af9d54a762": "Aperçu indisponible",
-  "7d057a319b98d72b": "En attente de l’agent…"
+  "7d057a319b98d72b": "En attente de l’agent…",
+  "ac00adc55e3b05d2": "Chrome DevTools MCP ne s’est pas installé. Réessayez.",
+  "290cac9bd85be15a": "Utiliser les onglets de votre navigateur",
+  "6111d0eef7c24b20": [
+    "Les agents se connectent au navigateur de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " dont le débogage à distance est activé. Sur ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", ouvrez la page du navigateur ci-dessous et activez le débogage à distance. Le navigateur demande d’autoriser chaque connexion : quelqu’un devant ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " doit donc l’approuver."
+  ],
+  "2e844dc004983ebb": "Aucun navigateur Chromium trouvé. Installez Chrome, Edge, Brave, Helium ou Chromium.",
+  "99859ef84af13eb3": "Activé",
+  "d882534a4bae8f80": "Configuration requise",
+  "b2aac709fba8e183": ["Utilise ", ["browser"]],
+  "6e5f5bc208472dfd": "Activez le débogage à distance dans votre navigateur",
+  "7df85357924044d8": [
+    "Permet aux agents d’utiliser les onglets ouverts et les sessions connectées de votre navigateur sur ",
+    ["host"],
+    " via Chrome DevTools MCP."
+  ],
+  "b0c12f08535754c6": "Onglets du navigateur pour les agents",
+  "bab6277cfa91f76f": "chrome devtools onglets connexions connecté navigateur débogage à distance edge brave"
 }

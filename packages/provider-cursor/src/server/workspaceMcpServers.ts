@@ -174,5 +174,10 @@ export const cursorWorkspaceMcpServers = Effect.fn("cursorWorkspaceMcpServers")(
       }
     }
   }
-  return servers;
+  // Every enabled server Cursor itself will start, so a same-named managed server can defer to it.
+  if (seen.size > 0) {
+    disabled ??= yield* loadDisabled.pipe(Effect.orElseSucceed(() => new Set<string>()));
+  }
+  const configured = new Set([...seen].filter((name) => disabled?.has(name) !== true));
+  return { servers, configured };
 });
