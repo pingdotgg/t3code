@@ -50,17 +50,19 @@ async function readAttachmentText(url: string, ranged: boolean, signal: AbortSig
   return decodeFilePreviewText(new Uint8Array(await response.arrayBuffer()));
 }
 
-const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ranged: boolean }) =>
-  Atom.make(
-    Effect.tryPromise({
-      try: (signal) => readAttachmentText(key.url, key.ranged, signal),
-      catch: (cause) =>
-        new AttachmentTextError({
-          message: cause instanceof Error ? cause.message : mNow(msg("Could not read this file.")),
-          cause,
-        }),
-    }),
-  ).pipe(Atom.withLabel("nitro:attachment-text")),
+export const attachmentTextAtom = Atom.family(
+  (key: { readonly url: string; readonly ranged: boolean }) =>
+    Atom.make(
+      Effect.tryPromise({
+        try: (signal) => readAttachmentText(key.url, key.ranged, signal),
+        catch: (cause) =>
+          new AttachmentTextError({
+            message:
+              cause instanceof Error ? cause.message : mNow(msg("Could not read this file.")),
+            cause,
+          }),
+      }),
+    ).pipe(Atom.withLabel("nitro:attachment-text")),
 );
 
 /**

@@ -9,7 +9,7 @@ import {
 import { fileBasename, isAbsolutePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -24,7 +24,7 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useAssetUrl, useAssetUrlState } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -35,6 +35,7 @@ import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
+import { attachmentTextAtom } from "./AttachmentScreen.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
@@ -69,6 +70,8 @@ function fileView(path: string): FileView {
 function isAssetView(view: FileView): view is AssetViewKind {
   return view !== "text" && view !== "markdown" && view !== "svg";
 }
+
+const NO_DECODED_TEXT = Atom.make(AsyncResult.initial<{ text: string; truncated: boolean }>());
 
 /** What the server may sign for `path`: video and audio, or files outside the workspace, as media. */
 function workspaceAssetResource(
@@ -287,7 +290,27 @@ function TextFile(
     input: { cwd, relativePath: path },
   });
   const fileResult = useAtomValue(fileAtom);
-  const file = AsyncResult.getOrElse(fileResult, () => null);
+  const binaryFile =
+    fileResult._tag === "Failure" &&
+    (() => {
+      const error = Cause.squash(fileResult.cause);
+      return isProjectReadFileError(error) && error.failure === "binary_file";
+    })();
+  // The server reads only UTF-8. Like web and apps/mobile, a file it rejects is decoded from its
+  // downloaded bytes (UTF-16 with a BOM, GBK, CP949); this screen never saves, so that is safe.
+  const decodedUrl = useAssetUrlState(
+    threadRef.environmentId,
+    binaryFile ? workspaceAssetResource(threadRef, cwd, path) : null,
+  );
+  const decodedResult = useAtomValue(
+    decodedUrl._tag === "Success"
+      ? attachmentTextAtom({ url: decodedUrl.url, ranged: true })
+      : NO_DECODED_TEXT,
+  );
+  const decoded = AsyncResult.getOrElse(decodedResult, () => null);
+  const file =
+    AsyncResult.getOrElse(fileResult, () => null) ??
+    (decoded === null ? null : { contents: decoded.text, truncated: decoded.truncated });
   const delimiter = filePreviewDelimiter({ name: path });
   const table =
     file && delimiter
@@ -300,14 +323,15 @@ function TextFile(
   const fileDirectory = separator > 0 ? absolutePath.slice(0, separator) : cwd;
 
   const fileError =
-    fileResult._tag === "Failure"
-      ? (() => {
-          const error = Cause.squash(fileResult.cause);
-          return isProjectReadFileError(error) && error.failure === "binary_file"
+    fileResult._tag !== "Failure"
+      ? null
+      : !binaryFile
+        ? formatQueryError(fileResult.cause)
+        : decodedResult._tag === "Failure"
+          ? formatQueryError(decodedResult.cause)
+          : decodedUrl._tag === "Failure"
             ? m(msg("This file contains binary data and cannot be shown as text."))
-            : formatQueryError(fileResult.cause);
-        })()
-      : null;
+            : null;
 
   const menu: MenuItem[] = [
     ...(hasRenderedView
