@@ -23147,5 +23147,7 @@
   "cae9a2562d292fb2": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
-  "7fb949a3145125c8": "Wird gekoppelt…"
+  "7fb949a3145125c8": "Wird gekoppelt…",
+  "9ad97fbb0ee8a881": [["loaded"], " von ", ["total"], " (", ["percent"], " %)"],
+  "ccf3d22ca3741ee1": [["loaded"], " empfangen"]
 }

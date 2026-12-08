@@ -22921,5 +22921,7 @@
   "cae9a2562d292fb2": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
-  "7fb949a3145125c8": "Parkopplar…"
+  "7fb949a3145125c8": "Parkopplar…",
+  "9ad97fbb0ee8a881": [["loaded"], " av ", ["total"], " (", ["percent"], " %)"],
+  "ccf3d22ca3741ee1": [["loaded"], " mottaget"]
 }
