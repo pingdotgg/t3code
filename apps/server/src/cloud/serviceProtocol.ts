@@ -12,6 +12,8 @@ export const isSupportedLauncherProtocol = (
 ): protocol is SupportedLauncherProtocol =>
   protocol === 3 || protocol === SERVICE_LAUNCHER_PROTOCOL;
 export const SERVICE_LAUNCHER_CONTEXT_ENV = "T3_SERVICE_LAUNCHER_CONTEXT";
+/** Says MALLOC_ARENA_MAX is the launcher's default, which the server keeps from its own children. */
+export const SERVICE_ARENA_DEFAULT_ENV = "T3_SERVICE_ARENA_DEFAULT";
 export const SERVICE_ENV_FILE = "service.env";
 export const SERVICE_STATE_FILE = "service-state.json";
 /** Set by the unit or launch agent to its own file name, so the launcher can

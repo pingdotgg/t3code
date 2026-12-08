@@ -47,6 +47,11 @@ export class ProviderHost extends Context.Service<
     readonly shouldRunBackgroundWork: (scope: BackgroundScope) => Effect.Effect<boolean>;
     /** Completes once server startup finishes; first provider checks wait for it. */
     readonly awaitServerReady?: Effect.Effect<void>;
+    /**
+     * Runs a status check in one of the host's few shared slots. Every instance checks on the
+     * same events, and that many provider CLIs starting at once slow each other into timeouts.
+     */
+    readonly limitStatusCheck?: <A, E, R>(check: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
     /** Absolute attachment path, or null if the ID does not resolve inside attachmentsDir. */
     readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;

@@ -4,6 +4,7 @@ import * as NodeModule from "node:module";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
+import { SERVICE_ARENA_DEFAULT_ENV } from "./cloud/serviceProtocol.ts";
 import { isEntrypoint } from "./entrypoint.ts";
 
 // Loads the CLI outside the launcher's module graph. Packaged builds embed it as a raw asset.
@@ -59,6 +60,13 @@ if (
     try {
       NodeFS.writeFileSync("/proc/self/comm", "t3");
     } catch {}
+  }
+
+  // The service launcher's arena cap is for this process, which has already read it. Agents and
+  // terminals keep the allocator they would have had.
+  if (process.env[SERVICE_ARENA_DEFAULT_ENV] !== undefined) {
+    delete process.env[SERVICE_ARENA_DEFAULT_ENV];
+    delete process.env.MALLOC_ARENA_MAX;
   }
 
   // Logs go to stdout and stderr, which may be a closed desktop launcher pipe or a log file on

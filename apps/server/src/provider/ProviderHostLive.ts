@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -16,6 +17,9 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DocumentText from "./DocumentText.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
+
+// A check mostly waits on a provider CLI starting up, which takes about a CPU for half a second.
+const STATUS_CHECK_CONCURRENCY = 4;
 
 export const layer = Layer.effect(
   ProviderHost.ProviderHost,
@@ -38,7 +42,9 @@ export const layer = Layer.effect(
       onNone: () => Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
       onSome: (service) => service.current,
     });
+    const statusChecks = yield* Semaphore.make(STATUS_CHECK_CONCURRENCY);
     return ProviderHost.ProviderHost.of({
+      limitStatusCheck: statusChecks.withPermits(1),
       compatibility: Effect.fn("ProviderHost.compatibility")(function* (driver, version) {
         return ModelManifest.providerCompatibility(yield* currentManifest, driver, version);
       }),

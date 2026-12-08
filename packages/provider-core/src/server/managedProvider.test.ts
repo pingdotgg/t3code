@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -101,6 +102,7 @@ function layerProviderHost(input: {
   readonly runBackgroundWork: boolean;
   readonly settings?: Pick<ProviderHost.ProviderHost["Service"], "settings">["settings"];
   readonly awaitServerReady?: Effect.Effect<void>;
+  readonly limitStatusCheck?: ProviderHost.ProviderHost["Service"]["limitStatusCheck"];
 }) {
   return Layer.succeed(
     ProviderHost.ProviderHost,
@@ -121,6 +123,7 @@ function layerProviderHost(input: {
       },
       shouldRunBackgroundWork: () => Effect.succeed(input.runBackgroundWork),
       ...(input.awaitServerReady ? { awaitServerReady: input.awaitServerReady } : {}),
+      ...(input.limitStatusCheck ? { limitStatusCheck: input.limitStatusCheck } : {}),
       resolveAttachmentPath: () => null,
       credentials: () => Effect.die("unused"),
     }),
@@ -222,6 +225,49 @@ describe("makeManagedServerProvider", () => {
             layerProviderHost({
               runBackgroundWork: false,
               awaitServerReady: Deferred.await(serverReady),
+            }),
+            TestClock.layer(),
+          ),
+        ),
+      );
+    }),
+  );
+
+  it.effect("starts a provider check only once the host has a free slot", () =>
+    Effect.gen(function* () {
+      const slots = yield* Semaphore.make(1);
+      const started = yield* Queue.unbounded<string>();
+      const finish = yield* Deferred.make<void>();
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          for (const name of ["first", "second"]) {
+            yield* makeManagedServerProvider<TestSettings>({
+              resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+              getSettings: Effect.succeed({ enabled: true }),
+              streamSettings: Stream.empty,
+              haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+              initialSnapshot: () => Effect.succeed(initialSnapshot),
+              checkProvider: Queue.offer(started, name).pipe(
+                Effect.andThen(Deferred.await(finish)),
+                Effect.as(refreshedSnapshot),
+              ),
+              refreshInterval: "1 hour",
+            });
+          }
+
+          const running = yield* Queue.take(started);
+          yield* TestClock.adjust("10 seconds");
+          assert.strictEqual(yield* Queue.size(started), 0);
+
+          yield* Deferred.succeed(finish, undefined);
+          assert.notStrictEqual(yield* Queue.take(started), running);
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerProviderHost({
+              runBackgroundWork: false,
+              limitStatusCheck: slots.withPermits(1),
             }),
             TestClock.layer(),
           ),
