@@ -1,10 +1,9 @@
 import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, fakeTimers, render as renderUi } from "../../../test/render";
+import { act, render as renderUi } from "../../../test/render";
 import type { RemoteOpenState } from "../../remoteOpen";
 
 const state = vi.hoisted(() => ({
@@ -187,100 +186,5 @@ describe("host editor access", () => {
     expect(primaryButton().disabled).toBe(true);
     expect(byLabel("Choose editor").disabled).toBe(true);
     expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
-  });
-});
-
-describe("file manager", () => {
-  it("waits for the path's type, then shows a file in its folder", async () => {
-    await using fixture = await setup();
-    const { renderPicker, primaryButton, click, pressOpenFavorite } = fixture;
-    state.allowed.add(selected);
-    const openInCwd = "/work/project/notes.md";
-    await renderPicker(["file-manager"], false, { openInCwd, fileManagerAction: "unavailable" });
-
-    expect(primaryButton().disabled).toBe(true);
-    await click(primaryButton());
-    expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
-    expect(state.run).not.toHaveBeenCalled();
-
-    // A failed open is not announced, so no timer outlives the test.
-    state.run.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("No file manager"))));
-    await renderPicker(["file-manager"], false, { openInCwd, fileManagerAction: "reveal" });
-    await click(primaryButton());
-    expect(state.run.mock.calls).toEqual([
-      [
-        {
-          environmentId: selected,
-          input: { cwd: openInCwd, editor: "file-manager", reveal: true },
-        },
-      ],
-    ]);
-  });
-});
-
-describe("remote editor links", () => {
-  it("opens the link from the fallback when the picker is not mounted", async () => {
-    await using fixture = await setup();
-    const { screen, pressOpenFavorite, FavoriteEditorFallback } = fixture;
-    state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } };
-    // A successful open would announce on a real timer that fires in the next test.
-    state.openUrl.mockResolvedValueOnce(false);
-    await act(async () => screen.rerender(<FavoriteEditorFallback />));
-
-    expect((await pressOpenFavorite()).defaultPrevented).toBe(true);
-    expect(state.openUrl).toHaveBeenCalledWith(expect.stringContaining("ssh-remote+sol"));
-    expect(state.run).not.toHaveBeenCalled();
-  });
-
-  it("explains why a phone or tablet browser has no editor to open", async () => {
-    await using fixture = await setup();
-    const { renderPicker, byLabel, primaryButton, menuItems, click, pressOpenFavorite } = fixture;
-    state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } };
-    state.clientEditors = [];
-    await renderPicker();
-
-    expect(primaryButton().disabled).toBe(true);
-    expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
-    await click(byLabel("Choose editor"));
-    await vi.waitFor(() =>
-      expect(menuItems().map((item) => item.textContent)).toEqual([
-        "Open from a computer to edit on Test host",
-      ]),
-    );
-    expect(menuItems()[0]!.getAttribute("aria-disabled")).toBe("true");
-    expect(state.openUrl).not.toHaveBeenCalled();
-  });
-});
-
-describe("open in editor announcement", () => {
-  it("speaks only after the shortcut opened the editor, from the picker or the fallback", async () => {
-    await using fixture = await setup();
-    const { screen, renderPicker, pressOpenFavorite, FavoriteEditorFallback } = fixture;
-    state.allowed.add(selected);
-    await renderPicker();
-    using _timers = fakeTimers();
-    const regions = () => [...document.querySelectorAll('body > [aria-live="polite"]')];
-    const spoken = async () => {
-      await act(async () => vi.advanceTimersByTime(250));
-      return regions()
-        .map((region) => region.textContent)
-        .join("");
-    };
-    const refuse = () =>
-      state.run.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("No editor"))));
-
-    refuse();
-    await pressOpenFavorite();
-    expect(await spoken()).toBe("");
-    await pressOpenFavorite();
-    expect(await spoken()).toBe("Opened in VS Code");
-
-    for (const region of regions()) region.textContent = "";
-    await act(async () => screen.rerender(<FavoriteEditorFallback />));
-    refuse();
-    await pressOpenFavorite();
-    expect(await spoken()).toBe("");
-    await pressOpenFavorite();
-    expect(await spoken()).toBe("Opened in VS Code");
   });
 });

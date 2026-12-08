@@ -2,6 +2,7 @@
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
@@ -22,6 +23,7 @@ export interface PreviewStreamControl {
   readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
   readonly generation: number;
   readonly dialog: null | {
+    readonly dialogId?: string;
     readonly type: string;
     readonly message: string;
     readonly defaultValue: string;
@@ -54,6 +56,7 @@ const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["d
     typeof value.message === "string" &&
     "defaultValue" in value &&
     typeof value.defaultValue === "string" &&
+    (!("dialogId" in value) || typeof value.dialogId === "string") &&
     (!("authChallengeId" in value) || typeof value.authChallengeId === "string"));
 
 /** Coordinates are page CSS px. */
@@ -217,6 +220,8 @@ export interface PreviewStreamTarget {
   readonly maxHeight: number;
   /** Passive viewers reduce their own access, including automatic control grants. */
   readonly interactive?: boolean;
+  /** Starts with frame streaming paused while keeping viewer presence attached. */
+  readonly paused?: boolean;
 }
 
 export interface PreviewStreamEvents {
@@ -236,26 +241,35 @@ export interface PreviewStreamEvents {
   readonly onUnauthorized: () => void;
   readonly onGone?: () => void;
   readonly onHostSetup?: (setup: PreviewStreamHostSetup) => void;
+  /** The server's browser cannot start; `reason` says why. */
+  readonly onUnavailable?: (reason: string) => void;
 }
 
 export interface PreviewStreamClient {
   readonly send: (input: PreviewStreamInput) => boolean;
+  readonly setPaused: (paused: boolean) => void;
   readonly stop: () => void;
 }
 
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
+const PAUSE_MESSAGE = JSON.stringify({ type: "pause" });
+const RESUME_MESSAGE = JSON.stringify({ type: "resume" });
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
   events: PreviewStreamEvents,
 ): PreviewStreamClient {
-  const query = new URLSearchParams({
-    threadId: target.threadId,
-    tabId: target.tabId,
-    maxWidth: String(Math.max(1, Math.round(target.maxWidth))),
-    maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
-  });
-  if (target.interactive === false) query.set("interactive", "false");
-  const url = withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
+  let paused = target.paused === true;
+  const streamUrl = () => {
+    const query = new URLSearchParams({
+      threadId: target.threadId,
+      tabId: target.tabId,
+      maxWidth: String(Math.max(1, Math.round(target.maxWidth))),
+      maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
+    });
+    if (target.interactive === false) query.set("interactive", "false");
+    if (paused) query.set("paused", "true");
+    return withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
+  };
   let stopped = false;
   let socket: WebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -263,6 +277,8 @@ export function createPreviewStreamClient(
   let control: PreviewStreamControl | null = null;
   let fileChooser: string | null = null;
   let selectMenu: string | null = null;
+  // Older servers ignore pause; their latest frame paints on resume so an idle page is not stale.
+  let pausedFrame: ArrayBuffer | null = null;
 
   // The server re-offers a picker still open, under a new id, when this viewer reattaches.
   const withdrawFileChooser = () => {
@@ -279,14 +295,17 @@ export function createPreviewStreamClient(
 
   const connect = () => {
     if (stopped) return;
-    const ws = new WebSocket(url);
+    const connectedPaused = paused;
+    const ws = new WebSocket(streamUrl());
     ws.binaryType = "arraybuffer";
     socket = ws;
     let opened = false;
     let hostSetup: PreviewStreamHostSetup | null = null;
+    let unavailable: string | null = null;
     ws.addEventListener("open", () => {
       if (socket !== ws) return;
       opened = true;
+      if (paused !== connectedPaused) ws.send(paused ? PAUSE_MESSAGE : RESUME_MESSAGE);
       events.onConnectedChange(true);
     });
     ws.addEventListener("message", (event) => {
@@ -294,7 +313,10 @@ export function createPreviewStreamClient(
       if (event.data instanceof ArrayBuffer) {
         failures = 0;
         ws.send(ACK_MESSAGE);
-        events.onFrame(event.data);
+        // An empty message is the server timing the link by its ack.
+        if (event.data.byteLength === 0) return;
+        if (paused) pausedFrame = event.data;
+        else events.onFrame(event.data);
         return;
       }
       if (typeof event.data !== "string") return;
@@ -327,9 +349,12 @@ export function createPreviewStreamClient(
         tabId,
         options,
         selectedIndex,
+        message: reason,
       } = message as Record<string, unknown>;
       if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
+      } else if (type === "unavailable" && typeof reason === "string") {
+        unavailable = reason;
       } else if (
         type === "fileChooser" &&
         typeof id === "string" &&
@@ -418,6 +443,7 @@ export function createPreviewStreamClient(
       if (socket !== ws) return;
       socket = null;
       control = null;
+      pausedFrame = null;
       withdrawFileChooser();
       withdrawSelectMenu();
       if (opened) events.onConnectedChange(false);
@@ -430,6 +456,11 @@ export function createPreviewStreamClient(
       if (event.code === PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE) {
         stopped = true;
         events.onHostSetup?.(hostSetup ?? decodeHostSetup(event.reason));
+        return;
+      }
+      if (event.code === PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE) {
+        stopped = true;
+        events.onUnavailable?.(unavailable ?? event.reason);
         return;
       }
       // Rejected upgrades surface as 1006 before open for both cookies and tickets.
@@ -453,12 +484,23 @@ export function createPreviewStreamClient(
       socket.send(JSON.stringify(input));
       return true;
     },
+    setPaused: (nextPaused) => {
+      if (stopped || paused === nextPaused) return;
+      paused = nextPaused;
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(nextPaused ? PAUSE_MESSAGE : RESUME_MESSAGE);
+      }
+      const frame = pausedFrame;
+      pausedFrame = null;
+      if (!nextPaused && frame) events.onFrame(frame);
+    },
     stop: () => {
       stopped = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
       const ws = socket;
       socket = null;
       control = null;
+      pausedFrame = null;
       withdrawFileChooser();
       withdrawSelectMenu();
       ws?.close();
