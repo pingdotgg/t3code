@@ -326,6 +326,22 @@
   "4bf9a0873b2618c8": [["machine"], " wird geprüft…"],
   "5a2706142f66dcab": [["machine"], " kann diesen Thread nicht mehr übernehmen."],
   "8dfead3c3cd6c294": ["Wähle ein Projekt auf ", ["machine"], "."],
+  "c61b2a37cfab50ee": "Beantworte zuerst die Anfrage des Agenten, diesen Thread zu verschieben.",
+  "9e6a8bbcdda1e063": ["Ein Umzug nach ", ["machine"], " wartet bereits."],
+  "78349fbf7367875f": "Verwirf zuerst den Hinweis zur fehlgeschlagenen Verschiebung.",
+  "fef001af6be403b4": ["Diese App darf auf ", ["machine"], " keine Threads verschieben."],
+  "d319d23e67468719": "Diese Maschinen konnten nicht verknüpft werden. Versuche es erneut.",
+  "903dd0af9be69c75": ["Keine Adresse erreicht ", ["machine"], "."],
+  "380320b1296dc6f1": "Die Verknüpfung wurde unterbrochen.",
+  "1ba1efcf8735fb92": [
+    "Eine Verknüpfung von ",
+    ["source"],
+    " zu ",
+    ["machine"],
+    " ist geblieben. Entferne sie unter Einstellungen → Verbindungen auf ",
+    ["source"],
+    "."
+  ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " an"],
   "c3ebf54d06929c29": [["label"], " aus"],
@@ -11661,22 +11677,6 @@
   "da42facd035a4101": "Der Download aus der Quelle ist fehlgeschlagen.",
   "0eb20c05c6f7254f": "Das Limit für Anhänge ist erreicht.",
   "ee0fa654072fd5eb": "Der Entwurf hat diesen Anhang abgelehnt (Duplikat oder Limit für Anhänge erreicht).",
-  "c61b2a37cfab50ee": "Beantworte zuerst die Anfrage des Agenten, diesen Thread zu verschieben.",
-  "9e6a8bbcdda1e063": ["Ein Umzug nach ", ["machine"], " wartet bereits."],
-  "78349fbf7367875f": "Verwirf zuerst den Hinweis zur fehlgeschlagenen Verschiebung.",
-  "fef001af6be403b4": ["Diese App darf auf ", ["machine"], " keine Threads verschieben."],
-  "d319d23e67468719": "Diese Maschinen konnten nicht verknüpft werden. Versuche es erneut.",
-  "903dd0af9be69c75": ["Keine Adresse erreicht ", ["machine"], "."],
-  "380320b1296dc6f1": "Die Verknüpfung wurde unterbrochen.",
-  "1ba1efcf8735fb92": [
-    "Eine Verknüpfung von ",
-    ["source"],
-    " zu ",
-    ["machine"],
-    " ist geblieben. Entferne sie unter Einstellungen → Verbindungen auf ",
-    ["source"],
-    "."
-  ],
   "e9f37ac3272f33db": ["Beim nächsten Senden zu ", ["machine"], " wechseln"],
   "9033baaf8b679754": ["Kein Projekt auf ", ["machine"], " hat dieses Repository."],
   "3bb403727623f546": [["machine"], " verwenden"],
@@ -17424,8 +17424,8 @@
     },
     ". Beim Ausschalten werden alle Gastlinks beendet."
   ],
-  "bff0033ea41eb38e": [
-    "Lass Agenten hier auf deinen anderen Rechnern arbeiten und deren Agenten hier. Schalte es für jeden Rechner ein und verknüpfe sie dann unter",
+  "b549ec3f9b40ee13": [
+    "Lass Agenten hier auf deinen anderen Rechnern arbeiten und deren Agenten hier. Standardmäßig an; verknüpfe Rechner unter",
     " ",
     {
       "t": "Link",

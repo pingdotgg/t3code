@@ -298,6 +298,22 @@
   "4bf9a0873b2618c8": ["Checking ", ["machine"], "…"],
   "5a2706142f66dcab": [["machine"], " can no longer take this thread."],
   "8dfead3c3cd6c294": ["Choose a project on ", ["machine"], "."],
+  "c61b2a37cfab50ee": "Answer the agent's request to move this thread first.",
+  "9e6a8bbcdda1e063": ["A move to ", ["machine"], " is already waiting."],
+  "78349fbf7367875f": "Dismiss the notice of the move that failed first.",
+  "fef001af6be403b4": ["This app may not move threads on ", ["machine"], "."],
+  "d319d23e67468719": "Could not link these machines. Try again.",
+  "903dd0af9be69c75": ["No address reaches ", ["machine"], "."],
+  "380320b1296dc6f1": "Linking was interrupted.",
+  "1ba1efcf8735fb92": [
+    "A link from ",
+    ["source"],
+    " to ",
+    ["machine"],
+    " was left. Remove it in Settings → Connections on ",
+    ["source"],
+    "."
+  ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " On"],
   "c3ebf54d06929c29": [["label"], " Off"],
@@ -11365,22 +11381,6 @@
   "da42facd035a4101": "Downloading it from the source failed.",
   "0eb20c05c6f7254f": "The attachment limit has been reached.",
   "ee0fa654072fd5eb": "The draft rejected this attachment (duplicate or attachment limit reached).",
-  "c61b2a37cfab50ee": "Answer the agent's request to move this thread first.",
-  "9e6a8bbcdda1e063": ["A move to ", ["machine"], " is already waiting."],
-  "78349fbf7367875f": "Dismiss the notice of the move that failed first.",
-  "fef001af6be403b4": ["This app may not move threads on ", ["machine"], "."],
-  "d319d23e67468719": "Could not link these machines. Try again.",
-  "903dd0af9be69c75": ["No address reaches ", ["machine"], "."],
-  "380320b1296dc6f1": "Linking was interrupted.",
-  "1ba1efcf8735fb92": [
-    "A link from ",
-    ["source"],
-    " to ",
-    ["machine"],
-    " was left. Remove it in Settings → Connections on ",
-    ["source"],
-    "."
-  ],
   "e9f37ac3272f33db": ["Move to ", ["machine"], " on next send"],
   "9033baaf8b679754": ["No project on ", ["machine"], " has this repository."],
   "3bb403727623f546": ["Use ", ["machine"]],
@@ -17146,8 +17146,8 @@
     },
     ". Turning it off stops every guest link."
   ],
-  "bff0033ea41eb38e": [
-    "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in",
+  "b549ec3f9b40ee13": [
+    "Let agents here work on your other machines, and theirs here. On by default; link machines in",
     " ",
     {
       "t": "Link",

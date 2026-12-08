@@ -84,6 +84,7 @@ import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationMessage } from "./pending-thread-creation";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
+import type { ComposerMachinePick } from "../features/threads/useComposerMachinePick";
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentUploadsAtom,
@@ -227,6 +228,11 @@ export function useThreadDraftForThread(input: {
 
 export function useThreadComposerState(input: {
   readonly workspaceMissing?: boolean;
+  /** A machine held for this thread's next message, which then moves the thread there. */
+  readonly machinePick?: Pick<
+    ComposerMachinePick,
+    "held" | "blockReason" | "blockReasonNow" | "strandedThreadReason" | "moveWithMessage"
+  > | null;
   /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
   readonly startSideChat: (
     source: ScopedThreadRef,
@@ -834,6 +840,114 @@ export function useThreadComposerState(input: {
         },
         m,
       );
+      return null;
+    }
+
+    // A held machine pick turns the next message turn into the move; answers, approval
+    // redirects, queued edits, `/clear`, `/side` and `/feedback` stay here.
+    const machinePick = input.machinePick ?? null;
+    if (beforeDispatch === undefined && machinePick?.held != null) {
+      const pick = machinePick.held;
+      const reason = machinePick.blockReason === null ? null : await machinePick.blockReasonNow();
+      if (reason !== null) {
+        setThreadComposerError(threadKey, reason);
+        return null;
+      }
+      const current = getComposerDraftSnapshot(threadKey);
+      if (
+        current.machinePick?.environmentId !== pick.environmentId ||
+        current.machinePick.projectId !== pick.projectId
+      ) {
+        // The reason asked about was for a pick that is gone.
+        return null;
+      }
+      if (
+        current.text !== draft.text ||
+        current.attachments.length !== attachments.length ||
+        current.attachments.some((attachment, index) => attachment.id !== attachments[index]?.id)
+      ) {
+        setThreadComposerError(
+          threadKey,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        return null;
+      }
+      // A message that moves the thread is read there, so its thread chips are checked there.
+      const stranded = machinePick.strandedThreadReason(draft.text, draft.context?.records ?? []);
+      if (stranded !== null) {
+        Dialog.alert(m(msg("Attached thread is on another machine")), stranded);
+        return null;
+      }
+      onWillEnqueue?.();
+      clearThreadComposerError(threadKey);
+      // Cleared at send so nothing in it can change mid-move; the holds keep the local files
+      // until the move has them or the draft has them back.
+      const fileHolds = attachments
+        .filter(isFileBackedComposerAttachment)
+        .map(retainComposerAttachmentFileForPreview);
+      clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
+      const messageId = MessageId.make(makeQueuedMessageMetadata().messageId);
+      const moved = await settlePromise(async () => {
+        const prepared = await Effect.runPromise(
+          prepareTurnAttachments({
+            environmentId: thread.environmentId,
+            attachments,
+            supportsImageUploads: true,
+            uploadAttachment: (attachment) =>
+              uploadComposerAttachmentShared(thread.environmentId, attachment),
+          }),
+        );
+        // Every attachment is uploaded here first; the move carries the uploads on with it.
+        const uploaded =
+          prepared.status === "ready"
+            ? prepared.attachments.flatMap((attachment) =>
+                "dataUrl" in attachment ? [] : [attachment],
+              )
+            : [];
+        if (prepared.status !== "ready" || uploaded.length !== prepared.attachments.length) {
+          return { outcome: "failed" as const, reason: m(msg("The thread could not be moved.")) };
+        }
+        const content = serializeComposerMessageForServer(
+          restoreAttachmentOnlyBootstrapPrompt(text, prepared.attachments.length > 0),
+          uploadedComposerContext(draft.context, attachments, prepared.attachments),
+        );
+        return machinePick.moveWithMessage(
+          {
+            messageId,
+            text: content.text,
+            attachments: uploaded,
+            ...(content.context === undefined ? {} : { context: content.context }),
+            modelSelection,
+          },
+          {
+            runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          },
+        );
+      });
+      for (const release of fileHolds) release();
+      const outcome = AsyncResult.isSuccess(moved)
+        ? moved.value
+        : {
+            outcome: "failed" as const,
+            reason:
+              errorDisplayMessage(squashAtomCommandFailure(moved), m) ??
+              m(msg("The thread could not be moved.")),
+          };
+      // The server has the message: it runs on the other machine, or a failed move keeps it for
+      // desktop or web. Either way it never shows in this thread, so nothing anchors to it here.
+      if (outcome.outcome !== "failed") {
+        scheduleUnusedComposerAttachmentCleanup(attachments);
+        return null;
+      }
+      // Nothing went, so the whole message comes back, with uncapped append for its attachments.
+      await mergeComposerDraftContent(threadKey, {
+        text: draft.text,
+        context: draft.context,
+        attachments: [],
+      }).catch(() => undefined);
+      appendComposerDraftAttachments(threadKey, attachments, { restore: true });
+      setThreadComposerError(threadKey, outcome.reason);
       return null;
     }
 

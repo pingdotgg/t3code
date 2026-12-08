@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { createThreadHandoffEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentServerConfigsAtom } from "./server";
@@ -18,3 +19,9 @@ export function useCanMoveThreads(environmentId: EnvironmentId | null): boolean 
       offersLinkedEnvironments(environmentId === null ? undefined : configs.get(environmentId)),
   );
 }
+
+/** Failed moves whose notice the user closed. The thread keeps the failure until it moves again. */
+export const dismissedThreadHandoffsAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("thread-handoff:dismissed"),
+);

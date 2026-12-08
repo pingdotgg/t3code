@@ -1029,6 +1029,24 @@ it("a failed move's message comes back on a device that did not send it, beside 
   ).toBeUndefined();
 });
 
+it("the machine chip is the composer's one machine control, just before the model picker", async () => {
+  const thread = threadWithHistory("thread-machine-footer", 1);
+  using _environment = installFakeEnvironment([thread], MOVES);
+  using _machines = linkedMachines();
+  await using _app = await openThread(thread.id, "Answer 0 for thread-machine-footer.");
+  const chip = page.getByRole("combobox", { name: "Run on" });
+  await expect.element(chip).toBeVisible();
+  const footer = document.querySelector('[data-chat-composer-footer-controls="true"]');
+  const model = footer?.querySelector('[data-composer-shortcut~="composer.effort"]');
+  expect(footer?.contains(chip.element())).toBe(true);
+  expect(model).toBeTruthy();
+  expect(chip.element().compareDocumentPosition(model!) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  // Nothing under the composer names the machine a second time.
+  expect(document.querySelectorAll('[data-composer-shortcut~="composer.host"]')).toHaveLength(1);
+});
+
 it("Keep it here and picking this machine both clear the pick", async () => {
   const thread = threadWithHistory("thread-machine-keep", 1);
   using _environment = installFakeEnvironment([thread], MOVES);

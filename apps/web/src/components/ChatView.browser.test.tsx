@@ -983,6 +983,29 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
+it("with no other machine, the composer names the thread's machine without offering a choice", async () => {
+  const thread = threadWithHistory("one-machine", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("Answer 0 for one-machine.")).toBeVisible();
+  const footer = page.elementLocator(
+    document.querySelector('[data-chat-composer-footer-controls="true"]')!,
+  );
+  await expect.element(footer.getByText("Render scenarios")).toBeVisible();
+  await expect.element(page.getByRole("combobox", { name: "Run on" })).not.toBeInTheDocument();
+});
+
 it("opening a thread or returning to the window on a touch tablet does not focus the composer", async () => {
   const realMatchMedia = window.matchMedia.bind(window);
   using _touch = vi

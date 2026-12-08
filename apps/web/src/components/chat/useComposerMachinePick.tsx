@@ -1,44 +1,32 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
-  linkRequestFailureMessage,
-  offersLinkedEnvironments,
-} from "@t3tools/client-runtime/link-request";
-import {
-  failedMoveRetriedBySending,
   type HeldMachinePick,
   heldMachinePickBlockReason,
-  linkableUrls,
-  linkBothWays,
-  linkOnSendBlock,
-  linkOnSendRequest,
-  linkOnSendUndo,
+  heldPickNow,
+  heldPickUnavailableReason,
+  linkOnSendCandidates,
+  linkPickOnSend,
   type MachinePickRow,
   machinePickAvailable,
   machinePickRows,
   moveMessageTakenBack,
-  restrictedLinkBackReason,
   returnedMoveMessage,
 } from "@t3tools/client-runtime/machine-pick";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
   type EnvironmentId,
   mcpClientScopes,
   type OrchestrationV2ThreadHandoff,
-  type PeerLinkCreateResult,
   type PeerLinkSummary,
   type ProjectId,
   type ProviderInstanceId,
   type ScopedThreadRef,
   type ThreadHandoffOption,
 } from "@t3tools/contracts";
-import * as Result from "effect/Result";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -126,7 +114,6 @@ export function useComposerMachinePick(input: {
    */
   readonly handoff: OrchestrationV2ThreadHandoff | null | undefined;
 }) {
-  const gt = useGT();
   const m = useMessages();
   const threadRef = input.threadRef;
   const sourceId = threadRef?.environmentId ?? null;
@@ -321,60 +308,43 @@ export function useComposerMachinePick(input: {
               source.serverConfig?.environment.capabilities.threadMoveWithMessage === true,
           },
           linked,
-          // Linking both ways needs this device to link on each machine, and each to reach the other.
-          unlinked: candidates.map((machine) => ({
-            environmentId: machine.environmentId,
-            label: machine.label,
-            machine: machine.machine,
-            blocked: linkOnSendBlock({
-              source: {
-                linksUnlessLinked: sourceId === null || linksUnlessLinked(sourceId),
-                urls: sourceUrls,
-              },
-              target: {
-                linksUnlessLinked: linksUnlessLinked(machine.environmentId),
-                urls: machine.urls,
-              },
-              mayLink:
-                sourceId !== null &&
-                writable.has(sourceId) &&
-                writable.has(machine.environmentId) &&
-                offersLinks(sourceId) &&
-                offersLinks(machine.environmentId),
-              linkBackAccess: linkBack(machine.environmentId)?.access,
-            }),
-          })),
+          unlinked: linkOnSendCandidates({
+            candidates,
+            sourceId: source.environmentId,
+            sourceUrls,
+            linksUnlessLinked,
+            mayLink: (environmentId) =>
+              writable.has(source.environmentId) &&
+              writable.has(environmentId) &&
+              offersLinks(source.environmentId) &&
+              offersLinks(environmentId),
+            linkBackAccess: (environmentId) => linkBack(environmentId)?.access,
+          }),
           machines,
           connected,
           provider: input.provider,
           resolve: m,
         });
   const rows = rowsFor(linkedQuery.data?.options ?? null);
-  // A pick made to link on send whose machine has been linked since moves as a linked one does.
-  const heldFor = (answered: ReadonlyArray<MachinePickRow> | null): HeldMachinePick | null => {
-    const heldRow = answered?.find((row) => row.environmentId === pick?.environmentId);
-    return pick?.linksOnSend === true && heldRow !== undefined && !heldRow.linksOnSend
-      ? (({ linksOnSend: _linksOnSend, ...linked }) => linked)(pick)
-      : pick;
-  };
-  const held = heldFor(rows);
+  const held = heldPickNow(pick, rows);
   const optionsError = linkedQuery.data === null ? linkedQuery.error : null;
   const sourceLabel = source?.entry.target.label ?? null;
   // Why a stored pick cannot go now, when what is blocking it is known here.
   const unavailableReason = (machine: string) =>
-    input.openMoveRequest
-      ? m(msg`Answer the agent's request to move this thread first.`)
-      : handoff?.state === "pending" || handoff?.state === "departing"
-        ? m(msg`A move to ${{ machine: handoff.label }} is already waiting.`)
-        : handoff?.state === "failed" &&
-            !failedMoveRetriedBySending(handoff) &&
-            !dismissed.has(handoff.handoffId)
-          ? m(msg`Dismiss the notice of the move that failed first.`)
-          : !canMove && sourceLabel !== null && sourceId !== null
-            ? offersLinks(sourceId)
-              ? m(msg`This app may not move threads on ${{ machine: sourceLabel }}.`)
-              : m(msg`Linked environments is off on ${{ via: sourceLabel }}`)
-            : m(msg`${{ machine }} can no longer take this thread.`);
+    heldPickUnavailableReason(
+      {
+        machine,
+        openMoveRequest: input.openMoveRequest,
+        handoff,
+        failureDismissed: handoff?.state === "failed" && dismissed.has(handoff.handoffId),
+        canMove,
+        source:
+          sourceLabel === null || sourceId === null
+            ? null
+            : { label: sourceLabel, offersLinks: offersLinks(sourceId) },
+      },
+      m,
+    );
   const blockReason =
     held === null
       ? null
@@ -394,7 +364,7 @@ export function useComposerMachinePick(input: {
     const fresh = await readOptions(optionsTarget);
     if (fresh._tag === "Failure") return formatEnvironmentQueryError(fresh.cause, m);
     const freshRows = rowsFor(fresh.value.options);
-    const freshHeld = heldFor(freshRows);
+    const freshHeld = heldPickNow(pick, freshRows);
     return freshHeld === null ? null : heldMachinePickBlockReason(freshHeld, freshRows, m);
   };
 
@@ -421,59 +391,16 @@ export function useComposerMachinePick(input: {
   /** Links both machines with full access when the pick needs it; resolves to why not, or null. */
   const linkBeforeSend = async (): Promise<string | null> => {
     if (held === null || held.linksOnSend !== true || sourceId === null) return null;
-    // Linking reads and writes on both machines, so it needs this app connected to each.
-    const there = linkable.find(
-      (machine) => machine.environmentId === held.environmentId && machine.connected,
-    );
-    if (there === undefined) return gt`${{ machine: held.label }} can no longer take this thread.`;
-    const couldNotLink = gt`Could not link these machines. Try again.`;
-    const failureMessage = (failure: unknown) =>
-      typeof failure === "object" &&
-      failure !== null &&
-      "_tag" in failure &&
-      failure._tag === "PeerPairingCodeError"
-        ? "reason" in failure && failure.reason === "not_allowed"
-          ? gt`This device cannot link these machines.`
-          : couldNotLink
-        : linkRequestFailureMessage(failure, m, couldNotLink);
-    /** Links `from` to `to` unless `from` already links there; the link, or why not. */
-    const linkOnce = async (
-      from: EnvironmentId,
-      to: { environmentId: EnvironmentId; label: string; urls: ReadonlyArray<string> },
-    ): Promise<(PeerLinkCreateResult & { readonly alreadyLinked: boolean }) | string> => {
-      const noAddress = gt`No address reaches ${{ machine: to.label }}.`;
-      if (linkableUrls(to.urls).length === 0) return noAddress;
-      const code = await mintPairingCodeOn(to.environmentId, "full-access");
-      if (Result.isFailure(code)) return failureMessage(code.failure);
-      const request = linkOnSendRequest(to, code.success);
-      if (request === null) return noAddress;
-      const linked = await link({ environmentId: from, input: request });
-      if (linked._tag === "Success") {
-        return { ...linked.value, alreadyLinked: linked.value.alreadyLinked === true };
-      }
-      return isAtomCommandInterrupted(linked)
-        ? gt`Linking was interrupted.`
-        : failureMessage(squashAtomCommandFailure(linked));
-    };
-    const source = sourceLabel ?? "";
-    // Both ways before anything moves, so the thread can come home the same way.
-    const failure = await linkBothWays({
-      linkThere: () => linkOnce(sourceId, there),
-      linkBack: () =>
-        linkOnce(held.environmentId, {
-          environmentId: sourceId,
-          label: source,
-          urls: sourceUrls,
-        }),
-      restrictedThere: restrictedLinkBackReason({ source: held.label, machine: source }, m),
-      restrictedBack: restrictedLinkBackReason({ source, machine: held.label }, m),
-      unlinkThere: (made) =>
-        unlink({
-          environmentId: sourceId,
-          input: linkOnSendUndo(held.environmentId, made),
-        }).then((result) => result._tag === "Success" && result.value.removed),
-      leftThere: (linkBackFailure) =>
-        `${linkBackFailure} ${gt`A link from ${{ source }} to ${{ machine: held.label }} was left. Remove it in Settings → Connections on ${{ source }}.`}`,
+    const failure = await linkPickOnSend({
+      pick: held,
+      source: { environmentId: sourceId, label: sourceLabel ?? "", urls: sourceUrls },
+      there: linkable.find(
+        (machine) => machine.environmentId === held.environmentId && machine.connected,
+      ),
+      mintCode: (environmentId) => mintPairingCodeOn(environmentId, "full-access"),
+      link: (environmentId, request) => link({ environmentId, input: request }),
+      unlink: (environmentId, request) => unlink({ environmentId, input: request }),
+      resolve: m,
     });
     askAgain();
     return failure;

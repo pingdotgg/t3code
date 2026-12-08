@@ -52,7 +52,7 @@ export function SettingsLabsRouteScreen() {
           icon="link"
           capability="peerLinks"
           setting="linkedEnvironmentsEnabled"
-          description={gt`Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.`}
+          description={gt`Let agents on a machine work on your other machines, and theirs on it. On by default. While off, nothing new starts over a link; running tasks finish.`}
         />
         <MachineBetaSection
           title={gt`Fast worktree checkout`}

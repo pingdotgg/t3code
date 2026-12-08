@@ -324,6 +324,22 @@
   "4bf9a0873b2618c8": ["Verificando ", ["machine"], "…"],
   "5a2706142f66dcab": [["machine"], " não pode mais receber esta conversa."],
   "8dfead3c3cd6c294": ["Escolha um projeto em ", ["machine"], "."],
+  "c61b2a37cfab50ee": "Primeiro responda ao pedido do agente para mover esta conversa.",
+  "9e6a8bbcdda1e063": ["Uma mudança para ", ["machine"], " já está aguardando."],
+  "78349fbf7367875f": "Primeiro dispense o aviso da mudança que falhou.",
+  "fef001af6be403b4": ["Este app não tem permissão para mover conversas em ", ["machine"], "."],
+  "d319d23e67468719": "Não foi possível vincular estas máquinas. Tente novamente.",
+  "903dd0af9be69c75": ["Nenhum endereço alcança ", ["machine"], "."],
+  "380320b1296dc6f1": "A vinculação foi interrompida.",
+  "1ba1efcf8735fb92": [
+    "Ficou um vínculo de ",
+    ["source"],
+    " para ",
+    ["machine"],
+    ". Remova-o em Configurações → Conexões em ",
+    ["source"],
+    "."
+  ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " ativado"],
   "c3ebf54d06929c29": [["label"], " desativado"],
@@ -11578,22 +11594,6 @@
   "da42facd035a4101": "Falha ao baixá-lo da origem.",
   "0eb20c05c6f7254f": "O limite de anexos foi atingido.",
   "ee0fa654072fd5eb": "O rascunho rejeitou este anexo (duplicado ou limite de anexos atingido).",
-  "c61b2a37cfab50ee": "Primeiro responda ao pedido do agente para mover esta conversa.",
-  "9e6a8bbcdda1e063": ["Uma mudança para ", ["machine"], " já está aguardando."],
-  "78349fbf7367875f": "Primeiro dispense o aviso da mudança que falhou.",
-  "fef001af6be403b4": ["Este app não tem permissão para mover conversas em ", ["machine"], "."],
-  "d319d23e67468719": "Não foi possível vincular estas máquinas. Tente novamente.",
-  "903dd0af9be69c75": ["Nenhum endereço alcança ", ["machine"], "."],
-  "380320b1296dc6f1": "A vinculação foi interrompida.",
-  "1ba1efcf8735fb92": [
-    "Ficou um vínculo de ",
-    ["source"],
-    " para ",
-    ["machine"],
-    ". Remova-o em Configurações → Conexões em ",
-    ["source"],
-    "."
-  ],
   "e9f37ac3272f33db": ["Ir para ", ["machine"], " no próximo envio"],
   "9033baaf8b679754": ["Nenhum projeto em ", ["machine"], " tem este repositório."],
   "3bb403727623f546": ["Usar ", ["machine"]],
@@ -17388,8 +17388,8 @@
     },
     ". Desativar encerra todos os links de convidado."
   ],
-  "bff0033ea41eb38e": [
-    "Permite que os agentes daqui trabalhem nas suas outras máquinas, e os delas aqui. Ative em cada máquina e depois vincule-as em",
+  "b549ec3f9b40ee13": [
+    "Permite que os agentes daqui trabalhem nas suas outras máquinas, e os delas aqui. Ativado por padrão; vincule máquinas em",
     " ",
     {
       "t": "Link",

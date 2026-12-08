@@ -25,6 +25,8 @@ export function useHandoffProject(
   disabled: boolean,
   projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
   turnItemId?: TurnItemId,
+  /** Adding the project sets the composer's machine pick instead of moving the thread now. */
+  holdUntilSend?: { readonly linksOnSend: boolean },
 ) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -72,7 +74,11 @@ export function useHandoffProject(
                 remoteUrl,
                 repositoryTitle: source?.title,
                 repositoryName: getCloneDirectoryName(remoteUrl),
-                handoff: { ...threadRef, turnItemId },
+                handoff: {
+                  ...threadRef,
+                  turnItemId,
+                  ...(holdUntilSend === undefined ? {} : { holdUntilSend }),
+                },
               }),
             )
         : undefined,

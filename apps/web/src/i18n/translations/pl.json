@@ -331,6 +331,22 @@
   "4bf9a0873b2618c8": ["Sprawdzanie ", ["machine"], "…"],
   "5a2706142f66dcab": [["machine"], " nie może już przejąć tego wątku."],
   "8dfead3c3cd6c294": ["Wybierz projekt na ", ["machine"], "."],
+  "c61b2a37cfab50ee": "Najpierw odpowiedz na prośbę agenta o przeniesienie tego wątku.",
+  "9e6a8bbcdda1e063": ["Przeniesienie na ", ["machine"], " już czeka."],
+  "78349fbf7367875f": "Najpierw odrzuć powiadomienie o nieudanym przeniesieniu.",
+  "fef001af6be403b4": ["Ta aplikacja nie może przenosić wątków na ", ["machine"], "."],
+  "d319d23e67468719": "Nie udało się połączyć tych maszyn. Spróbuj ponownie.",
+  "903dd0af9be69c75": ["Żaden adres nie prowadzi do ", ["machine"], "."],
+  "380320b1296dc6f1": "Łączenie zostało przerwane.",
+  "1ba1efcf8735fb92": [
+    "Pozostało połączenie z ",
+    ["source"],
+    " do ",
+    ["machine"],
+    ". Usuń je w Ustawienia → Połączenia na ",
+    ["source"],
+    "."
+  ],
   "ecc6d3027eee509d": "Normalny",
   "4d4fa2e9cff279f9": [["label"], ": włączone"],
   "c3ebf54d06929c29": [["label"], ": wyłączone"],
@@ -12549,22 +12565,6 @@
   "da42facd035a4101": "Nie udało się pobrać go ze źródła.",
   "0eb20c05c6f7254f": "Osiągnięto limit załączników.",
   "ee0fa654072fd5eb": "Wersja robocza odrzuciła ten załącznik (duplikat lub osiągnięto limit załączników).",
-  "c61b2a37cfab50ee": "Najpierw odpowiedz na prośbę agenta o przeniesienie tego wątku.",
-  "9e6a8bbcdda1e063": ["Przeniesienie na ", ["machine"], " już czeka."],
-  "78349fbf7367875f": "Najpierw odrzuć powiadomienie o nieudanym przeniesieniu.",
-  "fef001af6be403b4": ["Ta aplikacja nie może przenosić wątków na ", ["machine"], "."],
-  "d319d23e67468719": "Nie udało się połączyć tych maszyn. Spróbuj ponownie.",
-  "903dd0af9be69c75": ["Żaden adres nie prowadzi do ", ["machine"], "."],
-  "380320b1296dc6f1": "Łączenie zostało przerwane.",
-  "1ba1efcf8735fb92": [
-    "Pozostało połączenie z ",
-    ["source"],
-    " do ",
-    ["machine"],
-    ". Usuń je w Ustawienia → Połączenia na ",
-    ["source"],
-    "."
-  ],
   "e9f37ac3272f33db": ["Przenieś na ", ["machine"], " przy następnym wysłaniu"],
   "9033baaf8b679754": ["Żaden projekt na ", ["machine"], " nie ma tego repozytorium."],
   "3bb403727623f546": ["Użyj ", ["machine"]],
@@ -18749,8 +18749,8 @@
     },
     ". Wyłączenie kończy wszystkie linki gości."
   ],
-  "bff0033ea41eb38e": [
-    "Pozwól agentom tutaj pracować na Twoich innych komputerach i odwrotnie. Włącz to osobno na każdym komputerze, po czym powiąż je w",
+  "b549ec3f9b40ee13": [
+    "Pozwól agentom tutaj pracować na Twoich innych komputerach i odwrotnie. Domyślnie włączone; powiąż komputery w",
     " ",
     {
       "t": "Link",

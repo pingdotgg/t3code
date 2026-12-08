@@ -10,12 +10,21 @@ import type {
   PeerLinkCreateInput,
   PeerLinkCreateResult,
   PeerLinkRemoveInput,
+  PeerLinkRemoveResult,
   ProjectId,
   ProviderInstanceId,
   ScopedThreadRef,
   ThreadHandoffOption,
   ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
+import * as Result from "effect/Result";
+
+import { linkRequestFailureMessage } from "./linkRequest.ts";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "./state/runtime.ts";
 
 /**
  * A machine the composer can move a started thread to with its next message, the way it picks
@@ -142,7 +151,7 @@ export const linkOnSendUndo = (
 ): PeerLinkRemoveInput => ({ environmentId, linkedAt: made.linkedAt });
 
 /** Why an existing link between the two machines keeps them from linking on send. */
-export const restrictedLinkBackReason = (
+const restrictedLinkBackReason = (
   names: { readonly source: string; readonly machine: string },
   resolve: M = mFallback,
 ) =>
@@ -433,4 +442,164 @@ export async function linkBothWays<There extends LinkAnswer>(input: {
   // Only a link this send made is this send's to undo.
   if (back === null || there.alreadyLinked) return back;
   return (await input.unlinkThere(there).catch(() => false)) ? back : input.leftThere(back);
+}
+
+/** The pick as the machines answer it: one made to link on send whose machine linked since moves as a linked one. */
+export function heldPickNow(
+  pick: HeldMachinePick | null,
+  rows: ReadonlyArray<MachinePickRow> | null,
+): HeldMachinePick | null {
+  const row = rows?.find((candidate) => candidate.environmentId === pick?.environmentId);
+  if (pick?.linksOnSend !== true || row === undefined || row.linksOnSend) return pick;
+  const { linksOnSend: _linksOnSend, ...linked } = pick;
+  return linked;
+}
+
+/**
+ * The connected machines a pick could link on send, each with why it cannot, as `machinePickRows`
+ * takes them. Linking both ways needs this client to link on each machine, and each to reach the other.
+ */
+export function linkOnSendCandidates(input: {
+  readonly candidates: ReadonlyArray<MachinePickMachine & { readonly urls: ReadonlyArray<string> }>;
+  readonly sourceId: EnvironmentId;
+  readonly sourceUrls: ReadonlyArray<string>;
+  /** The machine decides itself whether it already links there. */
+  readonly linksUnlessLinked: (environmentId: EnvironmentId) => boolean;
+  /** This client may link on both the thread's machine and this one, and both offer links. */
+  readonly mayLink: (environmentId: EnvironmentId) => boolean;
+  readonly linkBackAccess: (environmentId: EnvironmentId) => string | undefined;
+}): ReadonlyArray<MachinePickMachine & { readonly blocked: LinkBlock | null }> {
+  return input.candidates.map((machine) => ({
+    environmentId: machine.environmentId,
+    label: machine.label,
+    machine: machine.machine,
+    blocked: linkOnSendBlock({
+      source: {
+        linksUnlessLinked: input.linksUnlessLinked(input.sourceId),
+        urls: input.sourceUrls,
+      },
+      target: {
+        linksUnlessLinked: input.linksUnlessLinked(machine.environmentId),
+        urls: machine.urls,
+      },
+      mayLink: input.mayLink(machine.environmentId),
+      linkBackAccess: input.linkBackAccess(machine.environmentId),
+    }),
+  }));
+}
+
+/** Why a held pick cannot go while the thread cannot be offered another machine at all. */
+export function heldPickUnavailableReason(
+  input: {
+    readonly machine: string;
+    readonly openMoveRequest: boolean;
+    readonly handoff: OrchestrationV2ThreadShellHandoff | null | undefined;
+    readonly failureDismissed: boolean;
+    readonly canMove: boolean;
+    /** The thread's machine, and whether it offers links. */
+    readonly source: { readonly label: string; readonly offersLinks: boolean } | null;
+  },
+  resolve: M = mFallback,
+): string {
+  const handoff = input.handoff;
+  if (input.openMoveRequest) {
+    return resolve(msg`Answer the agent's request to move this thread first.`);
+  }
+  if (handoff?.state === "pending" || handoff?.state === "departing") {
+    return resolve(msg`A move to ${{ machine: handoff.label }} is already waiting.`);
+  }
+  if (
+    handoff?.state === "failed" &&
+    !failedMoveRetriedBySending(handoff) &&
+    !input.failureDismissed
+  ) {
+    return resolve(msg`Dismiss the notice of the move that failed first.`);
+  }
+  if (!input.canMove && input.source !== null) {
+    return input.source.offersLinks
+      ? resolve(msg`This app may not move threads on ${{ machine: input.source.label }}.`)
+      : resolve(msg`Linked environments is off on ${{ via: input.source.label }}`);
+  }
+  return resolve(msg`${{ machine: input.machine }} can no longer take this thread.`);
+}
+
+interface LinkOnSendEnd {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly urls: ReadonlyArray<string>;
+}
+
+/**
+ * Links the thread's machine and a pick that links on send both ways, with full access, before
+ * the message moves the thread; resolves to why it could not, or null. The client supplies how
+ * it mints a code and links or unlinks on one machine.
+ */
+export async function linkPickOnSend(input: {
+  readonly pick: HeldMachinePick;
+  readonly source: LinkOnSendEnd;
+  /** The picked machine as this client is connected to it; undefined when it is not. */
+  readonly there: LinkOnSendEnd | undefined;
+  readonly mintCode: (environmentId: EnvironmentId) => Promise<Result.Result<string, unknown>>;
+  readonly link: (
+    from: EnvironmentId,
+    request: PeerLinkCreateInput,
+  ) => Promise<AtomCommandResult<PeerLinkCreateResult, unknown>>;
+  readonly unlink: (
+    from: EnvironmentId,
+    request: PeerLinkRemoveInput,
+  ) => Promise<AtomCommandResult<PeerLinkRemoveResult, unknown>>;
+  readonly resolve?: M;
+}): Promise<string | null> {
+  const resolve = input.resolve ?? mFallback;
+  const { pick, source, there } = input;
+  if (pick.linksOnSend !== true) return null;
+  // Linking reads and writes on both machines, so it needs this client connected to each.
+  if (there === undefined) {
+    return resolve(msg`${{ machine: pick.label }} can no longer take this thread.`);
+  }
+  const couldNotLink = resolve(msg`Could not link these machines. Try again.`);
+  const failureMessage = (failure: unknown) =>
+    typeof failure === "object" &&
+    failure !== null &&
+    "_tag" in failure &&
+    failure._tag === "PeerPairingCodeError"
+      ? "reason" in failure && failure.reason === "not_allowed"
+        ? resolve(msg("This device cannot link these machines."))
+        : couldNotLink
+      : linkRequestFailureMessage(failure, resolve, couldNotLink);
+  /** Links `from` to `to` unless `from` already links there; the link, or why not. */
+  const linkOnce = async (
+    from: EnvironmentId,
+    to: LinkOnSendEnd,
+  ): Promise<(PeerLinkCreateResult & { readonly alreadyLinked: boolean }) | string> => {
+    const noAddress = resolve(msg`No address reaches ${{ machine: to.label }}.`);
+    if (linkableUrls(to.urls).length === 0) return noAddress;
+    const code = await input.mintCode(to.environmentId);
+    if (Result.isFailure(code)) return failureMessage(code.failure);
+    const request = linkOnSendRequest(to, code.success);
+    if (request === null) return noAddress;
+    const linked = await input.link(from, request);
+    if (linked._tag === "Success") {
+      return { ...linked.value, alreadyLinked: linked.value.alreadyLinked === true };
+    }
+    return isAtomCommandInterrupted(linked)
+      ? resolve(msg`Linking was interrupted.`)
+      : failureMessage(squashAtomCommandFailure(linked));
+  };
+  const sourceName = source.label;
+  // Both ways before anything moves, so the thread can come home the same way.
+  return linkBothWays({
+    linkThere: () => linkOnce(source.environmentId, there),
+    linkBack: () => linkOnce(pick.environmentId, source),
+    restrictedThere: restrictedLinkBackReason({ source: pick.label, machine: sourceName }, resolve),
+    restrictedBack: restrictedLinkBackReason({ source: sourceName, machine: pick.label }, resolve),
+    unlinkThere: (made) =>
+      input
+        .unlink(source.environmentId, linkOnSendUndo(pick.environmentId, made))
+        .then((result) => result._tag === "Success" && result.value.removed),
+    leftThere: (linkBackFailure) =>
+      `${linkBackFailure} ${resolve(
+        msg`A link from ${{ source: sourceName }} to ${{ machine: pick.label }} was left. Remove it in Settings → Connections on ${{ source: sourceName }}.`,
+      )}`,
+  });
 }

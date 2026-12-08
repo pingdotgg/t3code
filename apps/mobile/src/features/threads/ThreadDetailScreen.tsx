@@ -218,6 +218,7 @@ import {
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import {
   COMPOSER_COLLAPSED_CHROME,
+  type ComposerMachineChipModel,
   ThreadComposer,
   type ThreadComposerProps,
 } from "./ThreadComposer";
@@ -250,6 +251,15 @@ export interface ThreadDetailScreenProps {
     readonly interactionLocked: boolean;
   };
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
+  /** The composer's machine chip, beside its model control. */
+  readonly machineChip?: ComposerMachineChipModel | null;
+  /** A machine held for the next message: the feed says where it goes, with a way to keep it here. */
+  readonly machinePickNotice?: {
+    readonly from: string | null;
+    readonly to: string;
+    readonly linksOnSend: boolean;
+    readonly onKeepHere: () => void;
+  } | null;
   readonly canOperateThread: boolean;
   readonly selectedThread: EnvironmentThreadShell;
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
@@ -850,7 +860,31 @@ function ThreadDetailBody(
       },
     };
   })();
-  const statusLines = [backgroundLine, lifecycleLine].filter((line) => line !== null);
+  const machinePickNotice = props.machinePickNotice ?? null;
+  const machinePickLine: ThreadStatusLineModel | null =
+    machinePickNotice === null
+      ? null
+      : {
+          key: "machine-pick",
+          icon: "arrow.left.arrow.right",
+          label: gt`Moves to ${{ machine: machinePickNotice.to }} on next send`,
+          accessibilityLabel: [
+            gt`Moves to another machine on next send`,
+            `${machinePickNotice.from ?? gt`This machine`} → ${machinePickNotice.to}`,
+            machinePickNotice.linksOnSend ? gt`links both machines with full access` : null,
+          ]
+            .filter((part) => part !== null)
+            .join(" · "),
+          action: {
+            label: gt`Keep it here`,
+            accessibilityLabel: gt`Keep it here`,
+            disabled: false,
+            onPress: machinePickNotice.onKeepHere,
+          },
+        };
+  const statusLines = [machinePickLine, backgroundLine, lifecycleLine].filter(
+    (line) => line !== null,
+  );
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus(
       {
@@ -1978,6 +2012,7 @@ function ThreadDetailBody(
                     <>
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
+                        machineChip={props.machineChip ?? null}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}
                         editorRef={composerEditorRef}

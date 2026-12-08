@@ -332,6 +332,22 @@
   "4bf9a0873b2618c8": ["Vérification de ", ["machine"], "…"],
   "5a2706142f66dcab": [["machine"], " ne peut plus accueillir ce fil."],
   "8dfead3c3cd6c294": ["Choisissez un projet sur ", ["machine"], "."],
+  "c61b2a37cfab50ee": "Répondez d’abord à la demande de l’agent de déplacer ce fil.",
+  "9e6a8bbcdda1e063": ["Un déplacement vers ", ["machine"], " est déjà en attente."],
+  "78349fbf7367875f": "Ignorez d’abord l’avis du déplacement qui a échoué.",
+  "fef001af6be403b4": ["Cette app n’est pas autorisée à déplacer des fils sur ", ["machine"], "."],
+  "d319d23e67468719": "Impossible de lier ces machines. Réessayez.",
+  "903dd0af9be69c75": ["Aucune adresse n’atteint ", ["machine"], "."],
+  "380320b1296dc6f1": "La liaison a été interrompue.",
+  "1ba1efcf8735fb92": [
+    "Un lien de ",
+    ["source"],
+    " vers ",
+    ["machine"],
+    " est resté. Supprimez-le dans Réglages → Connexions sur ",
+    ["source"],
+    "."
+  ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " activé"],
   "c3ebf54d06929c29": [["label"], " désactivé"],
@@ -11618,22 +11634,6 @@
   "da42facd035a4101": "Le téléchargement depuis la source a échoué.",
   "0eb20c05c6f7254f": "La limite de pièces jointes est atteinte.",
   "ee0fa654072fd5eb": "Le brouillon a refusé cette pièce jointe (doublon ou limite de pièces jointes atteinte).",
-  "c61b2a37cfab50ee": "Répondez d’abord à la demande de l’agent de déplacer ce fil.",
-  "9e6a8bbcdda1e063": ["Un déplacement vers ", ["machine"], " est déjà en attente."],
-  "78349fbf7367875f": "Ignorez d’abord l’avis du déplacement qui a échoué.",
-  "fef001af6be403b4": ["Cette app n’est pas autorisée à déplacer des fils sur ", ["machine"], "."],
-  "d319d23e67468719": "Impossible de lier ces machines. Réessayez.",
-  "903dd0af9be69c75": ["Aucune adresse n’atteint ", ["machine"], "."],
-  "380320b1296dc6f1": "La liaison a été interrompue.",
-  "1ba1efcf8735fb92": [
-    "Un lien de ",
-    ["source"],
-    " vers ",
-    ["machine"],
-    " est resté. Supprimez-le dans Réglages → Connexions sur ",
-    ["source"],
-    "."
-  ],
   "e9f37ac3272f33db": ["Passer sur ", ["machine"], " au prochain envoi"],
   "9033baaf8b679754": ["Aucun projet sur ", ["machine"], " n’a ce dépôt."],
   "3bb403727623f546": ["Utiliser ", ["machine"]],
@@ -17441,8 +17441,8 @@
     },
     ". La désactivation arrête tous les liens invités."
   ],
-  "bff0033ea41eb38e": [
-    "Permet aux agents d’ici de travailler sur vos autres machines, et aux leurs de travailler ici. Activez l’option sur chaque machine, puis associez-les dans",
+  "b549ec3f9b40ee13": [
+    "Permet aux agents d’ici de travailler sur vos autres machines, et aux leurs de travailler ici. Activée par défaut ; associez des machines dans",
     " ",
     {
       "t": "Link",

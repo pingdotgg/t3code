@@ -1,12 +1,13 @@
-import { ComposerSelectControl } from "./chat/ComposerControl";
-import { ComposerContextLabel } from "./ComposerContextLabel";
+import { type ComposerControlSize, ComposerSelectControl } from "./chat/ComposerControl";
 import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { PlusIcon, ScaleIcon } from "lucide-react";
-import { memo, useRef, useState } from "react";
+import { memo, type ReactNode, useRef, useState } from "react";
 import { T, useGT } from "gt-react";
+
+import { cn } from "~/lib/utils";
 
 import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchToolbar.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -29,6 +30,8 @@ import {
 } from "./chat/MachinePickRows";
 
 interface BranchToolbarEnvironmentSelectorProps {
+  /** The model picker's size, so the two read as siblings in the composer footer. */
+  size: ComposerControlSize;
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
@@ -45,7 +48,23 @@ const AUTO_VALUE = "action:auto";
 const ADD_MACHINE_VALUE = "action:add-machine";
 const environmentValue = (id: EnvironmentId) => `env:${id}`;
 
+/** The machine's name; a narrow composer keeps only the icon beside it. */
+function MachineLabel({ children }: { children: ReactNode }) {
+  return (
+    <span
+      data-composer-control-label
+      className="min-w-0 max-w-[160px] truncate @max-md/composer-surface:sr-only"
+    >
+      {children}
+    </span>
+  );
+}
+
+const machineIconClass = (size: ComposerControlSize) =>
+  cn("shrink-0", size === "xs" ? "size-3" : "size-4 sm:size-3.5");
+
 export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvironmentSelector({
+  size,
   autoEnvironmentLabel,
   onAutoEnvironment,
   envLocked,
@@ -78,6 +97,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   if (envLocked && machinePick) {
     return (
       <MachinePickSelect
+        size={size}
         control={machinePick}
         current={activeEnvironment}
         shortcutLabel={shortcutLabel}
@@ -85,19 +105,21 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
     );
   }
 
-  // Match the xs control's height and padding: the composer strip has no min-height,
-  // and its glass seam assumes that height even when this label is the only control.
+  // Nothing to choose: the machine's name alone, at the picker's height so the row stays level.
   if (envLocked || (onEnvironmentChange === undefined && onAddToMachine === undefined)) {
     const lockedRow = (
       <span
-        className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
-        data-composer-context-control
+        className={cn(
+          "inline-flex h-7 min-w-0 max-w-full shrink items-center border border-transparent text-muted-foreground",
+          size === "xs" ? "gap-1.5 px-1.75 text-sm sm:h-6 sm:text-xs" : "gap-1.5 px-2 sm:text-sm",
+        )}
+        data-composer-machine-label
       >
         <EnvironmentMachineIcon
           kind={activeEnvironment?.machine ?? "server"}
-          className="size-3 shrink-0"
+          className={machineIconClass(size)}
         />
-        <ComposerContextLabel>{activeEnvironment?.label ?? gt`Run on`}</ComposerContextLabel>
+        <MachineLabel>{activeEnvironment?.label ?? gt`Run on`}</MachineLabel>
       </span>
     );
     return (
@@ -123,11 +145,10 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       <SharedTooltipTrigger
         render={
           <ComposerSelectControl
-            size="xs"
-            className="min-w-0 max-w-full"
+            size={size}
+            className="min-w-0 max-w-full shrink"
             aria-label={gt`Run on`}
             data-composer-shortcut="composer.host"
-            data-composer-context-control
           />
         }
         label={
@@ -138,16 +159,16 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         }
       >
         {autoEnvironmentLabel ? (
-          <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />
+          <ScaleIcon className={machineIconClass(size)} aria-hidden="true" />
         ) : (
           <EnvironmentMachineIcon
             kind={activeEnvironment?.machine ?? "server"}
-            className="size-3 shrink-0"
+            className={machineIconClass(size)}
           />
         )}
-        <ComposerContextLabel>
+        <MachineLabel>
           <SelectValue />
-        </ComposerContextLabel>
+        </MachineLabel>
       </SharedTooltipTrigger>
       <SelectPopup alignItemWithTrigger={false} {...composerFloatingLayerProps}>
         <SelectGroup>
@@ -198,6 +219,7 @@ const RETRY_VALUE = "machine:retry";
 
 /** A started thread's machine: the pick moves it with the next message, as a model pick does. */
 function MachinePickSelect(props: {
+  readonly size: ComposerControlSize;
   readonly control: MachinePickControl;
   readonly current: EnvironmentOption | null;
   readonly shortcutLabel: string | null;
@@ -244,11 +266,10 @@ function MachinePickSelect(props: {
       <SharedTooltipTrigger
         render={
           <ComposerSelectControl
-            size="xs"
-            className="min-w-0 max-w-full"
+            size={props.size}
+            className="min-w-0 max-w-full shrink"
             aria-label={gt`Run on`}
             data-composer-shortcut="composer.host"
-            data-composer-context-control
           />
         }
         label={
@@ -263,9 +284,9 @@ function MachinePickSelect(props: {
         <EnvironmentMachineIcon
           aria-hidden
           kind={pickedRow?.machine ?? current?.machine ?? "server"}
-          className="size-3 shrink-0"
+          className={machineIconClass(props.size)}
         />
-        <ComposerContextLabel>{shownLabel}</ComposerContextLabel>
+        <MachineLabel>{shownLabel}</MachineLabel>
       </SharedTooltipTrigger>
       <SelectPopup
         alignItemWithTrigger={false}

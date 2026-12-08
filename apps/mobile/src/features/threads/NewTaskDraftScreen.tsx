@@ -100,8 +100,6 @@ import {
 } from "../sharing/IncomingShareProvider";
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
 import { newTaskFlowKey } from "./new-task-flow-state";
-import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
-import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
@@ -808,7 +806,6 @@ export function NewTaskDraftScreen(props: {
           label={gt`No project`}
           onPress={chooseProject}
         />
-        {environmentControl}
       </View>
       {shareUnavailableNotice}
     </View>
@@ -843,7 +840,6 @@ export function NewTaskDraftScreen(props: {
         </View>
       </View>
 
-      {environmentControl}
       {shareUnavailableNotice}
     </View>
   );
@@ -899,32 +895,6 @@ export function NewTaskDraftScreen(props: {
           label={contextProjectLabel}
           maxWidth="100%"
           onPress={chooseProject}
-        />
-      </View>
-      <View className="min-w-0 shrink">
-        <ComposerInlineControl
-          accessibilityLabel={
-            connectionState === "connected"
-              ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
-              : gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
-          }
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          renderIcon={(size) => (
-            <EnvironmentMachineSymbol
-              kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
-              size={size}
-              tintColorClassName="accent-icon-muted"
-            />
-          )}
-          label={selectedEnvironmentLabel}
-          maxWidth="100%"
-          onPress={() => openContextPicker("NewTaskEnvironment")}
-          suffix={
-            connectionState === "connected" ? null : (
-              <ConnectionStatusDot state="error" pulse={false} size={6} />
-            )
-          }
         />
       </View>
     </View>
@@ -1090,6 +1060,19 @@ export function NewTaskDraftScreen(props: {
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
+        }}
+        machineChip={{
+          label: selectedEnvironmentLabel,
+          machine: resolveEnvironmentMachineKind(selectedEnvironmentServerConfig),
+          picked: false,
+          offline: connectionState !== "connected",
+          accessibilityLabel:
+            connectionState === "connected"
+              ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
+              : gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`,
+          onPress: isComposerInteractionLocked
+            ? null
+            : () => openContextPicker("NewTaskEnvironment"),
         }}
         canOperateThread={canOperate}
         selectedThread={thread}

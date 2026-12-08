@@ -23,7 +23,6 @@ import {
   shouldIncludeBranchPickerItem,
   isBranchHoldCurrent,
   offersWorkspaceModes,
-  shouldShowComposerContextStrip,
   toBranchActionErrorMessage,
 } from "./BranchToolbar.logic";
 
@@ -157,28 +156,6 @@ describe("resolveEffectiveEnvMode", () => {
         draftThreadEnvMode: undefined,
       }),
     ).toBe("local");
-  });
-});
-
-describe("shouldShowComposerContextStrip", () => {
-  const started = {
-    isDraftHeroState: false,
-    persistInActiveThreads: false,
-    hasActiveProject: true,
-    isGitRepo: true,
-    showEnvironmentIndicator: false,
-  };
-
-  it("shows a started thread's machine chip when another machine could take it", () => {
-    expect(shouldShowComposerContextStrip(started)).toBe(false);
-    expect(shouldShowComposerContextStrip({ ...started, offersOtherMachines: true })).toBe(true);
-    expect(
-      shouldShowComposerContextStrip({
-        ...started,
-        offersOtherMachines: true,
-        hasActiveProject: false,
-      }),
-    ).toBe(false);
   });
 });
 

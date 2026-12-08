@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import { failedMoveRetriedBySending } from "@t3tools/client-runtime/machine-pick";
 import {
@@ -17,7 +17,11 @@ import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { useConnectLinkedEnvironment } from "../../state/linkedThread";
-import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
+import {
+  dismissedThreadHandoffsAtom,
+  threadHandoffEnvironment,
+  useCanMoveThreads,
+} from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
@@ -88,7 +92,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   );
   const { presentationById } = useEnvironments();
   const [cancelling, setCancelling] = useState(false);
-  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useAtom(dismissedThreadHandoffsAtom);
   const handoff = thread.handoff;
   const moved = handoff?.state === "departed" ? handoff : null;
   const movedId = moved?.handoffId;
@@ -125,7 +129,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   if (handoff === null && threadAwaitsAdoption(thread)) {
     return <AdoptMovedThread thread={thread} canAdopt={canAdopt} />;
   }
-  if (handoff === null || (handoff.state === "failed" && dismissed === handoff.handoffId)) {
+  if (handoff === null || (handoff.state === "failed" && dismissed.has(handoff.handoffId))) {
     return null;
   }
   const machine = handoff.label;
@@ -239,7 +243,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
             label={gt`Dismiss`}
             size="compact"
             tone="text"
-            onPress={() => setDismissed(handoff.handoffId)}
+            onPress={() => setDismissed(new Set([...dismissed, handoff.handoffId]))}
           />
         </View>
       ) : null}

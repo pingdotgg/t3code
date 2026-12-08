@@ -318,6 +318,22 @@
   "4bf9a0873b2618c8": ["Comprobando ", ["machine"], "…"],
   "5a2706142f66dcab": [["machine"], " ya no puede recibir este hilo."],
   "8dfead3c3cd6c294": ["Elige un proyecto en ", ["machine"], "."],
+  "c61b2a37cfab50ee": "Responde primero a la solicitud del agente de mover este hilo.",
+  "9e6a8bbcdda1e063": ["Ya hay un traslado a ", ["machine"], " en espera."],
+  "78349fbf7367875f": "Descarta primero el aviso del traslado que falló.",
+  "fef001af6be403b4": ["Esta app no tiene permiso para mover hilos en ", ["machine"], "."],
+  "d319d23e67468719": "No se pudieron vincular estas máquinas. Inténtalo de nuevo.",
+  "903dd0af9be69c75": ["Ninguna dirección llega a ", ["machine"], "."],
+  "380320b1296dc6f1": "Se interrumpió la vinculación.",
+  "1ba1efcf8735fb92": [
+    "Quedó un vínculo de ",
+    ["source"],
+    " a ",
+    ["machine"],
+    ". Quítalo en Ajustes → Conexiones en ",
+    ["source"],
+    "."
+  ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " activado"],
   "c3ebf54d06929c29": [["label"], " desactivado"],
@@ -11532,22 +11548,6 @@
   "da42facd035a4101": "Falló la descarga desde el origen.",
   "0eb20c05c6f7254f": "Se alcanzó el límite de adjuntos.",
   "ee0fa654072fd5eb": "El borrador rechazó este adjunto (duplicado o límite de adjuntos alcanzado).",
-  "c61b2a37cfab50ee": "Responde primero a la solicitud del agente de mover este hilo.",
-  "9e6a8bbcdda1e063": ["Ya hay un traslado a ", ["machine"], " en espera."],
-  "78349fbf7367875f": "Descarta primero el aviso del traslado que falló.",
-  "fef001af6be403b4": ["Esta app no tiene permiso para mover hilos en ", ["machine"], "."],
-  "d319d23e67468719": "No se pudieron vincular estas máquinas. Inténtalo de nuevo.",
-  "903dd0af9be69c75": ["Ninguna dirección llega a ", ["machine"], "."],
-  "380320b1296dc6f1": "Se interrumpió la vinculación.",
-  "1ba1efcf8735fb92": [
-    "Quedó un vínculo de ",
-    ["source"],
-    " a ",
-    ["machine"],
-    ". Quítalo en Ajustes → Conexiones en ",
-    ["source"],
-    "."
-  ],
   "e9f37ac3272f33db": ["Mover a ", ["machine"], " en el próximo envío"],
   "9033baaf8b679754": ["Ningún proyecto en ", ["machine"], " tiene este repositorio."],
   "3bb403727623f546": ["Usar ", ["machine"]],
@@ -17347,8 +17347,8 @@
     },
     ". Al desactivarlo se detienen todos los enlaces de invitado."
   ],
-  "bff0033ea41eb38e": [
-    "Permite que los agentes de aquí trabajen en tus otras máquinas, y los de ellas aquí. Actívalo en cada máquina y luego vincúlalas en",
+  "b549ec3f9b40ee13": [
+    "Permite que los agentes de aquí trabajen en tus otras máquinas, y los de ellas aquí. Activado de forma predeterminada; vincula máquinas en",
     " ",
     {
       "t": "Link",

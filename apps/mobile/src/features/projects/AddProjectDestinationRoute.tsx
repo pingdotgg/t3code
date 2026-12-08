@@ -9,7 +9,10 @@ type AddProjectDestinationRouteParams = {
   readonly repositoryTitle?: string | string[];
   readonly repositoryName?: string | string[];
   readonly prompt?: string | string[];
-  readonly handoff?: ScopedThreadRef & { readonly turnItemId?: TurnItemId };
+  readonly handoff?: ScopedThreadRef & {
+    readonly turnItemId?: TurnItemId;
+    readonly holdUntilSend?: { readonly linksOnSend: boolean };
+  };
 };
 
 export function AddProjectDestinationRoute({

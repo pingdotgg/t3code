@@ -73,14 +73,6 @@ export function resolveEnvironmentOptionLabel(
   return runtimeLabel ?? savedLabel ?? input.environmentId;
 }
 
-export function shouldShowEnvironmentIndicator(input: {
-  activeEnvironment: Pick<EnvironmentOption, "isPrimary"> | null;
-  canPickEnvironment: boolean;
-}): boolean {
-  if (input.canPickEnvironment) return true;
-  return input.activeEnvironment !== null && !input.activeEnvironment.isPrimary;
-}
-
 /** Whether a new thread here may choose between Current checkout and New worktree. */
 export function offersWorkspaceModes(input: {
   isScratchProject: boolean;
@@ -93,19 +85,15 @@ export function offersWorkspaceModes(input: {
 
 export function shouldShowComposerContextStrip(input: {
   isDraftHeroState: boolean;
-  /** Another machine could take the started thread, so its machine chip is the way to pick it. */
-  offersOtherMachines?: boolean;
   persistInActiveThreads: boolean;
   hasActiveProject: boolean;
   isGitRepo: boolean;
-  showEnvironmentIndicator: boolean;
 }): boolean {
   // A new thread always shows the strip, since it names the permissions the first send uses.
+  // The machine has its own chip in the composer, so a started thread's strip holds the workspace.
   return (
     input.hasActiveProject &&
-    (input.isDraftHeroState ||
-      input.offersOtherMachines === true ||
-      (input.persistInActiveThreads && (input.isGitRepo || input.showEnvironmentIndicator)))
+    (input.isDraftHeroState || (input.persistInActiveThreads && input.isGitRepo))
   );
 }
 

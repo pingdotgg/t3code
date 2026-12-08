@@ -85,6 +85,34 @@ export function useEnvironmentsWithScope(
   return useAtomValue(permittedEnvironments);
 }
 
+const environmentsWithScopesAtom = Atom.family((key: string) => {
+  const [scopesKey, idsKey = ""] = key.split(/\n(.*)/s) as [string, string?];
+  const scopes = scopesKey.split(",") as AuthEnvironmentScope[];
+  const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
+  return Atom.make(
+    (get) =>
+      new Set(
+        ids.filter((environmentId) =>
+          scopes.every((scope) =>
+            sessionHasScope(get(environmentSession.sessionStateAtom(environmentId)), scope),
+          ),
+        ),
+      ),
+  ).pipe(Atom.withLabel(`mobile-environments-with-scopes:${key}`));
+});
+
+/** The environments where this app's session holds every one of `scopes`. */
+export function useEnvironmentsWithScopes(
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+): ReadonlySet<EnvironmentId> {
+  return useAtomValue(
+    environmentsWithScopesAtom(
+      `${scopes.join(",")}\n${environments.map(({ environmentId }) => environmentId).join("\n")}`,
+    ),
+  );
+}
+
 export function readEnvironmentScope(
   environmentId: EnvironmentId,
   scope: AuthEnvironmentScope,

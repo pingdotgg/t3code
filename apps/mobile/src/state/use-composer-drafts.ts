@@ -33,6 +33,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import type { HeldMachinePick } from "@t3tools/client-runtime/machine-pick";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
@@ -458,6 +459,8 @@ export interface ComposerDraft {
   readonly freshContext?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
+  /** The machine a started thread's next message moves it to; kept when the content clears. */
+  readonly machinePick?: HeldMachinePick;
 }
 
 export interface ComposerDraftProject {
@@ -524,6 +527,13 @@ const PersistedComposerContextSchema = Schema.Struct({
   records: ForwardCompatibleArray(ComposerContextRecord),
 });
 
+const ComposerDraftMachinePickSchema = Schema.Struct({
+  environmentId: EnvironmentIdSchema,
+  label: Schema.String,
+  projectId: Schema.optionalKey(ProjectIdSchema),
+  linksOnSend: Schema.optionalKey(Schema.Literal(true)),
+});
+
 const ComposerDraftSchema = Schema.Struct({
   text: Schema.String,
   context: Schema.optional(PersistedComposerContextSchema),
@@ -535,6 +545,7 @@ const ComposerDraftSchema = Schema.Struct({
   freshContext: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
+  machinePick: Schema.optional(ComposerDraftMachinePickSchema),
 });
 
 const PersistedComposerDraftsSchema = Schema.Struct({
@@ -717,7 +728,8 @@ function isEmptyDraft(draft: ComposerDraft): boolean {
     draft.runtimeMode === undefined &&
     draft.interactionMode === undefined &&
     draft.freshContext !== true &&
-    draft.workspaceSelection === undefined
+    draft.workspaceSelection === undefined &&
+    draft.machinePick === undefined
   );
 }
 
@@ -1678,6 +1690,28 @@ export function releaseComposerDraftModelSelection(
   });
 }
 
+/** Holds the machine the thread's next message moves it to, or clears it with null. */
+export function setComposerDraftMachinePick(draftKey: string, pick: HeldMachinePick | null): void {
+  updateComposerDrafts((current) => {
+    const existing = normalizeDraft(current[draftKey]);
+    const held = existing.machinePick;
+    if (
+      held?.environmentId === pick?.environmentId &&
+      held?.projectId === pick?.projectId &&
+      held?.linksOnSend === pick?.linksOnSend &&
+      held?.label === pick?.label
+    ) {
+      return current;
+    }
+    const { machinePick: _previous, ...draft } = existing;
+    return withComposerDraft(
+      current,
+      draftKey,
+      pick === null ? draft : { ...draft, machinePick: pick },
+    );
+  });
+}
+
 export function setFreshSessionPending(draftKey: string, pending: boolean): void {
   if ((getComposerDraftSnapshot(draftKey).freshContext === true) === pending) return;
   updateComposerDraftSettings(draftKey, { freshContext: pending ? true : undefined });
@@ -1936,7 +1970,8 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&
     a.freshContext === b.freshContext &&
-    a.workspaceSelection === b.workspaceSelection
+    a.workspaceSelection === b.workspaceSelection &&
+    a.machinePick === b.machinePick
   );
 }
 

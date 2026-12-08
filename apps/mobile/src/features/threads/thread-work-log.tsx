@@ -47,14 +47,23 @@ import {
 } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
+  AuthOrchestrationOperateScope,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  THREAD_MOVE_MESSAGE_NOT_SENT_CODE,
   type EnvironmentId,
   type RunId,
   type ScopedThreadRef,
   type ThreadId,
   MessageId,
+  threadMoveResendIds,
+  threadMoveUserMessageId,
   type ToolActivityIcon,
 } from "@t3tools/contracts";
+import * as Dialog from "../../components/ui/Dialog";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { useComposerDraft } from "../../state/use-composer-drafts";
+import { useEnvironmentScope } from "../../state/session";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
@@ -833,6 +842,72 @@ function WorkspacePreparationRetryButton(props: {
   );
 }
 
+/**
+ * Sends again the message a move carried, when it landed here but could not start: once a
+ * working model is picked in the composer, the same message goes as a new turn on it.
+ */
+function ResendMovedMessageButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const gt = useGT();
+  const projection = useAtomValue(
+    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
+  )?.projection;
+  const draft = useComposerDraft(scopedThreadKey(props.environmentId, props.threadId));
+  const mayStart = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const [busy, setBusy] = useState(false);
+  const messageId = threadMoveUserMessageId(props.threadId);
+  const message = projection?.messages.find((candidate) => candidate.id === messageId);
+  const thread = projection?.thread;
+  // Sent once already: a later turn ran, so there is nothing left to send.
+  const sent = projection?.runs.some((run) => run.status !== "queued") ?? false;
+  if (message === undefined || thread === undefined || sent || !mayStart) return null;
+  return (
+    <View className="ml-7 mt-2">
+      <Button
+        label={gt`Send again`}
+        tone="secondary"
+        icon="arrow.clockwise"
+        disabled={busy}
+        onPress={() => {
+          setBusy(true);
+          void Haptics.selectionAsync();
+          // The model that failed is the thread's; a fix waits in the composer as its pick.
+          const modelSelection = draft.modelSelection ?? thread.modelSelection;
+          const resend = threadMoveResendIds(props.threadId, modelSelection);
+          void startTurn({
+            environmentId: props.environmentId,
+            input: {
+              threadId: props.threadId,
+              commandId: resend.commandId,
+              message: {
+                messageId: resend.messageId,
+                role: "user",
+                text: message.text,
+                attachments: message.attachments,
+                ...(message.context === undefined ? {} : { context: message.context }),
+              },
+              modelSelection,
+              runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+              interactionMode: draft.interactionMode ?? thread.interactionMode,
+            },
+          }).then((result) => {
+            setBusy(false);
+            if (result._tag !== "Failure") return;
+            const error = squashAtomCommandFailure(result);
+            Dialog.alert(
+              gt`Message not sent`,
+              error instanceof Error ? error.message : gt`Try again.`,
+            );
+          });
+        }}
+      />
+    </View>
+  );
+}
+
 function ToolCodeText({
   code,
   language,
@@ -1070,6 +1145,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             <Text selectable className="ml-7 text-sm text-foreground">
               {failureItem.failure.message}
             </Text>
+          ) : null}
+          {failureItem.runId === null &&
+          failureItem.failure.code === THREAD_MOVE_MESSAGE_NOT_SENT_CODE ? (
+            <ResendMovedMessageButton
+              environmentId={props.environmentId}
+              threadId={failureItem.threadId}
+            />
           ) : null}
           {failureItem.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
           failureItem.runId !== null ? (

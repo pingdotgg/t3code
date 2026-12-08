@@ -316,6 +316,22 @@
   "4bf9a0873b2618c8": ["Kontrollerar ", ["machine"], "…"],
   "5a2706142f66dcab": [["machine"], " kan inte längre ta emot den här tråden."],
   "8dfead3c3cd6c294": ["Välj ett projekt på ", ["machine"], "."],
+  "c61b2a37cfab50ee": "Svara först på agentens begäran att flytta den här tråden.",
+  "9e6a8bbcdda1e063": ["En flytt till ", ["machine"], " väntar redan."],
+  "78349fbf7367875f": "Stäng först meddelandet om flytten som misslyckades.",
+  "fef001af6be403b4": ["Den här appen får inte flytta trådar på ", ["machine"], "."],
+  "d319d23e67468719": "Det gick inte att länka de här maskinerna. Försök igen.",
+  "903dd0af9be69c75": ["Ingen adress når ", ["machine"], "."],
+  "380320b1296dc6f1": "Länkningen avbröts.",
+  "1ba1efcf8735fb92": [
+    "En länk från ",
+    ["source"],
+    " till ",
+    ["machine"],
+    " blev kvar. Ta bort den under Inställningar → Anslutningar på ",
+    ["source"],
+    "."
+  ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " på"],
   "c3ebf54d06929c29": [["label"], " av"],
@@ -11496,22 +11512,6 @@
   "da42facd035a4101": "Det gick inte att ladda ned den från källan.",
   "0eb20c05c6f7254f": "Gränsen för bilagor har nåtts.",
   "ee0fa654072fd5eb": "Utkastet avvisade den här bilagan (dubblett eller gränsen för bilagor nådd).",
-  "c61b2a37cfab50ee": "Svara först på agentens begäran att flytta den här tråden.",
-  "9e6a8bbcdda1e063": ["En flytt till ", ["machine"], " väntar redan."],
-  "78349fbf7367875f": "Stäng först meddelandet om flytten som misslyckades.",
-  "fef001af6be403b4": ["Den här appen får inte flytta trådar på ", ["machine"], "."],
-  "d319d23e67468719": "Det gick inte att länka de här maskinerna. Försök igen.",
-  "903dd0af9be69c75": ["Ingen adress når ", ["machine"], "."],
-  "380320b1296dc6f1": "Länkningen avbröts.",
-  "1ba1efcf8735fb92": [
-    "En länk från ",
-    ["source"],
-    " till ",
-    ["machine"],
-    " blev kvar. Ta bort den under Inställningar → Anslutningar på ",
-    ["source"],
-    "."
-  ],
   "e9f37ac3272f33db": ["Flytta till ", ["machine"], " när du skickar nästa gång"],
   "9033baaf8b679754": ["Inget projekt på ", ["machine"], " har det här repot."],
   "3bb403727623f546": ["Använd ", ["machine"]],
@@ -17271,8 +17271,8 @@
     },
     ". Om du stänger av det stoppas alla gästlänkar."
   ],
-  "bff0033ea41eb38e": [
-    "Låt agenter här arbeta på dina andra datorer, och deras här. Aktivera det på varje dator och länka dem sedan under",
+  "b549ec3f9b40ee13": [
+    "Låt agenter här arbeta på dina andra datorer, och deras här. På som standard; länka datorer under",
     " ",
     {
       "t": "Link",

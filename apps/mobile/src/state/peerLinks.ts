@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -15,6 +16,17 @@ import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+
+/** Each listed machine's own links, keyed by the ids joined with newlines so equal lists share one atom. */
+export const peerLinkListsAtom = Atom.family((key: string) =>
+  Atom.make((get) =>
+    key === ""
+      ? []
+      : (key.split("\n") as EnvironmentId[]).map((environmentId) =>
+          get(peerLinkEnvironment.list({ environmentId, input: {} })),
+        ),
+  ).pipe(Atom.withLabel(`peer-links:lists:${key}`)),
+);
 
 /**
  * The machines `environmentId` links to, by name, while it offers links, and none otherwise.
@@ -84,4 +96,22 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
     links: links.data?.links ?? [],
     connect: discovery.environments,
   });
+}
+
+/** The addresses another machine reaches `environmentId` at, as this app knows them. */
+export function useMachineUrls(
+  environmentId: EnvironmentId | null,
+  enabled: boolean,
+): ReadonlyArray<string> {
+  const { environments } = useEnvironments();
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+  if (!enabled || environmentId === null) return [];
+  return (
+    linkableMachines({
+      environments,
+      threadEnvironmentId: null,
+      links: [],
+      connect: discovery.environments,
+    }).find((machine) => machine.environmentId === environmentId)?.urls ?? []
+  );
 }

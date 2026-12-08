@@ -118,6 +118,7 @@ import { readNewTaskFlowState } from "../threads/new-task-flow-state";
 import {
   createNewTaskDraft,
   retargetSavedNewTaskDraft,
+  setComposerDraftMachinePick,
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
@@ -1613,7 +1614,13 @@ export function AddProjectDestinationScreen(props: {
   readonly repositoryTitle?: string | string[];
   readonly repositoryName?: string | string[];
   readonly prompt?: string | string[];
-  readonly handoff?: (ScopedThreadRef & { readonly turnItemId?: TurnItemId }) | undefined;
+  readonly handoff?:
+    | (ScopedThreadRef & {
+        readonly turnItemId?: TurnItemId;
+        /** From the composer's machine pick: the project is set on the pick, nothing moves yet. */
+        readonly holdUntilSend?: { readonly linksOnSend: boolean };
+      })
+    | undefined;
 }) {
   const openNewTaskDraft = useOpenNewTaskDraft();
   const startHandoff = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
@@ -1668,6 +1675,16 @@ export function AddProjectDestinationScreen(props: {
     const targetId = environment.environmentId;
     const move = async (projectId: ProjectId) => {
       if (!handoff || !navigation.isFocused()) return;
+      if (handoff.holdUntilSend !== undefined) {
+        setComposerDraftMachinePick(scopedThreadKey(handoff.environmentId, handoff.threadId), {
+          environmentId: targetId,
+          label: environment.label,
+          projectId,
+          ...(handoff.holdUntilSend.linksOnSend ? { linksOnSend: true as const } : {}),
+        });
+        navigation.dispatch(StackActions.pop(2));
+        return;
+      }
       if (threadHasQueuedMessages(scopedThreadKey(handoff.environmentId, handoff.threadId))) {
         setError(
           gt`A message is still waiting to send from this device. Send or discard it first.`,

@@ -16,6 +16,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type EnvironmentId,
+  type EnvironmentMachineKind,
   type MessageId,
   type ModelSelection,
   type ServerConfig as T3ServerConfig,
@@ -85,6 +86,8 @@ import {
 } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
+import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
+import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
@@ -138,8 +141,21 @@ export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
+/** The machine chip beside the model control: where the thread runs, or where it moves next. */
+export interface ComposerMachineChipModel {
+  readonly label: string;
+  readonly machine: EnvironmentMachineKind;
+  /** A machine held for the next message, shown in place of the thread's own. */
+  readonly picked: boolean;
+  readonly offline: boolean;
+  readonly accessibilityLabel: string;
+  /** Null when there is nothing to choose: the machine's name alone. */
+  readonly onPress: (() => void) | null;
+}
+
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
+  readonly machineChip?: ComposerMachineChipModel | null;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
   readonly contentMaxWidth?: number;
@@ -730,6 +746,37 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </View>
   );
 
+  const machineChip = props.machineChip ?? null;
+  const machineControl =
+    machineChip === null ? null : (
+      // Truncates like the model control beside it, so the two read as one pair.
+      <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
+        <ComposerInlineControl
+          size={usesLargeControls ? "large" : "regular"}
+          accessibilityLabel={machineChip.accessibilityLabel}
+          renderIcon={(size) => (
+            <EnvironmentMachineSymbol
+              kind={machineChip.machine}
+              size={size}
+              tintColorClassName={machineChip.picked ? "accent-icon" : "accent-icon-muted"}
+            />
+          )}
+          label={machineChip.label}
+          selected={machineChip.picked}
+          iconOnly={!compactEditor.isExpanded}
+          static={machineChip.onPress === null}
+          showChevron={machineChip.onPress !== null}
+          suffix={
+            machineChip.offline ? (
+              <ConnectionStatusDot state="error" pulse={false} size={6} />
+            ) : undefined
+          }
+          maxWidth="100%"
+          onPress={machineChip.onPress ?? undefined}
+        />
+      </View>
+    );
+
   const compactBeforeSend =
     props.compactBeforeSend && !showResumeAction && queuedEdit === null
       ? props.compactBeforeSend
@@ -1069,6 +1116,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
+                  {machineControl}
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationStartAction

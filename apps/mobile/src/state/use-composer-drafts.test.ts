@@ -2496,6 +2496,28 @@ describe("mobile composer drafts", () => {
     });
   });
 
+  it("keeps a held machine pick through a restart and a sent message", () => {
+    const draftKey = "environment-1:thread-1";
+    const machinePick = {
+      environmentId: EnvironmentId.make("environment-2"),
+      label: "Studio",
+      projectId: ProjectId.make("project-2"),
+      linksOnSend: true as const,
+    };
+    // Nothing but the pick is in the draft, which would otherwise count as empty and be dropped.
+    const restored = decodePersistedComposerState({
+      schemaVersion: 1,
+      drafts: { [draftKey]: { text: "", attachments: [], machinePick } },
+    }).drafts;
+    expect(restored[draftKey]).toEqual({ text: "", attachments: [], machinePick });
+
+    const sent = clearComposerDraftContentState(
+      { [draftKey]: { ...restored[draftKey]!, text: "move with this" } },
+      draftKey,
+    );
+    expect(sent[draftKey]?.machinePick).toEqual(machinePick);
+  });
+
   it("drops another environment's upload stamp when a draft moves across machines", () => {
     const uploadedElsewhere: DraftComposerAttachment = {
       id: "image-1",
