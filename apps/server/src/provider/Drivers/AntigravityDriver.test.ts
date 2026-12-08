@@ -1339,6 +1339,68 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "learns thinking levels for a non-default model from a live session before any catalog refresh",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
+        });
+        const threadId = ThreadId.make("thread-antigravity-non-default-learn");
+        const modelSelection = {
+          instanceId: h.instance.instanceId,
+          model: "gemini-test-high",
+        };
+        const learnedSnapshot = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const nextLearned = yield* Stream.toPull(
+              h.instance.snapshot.streamChanges.pipe(
+                Stream.filter((snapshot) =>
+                  snapshot.models.some(
+                    (model) =>
+                      model.slug === "gemini-test-high" &&
+                      (model.capabilities?.optionDescriptors?.length ?? 0) > 0,
+                  ),
+                ),
+              ),
+            );
+            const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-learn-" });
+            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: workspace,
+            });
+            const session = yield* h.instance.orchestrationAdapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make("provider-session-antigravity-learn"),
+              modelSelection,
+              runtimePolicy,
+            });
+            yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+            const [snapshot] = yield* nextLearned;
+            return snapshot;
+          }),
+        );
+
+        const nonDefault = learnedSnapshot?.models.find(
+          (model) => model.slug === "gemini-test-high",
+        );
+        const thoughtLevel = nonDefault?.capabilities?.optionDescriptors?.find(
+          (descriptor) => descriptor.id === "thought_level",
+        );
+        expect(thoughtLevel).toMatchObject({
+          id: "thought_level",
+          type: "select",
+          role: "reasoning",
+          options: [{ id: "low" }, { id: "medium" }, { id: "high" }],
+        });
+        expect(thoughtLevel?.type === "select" ? thoughtLevel.currentValue : undefined).toBe(
+          undefined,
+        );
+        yield* h.assertClosed;
+      }),
+  );
+
   const usageLimitsMatching = Effect.fn("usageLimitsMatching")(function* (
     h: {
       readonly instance: {
