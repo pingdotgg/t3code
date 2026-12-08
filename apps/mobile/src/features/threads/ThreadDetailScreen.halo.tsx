@@ -2,23 +2,14 @@
 // upstream sync rarely conflicts there.
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Keyboard } from "react-native";
 import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
 import type { SharedValue } from "react-native-reanimated";
 
 import { useHardwareBack } from "../../lib/backHandler";
-import type { NativeLayoutMetrics } from "../../lib/reserved-regions";
 import { setReviewSelectedSectionId } from "../review/reviewState";
 import { subscribeUsageLimitsSheetOpening } from "../usage/usageLimitsQuickSheet.halo";
 import { LiveAccentColorContext } from "./live-activity-dots";
@@ -137,7 +128,8 @@ const USAGE_SHEET_KEYBOARD_RETURN_TIMEOUT_MS = 500;
  * and coming back after it doesn't scroll the chat. A thread that had the keyboard stays frozen
  * until the composer's focus restore brings it back.
  */
-export function useHaloUsageSheetListFreeze(freeze: SharedValue<boolean>, isFocused: boolean) {
+export function useHaloUsageSheetListFreeze(freeze: SharedValue<boolean>) {
+  const isFocused = useIsFocused();
   const ownedRef = useRef(false);
   const hadKeyboardRef = useRef(false);
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -195,97 +187,4 @@ export function useHaloUsageSheetListFreeze(freeze: SharedValue<boolean>, isFocu
     const fallback = setTimeout(finish, USAGE_SHEET_KEYBOARD_RETURN_TIMEOUT_MS);
     return stopWaiting;
   }, [isFocused]);
-}
-
-function sameLayoutMetrics(a: NativeLayoutMetrics | null, b: NativeLayoutMetrics | null) {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return (
-    a.width === b.width &&
-    a.height === b.height &&
-    a.hasHinge === b.hasHinge &&
-    a.horizontalSizeClass === b.horizontalSizeClass &&
-    a.verticalBarEdge === b.verticalBarEdge &&
-    a.bottomBarInset === b.bottomBarInset &&
-    a.safeArea.top === b.safeArea.top &&
-    a.safeArea.bottom === b.safeArea.bottom &&
-    a.safeArea.left === b.safeArea.left &&
-    a.safeArea.right === b.safeArea.right &&
-    a.reservedRegions.length === b.reservedRegions.length &&
-    a.reservedRegions.every((region, index) => {
-      const other = b.reservedRegions[index];
-      return (
-        other !== undefined &&
-        region.kind === other.kind &&
-        region.x === other.x &&
-        region.y === other.y &&
-        region.width === other.width &&
-        region.height === other.height
-      );
-    })
-  );
-}
-
-/**
- * Screen metrics that hold still while another screen covers the thread. A presenting sheet
- * reports transient safe areas that would otherwise shift the composer and scroll the feed.
- */
-export function useHaloFocusedLayoutMetrics(isFocused: boolean) {
-  const [metrics, setMetrics] = useState<NativeLayoutMetrics | null>(null);
-  const committedRef = useRef<NativeLayoutMetrics | null>(null);
-  const focusedRef = useRef(isFocused);
-  const openingRef = useRef(false);
-  const openingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const parkedRef = useRef<{ readonly metrics: NativeLayoutMetrics } | null>(null);
-
-  const commit = (next: NativeLayoutMetrics) => {
-    if (sameLayoutMetrics(committedRef.current, next)) return;
-    committedRef.current = next;
-    setMetrics(next);
-  };
-  const flushParked = useEffectEvent(() => {
-    const parked = parkedRef.current;
-    if (parked === null) return;
-    parkedRef.current = null;
-    commit(parked.metrics);
-  });
-  const clearOpeningTimer = useEffectEvent(() => {
-    if (openingTimerRef.current !== null) clearTimeout(openingTimerRef.current);
-    openingTimerRef.current = null;
-  });
-  const onMetricsChange = (next: NativeLayoutMetrics) => {
-    if (focusedRef.current && !openingRef.current) commit(next);
-    else parkedRef.current = { metrics: next };
-  };
-
-  const onUsageOpening = useEffectEvent(() => {
-    if (!focusedRef.current) return;
-    openingRef.current = true;
-    clearOpeningTimer();
-    openingTimerRef.current = setTimeout(() => {
-      openingTimerRef.current = null;
-      openingRef.current = false;
-      if (focusedRef.current) flushParked();
-    }, USAGE_SHEET_BLUR_TIMEOUT_MS);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- parks transient safe-area metrics before useIsFocused flips when the usage sheet starts presenting
-  useEffect(() => {
-    const unsubscribe = subscribeUsageLimitsSheetOpening(() => onUsageOpening());
-    return () => {
-      unsubscribe();
-      clearOpeningTimer();
-      openingRef.current = false;
-    };
-  }, []);
-
-  const syncFocus = useEffectEvent((focused: boolean) => {
-    focusedRef.current = focused;
-    openingRef.current = false;
-    clearOpeningTimer();
-    if (focused) flushParked();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native layout callbacks read focus outside render; refocus applies what arrived while covered
-  useLayoutEffect(() => syncFocus(isFocused), [isFocused]);
-
-  return [metrics, onMetricsChange] as const;
 }

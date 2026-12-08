@@ -112,6 +112,7 @@ import {
   HALO_SETTLED_SHELF_COPY,
   HaloCompactThreadRowContent,
   ThreadRowStatusIcon,
+  HALO_PENDING_ROW_SHOWS_PROJECT_ICON,
   haloPendingRowAccessibility,
   haloThreadRowAccessibilityLabel,
   haloThreadRowWorkingColor,
@@ -878,11 +879,12 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     [onDeletePendingTask, pendingTask],
   );
 
-  const titleTextInset = props.project ? projectIconSize + 8 : 0;
+  const titleTextInset =
+    HALO_PENDING_ROW_SHOWS_PROJECT_ICON && props.project ? projectIconSize + 8 : 0;
   const rowContent = (
     <>
       <View className="flex-row items-start gap-2">
-        {props.project ? (
+        {HALO_PENDING_ROW_SHOWS_PROJECT_ICON && props.project ? (
           <View className="justify-center" style={{ height: titleLineHeight }}>
             <ProjectFavicon
               environmentId={pendingTask.environmentId}

@@ -1,6 +1,6 @@
 // Halo's Usage limits sheet: one detent sized to its cards that one downward swipe dismisses, opened
-// through a helper that tells the chat behind it to hold its scroll position first.
-import { useState } from "react";
+// from a header ring whose tap must not scroll the chat behind it, and which freezes the chat first.
+import { useState, useSyncExternalStore } from "react";
 import { Platform, useWindowDimensions } from "react-native";
 
 import { sheetRoute } from "../layout/route-options";
@@ -74,6 +74,41 @@ export function openUsageLimitsQuickSheet(navigation: UsageLimitsNavigation): vo
   if (top?.name === ROUTE_NAME) return;
   for (const listener of openingListeners) listener();
   navigation.navigate(ROUTE_NAME);
+}
+
+// iOS scrolls the screen's scroll view to the top on a tap in the navigation bar. A native bar
+// button claims its tap, but the ring is a React view in a custom bar item, so its tap scrolled
+// the chat. The chat opts out from the ring's touch down until the bar has handled the release.
+const RING_TAP_SETTLE_MS = 1000;
+let ringTouched = false;
+let ringReleaseTimer: ReturnType<typeof setTimeout> | undefined;
+const ringTouchListeners = new Set<() => void>();
+
+function setRingTouched(next: boolean) {
+  clearTimeout(ringReleaseTimer);
+  if (ringTouched === next) return;
+  ringTouched = next;
+  for (const listener of ringTouchListeners) listener();
+}
+
+function subscribeRingTouch(listener: () => void) {
+  ringTouchListeners.add(listener);
+  return () => {
+    ringTouchListeners.delete(listener);
+  };
+}
+
+export const usageRingTouchHandlers = {
+  onPressIn: () => setRingTouched(true),
+  onPressOut: () => {
+    clearTimeout(ringReleaseTimer);
+    ringReleaseTimer = setTimeout(() => setRingTouched(false), RING_TAP_SETTLE_MS);
+  },
+};
+
+/** The chat feed's `scrollsToTop`: off while a ring tap could still reach the bar. */
+export function useFeedScrollsToTop(): boolean {
+  return !useSyncExternalStore(subscribeRingTouch, () => ringTouched);
 }
 
 /** No bounce on iOS so a downward drag on content that fits goes straight to the sheet dismiss. */

@@ -16,6 +16,9 @@ import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 
 type Gt = ReturnType<typeof useGT>;
 
+/** Draft and queued rows match thread rows, which carry no project favicon. */
+export const HALO_PENDING_ROW_SHOWS_PROJECT_ICON: boolean = false;
+
 export const HALO_SETTLED_SHELF_COPY = {
   label: msg({ context: "thread list section" })`History`,
   count: ({ count }: { count: number }) =>

@@ -1,14 +1,11 @@
-import { act, useLayoutEffect } from "react";
+import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { NativeLayoutMetrics } from "../../lib/reserved-regions";
 import { openUsageLimitsQuickSheet } from "../usage/usageLimitsQuickSheet.halo";
-import {
-  useHaloFocusedLayoutMetrics,
-  useHaloUsageSheetListFreeze,
-} from "./ThreadDetailScreen.halo";
+import { useHaloUsageSheetListFreeze } from "./ThreadDetailScreen.halo";
 
+const screenFocus = vi.hoisted(() => ({ focused: true }));
 const keyboard = vi.hoisted(() => ({
   visible: false,
   didShow: new Set<() => void>(),
@@ -30,6 +27,7 @@ vi.mock("react-native-keyboard-controller", () => ({
 }));
 vi.mock("@react-navigation/native", () => ({
   useFocusEffect: () => {},
+  useIsFocused: () => screenFocus.focused,
   useNavigation: () => ({}),
 }));
 vi.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
@@ -47,6 +45,7 @@ const navigation = {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
+  screenFocus.focused = true;
   keyboard.visible = false;
   keyboard.didShow.clear();
 });
@@ -59,11 +58,14 @@ afterEach(() => {
 function renderFreeze() {
   const root = createRoot(document.createElement("div"));
   const freeze = { value: false, set: vi.fn((next: boolean) => void (freeze.value = next)) };
-  function Probe({ focused }: { focused: boolean }) {
-    useHaloUsageSheetListFreeze(freeze as never, focused);
+  function Probe(_props: { focused: boolean }) {
+    useHaloUsageSheetListFreeze(freeze as never);
     return null;
   }
-  const render = (focused: boolean) => act(() => root.render(<Probe focused={focused} />));
+  const render = (focused: boolean) => {
+    screenFocus.focused = focused;
+    act(() => root.render(<Probe focused={focused} />));
+  };
   render(true);
   return {
     freeze,
@@ -157,98 +159,5 @@ describe("useHaloUsageSheetListFreeze", () => {
     screen.render(false);
     screen[Symbol.dispose]();
     expect(screen.freeze.value).toBe(false);
-  });
-});
-
-function metrics(overrides: Partial<NativeLayoutMetrics> = {}): NativeLayoutMetrics {
-  return {
-    width: 390,
-    height: 844,
-    horizontalSizeClass: "compact",
-    verticalBarEdge: "none",
-    safeArea: { top: 47, bottom: 34, left: 0, right: 0 },
-    reservedRegions: [],
-    ...overrides,
-  };
-}
-
-function renderMetrics() {
-  const root = createRoot(document.createElement("div"));
-  let current!: ReturnType<typeof useHaloFocusedLayoutMetrics>;
-  let renders = 0;
-  function Probe({ focused }: { focused: boolean }) {
-    const value = useHaloFocusedLayoutMetrics(focused);
-    renders += 1;
-    useLayoutEffect(() => {
-      current = value;
-    });
-    return null;
-  }
-  const render = (focused: boolean) => act(() => root.render(<Probe focused={focused} />));
-  render(true);
-  return {
-    render,
-    report: (next: NativeLayoutMetrics) => act(() => current[1](next)),
-    get metrics() {
-      return current[0];
-    },
-    get renders() {
-      return renders;
-    },
-    [Symbol.dispose]() {
-      act(() => root.unmount());
-    },
-  };
-}
-
-describe("useHaloFocusedLayoutMetrics", () => {
-  it("commits metrics while focused and skips equal reports", () => {
-    using screen = renderMetrics();
-    screen.report(metrics());
-    expect(screen.metrics).toEqual(metrics());
-    const renders = screen.renders;
-    screen.report(metrics());
-    expect(screen.renders).toBe(renders);
-  });
-
-  it("holds metrics while covered and skips a refocus that changed nothing", () => {
-    using screen = renderMetrics();
-    const original = metrics();
-    screen.report(original);
-    screen.render(false);
-    const renders = screen.renders;
-    screen.report(metrics({ safeArea: { top: 0, bottom: 0, left: 0, right: 0 } }));
-    expect(screen.renders).toBe(renders);
-    expect(screen.metrics).toBe(original);
-
-    screen.report(metrics());
-    screen.render(true);
-    expect(screen.metrics).toBe(original);
-    expect(screen.renders).toBe(renders + 1);
-  });
-
-  it("applies metrics that changed while covered on refocus", () => {
-    using screen = renderMetrics();
-    screen.report(metrics());
-    screen.render(false);
-    const rotated = metrics({ width: 844, height: 390 });
-    screen.report(rotated);
-    expect(screen.metrics).toEqual(metrics());
-    screen.render(true);
-    expect(screen.metrics).toBe(rotated);
-  });
-
-  it("parks transient metrics immediately when the usage sheet starts opening before blur", () => {
-    using screen = renderMetrics();
-    const original = metrics();
-    screen.report(original);
-    act(() => openUsageLimitsQuickSheet(navigation));
-    screen.report(metrics({ safeArea: { top: 0, bottom: 0, left: 0, right: 0 } }));
-    expect(screen.metrics).toBe(original);
-
-    screen.render(false);
-    screen.report(metrics());
-    screen.render(true);
-    expect(screen.metrics).toBe(original);
   });
 });

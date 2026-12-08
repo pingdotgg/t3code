@@ -6,6 +6,7 @@ import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
+import { usageRingTouchHandlers } from "../usage/usageLimitsQuickSheet.halo";
 import { usageProviderKind, useQuotaColors } from "../usage/usageProviders";
 
 const RING_SIZE = 30;
@@ -54,6 +55,7 @@ export function ThreadHeaderUsageRing(props: {
       }
       hitSlop={{ left: 6, right: 6 }}
       onPress={props.onPress}
+      {...usageRingTouchHandlers}
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}
     >
       <View style={styles.ringBox}>

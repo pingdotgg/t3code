@@ -326,6 +326,7 @@ import {
   useHaloJumpHighlight,
   withHaloMarkdownStyles,
 } from "./ThreadFeed.halo";
+import { useFeedScrollsToTop } from "../usage/usageLimitsQuickSheet.halo";
 import {
   appendGuestPendingMessages,
   appendPendingThreadMessages,
@@ -3363,6 +3364,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Recycling a row disposes its native audio player, so a started clip's row stays rendered.
   const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
   const focused = useIsFocused();
+  const scrollsToTop = useFeedScrollsToTop();
   if (!focused && retainedMediaRowId !== null) setRetainedMediaRowId(null);
   const { themeAppearance } = useAppearancePreferences();
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -5037,7 +5039,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             keyboardOffset={props.keyboardOffset}
             {...(usesNativeAutomaticInsets ? { contentInset: { top: anchorTopInset } } : {})}
             freeze={props.freeze}
-            scrollsToTop={focused}
+            scrollsToTop={scrollsToTop}
             maintainScrollAtEnd={jumpReady ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END}
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition
