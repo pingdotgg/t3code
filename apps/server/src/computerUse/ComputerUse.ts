@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import * as ServerSettings from "../serverSettings.ts";
+import * as AgentCursor from "./agentCursor.ts";
 import * as Driver from "./Driver.ts";
 import { parseKeyChord } from "./keys.ts";
 import { type Capture, captureToScreen } from "./pointerTarget.ts";
@@ -252,6 +253,7 @@ export class ComputerUse extends Context.Service<
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const driver = yield* Driver.Driver;
+  const cursor = yield* AgentCursor.make;
   const random = yield* SecureRandom.SecureRandom;
   const mutex = yield* Semaphore.make(1);
   const receipts = new Map<string, Receipt>();
@@ -404,7 +406,7 @@ const make = Effect.gen(function* () {
             root = latest.snapshot.elements.find((element) => element.ref === input.root);
             if (!root) return yield* fail("invalid_ref");
           }
-          return yield* observe(caller, input.app, input.includeImage, {
+          const observation = yield* observe(caller, input.app, input.includeImage, {
             ...(input.query?.trim() ? { query: input.query.trim() } : {}),
             ...(input.roles?.length ? { roles: input.roles } : {}),
             ...(root ? { root } : {}),
@@ -412,6 +414,8 @@ const make = Effect.gen(function* () {
             limit: input.limit ?? DEFAULT_LIMIT,
             includeOffscreen: input.includeOffscreen ?? false,
           });
+          yield* cursor.look(caller, observation);
+          return observation;
         }).pipe(reportingSentBack),
       ),
     );
@@ -460,12 +464,14 @@ const make = Effect.gen(function* () {
                   error = allowed.failure;
                   break;
                 }
-                const { action } = step;
+                const { action, target } = step;
                 if (action.kind === "wait") {
                   yield* Effect.sleep(action.ms);
                   completed.push("wait");
                   continue;
                 }
+                const from = target ?? step.screen?.from ?? step.screen?.to;
+                if (from) yield* cursor.point(caller, action, from);
                 // Each step re-finds its element, so a step that changes the
                 // app cannot redirect a later step to a different element.
                 const outcome = yield* Effect.result(
@@ -480,6 +486,10 @@ const make = Effect.gen(function* () {
                   error = outcome.failure;
                   break;
                 }
+                // A drag ends where it dropped.
+                const dropped = step.drop ?? (action.kind === "drag" ? step.screen?.to : undefined);
+                if (dropped)
+                  yield* cursor.point(caller, { kind: "move" }, dropped, { wait: false });
                 completed.push(outcome.success.via ?? "accessibility");
               }
               const options = { ...receipt.options, offset: 0 };
@@ -527,11 +537,13 @@ const make = Effect.gen(function* () {
         false,
         Effect.gen(function* () {
           yield* execute({ kind: "open", app: input.app, activate: input.activate });
-          return yield* observe(caller, input.app, false, {
+          const observation = yield* observe(caller, input.app, false, {
             offset: 0,
             limit: DEFAULT_LIMIT,
             includeOffscreen: false,
           });
+          yield* cursor.look(caller, observation);
+          return observation;
         }).pipe(reportingSentBack),
       ),
     );

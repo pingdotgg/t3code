@@ -10,6 +10,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as ComputerUse from "../../../computerUse/ComputerUse.ts";
 import * as Driver from "../../../computerUse/Driver.ts";
 import type { WorkerRequest } from "../../../computerUse/protocol.ts";
+import * as DesktopTelemetryReceiver from "../../../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -106,7 +107,9 @@ const layerComputerUse = (calls: WorkerRequest[], failingAction?: number) =>
         computerUseAllowedApps: ["Calculator"],
       }),
     ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, DesktopTelemetryReceiver.layerTest()),
+    ),
   );
 
 const layerTest = (calls: WorkerRequest[], failingAction?: number) =>

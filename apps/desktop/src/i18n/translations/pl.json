@@ -6,26 +6,50 @@
   "2fcf62b16083c240": "Nie udało się zapisać wyboru interfejsu",
   "e65bbe9fcd576a10": "OK",
   "0d4569fb5cff90e0": "Sprawdzanie, czy jest nowsza wersja…",
-  "be924a534cb8ecc5": ["Wersja ", ["version"], " jest dostępna. Może zawierać poprawkę."],
-  "72dea87608e4858d": ["Zaktualizuj do wersji ", ["version"]],
+  "be924a534cb8ecc5": [
+    "Wersja ",
+    [
+      "version"
+    ],
+    " jest dostępna. Może zawierać poprawkę."
+  ],
+  "72dea87608e4858d": [
+    "Zaktualizuj do wersji ",
+    [
+      "version"
+    ]
+  ],
   "f5d6ce2d99bfd656": [
     "Pobieranie wersji ",
-    ["version"],
+    [
+      "version"
+    ],
     ". T3 Code uruchomi się ponownie po zakończeniu pobierania."
   ],
   "0bd4046617777107": [
     "Pobieranie wersji ",
-    ["version"],
+    [
+      "version"
+    ],
     " (",
-    ["percent"],
+    [
+      "percent"
+    ],
     "%). T3 Code uruchomi się ponownie po zakończeniu pobierania."
   ],
   "bf2b26aeee1552f1": [
     "Wersja ",
-    ["version"],
+    [
+      "version"
+    ],
     " działała poprawnie na tym komputerze. Pobierz ją i zainstaluj, aby przywrócić starszą wersję."
   ],
-  "518893f91e445430": ["Pobierz wersję ", ["version"]],
+  "518893f91e445430": [
+    "Pobierz wersję ",
+    [
+      "version"
+    ]
+  ],
   "60372d4553a730fd": "Inną wersję znajdziesz na stronie wydań.",
   "c53bda742e62e95f": "Otwórz stronę wydań",
   "d9798df2bfdb7606": "Zarządzana zasada Twojej organizacji zablokowała uruchomienie T3 Code. Przekaż poniższe szczegóły administratorowi IT.",
@@ -35,9 +59,13 @@
   "8ac85f6f6b935f15": "Serwer nie zwrócił żadnych komunikatów.",
   "c7854618856ecd2f": [
     "Wersja ",
-    ["version"],
+    [
+      "version"
+    ],
     ". T3 Code spróbuje ponownie w tle. Dzienniki: ",
-    ["logDir"]
+    [
+      "logDir"
+    ]
   ],
   "4f12f349194f1c68": "Backend WSL nadal jest niedostępny",
   "1f0546c43b56fda7": "Przy tym uruchomieniu T3 Code użyje backendu Windows i spróbuje ponownie z WSL przy następnym starcie aplikacji.",
@@ -46,34 +74,54 @@
   "f2fcf18e12c0e62e": "Inny serwer T3 Code, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `t3 update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3 service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3 service install` z aktualnego interfejsu CLI. Użyj `npx t3@latest`, jeśli polecenie `t3` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `--base-dir` z katalogiem domowym T3 usługi. Następnie otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem.",
   "f8a451b31416092a": [
     "Usługa w tle T3 Code korzysta z tego katalogu domowego T3 (PID ",
-    ["pid"],
+    [
+      "pid"
+    ],
     ", port ",
-    ["port"],
+    [
+      "port"
+    ],
     ", wersja ",
-    ["version"],
+    [
+      "version"
+    ],
     "). Zatrzymaj ją poleceniem `t3 service uninstall`, przekazując `--base-dir` z tym katalogiem domowym T3, a następnie otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
   "d330689bf4d09b3c": [
     "Usługa w tle T3 Code korzysta z tego katalogu domowego T3 (PID ",
-    ["pid"],
+    [
+      "pid"
+    ],
     ", port ",
-    ["port"],
+    [
+      "port"
+    ],
     "). Zatrzymaj ją poleceniem `t3 service uninstall`, przekazując `--base-dir` z tym katalogiem domowym T3, a następnie otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
   "57a607f86f2e172e": [
     "Inny serwer T3 Code (na przykład `t3 serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego T3 (PID ",
-    ["pid"],
+    [
+      "pid"
+    ],
     ", port ",
-    ["port"],
+    [
+      "port"
+    ],
     ", wersja ",
-    ["version"],
+    [
+      "version"
+    ],
     "). Jeśli aplikacja T3 Code na innym komputerze uruchomiła go przez SSH, ta aplikacja zrestartuje go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
   "ced465c680b76749": [
     "Inny serwer T3 Code (na przykład `t3 serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego T3 (PID ",
-    ["pid"],
+    [
+      "pid"
+    ],
     ", port ",
-    ["port"],
+    [
+      "port"
+    ],
     "). Jeśli aplikacja T3 Code na innym komputerze uruchomiła go przez SSH, ta aplikacja zrestartuje go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
   "8d0e24a49eef1cd1": "Sprawdź serwer deweloperski i spróbuj ponownie.",
@@ -90,80 +138,209 @@
   "8930286b4c6e67d8": "Tego certyfikatu nie wydał żaden zaufany urząd.",
   "fafa28a9a0c86ad8": "Ten certyfikat nie jest przeznaczony dla tego adresu.",
   "534feb3050ddeb82": "Ten certyfikat wygasł albo jeszcze nie obowiązuje.",
-  "b5c3a0e2519a5be0": [["origin"], " chce korzystać z Twojej kamery i mikrofonu"],
-  "b1ae3d5ae4066f18": [["origin"], " chce korzystać z Twojego mikrofonu"],
-  "fae6dfa023d0a4a4": [["origin"], " chce korzystać z Twojej kamery"],
+  "b5c3a0e2519a5be0": [
+    [
+      "origin"
+    ],
+    " chce korzystać z Twojej kamery i mikrofonu"
+  ],
+  "b1ae3d5ae4066f18": [
+    [
+      "origin"
+    ],
+    " chce korzystać z Twojego mikrofonu"
+  ],
+  "fae6dfa023d0a4a4": [
+    [
+      "origin"
+    ],
+    " chce korzystać z Twojej kamery"
+  ],
   "30a8ef3bc97aaaae": "macOS zablokował T3 Code możliwość korzystania z kamery i mikrofonu",
   "124158efd50f261b": "macOS zablokował T3 Code możliwość korzystania z mikrofonu",
   "f000bce73720651f": "macOS zablokował T3 Code możliwość korzystania z kamery",
   "c345d00924a92be1": "Otwórz",
   "744985ab3a0d1e4e": "Anuluj",
-  "7fbe6d61df6b59b8": ["Otworzyć ten link ", ["protocol"], "?"],
-  "e2bde7802b0fb8b2": ["Strona w przeglądarce chce otworzyć inną aplikację:\n\n", ["url"]],
+  "7fbe6d61df6b59b8": [
+    "Otworzyć ten link ",
+    [
+      "protocol"
+    ],
+    "?"
+  ],
+  "e2bde7802b0fb8b2": [
+    "Strona w przeglądarce chce otworzyć inną aplikację:\n\n",
+    [
+      "url"
+    ]
+  ],
   "c4e4ae0b8fe1b147": "Zaufaj i zapamiętaj",
-  "1c99bdb4ea717497": [["host"], " używa niezaufanego certyfikatu"],
-  "cf80c5ce72c27154": ["Wydany dla: ", ["name"]],
-  "b6276c40af82225c": ["Wydany przez: ", ["name"]],
-  "d6aea91e5a2a33c0": ["Ważność: ", ["start"], " – ", ["end"]],
-  "b6885e2f5a4dda1a": ["Odcisk: ", ["fingerprint"]],
+  "1c99bdb4ea717497": [
+    [
+      "host"
+    ],
+    " używa niezaufanego certyfikatu"
+  ],
+  "cf80c5ce72c27154": [
+    "Wydany dla: ",
+    [
+      "name"
+    ]
+  ],
+  "b6276c40af82225c": [
+    "Wydany przez: ",
+    [
+      "name"
+    ]
+  ],
+  "d6aea91e5a2a33c0": [
+    "Ważność: ",
+    [
+      "start"
+    ],
+    " – ",
+    [
+      "end"
+    ]
+  ],
+  "b6885e2f5a4dda1a": [
+    "Odcisk: ",
+    [
+      "fingerprint"
+    ]
+  ],
   "adb80c5e0028772a": "Zaufaj, tylko jeśli wiesz, że ten certyfikat należy do tej witryny. Wyczyszczenie plików cookie tego profilu przeglądarki spowoduje utratę zaufania.",
-  "08b5d738539b7463": ["Nie udało się oznaczyć certyfikatu dla ", ["host"], " jako zaufanego"],
+  "08b5d738539b7463": [
+    "Nie udało się oznaczyć certyfikatu dla ",
+    [
+      "host"
+    ],
+    " jako zaufanego"
+  ],
   "ee00a5e4bf95c9bf": "T3 Code nie mógł zapisać tej zgody, więc strona pozostaje zablokowana. Sprawdź, czy dysk nie jest pełny i czy folder danych umożliwia zapis, a następnie spróbuj ponownie.",
   "68efd8afc5acda41": "Zezwól",
   "b99b41c2bbd45a69": "Zablokuj",
-  "50f30c68d9047924": [["origin"], " chce poznać Twoją lokalizację"],
-  "d2531b5fc19c58b3": [["origin"], " chce zobaczyć tekst i obrazy skopiowane do schowka"],
+  "50f30c68d9047924": [
+    [
+      "origin"
+    ],
+    " chce poznać Twoją lokalizację"
+  ],
+  "d2531b5fc19c58b3": [
+    [
+      "origin"
+    ],
+    " chce zobaczyć tekst i obrazy skopiowane do schowka"
+  ],
   "3e5d36d1fd7f2bf4": "Zezwól T3 Code w Ustawieniach systemowych › Prywatność i ochrona, a następnie uruchom T3 Code ponownie.",
   "3dc72d36f773ee32": "Opuść",
   "21da1557b49dac2b": "Zostań",
   "91e43e48467582a4": "Opuścić tę stronę?",
   "024cc23f99870bbd": "Wprowadzone zmiany mogą nie zostać zapisane.",
-  "2605288cfd106cc8": ["Podgląd · ", ["title"]],
+  "2605288cfd106cc8": [
+    "Podgląd · ",
+    [
+      "title"
+    ]
+  ],
   "5fc83e63e028cfed": "Podgląd w przeglądarce",
   "9a977b37cce7d9ea": "Klucz dostępu bez nazwy",
   "8cfcc2b2943aae3e": "Wybierz klucz dostępu",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stabilna",
   "401d077e95c45668": "Masz najnowszą wersję!",
-  "8fad8b3d58041567": ["T3 Code ", ["version"], " to obecnie najnowsza dostępna wersja."],
+  "8fad8b3d58041567": [
+    "T3 Code ",
+    [
+      "version"
+    ],
+    " to obecnie najnowsza dostępna wersja."
+  ],
   "bc180ba81f137d59": "Dostępna aktualizacja",
   "a26766a65f6111e3": "Dostępna jest nowa wersja T3 Code.",
-  "e63b9fa18a099b0c": ["Dostępny jest T3 Code ", ["version"], "."],
-  "ea99dc48faea2f7d": ["Korzystasz z T3 Code ", ["version"], "."],
+  "e63b9fa18a099b0c": [
+    "Dostępny jest T3 Code ",
+    [
+      "version"
+    ],
+    "."
+  ],
+  "ea99dc48faea2f7d": [
+    "Korzystasz z T3 Code ",
+    [
+      "version"
+    ],
+    "."
+  ],
   "716c7a6c7bba40ad": "Pobierz",
   "e821adbeb7085e2f": "Później",
   "6b1b0f96f8c91702": "Pobieranie aktualizacji",
   "c9d7dc5db1cde9e3": "Nowa wersja T3 Code już się pobiera.",
-  "5145d26d268fab9c": ["T3 Code ", ["version"], " już się pobiera."],
+  "5145d26d268fab9c": [
+    "T3 Code ",
+    [
+      "version"
+    ],
+    " już się pobiera."
+  ],
   "e53efea34895f488": "Aktualizacja gotowa",
   "5565c71b971fc3dd": "Nowa wersja T3 Code jest gotowa do instalacji.",
-  "302750b9666e25e9": ["T3 Code ", ["version"], " jest gotowy do instalacji."],
+  "302750b9666e25e9": [
+    "T3 Code ",
+    [
+      "version"
+    ],
+    " jest gotowy do instalacji."
+  ],
   "20e91b9d22c2f46f": "T3 Code uruchomi się ponownie, aby ją zainstalować. Wszystkie uruchomione zadania zostaną przerwane.",
   "2a756fa33474e953": "Uruchom ponownie",
   "ff98238d55935e08": "Nie udało się sprawdzić aktualizacji",
   "fd5639b545281ae6": "Nie można sprawdzić aktualizacji.",
   "e370358afa225f8f": [
     "Ta kompilacja ",
-    ["build"],
+    [
+      "build"
+    ],
     " nie może samodzielnie zaktualizować się z kanału ",
-    ["saved"],
+    [
+      "saved"
+    ],
     ". Przełącz kanał aktualizacji z powrotem na ",
-    ["build"],
+    [
+      "build"
+    ],
     " albo użyj opcji Przejrzyj obok ustawienia Kanał aktualizacji, aby ponowić przełączenie na ",
-    ["saved"],
+    [
+      "saved"
+    ],
     "."
   ],
   "1f5f812f6dfbddce": "Wystąpił nieznany błąd. Spróbuj ponownie później.",
   "21f3082feec7a4a3": "Aktualizacje niedostępne",
   "f50c240922fc42a6": "Automatyczne aktualizacje są obecnie niedostępne.",
-  "461d2709ee66419a": ["O aplikacji ", ["appName"]],
+  "461d2709ee66419a": [
+    "O aplikacji ",
+    [
+      "appName"
+    ]
+  ],
   "7899be6b2ab267c9": "Sprawdź aktualizacje...",
   "87111169e6f002e4": "Ustawienia...",
   "4a68edd86ac8138e": "Usługi",
-  "ea5807311cde5ccb": ["Ukryj ", ["appName"]],
+  "ea5807311cde5ccb": [
+    "Ukryj ",
+    [
+      "appName"
+    ]
+  ],
   "ed6261c81e85b1be": "Ukryj pozostałe",
   "683ee862a8f20cb3": "Pokaż wszystkie",
-  "3b81d07d6c446645": ["Zakończ ", ["appName"]],
+  "3b81d07d6c446645": [
+    "Zakończ ",
+    [
+      "appName"
+    ]
+  ],
   "0d91c5bf1f88e860": "Plik",
   "3d4f5cfdfbc1ee83": "Zamknij narzędzia deweloperskie",
   "2fc9e196cf9b50a6": "Zamknij okno",
@@ -217,5 +394,12 @@
   "699e785bd8e7ccee": "Kopiuj adres e-mail",
   "7b82ecc522028dbb": "Kopiuj obraz",
   "a99041bf11de0677": "Konfiguracja pulpitu",
-  "4188ef53a7b02ef1": "Obrazy"
+  "4188ef53a7b02ef1": "Obrazy",
+  "a0ad371da6de2f3a": "Agent",
+  "f23a06a176ccd534": "Przewijanie",
+  "3ba4ecec9abea83e": "Podgląd",
+  "f1b4a5d04da711a7": "Dwuklik",
+  "c0c97511cef1fc70": "Prawy klik",
+  "a0494094dc384fdf": "Otwórz menu",
+  "305031dd0f71bda0": "Pisanie"
 }

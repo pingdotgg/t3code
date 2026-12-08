@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
+import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ComputerUse from "./ComputerUse.ts";
 import * as Driver from "./Driver.ts";
@@ -214,7 +215,9 @@ const setup = (calls: WorkerRequest[], enabled = true, failAction = false) =>
         computerUseAllowedApps: ["Calculator", "Notes"],
       }),
     ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, DesktopTelemetryReceiver.layerTest()),
+    ),
   );
 const code = <A>(effect: Effect.Effect<A, ComputerUseError>) =>
   effect.pipe(Effect.match({ onSuccess: () => "success", onFailure: (error) => error.code }));
@@ -256,7 +259,9 @@ it.effect("aims coordinate steps at the latest capture, even after text-only sna
         computerUseAllowedApps: ["Calculator"],
       }),
     ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, DesktopTelemetryReceiver.layerTest()),
+    ),
   );
   return Effect.gen(function* () {
     const computer = yield* ComputerUse.ComputerUse;
@@ -301,7 +306,9 @@ it.effect("tells the agent when the app was sent back, in that operation's resul
         computerUseAllowedApps: ["Calculator"],
       }),
     ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, DesktopTelemetryReceiver.layerTest()),
+    ),
   );
   return Effect.gen(function* () {
     const computer = yield* ComputerUse.ComputerUse;
@@ -481,7 +488,9 @@ it.effect("stops a batch when computer use is turned off while it runs", () => {
         computerUseAllowedApps: ["Calculator"],
       }),
     ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, DesktopTelemetryReceiver.layerTest()),
+    ),
   );
   return Effect.gen(function* () {
     const computer = yield* ComputerUse.ComputerUse;
@@ -534,7 +543,9 @@ const walking = (
         computerUseAllowedApps: ["Calculator"],
       }),
     ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, DesktopTelemetryReceiver.layerTest()),
+    ),
   );
 const allClear = { ...seven, name: "All Clear", stableId: "AllClear", path: [0, 1] };
 const clear = { ...allClear, name: "Clear", stableId: "Clear" };
