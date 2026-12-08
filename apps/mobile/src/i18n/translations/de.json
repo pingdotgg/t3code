@@ -13619,6 +13619,8 @@
   "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
+  "af6b4f3907152a1f": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Gruppen erstellst und bearbeitest du im Web oder auf dem Desktop.",
+  "2f50aa20dc2b1bf0": "Thread-Gruppen",
   "d8869422c5aa73ba": "schlichte Seitenleiste",
   "389e6062b31e2e28": "nach Projekt gruppieren",
   "d9de4536f5f3e2f0": "Projektordner",
