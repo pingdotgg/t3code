@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { constrainPrimarySidebarWidth, deriveLayout, deriveWorkspacePaneLayout, nativeInspectorColumnWidth } from "./layout";
+import {
+  constrainPrimarySidebarWidth,
+  deriveLayout,
+  deriveWorkspacePaneLayout,
+  nativeInspectorColumnWidth,
+} from "./layout";
 
 describe("native workspace sizing", () => {
   it.each([
@@ -72,12 +77,12 @@ describe("sidebar resizing", () => {
     { preferredWidth: 1000, availableWidth: 1200, expected: 880 },
     { preferredWidth: 420, availableWidth: 648, expected: 328 },
     { preferredWidth: 420, availableWidth: 648, contentEndGap: 4, expected: 324 },
-    { preferredWidth: 800, availableWidth: 1304, auxiliaryPaneWidth: 260, expected: 484 },
+    { preferredWidth: 800, availableWidth: 1304, auxiliaryPaneWidth: 260, expected: 724 },
     {
       preferredWidth: 2000,
       availableWidth: 1634.6666666666667,
       auxiliaryPaneWidth: 260,
-      expected: 814,
+      expected: 1054,
     },
   ])("keeps room for both panes: %j", ({ expected, ...input }) => {
     const listPaneWidth = constrainPrimarySidebarWidth(input);

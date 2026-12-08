@@ -334,7 +334,7 @@ export function constrainPrimarySidebarWidth(input: {
   const minimumContentWidth =
     input.auxiliaryPaneWidth === undefined
       ? 320
-      : input.auxiliaryPaneWidth + FILE_INSPECTOR_MIN_MAIN_WIDTH;
+      : input.auxiliaryPaneWidth + INSPECTOR_MIN_MAIN_WIDTH;
   return clamp(
     Math.round(input.preferredWidth),
     SPLIT_SIDEBAR_MIN_WIDTH,

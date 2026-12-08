@@ -398,7 +398,6 @@ function AdaptiveWorkspaceLayoutContent(
                       layout: baseLayout,
                       viewportWidth: viewportWidth - navigationRailWidth,
                       preferredWidth: fileInspectorPreferredWidth ?? undefined,
-                      reservedLeadingWidth: primarySidebarPreferredWidth,
                     }).width ?? undefined)
                   : undefined,
             }),
@@ -1142,7 +1141,7 @@ function AdaptiveWorkspaceLayoutContent(
       ) : null}
       {resizableSidebarWidth !== null ? (
         <WorkspacePaneDivider
-          accessibilityLabel={gt("Resize sidebar")}
+          accessibilityLabel={gt`Resize sidebar`}
           currentWidth={resizableSidebarWidth}
           resizeDirection={1}
           onResizeStart={() => {
