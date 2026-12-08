@@ -227,23 +227,24 @@ export const make = Effect.gen(function* () {
     readonly cwd: string;
     readonly repository?: string;
     readonly host?: string;
-  }) => read({ ...input, path: "user" }, ForgejoUser).pipe(Effect.map((user) => user.login));
-  // A token without read:user can still read repositories and pull requests; treat the viewer as
-  // unknown rather than failing the whole read.
-  const getViewerIfReadable = (input: Parameters<typeof getViewer>[0]) =>
-    getViewer(input).pipe(
+  }) =>
+    read({ ...input, path: "user" }, ForgejoUser).pipe(
+      Effect.map((user) => user.login),
+      // A token without read:user can still read repositories and pull requests. An empty viewer
+      // is an unknown one: nothing is attributed to it and it gets no author-only rights.
       Effect.catchIf(
         (error) => isForgejoCliError(error.cause) && error.cause.reason === "forbidden",
-        () => Effect.succeed(null),
+        () => Effect.succeed(""),
       ),
     );
   const permissions = (
     repo: typeof ForgejoRepository.Type,
     pr: typeof ForgejoPullRequest.Type,
-    viewer: string | null,
+    viewer: string,
   ): PullRequestViewerPermissions => {
     const canWrite = repo.permissions?.push ?? false;
-    const canEdit = canWrite || pr.user?.login === viewer;
+    const isAuthor = viewer !== "" && pr.user?.login === viewer;
+    const canEdit = canWrite || isAuthor;
     const active = !repo.archived;
     return {
       actions: active
@@ -252,7 +253,7 @@ export const make = Effect.gen(function* () {
       comment: active && (!pr.is_locked || canWrite),
       resolve: false,
       verdicts: active
-        ? viewer === null || pr.user?.login === viewer
+        ? viewer === "" || isAuthor
           ? ["comment"]
           : CAPABILITIES.review.verdicts
         : [],
@@ -266,7 +267,7 @@ export const make = Effect.gen(function* () {
     input: ProviderRepositoryRef & { readonly number: number },
   ) {
     const [repo, pr, viewer] = yield* Effect.all(
-      [getRepo(input), getPull(input), getViewerIfReadable(input)],
+      [getRepo(input), getPull(input), getViewer(input)],
       { concurrency: 3 },
     );
     return permissions(repo, pr, viewer);
@@ -466,7 +467,7 @@ export const make = Effect.gen(function* () {
     ),
     getChangeRequest: Effect.fn("ForgejoPullRequestProvider.getChangeRequest")(function* (input) {
       const [pr, repo, viewer] = yield* Effect.all(
-        [getPull(input), getRepo(input), getViewerIfReadable(input)],
+        [getPull(input), getRepo(input), getViewer(input)],
         { concurrency: 3 },
       );
       const summary = forgejoChangeRequest(pr);
@@ -521,7 +522,7 @@ export const make = Effect.gen(function* () {
               ForgejoCommit,
             ),
             page({ ...input, path: `${issuePath(input)}/reactions` }, ForgejoReaction),
-            getViewerIfReadable(input).pipe(Effect.map((login) => login ?? "")),
+            getViewer(input),
           ],
           { concurrency: 5 },
         );
