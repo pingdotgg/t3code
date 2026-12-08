@@ -1702,6 +1702,9 @@ describe("subagent worktree ownership", () => {
           `${remote}/packed-refs`,
           `# pack-refs with: peeled fully-peeled sorted\n${historical.join("")}`,
         );
+        // Two commits, so the squash matches neither one's patch and only the PR can ship them.
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "draft\n");
+        yield* command(worktree, ["commit", "-am", "draft"]);
         yield* fs.writeFileString(`${worktree}/tracked.txt`, "pull request work\n");
         yield* command(worktree, ["commit", "-am", "pull request work"]);
         const prHead = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
