@@ -8,12 +8,14 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { sortUsageWindows } from "@t3tools/shared/usageLimits";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Hex from "effect/encoding/Hex";
 import type * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -60,6 +62,9 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
+
+const SignIn = Schema.Struct({ id_token_email: Schema.optional(Schema.String) });
+const decodeSignIn = Schema.decodeUnknownOption(Schema.fromJsonString(SignIn));
 
 const WINDOWS: Record<
   string,
@@ -126,6 +131,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const caBundlePath = yield* resolveAntigravityCaBundle(
     yield* HostProcess.Platform,
@@ -139,6 +145,28 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     "antigravity-cli",
     "antigravity-oauth-token",
   );
+
+  // Antigravity reports no account email, so linked environments signed in to the same Google
+  // account would each show their own copy of one shared quota. Hashing the sign-in's email
+  // gives every environment the same key; the hash only reaches environments the user linked.
+  const accountFingerprint = (tokenFile: string) =>
+    fs.readFileString(tokenFile).pipe(
+      Effect.map((text) =>
+        Option.flatMap(decodeSignIn(text), (signIn) =>
+          Option.fromNullishOr(signIn.id_token_email?.trim().toLowerCase() || undefined),
+        ),
+      ),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.undefined,
+          onSome: (email) =>
+            digest
+              .digest(Digest.sha256, new TextEncoder().encode(`antigravity\0${email}`))
+              .pipe(Effect.map(Hex.encode)),
+        }),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
 
   const read = Effect.gen(function* () {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -190,7 +218,12 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ],
       { concurrency: "unbounded" },
     );
-    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
+    if (Number(exitCode) === 0) {
+      const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
+      if (limits.unavailable) return limits;
+      const credentialFingerprint = yield* accountFingerprint(usageTokenPath);
+      return credentialFingerprint ? { ...limits, credentialFingerprint } : limits;
+    }
     if (/please sign in/i.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,
