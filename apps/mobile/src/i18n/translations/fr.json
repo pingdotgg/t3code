@@ -13973,5 +13973,7 @@
   "58e50732a57c3e94": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
   "5a6ecd53c23f1ef1": [["address"], " · associé directement"],
   "d26940b4c84bc412": "Impossible d’associer directement",
-  "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association."
+  "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
+  "bc6d7c6f8a892c2c": "Ordinateur",
+  "26936b12e98e2ea8": "Autorise les agents à utiliser les apps des ordinateurs des environnements sélectionnés via Cua Driver. Sous macOS, accordez l’Accessibilité et l’Enregistrement de l’écran sur chaque hôte."
 }

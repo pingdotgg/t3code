@@ -13966,5 +13966,7 @@
   "58e50732a57c3e94": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
   "5a6ecd53c23f1ef1": [["address"], " · direkt gekoppelt"],
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
-  "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt."
+  "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
+  "bc6d7c6f8a892c2c": "Computer",
+  "26936b12e98e2ea8": "Agenten über Cua Driver Apps auf den Computern der ausgewählten Umgebungen nutzen lassen. Erteile unter macOS auf jedem Host Barrierefreiheit und Bildschirmaufnahme."
 }

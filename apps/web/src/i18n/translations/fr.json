@@ -23183,5 +23183,58 @@
   "cae9a2562d292fb2": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
-  "7fb949a3145125c8": "Association…"
+  "7fb949a3145125c8": "Association…",
+  "22ed8abc3c4886c6": "Impossible d’enregistrer le paramètre. Réessayez.",
+  "0e99cf1fadd9245c": [
+    ["host"],
+    " a besoin de l’Accessibilité et de l’Enregistrement de l’écran. Terminez la configuration sur ce Mac : dans Réglages Système → Confidentialité et sécurité, accordez l’accès à l’app ou au processus qui exécute cet environnement. Vous pouvez activer le paramètre d’ici."
+  ],
+  "80c0a7998272062d": [
+    ["host"],
+    " a besoin d’une session graphique ouverte. Sous Wayland, quelqu’un devant ",
+    ["host"],
+    " devra peut-être approuver une demande de capture d’écran."
+  ],
+  "e4e5b5c0c9fb5d42": [
+    ["host"],
+    " a besoin d’une session de bureau ouverte. Si Windows affiche une alerte de sécurité pour Cua Driver, quelqu’un devant cet ordinateur doit y répondre."
+  ],
+  "ac728bda5ea72a58": ["Le contrôle de l’ordinateur nécessite un bureau sur ", ["host"], "."],
+  "b88197ec449fafd3": "Cliquer, saisir du texte et lire les commandes dans d’autres apps.",
+  "e2fdbbba02febb9a": "Voir l’écran pour décider de la suite.",
+  "4663b01a1c7e93e6": [
+    "Autoriser les agents à utiliser ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5cf74da2c60b1e0c": [
+    "Cua Driver permet aux agents de voir et d’utiliser les apps sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " en arrière-plan, sans déplacer votre curseur. Les sessions d’agent démarrées ensuite reçoivent les outils de contrôle de l’ordinateur."
+  ],
+  "91db0a2b0ad84a78": "Si une autorisation reste désactivée après l’avoir accordée, quittez puis rouvrez T3 Code.",
+  "bc6d7c6f8a892c2c": "Ordinateur",
+  "07a9b4dfa605800f": "Connectez l’environnement sélectionné pour configurer le contrôle de l’ordinateur.",
+  "ecf1e5e79ea135ad": "Choisissez un environnement pour configurer le contrôle de l’ordinateur sur son hôte.",
+  "0bfd07d5243ae6a0": ["Impossible de vérifier le contrôle de l’ordinateur : ", ["error"]],
+  "47f7cf211280e4c2": "Vérification de l’hôte…",
+  "5e6e0ff9b06319b6": "Le contrôle de l’ordinateur n’est pas pris en charge sur cet hôte.",
+  "477877f31450d26f": "En cours",
+  "cd9eacfdc7bedeb5": "Démarre avec la prochaine session d’agent",
+  "c170563225283c67": [
+    "Permet aux agents de voir et d’utiliser les apps sur ",
+    ["host"],
+    " via Cua Driver, en arrière-plan sans déplacer votre curseur. Les nouvelles sessions d’agent reçoivent les outils ; désactiver ce réglage arrête le pilote."
+  ],
+  "a3c1b9241c021fab": "Réinitialiser le contrôle de l’ordinateur à la valeur par défaut",
+  "45fa19676baccf46": "Cette connexion ne peut pas modifier les paramètres sur cet hôte.",
+  "dbda6ae6084ee85b": "Le contrôle de l’ordinateur est activé, mais Cua Driver n’a pas pu redémarrer. Relancez la configuration.",
+  "143cde2e0b8d2e7c": "Configuration",
+  "3abca8abdc50c25b": "cua driver apps bureau écran cliquer saisir agents contrôle ordinateur mac linux windows",
+  "a0809e01f812ef4f": "L’enregistrement a échoué. Réessayez."
 }

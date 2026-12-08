@@ -13928,5 +13928,7 @@
   "58e50732a57c3e94": "Se elimina cuando cierras sesión en T3 Connect o cambias de cuenta.",
   "5a6ecd53c23f1ef1": [["address"], " · emparejado directamente"],
   "d26940b4c84bc412": "No se pudo emparejar directamente",
-  "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento."
+  "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
+  "bc6d7c6f8a892c2c": "Ordenador",
+  "26936b12e98e2ea8": "Permite que los agentes usen apps en los ordenadores de los entornos seleccionados mediante Cua Driver. En macOS, concede Accesibilidad y Grabación de pantalla en cada host."
 }
