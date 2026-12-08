@@ -9,6 +9,7 @@ import {
   makeSandboxWakeHttpEffect,
 } from "@t3tools/sandbox-core/wake/SandboxWakeWorker";
 import type * as Alchemy from "alchemy";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -109,7 +110,10 @@ export const layer = SandboxWakeWorker.make(
     // A key held as a secret rather than one Alchemy mints, so deploys need no Daytona user session.
     const apiKey = yield* Config.Redacted("DAYTONA_SANDBOX_WAKE_API_KEY");
     // Every sandbox lives in the Daytona project this key belongs to and boots from the image.
-    const client = yield* DaytonaV2.CreateSandbox(PlanaSandboxImage, { apiKey });
+    // Retained like the stack's own declaration: Daytona won't delete an image a sandbox boots from.
+    const client = yield* DaytonaV2.CreateSandbox(PlanaSandboxImage, { apiKey }).pipe(
+      RemovalPolicy.retain(),
+    );
     const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
     const sandboxes = { client, runtimeContext };
     const handlers = layerEnvironmentWakeRpcHandlers.pipe(
