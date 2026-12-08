@@ -54,7 +54,10 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as TerminalManager from "./Manager.ts";
+import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import {
   layerThreadWorktreeRestore,
   makePrepareTerminalLaunch,
@@ -625,6 +628,51 @@ it.layer(
         assert.equal(ptyAdapter.spawnInputs.length, 1);
         assert.isTrue(yield* fs.exists(cwd));
       }),
+  );
+
+  it.effect("opens while a Git action runs in the same checkout", () =>
+    Effect.gen(function* () {
+      const { manager } = yield* createManager();
+      const cwd = yield* Effect.service(FileSystem.FileSystem).pipe(
+        Effect.flatMap((fs) => fs.realPath(process.cwd())),
+      );
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const workflow = yield* GitWorkflowService.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
+              resolve: () =>
+                Effect.succeed({
+                  kind: "git",
+                  repository: { rootPath: cwd },
+                } as VcsDriverRegistry.VcsDriverHandle),
+            }),
+            Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+            // Stands in for commit message generation and `git push`.
+            Layer.mock(GitManager.GitManager)({
+              runStackedAction: () =>
+                Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as({} as never),
+                ),
+            }),
+          ),
+        ),
+      );
+      const action = yield* workflow
+        .runStackedAction({ actionId: "action-1", cwd, action: "commit_push" })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+
+      const opened = yield* manager
+        .open(openInput({ cwd }))
+        .pipe(Effect.timeoutOption("5 seconds"));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(action);
+
+      assert.isTrue(Option.isSome(opened), "terminal.open waited for the Git action");
+    }),
   );
 
   it.effect("spawns lazily and reuses running terminal per thread", () =>
