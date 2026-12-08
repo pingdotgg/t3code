@@ -246,6 +246,9 @@ export function HostedBrowserWebview(props: {
   const viewportWidth = viewport._tag === "fill" ? null : viewport.width;
   const viewportHeight = viewport._tag === "fill" ? null : viewport.height;
   const lockedAspectRatio = lockedViewportAspectRatio(aspectRatio, viewport);
+  if (viewport._tag !== "fill" && lockedAspectRatio !== aspectRatio) {
+    setAspectRatio(lockedAspectRatio);
+  }
   const content = presentation.content;
   const windowSize = useViewportSize();
   // A streamed viewer's size is a page size at zoom 1, as a server-rendered tab applies it.

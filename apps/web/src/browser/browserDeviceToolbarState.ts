@@ -12,7 +12,8 @@ export async function commitViewportAndAspectRatio(
 
 /**
  * Keeps the ratio chosen at lock time while the viewport still rounds to it, so rounded sizes
- * do not drift the lock; any other viewport (fill, or a resize from elsewhere) re-derives it.
+ * do not drift the lock. A viewport changed elsewhere yields its own ratio, which callers store
+ * as the new lock so later rounded resizes do not drift from it either.
  */
 export function lockedViewportAspectRatio(
   lockedRatio: number | null,
