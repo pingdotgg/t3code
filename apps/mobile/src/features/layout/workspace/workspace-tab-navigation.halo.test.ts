@@ -83,3 +83,25 @@ describe("Settings links", () => {
     );
   });
 });
+
+describe("iPhone Workspace page links", () => {
+  it("opens pages that left the Settings list over Home", () => {
+    for (const page of ["SettingsWorktrees", "SettingsScheduledTasks", "SettingsPermissions"]) {
+      const linked = restoreSettingsLinkState(
+        { routes: [{ name: "Home" }, { name: page }] },
+        undefined,
+        { phoneDrawer: true },
+      );
+      expect(names(linked!)).toEqual(["Home", page]);
+    }
+  });
+
+  it("keeps the Settings list under pages that stay in it", () => {
+    const linked = restoreSettingsLinkState(
+      { routes: [{ name: "Home" }, { name: "SettingsAbout" }] },
+      undefined,
+      { phoneDrawer: true },
+    );
+    expect(names(linked!)).toEqual(["Home", "Settings", "SettingsAbout"]);
+  });
+});

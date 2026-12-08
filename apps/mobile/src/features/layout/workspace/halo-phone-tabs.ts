@@ -33,3 +33,18 @@ export function haloDockSelection(selected: NavigationTab, settingsOpen: boolean
 export function haloOpenedFromWorkspace(selected: NavigationTab) {
   return selected === "pullRequests" || selected === "issues";
 }
+
+const WORKSPACE_LINK_PAGES: ReadonlySet<string> = new Set([
+  "SettingsUsage",
+  "SettingsScheduledTasks",
+  "SettingsScheduledTaskNew",
+  "SettingsPermissions",
+  "SettingsProjectOverview",
+  "SettingsEnvironmentSourceControl",
+  "SettingsWorktrees",
+]);
+
+/** Settings pages the iPhone tabs hold instead of the Settings list; their links open over Home. */
+export function isHaloWorkspaceLinkPage(name: string) {
+  return WORKSPACE_LINK_PAGES.has(name);
+}

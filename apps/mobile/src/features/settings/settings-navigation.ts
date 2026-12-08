@@ -7,6 +7,8 @@ import {
   type RootStackNavigation,
 } from "../../lib/root-stack-reset";
 
+import { isHaloWorkspaceLinkPage } from "../layout/workspace/halo-phone-tabs";
+
 type RootParams = ReactNavigation.RootParamList;
 
 /** Settings routes that open as modals over whatever is on screen, not as Settings pages. */
@@ -39,8 +41,16 @@ export function settingsOpenIn(workspaceRoutes: readonly { readonly name: string
 
 let nextUsageTabRequestId = 0;
 
+/** A fresh request id lets a repeated Usage link switch the open page's view again. */
+function usageLinkParams(params: object | undefined) {
+  const tabRequestId = ++nextUsageTabRequestId;
+  return params && typeof params === "object"
+    ? { ...params, returnToDrawer: true, tabRequestId }
+    : { returnToDrawer: true, tabRequestId };
+}
+
 export interface SettingsLinkOptions {
-  /** Phone slide-over drawer owns Usage links instead of the Settings tab list. */
+  /** On iPhone, Usage and the Workspace tab's pages open over Home, not under the Settings list. */
   readonly phoneDrawer?: boolean;
 }
 
@@ -59,12 +69,8 @@ export function restoreSettingsLinkState(
   const first = routes.findIndex((route) => isSettingsRoute(route.name));
   if (first < 0) return state;
   const top = routes.at(-1);
-  if (options?.phoneDrawer && list < 0 && top?.name === "SettingsUsage") {
-    const tabRequestId = ++nextUsageTabRequestId;
-    const params =
-      top.params && typeof top.params === "object"
-        ? { ...top.params, returnToDrawer: true, tabRequestId }
-        : { returnToDrawer: true, tabRequestId };
+  if (options?.phoneDrawer && list < 0 && top && isHaloWorkspaceLinkPage(top.name)) {
+    const params = top.name === "SettingsUsage" ? usageLinkParams(top.params) : top.params;
     const nextRoutes = routes.slice(0, -1);
     if (!nextRoutes.some((route) => route.name === "Home")) {
       nextRoutes.unshift({ name: "Home" });
@@ -123,10 +129,10 @@ export function settingsLinkAction(
 ) {
   const top = link.routes.at(-1);
   if (!current || !top || top.state || !isSettingsRoute(top.name)) return undefined;
-  if (options?.phoneDrawer && top.name === "SettingsUsage") {
+  if (options?.phoneDrawer && isHaloWorkspaceLinkPage(top.name)) {
     const activeRoutes = current.routes.slice(0, current.index + 1);
     const home = activeRoutes.find((route) => route.name === "Home") ?? { name: "Home" };
-    const existingUsage = activeRoutes.find((route) => route.name === "SettingsUsage");
+    const existingUsage = activeRoutes.find((route) => route.name === top.name);
     const baseCandidates = existingUsage
       ? activeRoutes.slice(0, activeRoutes.indexOf(existingUsage))
       : activeRoutes;
@@ -136,14 +142,10 @@ export function settingsLinkAction(
       baseCandidates[1]?.name === "Thread"
         ? baseCandidates
         : [home];
-    const tabRequestId = ++nextUsageTabRequestId;
-    const params =
-      top.params && typeof top.params === "object"
-        ? { ...top.params, returnToDrawer: true, tabRequestId }
-        : { returnToDrawer: true, tabRequestId };
+    const params = top.name === "SettingsUsage" ? usageLinkParams(top.params) : top.params;
     const usageRoute = existingUsage
-      ? { key: existingUsage.key, name: "SettingsUsage", params }
-      : { name: "SettingsUsage", params };
+      ? { key: existingUsage.key, name: top.name, params }
+      : { name: top.name, params };
     const routes = [...base, usageRoute];
     return {
       type: "RESET" as const,

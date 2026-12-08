@@ -69,6 +69,7 @@ import { ThreadSearchMatchExcerpt } from "../threads/thread-search-match";
 import { pickTriageEnvironment } from "../triage/triageTarget";
 import { useStartTriage } from "../triage/useStartTriage";
 import { useNewTaskFlow } from "../threads/new-task-flow-provider";
+import { openHaloWorkspacePage } from "../workspace-hub/haloWorkspacePages";
 import { useActiveNewTask } from "../../state/active-new-task";
 import {
   filterCommandPaletteItems,
@@ -376,14 +377,18 @@ export function CommandPalette(props: {
         kind: "action",
         title: gt`Scheduled tasks`,
         searchTerms: ["schedule", "automations", "recurring"],
-        run: () => openSettings(navigation, "SettingsScheduledTasks"),
+        run: () =>
+          openHaloWorkspacePage(navigation, "SettingsScheduledTasks") ||
+          openSettings(navigation, "SettingsScheduledTasks"),
       },
       {
         key: "usage",
         kind: "action",
         title: gt({ context: "command, opens usage settings" })`Usage`,
         searchTerms: ["limits", "accounts", "quota"],
-        run: () => openSettings(navigation, "SettingsUsage"),
+        run: () =>
+          openHaloWorkspacePage(navigation, "SettingsUsage") ||
+          openSettings(navigation, "SettingsUsage"),
       },
       {
         key: "archive",

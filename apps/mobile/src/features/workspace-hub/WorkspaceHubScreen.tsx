@@ -1,4 +1,4 @@
-import { StackActions, useNavigation } from "@react-navigation/native";
+import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import type { ComponentProps } from "react";
 import { View } from "react-native";
@@ -11,6 +11,7 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { SettingsRow } from "../settings/components/SettingsRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { useSettingsEnvironmentFilter } from "../settings/settings-environment-filter";
+import { pushHaloWorkspacePage, type HaloWorkspacePage } from "./haloWorkspacePages";
 
 type HubRow = Omit<ComponentProps<typeof SettingsRow>, "target"> & { readonly id: string };
 
@@ -26,11 +27,8 @@ export function WorkspaceHubScreen() {
   const workspace = useWorkspaceTabControls();
   const { selectedTargets } = useSettingsEnvironmentFilter();
   const offline = selectedTargets.length === 0;
-  const push = (route: "AgentActivity" | HubPage) => () => {
-    // A quick second tap would stack the page twice.
-    if (navigation.getState()?.routes.at(-1)?.name === route) return;
-    navigation.dispatch(StackActions.push(route));
-  };
+  const push = (page: HaloWorkspacePage) => () => pushHaloWorkspacePage(navigation, page);
+
   const serverRow = (row: HubRow): HubRow =>
     offline
       ? { ...row, disabled: true, value: gt({ context: "connection status" })`Offline` }
@@ -123,10 +121,3 @@ export function WorkspaceHubScreen() {
     </ScrollView>
   );
 }
-
-type HubPage =
-  | "SettingsPermissions"
-  | "SettingsScheduledTasks"
-  | "SettingsProjectOverview"
-  | "SettingsEnvironmentSourceControl"
-  | "SettingsWorktrees";
