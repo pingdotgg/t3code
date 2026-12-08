@@ -389,6 +389,33 @@ function buildWholeWordRegex(searchQuery: string): string {
   return `(?:(?u:\\b)|${WORD_START})(?:${searchQuery})(?:(?u:\\b)|${WORD_END})`;
 }
 
+// Edges for the search itself, so lines that hold the regex only inside longer words do not use up
+// a file's 100 matches. They are zero-width, so the ranges fff reports stay the regex's own, and
+// they fail only between two ASCII word characters: every edge the JS word check takes passes, and
+// that check still decides on a neighbour that is not ASCII.
+const REGEX_WORD_START = String.raw`(?-u:\b{start-half}|\b)`;
+const REGEX_WORD_END = String.raw`(?-u:\b{end-half}|\b)`;
+
+// fff takes filter words (`*.ts`, `!dist`, `src/`, `{a,b}.ts`, `type:rust`) out of a query word by
+// word before it compiles the rest. Wrapping changes the first and last word, so a query is wrapped
+// only when both are search text either way. A word that starts with a backslash is never a filter
+// to fff, hence the leading `\x00{0}`, which matches nothing.
+function buildWholeWordRegexPrefilter(searchQuery: string): string | undefined {
+  // Rust and JS disagree on whether U+0085 and U+FEFF are whitespace. With the `x` flag, a `#`
+  // comment would take in the closing edge.
+  if (/[\u0085\uFEFF]|\(\?[A-Za-z-]*x/.test(searchQuery)) return undefined;
+  const words = searchQuery.trim().split(/\s+/);
+  const isFilterWord = (word: string) => {
+    const braces = /\{(.*)\}/s.exec(word)?.[1] ?? "";
+    return /^[*!]|\/|^type:/.test(word) || (braces.includes(",") && /[A-Za-z]/.test(braces));
+  };
+  const last = words.at(-1)!;
+  if (isFilterWord(words[0]!) || isFilterWord(last)) return undefined;
+  // The wrapped last word ends in the edge's braces, which would make a glob of `{2,`.
+  if (words.length > 1 && /\{.*,/s.test(last)) return undefined;
+  return String.raw`\x00{0}${REGEX_WORD_START}(?:${words.join(" ")})${REGEX_WORD_END}`;
+}
+
 // fff cuts `lineContent` at this many bytes, at a character boundary, and reports no ranges past it.
 const FFF_LINE_PREVIEW_BYTES = 512;
 
@@ -1789,6 +1816,27 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       ? { searchQuery: wholeWordPrefilter.pattern, regexMode: true }
       : buildContentSearchQuery(input);
     const deadline = performance.now() + CONTENT_SEARCH_TIME_BUDGET_MS;
+    // Wrapping makes some invalid regexes valid (`a)|(b`), so fff compiles the regex as typed first.
+    // It reports an invalid one whenever it returns lines for it.
+    let wordQuery =
+      regexMode && input.wholeWord && !wholeWordPrefilter
+        ? buildWholeWordRegexPrefilter(searchQuery)
+        : undefined;
+    if (wordQuery !== undefined) {
+      const typed = yield* runSearch(input.query, input.limit, "grep", () =>
+        finder.grepAsync(searchQuery, {
+          mode: "regex",
+          smartCase: false,
+          maxMatchesPerFile: 1,
+          pageSize: 1,
+          timeBudgetMs: CONTENT_SEARCH_TIME_BUDGET_MS,
+        }),
+      );
+      if (typed.regexFallbackError !== undefined) wordQuery = undefined;
+      else if (typed.items.length === 0 && typed.nextCursor === null) {
+        return { matches: [], truncated: false };
+      }
+    }
     // Grep cursors advance per file; whole-word filtering needs enough raw candidates before advancing.
     const rawPageSize = input.wholeWord
       ? Math.max(input.limit, CONTENT_SEARCH_MAX_MATCHES_PER_FILE)
@@ -1804,7 +1852,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       const remainingTimeBudgetMs = Math.max(1, Math.ceil(deadline - performance.now()));
       const pageCursor = nextCursor;
       const result = yield* runSearch(input.query, input.limit, "grep", () =>
-        finder.grepAsync(searchQuery, {
+        finder.grepAsync(wordQuery ?? searchQuery, {
           mode: regexMode ? "regex" : "plain",
           smartCase: !input.caseSensitive && !regexMode,
           maxMatchesPerFile: Math.min(CONTENT_SEARCH_MAX_MATCHES_PER_FILE, rawPageSize) + 1,
