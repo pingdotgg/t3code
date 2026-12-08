@@ -1,13 +1,5 @@
+import { isHaloMovedSettingsPage } from "../layout/workspace/halo-phone-tabs";
 import type { HaloWorkspacePage } from "../workspace-hub/haloWorkspacePages";
-
-const WORKSPACE_PAGES: ReadonlySet<string> = new Set<HaloWorkspacePage>([
-  "SettingsPermissions",
-  "SettingsScheduledTasks",
-  "SettingsUsage",
-  "SettingsProjectOverview",
-  "SettingsEnvironmentSourceControl",
-  "SettingsWorktrees",
-]);
 
 interface Row {
   readonly id: string;
@@ -37,9 +29,10 @@ export function haloPhoneSettingsSections<R extends Row, S extends Section<R>>(
     const rows = section.rows.flatMap((row): R[] => {
       if (row.id === "SettingsNavigation") return [];
       if (row.id === "SettingsNotifications") return [];
-      if (!WORKSPACE_PAGES.has(row.id)) return [row];
+      const page = row.id;
+      if (!isHaloMovedSettingsPage(page)) return [row];
       if (!searching) return [];
-      return [{ ...row, target: undefined, onPress: () => openPage(row.id as HaloWorkspacePage) }];
+      return [{ ...row, target: undefined, onPress: () => openPage(page) }];
     });
     return { ...section, rows: index === 0 ? [...rows, ...notifications] : rows };
   });

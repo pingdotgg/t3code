@@ -34,17 +34,23 @@ export function haloOpenedFromWorkspace(selected: NavigationTab) {
   return selected === "pullRequests" || selected === "issues";
 }
 
-const WORKSPACE_LINK_PAGES: ReadonlySet<string> = new Set([
+const MOVED_SETTINGS_PAGES = [
   "SettingsUsage",
   "SettingsScheduledTasks",
-  "SettingsScheduledTaskNew",
   "SettingsPermissions",
   "SettingsProjectOverview",
   "SettingsEnvironmentSourceControl",
   "SettingsWorktrees",
-]);
+] as const;
+
+/** Whether a Settings page left the iPhone Settings list for the Workspace or Usage tab. */
+export function isHaloMovedSettingsPage(
+  name: string,
+): name is (typeof MOVED_SETTINGS_PAGES)[number] {
+  return (MOVED_SETTINGS_PAGES as readonly string[]).includes(name);
+}
 
 /** Settings pages the iPhone tabs hold instead of the Settings list; their links open over Home. */
 export function isHaloWorkspaceLinkPage(name: string) {
-  return WORKSPACE_LINK_PAGES.has(name);
+  return isHaloMovedSettingsPage(name) || name === "SettingsScheduledTaskNew";
 }
