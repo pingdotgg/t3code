@@ -2,6 +2,7 @@ import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
@@ -12,7 +13,9 @@ import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as AutomaticPort from "./automaticPort.ts";
 import {
   type CliServerFlags,
@@ -46,7 +49,32 @@ const runServerCommand = Effect.fnUntraced(function* (
   const { runServer } = yield* Effect.promise(() => import("../server.ts"));
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
-  const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+  const {
+    stagehandBrowser: stagehandOverride,
+    experimentalChromePath: chromePathOverride,
+    ...resolvedConfig
+  } = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+  const { stagehandBrowser, experimentalChromePath } = yield* Effect.gen(function* () {
+    const settings = yield* ServerSettings.readServerSettingsFromDisk;
+    const { lockedPaths } = (yield* ManagedPolicy.ManagedPolicy).settings;
+    const stagehandBrowser = lockedPaths.includes("enableStagehandBrowser")
+      ? settings.enableStagehandBrowser
+      : (stagehandOverride ?? settings.enableStagehandBrowser);
+    const savedPath = stagehandBrowser ? settings.stagehandBrowserExecutablePath : null;
+    const experimentalChromePath = lockedPaths.includes("stagehandBrowserExecutablePath")
+      ? savedPath
+      : (chromePathOverride ?? savedPath);
+    return { stagehandBrowser, experimentalChromePath };
+  }).pipe(
+    Effect.provide(
+      ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(resolvedConfig))),
+    ),
+  );
+  const config = {
+    ...resolvedConfig,
+    stagehandBrowser,
+    ...(experimentalChromePath === null ? {} : { experimentalChromePath }),
+  };
   // Stored project roots are trimmed, so bootstrapping here could open a sibling instead.
   if (config.autoBootstrapProjectFromCwd && config.cwd !== config.cwd.trimEnd()) {
     return yield* new CliError.UserError({

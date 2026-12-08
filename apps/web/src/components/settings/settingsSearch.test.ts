@@ -116,6 +116,27 @@ describe("searchSettings", () => {
     );
   });
 
+  it("shows Stagehand search only when an environment supports configuring it", () => {
+    for (const enabled of [false, true]) {
+      const items = filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        hasStagehandBrowserEnvironment: enabled,
+      });
+      expect(
+        searchSettings("stagehand", items).some((item) => item.id === "stagehand-browser"),
+      ).toBe(enabled);
+    }
+    expect(getSettingsSearchTargetScope("stagehand-browser")).toMatchObject({
+      scope: "environment",
+      stagehandBrowserOnly: true,
+    });
+  });
+
   it("matches query words across fields and ranks the strongest result first", () => {
     expect(searchSettings("pairing remote", ITEMS).map((item) => item.id)).toEqual([
       "network-access",
