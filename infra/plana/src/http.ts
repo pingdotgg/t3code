@@ -171,6 +171,9 @@ const layerRequestErrors = HttpApiMiddleware.layerSchemaErrorTransform(
   },
 );
 
+// Cloudflare weakens the ETag of a response it compresses, so browsers send our tag back as W/"…".
+const opaqueEtag = (header: string | undefined) => header?.trim().replace(/^W\//, "");
+
 const toHttpError = (
   error: PolicyValidationError | PolicyConflictError | SecretCryptoError | PolicyStoreError,
 ) => {
@@ -202,7 +205,7 @@ const layerOrgsApi = HttpApiBuilder.group(
             Effect.mapError(toHttpError),
           );
           const versionHeaders = { etag: stored.etag, "x-policy-version": stored.version };
-          if (headers["if-none-match"]?.trim() === stored.etag) {
+          if (opaqueEtag(headers["if-none-match"]) === stored.etag) {
             return HttpApiSchema.withHeaders({ body: undefined, headers: versionHeaders });
           }
           return HttpApiSchema.withHeaders({
@@ -214,7 +217,7 @@ const layerOrgsApi = HttpApiBuilder.group(
       .handle(
         "putPolicy",
         Effect.fn("PolicyHttp.putPolicy")(function* ({ params, headers, payload }) {
-          const ifMatch = headers["if-match"]?.trim();
+          const ifMatch = opaqueEtag(headers["if-match"]);
           const ifNoneMatch = headers["if-none-match"]?.trim();
           const expectedEtag =
             ifMatch && ifMatch.length > 0 ? ifMatch : ifNoneMatch === "*" ? null : undefined;

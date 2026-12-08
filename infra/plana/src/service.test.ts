@@ -338,7 +338,8 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const matchingWrite = yield* runRequest({
       method: "PUT",
       url: "/v1/orgs/acme/policy",
-      headers: { authorization: "Bearer acme-admin-secret", "if-match": etag! },
+      // Weak, the way a browser sends back a tag Cloudflare weakened when compressing.
+      headers: { authorization: "Bearer acme-admin-secret", "if-match": `W/${etag!}` },
       body: { schemaVersion: 1, organization: "Acme Fresh" },
     });
     assert.equal(matchingWrite.status, 200);
