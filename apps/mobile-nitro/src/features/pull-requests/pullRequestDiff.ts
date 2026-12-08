@@ -5,6 +5,7 @@ import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { AsyncResult } from "effect/reactivity";
 import { useCallback, useMemo, useState } from "react";
 
+import { m, useLocale } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -57,9 +58,11 @@ export function usePullRequestDiff(params: PullRequestParams) {
     return page ? retainPullRequestDiffPage(loaded, cursor, page) : loaded;
   }, [cursor, key, page, state.key, state.pages]);
   if (state.key !== key || state.pages !== pages) setState({ key, cursor, pages });
+  const locale = useLocale();
   const parsed = useMemo(
-    () => withWithheldFiles(getCachedPullRequestDiffPages(pages, key), NO_LOADS, false, key),
-    [key, pages],
+    () =>
+      withWithheldFiles(getCachedPullRequestDiffPages(pages, key, m, locale), NO_LOADS, false, key),
+    [key, locale, pages],
   );
   const nextCursor = pages.at(-1)?.result.nextCursor ?? null;
   const pending = result.waiting || result._tag === "Initial";
