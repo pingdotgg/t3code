@@ -65,6 +65,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import {
@@ -587,6 +588,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
   const browserSession = yield* BrowserSession.BrowserSession;
   const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
+  const electronDialog = yield* ElectronDialog.ElectronDialog;
   const context = yield* Effect.context<never>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
@@ -654,6 +656,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const pictureInPictureAspectRatiosRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   const pictureInPictureMutationSemaphore = yield* Semaphore.make(1);
   const closingTabIdsRef = yield* Ref.make<ReadonlySet<string>>(new Set());
+  // Electron cancels a beforeunload-guarded unload unless `will-prevent-unload` calls preventDefault
+  // synchronously, and a sync dialog would stall the main process. So the person's action is kept
+  // here, the prompt is async, and Leave repeats the action with the guard skipped once.
+  const leaveRetries = new Map<number, () => void>();
+  const confirmedLeaves = new Set<number>();
+  const navigateAway = (wc: Electron.WebContents, action: () => void) => {
+    leaveRetries.set(wc.id, action);
+    action();
+  };
+  const traverseHistory = (wc: Electron.WebContents, direction: "back" | "forward") => {
+    const history = wc.navigationHistory;
+    if (direction === "back" ? !history.canGoBack() : !history.canGoForward()) return;
+    navigateAway(wc, () => (direction === "back" ? history.goBack() : history.goForward()));
+  };
   // Legacy tab capture is unsupported (electron/electron#44618); recording uses setDisplayMediaRequestHandler.
   let pendingRecording: PendingRecording | null = null;
   const displayMediaHandlerSessions = new WeakSet<Session>();
@@ -1329,10 +1345,64 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }
         }),
       );
+    let mainFrameNavigations = 0;
+    let leavePromptOpen = false;
     const navigationStarted = (
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
-      if (event.isMainFrame && !event.isSameDocument) cancelFaviconCapture();
+      if (!event.isMainFrame) return;
+      mainFrameNavigations += 1;
+      leaveRetries.delete(wc.id);
+      confirmedLeaves.delete(wc.id);
+      if (!event.isSameDocument) cancelFaviconCapture();
+    };
+    const unloadPrevented = (event: Electron.Event) => {
+      if (confirmedLeaves.delete(wc.id)) {
+        event.preventDefault();
+        return;
+      }
+      const retry = leaveRetries.get(wc.id);
+      leaveRetries.delete(wc.id);
+      // A blocked loadURL already showed the tab Loading the new address.
+      sync();
+      if (!retry || leavePromptOpen) return;
+      leavePromptOpen = true;
+      const askedAt = mainFrameNavigations;
+      runFork(
+        electronDialog
+          .showMessageBox(
+            {
+              type: "question",
+              buttons: [
+                m(msg({ context: "button, leaves a web page" })`Leave`),
+                m(msg({ context: "button, stays on a web page" })`Stay`),
+              ],
+              defaultId: 1,
+              cancelId: 1,
+              message: m(msg("Leave this page?")),
+              detail: m(msg("Changes you made may not be saved.")),
+            },
+            // Same ownership as the preview's permission prompts.
+            hostPlatform === "win32" ? undefined : BrowserSession.previewHostWindow(wc),
+          )
+          .pipe(
+            Effect.flatMap(({ response }) =>
+              // The page moved on while asking; Leave must not land somewhere else.
+              response !== 0 || wc.isDestroyed() || mainFrameNavigations !== askedAt
+                ? Effect.void
+                : attempt({ operation: "leavePage.retry", tabId, webContentsId: wc.id }, () => {
+                    confirmedLeaves.add(wc.id);
+                    retry();
+                  }).pipe(Effect.tapError(() => Effect.sync(() => confirmedLeaves.delete(wc.id)))),
+            ),
+            Effect.ensuring(
+              Effect.sync(() => {
+                leavePromptOpen = false;
+              }),
+            ),
+            Effect.ignore,
+          ),
+      );
     };
     const audioStateChanged = (
       event: Electron.Event<Electron.WebContentsAudioStateChangedEventParams>,
@@ -1594,13 +1664,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       );
       if (phase !== "up") return;
       runFork(
-        attempt({ operation: "mouseNavigate", tabId, webContentsId: wc.id }, () => {
-          if (button === "back") {
-            if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
-          } else if (wc.navigationHistory.canGoForward()) {
-            wc.navigationHistory.goForward();
-          }
-        }).pipe(Effect.ignore),
+        attempt({ operation: "mouseNavigate", tabId, webContentsId: wc.id }, () =>
+          traverseHistory(wc, button),
+        ).pipe(Effect.ignore),
       );
     };
     // Every guest of a focused window reports focus; GuestInput handles guests without a focused frame.
@@ -1683,7 +1749,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           leaveBusyPage(wc).pipe(
             Effect.andThen(
               attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () =>
-                wc.reload(),
+                navigateAway(wc, () => wc.reload()),
               ),
             ),
             Effect.ignore,
@@ -1705,6 +1771,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       scope,
       attempt({ operation: "detachListeners", tabId, webContentsId: wc.id }, () => {
         cancelFaviconCapture();
+        leaveRetries.delete(wc.id);
+        confirmedLeaves.delete(wc.id);
+        wc.off("will-prevent-unload", unloadPrevented);
         wc.off("did-start-navigation", navigationStarted);
         wc.off("did-navigate", syncNavigation);
         wc.off("did-navigate-in-page", syncInPageNavigation);
@@ -1728,6 +1797,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const install = Effect.fn("PreviewManager.installWebContentsListeners")(function* () {
       yield* attempt({ operation: "attachListeners", tabId, webContentsId: wc.id }, () => {
         wc.setIgnoreMenuShortcuts(true);
+        wc.on("will-prevent-unload", unloadPrevented);
         wc.on("did-start-navigation", navigationStarted);
         wc.on("did-navigate", syncNavigation);
         wc.on("did-navigate-in-page", syncInPageNavigation);
@@ -2273,27 +2343,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     yield* leaveBusyPage(wc);
     if (wc.getURL() === url) {
       yield* attempt({ operation: "navigate.reload", tabId, webContentsId: wc.id }, () =>
-        wc.reload(),
+        navigateAway(wc, () => wc.reload()),
       );
       return;
     }
-    let unloadPrevented = false;
-    const onPreventUnload = () => {
-      unloadPrevented = true;
-    };
     yield* attemptPromise({ operation: "navigate.loadURL", tabId, webContentsId: wc.id }, () => {
-      wc.on("will-prevent-unload", onPreventUnload);
+      leaveRetries.set(wc.id, () => void wc.loadURL(url).catch(() => undefined));
       return wc.loadURL(url);
     }).pipe(
-      // Blocked unloads and superseding navigations both reject with ERR_ABORTED.
+      // Blocked unloads (the leave prompt takes over) and superseding navigations both reject
+      // with ERR_ABORTED.
       Effect.catchIf(
-        (error) =>
-          !unloadPrevented &&
-          Predicate.hasProperty(error.cause, "errno") &&
-          error.cause.errno === -3,
+        (error) => Predicate.hasProperty(error.cause, "errno") && error.cause.errno === -3,
         () => Effect.void,
       ),
-      Effect.ensuring(Effect.sync(() => wc.off("will-prevent-unload", onPreventUnload))),
     );
   });
 
@@ -2316,18 +2379,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     yield* attempt({ operation, tabId, webContentsId: wc.id }, () => use(wc));
   });
 
-  const goBack = (tabId: string) =>
-    leavePage("goBack", tabId, (wc) => {
-      if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
-    });
+  const goBack = (tabId: string) => leavePage("goBack", tabId, (wc) => traverseHistory(wc, "back"));
   const goForward = (tabId: string) =>
-    leavePage("goForward", tabId, (wc) => {
-      if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
-    });
-  const refresh = (tabId: string) => leavePage("refresh", tabId, (wc) => wc.reload());
+    leavePage("goForward", tabId, (wc) => traverseHistory(wc, "forward"));
+  const refresh = (tabId: string) =>
+    leavePage("refresh", tabId, (wc) => navigateAway(wc, () => wc.reload()));
   const stopLoading = (tabId: string) => withWebContents("stopLoading", tabId, (wc) => wc.stop());
   const hardReload = (tabId: string) =>
-    leavePage("hardReload", tabId, (wc) => wc.reloadIgnoringCache());
+    leavePage("hardReload", tabId, (wc) => navigateAway(wc, () => wc.reloadIgnoringCache()));
   const findInPage = (
     tabId: string,
     text: string,

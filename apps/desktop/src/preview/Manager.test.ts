@@ -28,6 +28,7 @@ import { TestClock } from "effect/testing";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
@@ -90,11 +91,12 @@ const {
   mkdir,
   previewSession,
   showItemInFolder,
+  showMessageBox,
   webviewSend,
   writeFile,
   writeClipboard,
 } = vi.hoisted(() => ({
-  browserWindowConstructor: vi.fn(),
+  browserWindowConstructor: Object.assign(vi.fn(), { fromWebContents: vi.fn(() => null) }),
   clipboardItemConstructor: vi.fn(),
   createFromPath: vi.fn((): { readonly isEmpty: () => boolean; readonly toPNG: () => Buffer } => ({
     isEmpty: () => false,
@@ -105,6 +107,12 @@ const {
   mkdir: vi.fn((_path: string) => undefined),
   previewSession: { on: vi.fn() },
   showItemInFolder: vi.fn(),
+  showMessageBox: vi.fn(
+    async (_options: Electron.MessageBoxOptions): Promise<Electron.MessageBoxReturnValue> => ({
+      response: 1,
+      checkboxChecked: false,
+    }),
+  ),
   webviewSend: vi.fn(),
   writeFile: vi.fn((_path: string, _data: Uint8Array) => undefined),
   writeClipboard: vi.fn(async () => undefined),
@@ -148,6 +156,10 @@ const layerBrowserSession = Layer.succeed(
     clearCache: () => Effect.void,
   }),
 );
+
+const layerElectronDialog = Layer.mock(ElectronDialog.ElectronDialog)({
+  showMessageBox: (options) => Effect.promise(() => showMessageBox(options)),
+});
 
 const environmentLayer = (browserArtifactsDir = "/tmp/t3/dev/browser-artifacts") =>
   Layer.succeed(
@@ -196,6 +208,7 @@ const managerLayer = (
     ),
     Layer.provideMerge(DesktopBrowserHost.layer),
     Layer.provideMerge(layerBrowserSession),
+    Layer.provideMerge(layerElectronDialog),
     Layer.provideMerge(
       Layer.mock(PreviewPasskeys.PreviewPasskeys)({
         bridgeEnabled: false,
@@ -1128,15 +1141,6 @@ describe("PreviewManager", () => {
         );
         yield* manager.navigate("tab_redirect", "https://example.com/reload");
 
-        preview.loadURL.mockImplementationOnce(async () => {
-          preview.listeners.get("will-prevent-unload")?.();
-          throw loadError(-3, "ERR_ABORTED", "https://example.com/blocked");
-        });
-        const blocked = yield* Effect.exit(
-          manager.navigate("tab_redirect", "https://example.com/blocked"),
-        );
-        expect(Exit.isFailure(blocked)).toBe(true);
-
         preview.loadURL.mockRejectedValueOnce(
           loadError(-105, "ERR_NAME_NOT_RESOLVED", "https://missing.invalid/"),
         );
@@ -1152,6 +1156,62 @@ describe("PreviewManager", () => {
         });
       }),
     ),
+  );
+
+  effectIt.effect(
+    "asks before leaving a page that blocks unload and repeats the action on Leave",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const preview = makeFaviconWebContents();
+          fromId.mockReturnValue(preview.webContents);
+          yield* manager.createTab("tab_guarded");
+          yield* manager.registerWebview("tab_guarded", 42);
+          const blockUnload = () => {
+            const event = { preventDefault: vi.fn() };
+            preview.listeners.get("will-prevent-unload")?.(event as never);
+            return event;
+          };
+          const answered = (response: number) =>
+            Effect.gen(function* () {
+              const answer = yield* Deferred.make<void>();
+              showMessageBox.mockImplementationOnce(async () => {
+                Deferred.doneUnsafe(answer, Exit.void);
+                return { response, checkboxChecked: false };
+              });
+              return answer;
+            });
+
+          let stay = yield* answered(1);
+          yield* manager.refresh("tab_guarded");
+          expect(blockUnload().preventDefault).not.toHaveBeenCalled();
+          yield* Deferred.await(stay);
+          yield* Effect.yieldNow;
+          expect(preview.reload).toHaveBeenCalledTimes(1);
+
+          const leave = yield* answered(0);
+          yield* manager.refresh("tab_guarded");
+          blockUnload();
+          yield* Deferred.await(leave);
+          yield* Effect.yieldNow;
+          expect(preview.reload).toHaveBeenCalledTimes(3);
+          // Leave skips the guard once; the next blocked unload asks again.
+          expect(blockUnload().preventDefault).toHaveBeenCalled();
+          expect(blockUnload().preventDefault).not.toHaveBeenCalled();
+          expect(showMessageBox).toHaveBeenCalledTimes(2);
+
+          // A typed address the guard blocks waits for the prompt instead of failing.
+          stay = yield* answered(1);
+          preview.loadURL.mockImplementationOnce(async () => {
+            blockUnload();
+            throw Object.assign(new Error("ERR_ABORTED (-3)"), { errno: -3, code: "ERR_ABORTED" });
+          });
+          yield* manager.navigate("tab_guarded", "https://example.com/next");
+          yield* Deferred.await(stay);
+          yield* Effect.yieldNow;
+          expect(preview.loadURL).toHaveBeenCalledTimes(1);
+        }),
+      ),
   );
 
   const makeAttachingGuest = (id: number) => {
