@@ -348,8 +348,8 @@ async function odfHtml(
     );
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
-    // it around them, so frames sit outside the anchor paragraph's marks.
-    const frame = paragraph && child.name.startsWith("draw:");
+    // it around them, so frames sit outside the marks of the paragraph or span they are anchored in.
+    const frame = (paragraph || node.name === "text:span") && child.name.startsWith("draw:");
     const last = runs.at(-1);
     if (last && last[1] === frame) last[0] += html;
     else if (html) runs.push([html, frame]);
