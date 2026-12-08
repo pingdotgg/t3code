@@ -200,9 +200,13 @@ it.effect("runs background Git in its own lane so user commands never queue behi
 describe("Git output collection", () => {
   // Git writes in arbitrary chunk sizes; one byte per chunk splits every
   // multibyte character across reads.
-  const byteChunks = (text: string) =>
-    Stream.fromIterable(Array.from(new TextEncoder().encode(text), (byte) => Uint8Array.of(byte)));
-  const makeDriver = (output: { stdout?: string; stderr?: string }) =>
+  const byteChunks = (text: string | Uint8Array) =>
+    Stream.fromIterable(
+      Array.from(typeof text === "string" ? new TextEncoder().encode(text) : text, (byte) =>
+        Uint8Array.of(byte),
+      ),
+    );
+  const makeDriver = (output: { stdout?: string | Uint8Array; stderr?: string }) =>
     makeGitVcsDriverCore().pipe(
       Effect.provideService(
         ChildProcessSpawner.ChildProcessSpawner,
@@ -246,6 +250,29 @@ describe("Git output collection", () => {
       assert.deepEqual(withCallbacks, expected);
       assert.deepEqual(stdoutLines, ["a\\b\0雪", "last "]);
       assert.deepEqual(stderrLines, ["Receiving é", "Updating 雪", "done"]);
+    }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("guesses the legacy encoding of each NUL-separated path on its own", () =>
+    Effect.gen(function* () {
+      // GBK `简体中文说明.txt` and CP949 `한국어 설명.txt`, as `git ... -z` lists them.
+      const stdout = Buffer.from(
+        "bcf2cce5d6d0cec4cbb5c3f72e74787400c7d1b1b9beee20bcb3b8ed2e74787400",
+        "hex",
+      );
+      const driver = yield* makeDriver({ stdout });
+      const result = yield* driver.execute({
+        operation: "test.legacyPaths",
+        cwd: "/repo",
+        args: ["ls-files", "-z"],
+      });
+      assert.equal(result.stdout, "简体中文说明.txt\0한국어 설명.txt\0");
     }).pipe(
       Effect.provide(
         layerServerConfig.pipe(
@@ -1864,7 +1891,7 @@ it.effect.each([
             ].join("\0");
             return Effect.succeed(makeSuccessfulHandle(config));
           }
-          if (command.args.includes("set-head")) {
+          if (command.args.includes("ls-remote")) {
             networkCommands.push(command);
             return Effect.succeed(makeSuccessfulHandle(""));
           }
@@ -1901,11 +1928,11 @@ it.effect.each([
 
       assert.deepEqual(
         networkCommands.map((command) =>
-          command.args.includes("set-head") ? "set-head" : "fetch",
+          command.args.includes("ls-remote") ? "ls-remote" : "fetch",
         ),
         scenario.expected === null
-          ? ["fetch", "set-head"]
-          : ["fetch", "fetch", "set-head", "fetch", "set-head"],
+          ? ["fetch", "ls-remote"]
+          : ["fetch", "fetch", "ls-remote", "fetch", "ls-remote"],
       );
       if (scenario.expected !== null) {
         for (const command of networkCommands.slice(0, 3)) {
@@ -4743,6 +4770,88 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           makeReviewDiffFileContentsInput(cwd, { oldPath: "main.c", newPath: "main.c" }),
         );
         assert.deepStrictEqual(contents, { oldContents: before, newContents: after });
+      }),
+    );
+
+    it.effect("shows CP949-encoded Korean files as Korean in the review diff and expansion", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const before = "// 배정번호 주석\nint a = 1;\n";
+        const after = "// 건조 담당자 변경\nint a = 2;\n";
+        // CP949 bytes of `before` and `after`; most of them are also valid GB18030.
+        const writeMain = (hex: string) =>
+          Effect.sync(() =>
+            NodeFS.writeFileSync(NodePath.join(cwd, "main.c"), Buffer.from(hex, "hex")),
+          );
+        yield* writeMain("2f2f20b9e8c1a4b9f8c8a320c1d6bcae0a696e742061203d20313b0a");
+        yield* git(cwd, ["add", "main.c"]);
+        yield* git(cwd, ["commit", "-m", "add CP949 file"]);
+        yield* writeMain("2f2f20b0c7c1b620b4e3b4e7c0da20baafb0e60a696e742061203d20323b0a");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd });
+        const diff = preview.sources.map((source) => source.diff).join("\n");
+        assert.include(diff, "-// 배정번호 주석");
+        assert.include(diff, "+// 건조 담당자 변경");
+
+        const contents = yield* driver.getReviewDiffFileContents(
+          makeReviewDiffFileContentsInput(cwd, { oldPath: "main.c", newPath: "main.c" }),
+        );
+        assert.deepStrictEqual(contents, { oldContents: before, newContents: after });
+      }),
+    );
+
+    it.effect(
+      "keeps short Korean lines of a CP949 file Korean in the review diff and expansion",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const before = '// 사용자 이름\nlabel = "취소";\n';
+          const after = '// 사용자 이름\nlabel = "삭제";\n';
+          // CP949 bytes of `before` and `after`; alone, each label line also reads as common Chinese.
+          const writeMain = (hex: string) =>
+            Effect.sync(() =>
+              NodeFS.writeFileSync(NodePath.join(cwd, "main.c"), Buffer.from(hex, "hex")),
+            );
+          yield* writeMain("2f2f20bbe7bfebc0da20c0ccb8a70a6c6162656c203d2022c3ebbcd2223b0a");
+          yield* git(cwd, ["add", "main.c"]);
+          yield* git(cwd, ["commit", "-m", "add CP949 file"]);
+          yield* writeMain("2f2f20bbe7bfebc0da20c0ccb8a70a6c6162656c203d2022bbe8c1a6223b0a");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          const preview = yield* driver.getReviewDiffPreview({ cwd });
+          const diff = preview.sources.map((source) => source.diff).join("\n");
+          assert.include(diff, '-label = "취소";');
+          assert.include(diff, '+label = "삭제";');
+
+          const contents = yield* driver.getReviewDiffFileContents(
+            makeReviewDiffFileContentsInput(cwd, { oldPath: "main.c", newPath: "main.c" }),
+          );
+          assert.deepStrictEqual(contents, { oldContents: before, newContents: after });
+        }),
+    );
+
+    it.effect("decodes each side of the review diff in its own legacy encoding", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const write = (hex: string) =>
+          Effect.sync(() =>
+            NodeFS.writeFileSync(NodePath.join(cwd, "main.txt"), Buffer.from(hex, "hex")),
+          );
+        // GBK `简体中文说明`, then CP949 `한국어 설명`.
+        yield* write("bcf2cce5d6d0cec4cbb5c3f70a");
+        yield* git(cwd, ["add", "main.txt"]);
+        yield* git(cwd, ["commit", "-m", "add GBK file"]);
+        yield* write("c7d1b1b9beee20bcb3b8ed0a");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd });
+        const diff = preview.sources.map((source) => source.diff).join("\n");
+        assert.include(diff, "-简体中文说明");
+        assert.include(diff, "+한국어 설명");
       }),
     );
 
@@ -8204,6 +8313,27 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect(
+      "leaves nothing staged when a hook rejects the first commit of a new repository",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* git(cwd, ["init"]);
+          yield* git(cwd, ["config", "user.email", "test@test.com"]);
+          yield* git(cwd, ["config", "user.name", "Test"]);
+          yield* writeTextFile(cwd, "initial.txt", "hello\n");
+          yield* writeTextFile(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          yield* driver.commit(cwd, "Rejected", "", { stage: {} }).pipe(Effect.flip);
+
+          assert.equal(yield* git(cwd, ["status", "--porcelain"]), "?? initial.txt");
+        }),
+    );
+
     const commitWithHooks = (
       hooks: Record<string, string>,
       options: {
@@ -8408,6 +8538,31 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("remote operations", () => {
+    it.effect("fetch keeps an unchanged remote HEAD and follows a changed one", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", "main", "main:develop"]);
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/main"]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        const reflog = () => git(cwd, ["reflog", "show", "refs/remotes/origin/HEAD"]);
+        const reflogBefore = yield* reflog();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+        assert.equal(yield* reflog(), reflogBefore);
+
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+        assert.equal(yield* driver.resolveDefaultBranchName(cwd, "origin"), "develop");
+      }),
+    );
+
     it.effect("creates a worktree from the latest fetched remote commit", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
