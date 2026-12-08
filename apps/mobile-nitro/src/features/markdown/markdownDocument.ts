@@ -194,6 +194,7 @@ export const markdownWithMultilineFileLinks = (markdown: string) =>
 export const nativeMarkdownDocument = cached((markdown: string) => {
   const imageHrefByUrl = new Map<string, string>();
   const imageUrlByHref = new Map<string, string>();
+  const serializedHrefByUrl = new Map<string, string>();
   const rewritten = multilineFileLinks(splitLeadingBom(markdown)[1]);
   const tableSource = rewriteImageUrls(
     rewritten.markdown,
@@ -201,10 +202,12 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
     true,
     (href, url, markdownUrl) => {
       if (!imageHrefByUrl.has(url)) imageHrefByUrl.set(url, href);
-      if (!imageHrefByUrl.has(markdownUrl)) imageHrefByUrl.set(markdownUrl, href);
+      if (!serializedHrefByUrl.has(markdownUrl)) serializedHrefByUrl.set(markdownUrl, href);
       if (!imageUrlByHref.has(href)) imageUrlByHref.set(href, url);
     },
   );
+  for (const [url, href] of serializedHrefByUrl)
+    if (!imageHrefByUrl.has(url)) imageHrefByUrl.set(url, href);
   return {
     text: markdownWithTableBreaks(tableSource),
     tableSource,
@@ -523,6 +526,7 @@ function parseMarkdownImageAt(
           image: { alt, url: resolved },
         };
       }
+      return null;
     }
   }
 
@@ -549,7 +553,7 @@ const collectReferenceDefinitions = cached(markdownReferenceDefinitionUrls);
 const imageCodeRanges = cached(markdownCodeRanges);
 
 function codeSkipper(markdown: string) {
-  if (!/[`~\t<]| {4}|\]\(/.test(markdown)) return (position: number) => position;
+  if (!/[`~\t<]| {4}|\]\(|\]:/.test(markdown)) return (position: number) => position;
   const ranges = imageCodeRanges(markdown);
   let index = 0;
   return (position: number) => {

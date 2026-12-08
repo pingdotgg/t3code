@@ -214,3 +214,13 @@ it("keeps repeated icon-bearing selections in their exact block", () => {
     ),
   ).toBe(3);
 });
+
+it("maps selection from the validated start after an omitted link icon", () => {
+  const markdown = "Previous[ next](https://example.com)";
+  const text = "Previous\uFFFC\u2060 next";
+  const shown = { text, blocks: [{ start: 0, end: text.length, kind: "text" as const }] };
+  for (const start of [text.indexOf("\uFFFC"), text.indexOf("\u2060")])
+    expect(readAloudSelectionSource(markdown, shown, { text: " next", start, blockStart: 0 })).toBe(
+      markdown.indexOf("next"),
+    );
+});

@@ -386,3 +386,38 @@ describe("data image URI decoding", () => {
     ).toBe("<svg width='100%' fill='#f00'></svg>");
   });
 });
+
+it("gives decoded native callbacks precedence over another image's serialized alias", () => {
+  const first = "https://example.com/p.png?q=&amp;b";
+  const second = "https://example.com/p.png?q=&amp;amp;b";
+  const document = nativeMarkdownDocument(
+    `- Images\n  | A | B |\n  | --- | --- |\n  | ![A](${first}) | ![B](${second}) |`,
+  );
+  const gallery = buildMessageImageGallery(
+    [
+      { url: first, alt: "A" },
+      { url: second, alt: "B" },
+    ],
+    baseContext,
+    document.imageUrlByHref,
+  );
+  expect(gallery.items).toHaveLength(2);
+  expect(gallery.indexByUrl.get(document.imageHrefByUrl.get(first) ?? "")).toBe(1);
+});
+
+it("normalizes prepared protocol-relative gallery URLs before deduplication", () => {
+  const relative = "//cdn.example.com/a.png";
+  const absolute = "https://cdn.example.com/a.png";
+  const source = `- Intro\n  | A | B |\n  | --- | --- |\n  | ![A](${relative}) | ![B](${absolute}) |`;
+  const gallery = buildMessageImageGallery(
+    [
+      { url: relative, alt: "A" },
+      { url: absolute, alt: "B" },
+    ],
+    baseContext,
+    nativeMarkdownDocument(source).imageUrlByHref,
+  );
+  expect(gallery.items).toEqual([{ title: "A", url: absolute }]);
+  expect(gallery.indexByUrl.get(relative)).toBe(0);
+  expect(gallery.indexByUrl.get(absolute)).toBe(0);
+});

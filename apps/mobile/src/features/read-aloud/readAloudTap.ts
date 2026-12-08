@@ -73,6 +73,7 @@ export function readAloudSelectionSource(
     if (!block || selection.start < 0) return null;
     const snapshot = shown.text.slice(block.start, block.end);
     let offset = selection.start;
+    let start = selection.start;
     // A selection can start between a link icon and its omitted word joiner.
     if (
       snapshot[offset] === "\u2060" &&
@@ -86,9 +87,10 @@ export function readAloudSelectionSource(
         !selection.text.startsWith("\uFFFC\u2060", index)
       )
         offset += 2;
+      if (index === 0) start = offset;
       if (snapshot[offset] !== selection.text[index]) return null;
     }
-    return readAloudSourceAtShown(markdown, shown.text, block.start + selection.start, options);
+    return readAloudSourceAtShown(markdown, shown.text, block.start + start, options);
   }
   // The selection is reported within its block, so the block it is in is the one holding it there.
   const block = shown.blocks.find(

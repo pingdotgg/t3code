@@ -11,6 +11,24 @@ import {
 } from "./markdownDocument.ts";
 
 describe("markdownParts", () => {
+  it("keeps undefined full references literal while resolving shortcut and collapsed images", () => {
+    const source =
+      "- Intro\n  | Plot |\n  | --- |\n  | ![Plot][missing] |\n\n[Plot]: https://example.com/p.png";
+    expect(markdownForNativeRendering(source)).toContain("![Plot][missing]");
+    expect(extractInlineMarkdownImageUrls(source)).toEqual([]);
+    for (const image of ["![Plot]", "![Plot][]"])
+      expect(markdownForNativeRendering(source.replace("![Plot][missing]", image))).toContain(
+        "![Plot](<https://example.com/p.png>)",
+      );
+  });
+
+  it("leaves image syntax in reference-definition titles untouched", () => {
+    const source =
+      "[Guide][g]\n\n[g]: https://example.com/docs '![Plot][p]'\n[p]: https://example.com/it's.png";
+    expect(markdownForNativeRendering(source)).toBe(source);
+    expect(extractInlineMarkdownImageUrls(source)).toEqual([]);
+  });
+
   it("keeps reference image syntax inside link titles and destinations literal", () => {
     for (const ending of ["\n", "\r\n", "\r"]) {
       const source = `[Guide](https://example.com/docs "![Plot][p]")${ending}${ending}[p]: https://example.com/p.png`;

@@ -201,7 +201,7 @@ export function buildMessageImageGallery(
     if (indexByUrl.has(image.url)) continue;
     const resolved = resolveMessageMedia(image.url, image.alt, context);
     if (resolved.kind === "direct-image") {
-      const nativeUrl = imageUrlByHref?.get(image.url) ?? resolved.uri;
+      const nativeUrl = normalizeDirectUri(imageUrlByHref?.get(image.url) ?? resolved.uri);
       if (resolved.forgeResource === undefined) {
         const previous = directIndexByUrl.get(nativeUrl);
         if (previous !== undefined) {
