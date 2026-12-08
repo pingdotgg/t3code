@@ -245,11 +245,7 @@ function SelectRow(props: {
   const value = (
     <View className="min-w-0 flex-1 flex-row items-center justify-end gap-2">
       {props.valueIcon}
-      <Text
-        textRole="footnote"
-        className="shrink text-right text-foreground-muted"
-        numberOfLines={1}
-      >
+      <Text textRole="footnote" className="shrink text-right text-foreground-muted">
         {props.value}
       </Text>
     </View>

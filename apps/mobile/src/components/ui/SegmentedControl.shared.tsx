@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { I18nManager, Platform, Pressable, View } from "react-native";
 import Animated, {
+  interpolate,
   useAnimatedStyle,
   useDerivedValue,
   useReducedMotion,
@@ -14,24 +15,47 @@ import type { SegmentedControlProps } from "./SegmentedControl.types";
 
 export type { SegmentedControlProps } from "./SegmentedControl.types";
 
+interface SegmentLayout {
+  readonly x: number;
+  readonly width: number;
+}
+
 export function SegmentedControl<Value extends string | number>(
   props: SegmentedControlProps<Value>,
 ) {
   const { colorScheme, colors, themeId } = useControlTheme();
-  const [layout, setLayout] = useState({ width: 0, height: 0 });
-  const { width } = layout;
+  const [trackWidth, setTrackWidth] = useState(0);
+  const [segmentLayouts, setSegmentLayouts] = useState<readonly (SegmentLayout | undefined)[]>([]);
+  // Equal shares split a long word mid-word, so a segment is never narrower than its longest word.
+  const [longestWordWidths, setLongestWordWidths] = useState<Readonly<Record<string, number>>>({});
   const reduceMotion = useReducedMotion();
   const selectedIndex = props.options.findIndex((option) => option.value === props.selected);
-  const segmentWidth = props.options.length ? Math.max(0, width - 6) / props.options.length : 0;
+  const layouts = Array.from(segmentLayouts.slice(0, props.options.length));
+  const measured =
+    trackWidth > 0 &&
+    layouts.length === props.options.length &&
+    layouts.every((layout) => layout !== undefined);
   const direction = I18nManager.isRTL ? -1 : 1;
+  const segmentStarts = layouts.map((layout) =>
+    layout ? (I18nManager.isRTL ? trackWidth - layout.x - layout.width : layout.x) - 3 : 0,
+  );
+  const segmentWidths = layouts.map((layout) => layout?.width ?? 0);
+  const segmentIndices = layouts.map((_, index) => index);
   // The index animates, not the offset, so a resize moves the selection without sliding it.
   const selectedPosition = useDerivedValue(() =>
     withTiming(selectedIndex, { duration: reduceMotion ? 0 : 160 }),
   );
-  const selectionStyle = useAnimatedStyle(() => ({
-    width: segmentWidth,
-    transform: [{ translateX: selectedPosition.value * segmentWidth * direction }],
-  }));
+  const selectionStyle = useAnimatedStyle(() => {
+    const start =
+      segmentIndices.length > 1
+        ? interpolate(selectedPosition.value, segmentIndices, segmentStarts)
+        : (segmentStarts[0] ?? 0);
+    const width =
+      segmentIndices.length > 1
+        ? interpolate(selectedPosition.value, segmentIndices, segmentWidths)
+        : (segmentWidths[0] ?? 0);
+    return { width, transform: [{ translateX: start * direction }] };
+  });
   const { trackColor, selectedColor, selectedTextColor, mutedColor } = segmentedControlColors(
     colors,
     colorScheme,
@@ -44,14 +68,14 @@ export function SegmentedControl<Value extends string | number>(
   return (
     <View collapsable={false} className={props.className}>
       <View
-        onLayout={(event) => setLayout(event.nativeEvent.layout)}
+        onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
         className="flex-row rounded-full p-[3px]"
         style={{
           minHeight,
           backgroundColor: trackColor,
         }}
       >
-        {selectedIndex >= 0 && width > 0 ? (
+        {selectedIndex >= 0 && measured ? (
           <Animated.View
             pointerEvents="none"
             className="absolute bottom-[3px] start-[3px] top-[3px] rounded-full"
@@ -63,7 +87,7 @@ export function SegmentedControl<Value extends string | number>(
             ]}
           />
         ) : null}
-        {props.options.map((option) => {
+        {props.options.map((option, index) => {
           const selected = option.value === props.selected;
           return (
             <Pressable
@@ -72,8 +96,21 @@ export function SegmentedControl<Value extends string | number>(
               accessibilityLabel={option.accessibilityLabel ?? option.label}
               accessibilityState={{ selected }}
               onPress={() => props.onSelect(option.value)}
+              onLayout={(event) => {
+                const { x, width } = event.nativeEvent.layout;
+                setSegmentLayouts((current) => {
+                  const previous = current[index];
+                  if (previous?.x === x && previous.width === width) return current;
+                  const next = [...current];
+                  next[index] = { x, width };
+                  return next;
+                });
+              }}
               className="flex-1 items-center justify-center rounded-full px-2 py-1 active:opacity-70"
-              style={{ minHeight: minHeight - 6 }}
+              style={{
+                minHeight: minHeight - 6,
+                minWidth: (longestWordWidths[option.label] ?? 0) + 16,
+              }}
             >
               <AppText
                 textRole="footnote"
@@ -88,6 +125,23 @@ export function SegmentedControl<Value extends string | number>(
           );
         })}
       </View>
+      {props.options.map((option) => (
+        <AppText
+          key={`${typeof option.value}:${option.value}`}
+          aria-hidden
+          pointerEvents="none"
+          textRole="footnote"
+          className="absolute start-0 top-0 font-t3-bold opacity-0"
+          onTextLayout={({ nativeEvent }) => {
+            const width = Math.ceil(Math.max(0, ...nativeEvent.lines.map((line) => line.width)));
+            setLongestWordWidths((current) =>
+              current[option.label] === width ? current : { ...current, [option.label]: width },
+            );
+          }}
+        >
+          {option.label.split(/\s+/).join("\n")}
+        </AppText>
+      ))}
     </View>
   );
 }
