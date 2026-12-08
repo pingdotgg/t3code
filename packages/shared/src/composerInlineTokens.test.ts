@@ -153,6 +153,9 @@ describe("collectComposerInlineTokens", () => {
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
     ]);
     expect(collectComposerInlineTokens("Check [a.md](a.md).x next")).toEqual([]);
+    expect(collectComposerInlineTokens("看 [a.md](a.md)。谢谢")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
+    ]);
   });
 
   it("keeps a file link chip inside bold, italic or strikethrough markers", () => {
@@ -165,6 +168,13 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("~~[a.md](a.md)~~ now")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
     ]);
+  });
+
+  it("keeps a file link chip wrapped in parentheses", () => {
+    expect(collectComposerInlineTokens("See ([a.md](a.md)) ")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
+    ]);
+    expect(composerFileLinksToPlainText("See ([a.md](a.md))")).toBe("See (a.md)");
   });
 
   it("leaves a context reference link alone", () => {
