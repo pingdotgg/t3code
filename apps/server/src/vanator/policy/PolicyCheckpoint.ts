@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -85,13 +85,14 @@ function buildApprovalSummary(tool: string, args: Record<string, unknown>, reaso
     const count = args.text.length;
     return `${reason} (${count} ${count === 1 ? "character" : "characters"})`;
   }
-  return reason;
+  const executable = tool === "App" ? nonEmptyString(args.executable) : undefined;
+  return executable === undefined ? reason : `${reason} (${executable})`;
 }
 
 const make = Effect.gen(function* () {
   const store = yield* VanatorStore.VanatorStore;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-  const sequence = yield* Ref.make(0);
+  const random = yield* SecureRandom.SecureRandom;
   const answerLock = yield* Semaphore.make(1);
 
   const authorize: PolicyCheckpoint["Service"]["authorize"] = Effect.fn(
@@ -156,9 +157,10 @@ const make = Effect.gen(function* () {
       return { allowed: false, reason: decision.reason };
     }
 
-    const requestSeq = yield* Ref.updateAndGet(sequence, (value) => value + 1);
+    // Random, not a counter: a reused id after a restart would inherit an old card's answer.
+    const requestId = yield* random.uuidV4().pipe(Effect.mapError(checkpointError("requestId")));
     const turnItemId = TurnItemId.make(
-      `turn-item:desktop-approval:${input.threadId}:${input.runId}:${requestSeq}`,
+      `turn-item:desktop-approval:${input.threadId}:${input.runId}:${requestId}`,
     );
     const summary = buildApprovalSummary(input.tool, input.args, decision.reason);
 
@@ -230,17 +232,17 @@ const make = Effect.gen(function* () {
         if (Exit.isSuccess(exit) && Option.isNone(exit.value)) {
           return closeCard("timed_out");
         }
+        // Interrupted or failed: the caller gets no answer, so audit the decline here.
         return closeCard("cancelled").pipe(
           Effect.andThen(
-            Exit.hasInterrupts(exit)
-              ? audit("none", "declined").pipe(
-                  Effect.catch((error) =>
-                    Effect.logWarning("Could not audit interrupted desktop approval", {
-                      error: error.message,
-                    }),
-                  ),
-                )
-              : Effect.void,
+            audit("none", "declined").pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not audit an unfinished desktop approval", {
+                  interrupted: Exit.hasInterrupts(exit),
+                  error: error.message,
+                }),
+              ),
+            ),
           ),
         );
       },

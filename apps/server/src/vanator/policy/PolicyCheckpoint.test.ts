@@ -12,6 +12,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -52,9 +53,10 @@ const makeHarness = Effect.gen(function* () {
     rootNodeId: NODE_ID,
   });
 
-  const sqlLayer = Layer.merge(
+  const sqlLayer = Layer.mergeAll(
     NodeSqliteClient.layer({ filename: ":memory:" }),
     Digest.layerWebCrypto,
+    SecureRandom.layerWebCrypto,
   );
 
   const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -429,6 +431,44 @@ describe("PolicyCheckpoint", () => {
         yield* Deferred.await(harness.pendingSignal);
         yield* Fiber.interrupt(fiber);
 
+        const statuses = (yield* Ref.get(harness.dispatched)).map((entry) => entry.approvalStatus);
+        expect(statuses).toEqual(["pending", "cancelled"]);
+
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<{ readonly approver: string; readonly outcome: string }>`
+          SELECT approver, outcome FROM desktop_actions
+        `;
+        expect(rows).toEqual([{ approver: "none", outcome: "declined" }]);
+      }).pipe(Effect.provide(harness.fullLayer));
+    }),
+  );
+
+  it.effect("cancels card and declines when a steering restart replaces the root node", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      yield* Effect.gen(function* () {
+        const checkpoint = yield* PolicyCheckpoint.PolicyCheckpoint;
+
+        const fiber = yield* checkpoint
+          .authorize({
+            threadId: THREAD_ID,
+            runId: RUN_ID,
+            nodeId: NODE_ID,
+            tool: "Click",
+            args: { loc: [2, 2] },
+            target: { processName: "notepad.exe" },
+          })
+          .pipe(Effect.forkChild);
+
+        yield* Deferred.await(harness.pendingSignal);
+        yield* Ref.update(harness.runState, (run) => ({
+          ...run,
+          rootNodeId: NodeId.make("node-desktop-steered"),
+        }));
+        yield* TestClock.adjust(Duration.millis(250));
+
+        const result = yield* Fiber.join(fiber);
+        expect(result.allowed).toBe(false);
         const statuses = (yield* Ref.get(harness.dispatched)).map((entry) => entry.approvalStatus);
         expect(statuses).toEqual(["pending", "cancelled"]);
       }).pipe(Effect.provide(harness.fullLayer));

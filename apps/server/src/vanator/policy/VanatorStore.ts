@@ -189,6 +189,7 @@ export const make = Effect.gen(function* () {
     readonly approver: string;
     readonly outcome: string;
   }) =>
+    // `id` is left out because AUTOINCREMENT assigns it after hashing; prev_hash fixes the order.
     encodeRowHashPayload([
       fields.prevHash,
       fields.occurredAt,

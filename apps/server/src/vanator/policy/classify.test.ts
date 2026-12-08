@@ -205,6 +205,57 @@ describe("vanator/policy/classify", () => {
         expect(result.class).toBe("excluded");
       },
     );
+
+    it("refuses excluded tools regardless of case", () => {
+      expect(decide(base({ tool: "powershell", level: "full" })).kind).toBe("refuse");
+    });
+
+    it("classifies known tools regardless of case", () => {
+      expect(decide(base({ tool: "click", level: "full" }))).toMatchObject({
+        kind: "allow",
+        class: "act",
+      });
+      expect(
+        decide(base({ tool: "clipboard", args: { mode: "get" }, level: "full" })).floorRule,
+      ).toBe("clipboard_read");
+    });
+  });
+
+  describe("Windows-MCP string flags and file output", () => {
+    it.each(["true", "True", "1", "yes"])(
+      "Snapshot(use_vision=%j) still needs screenshot consent",
+      (useVision) => {
+        const result = decide(
+          base({
+            tool: "Snapshot",
+            args: { use_vision: useVision },
+            level: "full",
+            screenshotConsent: false,
+          }),
+        );
+        expect(result.kind).toBe("ask");
+      },
+    );
+
+    it.each(["false", "0", ""])("Snapshot(use_vision=%j) needs no consent", (useVision) => {
+      const result = decide(
+        base({
+          tool: "Snapshot",
+          args: { use_vision: useVision },
+          level: "read",
+          screenshotConsent: false,
+        }),
+      );
+      expect(result.kind).toBe("allow");
+    });
+
+    it.each(["Snapshot", "Screenshot"])("%s with save_path asks at full", (tool) => {
+      const result = decide(
+        base({ tool, args: { save_path: "C:\\out.png" }, level: "full", screenshotConsent: true }),
+      );
+      expect(result.kind).toBe("ask");
+      expect(result.floorRule).toBe("save_to_file");
+    });
   });
 
   describe("always-confirm floor rules (rules 1-9) at full level", () => {
@@ -252,6 +303,10 @@ describe("vanator/policy/classify", () => {
       { label: "Arabic ادفع", target: { processName: "notepad", elementName: "ادفع الآن" } },
       { label: "Arabic شراء", target: { processName: "notepad", windowTitle: "تأكيد الشراء" } },
       { label: "Arabic تثبيت", target: { processName: "notepad", elementName: "تثبيت التطبيق" } },
+      { label: "inflected Sending", target: { processName: "notepad", elementName: "Sending…" } },
+      { label: "Payment", target: { processName: "notepad", windowTitle: "Payment details" } },
+      { label: "Installer", target: { processName: "notepad", windowTitle: "App Installer" } },
+      { label: "Check out", target: { processName: "notepad", elementName: "Check out" } },
     ];
 
     it.each(sensitiveWordings)("rule 2: $label asks at full", ({ target }) => {
@@ -345,7 +400,53 @@ describe("vanator/policy/classify", () => {
       "node.exe",
       "/usr/bin/bash",
       "wsl.exe",
+      "python3.exe",
+      "C:\\Python\\python3.14.exe",
+      "pythonw3.14.exe",
+      "powershell_ise.exe",
+      "wt.exe",
+      "C:\\scripts\\run.bat",
+      "setup.CMD",
+      "payload.ps1",
+      "macro.vbs",
+      "page.hta",
+      "C:\\Windows\\System32\\cmd.exe.",
+      "powershell.exe . ",
     ] as const;
+
+    const refusedLaunchNames = [
+      "cmd",
+      "Command Prompt",
+      "Windows PowerShell",
+      "Terminal",
+      "Python 3.14",
+      "Ubuntu",
+    ] as const;
+
+    it.each(refusedLaunchNames)("rule 6: App(mode=launch, name=%j) is refused at full", (name) => {
+      const result = decide(
+        base({
+          tool: "App",
+          args: { mode: "launch", name },
+          target: { processName: "explorer" },
+          level: "full",
+        }),
+      );
+      expect(result.kind).toBe("refuse");
+      expect(result.floorRule).toBe("shell_or_interpreter");
+    });
+
+    it("rule 6: App(mode=launch) of an ordinary app is not refused", () => {
+      const result = decide(
+        base({
+          tool: "App",
+          args: { mode: "launch", name: "Notepad" },
+          target: { processName: "notepad" },
+          level: "full",
+        }),
+      );
+      expect(result.kind).toBe("allow");
+    });
 
     it.each(refusedExecutables)(
       "rule 6: App(mode=launch_executable) refuses shell/interpreter %s without asking",

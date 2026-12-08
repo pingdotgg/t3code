@@ -31,7 +31,9 @@ export interface Decision {
   readonly reason: string;
 }
 
-const EXCLUDED_TOOLS = new Set<string>(WINDOWS_MCP_EXCLUDED_TOOLS);
+const EXCLUDED_TOOLS = new Set<string>(
+  WINDOWS_MCP_EXCLUDED_TOOLS.map((tool) => tool.toLowerCase()),
+);
 
 const OBSERVE_TOOLS = new Set<string>([
   "Snapshot",
@@ -65,7 +67,35 @@ const SHELL_AND_INTERPRETER_EXECUTABLES = new Set<string>([
   "node",
   "bash",
   "wsl",
+  "powershell_ise",
+  "wt",
+  "conhost",
 ]);
+
+// Versioned interpreters such as python3 or python3.14w.
+const VERSIONED_PYTHON_RE = /^pythonw?\d+(?:\.\d+)*w?$/;
+
+// Windows runs these through a shell or script host even with shell=False.
+const SCRIPT_EXTENSIONS = new Set<string>([
+  "bat",
+  "cmd",
+  "ps1",
+  "psm1",
+  "vbs",
+  "vbe",
+  "js",
+  "jse",
+  "wsf",
+  "wsh",
+  "hta",
+]);
+
+// Start Menu display names of shells, terminals and interpreters.
+const SHELL_APP_NAME_RE =
+  /\b(?:command prompt|cmd|powershell|pwsh|terminal|python\d*(?:\.\d+)*|node(?:\.js)?|bash|wsl|ubuntu|debian|kali|git bash)\b/i;
+
+// Windows-MCP's flags are `bool | str`; only an explicit false-like value turns one off.
+const FALSE_FLAG_STRINGS = new Set<string>(["", "false", "0", "no", "off"]);
 
 const SYSTEM_ADMIN_APPS = new Set<string>(["regedit", "mmc", "systemsettings"]);
 
@@ -79,8 +109,9 @@ const OS_LAUNCHER_SHORTCUTS = new Set<string>([
   "alt+tab",
 ]);
 
+// Prefix match so "Sending", "Payment" and "Installer" also ask; over-asking is the safe side.
 const ENGLISH_SENSITIVE_ACTION_RE =
-  /\b(?:send|submit|pay(?:ment)?|checkout|buy|purchase|place\s+order|install)\b/i;
+  /\b(?:send|submit|pay|check\s*out|buy|purchas|place\s+order|install)/i;
 
 const ARABIC_SENSITIVE_ACTION_TERMS = ["إرسال", "ارسال", "ادفع", "شراء", "تثبيت"] as const;
 
@@ -116,10 +147,12 @@ const stripQuotes = (value: string): string => {
   return trimmed;
 };
 
+// Windows ignores trailing dots and spaces, so `cmd.exe.` still runs cmd.exe.
 const basename = (value: string): string => {
   const cleaned = stripQuotes(value);
   const slashIndex = Math.max(cleaned.lastIndexOf("/"), cleaned.lastIndexOf("\\"));
-  return slashIndex >= 0 ? cleaned.slice(slashIndex + 1) : cleaned;
+  const base = slashIndex >= 0 ? cleaned.slice(slashIndex + 1) : cleaned;
+  return base.replace(/[. ]+$/, "");
 };
 
 /** Normalizes a Windows process or app name for case-insensitive comparison without `.exe`. */
@@ -168,8 +201,26 @@ function stringArg(args: Record<string, unknown>, key: string): string | undefin
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
+function isFlagOn(value: unknown): boolean {
+  if (value === undefined || value === null || value === false) return false;
+  if (typeof value === "string") return !FALSE_FLAG_STRINGS.has(value.trim().toLowerCase());
+  return true;
+}
+
+function isShellOrInterpreter(executable: string): boolean {
+  const name = normalizeExecutableBaseName(executable);
+  if (SHELL_AND_INTERPRETER_EXECUTABLES.has(name) || VERSIONED_PYTHON_RE.test(name)) return true;
+  const base = basename(executable).toLowerCase();
+  const dotIndex = base.lastIndexOf(".");
+  return dotIndex > 0 && SCRIPT_EXTENSIONS.has(base.slice(dotIndex + 1));
+}
+
+const CANONICAL_TOOL_NAMES = new Map<string, string>(
+  [...OBSERVE_TOOLS, ...ACT_TOOLS, "Clipboard", "App"].map((tool) => [tool.toLowerCase(), tool]),
+);
+
 function classifyCall(tool: string, args: Record<string, unknown>): RiskClass {
-  if (EXCLUDED_TOOLS.has(tool)) return "excluded";
+  if (EXCLUDED_TOOLS.has(tool.toLowerCase())) return "excluded";
   if (OBSERVE_TOOLS.has(tool)) return "observe";
   if (ACT_TOOLS.has(tool)) return "act";
   if (tool === "Clipboard") {
@@ -196,7 +247,11 @@ function isSystemAdminApp(name: string | undefined): boolean {
 }
 
 /** Pure policy evaluator for Windows-MCP calls. Runs before every desktop tool call. */
-export function decide(input: DecideInput): Decision {
+export function decide(rawInput: DecideInput): Decision {
+  const input = {
+    ...rawInput,
+    tool: CANONICAL_TOOL_NAMES.get(rawInput.tool.toLowerCase()) ?? rawInput.tool,
+  };
   const riskClass = classifyCall(input.tool, input.args);
   const mode = stringArg(input.args, "mode")?.toLowerCase();
 
@@ -211,10 +266,7 @@ export function decide(input: DecideInput): Decision {
   // Rule 6 (refusal half) runs before any ask rule so shell/interpreter launches are never promptable.
   if (input.tool === "App" && mode === "launch_executable") {
     const executable = stringArg(input.args, "executable");
-    if (
-      executable !== undefined &&
-      SHELL_AND_INTERPRETER_EXECUTABLES.has(normalizeExecutableBaseName(executable))
-    ) {
+    if (executable !== undefined && isShellOrInterpreter(executable)) {
       return {
         kind: "refuse",
         class: "floor-only",
@@ -230,6 +282,17 @@ export function decide(input: DecideInput): Decision {
     };
   }
 
+  // Rule 6 also covers App(mode=launch), which resolves `name` through the Start Menu.
+  const appName = input.tool === "App" ? stringArg(input.args, "name") : undefined;
+  if (appName !== undefined && (isShellOrInterpreter(appName) || SHELL_APP_NAME_RE.test(appName))) {
+    return {
+      kind: "refuse",
+      class: riskClass,
+      floorRule: "shell_or_interpreter",
+      reason: `Launching shell or interpreter "${normalizeExecutableBaseName(appName)}" is refused.`,
+    };
+  }
+
   // Rule 5: Clipboard(mode=get) always asks.
   if (input.tool === "Clipboard" && mode === "get") {
     return {
@@ -237,6 +300,19 @@ export function decide(input: DecideInput): Decision {
       class: "floor-only",
       floorRule: "clipboard_read",
       reason: "Reading the clipboard always requires approval.",
+    };
+  }
+
+  // Snapshot and Screenshot write a file when given save_path, so they are no longer read-only.
+  if (
+    (input.tool === "Snapshot" || input.tool === "Screenshot") &&
+    stringArg(input.args, "save_path") !== undefined
+  ) {
+    return {
+      kind: "ask",
+      class: riskClass,
+      floorRule: "save_to_file",
+      reason: "Saving a capture to a file always requires approval.",
     };
   }
 
@@ -316,7 +392,7 @@ export function decide(input: DecideInput): Decision {
   // Screenshot consent gate (Screenshot or Snapshot with use_vision=true).
   if (
     (input.tool === "Screenshot" ||
-      (input.tool === "Snapshot" && input.args.use_vision === true)) &&
+      (input.tool === "Snapshot" && isFlagOn(input.args.use_vision))) &&
     !input.screenshotConsent
   ) {
     return {
