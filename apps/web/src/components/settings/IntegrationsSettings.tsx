@@ -1388,8 +1388,8 @@ function BrowserTabsSetting({
           onFinish={async () => {
             const result = await runAction({ environmentId, input: { action: "install-tool" } });
             if (result._tag === "Failure") return false;
-            if (!enabled) await updateSettings({ enableAgentBrowserTabs: true });
-            return true;
+            if (enabled) return true;
+            return (await updateSettings({ enableAgentBrowserTabs: true })).saved;
           }}
           onClose={() => {
             setSetupOpen(false);

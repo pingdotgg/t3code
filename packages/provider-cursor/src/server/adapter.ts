@@ -3065,7 +3065,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             runtimePolicy: turnInput.runtimePolicy,
             computerUse: mcpServers?.[McpProviderSession.CUA_MCP_SERVER_NAME] !== undefined,
             browserTabs:
-              mcpServers === undefined
+              mcpServers?.[McpProviderSession.BROWSER_TABS_MCP_SERVER_NAME] === undefined
                 ? undefined
                 : (yield* mcpSessions.read(turnInput.threadId))?.browserTabs?.browserName,
           });

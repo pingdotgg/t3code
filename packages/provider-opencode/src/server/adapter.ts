@@ -1255,7 +1255,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   },
                 }),
               ).pipe(
-                Effect.as(tabs.browserName),
+                Effect.flatMap((response) =>
+                  mcpServerConnected(response, McpProviderSession.BROWSER_TABS_MCP_SERVER_NAME),
+                ),
+                Effect.map((connected) => (connected ? tabs.browserName : undefined)),
                 Effect.catchCause((cause) =>
                   Effect.logWarning("Could not add Chrome DevTools MCP to OpenCode.", cause).pipe(
                     Effect.as(undefined),

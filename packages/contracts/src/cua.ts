@@ -97,7 +97,7 @@ export type BrowserTabsAction = typeof BrowserTabsAction.Type;
 export class BrowserTabsError extends Schema.TaggedError<BrowserTabsError>()("BrowserTabsError", {
   action: BrowserTabsAction,
   /** The install failure. Never shown to users. */
-  cause: Schema.optional(Schema.Defect()),
+  cause: Schema.Defect(),
 }) {
   override get message(): string {
     return "Chrome DevTools MCP did not install.";
