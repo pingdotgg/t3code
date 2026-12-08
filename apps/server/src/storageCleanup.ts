@@ -437,10 +437,10 @@ const make = Effect.gen(function* () {
         )
           return false;
         const markers = new Set(names.map((name) => name.toLowerCase()));
-        return (
-          markers.has(".git") ||
-          (markers.has("head") && markers.has("objects") && markers.has("refs"))
-        );
+        if (markers.has(".git")) return true;
+        // Packages never ship `.git`, but some ship bare test fixtures that reinstalling restores.
+        const inStore = skipped !== null && (target === skipped || inside(skipped, target));
+        return !inStore && markers.has("head") && markers.has("objects") && markers.has("refs");
       };
       // A gitfile whose target is missing holds no repository data. An unreadable one counts.
       // Parsed and joined as Git does: only trailing CR/LF is stripped, and `..` is left to the
