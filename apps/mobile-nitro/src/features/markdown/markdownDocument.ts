@@ -1,5 +1,6 @@
 import {
   markdownCodeRanges,
+  markdownReferenceDefinitionUrls,
   markdownReferenceDefinitions,
   markdownTableLineRanges,
   markdownWithTableBreaks,
@@ -256,7 +257,6 @@ export type MarkdownPart =
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
-const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
 const HTML_IMG_TAG = /<img\b([^>]*?)\/?>/gi;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 
@@ -265,7 +265,12 @@ function fenceMarker(line: string, fence: string | null) {
 }
 
 function normalizeRefLabel(label: string): string {
-  return label.trim().replace(/\s+/g, " ").toLowerCase();
+  return label
+    .replace(/[\t\n\r ]+/g, " ")
+    .replace(/^ | $/g, "")
+    .toLowerCase()
+    .toUpperCase()
+    .toLowerCase();
 }
 
 function decodeHtmlAttr(value: string): string {
@@ -357,7 +362,8 @@ function parseMarkdownImageAt(
   }
   if (bracketDepth !== 0) return null;
   const altEnd = pos - 1;
-  const alt = unescapeMarkdownText(text.slice(start + 2, altEnd));
+  const rawAlt = text.slice(start + 2, altEnd);
+  const alt = unescapeMarkdownText(rawAlt);
 
   // Inline destination: ![alt](...)
   if (text[pos] === "(") {
@@ -443,10 +449,13 @@ function parseMarkdownImageAt(
   // Reference image: ![alt][ref] or ![alt][]
   if (definitions.size > 0 && text[pos] === "[") {
     const refStart = pos + 1;
-    const refClose = text.indexOf("]", refStart);
-    if (refClose >= refStart) {
+    let refClose = refStart;
+    while (refClose < text.length && text[refClose] !== "]") {
+      refClose += text[refClose] === "\\" && refClose + 1 < text.length ? 2 : 1;
+    }
+    if (text[refClose] === "]") {
       const refRaw = text.slice(refStart, refClose);
-      const key = normalizeRefLabel(refRaw.length > 0 ? refRaw : alt);
+      const key = normalizeRefLabel(refRaw.length > 0 ? refRaw : rawAlt);
       const resolved = definitions.get(key);
       if (resolved !== undefined) {
         return {
@@ -463,7 +472,7 @@ function parseMarkdownImageAt(
 
   // Shortcut reference image: ![label]
   if (definitions.size > 0) {
-    const resolved = definitions.get(normalizeRefLabel(alt));
+    const resolved = definitions.get(normalizeRefLabel(rawAlt));
     if (resolved !== undefined) {
       return {
         start,
@@ -480,17 +489,7 @@ function parseMarkdownImageAt(
 }
 
 /** Use the renderer's definitions so wrapped destinations and first-definition order agree. */
-const collectReferenceDefinitions = cached((markdown: string) => {
-  const definitions = new Map<string, string>();
-  for (const line of markdownReferenceDefinitions(markdown)) {
-    const match = LINK_REF_DEF.exec(line);
-    if (match !== null) {
-      const label = normalizeRefLabel(match[1]!);
-      if (!definitions.has(label)) definitions.set(label, (match[2] ?? match[3]!).trim());
-    }
-  }
-  return definitions;
-});
+const collectReferenceDefinitions = cached(markdownReferenceDefinitionUrls);
 
 interface LineImageToken {
   readonly start: number;
@@ -612,10 +611,9 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const flush = () => {
     const text = lines.join("\n");
     if (text.trim().length > 0) {
-      const references =
-        retainedTableImages && definitions.size > 0
-          ? (referenceDefinitions ??= markdownReferenceDefinitions(markdown))
-          : [];
+      const references = retainedTableImages
+        ? (referenceDefinitions ??= markdownReferenceDefinitions(markdown))
+        : [];
       // Whole-document definitions lead so first-definition precedence survives a split.
       parts.push({
         kind: "markdown",
@@ -758,7 +756,9 @@ function rewriteImageUrls(
       if (ch === "!" && line[pos + 1] === "[") {
         const parsed = parseMarkdownImageAt(line, pos, definitions);
         if (parsed !== null) {
-          const replacement = replacements.get(parsed.image.url)?.replaceAll("|", "%7C");
+          const replacement = replacements
+            .get(parsed.image.url)
+            ?.replace(/[<>|]/g, encodeURIComponent);
           if (replacement !== undefined) {
             changed = true;
             if (parsed.destStart >= 0 && parsed.destEnd >= parsed.destStart) {
@@ -782,13 +782,14 @@ function rewriteImageUrls(
         if (match !== null && match.index === pos) {
           const parsed = parseHtmlImgTag(match[0]);
           const replacement = parsed
-            ? (
-                replacements.get(parsed.url) ?? (normalizeHtml ? parsed.url : undefined)
-              )?.replaceAll("|", "%7C")
+            ? (replacements.get(parsed.url) ?? (normalizeHtml ? parsed.url : undefined))?.replace(
+                /[<>|]/g,
+                encodeURIComponent,
+              )
             : undefined;
           if (parsed !== null && replacement !== undefined) {
             changed = true;
-            const escapedAlt = parsed.alt.replace(/[\\[\]|]/g, "\\$&");
+            const escapedAlt = parsed.alt.replace(/\r\n|[\r\n]/g, " ").replace(/[\\[\]|]/g, "\\$&");
             out += line.slice(cursor, pos);
             out += `![${escapedAlt}](<${replacement}>)`;
             cursor = pos + match[0].length;

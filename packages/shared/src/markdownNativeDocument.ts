@@ -273,7 +273,9 @@ function htmlTagMarkdown(
   if (/^<img\b/i.test(tag)) {
     const src = attribute(tag, "src");
     if (!src) return "";
-    const alt = (attribute(tag, "alt") ?? "").replace(/[\\[\]&]/g, "\\$&");
+    const alt = (attribute(tag, "alt") ?? "")
+      .replace(/\r\n|[\r\n]/g, " ")
+      .replace(/[\\[\]&|]/g, "\\$&");
     return `![${alt}](${markdownDestination(src)})`;
   }
   // A raw newline would end the table row; both parsers decode this reference to one inside the cell.
@@ -347,6 +349,18 @@ export function markdownWithHtml(markdown: string): string {
   };
   visit(parse(markdown), false, false);
   return applyMarkdownEdits(markdown, edits);
+}
+
+/** Parsed reference identities and destinations, with the first definition winning. */
+export function markdownReferenceDefinitionUrls(markdown: string): ReadonlyMap<string, string> {
+  const definitions = new Map<string, string>();
+  const visit = (node: MarkdownNode) => {
+    if (node.type === "definition" && !definitions.has(node.identifier))
+      definitions.set(node.identifier, node.url);
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(parse(normalizedMarkdown(markdown)));
+  return definitions;
 }
 
 /** Reference definitions as authored, one line each, so a Windows destination keeps its backslashes. */

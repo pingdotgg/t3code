@@ -343,17 +343,17 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
       _blockquotePool.count < needQuote || _listPool.count < needList) {
     return NO;
   }
-  for (NSUInteger index = 0; index < needQuote; index++) {
-    if (_blockquotePool[_blockquotePool.count - index - 1].config != config) {
-      return NO;
+  for (ENRMBlockquoteContainerView *view in _blockquotePool) {
+    if (needQuote > 0 && view.config == config) {
+      needQuote--;
     }
   }
-  for (NSUInteger index = 0; index < needList; index++) {
-    if (_listPool[_listPool.count - index - 1].config != config) {
-      return NO;
+  for (ENRMListContainerView *view in _listPool) {
+    if (needList > 0 && view.config == config) {
+      needList--;
     }
   }
-  return YES;
+  return needQuote == 0 && needList == 0;
 }
 
 - (void)storeWarmEntry:(T3MarkdownWarmEntry *)entry
@@ -545,12 +545,17 @@ static ENRMListContainerView *T3ListViewForSegment(ENRMRenderedSegment *segment,
                                                    StyleConfig *config, CGFloat width,
                                                    NSWritingDirection layoutDirection)
 {
-  ENRMListContainerView *view = style.listPool.lastObject;
-  if (view != nil) {
-    [style.listPool removeLastObject];
+  ENRMListContainerView *view = nil;
+  for (NSUInteger index = style.listPool.count; index > 0; index--) {
+    ENRMListContainerView *candidate = style.listPool[index - 1];
+    if (candidate.config == config) {
+      view = candidate;
+      [style.listPool removeObjectAtIndex:index - 1];
+      break;
+    }
   }
   // Descendant registries retain the config used to create the list.
-  if (view == nil || view.config != config) {
+  if (view == nil) {
     view = [[ENRMListContainerView alloc] initWithConfig:config];
   }
   ENRMSetWritingDirection(view, ENRMWritingDirectionModeFirstStrong, layoutDirection);
@@ -565,11 +570,16 @@ static ENRMBlockquoteContainerView *T3BlockquoteViewForSegment(ENRMRenderedSegme
                                                               StyleConfig *config, CGFloat width,
                                                               NSWritingDirection layoutDirection)
 {
-  ENRMBlockquoteContainerView *view = style.blockquotePool.lastObject;
-  if (view != nil) {
-    [style.blockquotePool removeLastObject];
+  ENRMBlockquoteContainerView *view = nil;
+  for (NSUInteger index = style.blockquotePool.count; index > 0; index--) {
+    ENRMBlockquoteContainerView *candidate = style.blockquotePool[index - 1];
+    if (candidate.config == config) {
+      view = candidate;
+      [style.blockquotePool removeObjectAtIndex:index - 1];
+      break;
+    }
   }
-  if (view == nil || view.config != config) {
+  if (view == nil) {
     view = [[ENRMBlockquoteContainerView alloc] initWithConfig:config];
   }
   ENRMSetWritingDirection(view, ENRMWritingDirectionModeFirstStrong, layoutDirection);
