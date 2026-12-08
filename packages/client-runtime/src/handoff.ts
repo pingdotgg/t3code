@@ -35,12 +35,19 @@ export function resolvePendingHandoff(
   // counts: paging can leave a window of only tool rows.
   if (freshSession || !projection?.visibleTurnItems.length) return null;
   // A fresh session starts without the earlier conversation, so nothing is handed off to it,
-  // from `/clear` until its run starts. A fresh run cancelled before starting no longer counts.
+  // from `/clear` until its run starts. A fresh run cancelled before starting no longer counts,
+  // and a scheduled task's fresh run is a side conversation that leaves the thread's in place.
   const latest = projection.runs.findLast((run) => run.status !== "rolled_back");
   if (
     latest?.freshContext === true &&
     latest.startedAt === null &&
-    (latest.status === "preparing" || latest.status === "queued" || latest.status === "starting")
+    (latest.status === "preparing" || latest.status === "queued" || latest.status === "starting") &&
+    !projection.visibleTurnItems.some(
+      ({ item }) =>
+        item.type === "user_message" &&
+        item.runId === latest.id &&
+        item.scheduledTaskId !== undefined,
+    )
   ) {
     return null;
   }

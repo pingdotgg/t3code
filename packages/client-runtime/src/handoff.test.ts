@@ -74,6 +74,17 @@ describe("pending context handoff", () => {
     expect(resolvePendingHandoff(cancelled, selection, [])?.from).toEqual([
       { instanceId: from, model: "source" },
     ]);
+    // A scheduled task's fresh run leaves the thread's conversation to hand off.
+    const scheduled = {
+      runs: sent.runs,
+      visibleTurnItems: [
+        ...projection.visibleTurnItems,
+        { item: { type: "user_message", runId: fresh.id, scheduledTaskId: "task" } },
+      ],
+    } as unknown as typeof projection;
+    expect(resolvePendingHandoff(scheduled, selection, [])?.from).toEqual([
+      { instanceId: from, model: "source" },
+    ]);
     // Once it starts, a switch away from it hands its conversation off as usual.
     const started = {
       ...projection,
