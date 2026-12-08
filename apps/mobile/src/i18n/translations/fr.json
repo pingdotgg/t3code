@@ -11735,7 +11735,6 @@
   "935cb589bd5676b6": "Approuvé avant le dernier commit",
   "8b02c56cb2c0466e": "Approuvée",
   "5a1271fb492ed596": "Commentée",
-  "6646c4deecd326f1": [["login"], ", revue demandée"],
   "406bfbc6b51dda02": "Aucun check signalé.",
   "aae32516bbde10a3": "Ouvrir la discussion résolue dans la vue d’ensemble",
   "27322e827210ee7b": "Ouvrir la discussion non résolue dans la vue d’ensemble",
@@ -13973,5 +13972,10 @@
   "58e50732a57c3e94": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
   "5a6ecd53c23f1ef1": [["address"], " · associé directement"],
   "d26940b4c84bc412": "Impossible d’associer directement",
-  "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association."
+  "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
+  "51da2f08ffbc85a3": "Relecture en cours",
+  "ac5a6debf67f60c9": "Relu",
+  "aa33f1bf18961089": "Relecture demandée",
+  "304a48185faf2fa5": ["Demander une nouvelle relecture à ", ["login"]],
+  "17f6023618afc52a": [["login"], ", ", ["state"]]
 }

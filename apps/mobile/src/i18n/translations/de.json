@@ -11710,7 +11710,6 @@
   "935cb589bd5676b6": "Vor dem letzten Commit genehmigt",
   "8b02c56cb2c0466e": "Genehmigt",
   "5a1271fb492ed596": "Kommentiert",
-  "6646c4deecd326f1": [["login"], ", Review angefordert"],
   "406bfbc6b51dda02": "Keine Checks gemeldet.",
   "aae32516bbde10a3": "Gelöste Diskussion in der Übersicht öffnen",
   "27322e827210ee7b": "Ungelöste Diskussion in der Übersicht öffnen",
@@ -13966,5 +13965,10 @@
   "58e50732a57c3e94": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
   "5a6ecd53c23f1ef1": [["address"], " · direkt gekoppelt"],
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
-  "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt."
+  "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
+  "51da2f08ffbc85a3": "Überprüfung läuft",
+  "ac5a6debf67f60c9": "Überprüft",
+  "aa33f1bf18961089": "Überprüfung angefordert",
+  "304a48185faf2fa5": ["Erneute Überprüfung von ", ["login"], " anfordern"],
+  "17f6023618afc52a": [["login"], ", ", ["state"]]
 }

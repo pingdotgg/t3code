@@ -6,6 +6,7 @@ import type {
   PullRequestAction,
   PullRequestStackHead,
   PullRequestActor,
+  PullRequestReviewer,
   PullRequestReferenceCandidate,
   PullRequestReferenceSigil,
   PullRequestBaseComparison,
@@ -274,7 +275,7 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly mergeCommitSha?: string | null;
   readonly mergedBy?: PullRequestActor | null;
   readonly closedAt: string | null;
-  readonly reviewers: ReadonlyArray<PullRequestActor>;
+  readonly reviewers: ReadonlyArray<PullRequestReviewer>;
   readonly checks: ReadonlyArray<ProviderCheck>;
   readonly mergeCapabilities: PullRequestMergeCapabilities;
   readonly viewerPermissions: PullRequestViewerPermissions;
@@ -288,7 +289,7 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
 
 export interface ProviderChangeRequestActivity {
   readonly author?: PullRequestActor | null;
-  readonly reviewers?: ReadonlyArray<PullRequestActor>;
+  readonly reviewers?: ReadonlyArray<PullRequestReviewer>;
   readonly comments: ReadonlyArray<PullRequestComment>;
   readonly commentCount: number;
   readonly commentsTruncated: boolean;

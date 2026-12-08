@@ -11494,7 +11494,6 @@
   "935cb589bd5676b6": "Approved before the latest commit",
   "8b02c56cb2c0466e": "Approved",
   "5a1271fb492ed596": "Commented",
-  "6646c4deecd326f1": [["login"], ", Review requested"],
   "406bfbc6b51dda02": "No checks reported.",
   "aae32516bbde10a3": "Open resolved discussion in the overview",
   "27322e827210ee7b": "Open unresolved discussion in the overview",
@@ -13713,5 +13712,10 @@
   "58e50732a57c3e94": "Removed when you sign out of T3 Connect or switch accounts.",
   "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
   "d26940b4c84bc412": "Could not pair directly",
-  "cf60d69dc03bf548": "This route changed or was removed while pairing."
+  "cf60d69dc03bf548": "This route changed or was removed while pairing.",
+  "51da2f08ffbc85a3": "Review in progress",
+  "ac5a6debf67f60c9": "Reviewed",
+  "aa33f1bf18961089": "Review requested",
+  "304a48185faf2fa5": ["Request review again from ", ["login"]],
+  "17f6023618afc52a": [["login"], ", ", ["state"]]
 }

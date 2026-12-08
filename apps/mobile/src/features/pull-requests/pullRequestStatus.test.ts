@@ -75,6 +75,54 @@ describe("mobile overview review status", () => {
       ).title,
     ).toBe("Changes requested");
   });
+  it("uses current GitLab review state over historical approvals and shows active reviews", () => {
+    const oldApproval = review("APPROVED", "2026-10-10T09:00:00Z");
+    expect(
+      pullRequestReviewSummary(
+        { reviewers: [{ ...author, state: "requested" }] },
+        activity([oldApproval]),
+      ).reviews,
+    ).toEqual([]);
+    expect(
+      pullRequestReviewSummary({ reviewers: [{ ...author, state: "approved" }] }, activity([]))
+        .title,
+    ).toBe("Approved by julius");
+    expect(
+      pullRequestReviewSummary(
+        { reviewers: [{ ...author, state: "reviewing" }] },
+        activity([oldApproval]),
+      ).title,
+    ).toBe("Review in progress");
+    expect(
+      pullRequestReviewSummary({ reviewers: [{ ...author, state: "reviewed" }] }, activity([]))
+        .title,
+    ).toBe("Reviews");
+  });
+  it("counts only reviewers still awaiting review", () => {
+    const done = { ...author, login: "ada", state: "reviewed" as const };
+    const waiting = { ...author, login: "grace", state: "requested" as const };
+    expect(
+      pullRequestReviewSummary({ reviewers: [done, waiting] }, { ...activity([]) }).count,
+    ).toBe("1 requested");
+  });
+  it("falls back to the same reviewer list the expanded row shows", () => {
+    const other = { ...author, login: "ada" };
+    const some = pullRequestReviewSummary(
+      { reviewers: [author] },
+      { ...activity([]), reviewers: [author, other] },
+    );
+    expect(some.title).toBe("Awaiting review");
+    expect(some.count).toBe("2 requested");
+    const none = pullRequestReviewSummary(
+      { reviewers: [author] },
+      { ...activity([]), reviewers: [] },
+    );
+    expect(none.title).toBe("Request a review");
+    expect(none.count).toBe("None assigned");
+    expect(pullRequestReviewSummary({ reviewers: [author] }, activity([])).count).toBe(
+      "1 requested",
+    );
+  });
 });
 
 describe("mobile overview check status", () => {

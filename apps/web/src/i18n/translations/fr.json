@@ -23195,5 +23195,9 @@
   "fdce7a834dd0dc4e": "Détacher dans une fenêtre",
   "3c308ae0ad70a2b1": "Faites un clic droit sur un fil pour l’ouvrir dans sa propre fenêtre.",
   "d5955ff43dc976f4": "Fenêtres de fil détachées",
-  "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre"
+  "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre",
+  "51da2f08ffbc85a3": "Relecture en cours",
+  "ac5a6debf67f60c9": "Relu",
+  "8b02c56cb2c0466e": "Approuvé",
+  "304a48185faf2fa5": ["Demander une nouvelle relecture à ", ["login"]]
 }

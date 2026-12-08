@@ -6,6 +6,8 @@ import {
 import { EnvironmentId, ProjectId, type PullRequestDetailView } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 
 const state = vi.hoisted(() => ({
   update: vi.fn(),
@@ -45,6 +47,10 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
         ...actual.pullRequestEnvironment.update,
         permissionAtom: () => (state.canUpdate ? allowed : denied),
       },
+      requestReviewers: {
+        ...actual.pullRequestEnvironment.requestReviewers,
+        permissionAtom: () => (state.canUpdate ? allowed : denied),
+      },
     },
   };
 });
@@ -60,6 +66,7 @@ function setup() {
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
+import { toastManager } from "../ui/toast";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -191,4 +198,66 @@ it("ticks a description checkbox placed after an attachment and edits from the t
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
   );
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
+});
+
+it("re-requests a completed GitLab review and keeps an active Duo review from being requested twice", async () => {
+  setup();
+  const reviewer = { login: "ada", name: null, avatarUrl: null, id: "5", isRequested: true };
+  await using screen = await render({
+    ...detail,
+    provider: SourceControlProviderKind.make("gitlab"),
+    capabilities: {
+      ...detail.capabilities,
+      reviewers: { ...detail.capabilities.reviewers, rerequest: true },
+    },
+    viewerPermissions: { ...detail.viewerPermissions, requestReviewers: true },
+    reviewers: [
+      { ...reviewer, state: "approved" },
+      { ...reviewer, login: "duo", id: "6", state: "reviewing" },
+      { ...reviewer, login: "linus", id: "7", state: "approved", isRequested: false },
+    ],
+  });
+  await expect
+    .element(screen.getByRole("button", { name: "Request review again from linus" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Request review again from duo" }))
+    .toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Request review again from ada" }));
+  expect(state.update).toHaveBeenCalledWith({
+    environmentId: "environment",
+    input: expect.objectContaining({
+      number: 1,
+      reviewers: [{ id: "5", kind: "user" }],
+      requested: true,
+    }),
+  });
+  expect(state.update).toHaveBeenCalledTimes(1);
+});
+
+it("shows a refused re-review request and lets the user retry", async () => {
+  setup();
+  state.update.mockResolvedValueOnce(
+    AsyncResult.failure(Cause.fail(new Error("Duo review is unavailable"))),
+  );
+  using notify = vi.spyOn(toastManager, "add").mockReturnValue("rerequest-error");
+  await using screen = await render({
+    ...detail,
+    capabilities: {
+      ...detail.capabilities,
+      reviewers: { ...detail.capabilities.reviewers, rerequest: true },
+    },
+    viewerPermissions: { ...detail.viewerPermissions, requestReviewers: true },
+    reviewers: [
+      { login: "duo", name: null, avatarUrl: null, id: "6", state: "reviewed", isRequested: true },
+    ],
+  });
+  const request = screen.getByRole("button", { name: "Request review again from duo" });
+  await userEvent.click(request);
+  expect(notify).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "error", description: "Duo review is unavailable" }),
+  );
+  await expect.element(request).toBeEnabled();
+  await userEvent.click(request);
+  expect(state.update).toHaveBeenCalledTimes(2);
 });

@@ -910,6 +910,73 @@ function actionReplyClient(overrides: Record<string, unknown> = {}) {
   } as unknown as WsRpcProtocolClient;
 }
 
+it.effect.each([
+  { requested: true, reviewerData: "omitted" },
+  { requested: false, reviewerData: "omitted" },
+  { requested: true, reviewerData: "included" },
+  { requested: false, reviewerData: "included" },
+  { requested: true, reviewerData: "null" },
+] as const)(
+  "preserves reviewer caches after a request ($requested, $reviewerData)",
+  ({ requested, reviewerData }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const ada = { login: "ada", name: null, avatarUrl: null, state: "reviewed" as const };
+        const grace = { login: "grace", name: null, avatarUrl: null, state: "approved" as const };
+        const reviewers = [ada, grace];
+        const client = actionReplyClient({
+          [WS_METHODS.pullRequestsDetail]: () => Effect.succeed({ ...actionReference, reviewers }),
+          [WS_METHODS.pullRequestsChecks]: () =>
+            Effect.succeed(
+              reviewerData === "null"
+                ? null
+                : {
+                    state: "open",
+                    checks: [],
+                    ...(reviewerData === "included" ? { reviewers } : {}),
+                  },
+            ),
+          [WS_METHODS.pullRequestsReviewerCandidates]: () =>
+            Effect.succeed({
+              candidates: [{ ...ada, id: "1", kind: "user", isRequested: !requested }],
+              truncated: false,
+            }),
+          [WS_METHODS.pullRequestsRequestReviewers]: () => Effect.void,
+        });
+        const { atoms, registry } = yield* makeTestRuntime(client);
+        const target = { environmentId: TARGET.environmentId, input: actionReference };
+        const checks = atoms.checks(target);
+        const detail = atoms.detail(target);
+        const candidates = atoms.reviewerCandidates(target);
+        const loaded: ReadonlyArray<Atom.Atom<AsyncResult.AsyncResult<object | null, unknown>>> = [
+          checks,
+          detail,
+          candidates,
+        ];
+        for (const atom of loaded) {
+          registry.mount(atom);
+          yield* Effect.promise(() => executeAtomQuery(registry, atom));
+        }
+        yield* atoms.requestReviewers.run(registry, {
+          ...target,
+          input: { ...actionReference, reviewers: [{ id: "1", kind: "user" }], requested },
+        });
+        const expected = requested
+          ? [{ ...ada, state: "requested", isRequested: true }, grace]
+          : [grace];
+        expect(Option.getOrThrow(AsyncResult.value(registry.get(detail))).reviewers).toEqual(
+          expected,
+        );
+        const cachedChecks = Option.getOrThrow(AsyncResult.value(registry.get(checks)));
+        if (reviewerData === "null") expect(cachedChecks).toBeNull();
+        else
+          expect(cachedChecks?.reviewers).toEqual(
+            reviewerData === "included" ? expected : undefined,
+          );
+      }),
+    ),
+);
+
 it.effect("shows an action's reply in loaded readers and moves list rows without reads", () =>
   Effect.gen(function* () {
     const reads: string[] = [];

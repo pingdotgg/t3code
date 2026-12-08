@@ -23100,5 +23100,9 @@
   "fdce7a834dd0dc4e": "Abrir em janela separada",
   "3c308ae0ad70a2b1": "Clique com o botão direito em uma thread para abri-la em sua própria janela.",
   "d5955ff43dc976f4": "Janelas destacadas de thread",
-  "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela"
+  "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela",
+  "51da2f08ffbc85a3": "Revisão em andamento",
+  "ac5a6debf67f60c9": "Revisado",
+  "8b02c56cb2c0466e": "Aprovado",
+  "304a48185faf2fa5": ["Solicitar nova revisão de ", ["login"]]
 }

@@ -23159,5 +23159,9 @@
   "fdce7a834dd0dc4e": "In eigenem Fenster öffnen",
   "3c308ae0ad70a2b1": "Klicke mit der rechten Maustaste auf einen Thread, um ihn in einem eigenen Fenster zu öffnen.",
   "d5955ff43dc976f4": "Thread-Pop-out-Fenster",
-  "0419a86dcbff1088": "beta popout ablösen schwebend eigenständig thread fenster"
+  "0419a86dcbff1088": "beta popout ablösen schwebend eigenständig thread fenster",
+  "51da2f08ffbc85a3": "Überprüfung läuft",
+  "ac5a6debf67f60c9": "Überprüft",
+  "8b02c56cb2c0466e": "Genehmigt",
+  "304a48185faf2fa5": ["Erneute Überprüfung von ", ["login"], " anfordern"]
 }

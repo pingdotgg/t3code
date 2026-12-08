@@ -67,4 +67,27 @@ describe("resolvePullRequestDetailChecks", () => {
     const refreshed = detail({ observedAt: 3_000, checks: [pending] });
     expect(resolvePullRequestDetailChecks(refreshed, checks, true)).toBe(refreshed);
   });
+
+  it("refreshes GitLab reviewers with checks without letting older polls overwrite them", () => {
+    const reviewer = { login: "duo", name: "GitLab Duo", avatarUrl: null };
+    const original = detail({ observedAt: 1000, reviewers: [{ ...reviewer, state: "reviewing" }] });
+    const checks = {
+      observedAt: 2000,
+      state: "open" as const,
+      checks: [],
+      reviewers: [{ ...reviewer, state: "reviewed" as const }],
+    };
+    expect(resolvePullRequestDetailChecks(original, checks, true)?.reviewers).toEqual(
+      checks.reviewers,
+    );
+    expect(
+      resolvePullRequestDetailChecks(original, { ...checks, reviewers: [] }, true)?.reviewers,
+    ).toEqual([]);
+    expect(
+      resolvePullRequestDetailChecks(original, { ...checks, observedAt: 500 }, true)?.reviewers,
+    ).toEqual(original.reviewers);
+    expect(
+      resolvePullRequestDetailChecks(original, { state: "open", checks: [] }, true)?.reviewers,
+    ).toEqual(original.reviewers);
+  });
 });

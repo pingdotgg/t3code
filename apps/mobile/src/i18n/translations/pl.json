@@ -12675,7 +12675,6 @@
   "935cb589bd5676b6": "Zatwierdzone przed ostatnim commitem",
   "8b02c56cb2c0466e": "Zatwierdzone",
   "5a1271fb492ed596": "Skomentowano",
-  "6646c4deecd326f1": [["login"], ", zażądano przeglądu"],
   "406bfbc6b51dda02": "Brak zgłoszonych kontroli.",
   "aae32516bbde10a3": "Otwórz rozwiązaną dyskusję w przeglądzie",
   "27322e827210ee7b": "Otwórz nierozwiązaną dyskusję w przeglądzie",
@@ -15015,5 +15014,10 @@
   "58e50732a57c3e94": "Usuwane po wylogowaniu z T3 Connect lub zmianie konta.",
   "5a6ecd53c23f1ef1": [["address"], " · sparowano bezpośrednio"],
   "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
-  "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta."
+  "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
+  "51da2f08ffbc85a3": "Trwa przegląd",
+  "ac5a6debf67f60c9": "Sprawdzono",
+  "aa33f1bf18961089": "Poproszono o przegląd",
+  "304a48185faf2fa5": ["Poproś ", ["login"], " o ponowny przegląd"],
+  "17f6023618afc52a": [["login"], ", ", ["state"]]
 }

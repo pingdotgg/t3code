@@ -22798,5 +22798,9 @@
   "fdce7a834dd0dc4e": "Pop out into window",
   "3c308ae0ad70a2b1": "Right-click a thread to open it in its own window.",
   "d5955ff43dc976f4": "Thread pop-out windows",
-  "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window"
+  "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
+  "51da2f08ffbc85a3": "Review in progress",
+  "ac5a6debf67f60c9": "Reviewed",
+  "8b02c56cb2c0466e": "Approved",
+  "304a48185faf2fa5": ["Request review again from ", ["login"]]
 }
