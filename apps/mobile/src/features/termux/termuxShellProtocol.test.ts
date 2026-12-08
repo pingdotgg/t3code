@@ -118,6 +118,6 @@ describe("termuxShellProtocol", () => {
     expect(serverCmd.commandPath).toBe(TERMUX_BASH_PATH);
     expect(serverCmd.background).toBe(true);
     expect(serverCmd.waitForResult).toBe(false);
-    expect(serverCmd.arguments?.[1]).toContain("127.0.0.1 --port 3773");
+    expect(serverCmd.arguments?.[1]).toContain("serve --host 127.0.0.1 --port 3773");
   });
 });

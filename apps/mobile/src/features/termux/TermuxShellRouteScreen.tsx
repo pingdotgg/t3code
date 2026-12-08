@@ -219,8 +219,13 @@ export function TermuxShellRouteScreen() {
               },
               {
                 id: "termux-start-server",
-                title: gt("Start local T3 server"),
+                title: session.isLocalhostConnected
+                  ? gt("Local T3 server connected")
+                  : session.isConnectingLocalServer
+                    ? gt("Connecting local T3 server…")
+                    : gt("Start & add localhost server"),
                 icon: "desktopcomputer",
+                disabled: session.isConnectingLocalServer,
                 onPress: () => {
                   void session.startLocalT3Server();
                 },
@@ -525,9 +530,23 @@ export function TermuxShellRouteScreen() {
             <SettingsSection title={gt("Background actions")}>
               <SettingsRow
                 icon="desktopcomputer"
-                label={gt("Start local T3 Code server")}
-                value={gt("Launch t3 on 127.0.0.1:3773 inside Termux in the background")}
-                disabled={!session.status.installed || !session.status.hasRunCommandPermission}
+                label={
+                  session.isLocalhostConnected
+                    ? gt("Local T3 Code server (localhost)")
+                    : gt("Start & connect local T3 Code server")
+                }
+                value={
+                  session.isConnectingLocalServer
+                    ? gt("Starting Termux server and pairing 127.0.0.1:3773…")
+                    : session.isLocalhostConnected
+                      ? gt("Connected on 127.0.0.1:3773")
+                      : gt("Starts t3 in Termux and adds 127.0.0.1:3773 automatically")
+                }
+                disabled={
+                  session.isConnectingLocalServer ||
+                  !session.status.installed ||
+                  !session.status.hasRunCommandPermission
+                }
                 onPress={() => void session.startLocalT3Server()}
               />
               <SettingsRow

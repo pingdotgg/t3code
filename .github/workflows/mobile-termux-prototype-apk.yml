@@ -60,7 +60,7 @@ jobs:
       - name: Run Termux bridge unit & E2E tests
         working-directory: apps/mobile
         run: |
-          vp test run src/features/termux/termuxShellProtocol.test.ts src/features/termux/termuxPtyBridgeScript.e2e.test.ts
+          vp test run src/features/termux/termuxShellProtocol.test.ts src/features/termux/termuxLocalServer.test.ts src/features/termux/termuxPtyBridgeScript.e2e.test.ts
           vp run typecheck
 
       - name: Prebuild Android project

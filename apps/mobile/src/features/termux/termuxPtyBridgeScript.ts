@@ -587,6 +587,24 @@ export function buildTermuxBridgeLaunchCommand(options: {
   };
 }
 
+function buildTermuxT3CliRunnerSnippet(): string {
+  return [
+    `export PATH="$HOME/.local/bin:${TERMUX_PREFIX}/bin:$PATH"`,
+    "run_t3() {",
+    "  if command -v t3 >/dev/null 2>&1; then",
+    '    exec t3 "$@"',
+    '  elif [ -x "$HOME/.local/bin/t3" ]; then',
+    '    exec "$HOME/.local/bin/t3" "$@"',
+    '  elif [ -f "$HOME/t3code/apps/server/src/bin.ts" ]; then',
+    '    cd "$HOME/t3code" && exec node apps/server/src/bin.ts "$@"',
+    "  else",
+    '    echo "t3 CLI not found in Termux" >&2',
+    "    exit 127",
+    "  fi",
+    "}",
+  ].join("\n");
+}
+
 export function buildTermuxT3ServerLaunchCommand(options?: {
   readonly port?: number;
   readonly workdir?: string;
@@ -594,16 +612,39 @@ export function buildTermuxT3ServerLaunchCommand(options?: {
   const port = options?.port ?? DEFAULT_TERMUX_T3_SERVER_PORT;
   const workdir = options?.workdir?.trim() || TERMUX_HOME;
   const command = [
-    `if command -v t3 >/dev/null 2>&1; then exec t3 --host 127.0.0.1 --port ${String(port)}; fi`,
-    `if [ -x "$HOME/t3code/apps/server/src/bin.ts" ]; then cd "$HOME/t3code" && exec node apps/server/src/bin.ts --host 127.0.0.1 --port ${String(port)}; fi`,
-    'echo "t3 CLI not found in PATH" >&2; exit 127',
+    buildTermuxT3CliRunnerSnippet(),
+    `run_t3 serve --host 127.0.0.1 --port ${String(port)}`,
   ].join("\n");
 
   return {
     commandPath: TERMUX_BASH_PATH,
-    arguments: ["-lc", command],
+    arguments: ["-c", command],
     workdir,
     background: true,
     waitForResult: false,
+  };
+}
+
+export function buildTermuxT3PairingCommand(options?: {
+  readonly origin?: string;
+  readonly label?: string;
+  readonly workdir?: string;
+  readonly timeoutMs?: number;
+}): TermuxRunCommandOptions {
+  const origin = options?.origin?.trim() || `http://127.0.0.1:${DEFAULT_TERMUX_T3_SERVER_PORT}`;
+  const label = options?.label?.trim() || "Android (Termux)";
+  const workdir = options?.workdir?.trim() || TERMUX_HOME;
+  const command = [
+    buildTermuxT3CliRunnerSnippet(),
+    `run_t3 auth pairing create --base-url ${shellSingleQuote(origin)} --label ${shellSingleQuote(label)} --json`,
+  ].join("\n");
+
+  return {
+    commandPath: TERMUX_BASH_PATH,
+    arguments: ["-c", command],
+    workdir,
+    background: true,
+    waitForResult: true,
+    timeoutMs: options?.timeoutMs ?? 20_000,
   };
 }

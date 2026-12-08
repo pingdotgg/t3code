@@ -3,6 +3,11 @@ import { AppState } from "react-native";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
+import { appAtomRegistry } from "../../state/atom-registry";
+import {
+  savedConnectionsByIdAtom,
+  useSavedRemoteConnections,
+} from "../../state/use-remote-environment-registry";
 import {
   getTermuxBridgeStatus,
   requestTermuxRunCommandPermission,
@@ -11,11 +16,14 @@ import {
 } from "./nativeTermuxBridge";
 import {
   buildTermuxBridgeLaunchCommand,
-  buildTermuxT3ServerLaunchCommand,
   DEFAULT_TERMUX_BRIDGE_PORT,
   DEFAULT_TERMUX_T3_SERVER_PORT,
   TERMUX_HOME,
 } from "./termuxPtyBridgeScript";
+import {
+  ensureAndPairLocalTermuxServer,
+  hasSavedLocalhostConnection,
+} from "./termuxLocalServer";
 import {
   appendLocalTermuxOutput,
   buildTermuxBridgeShutdownUrl,
@@ -58,6 +66,10 @@ export function useLocalTermuxSession(options?: {
 }) {
   const port = options?.port ?? DEFAULT_TERMUX_BRIDGE_PORT;
   const workdir = options?.workdir ?? TERMUX_HOME;
+  const { savedConnectionsById } = useSavedRemoteConnections();
+  const isLocalhostConnected = hasSavedLocalhostConnection(savedConnectionsById, {
+    port: DEFAULT_TERMUX_T3_SERVER_PORT,
+  });
 
   const [status, setStatus] = useState<TermuxBridgeStatus>(() => getTermuxBridgeStatus());
   const [phase, setPhase] = useState<LocalTermuxPhase>("idle");
@@ -65,6 +77,7 @@ export function useLocalTermuxSession(options?: {
   const [exitCode, setExitCode] = useState<number | null>(null);
   const [bridgePid, setBridgePid] = useState<number | null>(null);
   const [shellPid, setShellPid] = useState<number | null>(null);
+  const [isConnectingLocalServer, setIsConnectingLocalServer] = useState(false);
   const [serverLaunchNotice, setServerLaunchNotice] = useState<string | null>(null);
   const [sessionGeneration, setSessionGeneration] = useState(1);
   const [terminal, setTerminal] = useState(() => createLocalTermuxBufferState());
@@ -112,6 +125,66 @@ export function useLocalTermuxSession(options?: {
     };
   }, [closeSocket]);
 
+  const startLocalT3Server = useCallback(async () => {
+    const currentStatus = refreshStatus();
+    if (!currentStatus.supported || !currentStatus.installed || !currentStatus.hasRunCommandPermission) {
+      setServerLaunchNotice(
+        m(msg("Termux and RUN_COMMAND permission are required before starting the local server.")),
+      );
+      return;
+    }
+    setIsConnectingLocalServer(true);
+    setServerLaunchNotice(m(msg("Starting and pairing local T3 Code server on 127.0.0.1…")));
+    try {
+      const outcome = await ensureAndPairLocalTermuxServer({
+        port: DEFAULT_TERMUX_T3_SERVER_PORT,
+        workdir,
+        startIfNotRunning: true,
+        savedConnectionsById: appAtomRegistry.get(savedConnectionsByIdAtom),
+      });
+      if (!mountedRef.current) return;
+      switch (outcome.status) {
+        case "paired":
+          setServerLaunchNotice(
+            outcome.startedServer
+              ? m(
+                  msg("Started local T3 Code server in Termux and added {origin} automatically.", {
+                    origin: outcome.origin,
+                  }),
+                )
+              : m(
+                  msg("Paired running local T3 Code server at {origin} automatically.", {
+                    origin: outcome.origin,
+                  }),
+                ),
+          );
+          break;
+        case "already_connected":
+          setServerLaunchNotice(
+            m(msg("Local T3 Code server ({origin}) is already added.", { origin: outcome.origin })),
+          );
+          break;
+        case "failed":
+          setServerLaunchNotice(outcome.error);
+          break;
+        case "unavailable":
+          setServerLaunchNotice(
+            m(msg("Termux and RUN_COMMAND permission are required before starting the local server.")),
+          );
+          break;
+        case "not_running":
+          setServerLaunchNotice(
+            m(msg("Local T3 Code server is not running on {origin}.", { origin: outcome.origin })),
+          );
+          break;
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsConnectingLocalServer(false);
+      }
+    }
+  }, [refreshStatus, workdir]);
+
   const requestPermission = useCallback(async () => {
     const result = await requestTermuxRunCommandPermission();
     const refreshed = getTermuxBridgeStatus();
@@ -127,10 +200,17 @@ export function useLocalTermuxSession(options?: {
         );
       } else {
         setErrorMessage(null);
+        if (
+          !hasSavedLocalhostConnection(appAtomRegistry.get(savedConnectionsByIdAtom), {
+            port: DEFAULT_TERMUX_T3_SERVER_PORT,
+          })
+        ) {
+          void startLocalT3Server();
+        }
       }
     }
     return result;
-  }, []);
+  }, [startLocalT3Server]);
 
   const connect = useCallback(
     async (connectOptions?: { readonly forceRestartBridge?: boolean }) => {
@@ -327,37 +407,6 @@ export function useLocalTermuxSession(options?: {
     setTerminal((prev) => clearLocalTermuxOutput(prev));
   }, []);
 
-  const startLocalT3Server = useCallback(async () => {
-    const currentStatus = refreshStatus();
-    if (!currentStatus.supported || !currentStatus.installed || !currentStatus.hasRunCommandPermission) {
-      setServerLaunchNotice(
-        m(msg("Termux and RUN_COMMAND permission are required before starting the local server.")),
-      );
-      return;
-    }
-    try {
-      await runTermuxCommand(
-        buildTermuxT3ServerLaunchCommand({
-          port: DEFAULT_TERMUX_T3_SERVER_PORT,
-          workdir,
-        }),
-      );
-      setServerLaunchNotice(
-        m(
-          msg("Dispatched local T3 Code server start in Termux on 127.0.0.1:{port}.", {
-            port: DEFAULT_TERMUX_T3_SERVER_PORT,
-          }),
-        ),
-      );
-    } catch (error) {
-      setServerLaunchNotice(
-        error instanceof Error
-          ? error.message
-          : m(msg("Could not start local T3 Code server in Termux.")),
-      );
-    }
-  }, [refreshStatus, workdir]);
-
   return {
     port,
     status,
@@ -366,6 +415,8 @@ export function useLocalTermuxSession(options?: {
     exitCode,
     bridgePid,
     shellPid,
+    isLocalhostConnected,
+    isConnectingLocalServer,
     serverLaunchNotice,
     terminal,
     terminalKey: `local-termux:${port}:${sessionGeneration}`,
