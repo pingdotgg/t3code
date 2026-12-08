@@ -14851,14 +14851,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return existing;
           }
-          // A changed folder list alone must not end background work; a later process picks it up.
+          // A changed folder list alone must not end background work, including a finished task
+          // whose notification has not arrived yet; a later process picks the folders up.
           const queryPolicyKey =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !existing.stopping &&
             existing.queryPolicyKey !== openedQueryPolicyKey &&
             existing.queryPolicyKeyWithoutWorkspace === queryPolicyKeyWithoutWorkspace &&
-            (yield* liveProcessRunsBackgroundWork(existing))
+            ((yield* liveProcessRunsBackgroundWork(existing)) ||
+              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
           let replaceStaleProcess = false;
