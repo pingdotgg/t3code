@@ -237,7 +237,7 @@ async function odfHtml(
         ? `${open[0]}${boundedMarkup(mark)}${html.slice(open[0].length)}`
         : `${boundedMarkup(`<p>${mark}</p>`)}${html}`,
     );
-    return boundedMarkup(mark);
+    return boundedMarkup(decorate(mark));
   }
   if (node.name === "draw:image") {
     const src = await imageData(
