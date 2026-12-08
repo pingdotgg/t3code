@@ -1223,8 +1223,11 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* sh(laptop, ["rm", "--force", " renamed.bin"]);
         yield* sh(laptop, ["commit", "--quiet", "-m", "Remove the asset"]);
         yield* sh(laptop, ["push", "--quiet", "--no-verify", "origin", "HEAD"]);
-        yield* sh(laptop, ["checkout", "main", "--", "asset.bin"]);
-        yield* handoff.pack({ cwd: laptop, handoffId: "lfs-restored", outDir });
+        // Restore the old pointer directly. Checkout would try to download its synthetic object.
+        yield* fileSystem.writeFileString(path.join(laptop, "asset.bin"), pointer("a"));
+        yield* sh(laptop, ["add", "asset.bin"]);
+        const restored = yield* handoff.pack({ cwd: laptop, handoffId: "lfs-restored", outDir });
+        assert.isTrue(restored.lfs);
       }),
     ),
   );
