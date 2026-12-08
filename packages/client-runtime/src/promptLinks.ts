@@ -34,7 +34,10 @@ import {
 /** The repository URL a change request, commit or page URL is in; else the value itself. */
 function repositoryUrlOf(value: string): string {
   const changeRequest = sourceControlClients.parseChangeRequestUrl(value);
-  if (changeRequest !== null) return changeRequest.link.repositoryUrl;
+  if (changeRequest !== null) {
+    const { repositoryUrl } = changeRequest.link;
+    return sourceControlClients.repositoryUrlFromPage(repositoryUrl) ?? repositoryUrl;
+  }
   const commit = sourceControlClients.parseCommitUrl(value);
   if (commit !== null) {
     const url = new URL(value);
