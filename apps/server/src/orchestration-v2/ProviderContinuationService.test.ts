@@ -17,6 +17,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -92,6 +93,42 @@ const makeGuard = Effect.fnUntraced(function* (completed?: Deferred.Deferred<voi
   return {
     capture,
     invalidate: permit.withPermit(Ref.update(generation, (value) => value + 1)),
+  };
+});
+
+// Mirrors the ACP adapter's continuation guard (offerContinuationRun in provider-acp).
+const makeAcpGuard = Effect.fnUntraced(function* () {
+  const permit = yield* Semaphore.make(1);
+  const generation = 1;
+  const continuationGeneration = yield* Ref.make(generation);
+  const continuationRequested = yield* Ref.make(true);
+  const stoppedRunQuarantine = yield* Ref.make(false);
+  const clearIfOwner = Effect.gen(function* () {
+    if ((yield* Ref.get(continuationGeneration)) === generation) {
+      yield* Ref.set(continuationRequested, false);
+    }
+  });
+  const dispatchIfCurrent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    permit.withPermit(
+      Effect.gen(function* () {
+        if (yield* Ref.get(stoppedRunQuarantine)) {
+          yield* clearIfOwner;
+          return Option.none<A>();
+        }
+        if ((yield* Ref.get(continuationGeneration)) !== generation) return Option.none<A>();
+        if (!(yield* Ref.get(continuationRequested))) return Option.none<A>();
+        const exit = yield* Effect.exit(effect);
+        if (Exit.isFailure(exit)) {
+          yield* clearIfOwner;
+          return yield* Effect.failCause(exit.cause);
+        }
+        return Option.some(exit.value);
+      }),
+    );
+  return {
+    continuationRequested,
+    dispatchIfCurrent,
+    clearIfCurrent: () => permit.withPermit(clearIfOwner),
   };
 });
 
@@ -422,6 +459,64 @@ describe("ProviderContinuationService", () => {
           assert.equal(command.text, "Native background task completed.");
           assert.equal(yield* Ref.get(attempts), 3);
           assert.isFalse(yield* Ref.get(cleared));
+        }).pipe(
+          Effect.provide(Layer.merge(ProviderContinuationRequests.layer, layerWorker)),
+          Effect.scoped,
+        );
+      });
+    },
+  );
+
+  it.effect(
+    "keeps an adapter's pending wake through a quiet restart refusal and dispatches it exactly once",
+    () => {
+      return Effect.gen(function* () {
+        const attempts = yield* Ref.make(0);
+        const dispatched = yield* Queue.unbounded<unknown>();
+        const guard = yield* makeAcpGuard();
+        const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () => Effect.succeed(projection),
+          dispatch: (command) =>
+            Ref.updateAndGet(attempts, (count) => count + 1).pipe(
+              Effect.flatMap((attempt) =>
+                attempt === 1
+                  ? Effect.fail(
+                      new Orchestrator.OrchestratorDispatchError({
+                        commandId: CommandId.make(String(command.commandId)),
+                        commandType: command.type,
+                        cause: new QuietRestartDrainingError(),
+                      }),
+                    )
+                  : Queue.offer(dispatched, command).pipe(Effect.as({} as never)),
+              ),
+            ),
+        });
+        const layerWorker = ProviderContinuationService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          yield* requests.offer({
+            ...request(guard.dispatchIfCurrent, "Native background task completed."),
+            clearIfCurrent: guard.clearIfCurrent,
+          });
+          yield* Effect.yieldNow;
+          assert.equal(yield* Ref.get(attempts), 1);
+          const requestedAfterRefusal = yield* Ref.get(guard.continuationRequested);
+
+          yield* TestClock.adjust("100 millis");
+          yield* Effect.yieldNow;
+          assert.equal(yield* Ref.get(attempts), 2);
+          assert.equal((yield* Queue.takeAll(dispatched)).length, 1);
+          assert.isTrue(requestedAfterRefusal);
+
+          yield* TestClock.adjust("1 hour");
+          yield* Effect.yieldNow;
+          assert.equal(yield* Ref.get(attempts), 2);
+          assert.equal(yield* Queue.size(dispatched), 0);
         }).pipe(
           Effect.provide(Layer.merge(ProviderContinuationRequests.layer, layerWorker)),
           Effect.scoped,

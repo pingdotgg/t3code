@@ -323,7 +323,7 @@ export const layer = Layer.effectDiscard(
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })
           .pipe(Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)));
-        // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
+        // Catch after dispatchIfCurrent so adapters see raw failures first, except a quiet-restart refusal; clearIfCurrent is idempotent and covers others.
         const logInstanceDisabled = (
           error: ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
         ) =>
@@ -346,7 +346,20 @@ export const layer = Layer.effectDiscard(
           yield* clearRetryAttempt(continuationRetryKey(request));
           return;
         }
-        yield* request.dispatchIfCurrent(dispatch).pipe(
+        // A quiet-restart refusal is temporary, so the guard must not drop its pending wake. Hand it
+        // back as a value and re-raise it after the guard so the draining retry below runs.
+        const deferIfDraining = Effect.catchCauseIf(
+          Effect.as(dispatch, Option.none()),
+          hasQuietRestartDrainingCause,
+          (cause) => Effect.succeedSome(cause),
+        );
+        yield* request.dispatchIfCurrent(deferIfDraining).pipe(
+          Effect.flatMap((outcome) =>
+            Option.match(Option.flatten(outcome), {
+              onNone: () => Effect.void,
+              onSome: (refusal) => Effect.failCause(refusal),
+            }),
+          ),
           Effect.catchTags({
             ThreadManagementProviderInstanceDisabledError: logInstanceDisabled,
           }),
