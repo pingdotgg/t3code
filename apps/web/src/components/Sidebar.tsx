@@ -4419,7 +4419,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             canPin={
                               pinTargets.length > 0 &&
                               pinTargets.every((member) =>
-                                serverConfigs.has(member.environmentId),
+                                loadedServerConfigIds.has(member.environmentId),
                               ) &&
                               canOperateThreads(pinTargets)
                             }
