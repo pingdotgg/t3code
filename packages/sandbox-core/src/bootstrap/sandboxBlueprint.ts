@@ -5,7 +5,7 @@ export const SANDBOX_LOOPBACK_HOST = "127.0.0.1";
 export const SANDBOX_DEFAULT_PORT = 3773;
 export const SANDBOX_LOCAL_STATE_ROOT = "/var/lib/t3";
 export const SANDBOX_CLOUDFLARED_PATH = "/usr/local/bin/cloudflared";
-export const SANDBOX_REGION = "us-east-ash-1";
+export const SANDBOX_REGION = "earth";
 /**
  * The relay account that may wake the sandbox. An environment id is self-asserted when an
  * account links an environment, so the id alone does not prove who owns the sandbox.

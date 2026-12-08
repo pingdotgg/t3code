@@ -59,7 +59,7 @@ describe("sandbox blueprint", () => {
       relayUrl: "https://relay.planasolutions.ai",
     });
     expect(sandboxInput).toMatchObject({
-      regionId: "us-east-ash-1",
+      regionId: "earth",
       persistent: true,
       lifecyclePolicy: { onIdleTimeout: "pause", onTimeout: "pause", wakeOnRequest: false },
       env,

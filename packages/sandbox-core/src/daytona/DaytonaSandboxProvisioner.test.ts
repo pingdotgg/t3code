@@ -134,7 +134,7 @@ describe("DaytonaSandboxProvisioner", () => {
       expect(state.getOrCreates[0]).toMatchObject({
         name: ENVIRONMENT_ID,
         input: {
-          regionId: "us-east-ash-1",
+          regionId: "earth",
           persistent: true,
           labels: { "t3.environment_id": ENVIRONMENT_ID, "t3.user_id": USER_ID },
           env: {
