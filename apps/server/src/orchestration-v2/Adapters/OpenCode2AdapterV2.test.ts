@@ -2184,51 +2184,44 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("Auto applies the selected agent's action-specific native rules", () =>
-    Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed(
-        [
-          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
-          promptAccepted,
-          event("session.execution.succeeded", { sessionID: SESSION }),
-        ],
-        { auto: true },
-      );
-      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-      yield* runtime.startTurn(turnInput(thread, bigPickle, "auto"));
-      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
-    }),
-  );
-
-  it.effect("Auto keeps a native path deny after the allow it narrows", () =>
-    Effect.gen(function* () {
-      const [build] = agentList.data;
-      const narrowed = [
-        { action: "external_directory", resource: "/tmp/*", effect: "allow" },
-        { action: "external_directory", resource: "/tmp/private/*", effect: "deny" },
-      ];
-      const { runtime, thread } = yield* resumed(
-        [
-          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
-          promptAccepted,
-          event("session.execution.succeeded", { sessionID: SESSION }),
-        ],
-        {
-          auto: true,
-          agents: {
-            list: {
-              ...agentList,
-              data: [
-                {
-                  ...build!,
-                  permissions: [{ action: "*", resource: "*", effect: "allow" }, ...narrowed],
-                },
-              ],
-            },
-            // The path allow is not repeated after the deny, which would let /tmp/private through.
-            rules: [...autoRules.slice(0, 3), ...narrowed, ...mcpRules],
+  const narrowedPaths = [
+    { action: "external_directory", resource: "/tmp/*", effect: "allow" },
+    { action: "external_directory", resource: "/tmp/private/*", effect: "deny" },
+  ];
+  it.effect.each<{ readonly case: string; readonly options: Parameters<typeof resumed>[1] }>([
+    { case: "applies the selected agent's action-specific native rules", options: {} },
+    {
+      // The path allow is not repeated after the deny, which would let /tmp/private through.
+      case: "keeps a native path deny after the allow it narrows",
+      options: {
+        agents: {
+          list: {
+            ...agentList,
+            data: [
+              {
+                ...agentList.data[0]!,
+                permissions: [{ action: "*", resource: "*", effect: "allow" }, ...narrowedPaths],
+              },
+            ],
           },
+          rules: [...autoRules.slice(0, 3), ...narrowedPaths, ...mcpRules],
         },
+      },
+    },
+    {
+      // `resumed` expects the plain asks for a session with a parent.
+      case: "skips native rules for a subagent session restored after a restart",
+      options: { parentID: "ses_parent" },
+    },
+  ])("Auto $case", ({ options }) =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { ...options, auto: true },
       );
       const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
       yield* runtime.startTurn(turnInput(thread, bigPickle, "auto"));
@@ -2279,22 +2272,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         ...input,
         runtimePolicy: { ...input.runtimePolicy, interactionMode: "plan" as const },
       });
-      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
-    }),
-  );
-
-  it.effect("Auto skips native rules for a subagent session restored after a restart", () =>
-    Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed(
-        [
-          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
-          promptAccepted,
-          event("session.execution.succeeded", { sessionID: SESSION }),
-        ],
-        { auto: true, parentID: "ses_parent" },
-      );
-      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-      yield* runtime.startTurn(turnInput(thread, bigPickle, "auto"));
       assert.equal((yield* Fiber.join(terminal))?.status, "completed");
     }),
   );
