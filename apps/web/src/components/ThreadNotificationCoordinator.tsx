@@ -53,7 +53,6 @@ import {
 import { useUiStateStore } from "../uiStateStore";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { allEnvironmentProjectSnapshotsReadyAtom } from "../state/shell";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -491,12 +490,8 @@ export function startThreadNotifications(
       groups,
       keys: useUiStateStore.getState().sidebarProjectScopeKeys,
       settings,
-      canClearMissingScope:
-        registry.get(allEnvironmentProjectSnapshotsReadyAtom) &&
-        registry.get(environmentProjects.projectConfigsReadyAtom),
     });
-    scopedProjectKeys =
-      scope.scopedProjectKeys ?? (scope.projectScopeKeys.length > 0 ? new Set<string>() : null);
+    scopedProjectKeys = scope.scopedProjectKeys;
     closeHiddenPending();
   };
   const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {
@@ -505,8 +500,6 @@ export function startThreadNotifications(
   const unsubscribeProjects = [
     registry.subscribe(environmentProjects.projectsAtom, syncProjectScope),
     registry.subscribe(primaryEnvironmentIdAtom, syncProjectScope),
-    registry.subscribe(allEnvironmentProjectSnapshotsReadyAtom, syncProjectScope),
-    registry.subscribe(environmentProjects.projectConfigsReadyAtom, syncProjectScope),
   ];
   const onSettings = () => {
     syncProjectScope();
