@@ -40,6 +40,7 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["/Users/jane/My App", "/Users/jane/My App/src/index.ts:12:7"],
     [String.raw`C:\Users\Jane Doe\app`, String.raw`C:\Users\Jane Doe\app\src\index.ts:12`],
+    [String.raw`C:\Work\My App`, "C:/Work/My App/src/index.ts:12"],
   ])(
     "finds an unquoted path under the terminal's folder %s, whose name has a space",
     (folder, text) => {
