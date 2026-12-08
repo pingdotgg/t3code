@@ -260,21 +260,36 @@ const LOCAL_IMAGE_PATTERN = new RegExp(
 );
 const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
 const HTML_COMMENT_CONTEXT = new RegExp(
-  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END}[\s\S]*?(?:</\1(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])(${HTML_TAG_END})([\s\S]*?)(</\1(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
   "gi",
 );
+const CSS_COMMENT_CONTEXT = new RegExp(
+  String.raw`\\[\s\S]|(?<![\w-])url\((?!\s*["'])\s*(?:\\[\s\S]|[^)\\\r\n\f])*\)?|"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n\f])*"?|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n\f])*'?|(\/\*[\s\S]*?(?:\*\/|$))`,
+  "gi",
+);
+const blank = (source: string) => source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length));
+const blankCssComments = (css: string) =>
+  css.includes("/*")
+    ? css.replace(CSS_COMMENT_CONTEXT, (source, comment?: string) =>
+        comment === undefined ? source : blank(comment),
+      )
+    : css;
 
 // A path in text content between tags is visible text, never an image reference.
 const findLocalImages = (html: string) => {
   const contexts = html.matchAll(HTML_COMMENT_CONTEXT);
   let context = contexts.next().value;
   return Array.from(
-    // Preserve raw text and quoted attributes; blank only comments without shifting offsets.
+    // Preserve raw text and quoted attributes; blank HTML and CSS comments without shifting offsets.
     html
-      .replace(HTML_COMMENT_CONTEXT, (source) =>
-        source.startsWith("<!--")
-          ? source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length))
-          : source,
+      .replace(
+        HTML_COMMENT_CONTEXT,
+        (source, rawText?: string, openEnd?: string, body?: string, closeTag?: string) =>
+          source.startsWith("<!--")
+            ? blank(source)
+            : rawText?.toLowerCase() === "style"
+              ? `<${rawText}${openEnd ?? ""}${blankCssComments(body ?? "")}${closeTag ?? ""}`
+              : source,
       )
       .matchAll(LOCAL_IMAGE_PATTERN),
   ).flatMap((match) => {
