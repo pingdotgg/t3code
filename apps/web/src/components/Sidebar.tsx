@@ -49,6 +49,7 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
 import { activeThreadSortKey, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
@@ -1475,6 +1476,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       projects: logicalProjectKeys,
       settledThreads,
     });
+  // Snooze and Settled outrank Pinned, so a group's pinned threads can sit there and bring it back.
+  const pinnedThreadsByGroup = threadGroups(
+    searchableThreads.filter((thread) => thread.pinnedAt != null),
+  );
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
   // lock in place once multi-environment responses settle or the user navigates.
@@ -4083,10 +4088,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
                         if (!outline) continue;
-                        // A group in Pinned may be kept there by only some of its threads.
                         const pinTargets =
                           outline.section === "pinned"
-                            ? outline.members.filter((member) => member.pinnedAt != null)
+                            ? (pinnedThreadsByGroup.get(outline.group.id) ?? EMPTY_THREADS)
                             : outline.members;
                         items.push(
                           <SidebarThreadGroup

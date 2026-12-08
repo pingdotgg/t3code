@@ -194,7 +194,7 @@ export function SidebarThreadGroup(props: {
   canEdit: boolean;
   canSettle: boolean;
   canPin: boolean;
-  /** Pins the threads under the heading, or in Pinned unpins its pinned threads. */
+  /** Pins the threads under the heading, or in Pinned unpins every pinned thread of the group. */
   onPin: () => void;
   /** Dragging the heading moves the group. */
   draggable: boolean;
