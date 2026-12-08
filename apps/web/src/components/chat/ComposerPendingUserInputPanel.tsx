@@ -1,15 +1,7 @@
 import { type RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
-import {
-  memo,
-  use,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { memo, use, useEffect, useEffectEvent, useRef, useState } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type PendingUserInput } from "../../session-logic";
@@ -162,14 +154,17 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     activeQuestion && !responseDisabled && !isCollapsed && !backgroundThread
       ? Math.min(activeQuestion.options.length, 9)
       : 0;
-  const composerEditorFocused = useComposerEditorFocused(shortcutOptionCount > 0);
-  const shortcutBadgePrefix = composerEditorFocused
-    ? isMacPlatform(navigator.platform)
-      ? "⌥"
-      : "Alt+"
-    : "";
+  const [composerEditorFocused, setComposerEditorFocused] = useState(
+    () => typeof document !== "undefined" && isComposerEditorElement(document.activeElement),
+  );
+  const shortcutBadgePrefix =
+    shortcutOptionCount > 0 && composerEditorFocused
+      ? isMacPlatform(navigator.platform)
+        ? "⌥"
+        : "Alt+"
+      : "";
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a document keydown listener for digit shortcuts while a question is answerable
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes document keyboard and focus listeners for digit shortcuts while a question is answerable
   useEffect(() => {
     if (!activeQuestion || shortcutOptionCount === 0) return;
     const handler = (event: globalThis.KeyboardEvent) => {
@@ -202,8 +197,18 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       if (event.repeat) return;
       selectOptionFromShortcut(activeQuestion.id, option.value ?? option.label);
     };
+    const handleFocusIn = (event: FocusEvent) =>
+      setComposerEditorFocused(isComposerEditorElement(event.target));
+    const handleFocusOut = (event: FocusEvent) =>
+      setComposerEditorFocused(isComposerEditorElement(event.relatedTarget));
     document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
+    document.addEventListener("focusin", handleFocusIn);
+    document.addEventListener("focusout", handleFocusOut);
+    return () => {
+      document.removeEventListener("keydown", handler);
+      document.removeEventListener("focusin", handleFocusIn);
+      document.removeEventListener("focusout", handleFocusOut);
+    };
   }, [activeQuestion, shortcutOptionCount]);
 
   if (!activeQuestion) {
@@ -404,65 +409,6 @@ function isComposerEditorElement(target: EventTarget | null): boolean {
     target instanceof Element &&
     !isInSideChatPane(target) &&
     target.closest('[data-testid="composer-editor"]') !== null
-  );
-}
-
-let composerEditorFocusedSnapshot = false;
-const composerEditorFocusListeners = new Set<() => void>();
-
-function notifyComposerEditorFocus(next: boolean) {
-  if (composerEditorFocusedSnapshot === next) return;
-  composerEditorFocusedSnapshot = next;
-  for (const listener of composerEditorFocusListeners) {
-    listener();
-  }
-}
-
-function handleDocumentFocusIn(event: FocusEvent) {
-  notifyComposerEditorFocus(isComposerEditorElement(event.target));
-}
-
-function handleDocumentFocusOut(event: FocusEvent) {
-  notifyComposerEditorFocus(isComposerEditorElement(event.relatedTarget));
-}
-
-function subscribeComposerEditorFocus(listener: () => void): () => void {
-  if (composerEditorFocusListeners.size === 0 && typeof document !== "undefined") {
-    composerEditorFocusedSnapshot = isComposerEditorElement(document.activeElement);
-    document.addEventListener("focusin", handleDocumentFocusIn);
-    document.addEventListener("focusout", handleDocumentFocusOut);
-  }
-  composerEditorFocusListeners.add(listener);
-  return () => {
-    composerEditorFocusListeners.delete(listener);
-    if (composerEditorFocusListeners.size === 0 && typeof document !== "undefined") {
-      document.removeEventListener("focusin", handleDocumentFocusIn);
-      document.removeEventListener("focusout", handleDocumentFocusOut);
-      composerEditorFocusedSnapshot = false;
-    }
-  };
-}
-
-function subscribeNoop(): () => void {
-  return () => {};
-}
-
-function getComposerEditorFocusedSnapshot(): boolean {
-  if (composerEditorFocusListeners.size === 0) {
-    return typeof document !== "undefined" && isComposerEditorElement(document.activeElement);
-  }
-  return composerEditorFocusedSnapshot;
-}
-
-function getFalseSnapshot(): boolean {
-  return false;
-}
-
-function useComposerEditorFocused(enabled: boolean): boolean {
-  return useSyncExternalStore(
-    enabled ? subscribeComposerEditorFocus : subscribeNoop,
-    enabled ? getComposerEditorFocusedSnapshot : getFalseSnapshot,
-    getFalseSnapshot,
   );
 }
 

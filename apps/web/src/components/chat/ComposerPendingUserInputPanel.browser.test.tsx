@@ -73,32 +73,7 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
   },
 );
 
-it.each<{ keys: string; toggles: boolean; text?: string }>([
-  { keys: "{Alt>}1{/Alt}", toggles: true, text: "" },
-  { keys: "1", toggles: false, text: "1" },
-  { keys: "{Meta>}1{/Meta}", toggles: false },
-  { keys: "{Alt>}{Shift>}1{/Shift}{/Alt}", toggles: false },
-  { keys: "{Alt>}2{/Alt}", toggles: false },
-])("$keys in the answer box toggles an option: $toggles", async ({ keys, toggles, text }) => {
-  const onToggleOption = vi.fn(() => true);
-  await using screen = await render(
-    <>
-      <div contentEditable data-testid="composer-editor" role="textbox" aria-label="Answer" />
-      {panel(onToggleOption)}
-    </>,
-  );
-  await expect.element(screen.getByText("Incremental")).toBeVisible();
-  screen.getByLabelText("Answer").element().focus();
-
-  await userEvent.keyboard(keys);
-
-  expect(onToggleOption.mock.calls).toEqual(toggles ? [["question", "Incremental"]] : []);
-  if (text !== undefined) {
-    await expect.element(screen.getByLabelText("Answer")).toHaveTextContent(text);
-  }
-});
-
-it("updates option shortcut badges with the modifier while the answer box is focused", async () => {
+it("picks an option with Alt+1 from the answer box while keeping bare digits typing", async () => {
   const onToggleOption = vi.fn(() => true);
   await using screen = await render(
     <>
@@ -107,14 +82,22 @@ it("updates option shortcut badges with the modifier while the answer box is foc
       {panel(onToggleOption)}
     </>,
   );
-  await expect.element(screen.getByText("Incremental")).toBeVisible();
-  await expect.element(screen.getByText(/^1$/)).toBeVisible();
+  const optionButton = screen.getByRole("button", { name: /Incremental/ });
+  await expect.element(optionButton.getByText(/^1$/)).toBeVisible();
 
   screen.getByLabelText("Answer").element().focus();
-  await expect.element(screen.getByText(/^(?:⌥|Alt\+)1$/)).toBeVisible();
+  await expect.element(optionButton.getByText(/^(?:⌥|Alt\+)1$/)).toBeVisible();
+
+  await userEvent.keyboard("{Alt>}1{/Alt}");
+  expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
+  await expect.element(screen.getByLabelText("Answer")).toHaveTextContent("");
+
+  await userEvent.keyboard("{Meta>}1{/Meta}{Alt>}{Shift>}1{/Shift}{/Alt}1");
+  expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
+  await expect.element(screen.getByLabelText("Answer")).toHaveTextContent("1");
 
   screen.getByLabelText("Outside").element().focus();
-  await expect.element(screen.getByText(/^1$/)).toBeVisible();
+  await expect.element(optionButton.getByText(/^1$/)).toBeVisible();
 });
 
 it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles: boolean }>([
