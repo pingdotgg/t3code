@@ -189,6 +189,20 @@ it("cues a file's name and lines where its path holds them, and leaves out the w
   expect(word("app.ts", true)?.cue).toEqual({ text: "app.ts", occurrence: 1 });
 });
 
+it("cues a linked file whose destination percent-encodes its name", () => {
+  const markdown = "See [my app.ts](src/my%20app.ts#L12) for more.";
+  const speech = readAloudSpeech(markdown, false);
+  expect(speech.text).toBe("See my app.ts line 12 for more.");
+  const word = (text: string) => {
+    const at = speech.text.indexOf(text);
+    return readAloudPosition(speech, at, at + text.length)?.word;
+  };
+  expect(word("my")?.start).toBe(markdown.indexOf("my%20"));
+  expect(word("app.ts")?.end).toBe(markdown.indexOf("#"));
+  expect(word("line")?.cue).toBeNull();
+  expect(word("12")?.cue).toEqual({ text: "12", occurrence: 0 });
+});
+
 it("leaves rendered formulas out of the cues a renderer searches its text for", () => {
   const markdown = "Predict the start of word $i$.";
   const math = (tex: string) => (tex === "i" ? "i" : undefined);

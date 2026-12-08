@@ -372,8 +372,10 @@ export function readAloudSpeech(
       }
       const part = index % 2 ? undefined : parts[index / 2];
       run.text += word;
+      // An encoded name is longer in the path than said, so its characters spread over it.
+      const scale = part ? (part.end - part.start) / word.length : 0;
       for (let at = 0; at < word.length; at++)
-        run.sources.push(start + (part ? part.start + at : 0));
+        run.sources.push(start + (part ? part.start + Math.floor((at + 1) * scale) - 1 : 0));
     });
     return run;
   };
