@@ -1227,7 +1227,7 @@ export const layer: Layer.Layer<
         }
         const terminalEvent = yield* Ref.make<ProviderTerminalEvent | null>(null);
         const latestTurnItemOrdinal = yield* Ref.make(input.providerTurnOrdinal * 100);
-        // A failed stream settles this row; Codex gives each retry after a recovery its own row.
+        // A failed stream settles this row in place; a provider may give each retry episode its own row.
         const runningRetryItem = yield* Ref.make<OrchestrationV2TurnItem | null>(null);
         const latestProviderThread = yield* Ref.make(input.providerThread);
         const latestRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
@@ -2024,7 +2024,7 @@ export const layer: Layer.Layer<
             event.type === "turn_item.updated" &&
             event.turnItem.type === "error" &&
             event.turnItem.retry !== undefined &&
-            event.turnItem.threadId === input.run.threadId
+            event.turnItem.providerThreadId === input.providerThread.id
           ) {
             const item = event.turnItem;
             yield* Ref.update(runningRetryItem, (current) =>
@@ -2249,7 +2249,7 @@ export const layer: Layer.Layer<
                             userFacingDatabaseErrorMessage(squashed),
                           class: "unknown",
                         }),
-                        latestItemOrdinal + 1,
+                        retryItem?.ordinal ?? latestItemOrdinal + 1,
                       ),
                       providerTurnId: retryItem?.providerTurnId ?? failedProviderTurnId,
                       ...(retryItem === null ? {} : { failureItemId: retryItem.id }),
