@@ -47,6 +47,20 @@ export function canCreateStackLayer(
   );
 }
 
+export function canPublishManagedStack(
+  gitStatus: VcsStatusResult | null,
+  stack: GitStackStatusResult | null | undefined,
+): boolean {
+  return !!(
+    gitStatus?.refName &&
+    !gitStatus.isDefaultRef &&
+    stack?.managed &&
+    !stack.operation &&
+    stack.layers.length > 1 &&
+    stack.layers.some((layer) => layer.branch === gitStatus.refName)
+  );
+}
+
 export function getStackRestackRequired(
   gitStatus: VcsStatusResult | null,
   stack: GitStackStatusResult | null | undefined,
@@ -184,7 +198,7 @@ export function buildMenuItems(
     !isBusy &&
     (!hasOpenPr || missingReviews) &&
     (missingReviews || hasDefaultBranchDelta || hasChanges || !hasBranch) &&
-    (needsFeatureBranch || !isBehind) &&
+    (needsFeatureBranch || !isBehind || canPublishManagedStack(gitStatus, stack)) &&
     (gitStatus.hasUpstream || canPushWithoutUpstream);
   const canOpenPr = !isBusy && hasOpenPr;
 
@@ -308,6 +322,24 @@ export function resolveQuickAction(
           },
         )}`,
       ),
+    };
+  }
+
+  if (
+    getStackHasMissingReviews(gitStatus, stack) &&
+    hasOriginRemote &&
+    (!isBehind || canPublishManagedStack(gitStatus, stack))
+  ) {
+    return {
+      label: getStackPushLabel(
+        gitStatus,
+        stack,
+        hasChanges ? "commit_push_pr" : "create_pr",
+        hasChanges ? `Commit, push & create ${terminology.shortLabel}` : createPrLabel,
+      ),
+      disabled: false,
+      kind: "run_action",
+      action: hasChanges ? "commit_push_pr" : "create_pr",
     };
   }
 

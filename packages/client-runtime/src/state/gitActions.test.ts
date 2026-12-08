@@ -101,6 +101,8 @@ describe("git action copy", () => {
 
   it.each([
     { behind: 0, dirty: false, current: 1, restack: false },
+    { behind: 2, dirty: false, current: 2, restack: true },
+    { behind: 2, dirty: false, current: 2, restack: false },
     { behind: 2, dirty: false, current: 1, restack: true },
     { behind: 0, dirty: true, current: 1, restack: true },
     { behind: 0, dirty: true, current: 2, restack: false },
@@ -119,7 +121,7 @@ describe("git action copy", () => {
           parent: names[index - 1] ?? "main",
           headSha: branch,
           current: index === current,
-          needsRestack: index === 2 && behind > 0,
+          needsRestack: index === 2 && behind > 0 && restack,
           behindCount: index === 2 ? behind : 0,
           hasChanges: false,
           worktreePath: null,
@@ -131,6 +133,7 @@ describe("git action copy", () => {
         refName: names[current]!,
         hasWorkingTreeChanges: dirty,
         aheadCount: 1,
+        behindCount: behind,
       });
       const items = buildMenuItems(gitStatus, false, true, stack);
       expect(items.some((item) => item.id === "branch")).toBe(dirty && current === 2);
@@ -164,6 +167,11 @@ describe("git action copy", () => {
             : "Push & create MR",
       );
       const withCurrentReview = { ...gitStatus, aheadCount: 0, pr: openPr };
+      expect(resolveQuickAction(withCurrentReview, false, false, true, stack)).toMatchObject({
+        disabled: false,
+        kind: "run_action",
+        action: dirty ? "commit_push_pr" : "create_pr",
+      });
       expect(
         buildMenuItems(withCurrentReview, false, true, stack).find((item) => item.id === "pr"),
       ).toMatchObject({
@@ -226,10 +234,18 @@ describe("git action copy", () => {
         const clean = { ...gitStatus, aheadCount: 0, pr: openPr };
         expect(
           buildMenuItems(clean, false, true, stack).find((item) => item.id === "push")?.disabled,
+        ).toBe(!restack);
+        expect(
+          buildMenuItems(clean, false, true, stack).find((item) => item.id === "pr")?.disabled,
         ).toBe(false);
+        expect(
+          buildMenuItems(clean, false, true, { ...stack, managed: false }).find(
+            (item) => item.id === "pr",
+          )?.disabled,
+        ).toBe(true);
         expect(resolveQuickAction(clean, false, false, true, stack)).toMatchObject({
-          label: "Restack & push",
-          action: "push",
+          label: restack ? "Restack, push & create MR" : "Push & create MR",
+          action: "create_pr",
           disabled: false,
         });
       }
