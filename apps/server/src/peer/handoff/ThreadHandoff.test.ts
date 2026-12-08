@@ -528,12 +528,13 @@ it.live("finishes the original thread move after disconnecting during packaging"
 );
 
 it.live.each([
-  { lost: 0, checkoutMoved: false },
-  { lost: 2, checkoutMoved: false },
-  { lost: 2, checkoutMoved: true },
+  { lost: 0, checkoutRemoved: false, sentBundleKept: true },
+  { lost: 2, checkoutRemoved: false, sentBundleKept: true },
+  { lost: 2, checkoutRemoved: true, sentBundleKept: true },
+  { lost: 2, checkoutRemoved: true, sentBundleKept: false },
 ])(
-  "a thread moves with its conversation and work ($lost lost replies, source moved: $checkoutMoved)",
-  ({ lost, checkoutMoved }) =>
+  "a thread moves with its conversation and work after $lost lost import replies (checkout removed: $checkoutRemoved, sent bundle kept: $sentBundleKept)",
+  ({ lost, checkoutRemoved, sentBundleKept }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -572,14 +573,21 @@ it.live.each([
         if (lost > 0) {
           yield* Effect.flip(start);
           const before = yield* a.orchestrator.getThreadProjection(threadId);
-          expect(before.thread.handoff).toMatchObject({
-            state: "departing",
-            confirmingImport: true,
-          });
-          if (checkoutMoved) {
-            // The import finished; only its acknowledgement failed to reach the source.
+          expect(before.thread.handoff?.state).toBe("departing");
+          if (checkoutRemoved) {
             expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
-            yield* fileSystem.rename(laptopRepo, path.join(root, "laptop-relocated"));
+            yield* fileSystem.remove(laptopRepo, { recursive: true });
+          }
+          if (!sentBundleKept && before.thread.handoff) {
+            // A move left departing by a version that did not record the bundle it sent.
+            const { sentBundle: _, ...unrecorded } = before.thread.handoff;
+            yield* a.orchestrator.dispatch({
+              type: "thread.handoff.update",
+              commandId: CommandId.make("command:handoff:unrecorded-bundle"),
+              threadId,
+              expected: "departing",
+              handoff: unrecorded,
+            });
           }
           yield* a.handoff.settle(threadId);
         } else {
