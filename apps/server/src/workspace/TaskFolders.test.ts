@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import {
   type ManagedPolicyDocument,
@@ -1246,7 +1247,7 @@ it.live("leaves an approved layout command unrun when policy turns layout comman
 );
 
 // macOS stores either Unicode form under one name, and Git writes the precomposed (NFC) one.
-it.live.skipIf(process.platform !== "darwin")(
+it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
   "adopts and restores worktrees of a project whose path reaches it decomposed (NFD)",
   () =>
     withState((state) =>
