@@ -160,7 +160,7 @@ describe("getCachedNativeReviewDiffData", () => {
     }
   });
 
-  it("does not move a draft comment onto another line after its anchor leaves the diff", () => {
+  it("keeps a queued comment on the line it quotes when the diff refreshes", () => {
     const addedLinesPatch = (lines: ReadonlyArray<string>) =>
       [
         "diff --git a/a b/a",
@@ -175,6 +175,7 @@ describe("getCachedNativeReviewDiffData", () => {
       startIndex: 2,
       endIndex: 2,
       rangeLabel: "+3",
+      diff: "@@ -0,0 +3,1 @@\n+THREE",
     };
     const rowsAfter = (lines: ReadonlyArray<string>) =>
       getCachedNativeReviewDiffData({
@@ -192,6 +193,13 @@ describe("getCachedNativeReviewDiffData", () => {
       "line 1: one",
       "line 2: two",
       "line 3: THREE",
+      "comment: On THREE",
+    ]);
+    expect(rowsAfter(["new", "one", "two", "THREE"])).toEqual([
+      "line 1: new",
+      "line 2: one",
+      "line 3: two",
+      "line 4: THREE",
       "comment: On THREE",
     ]);
     expect(rowsAfter(["one"])).toEqual(["line 1: one"]);
