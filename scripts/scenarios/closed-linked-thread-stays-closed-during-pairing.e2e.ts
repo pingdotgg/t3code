@@ -39,10 +39,6 @@ test(
       await runPromise(
         Effect.gen(function* () {
           const primary = yield* rpcClient(T2_HOME, origin);
-          const remote = yield* rpcClient(SECOND_HOME, host);
-          for (const client of [primary, remote]) {
-            yield* client["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: true } });
-          }
           yield* primary["peerLinks.link"]({
             url: host,
             pairingCode: credential,
@@ -69,7 +65,7 @@ test(
           if (location.pathname !== `/${via}/${parentId}`) return;
           const id = `linked-thread:${encodeURIComponent(via)}:${encodeURIComponent(linked)}:${encodeURIComponent(childId)}`;
           localStorage.setItem(
-            "t3code:right-panel-state:v2",
+            "t2code:right-panel-state:v2",
             JSON.stringify({
               version: 16,
               state: {

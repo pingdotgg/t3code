@@ -49,7 +49,7 @@ test(
       );
     await t2.open(thread);
     await browser.evaluate(() => {
-      localStorage.setItem("t3code:theme", "dark");
+      localStorage.setItem("t2code:theme-appearance-mode", "dark");
       return null;
     });
     await t2.open(thread);

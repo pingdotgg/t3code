@@ -237,7 +237,7 @@ const THREAD_ENV = "thread-env";
 function setup(options: { readonly destination?: string | null } = {}) {
   mocks.settings = {};
   setDestination(options.destination ?? null);
-  if (!options.destination) localStorage.removeItem("t3code:voice-audio-grant:v1");
+  if (!options.destination) localStorage.removeItem("t2code:voice-audio-grant:v1");
   chooseTranscriptCleanup(false);
   mocks.primaryEnvironmentId = "primary-env";
   mocks.connected = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
@@ -350,7 +350,7 @@ it.each([["nothing is configured", {}]])(
     expect(mocks.committed).not.toHaveBeenCalled();
     expect(mocks.voice.state.phase).toBe("idle");
     expect(mocks.voice.transcriptionEnvironmentId).toBeNull();
-    expect(localStorage.getItem("t3code:voice-audio-grant:v1")).toBeNull();
+    expect(localStorage.getItem("t2code:voice-audio-grant:v1")).toBeNull();
   },
 );
 
@@ -613,7 +613,7 @@ it("revokes across windows even before the storage event and survives stale pref
   document.body.append(other);
   try {
     const storage = other.contentWindow!.localStorage;
-    const key = "t3code:voice-audio-grant:v1";
+    const key = "t2code:voice-audio-grant:v1";
     const grant = JSON.parse(storage.getItem(key)!) as { id: string };
     const canSend = bindAudioGrant(grant.id);
     expect(canSend()).toBe(true);
@@ -642,7 +642,7 @@ it("revokes across windows even before the storage event and survives stale pref
 it("sends audio to OpenRouter only under a device grant naming the exact model", async () => {
   setup();
   mocks.cloudVoiceCapable.add("env-b");
-  const key = "t3code:voice-audio-grant:v1";
+  const key = "t2code:voice-audio-grant:v1";
   const destination = { kind: "cloud", environmentId: "env-b", provider: "openrouter" };
   window.localStorage.setItem(key, JSON.stringify({ id: "no-model", destination }));
   {

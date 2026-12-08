@@ -79,7 +79,7 @@ const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/
 const EVERY_WORKFLOW = "";
 // Never a kind: the questions of no kind are filtered by the empty kind.
 const EVERY_KIND = "*";
-const QUESTION_KIND_KEY = "t3code:workflows:question-kind";
+const QUESTION_KIND_KEY = "t2code:workflows:question-kind";
 const TABS: ReadonlyArray<{ readonly value: WorkflowListTab; readonly label: string | Msg }> = [
   {
     value: "needs-you",
@@ -558,7 +558,7 @@ function WorkflowRunPanel({
       restoreFocusOnUnmount={runRowFocusOrigin}
       keybindings={keybindings}
       getShortcutContext={getWorkflowsShortcutContext}
-      widthStorageKey="t3code:workflow-run-panel-width"
+      widthStorageKey="t2code:workflow-run-panel-width"
       defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
       surfaces={panel.surfaces}
       environmentId={environmentId}

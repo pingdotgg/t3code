@@ -225,7 +225,7 @@ it.effect("does not charge authenticated budgets for anonymous or malformed requ
       ),
       { waitUntil: () => {} },
     );
-    expect(limit.mock.calls).toEqual([[{ key: "t3code:telemetry" }], [{ key: "t3code:blob" }]]);
+    expect(limit.mock.calls).toEqual([[{ key: "t2code:telemetry" }], [{ key: "t2code:blob" }]]);
   }).pipe(
     Effect.provide(
       Cache.layer.pipe(
