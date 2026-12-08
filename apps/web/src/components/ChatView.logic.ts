@@ -1778,6 +1778,17 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | nu
   return available;
 }
 
+/**
+ * Whether rows of this thread's own runs are paged out, so the first loaded run may not be the
+ * thread start. A fork child's inherited rows and fork marker come before all of its local rows.
+ */
+export function hasPagedOutLocalHistory(
+  history: { readonly hasMoreHistory: boolean },
+  visibleTurnItems: ReadonlyArray<Pick<ThreadStructureRow, "visibility">>,
+) {
+  return history.hasMoreHistory && (visibleTurnItems[0]?.visibility ?? "local") === "local";
+}
+
 /** An imported native session is bound before it has messages or runs, and its cwd is fixed. */
 export function isThreadEnvironmentLocked(input: {
   readonly messageCount: number;

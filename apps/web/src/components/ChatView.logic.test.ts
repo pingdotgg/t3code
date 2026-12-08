@@ -12,6 +12,7 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
   planComposerTurn,
   deriveAvailableRevertTurnCounts,
+  hasPagedOutLocalHistory,
   deriveThreadPendingBackgroundTasks,
   snapshotComposerSend,
 } from "./ChatView.logic";
@@ -713,6 +714,20 @@ describe("planComposerTurn", () => {
       turnDispatchMode: "queue",
       shouldQueueBehindActiveRun: true,
     });
+  });
+});
+
+describe("hasPagedOutLocalHistory", () => {
+  it("ignores paged-out rows above a fork child's inherited history", () => {
+    const local = { visibility: "local" as const };
+    expect(hasPagedOutLocalHistory({ hasMoreHistory: true }, [local])).toBe(true);
+    expect(hasPagedOutLocalHistory({ hasMoreHistory: false }, [local])).toBe(false);
+    expect(
+      hasPagedOutLocalHistory({ hasMoreHistory: true }, [{ visibility: "inherited" }, local]),
+    ).toBe(false);
+    expect(
+      hasPagedOutLocalHistory({ hasMoreHistory: true }, [{ visibility: "synthetic" }, local]),
+    ).toBe(false);
   });
 });
 

@@ -881,11 +881,13 @@ export const layer: Layer.Layer<
         const checkpointCaptureCommandId = CommandId.make(
           `command:effect:checkpoint.capture:${input.run.id}`,
         );
-        // Stopped runs capture rollback points for the next message; enqueue before later starts on this effect lane.
+        // Ended runs capture rollback points for the next message; enqueue before later starts on this effect lane.
+        // A failed turn the provider thread kept still needs one, or the next prompt cannot rewind.
         const finalization = {
           effects:
             input.terminal.status === "completed" ||
             input.terminal.status === "interrupted" ||
+            input.terminal.status === "failed" ||
             input.terminal.status === "cancelled"
               ? [
                   {

@@ -681,23 +681,31 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
 
   // A stopped run is captured after it ends; by then the next root run, dispatched or queued, may
   // have re-created the thread's one root scope with its own node and time.
-  it.effect.each([2])(
-    "attributes the baselines a late capture materializes to the stopped run %i",
-    (ordinal) =>
+  // A failed turn the provider kept still pins a rollback point for the next prompt.
+  it.effect.each([
+    { ordinal: 2, status: "interrupted" as const },
+    { ordinal: 2, status: "failed" as const },
+  ])(
+    "attributes the baselines a late capture materializes to the $status run $ordinal",
+    ({ ordinal, status }) =>
       Effect.gen(function* () {
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
         const requestedAt = yield* DateTime.now;
         const stoppedAt = DateTime.add(requestedAt, { seconds: 1 });
         const rescopedAt = DateTime.add(requestedAt, { seconds: 2 });
-        const lateThreadId = ThreadId.make(`thread:checkpoint-capture-late-${ordinal}`);
-        const lateRunId = RunId.make(`run:checkpoint-capture-late-${ordinal}`);
-        const lateRootNodeId = NodeId.make(`node:checkpoint-capture-late-${ordinal}-root`);
-        const lateScopeId = CheckpointScopeId.make(`scope:checkpoint-capture-late-${ordinal}`);
+        const lateThreadId = ThreadId.make(`thread:checkpoint-capture-late-${status}-${ordinal}`);
+        const lateRunId = RunId.make(`run:checkpoint-capture-late-${status}-${ordinal}`);
+        const lateRootNodeId = NodeId.make(
+          `node:checkpoint-capture-late-${status}-${ordinal}-root`,
+        );
+        const lateScopeId = CheckpointScopeId.make(
+          `scope:checkpoint-capture-late-${status}-${ordinal}`,
+        );
         const lateProviderThreadId = ProviderThreadId.make(
-          `provider-thread:checkpoint-capture-late-${ordinal}`,
+          `provider-thread:checkpoint-capture-late-${status}-${ordinal}`,
         );
         yield* projectionStore.apply({
-          id: EventId.make(`event:checkpoint-capture-late-${ordinal}:thread`),
+          id: EventId.make(`event:checkpoint-capture-late-${status}-${ordinal}:thread`),
           type: "thread.created",
           threadId: lateThreadId,
           occurredAt: requestedAt,
@@ -730,7 +738,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           },
         });
         yield* projectionStore.apply({
-          id: EventId.make(`event:checkpoint-capture-late-${ordinal}:run`),
+          id: EventId.make(`event:checkpoint-capture-late-${status}-${ordinal}:run`),
           type: "run.updated",
           threadId: lateThreadId,
           runId: lateRunId,
@@ -744,10 +752,10 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             providerInstanceId,
             modelSelection,
             providerThreadId: lateProviderThreadId,
-            userMessageId: MessageId.make(`message:checkpoint-capture-late-${ordinal}`),
+            userMessageId: MessageId.make(`message:checkpoint-capture-late-${status}-${ordinal}`),
             rootNodeId: lateRootNodeId,
             activeAttemptId: null,
-            status: "interrupted",
+            status,
             requestedAt,
             startedAt: requestedAt,
             completedAt: stoppedAt,
@@ -756,7 +764,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           },
         });
         yield* projectionStore.apply({
-          id: EventId.make(`event:checkpoint-capture-late-${ordinal}:node`),
+          id: EventId.make(`event:checkpoint-capture-late-${status}-${ordinal}:node`),
           type: "node.updated",
           threadId: lateThreadId,
           runId: lateRunId,
@@ -770,7 +778,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             parentNodeId: null,
             rootNodeId: lateRootNodeId,
             kind: "root_turn",
-            status: "interrupted",
+            status,
             countsForRun: true,
             providerThreadId: lateProviderThreadId,
             providerTurnId: null,
@@ -782,7 +790,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           },
         });
         yield* projectionStore.apply({
-          id: EventId.make(`event:checkpoint-capture-late-${ordinal}:provider-thread`),
+          id: EventId.make(`event:checkpoint-capture-late-${status}-${ordinal}:provider-thread`),
           type: "provider-thread.updated",
           threadId: lateThreadId,
           nodeId: lateRootNodeId,
@@ -807,10 +815,12 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             updatedAt: requestedAt,
           },
         });
-        const nextRunId = RunId.make(`run:checkpoint-capture-late-${ordinal}-next`);
-        const nextRootNodeId = NodeId.make(`node:checkpoint-capture-late-${ordinal}-next-root`);
+        const nextRunId = RunId.make(`run:checkpoint-capture-late-${status}-${ordinal}-next`);
+        const nextRootNodeId = NodeId.make(
+          `node:checkpoint-capture-late-${status}-${ordinal}-next-root`,
+        );
         yield* projectionStore.apply({
-          id: EventId.make(`event:checkpoint-capture-late-${ordinal}:scope-of-next-run`),
+          id: EventId.make(`event:checkpoint-capture-late-${status}-${ordinal}:scope-of-next-run`),
           type: "checkpoint-scope.created",
           threadId: lateThreadId,
           runId: nextRunId,
@@ -875,6 +885,11 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           assert.equal(baseline.payload.nodeId, lateRootNodeId);
           assert.deepEqual(baseline.payload.capturedAt, requestedAt);
         }
+        const runUpdate = (yield* Ref.get(committed)).find((event) => event.type === "run.updated");
+        assert.equal(
+          runUpdate?.type === "run.updated" ? runUpdate.payload.status : undefined,
+          status,
+        );
       }),
   );
 
