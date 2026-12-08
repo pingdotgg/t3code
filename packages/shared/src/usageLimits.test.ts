@@ -16,6 +16,8 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
+  cursorUsageWindowDetails,
+  displayLimitWindows,
   elapsedShare,
   exhaustedUsageWindow,
   paceOf,
@@ -51,6 +53,39 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
     ...overrides,
   };
 }
+
+it("deduplicates unified Cursor plan bars alongside Enterprise spend", () => {
+  const account = (key: string, ids: string[]): LimitAccount => ({
+    key,
+    driver: ProviderDriverKind.make("cursor"),
+    displayName: null,
+    email: undefined,
+    plan: undefined,
+    accentColor: undefined,
+    environments: [],
+    sourceLabel: null,
+    redeem: null,
+    limits: {
+      checkedAt: "2026-09-03T12:00:00.000Z",
+      windows: ids.map((id) => ({ id, kind: "monthly", label: id, usedPercent: 20 })),
+    },
+  });
+  const [pool] = collectLimitPools(
+    [
+      account("plan", ["totalPercentUsed", "autoPercentUsed"]),
+      account("enterprise", ["spendLimit"]),
+    ],
+    now,
+  );
+  expect(displayLimitWindows(pool!).map((window) => window.id)).toEqual([
+    "autoPercentUsed",
+    "spendLimit",
+  ]);
+  expect(cursorUsageWindowDetails("spendLimit", pool!)).toMatchObject({
+    label: "Spend",
+    description: expect.any(String),
+  });
+});
 
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
