@@ -71,6 +71,7 @@ import {
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { usePrimaryUiSurfaces } from "../../uiSurfaces";
+import { useManagedPolicyEditor } from "./managedPolicyEdit";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -154,6 +155,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const { settingsSectionVisible } = usePrimaryUiSurfaces();
+  const policyEditing = useManagedPolicyEditor() !== null;
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const searchableItems = useAvailableSettingsSearchItems();
   const navGroups = settingsNavGroups(
@@ -162,7 +164,10 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   )
     .map((group) => ({
       ...group,
-      paths: group.paths.filter(settingsSectionVisible),
+      paths: group.paths.filter(
+        (path) =>
+          settingsSectionVisible(path) && (path !== "/settings/organization" || policyEditing),
+      ),
     }))
     .filter((group) => group.paths.length > 0);
   const results = searchSettings(query, searchableItems, m);

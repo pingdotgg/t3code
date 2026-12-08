@@ -25,6 +25,7 @@ import {
 } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { usePrimaryUiSurfaces } from "../../uiSurfaces";
+import { ManagedPolicyRowControls, useManagedPolicyEditor } from "./managedPolicyEdit";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -324,10 +325,14 @@ function projectOverrides(
   });
 }
 
-/** Rows the organization's policy hides render nothing, like their search entries. */
+/**
+ * Rows the organization's policy hides render nothing, like their search entries. While a
+ * policy is being edited every row shows, so the editor can show it again.
+ */
 export function SettingsRow(props: ComponentProps<typeof VisibleSettingsRow>) {
   const { settingRowVisible } = usePrimaryUiSurfaces();
-  return settingRowVisible(props.id) ? <VisibleSettingsRow {...props} /> : null;
+  const editor = useManagedPolicyEditor();
+  return editor !== null || settingRowVisible(props.id) ? <VisibleSettingsRow {...props} /> : null;
 }
 
 function VisibleSettingsRow({
@@ -366,6 +371,10 @@ function VisibleSettingsRow({
 }) {
   const gt = useGT();
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
+  const policyEditor = useManagedPolicyEditor();
+  // Only search rows can belong to a policy; a row without an id keeps working as usual.
+  const policyEditing = policyEditor !== null && rowProps.id !== undefined;
+  const policySetting = policyEditing ? policyEditor.settingForRow(rowProps.id) : null;
   const primarySettingsAvailable = usePrimarySettingsAvailable();
   const context = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -540,7 +549,19 @@ function VisibleSettingsRow({
           : {})}
       />
     ) : null;
-  const renderedStatus = status;
+  const renderedStatus =
+    policyEditor !== null && policySetting !== null ? (
+      <ManagedPolicyRowControls editor={policyEditor} setting={policySetting} />
+    ) : (
+      status
+    );
+  const shownControl = !policyEditing
+    ? renderedControl
+    : policySetting !== null
+      ? control
+      : control && inertControl(gt`The organization's policy can't set this.`);
+  const shownReset = policyEditing ? null : renderedReset;
+  const shownInheritance = policyEditing ? null : renderedInheritance;
 
   return (
     <div
@@ -558,12 +579,12 @@ function VisibleSettingsRow({
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <h3 className="text-sm font-medium text-foreground">{title}</h3>
-            {renderedReset ? (
+            {shownReset ? (
               <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
-                {renderedReset}
+                {shownReset}
               </span>
             ) : null}
-            {renderedInheritance ? (
+            {shownInheritance ? (
               <span
                 className={cn(
                   "inline-flex h-5 w-5 shrink-0 items-center justify-center",
@@ -573,7 +594,7 @@ function VisibleSettingsRow({
                     "opacity-0 group-hover/settings-row:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100",
                 )}
               >
-                {renderedInheritance}
+                {shownInheritance}
               </span>
             ) : null}
           </div>
@@ -586,9 +607,9 @@ function VisibleSettingsRow({
             <div className="pt-0.5 text-xs text-muted-foreground">{renderedStatus}</div>
           ) : null}
         </div>
-        {renderedControl ? (
+        {shownControl ? (
           <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
-            {renderedControl}
+            {shownControl}
           </div>
         ) : null}
       </div>

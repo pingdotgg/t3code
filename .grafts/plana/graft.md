@@ -140,10 +140,10 @@ directory with `vp test run <file>`.
   upstream bumps cloudflared in `relayClient`, move the new table there.
   `packages/sandbox-core/src/bootstrap/sandboxBlueprint.test.ts` ("bakes in the cloudflared
   release the server pins"), `packages/shared/src/relayClient.test.ts`.
-- **Only an organization's admins manage it.** The admin page sends the signed-in admin's
-  Clerk token for the organization it manages, made active first. The policy service takes the
+- **Only an organization's admins manage it.** Settings' company policy edit mode sends the
+  signed-in admin's Clerk token for the organization it edits, made active first. The policy service takes the
   organization from the token and refuses members and other organizations.
-  `apps/web/src/plana/planaPolicyAdmin.logic.test.ts` ("control plane auth"),
+  `apps/web/src/plana/companyPolicy.logic.test.ts` ("control plane auth"),
   `infra/plana/src/clerkAuth.test.ts`.
 - **Release smoke installs the fork's alchemy tarballs.** The smoke resolves the lockfile in a
   copy of the workspace, so it copies `packages/sandbox-core/deps` next to upstream's own tarball
@@ -178,7 +178,10 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   adds a per-account Durable Object (`SandboxWakeObject`) next to upstream's hook inbox, and a
   sandbox ensure queue next to upstream's push delivery queues.
 - **Clerk sign-in.** The web's cloud public config, the Clerk sign-in prompt and the relay
-  token options. The organization admin page signs in through them.
+  token options. Editing the company policy signs in through them.
+- **Company policy edit mode.** Upstream's Settings layout, its row component and the scoped
+  settings hook. The fork lets an admin switch Settings into editing the organization's policy,
+  where each manageable row gets Default and Lock controls.
 - **Translations.** Each locale catalog in `apps/web/src/i18n/translations` carries the fork's
   strings next to upstream's.
 

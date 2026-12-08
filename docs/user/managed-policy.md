@@ -59,7 +59,7 @@ Run `t3 policy settings` to list every manageable path from `settings.json` and 
 - `"locked": false` sets a default (users can override).
 - `"locked": true` enforces the value across Settings and project overrides.
 
-Set `defaultTheme` to start every web and desktop client on one theme, such as the built-in `plana` or a published [environment theme](appearance.md#environment-themes). Each client adopts it once, and users can then pick their own theme. The Plana policy admin page sets this with **Default theme**, and a new organization's policy starts with `plana`.
+Set `defaultTheme` to start every web and desktop client on one theme, such as the built-in `plana` or a published [environment theme](appearance.md#environment-themes). Each client adopts it once, and users can then pick their own theme. An organization admin sets this with **Default theme** under **Edit company policy** in Settings, and a new organization's policy starts with `plana`.
 
 Locking `linkedEnvironmentsEnabled` to `false` also disables existing links. T3 Code stops reading, waiting on, or interrupting threads through those links and stops checking whether linked machines are reachable. You can still unlink and revoke access. Saved links work again after removing the policy and restarting T3 Code if the links are still valid and linked environments are enabled.
 
@@ -183,7 +183,7 @@ A top-level `ui` block hides parts of the web and desktop interface that your us
 
 - `hidden`: Any of `git` (branch, worktree, and pull request controls), `dev` (terminal, side panels, developer commands), `modelPicker`, `accessControls` (the permission mode picker), `workspaceDetails` (the thread details card), `projectFilter` (the sidebar's project filter, also in a thread's menu), and `settledShelf` (the sidebar's Settled shelf; settled threads stay in search). Hidden surfaces also lose their keyboard shortcuts and command palette entries.
 - `settingsSections`: Only these Settings pages are shown; any other Settings link opens the first one.
-- `hiddenSettings`: Settings keys whose rows disappear from Settings and its search, such as `chatWidth`. Hiding does not change the value; lock the setting too if users must not change it some other way. Only settings the Plana policy admin page offers can be hidden.
+- `hiddenSettings`: Settings keys whose rows disappear from Settings and its search, such as `chatWidth`. Hiding does not change the value; lock the setting too if users must not change it some other way. Only settings that **Edit company policy** offers can be hidden.
 - `shell`: `"plana"` marks a policy written for Plana; `"default"` is used when `shell` is left out. The shell hides and presets nothing by itself: list surfaces under `hidden` and defaults under `clientSettings`.
 - `appName`: Replaces "T3 Code" in the window title, at the top of the sidebar, and on the welcome page.
 - `logoUrl`: An `https://` image used as the favicon and at the top of the sidebar instead of the name.

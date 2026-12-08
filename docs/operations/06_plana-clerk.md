@@ -36,11 +36,11 @@ npx clerk@4.6.0 api --app app_3MxhcvQyHjLDKrKGqZ8tpjU6sJT --instance prod -X POS
   -d '{"email_address":"<email>","inviter_user_id":"<your user id>","role":"org:admin"}' --yes
 ```
 
-## The organization admin page
+## Editing the company policy
 
-**Settings → Organization** asks Clerk for a `t3-relay` token for the organization being managed and sends it to the policy service as the bearer. It first makes that organization the session's active one, because Clerk JS ignores `organizationId` for template tokens. It lists only the organizations where the user is an admin. A member without the admin role sees a notice instead of the editor.
+**Edit company policy** at the top of Settings asks Clerk for a `t3-relay` token for the organization being edited and sends it to the policy service as the bearer. It first makes that organization the session's active one, because Clerk JS ignores `organizationId` for template tokens. The button shows only for users who are an admin of at least one organization, and lists only those organizations.
 
-The web build needs `VITE_PLANA_POLICY_URL`: `https://policy.planasolutions.ai` in production, or the `plana-policy-api-dev` workers.dev address for dev. It also needs upstream's Clerk and relay values. Without them, the page says organization admin isn't set up. The policy service answers any origin, because every route needs a bearer token, and desktop strips its `Origin` on remote requests.
+The web build needs `VITE_PLANA_POLICY_URL`: `https://policy.planasolutions.ai` in production, or the `plana-policy-api-dev` workers.dev address for dev. It also needs upstream's Clerk and relay values. Without them, the button doesn't show. The policy service answers any origin, because every route needs a bearer token, and desktop strips its `Origin` on remote requests.
 
 ## Secrets
 
@@ -65,5 +65,5 @@ The production values are staged in Infisical `plana-policy`, env `prod`, folder
 2. Copy the staged values into the live paths in the table.
 3. Deploy the relay, the policy service (`alchemy deploy --stage prod` in `infra/plana`), the sandbox wake Worker (`alchemy deploy sandboxWake.run.ts --stage prod`), then the web app. The web app is the Cloudflare Worker `plana-dashboard-web` on `dashboard.planasolutions.ai`.
 4. Rebuild the desktop app, since it embeds the publishable key. Sandboxes get the key from the wake Worker when they're created, so existing ones keep the old key until they're recreated.
-5. Policies stored under an old organization id don't follow. Re-publish them from the admin page under the new `org_…` id.
-6. Check: sign in on the web app, open **Settings → Organization**, and load the customer organization. A member without the admin role gets the admin-only notice.
+5. Policies stored under an old organization id don't follow. Re-publish them from **Edit company policy** under the new `org_…` id.
+6. Check: sign in on the web app, open Settings, choose **Edit company policy**, and load the customer organization. A member without the admin role sees no such button.
