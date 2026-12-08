@@ -972,10 +972,10 @@ const make = Effect.gen(function* () {
           );
         }),
       )) &&
-      !(yield* links.resolve(remote.environmentId).pipe(
-        Effect.map((peer) => peer.capabilities.runScopedThreadWait === true),
-        Effect.orElseSucceed(() => false),
-      ));
+      // A lookup that fails is retried with the wait rather than read as an older peer.
+      !(yield* links
+        .resolve(remote.environmentId)
+        .pipe(Effect.map((peer) => peer.capabilities.runScopedThreadWait === true)));
     const resultRun =
       waited.resultRun !== undefined && !sharedThread
         ? waited.resultRun
