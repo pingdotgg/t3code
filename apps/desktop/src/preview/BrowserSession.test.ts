@@ -49,10 +49,7 @@ const electronApp = vi.hoisted(() => ({
   userAgentFallback: "",
   preferredSystemLanguages: [] as string[],
 }));
-const defaultSession = vi.hoisted(() => ({
-  setUserAgent: vi.fn(),
-  resolveProxy: vi.fn<(url: string) => Promise<string>>(async () => "DIRECT"),
-}));
+const defaultSession = vi.hoisted(() => ({ setUserAgent: vi.fn() }));
 
 vi.mock("electron", () => ({
   app: {
@@ -737,24 +734,5 @@ describe("BrowserSession", () => {
         assert.strictEqual(showMessageBox.mock.calls.length, 1);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect(
-    "resolves the system proxy via Electron's default session and surfaces lookup failures",
-    () =>
-      Effect.gen(function* () {
-        defaultSession.resolveProxy.mockReset();
-        defaultSession.resolveProxy.mockResolvedValueOnce("PROXY 127.0.0.1:7890");
-        const browserSessions = yield* BrowserSession.BrowserSession;
-        assert.strictEqual(
-          yield* browserSessions.resolveSystemProxy("https://example.com/"),
-          "PROXY 127.0.0.1:7890",
-        );
-        defaultSession.resolveProxy.mockRejectedValueOnce(new Error("proxy resolver unavailable"));
-        const failure = yield* Effect.flip(
-          browserSessions.resolveSystemProxy("https://example.com/"),
-        );
-        assert.strictEqual(failure._tag, "BrowserSessionProxyResolveError");
-      }).pipe(Effect.provide(layer)),
   );
 });

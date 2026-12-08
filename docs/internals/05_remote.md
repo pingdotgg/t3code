@@ -57,16 +57,16 @@ reaches the hosted origin, then strips it from history.
 A desktop webview for a remote environment keeps `localhost` URLs and tunnels loopback connections
 through `/api/preview/tunnel` on the environment's own origin:
 
-- **Fixed SOCKS5 proxy, not PAC.** Chromium ignores PAC scripts for loopback hosts, and
-  `fixed_servers` bypass rules send traffic `DIRECT` rather than using the OS system proxy. Bypass
-  only link-local addresses (`<-loopback>,169.254.0.0/16,fe80::/10`): loopback traffic goes through
-  the tunnel and never falls back directly (a failed or disabled tunnel must error rather than
-  silently load the reviewer's own localhost), while non-loopback traffic is forwarded through the
-  system proxy chain resolved from Electron's default session (`BrowserSession.resolveSystemProxy`).
+- **Fixed SOCKS5 proxy, not PAC.** Chromium ignores PAC scripts for loopback hosts, and a
+  `fixed_servers` bypass goes `DIRECT` instead of through the OS proxy. So only link-local addresses
+  bypass the listener. Loopback goes through the tunnel and never falls back directly (a failed or
+  disabled tunnel must error rather than silently load the reviewer's own localhost); everything
+  else is dialled through the proxy chain Electron resolves for the default session, so a required
+  system proxy keeps working.
 - **Media tickets and local-owner check.** Desktop main holds no environment credentials, so the
   renderer supplies a media ticket per connection (also tracking route switches). Because Chromium
   cannot authenticate to SOCKS5 and a forwarded port is a plain local port, on Linux and macOS both
-  listeners serve only connections the system attributes to the current OS user (`/proc/net/tcp`
+  listeners tunnel only connections the system attributes to the current OS user (`/proc/net/tcp`
   on Linux, `lsof` on macOS), and a connection whose owner cannot be read is refused. On Windows
   the listeners do not check the owner.
 

@@ -754,7 +754,7 @@ const make = Effect.gen(function* () {
   });
 
   // Neither Chromium's SOCKS client nor a plain forwarded port can authenticate, so on Linux and
-  // macOS a listener serves only clients of this OS user, and a connection whose owner cannot be
+  // macOS the tunnel serves only clients of this OS user, and a connection whose owner cannot be
   // read is refused. Windows and other platforms have no owner check.
   const isOwnConnection = Effect.fn("LoopbackTunnel.isOwnConnection")(function* () {
     if (platform !== "linux" && platform !== "darwin") return true;
@@ -831,17 +831,20 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /** Serves one SOCKS connection; loopback stays tunnelled while external traffic follows the OS proxy. */
+  /** Serves one SOCKS connection: loopback goes through the tunnel, the rest through the OS proxy. */
   const serve = (environmentId: string) =>
     Effect.fn("LoopbackTunnel.serve")(
       function* (socket: Socket.Socket) {
         const pull = yield* Socket.readerBytes(socket);
         const writer = yield* socket.writer;
-        // "No acceptable methods": the only refusal a client gets before its request.
-        if (!(yield* isOwnConnection())) return yield* writer.write(Uint8Array.of(5, 0xff));
         const request = yield* readSocksRequest(pull, writer);
         if (request === undefined) return;
         if ("refusal" in request) return yield* writer.write(socksReply(request.refusal));
+        // Only the tunnel needs guarding: an external dial gives another user nothing they lack,
+        // and checking every external connection would spawn `lsof` per request on macOS.
+        if (request.kind === "loopback" && !(yield* isOwnConnection())) {
+          return yield* writer.write(socksReply(REPLY_NOT_ALLOWED));
+        }
         const destination =
           request.kind === "external"
             ? yield* dialExternal(request).pipe(Effect.option)
