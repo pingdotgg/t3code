@@ -2427,7 +2427,11 @@ export const layerWithOptions = (
                   const recorded = yield* Ref.modify(sessions, (current) => {
                     const key = sessionKey(input.providerSessionId);
                     const entry = current.get(key);
-                    if (entry === undefined || !entry.attachedThreadIds.has(input.threadId)) {
+                    if (
+                      entry === undefined ||
+                      entry.openGeneration !== existingEntry.openGeneration ||
+                      !entry.attachedThreadIds.has(input.threadId)
+                    ) {
                       return [false, current] as const;
                     }
                     if (entry.mcpCredentialIdByThread.get(input.threadId) === mcpCredentialId) {

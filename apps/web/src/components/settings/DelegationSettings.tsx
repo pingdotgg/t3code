@@ -85,7 +85,7 @@ function delegateRoleConfigForRename(
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return (
-    target instanceof HTMLElement &&
+    target instanceof Element &&
     target.closest("button, input, textarea, select, [role='switch'], [role='combobox']") !== null
   );
 }
@@ -786,14 +786,14 @@ export function DelegationSettings() {
                           isDisabled && "opacity-60",
                         )}
                       >
+                        {hasAnyModelOverride && !rolesReadOnly ? (
+                          <SettingResetButton
+                            ariaLabel={gt`Reset ${{ role: roleLabel }} model to inherit from default`}
+                            onClick={() => void resetRoleModel(role.id)}
+                          />
+                        ) : null}
                         {effectiveRoleSelection ? (
                           <>
-                            {hasAnyModelOverride && !rolesReadOnly ? (
-                              <SettingResetButton
-                                ariaLabel={gt`Reset ${{ role: roleLabel }} model to inherit from default`}
-                                onClick={() => void resetRoleModel(role.id)}
-                              />
-                            ) : null}
                             <ProviderModelPicker
                               environmentId={representative?.environmentId ?? null}
                               activeInstanceId={effectiveRoleSelection.instanceId}
