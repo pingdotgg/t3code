@@ -158,9 +158,11 @@ it.effect("offers a fast-forward merge on a repository that only allows fast-for
   }),
 );
 
-it.effect("opens a pull request with a token that cannot read the signed-in user", () =>
+it.effect("lists and opens pull requests with a token that cannot read the signed-in user", () =>
   Effect.gen(function* () {
     const provider = yield* fastForwardOnlyProvider([], fastForwardOnlySettings, [], false);
+    // The pull request list reads a host only once its viewer resolves; empty means unknown.
+    assert.strictEqual(yield* provider.getViewer(fastForwardOnly), "");
     const detail = yield* provider.getChangeRequest(fastForwardOnly);
     assert.strictEqual(detail.number, 3);
     // Without knowing who is viewing, the author's own pull request must not offer approval.
