@@ -1573,13 +1573,11 @@ const make = Effect.gen(function* () {
             () => Effect.succeed(false),
           ),
         );
-        // Threads bound to another checkout in this task folder share it, since removal takes the whole folder.
+        // Threads bound to another checkout or a subdirectory inside the removed folder share it.
         const threadsElsewhereInFolder = (keys: ReadonlyArray<string>) =>
-          taskFolder === null
-            ? Effect.succeed(0)
-            : Effect.filter(keys, (key) =>
-                key === worktreeKey ? Effect.succeed(false) : occupies(guardedPaths, key),
-              ).pipe(Effect.map((nested) => nested.length));
+          Effect.filter(keys, (key) =>
+            key === worktreeKey ? Effect.succeed(false) : occupies(guardedPaths, key),
+          ).pipe(Effect.map((nested) => nested.length));
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
         const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
@@ -1972,7 +1970,27 @@ const make = Effect.gen(function* () {
             args: ["merge-base", "--is-ancestor", head.commitSha, base.commitSha],
             allowNonZeroExit: true,
           });
-          const integrated = ancestor.exitCode === 0;
+          // A rebase or cherry-pick land rewrites SHAs; patch-equivalent commits still count.
+          // Merge commits have no patch id, so `--cherry-pick` never drops them.
+          const integrated =
+            ancestor.exitCode === 0 ||
+            (yield* git
+              .execute({
+                operation: "StorageCleanup.integratedPatches",
+                cwd: worktreePath,
+                args: [
+                  "rev-list",
+                  "--cherry-pick",
+                  "--right-only",
+                  `${base.commitSha}...${head.commitSha}`,
+                ],
+                allowNonZeroExit: true,
+              })
+              .pipe(
+                Effect.map(
+                  (result) => result.exitCode === 0 && trimAsciiWhitespace(result.stdout) === "",
+                ),
+              ));
           eligible = integrated && unchangedApplies;
           if (eligible)
             removalReason =

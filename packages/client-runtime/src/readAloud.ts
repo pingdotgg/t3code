@@ -586,6 +586,7 @@ export function createReadAloudController(
       };
     },
     getHighlight: () => highlight,
+    getReadingMarkdown: (id: string) => (reading?.id === id ? reading.markdown : undefined),
     subscribeHighlight: (listener: () => void) => {
       highlightListeners.add(listener);
       return () => {
