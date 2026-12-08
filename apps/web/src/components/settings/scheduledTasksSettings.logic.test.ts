@@ -218,6 +218,15 @@ describe("webhook scheduled tasks", () => {
   });
 });
 
+function clock(hour12: boolean, hour: number, minute: number) {
+  return new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12,
+    timeZone: "UTC",
+  }).format(Date.UTC(2000, 0, 1, hour, minute));
+}
+
 describe("interval time windows", () => {
   it("keeps an interval without a window unchanged", () => {
     const draft = taskToDraft(legacyTask);
@@ -310,4 +319,3 @@ describe("interval time windows", () => {
     ).toBe("Every 60 min, every day 10:00–20:00");
   });
 });
-
