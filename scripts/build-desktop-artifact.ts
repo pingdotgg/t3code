@@ -185,6 +185,7 @@ interface BuildCliInput {
   readonly skipBuild: Option.Option<boolean>;
   readonly keepStage: Option.Option<boolean>;
   readonly signed: Option.Option<boolean>;
+  readonly selfSigned: Option.Option<boolean>;
   readonly verbose: Option.Option<boolean>;
   readonly mockUpdates: Option.Option<boolean>;
   readonly mockUpdateServerPort: Option.Option<number>;
@@ -956,6 +957,7 @@ interface ResolvedBuildOptions {
   readonly skipBuild: boolean;
   readonly keepStage: boolean;
   readonly signed: boolean;
+  readonly selfSigned: boolean;
   readonly verbose: boolean;
   readonly mockUpdates: boolean;
   readonly mockUpdateServerPort: number | undefined;
@@ -1416,6 +1418,25 @@ ${associatedDomains}
 `;
 }
 
+export function renderMacSelfSignedEntitlements(): string {
+  const entitlements = Plist.parse(
+    renderMacPasskeyEntitlements(
+      {
+        appId: DESKTOP_APP_ID,
+        teamId: "0000000000",
+        rpDomains: [],
+        provisioningProfilePath: "",
+      },
+      { touchIdKeychainAccessGroup: undefined, browserPasskeys: false },
+    ),
+  ) as Record<string, Plist.PlistValue>;
+  // Only hardened-runtime exceptions; every other key needs a team-bound provisioning profile.
+  const unrestricted = Object.fromEntries(
+    Object.entries(entitlements).filter(([key]) => key.startsWith("com.apple.security.")),
+  );
+  return Plist.build(unrestricted);
+}
+
 export function resolveFffNativeDependencies(
   platform: typeof BuildPlatform.Type,
   arch: typeof BuildArch.Type,
@@ -1662,6 +1683,7 @@ const BuildEnvConfig = Config.all({
   skipBuild: Config.Boolean("T3CODE_DESKTOP_SKIP_BUILD").pipe(Config.withDefault(false)),
   keepStage: Config.Boolean("T3CODE_DESKTOP_KEEP_STAGE").pipe(Config.withDefault(false)),
   signed: Config.Boolean("T3CODE_DESKTOP_SIGNED").pipe(Config.withDefault(false)),
+  selfSigned: Config.Boolean("T3CODE_DESKTOP_SELF_SIGNED").pipe(Config.withDefault(false)),
   verbose: Config.Boolean("T3CODE_DESKTOP_VERBOSE").pipe(Config.withDefault(false)),
   mockUpdates: Config.Boolean("T3CODE_DESKTOP_MOCK_UPDATES").pipe(Config.withDefault(false)),
   mockUpdateServerPort: Config.String("T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT").pipe(Config.option),
@@ -1741,7 +1763,8 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
 
   const skipBuild = resolveBooleanFlag(input.skipBuild, env.skipBuild);
   const keepStage = resolveBooleanFlag(input.keepStage, env.keepStage);
-  const signed = resolveBooleanFlag(input.signed, env.signed);
+  const selfSigned = platform === "mac" && resolveBooleanFlag(input.selfSigned, env.selfSigned);
+  const signed = resolveBooleanFlag(input.signed, env.signed) || selfSigned;
   const verbose = resolveBooleanFlag(input.verbose, env.verbose);
 
   const mockUpdates = resolveBooleanFlag(input.mockUpdates, env.mockUpdates);
@@ -1768,6 +1791,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     skipBuild,
     keepStage,
     signed,
+    selfSigned,
     verbose,
     mockUpdates,
     mockUpdateServerPort,
@@ -2822,7 +2846,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   macPasskeySigning:
     | {
         readonly entitlementsPath: string;
-        readonly provisioningProfilePath: string;
+        readonly provisioningProfilePath: string | undefined;
       }
     | undefined,
   wslRuntimeBundled = false,
@@ -2944,7 +2968,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(macPasskeySigning
         ? {
             entitlements: macPasskeySigning.entitlementsPath,
-            provisioningProfile: macPasskeySigning.provisioningProfilePath,
+            ...(macPasskeySigning.provisioningProfilePath
+              ? { provisioningProfile: macPasskeySigning.provisioningProfilePath }
+              : { forceCodeSigning: true }),
           }
         : {}),
     };
@@ -4038,7 +4064,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
 
   const configuredMacPasskeySigning =
-    options.platform === "mac" && options.signed
+    options.platform === "mac" && options.signed && !options.selfSigned
       ? yield* Effect.try({
           try: () => resolveMacPasskeySigningConfiguration(loadRepoEnv({ repoRoot })),
           catch: MacPasskeySigningConfigurationResolutionError.fromCause,
@@ -4073,6 +4099,15 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* fs.writeFileString(
       macEntitlementsPath,
       renderMacPasskeyEntitlements(macPasskeySigning, macWebAuthn),
+    );
+  }
+
+  let macSelfSignedEntitlementsPath: string | undefined;
+  if (options.selfSigned) {
+    macSelfSignedEntitlementsPath = path.join(stageAppDir, "entitlements.mac.plist");
+    yield* fs.writeFileString(macSelfSignedEntitlementsPath, renderMacSelfSignedEntitlements());
+    yield* Effect.log(
+      "[desktop-artifact] Self-signed macOS build: no provisioning profile, passkeys or notarization.",
     );
   }
 
@@ -4121,7 +4156,12 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
             entitlementsPath: macEntitlementsPath,
             provisioningProfilePath: macPasskeySigning.provisioningProfilePath,
           }
-        : undefined,
+        : macSelfSignedEntitlementsPath
+          ? {
+              entitlementsPath: macSelfSignedEntitlementsPath,
+              provisioningProfilePath: undefined,
+            }
+          : undefined,
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
     ),
@@ -4224,6 +4264,20 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     delete buildEnv.APPLE_API_KEY;
     delete buildEnv.APPLE_API_KEY_ID;
     delete buildEnv.APPLE_API_ISSUER;
+  }
+  if (options.selfSigned) {
+    for (const name of [
+      "APPLE_API_KEY",
+      "APPLE_API_KEY_ID",
+      "APPLE_API_ISSUER",
+      "APPLE_ID",
+      "APPLE_APP_SPECIFIC_PASSWORD",
+      "APPLE_TEAM_ID",
+      "APPLE_KEYCHAIN",
+      "APPLE_KEYCHAIN_PROFILE",
+    ]) {
+      delete buildEnv[name];
+    }
   }
 
   if (hostPlatform === "win32") {
@@ -4404,6 +4458,12 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   signed: Flag.Boolean("signed").pipe(
     Flag.withDescription(
       "Enable signing/notarization discovery; Windows uses Azure Trusted Signing (env: T3CODE_DESKTOP_SIGNED).",
+    ),
+    Flag.optional,
+  ),
+  selfSigned: Flag.Boolean("self-signed").pipe(
+    Flag.withDescription(
+      "Sign macOS builds with a self-signed certificate from CSC_LINK, without passkey entitlements, provisioning profile or notarization (env: T3CODE_DESKTOP_SELF_SIGNED).",
     ),
     Flag.optional,
   ),

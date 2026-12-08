@@ -1,0 +1,315 @@
+name: Fork release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit, tag, or branch to build; defaults to the dispatched commit. Use an older fork release tag to roll back.
+        type: string
+        required: false
+        default: ""
+
+# Releases are serialized, and queue: max keeps every pending run so a queued
+# rollback dispatch is never dropped by a later push.
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve version
+    # FORK_MAC_SELF_SIGNED marks setup as done, so a merge before then never ships an unsigned build.
+    if: ${{ github.repository == 'MichaelCWarren/t3code' && vars.FORK_MAC_SELF_SIGNED == 'true' && (github.event_name == 'workflow_dispatch' || vars.FORK_PAUSE != 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+      upstream_tag: ${{ steps.upstream_tag.outputs.upstream_tag }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      name: ${{ steps.version.outputs.name }}
+      clerk_publishable_key: ${{ steps.public_config.outputs.clerk_publishable_key }}
+      clerk_jwt_template: ${{ steps.public_config.outputs.clerk_jwt_template }}
+      clerk_cli_oauth_client_id: ${{ steps.public_config.outputs.clerk_cli_oauth_client_id }}
+      relay_url: ${{ steps.public_config.outputs.relay_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - id: sha
+        name: Resolve commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "Commit $sha is not in main. Fork releases only ship commits that are in main." >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # Upstream tags go to their own ref namespace so they never become fork tags.
+      - name: List upstream and fork tags
+        shell: bash
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/pingdotgg/t3code.git
+          git fetch --no-tags --filter=blob:none upstream '+refs/tags/v*:refs/upstream-tags/v*'
+          git for-each-ref --merged "$SHA" --format='%(refname:lstrip=2)' refs/upstream-tags > "$RUNNER_TEMP/upstream-tags.txt"
+          git ls-remote --tags --refs origin | sed -n 's|^[0-9a-f]*[[:space:]]*refs/tags/||p' > "$RUNNER_TEMP/fork-tags.txt"
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+
+      - id: version
+        name: Resolve fork version
+        shell: bash
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          node scripts/fork/resolve-fork-version.ts \
+            --upstream-tags-file "$RUNNER_TEMP/upstream-tags.txt" \
+            --fork-tags-file "$RUNNER_TEMP/fork-tags.txt" \
+            --sha "$SHA" \
+            --github-output
+
+      - id: upstream_tag
+        name: Name the upstream tag
+        run: echo "upstream_tag=$(node scripts/fork/select-upstream-tag.ts < "$RUNNER_TEMP/upstream-tags.txt")" >> "$GITHUB_OUTPUT"
+
+      - id: public_config
+        name: Read relay public config
+        shell: bash
+        run: |
+          set -euo pipefail
+          emit() {
+            value="$(sed -n "s|^T3CODE_$2=||p" .env.example | head -n 1)"
+            if [[ ! "$value" =~ ^[A-Za-z0-9._:/-]+$ ]]; then
+              echo "T3CODE_$2 is missing or malformed in .env.example." >&2
+              exit 1
+            fi
+            echo "$1=$value" >> "$GITHUB_OUTPUT"
+          }
+          emit clerk_publishable_key CLERK_PUBLISHABLE_KEY
+          emit clerk_jwt_template CLERK_JWT_TEMPLATE
+          emit clerk_cli_oauth_client_id CLERK_CLI_OAUTH_CLIENT_ID
+          emit relay_url RELAY_URL
+
+  build_bundle:
+    name: Build JS bundle
+    needs: [resolve]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ needs.resolve.outputs.clerk_publishable_key }}
+      T3CODE_CLERK_JWT_TEMPLATE: ${{ needs.resolve.outputs.clerk_jwt_template }}
+      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ needs.resolve.outputs.clerk_cli_oauth_client_id }}
+      T3CODE_RELAY_URL: ${{ needs.resolve.outputs.relay_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Download dependency verification
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dependency-verification
+          path: ${{ runner.temp }}/pnpm-metadata
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+        env:
+          pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
+
+      - name: Align package versions to release version
+        run: node scripts/update-release-package-versions.ts "${{ needs.resolve.outputs.version }}"
+
+      - name: Build JS bundle
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: vp run build:desktop:bundle
+
+      - name: Stage web asset manifest
+        shell: bash
+        run: |
+          manifest=apps/server/dist/client/.vite/manifest.json
+          if [[ -f "$manifest" ]]; then
+            cp "$manifest" apps/server/dist/client/vite-manifest.release.json
+          fi
+
+      - name: Upload JS bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+          if-no-files-found: error
+          retention-days: 1
+
+  desktop_mac_arm64:
+    name: Desktop macOS arm64
+    needs: [resolve, build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    secrets:
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+    with:
+      label: macOS arm64
+      runner: macos-15
+      platform: mac
+      target: dmg
+      arch: arm64
+      rust_target: aarch64-apple-darwin
+      resource_key: darwin-arm64
+      cli_archive: false
+      launch_check: false
+      # The fork has no relay tracing token, so there is no tracing artifact to download.
+      relay_client_tracing: false
+      release_channel: nightly
+      version: ${{ needs.resolve.outputs.version }}
+      ref: ${{ needs.resolve.outputs.sha }}
+      clerk_publishable_key: ${{ needs.resolve.outputs.clerk_publishable_key }}
+      clerk_jwt_template: ${{ needs.resolve.outputs.clerk_jwt_template }}
+      clerk_cli_oauth_client_id: ${{ needs.resolve.outputs.clerk_cli_oauth_client_id }}
+      relay_url: ${{ needs.resolve.outputs.relay_url }}
+
+  cli_linux_arm64:
+    name: CLI Linux arm64
+    needs: [resolve, build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      label: Linux arm64
+      runner: ubuntu-24.04-arm
+      platform: linux
+      target: AppImage
+      arch: arm64
+      rust_target: aarch64-unknown-linux-gnu
+      resource_key: linux-arm64
+      cli_archive: true
+      relay_client_tracing: false
+      release_channel: nightly
+      version: ${{ needs.resolve.outputs.version }}
+      ref: ${{ needs.resolve.outputs.sha }}
+      clerk_publishable_key: ${{ needs.resolve.outputs.clerk_publishable_key }}
+      clerk_jwt_template: ${{ needs.resolve.outputs.clerk_jwt_template }}
+      clerk_cli_oauth_client_id: ${{ needs.resolve.outputs.clerk_cli_oauth_client_id }}
+      relay_url: ${{ needs.resolve.outputs.relay_url }}
+
+  publish:
+    name: Publish fork release
+    needs: [resolve, desktop_mac_arm64, cli_linux_arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+      CLI_ARCHIVE: t3-${{ needs.resolve.outputs.version }}-linux-arm64.tar.gz
+    steps:
+      # Named downloads only: a desktop-* pattern would also pull the Linux AppImage and its feed.
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-mac-arm64
+          path: release-assets
+
+      - name: Download CLI archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-linux-arm64
+          path: release-assets
+
+      - name: Verify release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          fail() { echo "$1" >&2; ls -la >&2; exit 1; }
+
+          shopt -s nullglob
+          dmgs=(*.dmg)
+          zips=(*.zip)
+          blockmaps=(*.blockmap)
+
+          [[ ${#dmgs[@]} -eq 1 ]] || fail "Expected exactly one .dmg, found ${#dmgs[@]}."
+          [[ ${#zips[@]} -eq 1 ]] || fail "Expected exactly one .zip, found ${#zips[@]}."
+          [[ ${#blockmaps[@]} -ge 1 ]] || fail "Expected at least one .blockmap."
+          [[ -f nightly-mac.yml ]] || fail "nightly-mac.yml is missing."
+          [[ -f "$CLI_ARCHIVE" ]] || fail "$CLI_ARCHIVE is missing."
+          grep -qx "version: ${RELEASE_VERSION}" nightly-mac.yml ||
+            fail "nightly-mac.yml does not declare version ${RELEASE_VERSION}."
+
+      - name: Write SHA256SUMS
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum "$CLI_ARCHIVE" > SHA256SUMS
+
+      # The release stays a draft until every asset is attached, because clients act on a release as soon as it is public.
+      - name: Create release and upload assets
+        shell: bash
+        env:
+          SHA: ${{ needs.resolve.outputs.sha }}
+          RELEASE_NAME: ${{ needs.resolve.outputs.name }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          # A draft has no git tag, so a later run resolves the same version and must not reuse
+          # a draft left by a failed run for another commit.
+          draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2>/dev/null || true)"
+          if [ "$draft" = "true" ]; then
+            gh release delete "$RELEASE_TAG" --yes
+            draft=""
+          fi
+          if [ -z "$draft" ]; then
+            gh release create "$RELEASE_TAG" --draft --prerelease --latest=false \
+              --target "$SHA" --title "$RELEASE_NAME" \
+              --notes "Built from commit $SHA.
+          Contains upstream $UPSTREAM_TAG."
+          fi
+          cd release-assets
+          gh release upload "$RELEASE_TAG" ./*.dmg ./*.zip ./*.blockmap nightly-mac.yml \
+            "$CLI_ARCHIVE" SHA256SUMS --clobber
+
+      - name: Publish release
+        run: gh release edit "$RELEASE_TAG" --draft=false
+
+      - name: Point the update feed at this release
+        run: |
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq '{tag_name, name, body}' > nightly.json
+          gh release view update-feed > /dev/null 2>&1 ||
+            gh release create update-feed --prerelease --latest=false --title "Update feed" \
+              --notes "The desktop updater reads this release to find the newest fork build. Do not delete it. See docs/operations/fork-releases.md."
+          gh release upload update-feed nightly.json --clobber
+          gh release edit update-feed --draft=false --prerelease --latest=false

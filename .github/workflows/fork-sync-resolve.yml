@@ -1,0 +1,488 @@
+name: Fork sync resolve
+
+# pull_request_target is the only PR event that still fires for a PR that conflicts with main, and
+# it runs this file from main, so a sync branch cannot rewrite the logic that judges it.
+# workflow_run catches the end of each Fork checks run.
+# FORK_SYNC_TOKEN lives only in `publish` and `merge`, which run no project code and are bound to
+# the main-only fork-release environment. `resolve` runs
+# the agent and the project's scripts, so it never sees that token.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, labeled]
+  workflow_run:
+    workflows: [Fork checks]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Sync PR number to evaluate now.
+        type: number
+        required: true
+
+permissions:
+  contents: read
+
+# Concurrency is evaluated before any job `if:`, so a run that `decide` would skip gets its own group;
+# otherwise it could replace a pending sync run, which GitHub cancels. Keep this in step with `decide`.
+concurrency:
+  group: >-
+    ${{ (github.repository == 'MichaelCWarren/t3code'
+    && (vars.FORK_PAUSE != 'true' || github.event_name == 'workflow_dispatch')
+    && (github.event_name == 'workflow_dispatch'
+    || (github.event_name == 'pull_request_target'
+    && github.event.pull_request.head.repo.full_name == github.repository
+    && startsWith(github.event.pull_request.head.ref, 'fork-sync/')
+    && (github.event.action != 'labeled' || github.event.label.name == 'fork-sync'))
+    || (github.event_name == 'workflow_run'
+    && github.event.workflow_run.event == 'pull_request'
+    && startsWith(github.event.workflow_run.head_branch, 'fork-sync/'))))
+    && 'fork-sync-resolve'
+    || format('fork-sync-resolve-other-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    name: Decide
+    if: >-
+      ${{ github.repository == 'MichaelCWarren/t3code'
+      && (vars.FORK_PAUSE != 'true' || github.event_name == 'workflow_dispatch')
+      && (github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request_target'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && startsWith(github.event.pull_request.head.ref, 'fork-sync/')
+      && (github.event.action != 'labeled' || github.event.label.name == 'fork-sync'))
+      || (github.event_name == 'workflow_run'
+      && github.event.workflow_run.event == 'pull_request'
+      && startsWith(github.event.workflow_run.head_branch, 'fork-sync/'))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    outputs:
+      pr: ${{ steps.locate.outputs.pr }}
+      sha: ${{ steps.locate.outputs.sha }}
+      branch: ${{ steps.locate.outputs.branch }}
+      tag: ${{ steps.tag.outputs.tag }}
+      base_tag: ${{ steps.tag.outputs.base_tag }}
+      base_sha: ${{ steps.tag.outputs.base_sha }}
+      action: ${{ steps.decide.outputs.action }}
+      failed_run_id: ${{ steps.decide.outputs.failed_run_id }}
+      attempt: ${{ steps.decide.outputs.attempt }}
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            scripts/fork
+            .github/actions
+
+      - id: locate
+        name: Locate sync PR
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          PR_INPUT: ${{ inputs.pr }}
+        with:
+          retries: 3
+          script: |
+            const { findSyncPull } = require('./scripts/fork/sync-resolve.cjs');
+            const prNumber = process.env.PR_INPUT ? Number(process.env.PR_INPUT) : undefined;
+            const pull = await findSyncPull({ github, context, prNumber });
+            if (!pull) {
+              core.info('No sync PR for this event.');
+              return;
+            }
+            core.setOutput('pr', String(pull.number));
+            core.setOutput('sha', pull.sha);
+            core.setOutput('branch', pull.branch);
+
+      - name: Checkout sync PR head
+        if: steps.locate.outputs.pr != ''
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ steps.locate.outputs.sha }}
+          path: pr
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+          # Nothing from this checkout is executed.
+          allow-unsafe-pr-checkout: true
+
+      - name: Setup Node.js
+        if: steps.locate.outputs.pr != ''
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install: "false"
+          save-pnpm-store: "false"
+
+      - id: tag
+        name: Find upstream tags
+        if: steps.locate.outputs.pr != ''
+        shell: bash
+        working-directory: pr
+        env:
+          SHA: ${{ steps.locate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # Never into refs/tags: fork release tags match v*-nightly.* too.
+          git fetch --no-tags --filter=blob:none https://github.com/pingdotgg/t3code.git '+refs/tags/v*:refs/upstream-tags/v*'
+          newest_in() {
+            git for-each-ref --merged "$1" --format='%(refname:lstrip=2)' refs/upstream-tags/ |
+              node "$GITHUB_WORKSPACE/scripts/fork/select-upstream-tag.ts"
+          }
+          tag="$(newest_in "$SHA")"
+          base_tag="$(newest_in origin/main)"
+          if [ -z "$tag" ] || [ -z "$base_tag" ]; then
+            echo "::error::No upstream nightly tag found in the PR head or in main."
+            exit 1
+          fi
+          {
+            echo "tag=$tag"
+            echo "base_tag=$base_tag"
+            echo "base_sha=$(git rev-parse "refs/upstream-tags/$base_tag^{commit}")"
+          } >> "$GITHUB_OUTPUT"
+
+      - id: decide
+        name: Decide action
+        if: steps.locate.outputs.pr != ''
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          PR: ${{ steps.locate.outputs.pr }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        with:
+          retries: 3
+          script: |
+            const { decide } = require('./scripts/fork/sync-resolve.cjs');
+            await decide({
+              github,
+              context,
+              core,
+              pr: Number(process.env.PR),
+              tag: process.env.TAG,
+              manual: context.eventName === 'workflow_dispatch',
+            });
+
+  resolve:
+    name: Resolve
+    needs: decide
+    if: ${{ startsWith(needs.decide.outputs.action, 'resolve-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      changed: ${{ steps.result.outputs.changed }}
+      new_sha: ${{ steps.result.outputs.new_sha }}
+      reason: ${{ steps.result.outputs.reason }}
+    steps:
+      - name: Checkout sync PR head
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+          fetch-depth: 0
+          # Fork code by design: the sync PR carries upstream's merge.
+          allow-unsafe-pr-checkout: true
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout trusted files
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .trusted
+          sparse-checkout: |
+            .github/actions
+            .github/fork
+
+      - name: Drop checkout credentials
+        uses: ./.trusted/.github/actions/drop-checkout-credentials
+
+      - name: Fetch failed checks log
+        if: needs.decide.outputs.action == 'resolve-checks'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED_RUN_ID: ${{ needs.decide.outputs.failed_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p .t3/fork-sync
+          { gh run view "$FAILED_RUN_ID" --repo "$GITHUB_REPOSITORY" --log-failed || true; } |
+            tail -n 5000 > .t3/fork-sync/failed-checks.log
+
+      - name: Setup dependencies
+        uses: ./.trusted/.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - name: Install system libraries
+        run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config build-essential
+
+      - id: prompt
+        name: Build prompt
+        shell: bash
+        env:
+          MODE: ${{ needs.decide.outputs.action }}
+          PR: ${{ needs.decide.outputs.pr }}
+          BRANCH: ${{ needs.decide.outputs.branch }}
+          TAG: ${{ needs.decide.outputs.tag }}
+          BASE_TAG: ${{ needs.decide.outputs.base_tag }}
+          BASE_SHA: ${{ needs.decide.outputs.base_sha }}
+          ATTEMPT: ${{ needs.decide.outputs.attempt }}
+        run: |
+          set -euo pipefail
+          {
+            cat .trusted/.github/fork/sync-resolver-prompt.md
+            printf '\n## This run\n\n'
+            printf -- '- Mode: %s\n' "${MODE#resolve-}"
+            printf -- '- PR: #%s on branch %s\n' "$PR" "$BRANCH"
+            printf -- '- Upstream tag: %s\n' "$TAG"
+            printf -- '- base_tag: %s, base_sha: %s\n' "$BASE_TAG" "$BASE_SHA"
+            printf -- '- The fork changes are: git diff %s origin/main\n' "$BASE_SHA"
+            if [ "$MODE" = "resolve-checks" ]; then
+              printf -- '- Failed log: .t3/fork-sync/failed-checks.log\n'
+            fi
+            printf -- '- Summary path: .t3/fork-sync/summary.md\n'
+            printf -- '- Attempt: %s\n' "$ATTEMPT"
+          } > "$RUNNER_TEMP/prompt.md"
+          delimiter="PROMPT_$(openssl rand -hex 16)"
+          {
+            echo "text<<$delimiter"
+            cat "$RUNNER_TEMP/prompt.md"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+          # The agent must not be able to commit the trusted checkout.
+          rm -rf .trusted
+
+      - name: Run Claude
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.prompt.outputs.text }}
+          claude_args: |
+            --max-turns 100
+            --allowedTools "Bash,Read,Edit,Write,Glob,Grep"
+            --disallowedTools "Bash(git push:*)"
+
+      - id: result
+        name: Record result
+        if: always()
+        shell: bash
+        env:
+          SHA: ${{ needs.decide.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p .t3/fork-sync
+          changed=false
+          reason=""
+          if [ -n "$(git status --porcelain)" ] || [ -e "$(git rev-parse --git-path MERGE_HEAD)" ]; then
+            reason="left uncommitted changes"
+          elif [ "$(git rev-parse HEAD)" = "$SHA" ]; then
+            reason="no commit"
+          else
+            git bundle create .t3/fork-sync/resolution.bundle "$SHA..HEAD"
+            changed=true
+            echo "new_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+
+      - name: Upload resolution
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fork-sync-resolution
+          path: |
+            .t3/fork-sync/resolution.bundle
+            .t3/fork-sync/summary.md
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: Publish
+    needs: [decide, resolve]
+    if: ${{ always() && startsWith(needs.decide.outputs.action, 'resolve-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: fork-release
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout sync PR head
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+          # Nothing from this checkout is executed.
+          allow-unsafe-pr-checkout: true
+
+      - name: Download resolution
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fork-sync-resolution
+          path: resolution
+
+      - id: push
+        name: Verify and push
+        shell: bash
+        env:
+          FORK_SYNC_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
+          RESOLVE_RESULT: ${{ needs.resolve.result }}
+          CHANGED: ${{ needs.resolve.outputs.changed }}
+          NOT_CHANGED_REASON: ${{ needs.resolve.outputs.reason }}
+          NEW_SHA: ${{ needs.resolve.outputs.new_sha }}
+          SHA: ${{ needs.decide.outputs.sha }}
+          BRANCH: ${{ needs.decide.outputs.branch }}
+          RESOLVE_MODE: ${{ needs.decide.outputs.action }}
+        run: |
+          set -uo pipefail
+          refuse() {
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            echo "reason=$1" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          [ "$RESOLVE_RESULT" = "success" ] || refuse "the agent job ended as $RESOLVE_RESULT"
+          [ "$CHANGED" = "true" ] || refuse "the agent made no usable commit (${NOT_CHANGED_REASON:-unknown})"
+          [[ "$NEW_SHA" =~ ^[0-9a-f]{40}$ ]] || refuse "the agent job reported no valid commit"
+          [[ "$BRANCH" == fork-sync/* ]] || refuse "the PR branch is not a sync branch"
+
+          git bundle verify resolution/resolution.bundle > /dev/null 2>&1 || refuse "the bundle did not verify"
+          git fetch --quiet resolution/resolution.bundle "HEAD:refs/resolver/head" || refuse "the bundle could not be fetched"
+          [ "$(git rev-parse refs/resolver/head)" = "$NEW_SHA" ] || refuse "the bundle head is not the reported commit"
+
+          git merge-base --is-ancestor "$SHA" "$NEW_SHA" || refuse "history was rewritten: the PR head is not an ancestor of the result"
+
+          # Protected paths must match what the agent was given: the PR head, or in conflict mode its
+          # plain merge with main. A pushed workflow runs with every repository secret, and jobs that
+          # hold FORK_SYNC_TOKEN run scripts/fork and .github/actions.
+          if [ "$RESOLVE_MODE" = "resolve-conflict" ]; then
+            git merge-base --is-ancestor origin/main "$NEW_SHA" || refuse "main was not merged into the result"
+            expected="$(git merge-tree --write-tree "$SHA" origin/main | head -n 1)"
+          else
+            expected="$SHA"
+          fi
+          git diff --quiet "$expected" "$NEW_SHA" -- .github scripts/fork ||
+            refuse "the agent changed .github or scripts/fork"
+
+          while IFS= read -r -d '' file; do
+            if git grep -qE '^(<<<<<<<|>>>>>>>) ' "$NEW_SHA" -- "$file"; then
+              refuse "conflict markers remain in $file"
+            fi
+          done < <(git diff -z --name-only --diff-filter=d "$SHA" "$NEW_SHA")
+
+          while IFS=$'\t' read -r meta path; do
+            read -r _ mode _ <<< "$meta"
+            if [ "$mode" = "160000" ] || [[ "$path" == .trusted || "$path" == .trusted/* ]]; then
+              refuse "the result adds $path, which must not be committed"
+            fi
+          done < <(git diff --raw --no-renames --diff-filter=A "$SHA" "$NEW_SHA")
+
+          if ! git push --no-verify \
+            "https://x-access-token:${FORK_SYNC_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "$NEW_SHA:refs/heads/$BRANCH"; then
+            refuse "the push was rejected, probably because the branch moved"
+          fi
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Comment on the PR
+        if: always()
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          PR: ${{ needs.decide.outputs.pr }}
+          SHA: ${{ needs.decide.outputs.sha }}
+          NEW_SHA: ${{ needs.resolve.outputs.new_sha }}
+          PUSHED: ${{ steps.push.outputs.pushed }}
+          REASON: ${{ steps.push.outputs.reason }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const { PR, SHA, NEW_SHA, PUSHED, REASON } = process.env;
+            const lines = [];
+            if (PUSHED === 'true') {
+              lines.push(
+                `The resolver pushed \`${SHA.slice(0, 7)}..${NEW_SHA.slice(0, 7)}\` to this branch ([compare](${context.serverUrl}/${owner}/${repo}/compare/${SHA}...${NEW_SHA})). Fork checks will run again.`,
+              );
+            } else {
+              lines.push(`The resolver pushed nothing: ${REASON || 'the publish job did not finish'}.`);
+            }
+            const summaryPath = 'resolution/summary.md';
+            if (fs.existsSync(summaryPath)) {
+              const summary = fs.readFileSync(summaryPath, 'utf8').slice(0, 60000);
+              lines.push('', '### Agent summary', '', summary);
+            }
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: Number(PR),
+              body: lines.join('\n'),
+            });
+
+  merge:
+    name: Merge
+    needs: decide
+    if: ${{ needs.decide.outputs.action == 'merge' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: fork-release
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts/fork
+
+      # Merge commit only: a squash or rebase would drop upstream's ancestry and break every
+      # later sync.
+      - id: merge
+        name: Merge sync PR
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          PR: ${{ needs.decide.outputs.pr }}
+          SHA: ${{ needs.decide.outputs.sha }}
+          TAG: ${{ needs.decide.outputs.tag }}
+        with:
+          github-token: ${{ secrets.FORK_SYNC_TOKEN }}
+          script: |
+            const { mergeSyncPull } = require('./scripts/fork/sync-resolve.cjs');
+            await mergeSyncPull({
+              github,
+              context,
+              core,
+              pr: Number(process.env.PR),
+              sha: process.env.SHA,
+              tag: process.env.TAG,
+            });
+
+      - name: Disable inherited workflows
+        if: steps.merge.outputs.merged == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
+        run: scripts/fork/disable-inherited-workflows.sh
+
+      - name: Cancel inherited runs
+        if: steps.merge.outputs.merged == 'true'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          MERGE_SHA: ${{ steps.merge.outputs.merge_sha }}
+        with:
+          github-token: ${{ secrets.FORK_SYNC_TOKEN }}
+          script: |
+            const { cancelInheritedRuns } = require('./scripts/fork/sync-resolve.cjs');
+            await cancelInheritedRuns({ github, context, core, sha: process.env.MERGE_SHA });

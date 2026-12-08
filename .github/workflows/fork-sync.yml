@@ -1,0 +1,322 @@
+name: Fork sync
+
+on:
+  schedule:
+    # Avoid minute zero, when GitHub scheduled jobs are busiest.
+    - cron: "23,53 * * * *"
+  workflow_dispatch:
+
+# GITHUB_TOKEN cannot push workflow-file changes, and its pushes do not trigger
+# other workflows, so every write uses FORK_SYNC_TOKEN.
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Until setup puts FORK_SYNC_TOKEN in the fork-release environment, the cron ends green
+  # instead of failing every half hour.
+  ready:
+    name: Check setup
+    if: ${{ github.repository == 'MichaelCWarren/t3code' && (github.event_name != 'schedule' || vars.FORK_PAUSE != 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: fork-release
+    outputs:
+      ready: ${{ steps.token.outputs.ready }}
+    steps:
+      - id: token
+        name: Check FORK_SYNC_TOKEN
+        env:
+          FORK_SYNC_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
+        run: |
+          if [ -z "$FORK_SYNC_TOKEN" ]; then
+            echo "::notice::Fork sync is not set up yet: FORK_SYNC_TOKEN is missing from the fork-release environment. See docs/operations/fork-releases.md."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  sync:
+    name: Merge upstream
+    needs: ready
+    if: ${{ needs.ready.outputs.ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: fork-release
+    outputs:
+      outcome: ${{ steps.select.outputs.outcome || steps.merge.outputs.outcome }}
+      tag: ${{ steps.select.outputs.tag }}
+      branch: ${{ steps.merge.outputs.branch }}
+      sha: ${{ steps.merge.outputs.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.FORK_SYNC_TOKEN }}
+          persist-credentials: true
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install: "false"
+
+      # The merge below rewrites the working tree, so the job runs main's copy of the fork scripts.
+      - name: Keep main's fork scripts
+        run: cp -R scripts/fork "$RUNNER_TEMP/fork-scripts"
+
+      - name: Disable inherited workflows
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/fork-scripts/disable-inherited-workflows.sh"
+
+      - name: Fetch upstream tags
+        run: git fetch --no-tags https://github.com/pingdotgg/t3code.git '+refs/tags/v*:refs/upstream-tags/v*'
+
+      - id: select
+        name: Select upstream tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$(git for-each-ref --format='%(refname:lstrip=2)' refs/upstream-tags/ | node "$RUNNER_TEMP/fork-scripts/select-upstream-tag.ts")"
+          if [ -z "$tag" ]; then
+            echo "No upstream nightly tag found."
+            echo "outcome=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor "refs/upstream-tags/$tag^{commit}" origin/main; then
+            echo "main already contains $tag."
+            echo "outcome=none" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: merge
+        name: Merge upstream tag
+        if: steps.select.outputs.outcome == ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
+          TAG: ${{ steps.select.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          open_sync="$(gh pr list --state open --limit 100 --json number,headRefName,labels,isCrossRepository --jq \
+            '[.[] | select((.isCrossRepository | not) and (.headRefName | startswith("fork-sync/")))] | sort_by(.number) | first // empty | "\(.headRefName) \(any(.labels[]; .name == "fork-sync"))"')"
+          pr_head="${open_sync%% *}"
+          if [ -n "$open_sync" ] && [ "${open_sync##* }" != "true" ]; then
+            echo "The sync PR on $pr_head has no fork-sync label, so it is held by hand. Syncs wait while it is open."
+            echo "outcome=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag_ref="refs/upstream-tags/$TAG^{commit}"
+          conflicts=""
+          human=""
+
+          merge_tag() {
+            conflicts=""
+            human=""
+            if git merge --no-ff --no-edit -m "Merge upstream $TAG" "$tag_ref"; then
+              return 0
+            fi
+            conflicts="$(git diff --name-only --diff-filter=U)"
+            if [ -z "$conflicts" ]; then
+              git merge --abort
+              echo "::error::Merge of $TAG failed without conflicts."
+              exit 1
+            fi
+            # The commit subject records conflicts that need a human so the branch is never
+            # relabelled, and the body lists them.
+            human="$("$RUNNER_TEMP/fork-scripts/needs-human.sh" <<< "$conflicts")"
+            mapfile -t paths <<< "$conflicts"
+            git add --sparse -A -- "${paths[@]}"
+            if [ -n "$human" ]; then
+              git commit --no-verify -m "Merge upstream $TAG (conflicts need a human)" -m "$human"
+            else
+              git commit --no-verify -m "Merge upstream $TAG (conflicts left for the resolver)"
+            fi
+          }
+
+          if [ -n "$pr_head" ]; then
+            echo "branch=$pr_head" >> "$GITHUB_OUTPUT"
+            if git merge-base --is-ancestor "$tag_ref" "origin/$pr_head"; then
+              echo "The open sync PR already contains $TAG."
+              echo "outcome=none" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git switch -c "sync-work" "origin/$pr_head"
+            merge_tag
+            # The label goes first so the resolver never sees such a merge labelled. It is never
+            # put back automatically: someone may have taken the PR over meanwhile.
+            if [ -n "$human" ]; then
+              gh pr edit "$pr_head" --remove-label fork-sync
+            fi
+            if ! git push origin "HEAD:refs/heads/$pr_head"; then
+              if [ -n "$human" ]; then
+                gh pr comment "$pr_head" --body "Merging upstream \`$TAG\` hit conflicts that need a human, so the \`fork-sync\` label was removed, but the push failed. See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Re-add the label to let the next sync retry." ||
+                  echo "::error::Could not explain the removed label on $pr_head."
+              fi
+              echo "::error::Push to $pr_head was rejected."
+              exit 1
+            fi
+            gh pr edit "$pr_head" --title "Sync upstream $TAG"
+            {
+              echo "Merged upstream \`$TAG\` into this branch."
+              if [ -n "$conflicts" ]; then
+                echo
+                echo "Conflicted files:"
+                while IFS= read -r line; do echo "- \`$line\`"; done <<< "$conflicts"
+              fi
+              if [ -n "$human" ]; then
+                echo
+                echo "These conflicts need a human: git couldn't mark them, or they are under \`.github/\` or \`scripts/fork/\`, which the resolver may not edit. The \`fork-sync\` label is removed:"
+                while IFS= read -r line; do echo "- \`$line\`"; done <<< "$human"
+              fi
+            } > "$RUNNER_TEMP/pr-comment.md"
+            gh pr comment "$pr_head" --body-file "$RUNNER_TEMP/pr-comment.md"
+            echo "outcome=pr-updated" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          branch="fork-sync/$TAG"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          if git rev-parse --verify --quiet "refs/remotes/origin/$branch" > /dev/null; then
+            echo "Branch $branch exists from an interrupted run or a closed PR."
+            # awk reads all of git log's output, so pipefail never sees a SIGPIPE.
+            held_sha="$(git log --format='%H %s' "origin/main..origin/$branch" |
+              awk '!h && / \(conflicts need a human\)$/ { h = $1 } END { print h }')"
+            marked="$(git grep -lE '^(<<<<<<<|>>>>>>>)( |$)' "origin/$branch" | sed "s|^origin/$branch:||" || true)"
+            if [ -n "$held_sha" ]; then
+              git log -n 1 --format=%b "$held_sha" | "$RUNNER_TEMP/fork-scripts/open-sync-pr.sh" "$branch" "$TAG" manual
+            elif [ -n "$marked" ]; then
+              "$RUNNER_TEMP/fork-scripts/open-sync-pr.sh" "$branch" "$TAG" conflict <<< "$marked"
+            else
+              "$RUNNER_TEMP/fork-scripts/open-sync-pr.sh" "$branch" "$TAG" interrupted < /dev/null
+            fi
+            echo "outcome=pr-opened" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git switch -c "$branch" origin/main
+          merge_tag
+          git push origin "HEAD:refs/heads/$branch"
+          if [ -z "$conflicts" ]; then
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            echo "outcome=clean" >> "$GITHUB_OUTPUT"
+          elif [ -n "$human" ]; then
+            "$RUNNER_TEMP/fork-scripts/open-sync-pr.sh" "$branch" "$TAG" manual <<< "$human"
+            echo "outcome=conflict" >> "$GITHUB_OUTPUT"
+          else
+            "$RUNNER_TEMP/fork-scripts/open-sync-pr.sh" "$branch" "$TAG" conflict <<< "$conflicts"
+            echo "outcome=conflict" >> "$GITHUB_OUTPUT"
+          fi
+
+  checks:
+    name: Checks
+    needs: sync
+    if: ${{ needs.sync.outputs.outcome == 'clean' }}
+    uses: ./.github/workflows/fork-checks.yml
+    with:
+      ref: ${{ needs.sync.outputs.sha }}
+
+  promote:
+    name: Promote to main
+    needs: [sync, checks]
+    if: ${{ needs.sync.outputs.outcome == 'clean' && needs.checks.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: fork-release
+    steps:
+      - name: Fast-forward main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
+          SHA: ${{ needs.sync.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/main" --raw-field sha="$SHA" -F force=false
+
+  cleanup:
+    name: Clean up
+    needs: [sync, promote]
+    if: ${{ needs.promote.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: fork-release
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/fork
+
+      - name: Delete sync branch
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
+          BRANCH: ${{ needs.sync.outputs.branch }}
+        run: gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH"
+
+      - name: Disable inherited workflows
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
+        run: scripts/fork/disable-inherited-workflows.sh
+
+      - name: Cancel inherited runs
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          SHA: ${{ needs.sync.outputs.sha }}
+        with:
+          github-token: ${{ secrets.FORK_SYNC_TOKEN }}
+          script: |
+            const { cancelInheritedRuns } = require('./scripts/fork/sync-resolve.cjs');
+            await cancelInheritedRuns({ github, context, core, sha: process.env.SHA });
+
+  report:
+    name: Report failure
+    needs: [sync, checks, promote]
+    if: ${{ always() && needs.sync.outputs.outcome == 'clean' && (needs.checks.result == 'failure' || needs.promote.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: fork-release
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/fork
+
+      - name: List failed jobs
+        id: failed
+        if: needs.checks.result == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --paginate --jq '.jobs[] | select(.conclusion == "failure") | .name' > "$RUNNER_TEMP/failed-jobs.txt"
+
+      - name: Open sync PR
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
+          BRANCH: ${{ needs.sync.outputs.branch }}
+          TAG: ${{ needs.sync.outputs.tag }}
+          CHECKS_RESULT: ${{ needs.checks.result }}
+        run: |
+          if [ "$CHECKS_RESULT" = "failure" ]; then
+            scripts/fork/open-sync-pr.sh "$BRANCH" "$TAG" checks-failed < "$RUNNER_TEMP/failed-jobs.txt"
+          else
+            scripts/fork/open-sync-pr.sh "$BRANCH" "$TAG" main-moved < /dev/null
+          fi

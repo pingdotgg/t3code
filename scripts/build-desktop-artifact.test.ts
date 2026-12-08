@@ -24,6 +24,7 @@ import {
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
   renderMacPasskeyEntitlements,
+  renderMacSelfSignedEntitlements,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
@@ -931,6 +932,57 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.notInclude(entitlements, "keychain-access-groups");
     assert.notInclude(entitlements, "com.apple.developer.web-browser.public-key-credential");
   });
+
+  it("renders self-signed entitlements without restricted keys", () => {
+    const entitlements = renderMacSelfSignedEntitlements();
+
+    assert.match(entitlements, /<key>com\.apple\.security\.cs\.allow-jit<\/key>\s*<true\/>/u);
+    assert.notInclude(entitlements, "com.apple.developer.");
+    assert.notInclude(entitlements, "com.apple.application-identifier");
+    assert.notInclude(entitlements, "keychain-access-groups");
+  });
+
+  it.effect(
+    "signs self-signed macOS builds without a provisioning profile and keeps the passkey path unchanged",
+    () =>
+      Effect.gen(function* () {
+        const macOf = (config: { mac?: unknown }) =>
+          (config.mac ?? {}) as {
+            entitlements?: string;
+            provisioningProfile?: string;
+            forceCodeSigning?: boolean;
+            sign?: string;
+          };
+        const selfSigned = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.1.14-nightly.20261207.1",
+          true,
+          false,
+          undefined,
+          { entitlementsPath: "/tmp/e.plist", provisioningProfilePath: undefined },
+        );
+        assert.equal(macOf(selfSigned).entitlements, "/tmp/e.plist");
+        assert.notProperty(macOf(selfSigned), "provisioningProfile");
+        assert.equal(macOf(selfSigned).forceCodeSigning, true);
+        assert.match(String(macOf(selfSigned).sign), /scripts\/sign-macos\.ts$/u);
+
+        const passkey = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.1.14-nightly.20261207.1",
+          true,
+          false,
+          undefined,
+          {
+            entitlementsPath: "/tmp/e.plist",
+            provisioningProfilePath: "/tmp/p.provisionprofile",
+          },
+        );
+        assert.equal(macOf(passkey).provisioningProfile, "/tmp/p.provisionprofile");
+        assert.notProperty(macOf(passkey), "forceCodeSigning");
+      }),
+  );
 
   it("grants in-app browser passkey entitlements only when the provisioning profile does", () => {
     const configuration = { appId: "com.t3tools.t3code", teamId: "ABC1234567" };
