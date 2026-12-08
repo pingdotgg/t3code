@@ -230,12 +230,14 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
     }),
   );
 
-  it.effect("answers starting, not link_failed, while the sandbox's server is starting", () =>
+  it.effect("fails as link_failed, so the caller retries, when the server never answers", () =>
     Effect.gen(function* () {
       const { calls, ensure } = makeEnsureHarness({ serverStarting: true });
-      expect(yield* ensure(unlinked)).toEqual({
-        status: "starting",
+      const result = yield* Effect.result(ensure(unlinked));
+      expect(Result.isFailure(result) && result.failure).toMatchObject({
+        _tag: "SandboxEnsureRpcError",
         environmentId: USER_ENVIRONMENT_ID,
+        reason: "link_failed",
       });
       expect(calls).toEqual([`create:${USER_ENVIRONMENT_ID}`]);
     }),

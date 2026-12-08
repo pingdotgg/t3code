@@ -132,18 +132,12 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
         if (request.linked) {
           return { status: "ready" as const, environmentId };
         }
-        const approval = yield* sandbox.requestLink(request.email).pipe(
-          Effect.catchTags({
-            SandboxServerNotReady: (notReady) =>
-              Effect.logWarning("Sandbox server did not answer", { detail: notReady.message }).pipe(
-                Effect.as(null),
-              ),
-          }),
-          Effect.mapError(failedFor(request.userId, "link_failed")),
-        );
+        // A server that never answers fails as link_failed, so the sign-up queue retries.
+        const approval = yield* sandbox
+          .requestLink(request.email)
+          .pipe(Effect.mapError(failedFor(request.userId, "link_failed")));
         if (approval === null) {
-          // The server is still starting, or registering without the relay's link; the caller
-          // asks again.
+          // Without the relay's link the server is still registering; the caller asks again.
           return { status: "starting" as const, environmentId };
         }
         return { status: "needs_approval" as const, environmentId, ...approval };
