@@ -1,7 +1,4 @@
-import type {
-  ConnectionCatalogEntry,
-  EnvironmentConnectionPresentation,
-} from "@t3tools/client-runtime/connection";
+import type { ConnectionCatalogEntry } from "@t3tools/client-runtime/connection";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderSlashCommandsForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
@@ -24,12 +21,38 @@ import {
   type ServerProviderSlashCommand,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as Option from "effect/Option";
+import {
+  extractSandboxNameFromCatalogEntry,
+  findMatchingSandboxEnvironmentIds,
+  formatSandboxDisplayLabel,
+  isSandboxAsleepErrorMessage,
+  isSandboxCatalogEntry,
+  isSandboxDeletedErrorMessage,
+  normalizeRepoIdentifier,
+  parseSandboxImageCommandsText,
+  resolveSandboxSleepState,
+  selectDisconnectedConnectableSandboxes,
+  validateSandboxImageCommands,
+  type SandboxSleepState,
+} from "@t3tools/client-runtime/state/sandbox-logic";
 import { msg } from "gt-react";
 
 import type { DraftSandboxTarget } from "../composerDraftStore";
-import { normalizeRepoIdentifier } from "../components/BranchToolbarSandboxSelector.logic";
 import { m } from "../i18n/messages";
+
+export {
+  extractSandboxNameFromCatalogEntry,
+  findMatchingSandboxEnvironmentIds,
+  formatSandboxDisplayLabel,
+  isSandboxAsleepErrorMessage,
+  isSandboxCatalogEntry,
+  isSandboxDeletedErrorMessage,
+  parseSandboxImageCommandsText,
+  resolveSandboxSleepState,
+  selectDisconnectedConnectableSandboxes,
+  validateSandboxImageCommands,
+  type SandboxSleepState,
+};
 
 export const SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY = "t3code:sandbox-environment-ids:v1";
 export const LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY =
@@ -58,84 +81,6 @@ function projectRepoIdentifier(project: EnvironmentProject): string | null {
   return normalizeRepoIdentifier(remoteUrl);
 }
 
-/**
- * Extracts the `sbxctl` sandbox name from a catalog entry when it represents a sandbox
- * (`sbx-<name>` SSH target or `sbx <name>` label). Primary connections and regular remote
- * hosts return `null`.
- */
-export function extractSandboxNameFromCatalogEntry(entry: ConnectionCatalogEntry): string | null {
-  if (entry.target._tag === "PrimaryConnectionTarget") {
-    return null;
-  }
-
-  const routes = [entry.profile, ...(entry.alternateRoutes?.map((route) => route.profile) ?? [])];
-  for (const maybeProfile of routes) {
-    if (Option.isNone(maybeProfile)) continue;
-    const profile = maybeProfile.value;
-    if (profile._tag === "SshConnectionProfile") {
-      if (profile.target.alias.startsWith("sbx-") && profile.target.alias.length > 4) {
-        return profile.target.alias.slice(4);
-      }
-      if (profile.target.hostname.startsWith("sbx-") && profile.target.hostname.length > 4) {
-        return profile.target.hostname.slice(4);
-      }
-    }
-    if (profile.label.startsWith("sbx ")) {
-      const trimmed = profile.label.slice(4).trim();
-      if (trimmed.length > 0) return trimmed;
-    }
-  }
-
-  if (entry.target.label.startsWith("sbx ")) {
-    const trimmed = entry.target.label.slice(4).trim();
-    if (trimmed.length > 0) return trimmed;
-  }
-
-  return null;
-}
-
-/**
- * Heuristic check for catalog connections created for `sbxctl` sandboxes (`sbx-<name>` SSH target
- * or `sbx <name>` label). Primary local connections are never treated as sandboxes.
- */
-export function isSandboxCatalogEntry(entry: ConnectionCatalogEntry): boolean {
-  return extractSandboxNameFromCatalogEntry(entry) !== null;
-}
-
-function entryHasSshTarget(entry: ConnectionCatalogEntry, sshHost: string): boolean {
-  const routes = [entry.profile, ...(entry.alternateRoutes?.map((route) => route.profile) ?? [])];
-  for (const maybeProfile of routes) {
-    if (Option.isNone(maybeProfile)) continue;
-    const profile = maybeProfile.value;
-    if (
-      profile._tag === "SshConnectionProfile" &&
-      (profile.target.alias === sshHost || profile.target.hostname === sshHost)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function findMatchingSandboxEnvironmentIds(input: {
-  readonly sandboxName: string;
-  readonly sshHost?: string | null;
-  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
-  readonly hostEnvironmentId?: EnvironmentId | null;
-}): EnvironmentId[] {
-  const expectedSshHost = input.sshHost?.trim() || `sbx-${input.sandboxName}`;
-  const matched: EnvironmentId[] = [];
-  for (const [environmentId, entry] of input.catalogEntries) {
-    if (environmentId === input.hostEnvironmentId) continue;
-    if (entry.target._tag === "PrimaryConnectionTarget") continue;
-    const extractedName = extractSandboxNameFromCatalogEntry(entry);
-    if (extractedName === input.sandboxName || entryHasSshTarget(entry, expectedSshHost)) {
-      matched.push(environmentId);
-    }
-  }
-  return matched;
-}
-
 export function findDeletedSandboxEnvironmentIds(input: {
   readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   readonly liveSandboxes: ReadonlyArray<Pick<SandboxEntry, "name" | "sshHost">>;
@@ -155,29 +100,6 @@ export function findDeletedSandboxEnvironmentIds(input: {
     }
   }
   return deleted;
-}
-
-/**
- * Selects sandboxes that can be connected (`hasSshPlugin` or `hasT3Plugin`) and do not yet
- * have a matching connection entry in the client's catalog, preserving input order.
- */
-export function selectDisconnectedConnectableSandboxes<
-  T extends Pick<SandboxEntry, "name" | "sshHost" | "hasSshPlugin" | "hasT3Plugin">,
->(input: {
-  readonly sandboxes: ReadonlyArray<T>;
-  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
-  readonly hostEnvironmentId?: EnvironmentId | null;
-}): T[] {
-  return input.sandboxes.filter(
-    (sandbox) =>
-      (sandbox.hasSshPlugin || sandbox.hasT3Plugin) &&
-      findMatchingSandboxEnvironmentIds({
-        sandboxName: sandbox.name,
-        sshHost: sandbox.sshHost ?? null,
-        catalogEntries: input.catalogEntries,
-        hostEnvironmentId: input.hostEnvironmentId ?? null,
-      }).length === 0,
-  );
 }
 
 export function collectSandboxEnvironmentIds(input: {
@@ -212,28 +134,6 @@ export function collectSandboxEnvironmentIds(input: {
   }
 
   return result;
-}
-
-const SANDBOX_IMAGE_CMD_RE = /^(RUN|ENV|WORKDIR|ARG|SHELL|USER)\s+\S/;
-
-export function parseSandboxImageCommandsText(text: string): string[] {
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-}
-
-export function validateSandboxImageCommands(
-  lines: readonly string[],
-): { readonly lineIndex: number; readonly line: string } | null {
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]!.trim();
-    if (line.length === 0) continue;
-    if (!SANDBOX_IMAGE_CMD_RE.test(line)) {
-      return { lineIndex: index, line };
-    }
-  }
-  return null;
 }
 
 export function resolvePreferredNewThreadProjectRef(input: {
@@ -362,84 +262,6 @@ export function resolvePreferredNewThreadProjectRef(input: {
  * Formats an environment or sandbox label for compact UI badges by removing any leading
  * `"sbx "` catalog prefix and returning `null` when blank.
  */
-export function formatSandboxDisplayLabel(label: string | null | undefined): string | null {
-  const trimmed = label?.trim();
-  if (!trimmed) return null;
-  const stripped = trimmed.replace(/^sbx\s+/i, "").trim();
-  return stripped.length > 0 ? stripped : trimmed;
-}
-
-export type SandboxSleepState = "awake" | "asleep" | "waking" | "deleted";
-
-const SANDBOX_ASLEEP_ERROR_PATTERNS = [
-  /\bis asleep\b/i,
-  /\bno-wake\b/i,
-  /\bsandbox\b.*\basleep\b/i,
-  /\bsbx up\b/i,
-] as const;
-
-const SANDBOX_DELETED_ERROR_PATTERNS = [
-  /\bno sandbox named\b/i,
-  /\bsandbox\b.*\b(not found|does not exist|deleted|removed)\b/i,
-  /\bcould not resolve hostname sbx-/i,
-] as const;
-
-/**
- * Recognizes connection errors emitted by `sbxctl` (`SBX_SSH_NO_WAKE=1` or asleep sandboxes)
- * so the UI can treat an unreachable sandbox as asleep immediately, before `sbx status` refreshes.
- */
-export function isSandboxAsleepErrorMessage(error: string | null | undefined): boolean {
-  if (!error) return false;
-  return SANDBOX_ASLEEP_ERROR_PATTERNS.some((pattern) => pattern.test(error));
-}
-
-/**
- * Recognizes connection errors emitted when a sandbox has been deleted (`sbx rm`) so the UI can
- * mark it deleted immediately before cached `sbx status` refreshes.
- */
-export function isSandboxDeletedErrorMessage(error: string | null | undefined): boolean {
-  if (!error) return false;
-  return SANDBOX_DELETED_ERROR_PATTERNS.some((pattern) => pattern.test(error));
-}
-
-/**
- * Resolves the UI sleep state for an existing sandbox from local waking overrides, live
- * connection state, cached `sbx status` output, and no-wake SSH error hints.
- */
-export function resolveSandboxSleepState(input: {
-  readonly sandboxStatus?: SandboxEntry["status"] | "waking" | null | undefined;
-  readonly connectionPhase?: EnvironmentConnectionPresentation["phase"] | null | undefined;
-  readonly connectionError?: string | null | undefined;
-  readonly isWaking?: boolean | undefined;
-  readonly isDeleted?: boolean | undefined;
-}): SandboxSleepState | null {
-  if (input.isWaking) {
-    return "waking";
-  }
-  if (input.connectionPhase === "connected") {
-    return "awake";
-  }
-  if (isSandboxDeletedErrorMessage(input.connectionError)) {
-    return "deleted";
-  }
-  if (input.sandboxStatus === "asleep") {
-    return "asleep";
-  }
-  if (input.sandboxStatus === "waking") {
-    return "waking";
-  }
-  if (isSandboxAsleepErrorMessage(input.connectionError)) {
-    return "asleep";
-  }
-  if (input.sandboxStatus === "awake") {
-    return "awake";
-  }
-  if (input.isDeleted && input.connectionPhase !== "connecting") {
-    return "deleted";
-  }
-  return null;
-}
-
 /**
  * Determines whether a deleted sandbox environment can be removed from the connection catalog.
  * Disabled entries and hydrated environments with zero threads are cleaned up automatically;

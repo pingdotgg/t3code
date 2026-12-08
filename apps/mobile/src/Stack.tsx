@@ -112,6 +112,13 @@ import { SettingsProviderAccountsRouteScreen } from "./features/settings/Setting
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
+  SandboxControlPlaneRouteScreen,
+  SandboxProfileRouteScreen,
+} from "./features/sandboxes/SandboxControlPlaneRouteScreen";
+import { SandboxDetailRouteScreen } from "./features/sandboxes/SandboxDetailRouteScreen";
+import { SandboxNewRouteScreen } from "./features/sandboxes/SandboxNewRouteScreen";
+import { SandboxesRouteScreen } from "./features/sandboxes/SandboxesRouteScreen";
+import {
   SettingsIssueTrackerRouteScreen,
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
@@ -202,6 +209,11 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
+  SettingsSandboxes: msg("Sandboxes"),
+  SettingsSandboxNew: msg("New sandbox"),
+  SettingsSandboxDetail: msg({ context: "noun, page title for one sandbox" })`Sandbox`,
+  SettingsSandboxControlPlane: msg("Control plane"),
+  SettingsSandboxProfile: msg({ context: "noun, page title for one sandbox profile" })`Profile`,
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
@@ -380,6 +392,29 @@ const SETTINGS_SCREENS = {
   SettingsFollowUp: createNativeStackScreen({
     screen: SettingsFollowUpRouteScreen,
     linking: "settings/follow-ups",
+    options: settingsPage(),
+  }),
+  SettingsSandboxes: createNativeStackScreen({
+    screen: SandboxesRouteScreen,
+    linking: "settings/sandboxes",
+    options: settingsPage(),
+  }),
+  SettingsSandboxNew: createNativeStackScreen({
+    screen: SandboxNewRouteScreen,
+    linking: "settings/sandboxes/new",
+    options: settingsPage(),
+  }),
+  SettingsSandboxDetail: createNativeStackScreen({
+    screen: SandboxDetailRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsSandboxControlPlane: createNativeStackScreen({
+    screen: SandboxControlPlaneRouteScreen,
+    linking: "settings/sandboxes/control-plane",
+    options: settingsPage(),
+  }),
+  SettingsSandboxProfile: createNativeStackScreen({
+    screen: SandboxProfileRouteScreen,
     options: settingsPage(),
   }),
   SettingsScheduledTasks: createNativeStackScreen({

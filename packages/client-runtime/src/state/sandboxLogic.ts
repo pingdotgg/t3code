@@ -1,0 +1,394 @@
+import type {
+  EnvironmentId,
+  SandboxConnectionInfo,
+  SandboxEntry,
+  SandboxProfileInfo,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
+import type { EnvironmentConnectionPresentation } from "../connection/presentation.ts";
+
+const SANDBOX_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+const MAX_SANDBOX_NAME_LENGTH = 63;
+
+/** What is wrong with a sandbox name a person typed, or null when it is empty or fine. */
+export function sandboxNameProblem(name: string): "too-long" | "invalid" | null {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed.length > MAX_SANDBOX_NAME_LENGTH) return "too-long";
+  return SANDBOX_NAME_PATTERN.test(trimmed) ? null : "invalid";
+}
+
+export function normalizeRepoIdentifier(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (trimmed.length === 0) return null;
+
+  // SSH SCP-like syntax: git@github.com:owner/repo(.git)
+  const scpMatch = /^[^@/\s]+@[^:/\s]+:(.+)$/.exec(trimmed);
+  if (scpMatch?.[1]) {
+    return scpMatch[1]
+      .replace(/\.git$/i, "")
+      .replace(/^\/+/, "")
+      .toLowerCase();
+  }
+
+  // URL syntax: https://github.com/owner/repo(.git) or ssh://...
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const path = parsed.pathname.replace(/^\/+/, "").replace(/\.git$/i, "");
+      return path.length > 0 ? path.toLowerCase() : null;
+    } catch {
+      return trimmed.replace(/\.git$/i, "").toLowerCase();
+    }
+  }
+
+  return trimmed
+    .replace(/\.git$/i, "")
+    .replace(/^\/+/, "")
+    .toLowerCase();
+}
+
+export function repoMatchesSandbox(
+  sandboxRepo: string | null | undefined,
+  projectRepoUrl: string | null | undefined,
+): boolean {
+  const left = normalizeRepoIdentifier(sandboxRepo);
+  const right = normalizeRepoIdentifier(projectRepoUrl);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  // Also match owner/repo against bare repo name if either side lacks an owner slash
+  if (!left.includes("/") || !right.includes("/")) {
+    const leftBase = left.split("/").pop();
+    const rightBase = right.split("/").pop();
+    return Boolean(leftBase && rightBase && leftBase === rightBase);
+  }
+  return false;
+}
+
+export function resolveEffectiveProfile(
+  profiles: ReadonlyArray<SandboxProfileInfo>,
+  defaultProfile: string | null,
+  selectedProfile?: string,
+): string | null {
+  if (selectedProfile && profiles.some((profile) => profile.name === selectedProfile)) {
+    return selectedProfile;
+  }
+  if (defaultProfile && profiles.some((profile) => profile.name === defaultProfile)) {
+    return defaultProfile;
+  }
+  return profiles.find((profile) => profile.isDefault)?.name ?? profiles[0]?.name ?? null;
+}
+
+export function rankSandboxesForProject(input: {
+  readonly sandboxes: ReadonlyArray<SandboxEntry>;
+  readonly projectRepoUrl?: string | null | undefined;
+  readonly preferredProfile?: string | null | undefined;
+  readonly preferredSandboxName?: string | null | undefined;
+}): ReadonlyArray<SandboxEntry> {
+  const { sandboxes, projectRepoUrl, preferredProfile, preferredSandboxName } = input;
+  const preferredName = preferredSandboxName?.trim() || null;
+  return [...sandboxes].sort((left, right) => {
+    if (preferredName) {
+      const leftPreferredScore = left.name === preferredName ? 0 : 1;
+      const rightPreferredScore = right.name === preferredName ? 0 : 1;
+      if (leftPreferredScore !== rightPreferredScore) {
+        return leftPreferredScore - rightPreferredScore;
+      }
+    }
+
+    const leftRepoScore = repoMatchesSandbox(left.repo, projectRepoUrl) ? 0 : 1;
+    const rightRepoScore = repoMatchesSandbox(right.repo, projectRepoUrl) ? 0 : 1;
+    if (leftRepoScore !== rightRepoScore) return leftRepoScore - rightRepoScore;
+
+    if (preferredProfile) {
+      const leftProfileScore = left.profile === preferredProfile ? 0 : 1;
+      const rightProfileScore = right.profile === preferredProfile ? 0 : 1;
+      if (leftProfileScore !== rightProfileScore) return leftProfileScore - rightProfileScore;
+    }
+
+    const leftStatusScore = left.status === "awake" ? 0 : 1;
+    const rightStatusScore = right.status === "awake" ? 0 : 1;
+    if (leftStatusScore !== rightStatusScore) return leftStatusScore - rightStatusScore;
+
+    return left.name.localeCompare(right.name);
+  });
+}
+
+function catalogEntryProfiles(entry: ConnectionCatalogEntry) {
+  return [entry.profile, ...(entry.alternateRoutes?.map((route) => route.profile) ?? [])].flatMap(
+    (profile) => (Option.isSome(profile) ? [profile.value] : []),
+  );
+}
+
+function catalogEntryHasSshHost(entry: ConnectionCatalogEntry, sshHost: string): boolean {
+  return catalogEntryProfiles(entry).some(
+    (profile) =>
+      profile._tag === "SshConnectionProfile" &&
+      (profile.target.alias === sshHost || profile.target.hostname === sshHost),
+  );
+}
+
+function normalizeOrigin(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url.trim().replace(/\/+$/, "");
+  }
+}
+
+function catalogEntryHasHttpOrigin(entry: ConnectionCatalogEntry, httpBaseUrl: string): boolean {
+  const targetOrigin = normalizeOrigin(httpBaseUrl);
+  return catalogEntryProfiles(entry).some(
+    (profile) =>
+      profile._tag === "BearerConnectionProfile" &&
+      normalizeOrigin(profile.httpBaseUrl) === targetOrigin,
+  );
+}
+
+/**
+ * Extracts the `sbxctl` sandbox name from a catalog entry when it represents a sandbox
+ * (`sbx-<name>` SSH target or `sbx <name>` label). Primary connections and regular remote
+ * hosts return `null`.
+ */
+export function extractSandboxNameFromCatalogEntry(entry: ConnectionCatalogEntry): string | null {
+  if (entry.target._tag === "PrimaryConnectionTarget") {
+    return null;
+  }
+
+  for (const profile of catalogEntryProfiles(entry)) {
+    if (profile._tag === "SshConnectionProfile") {
+      if (profile.target.alias.startsWith("sbx-") && profile.target.alias.length > 4) {
+        return profile.target.alias.slice(4);
+      }
+      if (profile.target.hostname.startsWith("sbx-") && profile.target.hostname.length > 4) {
+        return profile.target.hostname.slice(4);
+      }
+    }
+    if (profile.label.startsWith("sbx ")) {
+      const trimmed = profile.label.slice(4).trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+  }
+
+  if (entry.target.label.startsWith("sbx ")) {
+    const trimmed = entry.target.label.slice(4).trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+
+  return null;
+}
+
+/**
+ * Heuristic check for catalog connections created for `sbxctl` sandboxes (`sbx-<name>` SSH target
+ * or `sbx <name>` label). Primary local connections are never treated as sandboxes.
+ */
+export function isSandboxCatalogEntry(entry: ConnectionCatalogEntry): boolean {
+  return extractSandboxNameFromCatalogEntry(entry) !== null;
+}
+
+export function findMatchingSandboxEnvironmentIds(input: {
+  readonly sandboxName: string;
+  readonly sshHost?: string | null;
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly hostEnvironmentId?: EnvironmentId | null;
+}): EnvironmentId[] {
+  const expectedSshHost = input.sshHost?.trim() || `sbx-${input.sandboxName}`;
+  const matched: EnvironmentId[] = [];
+  for (const [environmentId, entry] of input.catalogEntries) {
+    if (environmentId === input.hostEnvironmentId) continue;
+    if (entry.target._tag === "PrimaryConnectionTarget") continue;
+    const extractedName = extractSandboxNameFromCatalogEntry(entry);
+    if (extractedName === input.sandboxName || catalogEntryHasSshHost(entry, expectedSshHost)) {
+      matched.push(environmentId);
+    }
+  }
+  return matched;
+}
+
+/**
+ * Selects sandboxes that can be connected (`hasSshPlugin` or `hasT3Plugin`) and do not yet
+ * have a matching connection entry in the client's catalog, preserving input order.
+ */
+export function selectDisconnectedConnectableSandboxes<
+  T extends Pick<SandboxEntry, "name" | "sshHost" | "hasSshPlugin" | "hasT3Plugin">,
+>(input: {
+  readonly sandboxes: ReadonlyArray<T>;
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly hostEnvironmentId?: EnvironmentId | null;
+}): T[] {
+  return input.sandboxes.filter(
+    (sandbox) =>
+      (sandbox.hasSshPlugin || sandbox.hasT3Plugin) &&
+      findMatchingSandboxEnvironmentIds({
+        sandboxName: sandbox.name,
+        sshHost: sandbox.sshHost ?? null,
+        catalogEntries: input.catalogEntries,
+        hostEnvironmentId: input.hostEnvironmentId ?? null,
+      }).length === 0,
+  );
+}
+
+/** The saved connection that reaches a sandbox: by its SSH host first, then by its label. */
+export function matchSandboxConnectedEnvironment(
+  sandbox: Pick<SandboxEntry, "name" | "sshHost">,
+  entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
+): EnvironmentId | null {
+  for (const [environmentId, entry] of entries) {
+    if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
+    if (sandbox.sshHost && catalogEntryHasSshHost(entry, sandbox.sshHost)) {
+      return environmentId;
+    }
+  }
+  for (const [environmentId, entry] of entries) {
+    if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
+    if (entry.target._tag === "PrimaryConnectionTarget") continue;
+    const expectedPairedLabel = `sbx ${sandbox.name}`;
+    if (entry.target.label === sandbox.name || entry.target.label === expectedPairedLabel) {
+      return environmentId;
+    }
+    if (
+      Option.isSome(entry.profile) &&
+      (entry.profile.value.label === sandbox.name ||
+        entry.profile.value.label === expectedPairedLabel)
+    ) {
+      return environmentId;
+    }
+  }
+  return null;
+}
+
+/**
+ * The saved connection a sandbox's connection details point at, before any check that it is
+ * live: a relay sandbox by its environment, the others by address and then by label.
+ */
+export function findCatalogEnvironmentForSandboxConnection(input: {
+  readonly connection: SandboxConnectionInfo;
+  readonly sandboxName: string;
+  readonly entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly usable: (environmentId: EnvironmentId) => boolean;
+}): EnvironmentId | null {
+  const { connection, entries, usable } = input;
+  if (connection.kind === "relay") {
+    const environmentId = connection.environmentId as EnvironmentId;
+    return entries.get(environmentId)?.enabled && usable(environmentId) ? environmentId : null;
+  }
+
+  for (const [environmentId, entry] of entries) {
+    if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
+    const matched =
+      connection.kind === "pairing"
+        ? catalogEntryHasHttpOrigin(entry, connection.httpBaseUrl) ||
+          (connection.sshHost ? catalogEntryHasSshHost(entry, connection.sshHost) : false)
+        : catalogEntryHasSshHost(entry, connection.sshHost);
+    if (matched && usable(environmentId)) return environmentId;
+  }
+
+  const labelFallback = matchSandboxConnectedEnvironment(
+    { name: input.sandboxName, sshHost: connection.sshHost ?? null },
+    entries,
+  );
+  return labelFallback !== null && usable(labelFallback) ? labelFallback : null;
+}
+
+const SANDBOX_IMAGE_CMD_RE = /^(RUN|ENV|WORKDIR|ARG|SHELL|USER)\s+\S/;
+
+export function parseSandboxImageCommandsText(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+export function validateSandboxImageCommands(
+  lines: readonly string[],
+): { readonly lineIndex: number; readonly line: string } | null {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!.trim();
+    if (line.length === 0) continue;
+    if (!SANDBOX_IMAGE_CMD_RE.test(line)) {
+      return { lineIndex: index, line };
+    }
+  }
+  return null;
+}
+
+export function formatSandboxDisplayLabel(label: string | null | undefined): string | null {
+  const trimmed = label?.trim();
+  if (!trimmed) return null;
+  const stripped = trimmed.replace(/^sbx\s+/i, "").trim();
+  return stripped.length > 0 ? stripped : trimmed;
+}
+
+export type SandboxSleepState = "awake" | "asleep" | "waking" | "deleted";
+
+const SANDBOX_ASLEEP_ERROR_PATTERNS = [
+  /\bis asleep\b/i,
+  /\bno-wake\b/i,
+  /\bsandbox\b.*\basleep\b/i,
+  /\bsbx up\b/i,
+] as const;
+
+const SANDBOX_DELETED_ERROR_PATTERNS = [
+  /\bno sandbox named\b/i,
+  /\bsandbox\b.*\b(not found|does not exist|deleted|removed)\b/i,
+  /\bcould not resolve hostname sbx-/i,
+] as const;
+
+/**
+ * Recognizes connection errors emitted by `sbxctl` (`SBX_SSH_NO_WAKE=1` or asleep sandboxes)
+ * so the UI can treat an unreachable sandbox as asleep immediately, before `sbx status` refreshes.
+ */
+export function isSandboxAsleepErrorMessage(error: string | null | undefined): boolean {
+  if (!error) return false;
+  return SANDBOX_ASLEEP_ERROR_PATTERNS.some((pattern) => pattern.test(error));
+}
+
+/**
+ * Recognizes connection errors emitted when a sandbox has been deleted (`sbx rm`) so the UI can
+ * mark it deleted immediately before cached `sbx status` refreshes.
+ */
+export function isSandboxDeletedErrorMessage(error: string | null | undefined): boolean {
+  if (!error) return false;
+  return SANDBOX_DELETED_ERROR_PATTERNS.some((pattern) => pattern.test(error));
+}
+
+/**
+ * Resolves the UI sleep state for an existing sandbox from local waking overrides, live
+ * connection state, cached `sbx status` output, and no-wake SSH error hints.
+ */
+export function resolveSandboxSleepState(input: {
+  readonly sandboxStatus?: SandboxEntry["status"] | "waking" | null | undefined;
+  readonly connectionPhase?: EnvironmentConnectionPresentation["phase"] | null | undefined;
+  readonly connectionError?: string | null | undefined;
+  readonly isWaking?: boolean | undefined;
+  readonly isDeleted?: boolean | undefined;
+}): SandboxSleepState | null {
+  if (input.isWaking) {
+    return "waking";
+  }
+  if (input.connectionPhase === "connected") {
+    return "awake";
+  }
+  if (isSandboxDeletedErrorMessage(input.connectionError)) {
+    return "deleted";
+  }
+  if (input.sandboxStatus === "asleep") {
+    return "asleep";
+  }
+  if (input.sandboxStatus === "waking") {
+    return "waking";
+  }
+  if (isSandboxAsleepErrorMessage(input.connectionError)) {
+    return "asleep";
+  }
+  if (input.sandboxStatus === "awake") {
+    return "awake";
+  }
+  if (input.isDeleted && input.connectionPhase !== "connecting") {
+    return "deleted";
+  }
+  return null;
+}

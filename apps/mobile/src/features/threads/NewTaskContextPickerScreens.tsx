@@ -40,6 +40,7 @@ import { useRefreshBranchesOnFocus } from "./use-refresh-branches-on-focus";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import type { AppBarSearch } from "../../components/ui/AppBar";
 import { branchBadgeLabel, useNewTaskFlow } from "./new-task-flow-provider";
+import { NewTaskSandboxSection } from "../sandboxes/NewTaskSandboxSection";
 import { checkoutNewTaskBranch } from "./checkout-new-task-branch";
 import { filterNewTaskBranches } from "./new-task-context-presentation";
 import { useDebouncedValue, usePaginatedBranches } from "../../state/queries";
@@ -273,6 +274,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           ) : (
             renderRows(flow.environments)
           )}
+          <NewTaskSandboxSection onPicked={() => navigation.goBack()} />
         </ScrollView>
       </ScreenContent>
     </View>
