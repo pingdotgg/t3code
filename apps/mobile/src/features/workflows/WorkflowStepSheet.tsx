@@ -1,6 +1,7 @@
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
+  withWorkflowRun,
   workflowResultLines,
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -14,6 +15,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentSessionId } from "../../state/session";
 import {
   BeatCard,
   Card,
@@ -34,18 +36,20 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const environmentId = EnvironmentId.make(route.params.environmentId);
+  const sessionId = useEnvironmentSessionId(environmentId);
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
   const detail = useEnvironmentQuery(
     serverEnvironment.workflowRun({ environmentId, input: { runId: route.params.runId } }),
   );
+  const snapshot = live.data === null ? null : withWorkflowRun(live.data, detail.data);
   const node =
-    live.data === null
+    snapshot === null
       ? undefined
       : allWorkflowRunNodes(
-          groupWorkflowRuns(live.data.workflows, live.data.runs, live.data.questions),
+          groupWorkflowRuns(snapshot.workflows, snapshot.runs, snapshot.questions),
         ).find((candidate) => candidate.run.runId === route.params.runId);
-  const steps = detail.data?.steps;
-  const feed = node === undefined || steps === undefined ? [] : workflowRunFeedOf(node, steps);
+  const feed =
+    node === undefined || detail.data === null ? [] : workflowRunFeedOf(node, detail.data);
   const beat = feed
     .flatMap((row) => (row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row]))
     .find((candidate) => candidate.name === route.params.step);
@@ -105,11 +109,12 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
             </Card>
           ) : beat === undefined ? (
             <Text className="pt-6 text-center text-sm text-foreground-muted">
-              {detail.error ?? live.error ?? gt("Loading the step…")}
+              {detail.error ?? live.error ?? gt`Loading the step…`}
             </Text>
           ) : (
             <BeatCard
               beat={beat}
+              sessionId={sessionId}
               onOpenThread={beat.thread === null ? null : threadOpener(beat.thread)}
               onOpenRun={openRun}
             />

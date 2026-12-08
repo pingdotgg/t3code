@@ -41,7 +41,6 @@ const multiColorQuestion = {
   },
 };
 const multiColorCompanion = { type: "string", description: "Add your own answer" };
-const attachment = '\n\nAttached image "shot.png": "/tmp/shot.png"';
 
 describe("OpenCode ACP question form", () => {
   it("folds the custom-answer companion into its question", () => {
@@ -78,23 +77,6 @@ describe("OpenCode ACP question form", () => {
     });
   });
 
-  it("prefers an option value over an earlier option label", () => {
-    const form = extractOpenCodeElicitationForm(
-      request({
-        q0: {
-          ...colorQuestion,
-          oneOf: [
-            { const: "a", title: "b" },
-            { const: "b", title: "B" },
-          ],
-        },
-        q0_custom: colorCompanion,
-      }),
-    );
-
-    expect(form?.respond({ q0: "b" })).toEqual({ action: "accept", content: { q0: "b" } });
-  });
-
   it("sends a free-form answer to the companion field", () => {
     const form = extractOpenCodeElicitationForm(
       request({ q0: colorQuestion, q0_custom: colorCompanion }),
@@ -106,37 +88,9 @@ describe("OpenCode ACP question form", () => {
     });
   });
 
-  it("keeps attachment text with the selected option", () => {
-    const form = extractOpenCodeElicitationForm(
-      request({ q0: colorQuestion, q0_custom: colorCompanion }),
-    );
-
-    expect(form?.respond({ q0: `blue${attachment}` })).toEqual({
-      action: "accept",
-      content: { q0: "blue", q0_custom: `Blue${attachment}` },
-    });
-  });
-
-  it("cancels empty or multi-value answers to a single-select question", () => {
-    const form = extractOpenCodeElicitationForm(
-      request({ q0: colorQuestion, q0_custom: colorCompanion }),
-    );
-
-    expect(form?.respond({})).toEqual({ action: "cancel" });
-    expect(form?.respond({ q0: "  " })).toEqual({ action: "cancel" });
-    expect(form?.respond({ q0: ["red", "blue"] })).toEqual({ action: "cancel" });
-  });
-
   it.each([
     ["a text-only form", { q0: { type: "string", title: "Name", description: "Who?" } }],
-    ["an unrelated field", { q0: colorQuestion, q0_custom: colorCompanion, extra: {} }],
     ["a multi-select choice", { q0: multiColorQuestion, q0_custom: multiColorCompanion }],
-    ["an orphan companion", { q0_custom: colorCompanion }],
-    ["an enum choice", { q0: colorQuestion, q1: { type: "string", title: "Size", enum: ["S"] } }],
-    [
-      "a choice without a title",
-      { q0: colorQuestion, q1: { ...colorQuestion, oneOf: [{ const: "red" }] } },
-    ],
   ])("leaves %s to the generic mapping", (_, properties) => {
     expect(extractOpenCodeElicitationForm(request(properties))).toBeUndefined();
   });

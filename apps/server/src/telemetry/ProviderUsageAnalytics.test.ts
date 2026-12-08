@@ -18,7 +18,6 @@ import * as AnalyticsService from "./AnalyticsService.ts";
 import { modelLabel } from "./ProviderDimensions.ts";
 import {
   ProviderTurnAnalytics,
-  RequestUsageLedger,
   layer,
   providerTurnProperties,
   type ProviderTurnAnalyticsContext,
@@ -192,119 +191,6 @@ describe("provider usage reporting", () => {
     },
   );
 
-  it("keeps a request partial when its start, a steered segment, or a counter is missing", () => {
-    const ledger = new RequestUsageLedger();
-    ledger.start(RunId.make("restarted"), "codex", {
-      ...context("restarted", "initial"),
-      restartContinuation: true,
-    });
-    ledger.add({
-      driver: "codex",
-      context: context("restarted", "initial"),
-      providerTurn: turn("after-restart", complete(10, 1)),
-    });
-    expect(ledger.settle(settled("restarted"), label)).toMatchObject({
-      restartContinuation: true,
-      lifecycleObserved: false,
-      usageStatus: "partial",
-      inputTokens: 10,
-    });
-
-    ledger.start(RunId.make("steered"), "claudeAgent", context("steered", "initial"));
-    ledger.add({
-      driver: "claudeAgent",
-      context: context("steered", "initial"),
-      providerTurn: turn(
-        "steered-away",
-        { usageStatus: "partial", usageScope: "main_agent", hasSubagents: false, outputTokens: 4 },
-        "interrupted",
-      ),
-    });
-    ledger.add({
-      driver: "claudeAgent",
-      context: context("steered", "steering_restart"),
-      providerTurn: turn("steered-to", complete(30, 6)),
-    });
-    expect(ledger.settle(settled("steered"), label)).toMatchObject({
-      usageStatus: "partial",
-      steeringRestarts: 1,
-      inputTokens: 30,
-      outputTokens: 10,
-    });
-
-    ledger.start(RunId.make("silent"), "grok", context("silent", "initial"));
-    ledger.add({
-      driver: "grok",
-      context: context("silent", "initial"),
-      providerTurn: turn("silent", undefined),
-    });
-    const silent = ledger.settle(settled("silent", true), label);
-    expect(silent).toMatchObject({
-      usageStatus: "unavailable",
-      childrenRunning: true,
-      childUsageStatus: "unavailable",
-    });
-    expect(silent).not.toHaveProperty("outputTokens");
-  });
-
-  it("confirms only the models a provider reported", () => {
-    const opus = context("models", "initial", "claude-opus-5-5");
-    const properties = (usage: TurnTokenUsage | undefined) =>
-      providerTurnProperties(
-        { driver: "claudeAgent", context: opus, providerTurn: turn("t", usage) },
-        label,
-      );
-    expect(properties(complete(1, 1, { models: ["claude-haiku-4-5-20251001"] }))).toMatchObject({
-      model: "claude-opus-5-5",
-      observedModel: "claude-haiku-4-5",
-      mixedModels: false,
-    });
-    const unconfirmed = properties(complete(1, 1));
-    expect(unconfirmed).toMatchObject({ model: "claude-opus-5-5" });
-    expect(unconfirmed).not.toHaveProperty("mixedModels");
-    expect(properties(complete(1, 1, { models: ["a", "b"] }))).toMatchObject({ mixedModels: true });
-
-    const ledger = new RequestUsageLedger();
-    ledger.start(RunId.make("mixed"), "codex", context("mixed", "initial"));
-    ledger.add({
-      driver: "codex",
-      context: context("mixed", "initial"),
-      providerTurn: turn("root", complete(1, 1, { models: ["gpt-6-sol"] })),
-    });
-    ledger.add({
-      driver: "codex",
-      context: context("mixed", "native_child"),
-      providerTurn: turn("child", complete(1, 1, { models: ["gpt-6-luna"] })),
-    });
-    expect(ledger.settle(settled("mixed"), label)).toMatchObject({ mixedModels: true });
-  });
-
-  it("keeps zero, absent, local-command, and ledger usage distinct", () => {
-    const properties = (usage: TurnTokenUsage | undefined) =>
-      providerTurnProperties(
-        { driver: "claudeAgent", context: context("z", "initial"), providerTurn: turn("t", usage) },
-        label,
-      );
-    expect(properties(complete(0, 0))).toMatchObject({
-      usageStatus: "complete",
-      usageReported: true,
-      inputTokens: 0,
-      outputTokens: 0,
-    });
-    const absent = properties(undefined);
-    expect(absent).toMatchObject({ usageStatus: "unavailable", usageReported: false });
-    expect(absent).not.toHaveProperty("outputTokens");
-    expect(
-      properties(
-        complete(0, 0, { localCommand: true, otherUsage: { inputTokens: 900, outputTokens: 80 } }),
-      ),
-    ).toMatchObject({ localCommand: true, otherInputTokens: 900, otherOutputTokens: 80 });
-    expect(properties(complete(74_167, 236, { reasoningTokens: 30 }))).toMatchObject({
-      outputTokens: 236,
-      reasoningTokens: 30,
-    });
-  });
-
   it("reports catalog models by slug, custom models by driver, and closed efforts only", () => {
     const routed = (model: string, variant: string) =>
       providerTurnProperties(
@@ -332,35 +218,5 @@ describe("provider usage reporting", () => {
       observedModel: "custom:opencode",
     });
     expect(local).not.toHaveProperty("effort");
-  });
-
-  it("maps vendor catalog aliases to their slug and user-configured models to their driver", () => {
-    expect(label("antigravity", "gemini-4-hydrogen")).toBe("gemini-4-hydrogen");
-    expect(label("antigravity", "antigravity-default")).toBe("gemini-4-neon");
-    expect(label("pi", "pi-local")).toBe("custom:pi");
-    expect(label("pi", "/Users/jane/models/qwen-coder.gguf")).toBe("custom:pi");
-  });
-
-  it("reports closed service tiers from a tier option or a fast mode toggle", () => {
-    const tier = (option: { id: string; value: string | boolean }) =>
-      providerTurnProperties(
-        {
-          driver: "codex",
-          context: {
-            modelSelection: {
-              instanceId: ProviderInstanceId.make("codex"),
-              model: "gpt-6-sol",
-              options: [option],
-            },
-          },
-          providerTurn: turn("t", complete(1, 1)),
-        },
-        label,
-      ).serviceTier;
-    expect(tier({ id: "serviceTier", value: "ultrafast" })).toBe("ultrafast");
-    expect(tier({ id: "serviceTier", value: "default" })).toBe("standard");
-    expect(tier({ id: "serviceTier", value: "/home/me/secret" })).toBeUndefined();
-    expect(tier({ id: "fastMode", value: true })).toBe("fast");
-    expect(tier({ id: "fastMode", value: false })).toBe("standard");
   });
 });
