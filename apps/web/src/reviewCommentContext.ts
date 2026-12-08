@@ -508,7 +508,13 @@ export function relocateDiffReviewComment(
   fileDiff: FileDiffMetadata,
   comment: ReviewCommentContext,
 ): ReviewCommentContext | null {
-  const quoted = comment.diff.split("\n").filter((line) => !line.startsWith("@@"));
+  const quotedLines = (diff: string) => diff.split("\n").filter((line) => !line.startsWith("@@"));
+  const quoted = quotedLines(comment.diff);
+  // Unmoved lines stay put, even when a repeated copy sits nearer the old row index.
+  const inPlace = comment.selection
+    ? buildDiffReviewComment({ ...comment, fileDiff, range: comment.selection })
+    : null;
+  if (inPlace && quotedLines(inPlace.diff).join("\n") === quoted.join("\n")) return inPlace;
   const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial).map((row) => ({
     row,
     text: `${diffChangeMarker(row.change)}${row.content}`,
