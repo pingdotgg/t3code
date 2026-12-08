@@ -114,8 +114,9 @@ function issueFace<Msg>(
     LucideIcon(h, state === null ? CircleDot : issueStatePresentation(state).icon, {
       size: 12,
     }).attr("class", "size-3 shrink-0"),
+    // Issue keys show in full; they are what tells neighbouring issues apart.
     h.span
-      .class("max-w-16 truncate")
+      .class("truncate")
       .children(issues.length === 1 ? first.displayKey.replace(/^#/, "") : `+${issues.length}`),
   ];
 }
@@ -151,7 +152,12 @@ function IssueBadge(h: H, m: M, thread: SidebarThread, state: IssueState | null)
     // tooltip does.
     .on("pointerenter", () => SidebarMessage.HoveredLinkBadge({ hovered: true }))
     .on("pointerleave", () => SidebarMessage.HoveredLinkBadge({ hovered: false }))
-    .class(BADGE_CLASS, presentation?.tone ?? "text-muted-foreground")
+    // Starts from the old capped width (icon and 4rem of key) and grows only into room the line's
+    // text (grow-[100]) leaves over, so a long key never squeezes a label.
+    .class(
+      BADGE_CLASS.replace("shrink-0", "min-w-0 max-w-max shrink basis-[4.875rem] grow"),
+      presentation?.tone ?? "text-muted-foreground",
+    )
     .children(...issueFace(h, issues, state));
   return Tooltip.Trigger(h, {
     ...BADGE_TOOLTIP,
