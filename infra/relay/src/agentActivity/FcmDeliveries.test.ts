@@ -120,6 +120,8 @@ function harness() {
     Layer.succeed(LiveActivities.LiveActivities, {
       register: () => Effect.void,
       listTargets: () => Effect.sync(() => [current.target]),
+      listDeliveryTargetsForEnvironment: () =>
+        Effect.die("unused listDeliveryTargetsForEnvironment"),
       listIdleArmedTargets: () => Effect.succeed([]),
       markDelivery: (input) =>
         Effect.sync(() => {

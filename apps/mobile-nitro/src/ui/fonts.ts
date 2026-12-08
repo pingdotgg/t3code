@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { Platform } from "nitro-ui-core";
-import type { FontAsset } from "nitro-ui-renderer";
+import { type FontAsset, setDefaultTextFonts } from "nitro-ui-renderer";
 
 import dmSansRegular from "../assets/fonts/DMSans_400Regular.ttf";
 import dmSansMedium from "../assets/fonts/DMSans_500Medium.ttf";
@@ -9,6 +9,7 @@ import dmSansBold from "../assets/fonts/DMSans_700Bold.ttf";
 import mesloRegular from "../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { t3Platform } from "../platform/native.ts";
 import { preferencesAtom } from "../state/preferences.ts";
+import { appAtomRegistry } from "../state/registry.ts";
 import {
   resolveAppearance,
   resolveMobileFontId,
@@ -118,6 +119,14 @@ export const appearanceTypographyAtom = Atom.make((get): AppearanceTypography =>
     (left: AppearanceTypography, right: AppearanceTypography) => left.key === right.key,
   ),
   Atom.withLabel("nitro:appearance-typography"),
+);
+
+// Every Text without its own `font` takes the app font, like apps/mobile's AppText. Runs before
+// the first render, then again when the saved preference loads or changes.
+appAtomRegistry.subscribe(
+  appearanceTypographyAtom,
+  (typography) => setDefaultTextFonts(typography.uiFonts),
+  { immediate: true },
 );
 
 export function useAppearanceTypography(): AppearanceTypography {
