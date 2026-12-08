@@ -1,11 +1,13 @@
 import {
   EnvironmentSupervisor,
+  RelayConnectionRegistration,
+  RelayConnectionTarget,
   type ConnectionCatalogEntry,
   type EnvironmentConnectionPresentation,
 } from "@t3tools/client-runtime/connection";
 import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { request } from "@t3tools/client-runtime/rpc";
+import { request, requestGuarded } from "@t3tools/client-runtime/rpc";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -32,6 +34,9 @@ import {
   type SandboxEnsureEvent,
   type SandboxEnsureInput,
   type SandboxEntry,
+  SandboxOperationError,
+  type SandboxProfileSettingsInput,
+  type SandboxSetProfileSettingInput,
   type SandboxStatusInput,
   type SandboxStatusResult,
   type ScopedThreadRef,
@@ -82,6 +87,18 @@ import { serverEnvironment } from "./server";
 import { environmentSession, sessionHasScope } from "./session";
 import { environmentShell } from "./shell";
 import { waitForAtomValue } from "./waitForAtomValue";
+import { relayEnvironmentDiscovery } from "./relay";
+import { controlPlaneForRequest, withControlPlane } from "./sandboxControlPlane";
+
+/** The control plane set in Settings for one request, failing as a sandbox error. */
+const controlPlaneEffect = <T extends object>(input: T) =>
+  Effect.tryPromise({
+    try: () => withControlPlane(input),
+    catch: (cause) =>
+      new SandboxOperationError({
+        message: cause instanceof Error ? cause.message : String(cause),
+      }),
+  });
 
 const SANDBOX_ENV_READY_TIMEOUT_MS = 30_000;
 const SANDBOX_PROJECT_WAIT_TIMEOUT_MS = 15_000;
@@ -356,9 +373,8 @@ export const sandboxEnvironment = {
           const forceRefresh = pendingForceRefreshEnvironments.delete(
             supervisor.target.environmentId,
           );
-          return request(
-            WS_METHODS.sandboxStatus,
-            forceRefresh ? { ...input, refresh: true } : input,
+          return controlPlaneEffect(forceRefresh ? { ...input, refresh: true } : input).pipe(
+            Effect.flatMap((payload) => request(WS_METHODS.sandboxStatus, payload)),
           );
         }),
         Effect.tap((result) =>
@@ -394,6 +410,10 @@ export const sandboxEnvironment = {
   sleep: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "sandbox:sleep",
     tag: WS_METHODS.sandboxSleep,
+    execute: (input) =>
+      controlPlaneEffect(input).pipe(
+        Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxSleep, payload)),
+      ),
     onSuccess: (target, registry) =>
       Effect.sync(() => {
         bumpSandboxStatusRevision(registry, target.environmentId, true);
@@ -402,6 +422,10 @@ export const sandboxEnvironment = {
   remove: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "sandbox:remove",
     tag: WS_METHODS.sandboxRemove,
+    execute: (input) =>
+      controlPlaneEffect(input).pipe(
+        Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxRemove, payload)),
+      ),
     onSuccess: (target, registry) =>
       Effect.sync(() => {
         const entries = registry.get(environmentCatalog.catalogValueAtom).entries;
@@ -439,6 +463,25 @@ export const sandboxEnvironment = {
     tag: WS_METHODS.sandboxSearchSessions,
     staleTimeMs: 15_000,
     idleTtlMs: 60_000,
+  }),
+  /** A profile's settings, from the control plane set in Settings (only there). */
+  profileSettings: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "sandbox:profile-settings",
+    tag: WS_METHODS.sandboxProfileSettings,
+    staleTimeMs: 10_000,
+    idleTtlMs: 60_000,
+    execute: (input: SandboxProfileSettingsInput) =>
+      controlPlaneEffect(input).pipe(
+        Effect.flatMap((payload) => request(WS_METHODS.sandboxProfileSettings, payload)),
+      ),
+  }),
+  setProfileSetting: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "sandbox:set-profile-setting",
+    tag: WS_METHODS.sandboxSetProfileSetting,
+    execute: (input: SandboxSetProfileSettingInput) =>
+      controlPlaneEffect(input).pipe(
+        Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxSetProfileSetting, payload)),
+      ),
   }),
   showSession: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "sandbox:show-session",
@@ -534,11 +577,13 @@ export async function streamSandboxEnsure(input: {
 
   let readyEvent: SandboxEnsureEvent | null = null;
   let lastEvent: SandboxEnsureEvent | null = null;
+  const controlPlane = await controlPlaneForRequest();
   const rpcInput: SandboxEnsureInput = {
     ...input.rpcInput,
     ...(input.rpcInput.preferServerSshBridge === undefined
       ? { preferServerSshBridge: defaultPreferServerSshBridge() }
       : {}),
+    ...(controlPlane ? { controlPlane } : {}),
   };
 
   const result = await runAtomCommand(
@@ -675,6 +720,13 @@ function findReusableEnvironmentForConnection(
     Option.isSome(appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)).snapshot) &&
     appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) !== null;
 
+  if (connection.kind === "relay") {
+    const environmentId = connection.environmentId as EnvironmentId;
+    return entries.get(environmentId)?.enabled && isReadyAndLive(environmentId)
+      ? environmentId
+      : null;
+  }
+
   for (const [environmentId, entry] of entries) {
     if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
     if (connection.kind === "pairing") {
@@ -690,7 +742,7 @@ function findReusableEnvironmentForConnection(
   }
 
   const labelFallback = matchSandboxConnectedEnvironment(
-    { name: sandboxName, sshHost: connection.sshHost },
+    { name: sandboxName, sshHost: connection.sshHost ?? null },
     entries,
   );
   if (labelFallback !== null && isReadyAndLive(labelFallback)) {
@@ -1473,7 +1525,35 @@ export async function connectAndPrepareSandboxEnvironment(
 
   let environmentId = findReusableEnvironmentForConnection(connection, sandboxName);
   if (environmentId === null) {
-    if (connection.kind === "pairing") {
+    if (connection.kind === "relay") {
+      // Made by a control plane and linked to this S3 account: reached through S3 Connect.
+      await runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined, {
+        label: "sandbox:relay-discovery-refresh",
+        reportFailure: false,
+        reportDefect: false,
+      });
+      const relayResult = await raceWithAbort(
+        runAtomCommand(
+          appAtomRegistry,
+          environmentCatalog.register,
+          new RelayConnectionRegistration({
+            target: new RelayConnectionTarget({
+              environmentId: connection.environmentId as EnvironmentId,
+              label: sandboxName,
+            }),
+          }),
+          { label: "sandbox:connect-relay", reportFailure: false, reportDefect: true },
+        ),
+        signal,
+      );
+      if (relayResult._tag !== "Success") {
+        throw new Error(
+          thrownErrorMessage(squashAtomCommandFailure(relayResult), m) ??
+            m(msg("Could not connect to the sandbox through S3 Connect.")),
+        );
+      }
+      environmentId = connection.environmentId as EnvironmentId;
+    } else if (connection.kind === "pairing") {
       const pairResult = await raceWithAbort(
         runAtomCommand(
           appAtomRegistry,

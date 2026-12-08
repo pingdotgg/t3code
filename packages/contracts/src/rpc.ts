@@ -171,6 +171,9 @@ import {
   SandboxShowSessionInput,
   SandboxShowSessionResult,
   SandboxSleepInput,
+  SandboxProfileSettingsInput,
+  SandboxProfileSettingsResult,
+  SandboxSetProfileSettingInput,
   SandboxStatusInput,
   SandboxStatusResult,
   SandboxSyncSessionsInput,
@@ -787,6 +790,8 @@ export const WS_METHODS = {
   sandboxSearchSessions: "sandbox.searchSessions",
   sandboxShowSession: "sandbox.showSession",
   sandboxBuildBaseImage: "sandbox.buildBaseImage",
+  sandboxProfileSettings: "sandbox.profileSettings",
+  sandboxSetProfileSetting: "sandbox.setProfileSetting",
   subscribeTerminalMetadata: "subscribeTerminalMetadata",
   subscribePreviewEvents: "subscribePreviewEvents",
   subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
@@ -2039,6 +2044,18 @@ const WsSandboxRemoveRpc = Rpc.make(WS_METHODS.sandboxRemove, {
   error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
 });
 
+const WsSandboxProfileSettingsRpc = Rpc.make(WS_METHODS.sandboxProfileSettings, {
+  payload: SandboxProfileSettingsInput,
+  success: SandboxProfileSettingsResult,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSandboxSetProfileSettingRpc = Rpc.make(WS_METHODS.sandboxSetProfileSetting, {
+  payload: SandboxSetProfileSettingInput,
+  success: SandboxActionResult,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+});
+
 const WsSandboxTrustRepoRpc = Rpc.make(WS_METHODS.sandboxTrustRepo, {
   payload: SandboxTrustRepoInput,
   success: SandboxActionResult,
@@ -2888,6 +2905,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsSandboxStatusRpc,
   WsSandboxEnsureRpc,
   WsSandboxSleepRpc,
+  WsSandboxProfileSettingsRpc,
+  WsSandboxSetProfileSettingRpc,
   WsSandboxRemoveRpc,
   WsSandboxTrustRepoRpc,
   WsSandboxSyncSessionsRpc,

@@ -113,6 +113,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Sandbox actions start/wake/sleep/remove sandboxes or trust repo sandbox definitions.
   [WS_METHODS.sandboxEnsure]: AuthOrchestrationOperateScope,
   [WS_METHODS.sandboxSleep]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sandboxSetProfileSetting]: AuthOrchestrationOperateScope,
   [WS_METHODS.sandboxRemove]: AuthOrchestrationOperateScope,
   [WS_METHODS.sandboxTrustRepo]: AuthTerminalOperateScope,
   [WS_METHODS.sandboxSyncSessions]: AuthOrchestrationOperateScope,

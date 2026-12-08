@@ -234,6 +234,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.sandboxStatus]: "sandbox",
   [WS_METHODS.sandboxEnsure]: "sandbox",
   [WS_METHODS.sandboxSleep]: "sandbox",
+  [WS_METHODS.sandboxProfileSettings]: "sandbox",
+  [WS_METHODS.sandboxSetProfileSetting]: "sandbox",
   [WS_METHODS.sandboxRemove]: "sandbox",
   [WS_METHODS.sandboxTrustRepo]: "sandbox",
   [WS_METHODS.sandboxSyncSessions]: "sandbox",

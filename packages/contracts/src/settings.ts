@@ -646,6 +646,9 @@ export const ClientSettingsSchema = Schema.Struct({
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  // An sbxctl control plane (`sbx serve`, https://…) to manage sandboxes through, signed in with
+  // the S3 account, in place of the `sbx` on this machine. "" uses the local `sbx`.
+  sandboxControlPlaneUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
@@ -2198,6 +2201,7 @@ export function requiredScopesForProjectMutation(
 }
 
 export const ClientSettingsPatch = Schema.Struct({
+  sandboxControlPlaneUrl: Schema.optionalKey(Schema.String),
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),

@@ -39,9 +39,20 @@ export const SandboxUntrustedRepoConfig = Schema.Struct({
 });
 export type SandboxUntrustedRepoConfig = typeof SandboxUntrustedRepoConfig.Type;
 
+/**
+ * An sbxctl control plane (`sbx serve`) to use in place of the local `sbx`: its address, and a
+ * token of the signed-in S3 account (the Clerk JWT template `sbx`) it takes as a sign-in.
+ */
+export const SandboxControlPlane = Schema.Struct({
+  url: Schema.String,
+  token: Schema.String,
+});
+export type SandboxControlPlane = typeof SandboxControlPlane.Type;
+
 export const SandboxStatusInput = Schema.Struct({
   projectCwd: Schema.optional(Schema.String),
   refresh: Schema.optional(Schema.Boolean),
+  controlPlane: Schema.optional(SandboxControlPlane),
 });
 export type SandboxStatusInput = typeof SandboxStatusInput.Type;
 
@@ -70,6 +81,7 @@ export const SandboxEnsureInput = Schema.Struct({
   imageCommands: Schema.optional(Schema.Array(Schema.String)),
   projectCwd: Schema.optional(Schema.String),
   preferServerSshBridge: Schema.optional(Schema.Boolean),
+  controlPlane: Schema.optional(SandboxControlPlane),
 });
 export type SandboxEnsureInput = typeof SandboxEnsureInput.Type;
 
@@ -89,9 +101,18 @@ export const SandboxSshConnectionInfo = Schema.Struct({
 });
 export type SandboxSshConnectionInfo = typeof SandboxSshConnectionInfo.Type;
 
+/** A sandbox a control plane made, linked to the S3 Connect account: reached through the relay. */
+export const SandboxRelayConnectionInfo = Schema.Struct({
+  kind: Schema.Literal("relay"),
+  environmentId: Schema.String,
+  sandboxWorkdir: Schema.String,
+});
+export type SandboxRelayConnectionInfo = typeof SandboxRelayConnectionInfo.Type;
+
 export const SandboxConnectionInfo = Schema.Union([
   SandboxPairingConnectionInfo,
   SandboxSshConnectionInfo,
+  SandboxRelayConnectionInfo,
 ]);
 export type SandboxConnectionInfo = typeof SandboxConnectionInfo.Type;
 
@@ -120,6 +141,7 @@ export type SandboxEnsureEvent = typeof SandboxEnsureEvent.Type;
 export const SandboxSleepInput = Schema.Struct({
   name: Schema.String,
   projectCwd: Schema.optional(Schema.String),
+  controlPlane: Schema.optional(SandboxControlPlane),
 });
 export type SandboxSleepInput = typeof SandboxSleepInput.Type;
 
@@ -127,7 +149,43 @@ export const SandboxRemoveInput = Schema.Struct({
   name: Schema.String,
   force: Schema.optional(Schema.Boolean),
   projectCwd: Schema.optional(Schema.String),
+  controlPlane: Schema.optional(SandboxControlPlane),
 });
+
+/** A profile's settings, as the control plane has them for the signed-in person. */
+export const SandboxProfileSettingsInput = Schema.Struct({
+  profile: Schema.String,
+  // Required by the server; optional here so that a client adds it as it sends.
+  controlPlane: Schema.optional(SandboxControlPlane),
+});
+export type SandboxProfileSettingsInput = typeof SandboxProfileSettingsInput.Type;
+
+export const SandboxProfileSetting = Schema.Struct({
+  /** "section.key", as `sbx profile set` takes it. */
+  setting: Schema.String,
+  value: Schema.Unknown,
+  /** "default", "team defaults", "team" or "yours". */
+  from: Schema.String,
+  /** The person may change it (it is theirs, not the team's). */
+  changeable: Schema.Boolean,
+  about: Schema.optional(Schema.String),
+});
+export type SandboxProfileSetting = typeof SandboxProfileSetting.Type;
+
+export const SandboxProfileSettingsResult = Schema.Struct({
+  profile: Schema.String,
+  settings: Schema.Array(SandboxProfileSetting),
+});
+export type SandboxProfileSettingsResult = typeof SandboxProfileSettingsResult.Type;
+
+/** Set one of the person's own settings, or (value null) take it out. */
+export const SandboxSetProfileSettingInput = Schema.Struct({
+  profile: Schema.String,
+  setting: Schema.String,
+  value: Schema.NullOr(Schema.String),
+  controlPlane: Schema.optional(SandboxControlPlane),
+});
+export type SandboxSetProfileSettingInput = typeof SandboxSetProfileSettingInput.Type;
 export type SandboxRemoveInput = typeof SandboxRemoveInput.Type;
 
 export const SandboxTrustRepoInput = Schema.Struct({

@@ -60,6 +60,14 @@ openssl rand -hex 32
 
 Restart `vp run dev --share` and open its printed pairing URL once per browser profile. Never commit or publish the token or startup URLs. Desktop and non-dev servers ignore it; see [environment auth](../internals/04_environment-auth.md#reusable-dev-credential).
 
+### S3 Control Dev on macOS
+
+Run `vp run dev:control-app` in its own terminal and leave it running. Add `--rebuild` after source changes, or reuse the app in `release/control-dev`. The first build needs the regular desktop build dependencies.
+
+The launcher uses the macOS login keychain and sets `T3CODE_DESKTOP_USER_DATA_DIR` and `T3CODE_HOME` under `~/.t3-control-dev/agent`. It prints the data directories and the loopback Chromium debugging endpoint after sign-in.
+
+For a fresh sign-in it reads `~/.config/slop3-relay/clerk-secret-key-live` and redeems a short-lived Clerk ticket for the designated test account. This is the only secret the launcher reads. Keep the debugging endpoint on the local machine because it controls the signed-in app.
+
 ## Checks
 
 - `vp run check:changed` — CI's fast checks for your branch (format, lint, knip, i18n catalogs, affected typechecks, nearby tests, and React Compiler coverage).

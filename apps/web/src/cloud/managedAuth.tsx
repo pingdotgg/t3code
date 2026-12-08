@@ -17,9 +17,14 @@ import { environmentCatalog } from "../connection/catalog";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
+import {
+  CONTROL_PLANE_CLERK_TEMPLATE,
+  setControlPlaneTokenReader,
+} from "../state/sandboxControlPlaneToken";
 
 export function deactivateManagedRelayAuthentication(): void {
   setManagedRelaySession(appAtomRegistry, null);
+  setControlPlaneTokenReader(null);
 }
 
 export function activateManagedRelayAuthentication(
@@ -60,8 +65,18 @@ const managedRelayAccountService = createCloudAccountService<ClerkInstance>({
   deactivate: deactivateManagedRelayAuthentication,
   detach: deactivateManagedRelayAuthentication,
   cleanUp: cleanUpManagedRelayAccount,
-  activate: ({ source, accountId }) =>
-    activateManagedRelayAuthentication(accountId, clerkTokenReader(source)),
+  activate: ({ source, accountId }) => {
+    activateManagedRelayAuthentication(accountId, clerkTokenReader(source));
+    // The same sign-in, as a token made out to an sbxctl control plane.
+    setControlPlaneTokenReader(async () =>
+      source.session
+        ? await source.session.getToken({
+            template: CONTROL_PLANE_CLERK_TEMPLATE,
+            skipCache: false,
+          })
+        : null,
+    );
+  },
 });
 
 export function ManagedRelayAuthProvider({ children }: { readonly children: ReactNode }) {

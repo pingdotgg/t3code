@@ -1,11 +1,26 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodePath from "@effect/platform-node/NodePath";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 
 import { clearStaleGpuCaches, resolveUserDataPath } from "./DesktopUserData.ts";
+
+it.effect("uses an isolated profile without consulting the installed profiles", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const userDataPath = yield* resolveUserDataPath({
+      appDataDirectory: "/app-data",
+      isDevelopment: false,
+      platform: "win32",
+      userDataDirectory: "/control-dev/electron",
+    });
+    assert.equal(userDataPath, path.resolve("/control-dev/electron"));
+  }).pipe(Effect.provide(Layer.merge(NodePath.layer, FileSystem.layerNoop({})))),
+);
 
 it.effect.each(["t3code", "T3 Code (Alpha)"])(
   "preserves Windows credential keys from %s without copying browser databases",

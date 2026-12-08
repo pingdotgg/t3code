@@ -4,6 +4,10 @@ import {
   type SandboxBuildBaseImageInput,
   type SandboxBuildBaseImageStage,
   type SandboxConnectionInfo,
+  type SandboxControlPlane,
+  type SandboxProfileSettingsInput,
+  type SandboxProfileSettingsResult,
+  type SandboxSetProfileSettingInput,
   type SandboxEnsureEvent,
   type SandboxEnsureInput,
   type SandboxEnsureStage,
@@ -50,6 +54,12 @@ import {
   validateSandboxName,
 } from "./SandboxCliParser.ts";
 import { resolveSbxBinary } from "./resolveSbxBinary.ts";
+import {
+  ControlPlane,
+  controlPlaneError,
+  parseProfileSettings,
+  parseUpResult,
+} from "./SandboxControlPlane.ts";
 import * as SharedSessionStore from "../sharedSessions/SharedSessionStore.ts";
 
 export interface SandboxServiceShape {
@@ -70,6 +80,12 @@ export interface SandboxServiceShape {
   ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
   readonly trustRepo: (
     input: SandboxTrustRepoInput,
+  ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
+  readonly profileSettings: (
+    input: SandboxProfileSettingsInput,
+  ) => Effect.Effect<SandboxProfileSettingsResult, SandboxOperationError>;
+  readonly setProfileSetting: (
+    input: SandboxSetProfileSettingInput,
   ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
 }
 
@@ -260,9 +276,207 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const statusViaControlPlane = Effect.fn("SandboxService.statusViaControlPlane")(function* (
+    controlPlane: SandboxControlPlane,
+  ): Effect.fn.Return<SandboxStatusResult, SandboxOperationError> {
+    const [profileRes, lsRes] = yield* Effect.all(
+      [
+        ControlPlane.call(controlPlane, { argv: ["profile", "ls", "--json"] }),
+        ControlPlane.call(controlPlane, { argv: ["ls", "--json"] }),
+      ],
+      { concurrency: 2 },
+    );
+    const parsedProfiles = parseProfileListOutput(profileRes.stdout);
+    if (profileRes.exit !== 0 && parsedProfiles.profiles.length === 0) {
+      return {
+        available: true,
+        sbxPath: controlPlane.url,
+        defaultProfile: null,
+        untrustedRepoConfig: null,
+        profiles: [],
+        sandboxes: [],
+        error: controlPlaneError(profileRes, "Failed to list the control plane's profiles."),
+      };
+    }
+    const sandboxes = parseSandboxListOutput(lsRes.stdout, parsedProfiles.profiles);
+    return {
+      available: true,
+      sbxPath: controlPlane.url,
+      defaultProfile: parsedProfiles.defaultProfile,
+      untrustedRepoConfig: null,
+      profiles: parsedProfiles.profiles,
+      sandboxes,
+      error:
+        lsRes.exit !== 0 && sandboxes.length === 0
+          ? controlPlaneError(lsRes, "Failed to list the control plane's sandboxes.")
+          : null,
+    };
+  });
+
+  const ensureViaControlPlane = Effect.fn("SandboxService.ensureViaControlPlane")(function* (
+    input: SandboxEnsureInput,
+    controlPlane: SandboxControlPlane,
+    emit: (event: SandboxEnsureEvent) => Effect.Effect<void>,
+    emitNow: (event: SandboxEnsureEvent) => void,
+  ): Effect.fn.Return<void, SandboxOperationError> {
+    const initialStatus = yield* statusViaControlPlane(controlPlane);
+    let sandboxName: string;
+    let profile: string | undefined;
+    let knownRepo: string | null = input.repo?.trim() || null;
+    if (input.mode === "new") {
+      const requested = input.name?.trim() ?? "";
+      if (requested.length > 0) {
+        const validated = validateSandboxName(requested);
+        if (!validated) {
+          return yield* new SandboxOperationError({
+            message:
+              "Sandbox name must start with a letter or digit and contain only lowercase letters, digits, and hyphens (max 31 characters).",
+          });
+        }
+        sandboxName = validated;
+      } else {
+        const hex = (yield* random.uuidV4()).replace(/-/g, "").slice(0, 4);
+        sandboxName = generateSandboxName(knownRepo ?? undefined, hex);
+      }
+      profile = input.profile?.trim() || initialStatus.defaultProfile || undefined;
+    } else {
+      const validated = validateSandboxName(input.name?.trim() ?? "");
+      if (!validated) {
+        return yield* new SandboxOperationError({
+          message: "Select an existing sandbox to connect.",
+        });
+      }
+      sandboxName = validated;
+      const existing = initialStatus.sandboxes.find((entry) => entry.name === sandboxName);
+      profile =
+        existing?.profile ?? (input.profile?.trim() || initialStatus.defaultProfile || undefined);
+      knownRepo = knownRepo ?? existing?.repo ?? null;
+    }
+
+    let stage: SandboxEnsureStage = input.mode === "new" ? "creating" : "waking";
+    let message =
+      input.mode === "new"
+        ? `Creating sandbox "${sandboxName}"…`
+        : `Waking sandbox "${sandboxName}"…`;
+    const where = { sandboxName, ...(profile ? { profile } : {}) };
+    yield* emit({ stage, message, ...where });
+
+    const argv = ["up", sandboxName];
+    if (input.mode === "new") {
+      if (knownRepo) argv.push("--repo", knownRepo);
+      const branch = input.branch?.trim();
+      if (branch) argv.push("--branch", branch);
+    }
+    argv.push("--no-open", "--json");
+
+    // What it says while it works, as it comes.
+    const result = yield* ControlPlane.run(controlPlane, { profile, argv }, (line) => {
+      const classified = classifyEnsureLogLine(line, input.mode);
+      if (classified) {
+        stage = classified.stage;
+        message = classified.message;
+      }
+      emitNow({ stage, message, logLine: line, ...where });
+    });
+    if (result.exit !== 0) {
+      return yield* new SandboxOperationError({
+        message: controlPlaneError(result, `sbx up exited with code ${result.exit}.`),
+      });
+    }
+    const made = parseUpResult(result.stdout);
+    if (!made.s3EnvironmentId) {
+      return yield* new SandboxOperationError({
+        message: `"${sandboxName}" is up, but it is not linked to your S3 Connect account: the profile needs [s3], and the control plane an S3 account for you.`,
+      });
+    }
+    const repoDir = inferRepoDirname(knownRepo);
+    const connection: SandboxConnectionInfo = {
+      kind: "relay",
+      environmentId: made.s3EnvironmentId,
+      sandboxWorkdir: made.workdir ?? (repoDir ? `/work/${repoDir}` : "/work"),
+    };
+    yield* emit({
+      stage: "connecting",
+      message: `Connecting to "${sandboxName}" through S3 Connect…`,
+      ...where,
+    });
+    yield* emit({
+      stage: "ready",
+      message: `Sandbox "${sandboxName}" ready`,
+      ...where,
+      connection,
+    });
+  });
+
+  /** sleep and rm: long enough that only the streamed request outlasts the proxies in front. */
+  const actViaControlPlane = Effect.fn("SandboxService.actViaControlPlane")(function* (
+    controlPlane: SandboxControlPlane,
+    argv: ReadonlyArray<string>,
+    done: string,
+    failed: string,
+  ): Effect.fn.Return<SandboxActionResult, SandboxOperationError> {
+    const result = yield* ControlPlane.run(controlPlane, { argv }, () => {});
+    if (result.exit !== 0) {
+      return yield* new SandboxOperationError({ message: controlPlaneError(result, failed) });
+    }
+    return {
+      ok: true,
+      message: lastMeaningfulLines(result.stderr, 2).replace(/^sbx:\s*/gm, "") || done,
+    };
+  });
+
+  const noControlPlane = new SandboxOperationError({
+    message: "A profile's settings are kept by a control plane: set one in Settings → Connections.",
+  });
+
+  const profileSettings = Effect.fn("SandboxService.profileSettings")(function* (
+    input: SandboxProfileSettingsInput,
+  ): Effect.fn.Return<SandboxProfileSettingsResult, SandboxOperationError> {
+    if (!input.controlPlane) return yield* noControlPlane;
+    const result = yield* ControlPlane.call(input.controlPlane, {
+      profile: input.profile,
+      argv: ["profile", "settings", input.profile, "--json"],
+    });
+    if (result.exit !== 0) {
+      return yield* new SandboxOperationError({
+        message: controlPlaneError(result, `Could not read ${input.profile}'s settings.`),
+      });
+    }
+    return { profile: input.profile, settings: parseProfileSettings(result.stdout) };
+  });
+
+  const setProfileSetting = Effect.fn("SandboxService.setProfileSetting")(function* (
+    input: SandboxSetProfileSettingInput,
+  ): Effect.fn.Return<SandboxActionResult, SandboxOperationError> {
+    if (!/^[\w-]+\.[\w.-]+$/.test(input.setting)) {
+      return yield* new SandboxOperationError({
+        message: `"${input.setting}" is not a setting (SECTION.KEY).`,
+      });
+    }
+    const argv =
+      input.value === null
+        ? ["profile", "unset", input.profile, input.setting, "--json"]
+        : ["profile", "set", input.profile, input.setting, "--", input.value, "--json"];
+    if (!input.controlPlane) return yield* noControlPlane;
+    const result = yield* ControlPlane.call(input.controlPlane, { profile: input.profile, argv });
+    if (result.exit !== 0) {
+      return yield* new SandboxOperationError({
+        message: controlPlaneError(result, `Could not change ${input.setting}.`),
+      });
+    }
+    return {
+      ok: true,
+      message:
+        input.value === null
+          ? `${input.setting} is the team's again.`
+          : `${input.setting} is now yours.`,
+    };
+  });
+
   const status = Effect.fn("SandboxService.status")(function* (
     input: SandboxStatusInput,
   ): Effect.fn.Return<SandboxStatusResult, SandboxOperationError> {
+    if (input.controlPlane) return yield* statusViaControlPlane(input.controlPlane);
     const binary = yield* findSbxBinary;
     if (!binary) {
       return {
@@ -384,6 +598,12 @@ const make = Effect.gen(function* () {
           stage: "checking",
           message: "Checking sbxctl configuration…",
         });
+
+        if (input.controlPlane) {
+          return yield* ensureViaControlPlane(input, input.controlPlane, emit, (event) => {
+            Queue.offerUnsafe(queue, event);
+          });
+        }
 
         const binary = yield* requireBinary;
         const cwd = yield* resolveExistingCwd(input.projectCwd);
@@ -885,6 +1105,14 @@ const make = Effect.gen(function* () {
     if (!name) {
       return yield* new SandboxOperationError({ message: `Invalid sandbox name "${input.name}".` });
     }
+    if (input.controlPlane) {
+      return yield* actViaControlPlane(
+        input.controlPlane,
+        ["sleep", name, "--json"],
+        `Put "${name}" to sleep.`,
+        `Failed to sleep sandbox "${name}".`,
+      );
+    }
     const binary = yield* requireBinary;
     const cwd = yield* resolveExistingCwd(input.projectCwd);
     const res = yield* runBuffered(binary, ["sleep", name], cwd);
@@ -908,6 +1136,14 @@ const make = Effect.gen(function* () {
     const name = validateSandboxName(input.name);
     if (!name) {
       return yield* new SandboxOperationError({ message: `Invalid sandbox name "${input.name}".` });
+    }
+    if (input.controlPlane) {
+      return yield* actViaControlPlane(
+        input.controlPlane,
+        ["rm", name, "--force", "--json"],
+        `Removed sandbox "${name}".`,
+        `Failed to remove sandbox "${name}".`,
+      );
     }
     const binary = yield* requireBinary;
     const cwd = yield* resolveExistingCwd(input.projectCwd);
@@ -953,6 +1189,8 @@ const make = Effect.gen(function* () {
     sleep,
     remove,
     trustRepo,
+    profileSettings,
+    setProfileSetting,
   });
 });
 
