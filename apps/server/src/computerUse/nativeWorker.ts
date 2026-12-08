@@ -1012,15 +1012,17 @@ async function liveValue(element: Element, target: ElementTarget): Promise<strin
 /**
  * Whether a type step changed a field that read `before` and now reads
  * `after`. A value the app does not report cannot be checked, so it counts.
+ * Keys that replace `selected` with the same text leave the value as it was.
  */
 export function typeTookEffect(
   before: string | null,
   after: string | null,
   text: string,
   replace: boolean,
+  selected: string | null = null,
 ): boolean {
   if (after === null) return true;
-  if (replace ? after === text : text === "") return true;
+  if (replace ? after === text : text === "" || selected === text) return true;
   return after !== before;
 }
 
@@ -1066,12 +1068,13 @@ async function typeText(
   action: Extract<ComputerAction, { kind: "type" }>,
 ): Promise<WorkerResponse> {
   const before = element.value;
-  const took = async () =>
+  const took = async (selected: string | null = null) =>
     typeTookEffect(
       before,
       await valueAfterTyping(element, target, before),
       action.text,
       action.replace,
+      selected,
     );
   if (action.replace) {
     await element.setValue(action.text);
@@ -1079,8 +1082,11 @@ async function typeText(
   }
   const keyed = await whileActive(native, pid, keyWindowFor(native, pid, window), async () => {
     await focusElement(element);
+    // Focus can stay on another field, so trust a selection only where the target's value is.
+    const focus = native.focusedText(pid);
+    const selected = focus?.value === before ? focus.selected : null;
     postText(native, pid, action.text);
-    return took();
+    return took(selected);
   });
   if (keyed) return { ok: true, via: "keyboard_event" };
   await element.typeText(action.text);

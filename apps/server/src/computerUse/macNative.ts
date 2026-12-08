@@ -733,6 +733,16 @@ export async function loadMacNative() {
         [T.I32, T.I16],
         [HID_SYSTEM_STATE, keyCode],
       ),
+    /** The value and selected text of `pid`'s focused element; xa11y can't read a selection. */
+    focusedText(pid: number) {
+      const focused = attribute(application(pid), "AXFocusedUIElement");
+      return focused
+        ? {
+            value: toString(attribute(focused, "AXValue")),
+            selected: toString(attribute(focused, "AXSelectedText")),
+          }
+        : null;
+    },
     /** Top-level menu bar items of `pid`. xa11y's tree omits the menu bar. */
     menuBar(pid: number): MenuItem[] {
       const app = call<bigint>("ax", "AXUIElementCreateApplication", Ref, [T.I32], [pid]);

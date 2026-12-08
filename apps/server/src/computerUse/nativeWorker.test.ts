@@ -244,17 +244,18 @@ it("relocates a named element that moved, never an unnamed one", () => {
 });
 
 it.each([
-  ["text that never reached an empty web field", "", "", "Max", false, false],
-  ["inserted text", "", "Max", "Max", false, true],
-  ["a value the app ignored", "old", "old", "new", true, false],
-  ["a value the app reformatted", "", "(555) 010", "555010", true, true],
-  ["a value that already matched", "new", "new", "new", true, true],
-  ["an empty insert", "a", "a", "", false, true],
-  ["a field that reports no value", null, null, "Max", false, true],
+  ["text that never reached an empty web field", "", "", "Max", false, false, null],
+  ["inserted text", "", "Max", "Max", false, true, null],
+  ["a value the app ignored", "old", "old", "new", true, false, null],
+  ["a value the app reformatted", "", "(555) 010", "555010", true, true, null],
+  ["a value that already matched", "new", "new", "new", true, true, null],
+  ["an empty insert", "a", "a", "", false, true, null],
+  ["a field that reports no value", null, null, "Max", false, true, null],
+  ["keys that replaced a selection with the same text", "Max", "Max", "Max", false, true, "Max"],
 ] as const)(
   "decides whether a type step took effect for %s",
-  (_, before, after, text, replace, took) => {
-    expect(typeTookEffect(before, after, text, replace)).toBe(took);
+  (_, before, after, text, replace, took, selected) => {
+    expect(typeTookEffect(before, after, text, replace, selected)).toBe(took);
   },
 );
 
