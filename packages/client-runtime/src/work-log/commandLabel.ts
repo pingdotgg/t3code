@@ -1300,11 +1300,12 @@ function windowsShellPayloadProgramName(
     if (parameter === "command") {
       return {
         matched: true,
-        program: parsePayload(index + 1),
+        program: tokens[index + 1] === "-" ? null : parsePayload(index + 1),
       };
     }
     if (parameter === "file") {
-      return { matched: true, program: staticProgramName(tokens[index + 1] ?? "") };
+      const file = tokens[index + 1] ?? "";
+      return { matched: true, program: file === "-" ? null : staticProgramName(file) };
     }
     if (parameter === "encodedcommand" || isPwshVersion(shell, parameter)) {
       return { matched: true, program: null };
@@ -1952,7 +1953,7 @@ function windowsShellScriptIndex(shell: string, tokens: ReadonlyArray<string>): 
       continue;
     }
     const parameter = powerShellParameter(option);
-    if (parameter === "command") return index + 1;
+    if (parameter === "command") return tokens[index + 1] === "-" ? null : index + 1;
     if (isPwshVersion(shell, parameter)) return null;
     if (parameter && POWERSHELL_OPTIONS_WITH_VALUE.has(parameter)) {
       index += 1;
@@ -1989,7 +1990,7 @@ export function commandHighlightLanguage(command: string): "powershell" | "shell
 
 function isPowerShellScript(command: string): boolean {
   let rest: string | null = command.trim();
-  if (/^&\s*\S/u.test(rest)) return true;
+  if (/^&(?!>)\s*\S/u.test(rest)) return true;
   for (let segment = 0; rest && segment < MAX_COMMAND_SEGMENTS; segment += 1) {
     const { firstCommand, remainingCommand } = splitFirstShellCommand(rest);
     const statement = firstCommand.trim();

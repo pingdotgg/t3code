@@ -59,6 +59,7 @@ import {
   type EnvironmentPullRequestListEntry,
   pullRequestListInput,
   pullRequestListKey,
+  pullRequestListNotices,
 } from "./pullRequestList.ts";
 import { PullRequestListFilters, usePullRequestListFilters } from "./PullRequestListFilters.tsx";
 import {
@@ -356,10 +357,11 @@ export function PullRequestsScreen() {
     ],
   );
   const notices = useMemo(
-    () => [
-      ...(list.loadMoreError === null && listing !== null ? list.failures : []),
-      ...(listing?.errors.map((error) => error.message) ?? []),
-    ],
+    () =>
+      pullRequestListNotices(
+        list.loadMoreError === null && listing !== null ? list.failures : [],
+        listing?.errors ?? [],
+      ),
     [list.failures, list.loadMoreError, listing],
   );
 
