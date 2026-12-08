@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -14,6 +15,7 @@ import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
+  TerminalNotReusableError,
   type EnvironmentId,
   type ProjectScript,
   type ScopedThreadRef,
@@ -37,7 +39,7 @@ import { resolveDiscoveredServerUrl } from "../../browser/browserTargetResolver"
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { cycleThreadTerminal } from "../../lib/cycleThreadTerminal";
 import { confirmTerminalClose } from "../../lib/terminalCloseConfirm";
-import { findReusableProjectScriptTerminal } from "../../lib/projectScriptTerminal";
+import { reusableProjectScriptTerminals } from "../../lib/projectScriptTerminal";
 import { closingTerminalIds } from "../terminal/closingTerminals";
 import { type TerminalContextSelection } from "../../lib/terminalContext";
 import {
@@ -56,6 +58,7 @@ import { previewEnvironment } from "../../state/preview";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
+const isTerminalNotReusable = Schema.is(TerminalNotReusableError);
 const SCRIPT_TERMINAL_COLS = 120;
 const SCRIPT_TERMINAL_ROWS = 30;
 
@@ -224,13 +227,13 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       });
     }
     const targetCwd = options?.cwd ?? gitCwd ?? activeProject.workspaceRoot;
-    const reusableTerminalId =
+    const reusableTerminalIds =
       script.stopOnSettle ||
       options?.preferNewTerminal ||
       !canReuseTerminal ||
       !readEnvironmentScope(environmentId, AuthTerminalReadScope)
-        ? null
-        : findReusableProjectScriptTerminal({
+        ? []
+        : reusableProjectScriptTerminals({
             // Server sessions cover drawer terminals this client has not opened yet, such as one
             // another window started; the helper drops panel-owned and setup-script shells.
             drawerTerminalIds: [
@@ -252,40 +255,55 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       return;
     }
 
-    const launched = terminalActions.launchTerminal({
-      // The drawer opens with the target already placed: opening it empty would claim
-      // DEFAULT_THREAD_TERMINAL_ID, which a right-panel terminal may already own.
-      place: (terminalId) =>
-        reusableTerminalId === null
-          ? storeNewTerminal(activeThreadRef, terminalId)
-          : storeEnsureTerminal(activeThreadRef, terminalId, { open: true }),
-      ...(reusableTerminalId === null
-        ? { size: { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS } }
-        : { terminalId: reusableTerminalId }),
-      location: { cwd: targetCwd, worktreePath: targetWorktreePath },
-      stopOnSettle: script.stopOnSettle ?? false,
-      ...(options?.env ? { extraEnv: options.env } : {}),
-    });
-    if (!launched) return;
-    const targetTerminalId = launched.terminalId;
-    focusTerminal(activeThreadRef, targetTerminalId);
-    const openResult = await launched.result;
-    if (openResult._tag === "Failure") {
-      if (!isAtomCommandInterrupted(openResult)) {
-        const error = squashAtomCommandFailure(openResult);
-        setThreadError(
-          activeThreadId,
-          thrownErrorMessage(error, m) ?? m(msg`Failed to run script "${{ name: script.name }}".`),
-        );
+    let targetTerminalId: string | undefined;
+    for (const reusableTerminalId of [...reusableTerminalIds, null]) {
+      const launched = terminalActions.launchTerminal({
+        // The drawer opens with the target already placed: opening it empty would claim
+        // DEFAULT_THREAD_TERMINAL_ID, which a right-panel terminal may already own. A reused
+        // terminal is placed once the server hands its shell over, so a refused one stays put.
+        place: (terminalId) => {
+          if (reusableTerminalId === null) storeNewTerminal(activeThreadRef, terminalId);
+        },
+        ...(reusableTerminalId === null
+          ? { size: { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS } }
+          : { terminalId: reusableTerminalId, projectScript: true }),
+        location: { cwd: targetCwd, worktreePath: targetWorktreePath },
+        stopOnSettle: script.stopOnSettle ?? false,
+        ...(options?.env ? { extraEnv: options.env } : {}),
+      });
+      if (!launched) return;
+      if (reusableTerminalId === null) focusTerminal(activeThreadRef, launched.terminalId);
+      const openResult = await launched.result;
+      const error =
+        openResult._tag === "Failure" && !isAtomCommandInterrupted(openResult)
+          ? squashAtomCommandFailure(openResult)
+          : undefined;
+      if (reusableTerminalId !== null) {
+        if (isTerminalNotReusable(error)) continue;
+        storeEnsureTerminal(activeThreadRef, reusableTerminalId, { open: true });
+        focusTerminal(activeThreadRef, reusableTerminalId);
       }
-      return;
+      if (openResult._tag === "Failure") {
+        if (error !== undefined) {
+          setThreadError(
+            activeThreadId,
+            thrownErrorMessage(error, m) ??
+              m(msg`Failed to run script "${{ name: script.name }}".`),
+          );
+        }
+        return;
+      }
+      targetTerminalId = launched.terminalId;
+      break;
     }
+    if (targetTerminalId === undefined) return;
 
     const writeResult = await terminalActions.writeToTerminal(
       targetTerminalId,
       options?.shellHistory === "preserve"
         ? `${script.command}\r`
         : projectScriptTerminalInput(script.command),
+      { projectScript: true },
     );
     if (!writeResult) return;
     if (writeResult._tag === "Failure") {

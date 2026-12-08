@@ -254,6 +254,9 @@ export const TerminalOpenInput = Schema.Struct({
   env: Schema.optional(TerminalEnvSchema),
   providerInstanceId: Schema.optional(ProviderInstanceId),
   stopOnSettle: Schema.optional(Schema.Boolean),
+  // A project action wants this live shell: fail with TerminalNotReusableError when someone
+  // typed into it or it left its launch directory. Older servers ignore it and reuse the shell.
+  projectScript: Schema.optional(Schema.Boolean),
 });
 export type TerminalOpenInput = typeof TerminalOpenInput.Type;
 
@@ -301,6 +304,8 @@ export const TerminalWriteInput = Schema.Struct({
   // A renderer's answer to a terminal query (DA, DSR, DECRQM). Every attached renderer
   // answers, so the server passes on one viewer's replies; older servers ignore it.
   reply: Schema.optionalKey(Schema.Boolean),
+  // A project action's command, which leaves its shell reusable by the next action.
+  projectScript: Schema.optionalKey(Schema.Boolean),
   // Reject the write if the process that owns the paste has gone.
   expectedPid: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 }).check(
@@ -642,6 +647,18 @@ export class TerminalProcessChangedError extends Schema.TaggedError<TerminalProc
   {},
 ) {}
 
+export class TerminalNotReusableError extends Schema.TaggedError<TerminalNotReusableError>()(
+  "TerminalNotReusableError",
+  {
+    threadId: Schema.String,
+    terminalId: Schema.String,
+  },
+) {
+  override get message() {
+    return `Terminal is in use for thread: ${this.threadId}, terminal: ${this.terminalId}`;
+  }
+}
+
 export const TerminalError = Schema.Union([
   TerminalCwdError,
   TerminalHistoryError,
@@ -650,6 +667,7 @@ export const TerminalError = Schema.Union([
   TerminalProviderEnvironmentError,
   TerminalNotRunningError,
   TerminalProcessChangedError,
+  TerminalNotReusableError,
   TerminalWriteError,
   TerminalResizeError,
 ]);

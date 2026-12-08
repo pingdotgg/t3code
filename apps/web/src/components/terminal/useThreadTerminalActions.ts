@@ -91,6 +91,8 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     readonly extraEnv?: Record<string, string>;
     readonly stopOnSettle?: boolean;
     readonly size?: { readonly cols: number; readonly rows: number };
+    /** Reuse the live shell only if a project action can; the open fails otherwise. */
+    readonly projectScript?: boolean;
   }) => {
     if (!threadRef || !canWrite() || !project) return null;
     const location = input.location ?? defaultLaunchLocation();
@@ -111,6 +113,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         }),
         ...input.size,
         ...(input.stopOnSettle !== undefined ? { stopOnSettle: input.stopOnSettle } : {}),
+        ...(input.projectScript ? { projectScript: true } : {}),
       },
     });
     return { terminalId, result };
@@ -136,11 +139,20 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     });
   };
 
-  const writeToTerminal = (terminalId: string, data: string) => {
+  const writeToTerminal = (
+    terminalId: string,
+    data: string,
+    options?: { readonly projectScript?: boolean },
+  ) => {
     if (!threadRef || !canWrite()) return null;
     return writeTerminal({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, terminalId, data },
+      input: {
+        threadId: threadRef.threadId,
+        terminalId,
+        data,
+        ...(options?.projectScript ? { projectScript: true } : {}),
+      },
     });
   };
 

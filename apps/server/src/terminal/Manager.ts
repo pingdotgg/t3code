@@ -19,6 +19,7 @@ import {
   TerminalCwdStatError,
   TerminalError,
   TerminalHistoryError,
+  TerminalNotReusableError,
   TerminalNotRunningError,
   TerminalProcessChangedError,
   TerminalProviderInstanceNotFoundError,
@@ -2021,6 +2022,7 @@ interface TerminalManagerOptions {
   >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
+  shellCwd?: (terminalPid: number) => Effect.Effect<string | null>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -2283,6 +2285,44 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }),
               Effect.orElseSucceed(() => undefined),
             ));
+  // Null where the directory cannot be read: Windows has no supported way to ask, and
+  // PowerShell's location is not its process directory anyway.
+  const shellCwd =
+    options.shellCwd ??
+    ((terminalPid: number) =>
+      platform === "linux"
+        ? fileSystem.readLink(`/proc/${terminalPid}/cwd`).pipe(Effect.orElseSucceed(() => null))
+        : platform === "darwin"
+          ? processRunner
+              .run({
+                command: "lsof",
+                args: ["-a", "-d", "cwd", "-p", String(terminalPid), "-Fn"],
+                timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+                timeoutBehavior: "timedOutResult",
+              })
+              .pipe(
+                Effect.map((result) =>
+                  result.code === 0 && !result.timedOut
+                    ? (/^n(.+)$/m.exec(result.stdout)?.[1] ?? null)
+                    : null,
+                ),
+                Effect.orElseSucceed(() => null),
+              )
+          : Effect.succeed(null));
+  // Shells that received input no project action wrote. Without shell integration the prompt
+  // cannot be read, so such a shell may hold an unsubmitted line or have changed directory.
+  const typedIntoShells = new WeakSet<PtyAdapter.PtyProcess>();
+  const hasLeftLaunchDirectory = Effect.fn("terminal.hasLeftLaunchDirectory")(function* (
+    session: TerminalSessionState,
+    process: PtyAdapter.PtyProcess,
+  ) {
+    const current = yield* shellCwd(process.pid);
+    if (current === null) return false;
+    const launch = yield* fileSystem
+      .realPath(session.cwd)
+      .pipe(Effect.orElseSucceed(() => session.cwd));
+    return current !== launch;
+  });
   const customSubprocessInspector = options.subprocessInspector;
   const acquireSubprocessInspector = (
     fallbackTimeout: Duration.Input,
@@ -3992,7 +4032,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
 
     const liveSession = existing;
-    if (input.stopOnSettle !== undefined) liveSession.stopOnSettle = input.stopOnSettle;
     const nextRuntimeEnv = normalizedRuntimeEnv(input.env);
     const nextRuntimeUnsetEnv = normalizedRuntimeUnsetEnv(input.unsetEnv, platform);
     const currentRuntimeEnv = liveSession.runtimeEnv;
@@ -4007,6 +4046,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       liveSession.cwd !== input.cwd ||
       runtimeEnvChanged ||
       liveSession.worktreePath !== nextWorktreePath;
+
+    // A project action takes over a live shell only when it would start where a new one would.
+    // Otherwise the caller opens another terminal, and this shell keeps its state and scrollback.
+    if (input.projectScript && liveSession.process && liveSession.status === "running") {
+      if (
+        typedIntoShells.has(liveSession.process) ||
+        (!launchContextChanged && (yield* hasLeftLaunchDirectory(liveSession, liveSession.process)))
+      ) {
+        return yield* new TerminalNotReusableError({ threadId: input.threadId, terminalId });
+      }
+    }
+    if (input.stopOnSettle !== undefined) liveSession.stopOnSettle = input.stopOnSettle;
 
     if (launchContextChanged) {
       yield* stopProcess(liveSession);
@@ -4568,6 +4619,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
     if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
+    // Focus reports arrive as input whenever a viewer's focus changes (ConPTY always asks for them).
+    if (!input.reply && !input.projectScript && !/^(?:\x1b\[[IO])*$/.test(input.data)) {
+      typedIntoShells.add(process);
+    }
     // Every viewer's emulator answers the queries it was handed, and native mobile replies are
     // unmarked writes, so any write retires them; a viewer that missed them must not answer again.
     const delivered =
