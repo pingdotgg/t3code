@@ -13,6 +13,7 @@ import {
   mergeEnvironmentPullRequestPages,
   nextPullRequestListInput,
   PR_LIST_PAGE_SIZE,
+  pullRequestListCoveredRepositories,
   pullRequestListHead,
   pullRequestListInput,
   scopedPullRequestListKey,
@@ -214,5 +215,82 @@ describe("mobile PR scan and filters", () => {
     expect(pick(new Set(["server"]))).toEqual(["server"]);
     expect(pick(new Set(["laptop", "server"]))).toEqual(["laptop"]);
     expect(pick(new Set())).toEqual(["laptop"]);
+
+    // Drops stale offline rows for shared repositories answered by a connected environment, while
+    // keeping offline rows when the repository failed (even with a second checkout on that host)
+    // or exists only on the offline environment.
+    const connected = new Set(["desktop"]);
+    const covered = pullRequestListCoveredRepositories(
+      [
+        {
+          environmentId: "desktop",
+          head: {
+            providers: [
+              {
+                host: "github.com",
+                kind: SourceControlProviderKind.make("github"),
+                searchesOnHost: true,
+                projectCount: 3,
+                configured: true,
+                detail: null,
+              },
+            ],
+            errors: [
+              {
+                projectId: "desktop-errored-1" as PullRequestListEntry["projectId"],
+                projectTitle: "Errored",
+                message: "Rate limited",
+              },
+            ],
+          },
+        },
+      ],
+      [
+        {
+          id: "desktop-shared",
+          environmentId: "desktop",
+          repositoryIdentity: { canonicalKey: "github.com/org/shared" },
+        },
+        {
+          id: "desktop-errored-1",
+          environmentId: "desktop",
+          repositoryIdentity: { canonicalKey: "github.com/org/errored" },
+        },
+        {
+          id: "desktop-errored-2",
+          environmentId: "desktop",
+          repositoryIdentity: { canonicalKey: "github.com/org/errored" },
+        },
+        {
+          id: "laptop-only",
+          environmentId: "laptop",
+          repositoryIdentity: { canonicalKey: "github.com/org/only-laptop" },
+        },
+      ],
+      connected,
+    );
+    const mixedRows = [
+      { ...entry(1, { repository: "org/shared" }), environmentId: "desktop" },
+      { ...entry(2, { repository: "org/shared" }), environmentId: "laptop" },
+      { ...entry(3, { repository: "org/errored" }), environmentId: "laptop" },
+      { ...entry(4, { repository: "org/only-laptop" }), environmentId: "laptop" },
+    ];
+    expect(
+      filterPullRequestList(
+        mixedRows,
+        DEFAULT_PR_LIST_CONTROLS,
+        {},
+        "",
+        new Set(),
+        connected,
+        covered,
+      )
+        .map((row) => [row.number, row.environmentId])
+        .sort((a, b) => Number(a[0]) - Number(b[0])),
+    ).toEqual([
+      [1, "desktop"],
+      [3, "laptop"],
+      [4, "laptop"],
+    ]);
   });
 });

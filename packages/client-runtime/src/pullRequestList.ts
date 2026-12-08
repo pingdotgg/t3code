@@ -172,6 +172,62 @@ export function pullRequestLabelColor(color: string | null) {
   return hex && /^[\da-f]{6}$/i.test(hex) ? `#${hex}` : null;
 }
 
+export interface PullRequestListAnsweredHead {
+  readonly environmentId: string;
+  readonly projectId?: string | undefined;
+  readonly projectIds?: readonly string[] | undefined;
+  readonly head: Pick<PullRequestListResult, "errors" | "providers">;
+}
+
+/**
+ * Lowercased `host/repository` keys that a connected environment listed without error on a
+ * configured provider, so an offline environment's cached rows do not keep closed or merged pull
+ * requests in the list for those repositories.
+ */
+export function pullRequestListCoveredRepositories(
+  answeredHeads: readonly PullRequestListAnsweredHead[],
+  projects: readonly {
+    readonly id: string;
+    readonly environmentId: string;
+    readonly isScratch?: true;
+    readonly repositoryIdentity?: { readonly canonicalKey?: string | null } | null;
+  }[],
+  connectedEnvironmentIds: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const covered = new Set<string>();
+  for (const source of answeredHeads) {
+    if (!connectedEnvironmentIds.has(source.environmentId)) continue;
+    const failedProjectIds = new Set<string>(source.head.errors.map((error) => error.projectId));
+    // The server reads each repository once through the first project that holds it, so an error
+    // carries only that project's id; suppress coverage for every checkout of that repository.
+    const failedCanonicalKeys = new Set<string>();
+    for (const project of projects) {
+      if (project.environmentId !== source.environmentId || !failedProjectIds.has(project.id))
+        continue;
+      const canonicalKey = project.repositoryIdentity?.canonicalKey?.toLowerCase();
+      if (canonicalKey) failedCanonicalKeys.add(canonicalKey);
+    }
+    for (const project of projects) {
+      if (project.isScratch || project.environmentId !== source.environmentId) continue;
+      if (source.projectId !== undefined && project.id !== source.projectId) continue;
+      if (source.projectIds !== undefined && !source.projectIds.includes(project.id)) continue;
+      if (failedProjectIds.has(project.id)) continue;
+      const canonicalKey = project.repositoryIdentity?.canonicalKey?.toLowerCase();
+      if (!canonicalKey || failedCanonicalKeys.has(canonicalKey)) continue;
+      const slash = canonicalKey.indexOf("/");
+      if (slash <= 0) continue;
+      const keyHost = canonicalKey.slice(0, slash);
+      const repoPath = canonicalKey.slice(slash + 1);
+      const provider =
+        source.head.providers.find((item) => item.projectIds?.some((id) => id === project.id)) ??
+        source.head.providers.find((item) => item.host.toLowerCase() === keyHost);
+      if (!provider?.configured) continue;
+      covered.add(`${provider.host.toLowerCase()}/${repoPath}`);
+    }
+  }
+  return covered;
+}
+
 export function filterPullRequestList<
   Entry extends PullRequestListEntry & { environmentId?: string },
 >(
@@ -181,6 +237,7 @@ export function filterPullRequestList<
   query: string,
   localSearchHosts: ReadonlySet<string>,
   connectedEnvironmentIds?: ReadonlySet<string>,
+  coveredRepositories?: ReadonlySet<string>,
 ) {
   const normalize = (value: string) => value.toLowerCase();
   const parsed = parsePullRequestQuery(query);
@@ -227,6 +284,13 @@ export function filterPullRequestList<
     (entry.environmentId !== undefined && connectedEnvironmentIds.has(entry.environmentId));
   const unique = new Map<string, Entry>();
   for (const entry of filtered) {
+    if (
+      coveredRepositories &&
+      !reachable(entry) &&
+      coveredRepositories.has(`${entry.host}/${entry.repository}`.toLowerCase())
+    ) {
+      continue;
+    }
     const key = pullRequestListKey(entry);
     const held = unique.get(key);
     if (!held || (!reachable(held) && reachable(entry))) unique.set(key, entry);
