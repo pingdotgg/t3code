@@ -324,12 +324,18 @@ export function readAloudSpeech(
       for (let index = lineStart; index < lineEnd; index++) {
         const character = run.text.charAt(index);
         const space = SPACE.test(character);
-        if (space && line.text.endsWith(" ")) continue;
+        if (space && line.text.endsWith(" ")) {
+          // A space the reply has after padding is its own, so it keeps the place.
+          const source = run.sources[index] ?? ADDED;
+          if (source !== ADDED) line.sources[line.sources.length - 1] = source;
+          continue;
+        }
         // Words put in for an emoji or address are padded with spaces; none goes before a comma.
         // A space the reply itself has before the mark stays, as in `a ? b` or `a&nbsp;? b`, so
         // each word is one it shows.
         const next = index + 1 < lineEnd ? run.text.charAt(index + 1) : " ";
-        const ownSpace = line.sources.at(-1) !== ADDED;
+        // A space after a mark, as between table cells, is no padding.
+        const ownSpace = line.sources.at(-1) !== ADDED || PAUSE.test(line.text.at(-2) ?? "");
         if (PAUSE.test(character) && SPACE.test(next) && line.text.endsWith(" ") && !ownSpace) {
           line.text = line.text.slice(0, -1);
           line.sources.pop();
