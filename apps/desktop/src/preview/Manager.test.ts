@@ -1,3 +1,5 @@
+import * as NodeEvents from "node:events";
+
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -31,6 +33,7 @@ import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
+import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
 
 describe("previewWindowOpenAction", () => {
   const details = (overrides: {
@@ -2119,6 +2122,62 @@ describe("PreviewManager", () => {
         yield* Effect.yieldNow;
         expect(pick.pollUnsafe()).toBeDefined();
         expect(yield* Fiber.join(pick)).toBeNull();
+      }),
+    ),
+  );
+
+  effectIt.effect("keeps an annotation open across a same-document navigation", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = new NodeEvents.EventEmitter();
+        const ipc = new NodeEvents.EventEmitter();
+        const started = yield* Deferred.make<void>();
+        const capturePage = async () => ({
+          ...makeStillImage(),
+          getSize: () => ({ width: 0, height: 0 }),
+        });
+        fromId.mockReturnValue(
+          Object.assign(makeTestPreviewWebContents(capturePage), {
+            on: guest.on.bind(guest),
+            once: guest.once.bind(guest),
+            off: guest.off.bind(guest),
+            ipc,
+            isFocused: () => true,
+            send: (channel: string) => {
+              if (channel === START_PICK_CHANNEL) Deferred.doneUnsafe(started, Effect.void);
+            },
+          }),
+        );
+        yield* manager.createTab("tab_1");
+        yield* manager.registerWebview("tab_1", 42);
+        const pick = yield* manager.pickElement("tab_1").pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+
+        const url = "https://example.com/#details";
+        guest.emit("did-start-navigation", { url, isMainFrame: true, isSameDocument: true });
+        yield* Effect.yieldNow;
+        expect(pick.pollUnsafe()).toBeUndefined();
+
+        const rect = { x: 10, y: 10, width: 100, height: 80 };
+        ipc.emit(
+          ELEMENT_PICKED_CHANNEL,
+          {},
+          {
+            id: "annotation_1",
+            pageUrl: url,
+            pageTitle: "Example",
+            comment: "Check this section",
+            elements: [],
+            regions: [{ id: "region_1", rect }],
+            strokes: [],
+            styleChanges: [],
+            screenshot: null,
+            createdAt: "2026-09-05T00:00:00.000Z",
+          } satisfies PreviewAnnotationPayload,
+          rect,
+          "attach",
+        );
+        expect((yield* Fiber.join(pick))?.annotation.comment).toBe("Check this section");
       }),
     ),
   );
