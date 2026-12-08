@@ -102,6 +102,8 @@ const installEnvironment = (parent: NodeJS.ProcessEnv): Record<string, string> =
     ),
   ),
   GIT_TERMINAL_PROMPT: "0",
+  // Git Credential Manager can still open a sign-in window without this.
+  GCM_INTERACTIVE: "never",
 });
 
 export const windowsMcpArgs = (configFile: string): ReadonlyArray<string> => [
@@ -162,7 +164,7 @@ const runStep = Effect.fnUntraced(function* (
   return result.output;
 });
 
-const VENV_HOME = /^home\s*=\s*(.+?)\s*$/m;
+const VENV_HOME = /^home[^\S\r\n]*=[^\S\r\n]*(.+?)[^\S\r\n]*$/m;
 
 /**
  * Installs the pinned fork into `<t3-home>/tools/windows-mcp/<commit>` on first use: a checkout
@@ -194,7 +196,7 @@ export const ensureWindowsMcpInstalled = Effect.fn("DesktopRuntime.ensureInstall
     receipt.value.root === paths.root &&
     (yield* exists(paths.executable)) &&
     venvHome !== undefined &&
-    (yield* exists(venvHome));
+    (yield* exists(path.join(venvHome, "python.exe")));
 
   if (!installed) {
     const git = yield* resolveCommandPath("git");
@@ -273,7 +275,7 @@ export const ensureWindowsMcpInstalled = Effect.fn("DesktopRuntime.ensureInstall
           UV_PROJECT_ENVIRONMENT: paths.environment,
           UV_PYTHON_INSTALL_DIR: paths.pythonDir,
           UV_PYTHON_PREFERENCE: "only-managed",
-          UV_PYTHON_DOWNLOADS: "automatic",
+          UV_PYTHON_DOWNLOADS: "auto",
           UV_CACHE_DIR: paths.uvCacheDir,
         },
         timeout: UV_SYNC_TIMEOUT,
