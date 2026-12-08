@@ -23076,5 +23076,13 @@
   "cae9a2562d292fb2": "Se elimina cuando cierras sesión en T3 Connect o cambias de cuenta.",
   "d26940b4c84bc412": "No se pudo emparejar directamente",
   "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
-  "7fb949a3145125c8": "Emparejando…"
+  "7fb949a3145125c8": "Emparejando…",
+  "d1f5354a78226035": "Este hilo está en su propia ventana",
+  "8f854df0cff4fba4": "Traer de vuelta aquí",
+  "42b160509203f90d": "Mostrar ventana",
+  "4e4aef4304d3d46b": "Volver a la ventana principal",
+  "fdce7a834dd0dc4e": "Abrir en ventana independiente",
+  "3c308ae0ad70a2b1": "Haz clic derecho en un hilo para abrirlo en su propia ventana.",
+  "d5955ff43dc976f4": "Ventanas emergentes de hilos",
+  "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana"
 }
