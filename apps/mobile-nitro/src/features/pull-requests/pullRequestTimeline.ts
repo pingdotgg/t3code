@@ -47,7 +47,9 @@ export function pullRequestActivityEvents(
       key: `discussion:${thread.id}`,
       thread,
     })),
-    ...activity.commits.map((commit) => ({
+    // Commits come oldest first and git keeps times to the second; reversing them keeps
+    // same-second commits newest first through the stable sort below.
+    ...(newestFirst ? [...activity.commits].reverse() : activity.commits).map((commit) => ({
       kind: "commit" as const,
       key: `commit:${commit.oid}`,
       commit,
