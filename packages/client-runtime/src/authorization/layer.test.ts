@@ -27,6 +27,7 @@ import {
   DpopConnectionCredential,
 } from "../connection/catalog.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
+import { isHostCredentialRefusal } from "../connection/errors.ts";
 import { BearerConnectionTarget } from "../connection/model.ts";
 import * as ConnectionProfileStore from "../connection/profileStore.ts";
 import * as ConnectionResolver from "../connection/resolver.ts";
@@ -96,6 +97,18 @@ const authInvalid = () =>
       code: "auth_invalid",
       reason: "invalid_credential",
       traceId: "trace-auth-invalid",
+    },
+    { status: 401 },
+  );
+
+const keyMismatch = () =>
+  Response.json(
+    {
+      _tag: "EnvironmentAuthInvalidError",
+      code: "auth_invalid",
+      reason: "invalid_credential",
+      dpopFailureReason: "key_mismatch",
+      traceId: "trace-key-mismatch",
     },
     { status: 401 },
   );
@@ -404,12 +417,96 @@ describe("RemoteEnvironmentAuthorization", () => {
       expect(Option.getOrThrow(stored)).toMatchObject({
         _tag: "DpopConnectionCredential",
         accessToken: "renewed-direct-token",
+        dpopThumbprint: "thumbprint-1",
       });
       expect((yield* Ref.get(harness.proofInputs)).map((proof) => proof.url)).toEqual([
         `${ENDPOINT.httpBaseUrl}/oauth/token`,
         `${ENDPOINT.httpBaseUrl}/api/auth/websocket-ticket/rpc`,
         `${ENDPOINT.httpBaseUrl}/ws`,
       ]);
+    }),
+  );
+
+  it.effect.each([
+    { name: "a live token's ticket", expiresAtEpochMs: Number.MAX_SAFE_INTEGER },
+    { name: "an expired token's renewal", expiresAtEpochMs: 0 },
+  ] as const)(
+    "asks to pair again when the host refuses $name for a key this device lost",
+    ({ expiresAtEpochMs }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          responses: [keyMismatch()],
+          descriptor: DESCRIPTOR,
+          // Saved before credentials recorded their key.
+          credentials: [
+            [
+              "direct-1",
+              new DpopConnectionCredential({ accessToken: "old-key-token", expiresAtEpochMs }),
+            ],
+          ],
+        });
+
+        const failure = yield* Effect.gen(function* () {
+          const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+          return yield* remote
+            .authorizeDirectDpop({
+              expectedEnvironmentId: ENVIRONMENT_ID,
+              connectionId: "direct-1",
+              httpBaseUrl: ENDPOINT.httpBaseUrl,
+              wsBaseUrl: ENDPOINT.wsBaseUrl,
+            })
+            .pipe(Effect.flip);
+        }).pipe(Effect.provide(harness.layer));
+
+        expect(failure).toMatchObject({
+          _tag: "ConnectionBlockedError",
+          reason: "authentication",
+          hop: "server",
+        });
+        expect(isHostCredentialRefusal(failure)).toBe(true);
+        expect(failure.message).toContain("Pair it again");
+        // Renewal cannot fix a key mismatch, so it is not attempted after the refused ticket.
+        expect(yield* Ref.get(harness.proofInputs)).toHaveLength(1);
+      }),
+  );
+
+  it.effect("asks to pair again when the saved direct token is bound to a lost device key", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        responses: [],
+        descriptor: DESCRIPTOR,
+        credentials: [
+          [
+            "direct-1",
+            new DpopConnectionCredential({
+              accessToken: "old-key-token",
+              expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+              dpopThumbprint: "thumbprint-0",
+            }),
+          ],
+        ],
+      });
+
+      const failure = yield* Effect.gen(function* () {
+        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+        return yield* remote
+          .authorizeDirectDpop({
+            expectedEnvironmentId: ENVIRONMENT_ID,
+            connectionId: "direct-1",
+            httpBaseUrl: ENDPOINT.httpBaseUrl,
+            wsBaseUrl: ENDPOINT.wsBaseUrl,
+          })
+          .pipe(Effect.flip);
+      }).pipe(Effect.provide(harness.layer));
+
+      expect(failure).toMatchObject({
+        _tag: "ConnectionBlockedError",
+        reason: "authentication",
+        hop: "server",
+      });
+      expect(isHostCredentialRefusal(failure)).toBe(true);
+      expect(failure.message).toContain("Pair it again");
+      expect(yield* Ref.get(harness.proofInputs)).toEqual([]);
     }),
   );
 

@@ -76,6 +76,8 @@ export class DpopConnectionCredential extends Schema.TaggedClass<DpopConnectionC
   {
     accessToken: Schema.String,
     expiresAtEpochMs: Schema.Number,
+    /** The key the token is bound to. Credentials saved by older clients omit it until renewed. */
+    dpopThumbprint: Schema.optionalKey(Schema.String),
   },
 ) {}
 

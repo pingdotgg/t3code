@@ -1136,7 +1136,9 @@ export const make = Effect.gen(function* () {
         Effect.mapError((cause) =>
           isServerAuthCredentialError(cause) || isServerAuthInternalError(cause)
             ? cause
-            : toSessionVerificationError(cause),
+            : cause._tag === "SessionTokenNotRenewableError" && cause.proofKeyMismatch === true
+              ? new ServerAuthInvalidCredentialError({ cause, dpopFailureReason: "key_mismatch" })
+              : toSessionVerificationError(cause),
         ),
       );
     return yield* toAccessTokenResult(session);

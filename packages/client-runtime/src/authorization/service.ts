@@ -19,6 +19,7 @@ import {
 } from "./remote.ts";
 import {
   credentialMissingError,
+  dpopKeyChangedError,
   environmentMismatchError,
   mapManagedRelayError,
   mapRemoteDpopEnvironmentError,
@@ -591,6 +592,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           return yield* credentialMissingError(connection.connectionId);
         }
         const current = stored.value;
+        const thumbprint = yield* signer.thumbprint.pipe(
+          Effect.mapError(proofError(msg("Could not load the environment authorization key."))),
+        );
+        if (current.dpopThumbprint !== undefined && current.dpopThumbprint !== thumbprint) {
+          return yield* dpopKeyChangedError();
+        }
         const now = yield* Clock.currentTimeMillis;
         if (
           current.accessToken !== rejectedAccessToken &&
@@ -621,6 +628,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         const renewed = new DpopConnectionCredential({
           accessToken: access.access_token,
           expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
+          dpopThumbprint: thumbprint,
         });
         yield* credentials.put(connection.connectionId, renewed);
         return renewed;
@@ -668,7 +676,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       let credential = yield* directDpopToken(connection);
       let socket = yield* openSocket(credential);
       // A token the host refuses before its expiry, such as after a clock jump, renews once.
-      if (Result.isFailure(socket) && socket.failure._tag === "EnvironmentAuthInvalidError") {
+      // Renewal cannot help a token bound to a key this device no longer has.
+      if (
+        Result.isFailure(socket) &&
+        socket.failure._tag === "EnvironmentAuthInvalidError" &&
+        socket.failure.dpopFailureReason !== "key_mismatch"
+      ) {
         credential = yield* directDpopToken(connection, credential.accessToken);
         socket = yield* openSocket(credential);
       }

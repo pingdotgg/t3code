@@ -7261,6 +7261,7 @@
     ["connectionId"],
     " ne sont pas disponibles."
   ],
+  "ef7fd711edae9753": "La clé de sécurité de cet appareil a changé depuis son appairage, sa connexion enregistrée ne fonctionne donc plus. Appairez-le à nouveau avec un nouveau lien d'appairage de l'environnement.",
   "14c3786a3f156c23": [
     "Cette adresse exécute désormais une autre installation de T3 Code (",
     ["actual"],

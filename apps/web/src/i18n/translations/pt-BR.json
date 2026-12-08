@@ -2814,6 +2814,7 @@
   "1a0b465bc6ae14a6": [["host"], " não respondeu em nenhuma rota salva."],
   "f5ab5f07f6647836": ["O perfil de conexão ", ["connectionId"], " não está disponível."],
   "1b71a62f4551088c": ["A credencial de conexão ", ["connectionId"], " não está disponível."],
+  "ef7fd711edae9753": "A chave de segurança deste dispositivo mudou desde o pareamento, então o login salvo não funciona mais. Pareie-o novamente com um novo link de pareamento do ambiente.",
   "14c3786a3f156c23": [
     "Este endereço agora executa outra instalação do T3 Code (",
     ["actual"],
