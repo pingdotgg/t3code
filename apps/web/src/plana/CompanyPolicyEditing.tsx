@@ -30,7 +30,7 @@ import {
 // Clerk's built-in admin role; the policy service requires it in the token.
 const CLERK_ORG_ADMIN_ROLE = "org:admin";
 
-export interface AdminOrganization {
+interface AdminOrganization {
   readonly id: string;
   readonly name: string;
 }
@@ -63,7 +63,7 @@ export function useCompanyPolicy(): CompanyPolicyController {
   return controller;
 }
 
-export function isCompanyPolicyDirty(session: CompanyPolicySession): boolean {
+function isCompanyPolicyDirty(session: CompanyPolicySession): boolean {
   return JSON.stringify(session.document) !== JSON.stringify(session.saved.document);
 }
 

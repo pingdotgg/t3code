@@ -10,7 +10,7 @@ import {
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-export type ManagedSettingScope = "server" | "client";
+type ManagedSettingScope = "server" | "client";
 
 /** A top-level setting a policy manages: `settings.<key>` or `clientSettings.<key>`. */
 export interface ManagedSettingRef {
