@@ -50,6 +50,18 @@ describe("injectHtmlRenderBootstrap", () => {
     expect(injected.match(/name="viewport"/g)).toHaveLength(1);
     expect(injected.endsWith("<p>hi</p>")).toBe(true);
   });
+
+  it.each(["<!-->", "<!--->", "<!-- x --!>"])(
+    "finds the head and viewport after the comment %s",
+    (comment) => {
+      const html = `${comment}<html><head><meta name="viewport" content="width=1"></head><body><!-- --></body></html>`;
+      const injected = injectHtmlRenderBootstrap(html);
+      expect(injected.indexOf('<meta charset="utf-8">')).toBe(
+        html.indexOf("<head>") + "<head>".length,
+      );
+      expect(injected.match(/name="viewport"/g)).toHaveLength(1);
+    },
+  );
 });
 
 describe("readHtmlRenderLinkRequest", () => {
