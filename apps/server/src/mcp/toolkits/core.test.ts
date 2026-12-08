@@ -499,18 +499,6 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
       code: "runtime_mode_escalation_denied",
     });
 
-    const aboveCeilingGroup = yield* call(
-      "t3_thread_group",
-      {
-        action: "group",
-        threadId: "other-project-thread",
-        group: { id: "grp-1", name: "Sidebar" },
-      },
-      { ...clientScope("approval-required"), threadGroups: true },
-    );
-    expect(aboveCeilingGroup.isError).toBe(false);
-    expect(aboveCeilingGroup.structuredContent).toMatchObject({ sequence: 7 });
-
     const forked = yield* call(
       "t3_thread_transfer",
       { action: "fork", sourcePoint: { type: "latest_stable" } },

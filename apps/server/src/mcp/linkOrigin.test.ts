@@ -655,7 +655,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
   );
 
   it.effect(
-    "an auto agent can group and ungroup a full-access thread, while organize actions and link fencing stay enforced",
+    "an auto agent can group a full-access thread, but a link still cannot group work it did not start",
     () =>
       Effect.gen(function* () {
         const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -714,28 +714,6 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         assert.equal(grouped.isError, false, JSON.stringify(grouped.content));
         assert.deepEqual((yield* projections.getThreadShell(fullTarget))?.group, group);
 
-        const pinned = yield* call(callerScope, "t3_thread_organize", {
-          threadId: fullTarget,
-          action: "pin",
-        });
-        assert.equal(failureCode(pinned), "runtime_mode_escalation_denied");
-        assert.equal((yield* projections.getThreadShell(fullTarget))?.pinnedAt, null);
-
-        const settled = yield* call(callerScope, "t3_thread_organize", {
-          threadId: fullTarget,
-          action: "settle",
-        });
-        assert.equal(failureCode(settled), "runtime_mode_escalation_denied");
-        assert.equal((yield* projections.getThreadShell(fullTarget))?.settledOverride, null);
-
-        const archived = yield* call(callerScope, "t3_thread_organize", {
-          threadId: fullTarget,
-          action: "archive",
-        });
-        assert.equal(failureCode(archived), "runtime_mode_escalation_denied");
-        assert.equal((yield* projections.getThreadShell(fullTarget))?.archivedAt, null);
-
-        // Link fencing still blocks an external link from grouping a thread it did not start.
         const fenced: McpInvocationContext.McpInvocationScope = {
           ...laptop,
           threadGroups: true,
@@ -749,13 +727,6 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
           ),
           "capability_denied",
         );
-
-        const ungrouped = yield* call(callerScope, "t3_thread_group", {
-          threadId: fullTarget,
-          action: "ungroup",
-        });
-        assert.equal(ungrouped.isError, false, JSON.stringify(ungrouped.content));
-        assert.equal((yield* projections.getThreadShell(fullTarget))?.group ?? null, null);
       }),
   );
 

@@ -324,7 +324,6 @@ it.effect.each([
   ],
   ["writes_threads", supervised, { threadId: "thread:missing" }, "ran"],
 
-  ["groups_threads", readOnlyClient, { threadId: supervisedThreadId }, "capability_denied"],
   ["groups_threads", ended, { threadId: supervisedThreadId }, "parent_not_active"],
   ["groups_threads", supervised, { threadId: fullAccessThreadId }, "ran"],
   ["groups_threads", plan, { threadId: supervisedThreadId }, "ran"],

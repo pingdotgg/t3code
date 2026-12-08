@@ -274,11 +274,8 @@ export const writesThreads = <P, A, E, R>(
     () => writingCaller,
   );
 
-/**
- * Updates sidebar group metadata only (`thread.group.set`), with no execution, terminal,
- * script, or continuation side effects. Keeps active-writer and link-fencing checks while
- * skipping target runtime/interaction mode-escalation limits.
- */
+// Group metadata has no execution side effects, so target modes are not checked.
+// Active-writer and link fencing still apply.
 export const groupsThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
