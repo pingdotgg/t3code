@@ -1057,7 +1057,22 @@ it.effect("a move is refused when neither its provider nor the project default r
         McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
       ),
     );
-    const result = yield* toolkit
+    // Like the service: the workspace step runs only when this import creates the thread.
+    let landed = false;
+    const imports = Layer.mock(ThreadImportService.ThreadImportService)({
+      importThread: (input) => {
+        const result = {
+          threadId: ThreadId.make("thread:import:no-provider"),
+          projectId,
+          created: !landed,
+          runId: null,
+        };
+        return landed || input.workspace === undefined
+          ? Effect.succeed(result)
+          : input.workspace.pipe(Effect.as(result));
+      },
+    });
+    const importThread = toolkit
       .handle("t3_thread_import", {
         source: {
           environmentId: EnvironmentId.make("elsewhere"),
@@ -1076,15 +1091,14 @@ it.effect("a move is refused when neither its provider nor the project default r
         Stream.unwrap,
         Stream.runCollect,
         Effect.provide(
-          Layer.mergeAll(
-            dependencies,
-            Layer.mock(ThreadImportService.ThreadImportService)({}),
-            Layer.mock(HandoffImport.HandoffImport)({}),
-          ),
+          Layer.mergeAll(dependencies, imports, Layer.mock(HandoffImport.HandoffImport)({})),
         ),
       );
     // The source keeps its thread rather than handing it to a side that cannot answer.
-    expect(result.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+    expect((yield* importThread).at(-1)?.result).toMatchObject({ code: "invalid_request" });
+    // A retry of an import that already landed finds that thread, so the source does not reopen.
+    landed = true;
+    expect((yield* importThread).at(-1)?.result).toMatchObject({ projectId, created: false });
   }),
 );
 

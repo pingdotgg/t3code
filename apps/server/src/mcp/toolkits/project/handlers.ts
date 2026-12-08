@@ -665,18 +665,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           Effect.mapError(unavailable),
         );
         // The source's provider may not exist here; its continuation would then fail unseen.
-        const modelSelection = runsHere(providers, settings, input.projectId, input.modelSelection)
+        const fallback = runsHere(providers, settings, input.projectId, input.modelSelection)
           ? input.modelSelection
           : resolveProjectSettings(settings, input.projectId, project).settings
               .defaultModelSelection;
-        if (
-          modelSelection === null ||
-          !runsHere(providers, settings, input.projectId, modelSelection)
-        )
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: `This environment cannot run provider "${input.modelSelection.instanceId}" and the project has no default model it can run. Enable that provider or set a default model there, then move the thread again.`,
-          });
+        const runnable =
+          fallback !== null && runsHere(providers, settings, input.projectId, fallback);
+        const modelSelection = runnable ? fallback : input.modelSelection;
         const { instanceId, options } = modelSelection;
         const workspaceSnapshot = providers
           .find((candidate) => candidate.instanceId === instanceId)
@@ -702,8 +697,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const imports = yield* ThreadImportService.ThreadImportService;
         const handoffs = yield* HandoffImport.HandoffImport;
         const bundle = input.bundle;
-        const workspace =
-          bundle === undefined
+        // Refused only when this import would create the thread: a retry after a lost reply
+        // must still find the thread that landed, or the source reopens its own copy.
+        const workspace = !runnable
+          ? Effect.fail(
+              new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: `This environment cannot run provider "${input.modelSelection.instanceId}" and the project has no default model it can run. Enable that provider or set a default model there, then move the thread again.`,
+              }),
+            )
+          : bundle === undefined
             ? undefined
             : handoffs.applyBundle({
                 projectId: input.projectId,
