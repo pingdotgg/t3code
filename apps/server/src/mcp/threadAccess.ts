@@ -34,9 +34,8 @@ const delegatedTaskPrefix = "thread:delegated-task:";
 
 const launchHash = /^[0-9a-f]{64}$/;
 
-const suggestedThreadId = (threadId: ThreadId) => {
-  if (launchHash.test(threadId)) return ThreadId.make(`mcp:launch:${threadId}`);
-  if (!threadId.startsWith(delegatedTaskPrefix)) return ThreadId.make(`mcp:${threadId}`);
+const encodedDelegatedTaskId = (threadId: ThreadId) => {
+  if (!threadId.startsWith(delegatedTaskPrefix)) return null;
   const rest = threadId.slice(delegatedTaskPrefix.length);
   // encodeURIComponent throws on lone surrogates, which a JSON string can carry.
   if (!rest.isWellFormed()) return null;
@@ -44,11 +43,36 @@ const suggestedThreadId = (threadId: ThreadId) => {
   return encoded === rest ? null : ThreadId.make(`${delegatedTaskPrefix}${encoded}`);
 };
 
+// Reads only: a copied id with raw colons names the stored encoded id; a partly encoded one stays ambiguous.
+export const readableDelegatedTaskId = (threadId: ThreadId) => {
+  const rest = threadId.slice(delegatedTaskPrefix.length);
+  return rest.includes(":") && !rest.includes("%") ? encodedDelegatedTaskId(threadId) : null;
+};
+
+const suggestedThreadId = (threadId: ThreadId) => {
+  if (launchHash.test(threadId)) return ThreadId.make(`mcp:launch:${threadId}`);
+  if (!threadId.startsWith(delegatedTaskPrefix)) return ThreadId.make(`mcp:${threadId}`);
+  return encodedDelegatedTaskId(threadId);
+};
+
+// Attached-thread context ids are the thread id behind a `thread_` kind prefix.
+const attachedThreadContextPrefix = "thread_";
+
 // A pasted link (bare, Markdown, or hosted) names its thread; only this environment's can be read here.
 const candidateThreadIds = (threadId: ThreadId, environmentId: EnvironmentId) => {
   if (!hasThreadLinks(threadId)) {
-    const suggested = suggestedThreadId(threadId);
-    return suggested === null ? [] : [suggested];
+    const ids = [threadId];
+    if (
+      threadId.startsWith(attachedThreadContextPrefix) &&
+      threadId.length > attachedThreadContextPrefix.length
+    ) {
+      ids.push(ThreadId.make(threadId.slice(attachedThreadContextPrefix.length)));
+    }
+    return ids.flatMap((id) => {
+      const suggested = suggestedThreadId(id);
+      const candidates = suggested === null ? [] : [suggested];
+      return id === threadId ? candidates : [id, ...candidates];
+    });
   }
   const link = parseThreadLinkHref(threadId);
   const refs =
@@ -59,7 +83,7 @@ const candidateThreadIds = (threadId: ThreadId, environmentId: EnvironmentId) =>
 };
 
 /**
- * Agents paste bare uuids for `mcp:<uuid>` threads, bare hashes for `mcp:launch:<hash>` threads, unencoded delegated-task ids, and thread links.
+ * Agents paste bare uuids for `mcp:<uuid>` threads, bare hashes for `mcp:launch:<hash>` threads, unencoded delegated-task ids, `thread_` attached-thread context ids, and thread links.
  * The id is never rewritten, so permission checks keyed on it still hold; the miss
  * only names a live thread the caller could read by its full id. Ids from another
  * machine miss here too. The link hint is static: listing links probes peers.
@@ -176,9 +200,21 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
   } satisfies Caller;
 });
 
+// A peer link's approved access, not the caller's own modes, refused a target running above it.
+const refusedByLinkAccess = (
+  client: McpInvocationContext.McpClientCaller | undefined,
+  target: Pick<OrchestrationV2ThreadShell, "runtimeMode">,
+) =>
+  client?.linked === true &&
+  client.access !== "read-only" &&
+  isRuntimeModeAbove(target.runtimeMode, client.access) &&
+  (client.narrowedTo === undefined ||
+    isRuntimeModeAbove(client.narrowedTo.runtimeMode, client.access));
+
 export const assertTargetWithinLimits = (
   limits: CallerLimits,
   target: Pick<OrchestrationV2ThreadShell, "id" | "runtimeMode" | "interactionMode">,
+  client?: McpInvocationContext.McpClientCaller,
 ) =>
   resolveRuntimeMode(limits.runtimeMode, target.runtimeMode).pipe(
     Effect.andThen(resolveInteractionMode(limits.interactionMode, target.interactionMode)),
@@ -187,7 +223,9 @@ export const assertTargetWithinLimits = (
       (error) =>
         new OrchestratorMcpFailure({
           code: error.code,
-          message: `Thread "${target.id}" runs in ${target.runtimeMode}/${target.interactionMode}, above this caller's ${limits.runtimeMode}/${limits.interactionMode} limit. For linked calls, this limit is also capped by the link's approved access. This call does not create an approval request. Have the user act directly in the target thread through an authorized client.`,
+          message: refusedByLinkAccess(client, target)
+            ? `Thread "${target.id}" runs in ${target.runtimeMode}/${target.interactionMode}, above the environment link's approved ${limits.runtimeMode} access, not the caller's own mode. Link the environments again with broader access to allow this. This call does not create an approval request. Have the user act directly in the target thread through an authorized client.`
+            : `Thread "${target.id}" runs in ${target.runtimeMode}/${target.interactionMode}, above this caller's ${limits.runtimeMode}/${limits.interactionMode} limit. For linked calls, this limit is also capped by the link's approved access. This call does not create an approval request. Have the user act directly in the target thread through an authorized client.`,
         }),
     ),
   );
