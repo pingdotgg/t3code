@@ -41,7 +41,9 @@ export function useKanbanReviewRequests(): {
   const refresh = list.refresh;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the source control host, an external system, every few minutes
   useEffect(() => {
-    const timer = window.setInterval(() => refresh(), REFRESH_INTERVAL_MS);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, REFRESH_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [refresh]);
 
