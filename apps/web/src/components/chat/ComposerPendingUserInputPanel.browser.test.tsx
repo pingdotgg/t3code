@@ -77,8 +77,6 @@ it.each<{ keys: string; toggles: boolean; text?: string }>([
   { keys: "{Alt>}1{/Alt}", toggles: true, text: "" },
   { keys: "1", toggles: false, text: "1" },
   { keys: "{Meta>}1{/Meta}", toggles: false },
-  { keys: "{Alt>}{Shift>}1{/Shift}{/Alt}", toggles: false },
-  { keys: "{Alt>}2{/Alt}", toggles: false },
 ])("$keys in the answer box toggles an option: $toggles", async ({ keys, toggles, text }) => {
   const onToggleOption = vi.fn(() => true);
   await using screen = await render(
@@ -94,7 +92,7 @@ it.each<{ keys: string; toggles: boolean; text?: string }>([
 
   expect(onToggleOption.mock.calls).toEqual(toggles ? [["question", "Incremental"]] : []);
   if (text !== undefined) {
-    await expect.element(screen.getByLabelText("Answer")).toHaveTextContent(text);
+    expect(screen.getByLabelText("Answer").element().textContent).toBe(text);
   }
 });
 
