@@ -850,7 +850,6 @@ const make = Effect.gen(function* () {
       // 6. Execute under the per-environment execution lock after re-verifying target identity.
       const result = yield* executionLock.withPermits(1)(
         Effect.gen(function* () {
-          yield* requireDesktopEnabled;
           const unchanged = yield* verifyTargetUnchanged(resolved.verify);
           if (!unchanged) {
             const riskClass = decide({
@@ -892,6 +891,7 @@ const make = Effect.gen(function* () {
             });
           }
 
+          yield* requireDesktopEnabled;
           return yield* runtime
             .callTool({ name: tool, arguments: resolved.rewrittenArgs })
             .pipe(
