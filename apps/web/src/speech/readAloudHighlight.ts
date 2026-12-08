@@ -196,8 +196,12 @@ function paint() {
   const first = locate(text, highlight.block.first);
   const last = locate(text, highlight.block.last);
   const word = highlight.word.cue && locate(text, highlight.word.cue);
+  // Marks set apart after the last word, as in "Prêt ?", are not in its cue; the tint covers them.
+  const tail = last && /^(?:\s*[,.;:!?…])+/.exec(text.value.slice(last.end))?.[0].length;
   const blockRange =
-    first && last && first.start < last.end ? range(text, first.start, last.end) : null;
+    first && last && first.start < last.end
+      ? range(text, first.start, last.end + (tail || 0))
+      : null;
   if (blockRange) addAroundMath(highlights.block, blockRange);
   else {
     const whole = document.createRange();
