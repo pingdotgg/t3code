@@ -410,18 +410,44 @@ it.live("finds indexed whole-word hits past the line preview", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-long-line-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "long.ts"),
-      `${" ".repeat(600)}needle\n${" ".repeat(600)}needleSuffix\n`,
+      [
+        `${" ".repeat(600)}needle`,
+        `${" ".repeat(600)}needleSuffix`,
+        // The preview is cut right after these hits, and inside the é.
+        `${" ".repeat(505)}needle\u00e9`,
+        `${" ".repeat(506)}needle ${"x".repeat(100)}`,
+        // Rust's `\b` takes `²` for a boundary; the JS word check does not.
+        `${" ".repeat(600)}needle²`,
+        "needleé x",
+      ].join("\n"),
     );
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
-    const search = (options: { wholeWord: boolean; useRegex: boolean }) =>
+    const search = (options: { query?: string; wholeWord: boolean; useRegex: boolean }) =>
       searchIndex
         .searchContents({ query: "needle", limit: 10, caseSensitive: true, ...options })
         .pipe(Effect.map((result) => result.matches.map((match) => match.lineNumber)));
 
-    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual([1, 2]);
-    expect(yield* search({ wholeWord: true, useRegex: false })).toEqual([1]);
-    expect(yield* search({ wholeWord: true, useRegex: true })).toEqual([1]);
+    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(yield* search({ wholeWord: true, useRegex: false })).toEqual([1, 4]);
+    expect(yield* search({ wholeWord: true, useRegex: true })).toEqual([1, 4]);
+    // An empty alternative matches beside any space, which must not confirm a long line.
+    expect(yield* search({ query: "needle|^", wholeWord: true, useRegex: true })).toEqual([1, 4]);
+    expect(yield* search({ query: "ne+dle", wholeWord: true, useRegex: true })).toEqual([1, 4]);
+    // The shorter alternative must not hide the whole word that starts with it.
+    const alternatives = yield* searchIndex.searchContents({
+      query: "needle|needleé",
+      limit: 10,
+      caseSensitive: true,
+      wholeWord: true,
+      useRegex: true,
+    });
+    expect(alternatives.matches.map((match) => [match.lineNumber, match.matchRanges])).toEqual([
+      [1, []],
+      [3, []],
+      [4, [{ start: 506, end: 512 }]],
+      [6, [{ start: 0, end: 7 }]],
+    ]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
@@ -488,6 +514,32 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       ["words.md", 151, [{ start: 0, end: 4 }]],
     ]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live(
+  "whole-word regex search finds a word past 100 lines that hold it inside longer words",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-regex-cap-" });
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "words.ts"),
+        `${"getUserName\n".repeat(110)}getUser\n`,
+      );
+
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+      const result = yield* searchIndex.searchContents({
+        query: "get[U]ser",
+        limit: 10,
+        caseSensitive: true,
+        wholeWord: true,
+        useRegex: true,
+      });
+      expect(result.matches.map((match) => [match.lineNumber, match.matchRanges])).toEqual([
+        [111, [{ start: 0, end: 7 }]],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
 it.live("maps fff content match ranges on non-UTF-8 lines", () =>
