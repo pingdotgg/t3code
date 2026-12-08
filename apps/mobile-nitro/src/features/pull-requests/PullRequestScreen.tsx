@@ -254,12 +254,12 @@ const FileRow = memo(function FileRow(props: Rows["file"]) {
             {fileName}
           </Text>
           {directory === "" ? null : (
-            <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
               {directory}
             </Text>
           )}
           {file.previousPath ? (
-            <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
               {m(msg`Renamed from ${{ path: file.previousPath }}`)}
             </Text>
           ) : null}
