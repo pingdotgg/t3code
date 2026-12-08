@@ -52,7 +52,6 @@ const state = vi.hoisted(() => ({
   checkpointDiff: null as Partial<OrchestrationGetTurnDiffResult> | null,
   checkpointDiffReads: 0,
   turnItemDetailReads: 0,
-  checkpointDiffByTurn: null as Map<number | null, Partial<OrchestrationGetTurnDiffResult>> | null,
   editorOpens: [] as string[],
 }));
 
@@ -99,16 +98,9 @@ vi.mock("~/hooks/useTheme", () => ({
   subscribeRenderedAppearance: () => () => {},
 }));
 vi.mock("~/state/queries", () => ({
-  useCheckpointDiff: (
-    target: { toTurnCount: number | null },
-    options?: { readonly enabled?: boolean },
-  ) => {
+  useCheckpointDiff: (_input: unknown, options?: { readonly enabled?: boolean }) => {
     if (options?.enabled) state.checkpointDiffReads += 1;
-    return {
-      data: state.checkpointDiffByTurn?.get(target.toTurnCount) ?? state.checkpointDiff,
-      error: null,
-      isPending: false,
-    };
+    return { data: state.checkpointDiff, error: null, isPending: false };
   },
   useTurnItemDetail: (target: unknown) => {
     if (target !== null) state.turnItemDetailReads += 1;
@@ -233,7 +225,6 @@ function setup(failedBaseRef: string | null) {
   state.checkpointDiff = null;
   state.checkpointDiffReads = 0;
   state.turnItemDetailReads = 0;
-  state.checkpointDiffByTurn = null;
   state.editorOpens = [];
   const patch = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(
     AsyncResult.initial(),
@@ -481,42 +472,6 @@ it("says a turn diff cut off at the server's size limit is incomplete", async ()
   await expect
     .element(screen.getByText("This preview exceeds the size limit. Changes shown are incomplete."))
     .toBeVisible();
-});
-
-it("shows the latest remaining turn after the selected turn was reverted", async () => {
-  using context = setup("origin/orphan");
-  const turn = (runId: string, checkpointTurnCount: number, status: string) => ({
-    runId,
-    checkpointTurnCount,
-    checkpointRef: `ref-${checkpointTurnCount}`,
-    status,
-    files: [],
-    assistantMessageId: null,
-    completedAt: `2026-01-01T00:0${checkpointTurnCount}:00Z`,
-  });
-  const patch = (name: string) => ({
-    diff: `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -0,0 +1 @@\n+line\n`,
-  });
-  // Turn 2 was discarded by "Revert": the server marks its checkpoint stale and keeps the row.
-  state.checkpoints = [turn("run-1", 1, "ready"), turn("run-2", 2, "stale")];
-  state.checkpointDiffByTurn = new Map([
-    [1, patch("kept.txt")],
-    [2, patch("discarded.txt")],
-  ]);
-  useDiffPanelStore.getState().selectTurn(context.threadRef, RunId.make("run-2"));
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
-      </div>
-    </RegistryContext.Provider>,
-  );
-  await expect.element(screen.getByText("kept.txt", { exact: true }).first()).toBeVisible();
-  await expect.element(screen.getByText("discarded.txt", { exact: true })).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Diff scope: Latest turn" }).click();
-  await page.getByRole("menuitem", { name: "Turn", exact: true }).click();
-  await expect.element(page.getByRole("menuitemradio", { name: /Turn 1/ })).toBeVisible();
-  await expect.element(page.getByRole("menuitemradio", { name: /Turn 2/ })).not.toBeInTheDocument();
 });
 
 it("opens a tool call diff expanded and uses the path its agent recorded", async () => {
