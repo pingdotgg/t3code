@@ -1002,6 +1002,19 @@ function ChatsContent() {
     [preferences.threadRowLayout],
   );
   const syncingEnvironmentIds = useAtomValue(staleThreadRowEnvironmentIdsAtom);
+  const groupedThreadRowLayout = useMemo(
+    () =>
+      preferences.groupedThreadRowsUseLayout
+        ? withoutSidebarRowItem(
+            resolveSidebarRowLayout(
+              preferences.groupedThreadRowLayout,
+              MOBILE_DEFAULT_STORED_LAYOUT,
+            ),
+            "terminals",
+          )
+        : null,
+    [preferences.groupedThreadRowsUseLayout, preferences.groupedThreadRowLayout],
+  );
   const contextFor = useCallback(
     (item: ThreadListV2ThreadListItem): ThreadRowContext => {
       const { thread, pinned } = item.item;
@@ -1037,6 +1050,7 @@ function ChatsContent() {
           : undefined,
         searchQuery: rowSearchQuery,
         rowLayout: threadRowLayout,
+        groupedThreadRowLayout,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
         selectionMode,
         multiSelected: selectedThreadKeys?.has(`${environmentId}:${thread.id}`) ?? false,
@@ -1063,6 +1077,7 @@ function ChatsContent() {
       searchMatches,
       rowSearchQuery,
       threadRowLayout,
+      groupedThreadRowLayout,
       selectedThreadKey,
       selectionMode,
       selectedThreadKeys,

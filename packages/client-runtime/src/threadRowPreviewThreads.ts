@@ -1,7 +1,8 @@
 import { presentThreadShell, type EnvironmentProject } from "./state/models.ts";
 import type { EnvironmentThreadShell } from "./state/shell.ts";
+import { groupDifferences } from "./state/threadGroups.ts";
 import {
-  type EnvironmentId,
+  EnvironmentId,
   IssueTrackerKind,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -376,4 +377,21 @@ export function previewThreads(input: {
   };
   const specs = input.random === null ? EXAMPLES : randomSpecs(input.random);
   return specs.map((spec, index) => previewThread(spec, index, context));
+}
+
+const PREVIEW_REMOTE_ENVIRONMENT = EnvironmentId.make("thread-rows-preview-remote");
+
+export function previewThreadGroupDifferences(
+  samples: ReadonlyArray<PreviewThread>,
+  showsEnvironments: boolean,
+) {
+  if (samples.length === 0) return undefined;
+  return groupDifferences(
+    samples.map(({ thread, remote }) =>
+      showsEnvironments && remote
+        ? { ...thread, environmentId: PREVIEW_REMOTE_ENVIRONMENT }
+        : thread,
+    ),
+    (thread) => `${thread.environmentId}:${thread.projectId}`,
+  );
 }

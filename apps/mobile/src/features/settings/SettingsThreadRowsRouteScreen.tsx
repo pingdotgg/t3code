@@ -18,6 +18,7 @@ import {
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
+  previewThreadGroupDifferences,
   previewThreads,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
@@ -32,6 +33,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/time";
@@ -50,6 +52,7 @@ import {
 import { resolveThreadProviderInstance } from "../threads/thread-provider-instance";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ThreadRowLayoutLanes } from "./ThreadRowLayoutLanes";
 
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("thread-rows-sample");
@@ -242,8 +245,11 @@ export function SettingsThreadRowsRouteScreen() {
     random: seed === null ? null : seededPreviewRandom(seed),
   });
 
+  const [rowType, setRowType] = useState<"regular" | "grouped">("regular");
+  const grouped = rowType === "grouped";
+  const layoutKey = grouped ? "groupedThreadRowLayout" : "threadRowLayout";
   const layout = resolveSidebarRowLayout(
-    AsyncResult.isSuccess(preferences) ? (preferences.value.threadRowLayout ?? {}) : {},
+    AsyncResult.isSuccess(preferences) ? (preferences.value[layoutKey] ?? {}) : {},
     MOBILE_DEFAULT_STORED_LAYOUT,
   );
   // The thread list does not track terminals, so the preview leaves them out as the list does.
@@ -252,15 +258,21 @@ export function SettingsThreadRowsRouteScreen() {
   const edit = (change: (current: SidebarRowLayout) => SidebarRowLayout) => {
     void save({
       transform: (current) => ({
-        threadRowLayout: storedSidebarRowLayout(
-          change(
-            resolveSidebarRowLayout(current.threadRowLayout ?? {}, MOBILE_DEFAULT_STORED_LAYOUT),
-          ),
+        ...(grouped ? { groupedThreadRowsUseLayout: true } : {}),
+        [layoutKey]: storedSidebarRowLayout(
+          change(resolveSidebarRowLayout(current[layoutKey] ?? {}, MOBILE_DEFAULT_STORED_LAYOUT)),
           MOBILE_DEFAULT_STORED_LAYOUT,
         ),
       }),
     });
   };
+  const groupedThreadRowsUseLayout =
+    AsyncResult.isSuccess(preferences) && preferences.value.groupedThreadRowsUseLayout === true;
+  const differences = grouped
+    ? previewThreadGroupDifferences(samples, showsEnvironments)
+    : undefined;
+  const outline = differences ? { heading: null, differences } : undefined;
+  const groupedThreadRowLayout = grouped && groupedThreadRowsUseLayout ? rowLayout : null;
   const sameHeight = layout.keepLines.length > 0;
   const formItem = formKey ? findSidebarRowToken(layout, formKey) : null;
   const formToken = formItem?.token;
@@ -277,6 +289,30 @@ export function SettingsThreadRowsRouteScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         scrollEnabled={!dragging}
       >
+        <SegmentedControl
+          options={[
+            { value: "regular", label: gt`Regular threads` },
+            { value: "grouped", label: gt`Grouped threads` },
+          ]}
+          selected={rowType}
+          onSelect={(value) => {
+            if (value === rowType) return;
+            setFormKey(null);
+            setDragging(false);
+            setRowType(value);
+          }}
+        />
+        {grouped ? (
+          <SettingsSection>
+            <SettingsSwitchRow
+              icon="square.grid.2x2"
+              label={gt`Show only differences`}
+              value={!groupedThreadRowsUseLayout}
+              disabled={!ready}
+              onValueChange={(value) => void save({ groupedThreadRowsUseLayout: !value })}
+            />
+          </SettingsSection>
+        ) : null}
         <View className="gap-2">
           <View className="flex-row items-center justify-between gap-2 px-2">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
@@ -365,6 +401,8 @@ export function SettingsThreadRowsRouteScreen() {
                   }
                   environmentMachine={showsEnvironments && sample.remote ? "laptop" : localMachine}
                   rowLayout={rowLayout}
+                  outline={outline}
+                  groupedThreadRowLayout={groupedThreadRowLayout}
                   selected={sample.thread.id === selectedId}
                   showTrailingDivider={index < samples.length - 1}
                   onSelectThread={(selectedThread) =>
@@ -427,6 +465,7 @@ export function SettingsThreadRowsRouteScreen() {
           footer={gt`Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows. A thread's status, such as Working or Done, shows in place of its time. With the time hidden, the status stays at the end of the top line.`}
         >
           <ThreadRowLayoutLanes
+            key={rowType}
             layout={layout}
             disabled={!ready}
             edit={edit}
@@ -461,10 +500,18 @@ export function SettingsThreadRowsRouteScreen() {
             label={gt`Reset to default`}
             tone="text"
             fullWidth
-            disabled={!ready || isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)}
-            onPress={() => {
-              void save({ threadRowLayout: {} });
-            }}
+            disabled={
+              !ready ||
+              (isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT) &&
+                !(grouped && groupedThreadRowsUseLayout))
+            }
+            onPress={() =>
+              void save(
+                grouped
+                  ? { groupedThreadRowLayout: {}, groupedThreadRowsUseLayout: false }
+                  : { threadRowLayout: {} },
+              )
+            }
           />
         </View>
       </ScreenScrollView>

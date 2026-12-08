@@ -1056,6 +1056,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
+  const storedGroupedRowLayout = useClientSettings((settings) =>
+    settings.groupedThreadRowsUseLayout ? settings.groupedThreadRowLayout : null,
+  );
+  const groupedRowLayout =
+    storedGroupedRowLayout === null ? null : resolveSidebarRowLayout(storedGroupedRowLayout);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
@@ -3940,6 +3945,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
+                      const customGroupLayout = outline ? groupedRowLayout : null;
                       const rowVariant = outline
                         ? "outline"
                         : folderRow
@@ -3961,7 +3967,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
-                          showsModelName={outline?.differences.model}
+                          useGroupRowLayout={customGroupLayout !== null}
+                          showsModelName={
+                            customGroupLayout ? undefined : outline?.differences.model
+                          }
                           lastInGroup={outline?.members.at(-1) === thread}
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={
@@ -3971,7 +3980,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : null
                           }
                           activeGroup={outline?.active}
-                          layout={outline?.differences.layout ?? rowLayout}
+                          layout={customGroupLayout ?? outline?.differences.layout ?? rowLayout}
                           navigationParent={
                             outline?.id ??
                             folderRow ??

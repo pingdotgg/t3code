@@ -1072,6 +1072,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
 
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly outline?: ThreadGroupRow | undefined;
+  readonly groupedThreadRowLayout?: SidebarRowLayout | null;
   readonly thread: EnvironmentThreadShell;
   readonly variant: ThreadListV2Variant;
   readonly hasQueuedMessages?: boolean;
@@ -1834,6 +1835,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? primaryAction.swipeHint
       : primaryAction.swipeSnoozeHint;
 
+  const groupLayout = props.outline ? props.groupedThreadRowLayout : null;
+  const differences = groupLayout ? undefined : props.outline?.differences;
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
@@ -1864,10 +1867,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? {
           instance: providerInstance,
           iconUrl: providerIconUrl,
-          nameLabel: props.outline?.differences.model
+          nameLabel: differences?.model
             ? formatModelSlugName(thread.modelSelection.model)
             : providerNameLabel,
-          earlier: props.outline ? [] : providerStack.slice(0, -1),
+          earlier: differences ? [] : providerStack.slice(0, -1),
         }
       : null,
     subagents: thread.runningSubagentCount ?? 0,
@@ -1917,7 +1920,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
-      layout={props.outline?.differences.layout ?? rowLayout}
+      layout={groupLayout ?? differences?.layout ?? rowLayout}
       error={
         showsError
           ? {
