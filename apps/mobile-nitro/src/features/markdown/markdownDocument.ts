@@ -190,12 +190,26 @@ const multilineFileLinks = cached((markdown: string) => {
 export const markdownWithMultilineFileLinks = (markdown: string) =>
   multilineFileLinks(markdown).markdown;
 
+/** Keeps native image destinations associated with their authored callback identity. */
+export const nativeMarkdownDocument = cached((markdown: string) => {
+  const imageHrefByUrl = new Map<string, string>();
+  const text = markdownWithTableBreaks(
+    rewriteImageUrls(
+      markdownWithMultilineFileLinks(splitLeadingBom(markdown)[1]),
+      new Map(),
+      true,
+      (href, url, markdownUrl) => {
+        if (!imageHrefByUrl.has(url)) imageHrefByUrl.set(url, href);
+        if (!imageHrefByUrl.has(markdownUrl)) imageHrefByUrl.set(markdownUrl, href);
+      },
+    ),
+  );
+  return { text, imageHrefByUrl };
+});
+
 /** Both visible and prewarmed documents need paragraph starts for md4c tables. */
-export const markdownForNativeRendering = cached((markdown: string): string =>
-  markdownWithTableBreaks(
-    rewriteImageUrls(markdownWithMultilineFileLinks(splitLeadingBom(markdown)[1]), new Map(), true),
-  ),
-);
+export const markdownForNativeRendering = (markdown: string): string =>
+  nativeMarkdownDocument(markdown).text;
 
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */
 function linkUrls(markdown: string): ReadonlySet<string> {
@@ -765,9 +779,8 @@ function rewriteImageUrls(
   onRewrittenImage?: (href: string, renderedUrl: string, markdownUrl: string) => void,
 ): string {
   const hasHtmlImage = /<img(?=[\s/>])/i.test(markdown);
-  const hasReferences = normalizeForNative && markdown.includes("![") && markdown.includes("]:");
   if (
-    (replacements.size === 0 && !hasReferences && (!normalizeForNative || !hasHtmlImage)) ||
+    (!normalizeForNative && replacements.size === 0) ||
     (!markdown.includes("![") && !hasHtmlImage)
   ) {
     return markdown;
@@ -807,13 +820,16 @@ function rewriteImageUrls(
                 ? parsed.image.url.replaceAll("\\", "\\\\")
                 : undefined),
           );
-          if (replacement !== undefined) {
-            changed = true;
+          if (normalizeForNative || replacement !== undefined) {
+            const destination = replacement ?? parsed.image.url;
             onRewrittenImage?.(
               parsed.image.url,
-              decodeHtmlEntities(unescapeMarkdownText(replacement)),
-              replacement,
+              decodeHtmlEntities(unescapeMarkdownText(destination)),
+              destination,
             );
+          }
+          if (replacement !== undefined) {
+            changed = true;
             if (parsed.destStart >= 0 && parsed.destEnd >= parsed.destStart) {
               out += line.slice(cursor, parsed.destStart);
               out += parsed.angled ? replacement : `<${replacement}>`;

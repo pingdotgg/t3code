@@ -18,6 +18,7 @@ import {
   markdownLinksJson,
   markdownParts,
   markdownForNativeRendering,
+  nativeMarkdownDocument,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
@@ -204,7 +205,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   const requestLayout = useContext(RootLayoutContext);
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant);
-  const preparedText = markdownForNativeRendering(props.text);
+  const { text: preparedText, imageHrefByUrl } = nativeMarkdownDocument(props.text);
   const linksJson = joinLinksJson(
     props.linksJson ?? "",
     markdownLinksJson(preparedText, fileLinkColor(theme)),
@@ -224,7 +225,7 @@ const MarkdownText = memo(function MarkdownText(props: {
         view.setOnLinkMenuAction(onLinkMenuAction);
       }
       if (imagePress !== undefined) {
-        view.setOnImagePress(imagePress);
+        view.setOnImagePress((url) => imagePress(imageHrefByUrl.get(url) ?? url));
       }
       if (onTaskListItemPress !== undefined) {
         view.setOnTaskListItemPress(onTaskListItemPress);
@@ -246,6 +247,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       onLinkPress,
       onLinkMenuAction,
       imagePress,
+      imageHrefByUrl,
       onTaskListItemPress,
       onBlockSlotsLayout,
     ],

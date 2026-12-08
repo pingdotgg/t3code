@@ -164,6 +164,7 @@ function indentWidth(text: string): number {
 function fenceContainerWidth(prefix: string): number {
   let width = 0;
   for (const marker of prefix.matchAll(/(>|[-+*]|\d{1,9}[.)])([ \t]*)/g)) {
+    if (indentWidth(prefix.slice(0, marker.index)) - width > 3) return -1;
     const start = indentWidth(prefix.slice(0, marker.index + marker[1]!.length));
     const padding = indentWidth(prefix.slice(0, marker.index + marker[0].length)) - start;
     width = start + (marker[1] === ">" ? (padding > 0 ? 1 : 0) : padding > 4 ? 1 : padding);
@@ -193,6 +194,8 @@ function isFenceOpening(content: string, opening: RegExpExecArray, prefix: strin
     !/^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+[ \t>]*)*$/.test(prefix)
   )
     return false;
+  const containerWidth = fenceContainerWidth(prefix);
+  if (containerWidth < 0 || indentWidth(prefix) - containerWidth > 3) return false;
   if (opening[0][0] === "~") return true;
   BACKTICK_FENCE_INFO.lastIndex = opening.index + opening[0].length;
   return BACKTICK_FENCE_INFO.test(content);
@@ -692,7 +695,7 @@ function isTableDelimiterRow(line: string): boolean {
     .every((cell) => /^:?-+:?$/.test(cell.trim()));
 }
 
-const TABLE_DELIMITER_WITHOUT_TRAILING_PIPE = /^[ \t>]*\|?[ \t]*:?-+:?[ \t]*\r?$/m;
+const TABLE_DELIMITER_WITHOUT_TRAILING_PIPE = /^[ \t>]*(?:\|[ \t]*)?:?-+:?[ \t]*\r?$/m;
 
 function mayNeedTableNormalization(markdown: string): boolean {
   if (!markdown.includes("|"))
@@ -705,12 +708,23 @@ function mayNeedTableNormalization(markdown: string): boolean {
   return false;
 }
 
-/** Source offsets image scans must leave literal: code, comments and non-image HTML tokens. */
+/** Source offsets image scans must leave literal: code, link syntax and non-image HTML tokens. */
 export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [number, number]> {
   const [bom, source] = splitLeadingBom(markdown);
   const ranges: Array<readonly [number, number]> = [];
   const visit = (node: MarkdownNode) => {
     if ((node.type === "inlineCode" || node.type === "code") && node.position) {
+      ranges.push([
+        bom.length + node.position.start.offset!,
+        bom.length + node.position.end.offset!,
+      ]);
+    } else if ((node.type === "link" || node.type === "linkReference") && node.position) {
+      ranges.push([
+        bom.length + (node.children.at(-1)?.position?.end.offset ?? node.position.start.offset!),
+        bom.length + node.position.end.offset!,
+      ]);
+      node.children.forEach(visit);
+    } else if (node.type === "definition" && node.position) {
       ranges.push([
         bom.length + node.position.start.offset!,
         bom.length + node.position.end.offset!,

@@ -11,6 +11,63 @@ import {
 } from "./markdownDocument.ts";
 
 describe("markdownParts", () => {
+  it("leaves image-like tags in link titles and destinations literal", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const title = `[Guide](https://example.com/docs "<img src='https://example.com/p.png' alt='&quot;'>")`;
+      const destination = `[Guide](https://example.com/<img/src='p.png'>)`;
+      for (const source of [title, destination]) {
+        expect(markdownForNativeRendering(source)).toBe(source);
+        expect(extractInlineMarkdownImageUrls(source)).toEqual([]);
+        expect(markdownParts(source)).toEqual([{ kind: "markdown", text: source, line: 0 }]);
+      }
+      const table = [
+        "- Intro",
+        "  | Plot |",
+        "  | --- |",
+        "  | <img src='https://example.com/real.png' alt='Real'> |",
+      ].join(ending);
+      expect(markdownForNativeRendering(table)).toContain(
+        "![Real](<https://example.com/real.png>)",
+      );
+      expect(extractInlineMarkdownImageUrls(table)).toEqual(["https://example.com/real.png"]);
+    }
+  });
+
+  it("rejects fence openers indented beyond their actual HTML container", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      for (const fence of ["~~~", "```md"]) {
+        for (const prefix of ["    ", "\t", ">     ", "-     ", "    - "]) {
+          const source = [
+            "<details>",
+            prefix + fence,
+            "![Outside](https://example.com/outside.png)",
+            "</details>",
+          ].join(ending);
+          expect(extractInlineMarkdownImageUrls(source)).toEqual([
+            "https://example.com/outside.png",
+          ]);
+          expect(
+            markdownParts(source).some(
+              (part) => part.kind === "image" && part.image.alt === "Outside",
+            ),
+          ).toBe(true);
+        }
+      }
+      for (const prefix of ["", " ", "  ", "   ", "- ", "  - ", "> ", "> - "]) {
+        const indent = prefix.includes(">") ? ">   " : prefix.includes("-") ? "    " : "";
+        const source = [
+          "<details>",
+          prefix + "~~~",
+          indent + "![Example](./example.png)",
+          indent + "~~~",
+          "![Outside](./outside.png)",
+          "</details>",
+        ].join(ending);
+        expect(extractInlineMarkdownImageUrls(source)).toEqual(["./outside.png"]);
+      }
+    }
+  });
+
   it("rejects fence closers more than three columns past their container", () => {
     for (const ending of ["\n", "\r\n", "\r"]) {
       for (const fence of ["~~~", "```"]) {

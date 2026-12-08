@@ -3,7 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUri.ts";
 import { buildMessageImageGallery, resolveMessageMedia } from "./messageImageSource.ts";
-import { markdownParts, rewriteInlineMarkdownImageUrls } from "../markdown/markdownDocument.ts";
+import {
+  nativeMarkdownDocument,
+  markdownParts,
+  rewriteInlineMarkdownImageUrls,
+} from "../markdown/markdownDocument.ts";
 
 const baseContext = {
   environmentId: EnvironmentId.make("env-1"),
@@ -54,6 +58,59 @@ it("keeps a signed table image associated with its original gallery entry per re
   expect(refreshed.has(callbackUrl)).toBe(false);
   const unchanged = "https://example.com/outside.png";
   expect(gallery.indexByUrl.get(hrefByRendered.get(unchanged) ?? unchanged)).toBe(1);
+});
+
+it("keeps unsigned decoded and prepared reference images in their authored gallery", () => {
+  const sources = [
+    {
+      text: "- ![One](https://example.com/one.png?a=1&amp;b=2)",
+      href: "https://example.com/one.png?a=1&amp;b=2",
+      native: "https://example.com/one.png?a=1&b=2",
+    },
+    {
+      text: "- Intro\n  | Plot |\n  | --- |\n  ![Plot][p]\n\n[p]: https://example.com/p.png?q=a|b",
+      href: "https://example.com/p.png?q=a|b",
+      native: "https://example.com/p.png?q=a%7Cb",
+    },
+    {
+      text: "- ![One](https://example.com/one.png?a=1\\&amp;b=2)",
+      href: "https://example.com/one.png?a=1\\&amp;b=2",
+      native: "https://example.com/one.png?a=1&b=2",
+    },
+  ];
+  for (const source of sources) {
+    const gallery = buildMessageImageGallery(
+      [
+        { url: source.href, alt: "One" },
+        { url: "https://example.com/outside.png", alt: "Outside" },
+      ],
+      baseContext,
+    );
+    const document = nativeMarkdownDocument(source.text);
+    expect(gallery.items).toHaveLength(2);
+    expect(
+      gallery.indexByUrl.get(document.imageHrefByUrl.get(source.native) ?? source.native),
+    ).toBe(0);
+    expect(document.imageHrefByUrl.get("https://unrelated.test/other.png")).toBeUndefined();
+    expect(nativeMarkdownDocument(source.text)).toBe(document);
+  }
+});
+
+it("composes prepared callback aliases with a signed image rewrite snapshot", () => {
+  const source = "- Intro\n  | Plot |\n  | --- |\n  ![Plot][p]\n\n[p]: ./plot.png";
+  const rewritten = new Map<string, string>();
+  const text = rewriteInlineMarkdownImageUrls(
+    source,
+    new Map([["./plot.png", "https://signed.test/p.png?t=one&view=2#x|y"]]),
+    (href, url, serialized) => {
+      rewritten.set(url, href);
+      rewritten.set(serialized, href);
+    },
+  );
+  const document = nativeMarkdownDocument(text);
+  const native = "https://signed.test/p.png?t=one&view=2#x%7Cy";
+  const intermediate = document.imageHrefByUrl.get(native) ?? native;
+  expect(rewritten.get(intermediate)).toBe("./plot.png");
 });
 
 describe("resolveMessageMedia", () => {
