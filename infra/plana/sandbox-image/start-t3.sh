@@ -95,7 +95,8 @@ fi
 
 supervise t3 "$@" &
 t3_pid=$!
-# A stop reaches t3 first, then flushes the files and Litestream's last WAL frames to R2.
+# A TERM stops t3 first, then flushes the files and Litestream's last WAL frames to R2. Daytona's
+# stop sends none, so there the sync intervals bound what a lost sandbox can miss.
 trap 'kill -TERM "$t3_pid"; wait "$t3_pid" || true
   if [ -n "$target" ]; then
     kill "$files_pid" 2>/dev/null || true

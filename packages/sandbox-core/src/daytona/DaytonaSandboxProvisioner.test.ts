@@ -4,7 +4,10 @@ import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentI
 import type * as Alchemy from "alchemy";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
+
+import { verifySandboxBackupToken } from "../bootstrap/sandboxBackup.ts";
 
 import { EnvironmentSandboxRegistry, SandboxProvisioner } from "../wake/SandboxWakeWorker.ts";
 import * as DaytonaSandboxProvisioner from "./DaytonaSandboxProvisioner.ts";
@@ -13,6 +16,7 @@ const FAKE_RUNTIME_CONTEXT = {} as Alchemy.BaseRuntimeContext;
 const USER_ID = "user_acme";
 const ENVIRONMENT_ID = sandboxEnvironmentIdForUser(USER_ID);
 const BASE_DIR = `/var/lib/t3/${ENVIRONMENT_ID}`;
+const BACKUP_KEY = Redacted.make("backup-key");
 
 type GetOrCreateInput = Parameters<Daytona.CreateSandboxClient["getOrCreate"]>[1];
 
@@ -109,6 +113,7 @@ const makeDaytona = () => {
     orgId: "org_acme",
     relayUrl: "https://relay.example.com",
     env: { T3CODE_POLICY_URL: "https://policy.example.com/v1/orgs/org_acme/policy" },
+    backup: { credentialsUrl: "https://backup.example.com", key: BACKUP_KEY },
   });
   return { state, layer, registry: DaytonaSandboxProvisioner.layerRegistry(sandboxes) };
 };
@@ -142,9 +147,12 @@ describe("DaytonaSandboxProvisioner", () => {
             T3CODE_RELAY_URL: "https://relay.example.com",
             T3CODE_POLICY_URL: "https://policy.example.com/v1/orgs/org_acme/policy",
             PLANA_ORG_ID: "org_acme",
+            PLANA_BACKUP_CREDENTIALS_URL: "https://backup.example.com",
           },
         },
       });
+      const token = state.getOrCreates[0]!.input!.env!.PLANA_BACKUP_TOKEN!;
+      expect(yield* verifySandboxBackupToken(BACKUP_KEY, token)).toBe(ENVIRONMENT_ID);
     }).pipe(Effect.provide(layer));
   });
 
