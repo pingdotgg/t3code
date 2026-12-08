@@ -1321,9 +1321,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <ThreadLinkBadge
       control={
         <InlineButton
-          // Starts from the old capped width (icon and 4rem of key), then shares the rest of a
-          // crowded line with the other text on it.
-          className="min-w-0 max-w-max shrink basis-[4.875rem] grow-[100]"
+          // Starts from the old capped width (icon and 4rem of key) and grows only into room the
+          // line's text (grow-[100]) leaves over, so a long key never squeezes a label.
+          className="min-w-0 max-w-max shrink basis-[4.875rem] grow"
           aria-label={issueLabel}
           onPointerEnter={preloadThreadPullRequestsPanel}
           onFocus={preloadThreadPullRequestsPanel}

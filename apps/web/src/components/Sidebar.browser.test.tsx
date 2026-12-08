@@ -911,24 +911,30 @@ describe("sidebar thread card layout", () => {
       const issueKey = card.querySelector<HTMLElement>(
         '[aria-label^="Issue ABCDE-1234"] span > span',
       );
-      // A key is clipped only on a full line, and then it still got an even share: no other text
-      // on its line is wider than it, unless that text is already at its minimum.
-      if (issueKey && issueKey.scrollWidth > issueKey.clientWidth) {
+      if (issueKey) {
         const button = issueKey.closest("button")!;
-        const keyWidth = button.getBoundingClientRect().width / scale;
-        const siblings = [...button.parentElement!.children];
-        const freeRoom = siblings
-          .filter((child) => child.classList.contains("flex-1"))
-          .reduce((sum, child) => sum + child.getBoundingClientRect().width / scale, 0);
-        expect(freeRoom, `${state}: issue key clipped beside free room`).toBeLessThan(0.5);
-        const wider = siblings
-          .filter((child) => child !== button && child.classList.contains("basis-0"))
-          .map((child) => ({
-            width: child.getBoundingClientRect().width / scale,
-            min: Number.parseFloat(getComputedStyle(child).minWidth) || 0,
-          }))
-          .filter(({ width, min }) => width > keyWidth + 0.5 && width > min + 0.5);
-        expect(wider, `${state}: issue key clipped`).toEqual([]);
+        const siblings = [...button.parentElement!.children].filter((child) => child !== button);
+        // Past its old 64px cap (78px with the icon) the key takes only room the line's other
+        // text leaves over.
+        const grown = button.getBoundingClientRect().width / scale - 78;
+        const clippedText = siblings.filter(
+          (child) =>
+            child.classList.contains("basis-0") &&
+            [child, ...child.querySelectorAll("*")].some(
+              (node) => node.scrollWidth > node.clientWidth,
+            ),
+        );
+        if (clippedText.length > 0)
+          expect(grown, `${state}: issue key took a label's room`).toBeLessThan(1.5);
+        // And it is clipped only when it got at least the spacers' share of that room.
+        if (issueKey.scrollWidth > issueKey.clientWidth) {
+          const freeRoom = siblings
+            .filter((child) => child.classList.contains("flex-1"))
+            .reduce((sum, child) => sum + child.getBoundingClientRect().width / scale, 0);
+          expect(freeRoom, `${state}: issue key clipped beside free room`).toBeLessThanOrEqual(
+            Math.max(grown, 0) + 1,
+          );
+        }
       }
       if ("top" in layout && layout.top.at(-1) === "time") {
         const inlineTime = card.querySelector(":scope > div:first-child > .tabular-nums");
