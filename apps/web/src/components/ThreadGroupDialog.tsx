@@ -208,7 +208,7 @@ function ThreadGroupDialog({ request }: { request: Request }) {
             ) : null}
           </DialogPanel>
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={close}>
+            <Button type="button" variant="secondary" disabled={busy} onClick={close}>
               <T>Cancel</T>
             </Button>
             <Button type="submit" disabled={busy || (!removing && !name.trim())}>
