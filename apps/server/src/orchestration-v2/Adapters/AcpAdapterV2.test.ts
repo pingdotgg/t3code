@@ -6901,7 +6901,7 @@ describe("AcpAdapterV2", () => {
         runtimePolicy,
       });
 
-      yield* runtime.rollbackThread({
+      const rolledBack = yield* runtime.rollbackThread({
         providerThread,
         providerThreadTurns: [],
         target: {
@@ -6909,6 +6909,14 @@ describe("AcpAdapterV2", () => {
           checkpointId: CheckpointId.make("checkpoint-acp-rollback-keeps-process"),
           appRunOrdinal: 0,
         },
+      });
+      // The next turn recovers the kept conversation in a fresh session.
+      yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+        existingProviderThread: { ...rolledBack.providerThread, nativeThreadRef: null },
+        forceNewNativeThread: true,
       });
 
       // Closing the agent's process closes the PTYs of the dev servers it started.
