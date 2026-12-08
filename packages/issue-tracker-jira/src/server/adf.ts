@@ -213,6 +213,18 @@ export function adfToMarkdown(document: unknown): string {
   return isNode(document) ? blocks(children(document)) : "";
 }
 
+const INLINE_TEXT_NODES = new Set([
+  "text",
+  "hardBreak",
+  "mention",
+  "emoji",
+  "inlineCard",
+  "status",
+  "date",
+  "mediaInline",
+  "placeholder",
+]);
+
 /** The words of a rich-text field without markup, each block on a line, for showing as text. */
 export function adfToText(document: unknown): string {
   const text = (node: AdfNode): string => {
@@ -227,9 +239,9 @@ export function adfToText(document: unknown): string {
     }
     // A node holds either inline content, which runs together, or blocks, a line each.
     const parts = nodes.map(text);
-    return nodes.some((child) => child.content !== undefined)
-      ? parts.filter((part) => part.length > 0).join("\n")
-      : parts.join("");
+    return nodes.every((child) => INLINE_TEXT_NODES.has(child.type))
+      ? parts.join("")
+      : parts.filter((part) => part.length > 0).join("\n");
   };
   return isNode(document) ? text(document).trim() : "";
 }

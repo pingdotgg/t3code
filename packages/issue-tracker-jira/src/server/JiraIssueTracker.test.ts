@@ -290,6 +290,20 @@ describe("JiraIssueTracker", () => {
                   },
                 ],
               },
+              customfield_10051: {
+                type: "doc",
+                content: [
+                  { type: "blockCard", attrs: { url: "https://example.test/one" } },
+                  { type: "embedCard", attrs: { url: "https://example.test/two" } },
+                  {
+                    type: "paragraph",
+                    content: [
+                      { type: "text", text: "See " },
+                      { type: "inlineCard", attrs: { url: "https://example.test/three" } },
+                    ],
+                  },
+                ],
+              },
             },
             {
               names: {
@@ -321,6 +335,7 @@ describe("JiraIssueTracker", () => {
                 customfield_10047: "Scheduled follow-up",
                 customfield_10048: "Recovery",
                 customfield_10049: "Indicator",
+                customfield_10051: "Card links",
                 customfield_10050: "Device",
               },
               schema: {
@@ -438,6 +453,12 @@ describe("JiraIssueTracker", () => {
         { id: "customfield_10041", label: "Account manager", value: "Theo" },
         { id: "customfield_10045", label: "Affected teams", value: null },
         { id: "customfield_10046", label: "Ballot", value: { votes: 2, hasVoted: false } },
+        {
+          id: "customfield_10051",
+          label: "Card links",
+          value:
+            "https://example.test/one\nhttps://example.test/two\nSee https://example.test/three",
+        },
         { id: "customfield_10043", label: "Customer reference", value: null },
         { id: "customfield_10050", label: "Device", value: "Hardware / Laptop" },
         { id: "customfield_10042", label: "First response", value: "2026-07-03T09:30:00.000Z" },
