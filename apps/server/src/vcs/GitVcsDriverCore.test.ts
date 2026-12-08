@@ -1864,7 +1864,7 @@ it.effect.each([
             ].join("\0");
             return Effect.succeed(makeSuccessfulHandle(config));
           }
-          if (command.args.includes("set-head")) {
+          if (command.args.includes("ls-remote")) {
             networkCommands.push(command);
             return Effect.succeed(makeSuccessfulHandle(""));
           }
@@ -1901,11 +1901,11 @@ it.effect.each([
 
       assert.deepEqual(
         networkCommands.map((command) =>
-          command.args.includes("set-head") ? "set-head" : "fetch",
+          command.args.includes("ls-remote") ? "ls-remote" : "fetch",
         ),
         scenario.expected === null
-          ? ["fetch", "set-head"]
-          : ["fetch", "fetch", "set-head", "fetch", "set-head"],
+          ? ["fetch", "ls-remote"]
+          : ["fetch", "fetch", "ls-remote", "fetch", "ls-remote"],
       );
       if (scenario.expected !== null) {
         for (const command of networkCommands.slice(0, 3)) {
