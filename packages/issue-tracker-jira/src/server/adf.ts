@@ -217,9 +217,12 @@ export function adfToMarkdown(document: unknown): string {
 export function adfToText(document: unknown): string {
   const text = (node: AdfNode): string => {
     const nodes = children(node);
+    if (node.type === "expand" || node.type === "nestedExpand") {
+      return [attr(node, "title"), ...nodes.map(text)].filter(Boolean).join("\n");
+    }
     if (nodes.length === 0) {
       if (node.type === "hardBreak") return "\n";
-      if (node.type === "date") return inline(node);
+      if (node.type === "date" || node.type === "emoji") return inline(node);
       return node.text ?? attr(node, "text") ?? attr(node, "url") ?? "";
     }
     // A node holds either inline content, which runs together, or blocks, a line each.

@@ -266,6 +266,30 @@ describe("JiraIssueTracker", () => {
                   },
                 ],
               },
+              customfield_10048: {
+                type: "doc",
+                content: [
+                  {
+                    type: "expand",
+                    attrs: { title: "Production workaround" },
+                    content: [
+                      {
+                        type: "paragraph",
+                        content: [{ type: "text", text: "Restart the worker" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+              customfield_10049: {
+                type: "doc",
+                content: [
+                  {
+                    type: "paragraph",
+                    content: [{ type: "emoji", attrs: { shortName: ":warning:" } }],
+                  },
+                ],
+              },
             },
             {
               names: {
@@ -295,6 +319,8 @@ describe("JiraIssueTracker", () => {
                 customfield_10045: "Affected teams",
                 customfield_10046: "Ballot",
                 customfield_10047: "Scheduled follow-up",
+                customfield_10048: "Recovery",
+                customfield_10049: "Indicator",
                 customfield_10050: "Device",
               },
               schema: {
@@ -415,7 +441,13 @@ describe("JiraIssueTracker", () => {
         { id: "customfield_10043", label: "Customer reference", value: null },
         { id: "customfield_10050", label: "Device", value: "Hardware / Laptop" },
         { id: "customfield_10042", label: "First response", value: "2026-07-03T09:30:00.000Z" },
+        { id: "customfield_10049", label: "Indicator", value: ":warning:" },
         { id: "project", label: "Project", value: "Engineering" },
+        {
+          id: "customfield_10048",
+          label: "Recovery",
+          value: "Production workaround\nRestart the worker",
+        },
         { id: "customfield_10047", label: "Scheduled follow-up", value: "2026-07-10" },
         { id: "customfield_10040", label: "Support tiers", value: ["Gold", "Silver"] },
         { id: "customfield_10044", label: "Workaround", value: null },
