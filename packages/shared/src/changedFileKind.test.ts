@@ -6,6 +6,7 @@ describe("classifyChangedFile", () => {
   it.each([
     ["src/contest.py", "code"],
     ["polls/Tests.py", "tests"],
+    ["scripts/test.py", "tests"],
     ["polls/contests.py", "code"],
     ["test/fixtures/pr.json", "mocks"],
     ["src/MockTransport.ts", "mocks"],
