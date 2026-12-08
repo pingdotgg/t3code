@@ -25,6 +25,16 @@ import type { ProviderTextGeneration } from "./textGeneration.ts";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
 
+class ProviderModuleLoadError extends Schema.TaggedError<ProviderModuleLoadError>()(
+  "ProviderModuleLoadError",
+  { cause: Schema.Defect() },
+) {}
+
+// A rejected `import()` is a defect; surface it as a load failure the caller can see.
+const failOnDefect = Effect.catchDefect((cause) =>
+  Effect.fail(new ProviderModuleLoadError({ cause })),
+);
+
 export interface LazyProviderAdapterV2Options<E, R> {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
@@ -58,6 +68,7 @@ export const makeLazyProviderAdapterV2 = Effect.fn("ProviderAdapter.makeLazy")(f
       Effect.gen(function* () {
         const scope = yield* Scope.fork(ownerScope);
         const adapter = yield* options.load.pipe(
+          failOnDefect,
           Scope.provide(scope),
           Effect.provide(services),
           Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
@@ -130,6 +141,7 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
         Effect.gen(function* () {
           const scope = yield* Scope.fork(ownerScope);
           return yield* options.load.pipe(
+            failOnDefect,
             Scope.provide(scope),
             Effect.provide(services),
             Effect.onExit((exit) =>

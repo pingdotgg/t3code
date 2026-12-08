@@ -11,7 +11,7 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 
 import { makeLazyProviderAdapterV2, makeLazyProviderTextGeneration } from "./lazyAdapter.ts";
@@ -26,10 +26,6 @@ import type { ProviderTextGeneration } from "./textGeneration.ts";
 class TestDependency extends Context.Service<TestDependency, { readonly label: string }>()(
   "@t3tools/provider-core/server/lazyAdapter.test/TestDependency",
 ) {}
-
-class TestLoadError extends Schema.TaggedError<TestLoadError>()("TestLoadError", {
-  detail: Schema.String,
-}) {}
 
 const DRIVER = ProviderDriverKind.make("codex");
 const INSTANCE_ID = ProviderInstanceId.make("codex-default");
@@ -172,7 +168,7 @@ it.effect(
           );
           if (shouldFail) {
             shouldFail = false;
-            return yield* new TestLoadError({ detail: "boom" });
+            return yield* Effect.die(new Error("Cannot find module"));
           }
           return ProviderAdapterV2.of({
             instanceId: INSTANCE_ID,
@@ -214,7 +210,13 @@ it.effect(
         adapter.openSession(OPEN_INPUT).pipe(Scope.provide(sessionScope1)),
       );
       yield* Scope.close(sessionScope1, Exit.void);
-      assert.isTrue(Exit.isFailure(firstExit));
+      assert.strictEqual(
+        Exit.findErrorOption(firstExit).pipe(
+          Option.map((error) => error._tag),
+          Option.getOrNull,
+        ),
+        "ProviderAdapterOpenSessionError",
+      );
       assert.strictEqual(loadAttempts, 1);
       assert.deepStrictEqual(finalized, ["attempt-1"]);
 
@@ -262,7 +264,7 @@ it.effect(
           );
           if (shouldFail) {
             shouldFail = false;
-            return yield* new TestLoadError({ detail: "import failed" });
+            return yield* Effect.die(new Error("Cannot find module"));
           }
           const unsupported = (operation: string) =>
             Effect.fail(new TextGenerationError({ operation, detail: "unused" }));
@@ -289,7 +291,13 @@ it.effect(
         modelSelection: OPEN_INPUT.modelSelection,
       };
       const firstExit = yield* Effect.exit(textGen.generateThreadTitle(input));
-      assert.isTrue(Exit.isFailure(firstExit));
+      assert.strictEqual(
+        Exit.findErrorOption(firstExit).pipe(
+          Option.map((error) => error._tag),
+          Option.getOrNull,
+        ),
+        "TextGenerationError",
+      );
       assert.strictEqual(loadAttempts, 1);
       assert.deepStrictEqual(finalized, ["attempt-1"]);
 
