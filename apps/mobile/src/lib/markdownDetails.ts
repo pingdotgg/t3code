@@ -4,6 +4,9 @@ import {
 } from "@t3tools/client-runtime/markdown-html";
 import type { Root, RootContent } from "mdast";
 import { msg } from "gt-react-native";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { m, type MessageResolver } from "../i18n/messages";
 import { parseMarkdownSource, splitLeadingBom } from "./markdownDocument";
 
@@ -21,15 +24,7 @@ export function mayHaveMarkdownDetails(markdown: string): boolean {
   return /<details(?=[\t\r\n />])/iu.test(markdown);
 }
 
-/** Reads folds from actual HTML while using Markdown positions to keep tags in code literal. */
-export function splitMarkdownDetails(
-  markdown: string,
-  parser: MarkdownHtmlParser | null | undefined,
-  resolve: MessageResolver = m,
-): ReadonlyArray<MarkdownDetailsSegment> {
-  const whole = [{ kind: "markdown", markdown, sourceOffset: 0 }] as const;
-  if (parser === undefined || !mayHaveMarkdownDetails(markdown)) return whole;
-
+function htmlRanges(markdown: string) {
   const [bom] = splitLeadingBom(markdown);
   const tree = parseMarkdownSource(markdown);
   const ranges: { start: number; end: number; block: boolean }[] = [];
@@ -49,6 +44,51 @@ export function splitMarkdownDetails(
     }
   }
   collect(tree);
+  return ranges;
+}
+
+const markdownInsideHtml = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(function () {
+    (this.data().micromarkExtensions ??= []).push({ disable: { null: ["htmlFlow"] } });
+  })
+  .freeze();
+
+function maskMarkdownCode(markdown: string) {
+  const [bom] = splitLeadingBom(markdown);
+  const parts: string[] = [];
+  let cursor = 0;
+  function visit(node: Root | RootContent) {
+    if (node.type === "code" || node.type === "inlineCode") {
+      const from = node.position?.start.offset;
+      const to = node.position?.end.offset;
+      if (from === undefined || to === undefined) return;
+      const start = from + bom.length;
+      const end = to + bom.length;
+      parts.push(
+        markdown.slice(cursor, start),
+        markdown.slice(start, end).replace(/[^\r\n]/g, " "),
+      );
+      cursor = end;
+    } else if ("children" in node) {
+      node.children.forEach(visit);
+    }
+  }
+  visit(markdownInsideHtml.parse(markdown));
+  return cursor === 0 ? markdown : parts.join("") + markdown.slice(cursor);
+}
+
+/** Reads folds from actual HTML while using Markdown positions to keep tags in code literal. */
+export function splitMarkdownDetails(
+  markdown: string,
+  parser: MarkdownHtmlParser | null | undefined,
+  resolve: MessageResolver = m,
+): ReadonlyArray<MarkdownDetailsSegment> {
+  const whole = [{ kind: "markdown", markdown, sourceOffset: 0 }] as const;
+  if (parser === undefined || !mayHaveMarkdownDetails(markdown)) return whole;
+
+  let ranges = htmlRanges(markdown);
   if (!ranges.some((range) => range.block)) return whole;
   if (parser === null) {
     // Keep the visible introduction while the HTML parser loads, so fold contents never flash.
@@ -61,8 +101,15 @@ export function splitMarkdownDetails(
       : whole;
   }
 
+  // CommonMark treats the entire opening HTML block as raw text, including any code inside it.
+  let source = markdown;
+  if (ranges.some(({ block, start, end }) => block && /`|~{3}/u.test(markdown.slice(start, end)))) {
+    source = maskMarkdownCode(markdown);
+    if (source !== markdown) ranges = htmlRanges(source);
+  }
+
   const { defaultTreeAdapter: adapter } = parser;
-  const root = parseMarkdownHtmlRanges(markdown, ranges, parser);
+  const root = parseMarkdownHtmlRanges(source, ranges, parser);
   function plainText(node: (typeof root)[number]): string {
     if (adapter.isTextNode(node)) return node.value;
     return adapter.isElementNode(node) ? node.childNodes.map(plainText).join("") : "";

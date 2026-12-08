@@ -53,4 +53,14 @@ describe("splitMarkdownDetails", () => {
       { kind: "details", summary: "Step & check", body: "\n\n```html\n</details>" },
     ]);
   });
+
+  it("keeps closing tags in code inside the fold", () => {
+    const body = "\n`</details>`\n~~~html\n🧪 </details>\n\n~~~\nStill inside.\n";
+    expect(
+      splitMarkdownDetails(`<details>\n<summary>Example</summary>${body}</details>\n\nOutside.`),
+    ).toMatchObject([
+      { kind: "details", summary: "Example", body },
+      { kind: "markdown", markdown: "\n\nOutside." },
+    ]);
+  });
 });

@@ -344,6 +344,11 @@ describe("media tables", () => {
   const before = "https://github.com/user-attachments/assets/c69c7c1c-ef2f-47dd-97e8-fe42e40712eb";
   const after = "https://github.com/user-attachments/assets/1867b6ec-4f88-4248-b2df-6b0f9808105b";
 
+  it("leaves indented HTML in the original table when another cell has an attachment", () => {
+    const body = `<table>\n<tr><td>\n    <b>Before</b>\n</td><td>\n\n${after}\n\n</td></tr>\n</table>`;
+    expect(splitPullRequestBody(body)).toMatchObject([{ kind: "markdown", text: body }]);
+  });
+
   it("keeps GitHub's before/after video table together, splitting each cell on its own", () => {
     const segments = splitPullRequestBody(
       `Intro\n\n<table>\n<tr><th>Before</th><th>After</th></tr>\n<tr>\n<td>\n\n${before}\n\n</td>\n<td>\n\n${after}\n\n</td>\n</tr>\n</table>\n\nOutro`,

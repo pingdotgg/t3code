@@ -207,6 +207,8 @@ function tableRows(
         if (child.attrs.some((attr) => attr.name === "rowspan" || attr.name === "colspan"))
           return false;
         const content = source.slice(start.endOffset, end.startOffset);
+        // Cell indentation is HTML whitespace but can introduce a Markdown code block.
+        if (/^(?: {4}| {0,3}\t)[^\r\n]*\S/mu.test(content)) return false;
         row.push({
           header: child.tagName === "th",
           segments: splitBodyAt(content, baseOffset + start.endOffset, false, () => parser),

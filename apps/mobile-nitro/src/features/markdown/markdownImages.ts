@@ -32,6 +32,7 @@ type ImageRange = Range & {
   readonly image: MarkdownImage;
   readonly title?: string | null | undefined;
   readonly lift: boolean;
+  readonly inTable: boolean;
   readonly startLine: number;
   readonly endLine: number;
 };
@@ -40,6 +41,7 @@ type InlineImage = Range & {
   readonly partIndex: number;
   readonly image: MarkdownImage;
   readonly title?: string | null | undefined;
+  readonly inTable: boolean;
 };
 
 export interface ImageDocument {
@@ -50,6 +52,7 @@ export interface ImageDocument {
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsPaths).freeze();
 const HTML_IMAGE = /<img(?=[\t\r\n />])/iu;
 const HTML_MARKUP = /<[a-z!?/]/iu;
+const tableImageOptions = { unsafe: [{ character: "|" }] };
 
 function mayHaveImages(markdown: string) {
   return markdown.includes("![") || HTML_IMAGE.test(markdown);
@@ -86,11 +89,12 @@ const parseImageChunk = cacheBySource((markdown: string) => {
   }
   if (markdown.includes("]:")) collect(tree);
 
-  const html: Array<Range & { lift: boolean }> = [];
+  const html: Array<Range & { lift: boolean; inTable: boolean }> = [];
   const images: ImageRange[] = [];
   const references: Array<{ start: number; identifier: string }> = [];
-  function visit(parent: Root | RootContent, lift: boolean, inLink = false) {
+  function visit(parent: Root | RootContent, lift: boolean, inLink = false, inTable = false) {
     if (!("children" in parent)) return;
+    inTable ||= parent.type === "tableCell";
     for (const node of parent.children) {
       const position = node.position;
       const from = position?.start.offset;
@@ -102,7 +106,7 @@ const parseImageChunk = cacheBySource((markdown: string) => {
         references.push({ start, identifier: node.identifier });
       }
       if (node.type === "html") {
-        if (!inLink) html.push({ start, end, lift });
+        if (!inLink) html.push({ start, end, lift, inTable });
         continue;
       }
       if (node.type === "image" || node.type === "imageReference") {
@@ -116,6 +120,7 @@ const parseImageChunk = cacheBySource((markdown: string) => {
             image: { url: target.url, alt: node.alt ?? "" },
             title: target.title,
             lift,
+            inTable,
           });
         }
         continue;
@@ -124,6 +129,7 @@ const parseImageChunk = cacheBySource((markdown: string) => {
         node,
         parent === tree && node.type === "paragraph",
         inLink || node.type === "link" || node.type === "linkReference",
+        inTable,
       );
     }
   }
@@ -157,7 +163,7 @@ const parseImages = cacheBySource((markdown: string): ReturnType<typeof parseIma
         });
       }
       for (const range of parsed.html) {
-        html.push({ start: range.start + offset, end: range.end + offset, lift: range.lift });
+        html.push({ ...range, start: range.start + offset, end: range.end + offset });
       }
     }
     offset += chunk.text.length + (chunk.separator?.length ?? 0);
@@ -220,6 +226,7 @@ function withHtmlImages(
         image: { url, alt: node.attrs.find((attr) => attr.name === "alt")?.value ?? "" },
         title: node.attrs.find((attr) => attr.name === "title")?.value,
         lift: root && range?.lift === true && range.start <= tag.startOffset,
+        inTable: range?.inTable === true,
       });
     }
   }
@@ -327,6 +334,7 @@ function splitImages(
         end: image.end + delta,
         image: image.image,
         title: image.title,
+        inTable: image.inTable,
       });
     }
     return true;
@@ -395,11 +403,14 @@ export function rewriteInlineMarkdownImages(
     let text = "";
     let cursor = 0;
     while (document.inlineImages[nextImage]?.partIndex === partIndex) {
-      const { image, title, start, end } = document.inlineImages[nextImage++]!;
+      const { image, title, start, end, inTable } = document.inlineImages[nextImage++]!;
       const url = replacements.get(image.url);
       if (url === undefined) continue;
       text += part.text.slice(cursor, start);
-      text += toMarkdown({ type: "image", url, alt: image.alt, title: title ?? null }).trimEnd();
+      text += toMarkdown(
+        { type: "image", url, alt: image.alt, title: title ?? null },
+        inTable ? tableImageOptions : undefined,
+      ).trimEnd();
       cursor = end;
     }
     return cursor ? { ...part, text: text + part.text.slice(cursor) } : part;

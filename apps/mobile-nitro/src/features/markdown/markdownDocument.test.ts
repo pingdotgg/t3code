@@ -120,6 +120,20 @@ describe("markdownParts", () => {
 });
 
 describe("inline markdown image extraction and rewriting", () => {
+  it("keeps escaped pipes in image descriptions inside GFM tables when signing", () => {
+    const markdown = String.raw`| Image | Note |
+| --- | --- |
+| ![A\|B](/tmp/a.png "X\|Y") | After |`;
+    const signedUrl = "https://example.com/signed";
+    const rewritten = rewriteInlineMarkdownImages(
+      markdownImageDocument(markdown),
+      new Map([["/tmp/a.png", signedUrl]]),
+    );
+    expect(rewritten).toEqual([
+      { kind: "markdown", line: 0, text: markdown.replace("/tmp/a.png", signedUrl) },
+    ]);
+  });
+
   it("extracts and rewrites nested images in lists and tables without touching code", () => {
     const markdown = [
       '- ![Shot](/Users/julius/a.png "Screenshot")',
