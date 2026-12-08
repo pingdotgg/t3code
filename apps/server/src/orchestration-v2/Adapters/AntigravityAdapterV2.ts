@@ -185,15 +185,23 @@ export function makeAntigravityAcpAdapterFlavor(
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
+      let activeSessionId: string | undefined;
+      const abandonedSessionIds = new Set<string>();
+      const activateSession = (started: AcpSessionRuntime.AcpSessionRuntimeStartResult) => {
+        activeSessionId = started.sessionId;
+        abandonedSessionIds.delete(started.sessionId);
+      };
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+      const createSession = runtime.createSession;
       return {
         ...runtime,
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
             handler(request, context).pipe(
               Effect.onExit((exit) => {
+                if (abandonedSessionIds.has(request.sessionId)) return Effect.void;
                 const served = reads.attempted(request.path, Exit.isSuccess(exit));
                 if (served === undefined || projectUpdate === undefined) return Effect.void;
                 return updates
@@ -248,21 +256,72 @@ export function makeAntigravityAcpAdapterFlavor(
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
+            if (abandonedSessionIds.has(notification.sessionId)) return Effect.void;
             const update = plans(reads.repair(notification));
             return update === undefined ? Effect.void : updates.withPermit(handler(update));
           });
         },
         start: () =>
           runtime.start().pipe(
-            Effect.tap(
-              (started) =>
+            Effect.tap((started) => {
+              activateSession(started);
+              return (
                 options.onSessionStarted?.(started, input.cwd, {
                   resumed:
                     input.resumeSessionId !== undefined &&
                     started.sessionId === input.resumeSessionId,
-                }) ?? Effect.void,
+                }) ?? Effect.void
+              );
+            }),
+          ),
+        loadSession: (sessionId, activationOptions) =>
+          runtime.loadSession(sessionId, activationOptions).pipe(
+            Effect.tap((started) =>
+              Effect.sync(() => {
+                activateSession(started);
+                reads.reset();
+              }),
             ),
           ),
+        resumeSession: (sessionId, activationOptions) =>
+          runtime.resumeSession(sessionId, activationOptions).pipe(
+            Effect.tap((started) =>
+              Effect.sync(() => {
+                activateSession(started);
+                reads.reset();
+              }),
+            ),
+          ),
+        forkSession: (sessionId, activationOptions, meta) =>
+          runtime.forkSession(sessionId, activationOptions, meta).pipe(
+            Effect.tap((started) =>
+              Effect.sync(() => {
+                activateSession(started);
+                reads.reset();
+              }),
+            ),
+          ),
+        ...(createSession === undefined
+          ? {}
+          : {
+              createSession: (activationOptions) =>
+                createSession(activationOptions).pipe(
+                  Effect.tap((started) =>
+                    Effect.sync(() => {
+                      if (activeSessionId !== undefined && started.sessionId !== activeSessionId) {
+                        abandonedSessionIds.add(activeSessionId);
+                      }
+                      activateSession(started);
+                      reads.reset();
+                    }).pipe(
+                      Effect.andThen(
+                        options.onSessionStarted?.(started, input.cwd, { resumed: false }) ??
+                          Effect.void,
+                      ),
+                    ),
+                  ),
+                ),
+            }),
       } satisfies typeof runtime;
     },
     Effect.provideService(SecureRandom.SecureRandom, options.random),
@@ -314,6 +373,8 @@ export function makeAntigravityAcpAdapterFlavor(
     // session/cancel ends the agent's running commands, so only Stop sends it once the prompt
     // has ended. A message sent while a command runs leaves the command alone.
     preserveRuntimeOnSettledInterrupt: true,
+    // Replacing the agy process or closing the old session terminates daemons (e.g. dev servers).
+    preserveRuntimeOnSessionReplacement: true,
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
     steersWithPrompt: antigravitySteersWithPrompt,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,

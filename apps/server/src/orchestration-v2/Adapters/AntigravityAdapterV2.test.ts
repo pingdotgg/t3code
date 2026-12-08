@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ChatFileAttachment,
+  CheckpointId,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -38,6 +39,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
@@ -4659,5 +4661,156 @@ describe("AntigravityAdapterV2 command exits", () => {
       const terminal = events.findLast((event) => event.type === "turn.terminal");
       assert.equal(terminal?.type === "turn.terminal" ? terminal.status : undefined, "completed");
     }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapterV2 rollback runtime preservation", () => {
+  it.effect(
+    "preserves the live Antigravity runtime across rollback and forceNewNativeThread without closing the old session",
+    () =>
+      Effect.gen(function* () {
+        assert.isTrue(flavor.preserveRuntimeOnSessionReplacement);
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-rollback-" });
+        const requestLog = path.join(logs, "requests.ndjson");
+        const instanceId = ProviderInstanceId.make("antigravity-rollback-preserve-test");
+        const threadId = ThreadId.make("thread-antigravity-rollback-preserve");
+        let makeRuntimeCount = 0;
+        let scopeClosedCount = 0;
+        const startedSessions: Array<{
+          readonly sessionId: string;
+          readonly resumed: boolean | undefined;
+        }> = [];
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            Effect.sync(() => {
+              makeRuntimeCount += 1;
+            }).pipe(
+              Effect.andThen(
+                Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    scopeClosedCount += 1;
+                  }),
+                ),
+              ),
+              Effect.andThen(
+                makeAntigravityAcpRuntime({
+                  ...input,
+                  childProcessSpawner,
+                  spawn: {
+                    command: process.execPath,
+                    args: [mockAgentPath],
+                    cwd: input.cwd,
+                    env: {
+                      T3_ACP_ANTIGRAVITY: "1",
+                      T3_ACP_UNIQUE_SESSION_IDS: "1",
+                      T3_ACP_SESSION_LIFECYCLE: "1",
+                      T3_ACP_REQUEST_LOG_PATH: requestLog,
+                    },
+                  },
+                }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto)),
+              ),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          onSessionStarted: (started, _cwd, session) =>
+            Effect.sync(() => {
+              startedSessions.push({ sessionId: started.sessionId, resumed: session?.resumed });
+            }),
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const sessionScope = yield* Scope.make();
+        const session = yield* adapter
+          .openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make("provider-session-ag-rollback-preserve"),
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.provideService(Scope.Scope, sessionScope));
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal(providerThread.nativeThreadRef?.nativeId, "mock-session-1");
+        assert.equal(makeRuntimeCount, 1);
+
+        const rolledBack = yield* session.rollbackThread({
+          providerThread,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-ag-rollback-preserve"),
+            appRunOrdinal: 0,
+          },
+        });
+        assert.equal(rolledBack.providerThread.nativeThreadRef?.nativeId, "mock-session-2");
+        assert.equal(makeRuntimeCount, 1);
+        assert.equal(scopeClosedCount, 0);
+
+        const forced = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+          forceNewNativeThread: true,
+          existingProviderThread: rolledBack.providerThread,
+        });
+        assert.equal(forced.nativeThreadRef?.nativeId, "mock-session-3");
+        assert.equal(makeRuntimeCount, 1);
+        assert.equal(scopeClosedCount, 0);
+        assert.deepEqual(startedSessions, [
+          { sessionId: "mock-session-1", resumed: false },
+          { sessionId: "mock-session-2", resumed: false },
+          { sessionId: "mock-session-3", resumed: false },
+        ]);
+
+        const requestsBeforeClose = (yield* fileSystem.readFileString(requestLog))
+          .trim()
+          .split("\n")
+          .filter((line) => line.length > 0)
+          .map((line) => JSON.parse(line) as { readonly method?: string });
+        assert.equal(
+          requestsBeforeClose.filter((entry) => entry.method === "session/close").length,
+          0,
+        );
+
+        yield* session.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread: forced,
+            instanceId,
+            modelSelection,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            messageText: "after rollback",
+          }),
+        );
+        const turnEvents = Array.from(
+          yield* session.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const terminal = turnEvents.findLast((event) => event.type === "turn.terminal");
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : undefined, "completed");
+
+        yield* Scope.close(sessionScope, Exit.void);
+        assert.equal(scopeClosedCount, 1);
+      }).pipe(Effect.provide(layerSession)),
   );
 });

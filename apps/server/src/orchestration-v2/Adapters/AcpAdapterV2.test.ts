@@ -6860,6 +6860,426 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "preserves the live ACP runtime across rollback and forceNewNativeThread when preserveRuntimeOnSessionReplacement is enabled",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test-preserve-runtime-rollback");
+        const threadId = ThreadId.make("thread-acp-preserve-runtime-rollback");
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-acp-preserve-runtime-rollback"),
+          threadId,
+          providerSessionId: "mcp-session-acp-preserve-runtime-rollback",
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:43125/mcp",
+          authorizationHeader: "Bearer preserve-runtime-token",
+          browserToolsAvailable: false,
+        });
+        const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let makeRuntimeCount = 0;
+        let runtimeFinalizedCount = 0;
+        let clientReadCalls = 0;
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let permissionHandler: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+        let elicitationHandler: Parameters<RuntimeService["handleElicitation"]>[0] | undefined;
+        let readTextFileHandler: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
+        const continuationOffers: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+          [];
+        const makeRuntime = makeMockRuntime({
+          childProcessSpawner,
+          mockAgentPath,
+          protocolEvents,
+          environment: {
+            T3_ACP_UNIQUE_SESSION_IDS: "1",
+            T3_ACP_SESSION_LIFECYCLE: "1",
+          },
+          wrapRuntime: (nativeRuntime) => ({
+            ...nativeRuntime,
+            handleSessionUpdate: (handler) =>
+              Effect.sync(() => {
+                sessionUpdateHandler = handler;
+              }).pipe(Effect.andThen(nativeRuntime.handleSessionUpdate(handler))),
+            handleRequestPermission: (handler) =>
+              Effect.sync(() => {
+                permissionHandler = handler;
+              }).pipe(Effect.andThen(nativeRuntime.handleRequestPermission(handler))),
+            handleElicitation: (handler) =>
+              Effect.sync(() => {
+                elicitationHandler = handler;
+              }).pipe(Effect.andThen(nativeRuntime.handleElicitation(handler))),
+            handleReadTextFile: (handler) =>
+              Effect.sync(() => {
+                readTextFileHandler = handler;
+              }).pipe(Effect.andThen(nativeRuntime.handleReadTextFile(handler))),
+          }),
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            preserveRuntimeOnSessionReplacement: true,
+            enablePostSettleContinuation: true,
+            wakeOnDetachedRequest: true,
+            clientFileSystem: {
+              readTextFile: () =>
+                Effect.sync(() => {
+                  clientReadCalls += 1;
+                  return { content: "ok" };
+                }),
+            },
+            makeRuntime: (runtimeInput) =>
+              Effect.sync(() => {
+                makeRuntimeCount += 1;
+              }).pipe(
+                Effect.andThen(
+                  Effect.addFinalizer(() =>
+                    Effect.sync(() => {
+                      runtimeFinalizedCount += 1;
+                    }),
+                  ),
+                ),
+                Effect.andThen(makeRuntime(runtimeInput)),
+              ),
+          },
+          selfInvocation,
+          continuationRequests: {
+            offer: (request) =>
+              Effect.sync(() => {
+                continuationOffers.push(request);
+                return { accepted: true as const };
+              }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-preserve-runtime-rollback"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal(providerThread.nativeThreadRef?.nativeId, "mock-session-1");
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        );
+        const firstProviderTurnId = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+        });
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === firstProviderTurnId) break;
+        }
+        yield* Queue.clear(events);
+
+        const rolledBack = yield* runtime.rollbackThread({
+          providerThread,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-preserve-runtime-rollback"),
+            appRunOrdinal: 0,
+          },
+        });
+        assert.equal(rolledBack.providerThread.nativeThreadRef?.nativeId, "mock-session-2");
+        assert.equal(makeRuntimeCount, 1);
+        assert.equal(runtimeFinalizedCount, 0);
+
+        const snapshotAfterRollback = yield* runtime.readThreadSnapshot({
+          providerThread: rolledBack.providerThread,
+        });
+        assert.deepEqual(snapshotAfterRollback.messages, []);
+
+        // Late notifications and requests from the abandoned session are quarantined.
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "stale output from abandoned session" },
+          },
+        });
+        assert.deepEqual(continuationOffers, []);
+        const latePermission = yield* permissionHandler!(
+          {
+            sessionId: "mock-session-1",
+            toolCall: { toolCallId: "stale-perm-1", title: "Run command", kind: "execute" },
+            options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+          },
+          { requestId: "req-stale-perm-1", method: "session/request_permission" },
+        );
+        assert.deepEqual(latePermission, { outcome: { outcome: "cancelled" } });
+        const lateElicitation = yield* elicitationHandler!(
+          {
+            sessionId: "mock-session-1",
+            mode: "form",
+            message: "stale prompt",
+            requestedSchema: { type: "object", properties: {} },
+          },
+          { requestId: "req-stale-elicit-1", method: "elicitation/create" },
+        );
+        assert.deepEqual(lateElicitation, { action: "cancel" });
+        const lateReadExit = yield* Effect.exit(
+          readTextFileHandler!(
+            { sessionId: "mock-session-1", path: "/tmp/ignored.txt" },
+            { requestId: "req-stale-read-1", method: "fs/read_text_file" },
+          ),
+        );
+        assert.isTrue(Exit.isFailure(lateReadExit));
+        assert.equal(clientReadCalls, 0);
+
+        // Next-turn recovery (`forceNewNativeThread`) also stays in-process with a fresh session id.
+        const forced = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+          forceNewNativeThread: true,
+          existingProviderThread: rolledBack.providerThread,
+        });
+        assert.equal(forced.id, rolledBack.providerThread.id);
+        assert.equal(forced.nativeThreadRef?.nativeId, "mock-session-3");
+        assert.equal(makeRuntimeCount, 1);
+        assert.equal(runtimeFinalizedCount, 0);
+
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread: forced,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+          }),
+        );
+        const secondProviderTurnId = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-3:turn:2"),
+        });
+        let secondStatus: string | null = null;
+        while (secondStatus === null) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === secondProviderTurnId) {
+            secondStatus = event.status;
+          }
+        }
+        assert.equal(secondStatus, "completed");
+
+        const outgoingEvents = Array.from(yield* Queue.takeAll(protocolEvents)).filter(
+          (event) => event.direction === "outgoing",
+        );
+        assert.equal(
+          outgoingEvents.filter((event) => rawProtocolMethod(event) === "session/new").length,
+          3,
+        );
+        assert.equal(
+          outgoingEvents.filter((event) => rawProtocolMethod(event) === "session/close").length,
+          0,
+        );
+        const prompts = outgoingEvents.filter(
+          (event) => rawProtocolMethod(event) === "session/prompt",
+        );
+        assert.lengthOf(prompts, 2);
+        assert.equal(rawProtocolRequestParam(prompts[1]!, "sessionId"), "mock-session-3");
+        assert.include(
+          rawProtocolPromptTextBlocks(prompts[1]!).at(-1)?.text ?? "",
+          "<runtime_info>",
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "falls back to a replacement ACP runtime when in-place session replacement cannot reuse the process",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test-preserve-runtime-fallback");
+        const initialThreadId = ThreadId.make("thread-acp-preserve-fallback-initial");
+        const changedThreadId = ThreadId.make("thread-acp-preserve-fallback-changed");
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-acp-preserve-fallback-initial"),
+          threadId: initialThreadId,
+          providerSessionId: "mcp-session-preserve-fallback-initial",
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:43126/mcp",
+          authorizationHeader: "Bearer initial-token",
+          browserToolsAvailable: false,
+        });
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-acp-preserve-fallback-changed"),
+          threadId: changedThreadId,
+          providerSessionId: "mcp-session-preserve-fallback-changed",
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:43127/mcp",
+          authorizationHeader: "Bearer changed-token",
+          browserToolsAvailable: false,
+        });
+        let makeRuntimeCount = 0;
+        let runtimeFinalizedCount = 0;
+        let createSessionCalls = 0;
+        let createSessionMode: "duplicate" | "fail" | "unique" = "duplicate";
+        let onTerminationCallback: AcpAdapterV2RuntimeInput["onTermination"] | undefined;
+        const runtimeInputs: Array<AcpAdapterV2RuntimeInput> = [];
+        const makeRuntime = makeMockRuntime({
+          childProcessSpawner,
+          mockAgentPath,
+          environment: { T3_ACP_UNIQUE_SESSION_IDS: "1" },
+          wrapRuntime: (nativeRuntime) => ({
+            ...nativeRuntime,
+            createSession: (activationOptions) =>
+              Effect.gen(function* () {
+                createSessionCalls += 1;
+                if (createSessionMode === "fail") {
+                  return yield* new EffectAcpErrors.AcpRequestError({
+                    code: -32603,
+                    errorMessage: "session/new rejected",
+                    method: "session/new",
+                  });
+                }
+                const created = yield* nativeRuntime.createSession!(activationOptions);
+                if (createSessionMode === "duplicate") {
+                  return { ...created, sessionId: "mock-session-1" };
+                }
+                return created;
+              }),
+          }),
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            preserveRuntimeOnSessionReplacement: true,
+            makeRuntime: (runtimeInput) =>
+              Effect.sync(() => {
+                makeRuntimeCount += 1;
+                runtimeInputs.push(runtimeInput);
+                onTerminationCallback = runtimeInput.onTermination;
+              }).pipe(
+                Effect.andThen(
+                  Effect.addFinalizer(() =>
+                    Effect.sync(() => {
+                      runtimeFinalizedCount += 1;
+                    }),
+                  ),
+                ),
+                Effect.andThen(makeRuntime(runtimeInput)),
+              ),
+          },
+          selfInvocation,
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId: initialThreadId,
+          providerSessionId: ProviderSessionId.make("provider-session-preserve-fallback"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId: initialThreadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal(makeRuntimeCount, 1);
+
+        // 1. Duplicate sessionId forces replacement runtime.
+        const afterDuplicate = yield* runtime.rollbackThread({
+          providerThread,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-fallback-duplicate"),
+            appRunOrdinal: 0,
+          },
+        });
+        assert.equal(makeRuntimeCount, 2);
+        assert.equal(runtimeFinalizedCount, 1);
+
+        // 2. Failed createSession falls back to replacement runtime cleanly.
+        createSessionMode = "fail";
+        const afterFailure = yield* runtime.rollbackThread({
+          providerThread: afterDuplicate.providerThread,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-fallback-error"),
+            appRunOrdinal: 0,
+          },
+        });
+        assert.equal(makeRuntimeCount, 3);
+        assert.equal(runtimeFinalizedCount, 2);
+
+        // 3. Changed processEnvironment skips in-place createSession and spawns with new env.
+        createSessionMode = "unique";
+        const callsBeforeEnvChange = createSessionCalls;
+        const afterEnvChange = yield* runtime.rollbackThread({
+          providerThread: { ...afterFailure.providerThread, appThreadId: changedThreadId },
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-fallback-env"),
+            appRunOrdinal: 0,
+          },
+        });
+        assert.equal(createSessionCalls, callsBeforeEnvChange);
+        assert.equal(makeRuntimeCount, 4);
+        assert.equal(runtimeFinalizedCount, 3);
+        assert.equal(
+          runtimeInputs[3]?.processEnvironment?.T3_ACP_MCP_AUTHORIZATION,
+          "Bearer changed-token",
+        );
+
+        // 4. Terminated runtime (`runtimeRestartRequired`) skips in-place createSession.
+        yield* onTerminationCallback!(
+          new EffectAcpErrors.AcpTransportError({ detail: "terminated", cause: "terminated" }),
+        );
+        const callsBeforeRestart = createSessionCalls;
+        yield* runtime.rollbackThread({
+          providerThread: afterEnvChange.providerThread,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-fallback-terminated"),
+            appRunOrdinal: 0,
+          },
+        });
+        assert.equal(createSessionCalls, callsBeforeRestart);
+        assert.equal(makeRuntimeCount, 5);
+        assert.equal(runtimeFinalizedCount, 4);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("closes the ACP runtime when the agent never answers session/close", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;

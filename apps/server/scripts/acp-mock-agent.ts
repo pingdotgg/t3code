@@ -135,6 +135,8 @@ const permissionOptionIds = {
   rejectOnce: "reject-once",
 };
 const sessionId = "mock-session-1";
+const uniqueSessionIds = process.env.T3_ACP_UNIQUE_SESSION_IDS === "1";
+let nextSessionOrdinal = 0;
 
 let currentModeId = antigravityProfile
   ? (process.env.T3_ACP_INITIAL_MODE ?? "default")
@@ -606,12 +608,15 @@ const program = Effect.gen(function* () {
       if (newSessionErrorData !== undefined) {
         return yield* AcpError.AcpRequestError.internalError("Internal error", newSessionErrorData);
       }
+      const createdSessionId = uniqueSessionIds
+        ? `mock-session-${++nextSessionOrdinal}`
+        : sessionId;
       if (antigravityProfile) {
-        yield* publishAntigravityCommands(sessionId);
+        yield* publishAntigravityCommands(createdSessionId);
       }
       if (advertisedCommandNames.length > 0) {
         const publishCommands = agent.client.sessionUpdate({
-          sessionId,
+          sessionId: createdSessionId,
           update: {
             sessionUpdate: "available_commands_update",
             availableCommands: advertisedCommandNames.map((name) => ({
@@ -630,7 +635,7 @@ const program = Effect.gen(function* () {
         }
       }
       return {
-        sessionId,
+        sessionId: createdSessionId,
         configOptions: configOptions(),
       };
     }),

@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  CheckpointId,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -3451,5 +3452,129 @@ describe("AcpRegistryAdapterV2", () => {
       assert.equal(yield* runTurn(2), "completed");
       assert.equal(spawned, restarts ? 2 : 1);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { commandPath: "/root/.local/bin/agy", expectedSpawns: 1, expectedSessionId: "session-2" },
+    { commandPath: "/opt/bin/other-agent", expectedSpawns: 2, expectedSessionId: "session-2" },
+  ])(
+    "preserves the live runtime across rollback only for local agy ($commandPath)",
+    ({ commandPath, expectedSpawns, expectedSessionId }) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const replayDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-acp-registry-agy-rollback-",
+        });
+        const scriptPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
+        );
+        const initializeFrames = [
+          {
+            type: "expect_outbound" as const,
+            frame: { kind: "request" as const, method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound" as const,
+            frame: {
+              kind: "response" as const,
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "Test ACP Agent", version: "1.0.0" },
+                agentCapabilities: {},
+                authMethods: [],
+              },
+            },
+          },
+        ];
+        const newSessionFrames = (sessionId: string) => [
+          {
+            type: "expect_outbound" as const,
+            frame: { kind: "request" as const, method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound" as const,
+            frame: { kind: "response" as const, method: "session/new", result: { sessionId } },
+          },
+        ];
+        const transcripts =
+          expectedSpawns === 1
+            ? [
+                [
+                  ...initializeFrames,
+                  ...newSessionFrames("session-1"),
+                  ...newSessionFrames("session-2"),
+                ],
+              ]
+            : [
+                [...initializeFrames, ...newSessionFrames("session-1")],
+                [...initializeFrames, ...newSessionFrames("session-2")],
+              ];
+        let spawned = 0;
+        const instanceId = ProviderInstanceId.make("registry-agy-rollback");
+        const adapter = yield* makeAcpRegistryAdapterV2({
+          selfInvocation: yield* resolveSelfInvocation(),
+          instanceId,
+          settings: yield* decodeAcpRegistryAdapterSettings({
+            source: "local",
+            commandPath,
+            commandArgs: ["acp"],
+          }),
+          environment: {},
+          makeRuntime: (runtimeInput) =>
+            Effect.gen(function* () {
+              const index = spawned++;
+              const transcript = yield* decodeAcpReplayTranscript(
+                {
+                  provider: ACP_REGISTRY_PROVIDER,
+                  protocol: "acp.ndjson-jsonrpc",
+                  version: "1",
+                  scenario: `registry-agy-rollback-${index}`,
+                  entries: transcripts[index] as never,
+                },
+                ACP_REGISTRY_PROVIDER,
+              ).pipe(Effect.orDie);
+              return yield* makeAcpReplayRuntime({
+                transcript,
+                statusPath: path.join(replayDir, `status-${index}.json`),
+                scriptPath,
+                childProcessSpawner,
+                fileSystem,
+              })(runtimeInput);
+            }),
+        }).pipe(Effect.provide(layerInjectedRuntimeCatalog));
+        const threadId = ThreadId.make("thread-registry-agy-rollback");
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: replayDir,
+        });
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("session-registry-agy-rollback"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal(providerThread.nativeThreadRef?.nativeId, "session-1");
+        const rolledBack = yield* runtime.rollbackThread({
+          providerThread,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-registry-agy-rollback"),
+            appRunOrdinal: 0,
+          },
+        });
+        assert.equal(rolledBack.providerThread.nativeThreadRef?.nativeId, expectedSessionId);
+        assert.equal(spawned, expectedSpawns);
+      }).pipe(Effect.provide(layerTest)),
   );
 });
