@@ -13,6 +13,8 @@ export const STARTING_ORG_POLICY = {
   organization: "Plana",
   settings: {
     defaultTheme: { value: "plana", locked: false },
+    // Plana users do not update agents themselves; with checks off the sidebar offers no updates.
+    enableProviderUpdateChecks: { value: false, locked: false },
   },
   clientSettings: {
     toolCallVisibility: { value: "zen", locked: false },
@@ -42,7 +44,15 @@ export const STARTING_ORG_POLICY = {
   },
   ui: {
     shell: "plana",
-    hidden: ["git", "dev", "modelPicker", "accessControls", "workspaceDetails"],
+    hidden: [
+      "git",
+      "dev",
+      "modelPicker",
+      "accessControls",
+      "workspaceDetails",
+      "projectFilter",
+      "settledShelf",
+    ],
   },
 } as const satisfies ManagedPolicyDocument;
 

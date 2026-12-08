@@ -86,6 +86,8 @@ export const UiSurface = Schema.Literals([
   "modelPicker",
   "accessControls",
   "workspaceDetails",
+  "projectFilter",
+  "settledShelf",
 ]);
 export type UiSurface = typeof UiSurface.Type;
 

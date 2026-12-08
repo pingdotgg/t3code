@@ -181,7 +181,7 @@ A top-level `ui` block hides parts of the web and desktop interface that your us
 }
 ```
 
-- `hidden`: Any of `git` (branch, worktree, and pull request controls), `dev` (terminal, side panels, developer commands), `modelPicker`, `accessControls` (the permission mode picker), and `workspaceDetails` (the thread details card). Hidden surfaces also lose their keyboard shortcuts and command palette entries.
+- `hidden`: Any of `git` (branch, worktree, and pull request controls), `dev` (terminal, side panels, developer commands), `modelPicker`, `accessControls` (the permission mode picker), `workspaceDetails` (the thread details card), `projectFilter` (the sidebar's project filter, also in a thread's menu), and `settledShelf` (the sidebar's Settled shelf; settled threads stay in search). Hidden surfaces also lose their keyboard shortcuts and command palette entries.
 - `settingsSections`: Only these Settings pages are shown; any other Settings link opens the first one.
 - `hiddenSettings`: Settings keys whose rows disappear from Settings and its search, such as `chatWidth`. Hiding does not change the value; lock the setting too if users must not change it some other way. Only settings the Plana policy admin page offers can be hidden.
 - `shell`: `"plana"` marks a policy written for Plana; `"default"` is used when `shell` is left out. The shell hides and presets nothing by itself: list surfaces under `hidden` and defaults under `clientSettings`.
@@ -192,7 +192,7 @@ A top-level `ui` block hides parts of the web and desktop interface that your us
 
 A top-level `clientSettings` map sets defaults or locks browser/client preferences (such as `language`, `toolCallVisibility`, or `sidebarThreadSortOrder`) using the same `{ "value": ..., "locked": true | false }` shape as `settings`. Locked values override local user preferences while the policy is active; removing the policy restores the user's saved preferences.
 
-A new Plana organization gets a starting policy the first time its policy is read. It selects the `plana` shell, hides all five `ui.hidden` surfaces, starts clients on the `plana` theme, and sets these defaults: Swedish, compact tool calls (`toolCallVisibility`: `"zen"`), Plana's interface font (`fontFamilySans`: `"Instrument Sans Variable"`), and sidebar rows that show only each conversation's title and status (`sidebarRowLayout`). They are ordinary policy entries, so an admin changes or removes them like any other.
+A new Plana organization gets a starting policy the first time its policy is read. It selects the `plana` shell, hides all seven `ui.hidden` surfaces, starts clients on the `plana` theme, turns off agent update checks (`enableProviderUpdateChecks`, so the sidebar offers no agent updates), and sets these defaults: Swedish, compact tool calls (`toolCallVisibility`: `"zen"`), Plana's interface font (`fontFamilySans`: `"Instrument Sans Variable"`), and sidebar rows that show only each conversation's title and status (`sidebarRowLayout`). They are ordinary policy entries, so an admin changes or removes them like any other.
 
 ## Trace agents to Braintrust
 

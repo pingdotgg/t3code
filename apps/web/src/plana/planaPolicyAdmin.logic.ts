@@ -104,6 +104,8 @@ export const ALL_UI_SURFACES: ReadonlyArray<{
   { id: "modelPicker", label: "Model & effort picker" },
   { id: "accessControls", label: "Permission mode selector" },
   { id: "workspaceDetails", label: "Workspace details panel" },
+  { id: "projectFilter", label: "Sidebar project filter" },
+  { id: "settledShelf", label: "Settled threads shelf" },
 ];
 
 export const RUNTIME_MODE_OPTIONS: ReadonlyArray<{
