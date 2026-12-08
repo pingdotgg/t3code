@@ -319,4 +319,17 @@ describe("T3 device instructions", () => {
     assert.include(descUpdated, "<t3_code_instructions>");
     assert.include(descUpdated, "deep security & regression audits");
   });
+
+  it("keeps every role id discoverable when descriptions overflow the role budget", () => {
+    const roles = Array.from({ length: 6 }, (_, index) => ({
+      id: `role-${index}`,
+      description: "x".repeat(160),
+    }));
+    const instructions = t3CodeOrchestrationInstructions(false, roles);
+    const [delegationSection] = t3CodeOrchestrationSections(false, roles);
+    for (const role of roles) assert.include(instructions, `  - \`${role.id}\``);
+    assert.include(instructions, "  - `role-0`: ");
+    assert.notInclude(instructions, "(+1 more)");
+    assert.isBelow(new TextEncoder().encode(delegationSection!).byteLength, 4_000);
+  });
 });

@@ -86,19 +86,37 @@ function truncateUtf8(value: string, maxBytes: number): string {
   return `${result.trimEnd()}…`;
 }
 
-function formatRoleEntry(role: DelegateRoleDescriptor): string {
+function formatRoleEntry(
+  role: DelegateRoleDescriptor,
+  maxDescriptionBytes = MAX_ROLE_DESCRIPTION_BYTES,
+): string {
   const description = role.description?.replace(/\s+/g, " ").trim() ?? "";
-  if (description.length === 0) {
+  if (description.length === 0 || maxDescriptionBytes === 0) {
     return `  - \`${role.id}\``;
   }
-  return `  - \`${role.id}\`: ${truncateUtf8(description, MAX_ROLE_DESCRIPTION_BYTES)}`;
+  return `  - \`${role.id}\`: ${truncateUtf8(description, maxDescriptionBytes)}`;
+}
+
+function roleListBytes(lines: ReadonlyArray<string>): number {
+  return (
+    lines.reduce((total, line) => total + utf8Encoder.encode(line).byteLength, 0) +
+    Math.max(0, lines.length - 1)
+  );
 }
 
 function formatRoleList(roles: ReadonlyArray<DelegateRoleDescriptor>): string {
+  const render = (maxDescriptionBytes: number) =>
+    roles.map((role) => formatRoleEntry(role, maxDescriptionBytes));
+  // Shorten descriptions before dropping role ids: every advertised id stays discoverable.
+  for (const maxDescriptionBytes of [MAX_ROLE_DESCRIPTION_BYTES, 80, 40, 0]) {
+    const lines = render(maxDescriptionBytes);
+    if (roleListBytes(lines) <= MAX_ROLE_LIST_BYTES) return lines.join("\n");
+  }
+
+  // Pathological cases where even the ids alone overflow the budget.
   const included: Array<string> = [];
   let bytes = 0;
-  for (const role of roles) {
-    const line = formatRoleEntry(role);
+  for (const line of render(0)) {
     const lineBytes = utf8Encoder.encode(line).byteLength;
     const nextBytes = bytes + (included.length === 0 ? 0 : 1) + lineBytes;
     if (nextBytes > MAX_ROLE_LIST_BYTES) {
