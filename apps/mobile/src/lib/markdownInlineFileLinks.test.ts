@@ -66,6 +66,14 @@ describe("inline code that names a file", () => {
             ].join(ending),
           );
         }
+        if (name === "tables") {
+          const delimiter = "|---|";
+          const end =
+            document.lastIndexOf(`${ending}${delimiter}`) + ending.length + delimiter.length;
+          expect(
+            markdownForNativeRendering(document.slice(0, end), ENRICHED_INLINE_FILE_LINK_REGEX),
+          ).toContain(["More", "", "| a |", delimiter].join(ending));
+        }
         for (let length = 0; length <= document.length; length++) {
           const prefix = document.slice(0, length);
           const expected = markdownWithTableBreaks(

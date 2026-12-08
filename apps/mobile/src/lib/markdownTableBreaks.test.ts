@@ -5,6 +5,22 @@ import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 const table = "| Company | Fit |\n|---|---|\n| Acme | A |";
 
 describe("tables right under a line of text", () => {
+  it("ends a list table before the next item while retaining rows at its own indent", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      for (const next of ["- Next | note", "2. Next | note"]) {
+        const source = ["- Intro", "  Name", "  :---:", "  Alice", next].join(ending);
+        const expected = ["- Intro", "", "  | Name |", "  | :---: |", "  | Alice |", "", next].join(
+          ending,
+        );
+        expect(markdownWithTableBreaks(source)).toBe(expected);
+        expect(markdownWithTableBreaks(expected)).toBe(expected);
+      }
+    }
+    const rows =
+      "- Intro\n  | Name | Other |\n  | --- | --- |\n  | Alice | value |\n  Bob | note\n- Next | note";
+    expect(markdownWithTableBreaks(rows)).toContain("  Bob | note\n\n- Next | note");
+  });
+
   it("separates a table from the paragraph it interrupts", () => {
     expect(markdownWithTableBreaks(`Companies on file\n${table}`)).toBe(
       `Companies on file\n\n${table}`,

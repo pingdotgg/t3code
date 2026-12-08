@@ -638,7 +638,7 @@ private constructor(
         // 2: inline code
         "|`([^`]+)`" +
         // 3: image alt, 4/5: its destination
-        "|!\\[([^\\]]*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
+        "|!\\[((?:\\\\.|[^\\]\\\\])*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 6: link label, 7/8: its destination
         "|\\[((?:\\\\.|[^\\]\\\\])+)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 9/10: strong
@@ -663,7 +663,7 @@ private constructor(
     private val INLINE_REF_RE = Regex(
       INLINE_PATTERN +
         // 18: image alt, 19: its reference (absent or empty: the alt)
-        "|!\\[([^\\]]*)\\](?:\\[([^\\]]*)\\])?" +
+        "|!\\[((?:\\\\.|[^\\]\\\\])*)\\](?:\\[((?:\\\\.|[^\\]\\\\])*)\\])?" +
         // 20: link label, 21: its reference (empty: the label)
         "|\\[((?:\\\\.|[^\\]\\\\])+)\\]\\[([^\\]]*)\\]" +
         // 22: a label that is its own reference
@@ -1644,7 +1644,7 @@ private constructor(
             sb.setSpan(
               MarkdownImageSpan(
                 url = imageUrl,
-                alt = imgAlt?.takeIf { it.isNotEmpty() } ?: "image",
+                alt = imgAlt?.replace(ESCAPE_RE, "\$1")?.takeIf { it.isNotEmpty() } ?: "image",
                 bitmap = bitmap,
                 block = allowBlockImage && match.value.length == input.trim().length,
                 maxHeightPx = style.imageMaxHeight * density,

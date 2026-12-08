@@ -566,6 +566,21 @@ function transformNativeMarkdown(
               content: `${markers.trimEnd()}${ending}`,
             });
           }
+          const tableEnd = child.position?.end.offset;
+          if (next === undefined && node.type === "listItem" && tableEnd !== undefined) {
+            const end = tableEnd;
+            const following = /^(\r\n|\r|\n)[ \t>]*(?:[-+*]|\d{1,9}[.)])[ \t]+/.exec(
+              source.slice(end),
+            );
+            if (following) {
+              const boundary = end + following[1]!.length;
+              tableEdits.push({
+                start: boundary,
+                end: boundary,
+                content: `${markers.trimEnd()}${following[1]}`,
+              });
+            }
+          }
           for (const row of child.children) {
             const rowStart = row.position?.start.offset;
             const rowEnd = row.position?.end.offset;
