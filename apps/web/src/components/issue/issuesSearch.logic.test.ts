@@ -19,6 +19,14 @@ describe("issuesSearchFromUrl", () => {
       label: ["bug", "ui"],
       order: "created",
     });
+    expect(issuesSearchFromUrl({ view: "board", clarity: "needs-clarification" })).toMatchObject({
+      view: "board",
+      clarity: "needs-clarification",
+    });
+    expect(issuesSearchFromUrl({ view: "unknown", clarity: "invalid" })).toMatchObject({
+      view: undefined,
+      clarity: undefined,
+    });
     expect(
       issuesSearchFromUrl({ hideProjects: [["env", "web"], ["env"], "api", ["env", 3]] })
         .hideProjects,

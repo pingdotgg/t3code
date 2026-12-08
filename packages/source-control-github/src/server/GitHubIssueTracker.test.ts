@@ -911,4 +911,62 @@ Redact secrets before uploading.`);
       });
     }),
   );
+
+  it.effect("summarizes open questions, tasks, and dependencies from listed issue bodies", () =>
+    Effect.gen(function* () {
+      const http = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(
+              JSON.stringify({
+                data: {
+                  search: {
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                    nodes: [
+                      {
+                        __typename: "Issue",
+                        number: 18,
+                        title: "Add visual issue board",
+                        url: "https://github.com/acme/web/issues/18",
+                        state: "OPEN",
+                        stateReason: null,
+                        createdAt: "2026-12-01T00:00:00Z",
+                        updatedAt: "2026-12-07T00:00:00Z",
+                        closedAt: null,
+                        author: null,
+                        body: "## Open Questions\n- [ ] Support graph drag?\n\n## Tasks\n- [x] Parser\n- [ ] Board\n\n## Dependencies\n- Blocked by #12",
+                        status: null,
+                        assignees: { nodes: [] },
+                        labels: { nodes: [{ name: "status::discussing", color: "fbca04" }] },
+                        comments: { totalCount: 1 },
+                      },
+                    ],
+                  },
+                },
+              }),
+              { headers: { "content-type": "application/json" } },
+            ),
+          ),
+        ),
+      );
+      const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
+      const listing = yield* api.listIssues({
+        cwd: "/w",
+        host: "github.com",
+        scope: "acme/web",
+        state: "open",
+        involvement: "all",
+        sort: "updated",
+        limit: 10,
+      });
+      expect(listing.items[0]?.plan).toEqual({
+        openQuestionsTotal: 1,
+        openQuestionsResolved: 0,
+        tasksTotal: 2,
+        tasksDone: 1,
+        blockedBy: ["#12"],
+      });
+    }),
+  );
 });

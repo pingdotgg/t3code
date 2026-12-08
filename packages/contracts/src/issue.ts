@@ -110,6 +110,18 @@ export const IssueCandidatesInput = Schema.Struct({
 });
 export type IssueCandidatesInput = typeof IssueCandidatesInput.Type;
 
+/** Compact workflow signals parsed from an issue body so lists and boards stay lightweight. */
+export const IssuePlanSummary = Schema.Struct({
+  openQuestionsTotal: NonNegativeInt,
+  openQuestionsResolved: NonNegativeInt,
+  tasksTotal: NonNegativeInt,
+  tasksDone: NonNegativeInt,
+  blockedBy: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(
+    Schema.isMaxLength(50),
+  ),
+});
+export type IssuePlanSummary = typeof IssuePlanSummary.Type;
+
 /** One row of a listing. Carries everything a list needs and nothing a detail needs. */
 export const IssueSummary = Schema.Struct({
   tracker: IssueTrackerKind,
@@ -128,6 +140,7 @@ export const IssueSummary = Schema.Struct({
   assignees: Schema.Array(IssueActor),
   labels: Schema.Array(IssueLabel),
   commentCount: NonNegativeInt,
+  plan: Schema.optional(IssuePlanSummary),
 });
 export type IssueSummary = typeof IssueSummary.Type;
 

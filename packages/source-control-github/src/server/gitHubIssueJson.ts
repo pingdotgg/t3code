@@ -13,6 +13,7 @@ import type {
   PullRequestState,
 } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
+import { summarizeIssuePlan } from "@t3tools/shared/issuePlanning";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 
 import type * as Issues from "./issues.graphql.ts";
@@ -124,6 +125,7 @@ function toSummary(
     readonly status?: Issues.PlanningStatusFields | null;
   },
 ): TrackerIssueSummary {
+  const plan = summarizeIssuePlan(raw.body);
   return {
     key: String(raw.number),
     displayKey: `#${raw.number}`,
@@ -137,6 +139,7 @@ function toSummary(
     assignees: toActors(raw.assignees?.nodes),
     labels: toLabels(raw.labels?.nodes),
     commentCount: Math.max(0, raw.comments?.totalCount ?? 0),
+    ...(plan === undefined ? {} : { plan }),
   };
 }
 

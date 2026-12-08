@@ -1,4 +1,5 @@
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   applyIssueContinuations,
   groupIssues,
@@ -8,6 +9,7 @@ import {
   issueFilterScopes,
   issueTrackerKey,
   createIssuePageRereader,
+  type EnvironmentIssueEntry,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
@@ -23,23 +25,42 @@ import type {
   IssueTrackerSummary,
   ProjectId,
 } from "@t3tools/contracts";
+import {
+  addIssueBlocker,
+  buildIssueDependencyGraph,
+  formatBlockerRef,
+  issueNeedsClarification,
+  labelsForWorkflowStage,
+  removeIssueBlocker,
+  type IssueWorkflowStage,
+  type OpenIssueWorkflowStage,
+} from "@t3tools/shared/issuePlanning";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowDownUpIcon,
   AtSignIcon,
   CalendarArrowDownIcon,
   CircleCheckIcon,
+  CircleDotIcon,
+  CircleHelpIcon,
   ClockIcon,
+  KanbanIcon,
   LayersIcon,
+  ListIcon,
+  LockIcon,
+  NetworkIcon,
   PenLineIcon,
   Plug2Icon,
+  PlusIcon,
   UserCheckIcon,
   UsersIcon,
+  XIcon,
 } from "lucide-react";
 import { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import {
   Fragment,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -49,7 +70,12 @@ import {
 } from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { toastManager } from "~/components/ui/toast";
+import { IssueBoardView, boardEntryId } from "~/components/issue/IssueBoardView";
+import { IssueCreateDialog, type WritableIssueScope } from "~/components/issue/IssueCreateDialog";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
+import { IssueGraphView } from "~/components/issue/IssueGraphView";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
 import {
   issuePanelReference,
@@ -58,10 +84,13 @@ import {
 import {
   issueListPreferences,
   writeIssueListPreferences,
+  type IssueClarityFilter,
   type IssueListPreferences,
+  type IssuePageView,
 } from "~/components/issue/issueListPreferences";
 import { IssueGlyph, issueTrackerPresentation } from "~/components/issue/issuePresentation";
 import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
+import { readableFailure } from "~/components/pullRequest/pullRequestDetail.logic";
 import { PullRequestMarkdownPanelContext } from "~/components/pullRequest/PullRequestMarkdown";
 import { PullRequestListGhost } from "~/components/pullRequest/PullRequestGhosts";
 import {
@@ -96,7 +125,9 @@ import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/c
 import { SidebarInset } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
+import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { cn } from "~/lib/utils";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
@@ -112,10 +143,10 @@ import {
   type RightPanelSurface,
 } from "~/rightPanelStore";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
-import { issueEnvironment, useIssueList } from "~/state/issues";
+import { issueEnvironment, refreshIssueLists, useIssueList } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
@@ -211,12 +242,24 @@ function hostOptionsFor(
 export function IssuesPage() {
   const gt = useGT();
   const resolve = useMessages();
+  const registry = useContext(RegistryContext);
   const navigate = useNavigate({ from: "/issues" });
+  const handleNewThread = useNewThreadHandler();
   const search = useSearch({ from: "/_chat/issues" });
   const { environments } = useEnvironments();
   const projects = useProjects();
   const issuesSupported = useIssuesSupported();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const updateIssue = useAtomCommand(issueEnvironment.update, { reportFailure: false });
+  const setIssueState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
+  const [optimisticStages, setOptimisticStages] = useState<ReadonlyMap<string, IssueWorkflowStage>>(
+    () => new Map(),
+  );
+  const [createDialog, setCreateDialog] = useState<{
+    readonly open: boolean;
+    readonly stage: OpenIssueWorkflowStage;
+  }>({ open: false, stage: "idea" });
+  const [busyDependency, setBusyDependency] = useState(false);
 
   const capableEnvironments = environments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
@@ -376,6 +419,8 @@ export function IssuesPage() {
       ...(merged.label?.length ? { label: merged.label } : {}),
       ...(merged.assignee ? { assignee: merged.assignee } : {}),
       ...(merged.order ? { order: merged.order } : {}),
+      ...(merged.view ? { view: merged.view } : {}),
+      ...(merged.clarity ? { clarity: merged.clarity } : {}),
       ...(merged.selectedEnvironmentId
         ? { selectedEnvironmentId: merged.selectedEnvironmentId }
         : {}),
@@ -554,6 +599,245 @@ export function IssuesPage() {
   }, []);
 
   // Every writable scope the workspace has, for the composer.
+  const projectTitles = new Map(
+    projects.map((project) => [`${project.environmentId}:${project.id}`, project.title] as const),
+  );
+  const writableScopes: Array<WritableIssueScope> = [];
+  const seenWritableScopes = new Set<string>();
+  for (const [environmentId, page] of shown) {
+    const trackerCapable = new Set(
+      page.answer.trackers
+        .filter((tracker) => tracker.configured && tracker.capabilities?.create === true)
+        .map((tracker) => `${tracker.tracker}:${tracker.host.toLowerCase()}`),
+    );
+    for (const scope of page.answer.scopes ?? []) {
+      const host = scope.host ?? "";
+      if (host && !trackerCapable.has(`${scope.tracker}:${host.toLowerCase()}`)) continue;
+      const dedupeKey = `${environmentId}:${scope.projectId}:${scope.tracker}:${host.toLowerCase()}:${scope.scope.toLowerCase()}`;
+      if (seenWritableScopes.has(dedupeKey)) continue;
+      seenWritableScopes.add(dedupeKey);
+      writableScopes.push({
+        ...scope,
+        environmentId,
+        projectTitle: projectTitles.get(`${environmentId}:${scope.projectId}`) ?? scope.scope,
+      });
+    }
+  }
+
+  const allEntries = groups.flatMap((group) => group.rows);
+  const dependencyGraph = buildIssueDependencyGraph(
+    allEntries.map((entry) => ({
+      id: boardEntryId(entry),
+      scope: entry.scope,
+      key: entry.key,
+      displayKey: entry.displayKey,
+      state: entry.state,
+      labels: entry.labels,
+      plan: entry.plan,
+    })),
+  );
+
+  const matchesClarity = (
+    entry: EnvironmentIssueEntry,
+    clarity: IssueClarityFilter | undefined,
+  ) => {
+    if (clarity === undefined) return true;
+    const node = dependencyGraph.nodeById.get(boardEntryId(entry));
+    if (clarity === "needs-clarification") return issueNeedsClarification(entry);
+    if (clarity === "blocked") return (node?.openBlockerIds.length ?? 0) > 0;
+    return !issueNeedsClarification(entry) && node?.readiness === "ready";
+  };
+
+  const needsClarificationCount = allEntries.filter((entry) =>
+    issueNeedsClarification(entry),
+  ).length;
+  const blockedCount = allEntries.filter(
+    (entry) => (dependencyGraph.nodeById.get(boardEntryId(entry))?.openBlockerIds.length ?? 0) > 0,
+  ).length;
+  const readyCount = allEntries.filter(
+    (entry) =>
+      !issueNeedsClarification(entry) &&
+      dependencyGraph.nodeById.get(boardEntryId(entry))?.readiness === "ready",
+  ).length;
+
+  const activeView: IssuePageView = search.view ?? "list";
+  const visibleEntries = allEntries.filter((entry) => matchesClarity(entry, search.clarity));
+  const visibleGroups =
+    search.clarity === undefined
+      ? groups
+      : groups.map((group) => ({
+          ...group,
+          rows: group.rows.filter((entry) => matchesClarity(entry, search.clarity)),
+        }));
+  const multiScope = new Set(allEntries.map((row) => row.scope.toLowerCase())).size > 1;
+  const selectedBoardId = panelListEntry ? boardEntryId(panelListEntry) : null;
+
+  const setOptimisticStage = (id: string, stage: IssueWorkflowStage | null) => {
+    setOptimisticStages((current) => {
+      const next = new Map(current);
+      if (stage === null) next.delete(id);
+      else next.set(id, stage);
+      return next;
+    });
+  };
+
+  const handleMoveStage = async (entry: EnvironmentIssueEntry, nextStage: IssueWorkflowStage) => {
+    const id = boardEntryId(entry);
+    const ref = {
+      projectId: entry.projectId,
+      tracker: entry.tracker,
+      host: entry.host,
+      scope: entry.scope,
+      key: entry.key,
+    };
+    setOptimisticStage(id, nextStage);
+
+    const readDetailStates = async () => {
+      const detailAtom = issueEnvironment.detail({
+        environmentId: entry.environmentId,
+        input: ref,
+      });
+      const detailResult = await executeAtomQuery(registry, detailAtom, { reportFailure: false });
+      return detailResult._tag === "Success" ? detailResult.value.states : [];
+    };
+
+    if (nextStage === "done") {
+      const states = await readDetailStates();
+      const closeState =
+        states.find((s) => s.category === "closed" && s.closeReason === "completed")?.name ??
+        states.find((s) => s.category === "closed")?.name ??
+        (entry.tracker === "gitlab" ? "Closed" : "Completed");
+      const result = await setIssueState({
+        environmentId: entry.environmentId,
+        input: { ...ref, state: closeState },
+      });
+      if (result._tag === "Failure") {
+        setOptimisticStage(id, null);
+        toastManager.add({
+          type: "error",
+          title: m(msg("Could not move issue")),
+          description: readableFailure(
+            squashAtomCommandFailure(result),
+            m(msg("The tracker refused it.")),
+          ),
+        });
+        return;
+      }
+      refreshIssueLists(entry.environmentId);
+      setOptimisticStage(id, null);
+      return;
+    }
+
+    if (entry.state.category === "closed") {
+      const states = await readDetailStates();
+      const openState = states.find((s) => s.category === "open")?.name ?? "Open";
+      const reopened = await setIssueState({
+        environmentId: entry.environmentId,
+        input: { ...ref, state: openState },
+      });
+      if (reopened._tag === "Failure") {
+        setOptimisticStage(id, null);
+        toastManager.add({
+          type: "error",
+          title: m(msg("Could not reopen issue")),
+          description: readableFailure(
+            squashAtomCommandFailure(reopened),
+            m(msg("The tracker refused it.")),
+          ),
+        });
+        return;
+      }
+    }
+
+    const nextLabels = labelsForWorkflowStage(
+      entry.labels.map((label) => label.name),
+      nextStage,
+    );
+    const updated = await updateIssue({
+      environmentId: entry.environmentId,
+      input: { ...ref, labels: nextLabels },
+    });
+    if (updated._tag === "Failure") {
+      setOptimisticStage(id, null);
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not move issue")),
+        description: readableFailure(
+          squashAtomCommandFailure(updated),
+          m(msg("The tracker refused it.")),
+        ),
+      });
+      return;
+    }
+    refreshIssueLists(entry.environmentId);
+    setOptimisticStage(id, null);
+  };
+
+  const changeDependency = async (
+    blocker: EnvironmentIssueEntry,
+    blocked: EnvironmentIssueEntry,
+    mode: "add" | "remove",
+  ) => {
+    if (busyDependency) return;
+    setBusyDependency(true);
+    const ref = {
+      projectId: blocked.projectId,
+      tracker: blocked.tracker,
+      host: blocked.host,
+      scope: blocked.scope,
+      key: blocked.key,
+    };
+    const detailAtom = issueEnvironment.detail({
+      environmentId: blocked.environmentId,
+      input: ref,
+    });
+    const detailResult = await executeAtomQuery(registry, detailAtom, {
+      refresh: true,
+      reportFailure: false,
+    });
+    if (detailResult._tag !== "Success") {
+      setBusyDependency(false);
+      toastManager.add({
+        type: "error",
+        title:
+          mode === "add"
+            ? m(msg("Could not add dependency"))
+            : m(msg("Could not remove dependency")),
+        description: m(msg("Could not load the latest issue body.")),
+      });
+      return;
+    }
+    const detail = detailResult.value;
+    const blockerRef = formatBlockerRef(blocker, blocked.scope);
+    const nextBody =
+      mode === "add"
+        ? addIssueBlocker(detail.body, blockerRef, { issueScope: blocked.scope })
+        : removeIssueBlocker(detail.body, blockerRef, blocked.scope);
+    if (nextBody === detail.body) {
+      setBusyDependency(false);
+      return;
+    }
+    const result = await updateIssue({
+      environmentId: blocked.environmentId,
+      input: { ...ref, body: nextBody },
+    });
+    setBusyDependency(false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title:
+          mode === "add"
+            ? m(msg("Could not add dependency"))
+            : m(msg("Could not remove dependency")),
+        description: readableFailure(
+          squashAtomCommandFailure(result),
+          m(msg("The tracker refused it.")),
+        ),
+      });
+      return;
+    }
+    refreshIssueLists(blocked.environmentId);
+  };
 
   const showTracker = groups.length > 1;
   const noneAnswered = list.answers.length === 0;
@@ -601,6 +885,101 @@ export function IssuesPage() {
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
+  ) : activeView === "board" ? (
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {list.error ? (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs">
+          <span>
+            <T>
+              <Var>{list.error}</Var> Showing the issues that loaded.
+            </T>
+          </span>
+          <Button size="xs" variant="outline" onClick={list.retry}>
+            <T>Retry</T>
+          </Button>
+        </div>
+      ) : null}
+      <IssueBoardView
+        entries={visibleEntries}
+        allEntries={allEntries}
+        graph={dependencyGraph}
+        optimisticStages={optimisticStages}
+        selectedId={selectedBoardId}
+        statusFilter={search.status}
+        showScope={multiScope}
+        canCreate={writableScopes.length > 0}
+        onSelect={selectEntry}
+        onIntent={prefetchEntry}
+        onMoveStage={(entry, nextStage) => void handleMoveStage(entry, nextStage)}
+        onQuickCreate={(stage) => setCreateDialog({ open: true, stage })}
+        onShowClosed={() => updateSearch({ status: "all" })}
+      />
+    </div>
+  ) : activeView === "graph" ? (
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {list.error ? (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs">
+          <span>
+            <T>
+              <Var>{list.error}</Var> Showing the issues that loaded.
+            </T>
+          </span>
+          <Button size="xs" variant="outline" onClick={list.retry}>
+            <T>Retry</T>
+          </Button>
+        </div>
+      ) : null}
+      {visibleEntries.length === 0 ? (
+        <Empty>
+          <EmptyMedia variant="icon">
+            <NetworkIcon />
+          </EmptyMedia>
+          <EmptyHeader>
+            <EmptyTitle>
+              <T>No issues under these filters</T>
+            </EmptyTitle>
+            <EmptyDescription>
+              <T>Adjust your filters or create a new idea to build out the dependency graph.</T>
+            </EmptyDescription>
+          </EmptyHeader>
+          {search.clarity ? (
+            <EmptyContent>
+              <Button variant="outline" onClick={() => updateSearch({ clarity: undefined })}>
+                <T>Clear filter</T>
+              </Button>
+            </EmptyContent>
+          ) : null}
+        </Empty>
+      ) : (
+        <IssueGraphView
+          entries={visibleEntries}
+          graph={
+            search.clarity === undefined
+              ? dependencyGraph
+              : buildIssueDependencyGraph(
+                  visibleEntries.map((entry) => ({
+                    id: boardEntryId(entry),
+                    scope: entry.scope,
+                    key: entry.key,
+                    displayKey: entry.displayKey,
+                    state: entry.state,
+                    labels: entry.labels,
+                    plan: entry.plan,
+                  })),
+                )
+          }
+          selectedId={selectedBoardId}
+          showScope={multiScope}
+          busyDependency={busyDependency}
+          onSelect={selectEntry}
+          onIntent={prefetchEntry}
+          onAddDependency={(blocker, blocked) => void changeDependency(blocker, blocked, "add")}
+          onRemoveDependency={(blocker, blocked) =>
+            void changeDependency(blocker, blocked, "remove")
+          }
+        />
+      )}
+    </div>
   ) : (
     <div className="flex flex-col gap-6">
       {list.error ? (
@@ -615,7 +994,7 @@ export function IssuesPage() {
           </Button>
         </div>
       ) : null}
-      {groups.map((group) => {
+      {visibleGroups.map((group) => {
         const presentation = issueTrackerPresentation(group.tracker.tracker);
         const showScope = new Set(group.rows.map((row) => row.scope.toLowerCase())).size > 1;
         return (
@@ -753,9 +1132,44 @@ export function IssuesPage() {
             </div>
           </WorkspacePageHeader>
 
-          <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-            <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
+          <div
+            className={cn(
+              "min-h-0 flex-1",
+              activeView === "list"
+                ? "topbar-scroll-fade scrollbar-gutter-both overflow-y-auto"
+                : "flex flex-col overflow-hidden",
+            )}
+          >
+            <WorkspacePageContainer
+              width="expanded"
+              className={cn(
+                activeView === "list"
+                  ? "min-h-full gap-4"
+                  : "h-full min-h-0 max-w-none gap-3 overflow-hidden pb-4",
+              )}
+            >
               <div className="flex flex-wrap items-center gap-2">
+                <ToggleGroup
+                  value={[activeView]}
+                  onValueChange={(next) => {
+                    const picked = next[0] as IssuePageView | undefined;
+                    if (!picked) return;
+                    updateSearch({ view: picked === "list" ? undefined : picked });
+                  }}
+                >
+                  <ToggleGroupItem value="list" aria-label={gt`List view`}>
+                    <ListIcon aria-hidden className="size-3.5" />
+                    <T context="issue view mode">List</T>
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="board" aria-label={gt`Board view`}>
+                    <KanbanIcon aria-hidden className="size-3.5" />
+                    <T context="issue view mode">Board</T>
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="graph" aria-label={gt`Dependency graph view`}>
+                    <NetworkIcon aria-hidden className="size-3.5" />
+                    <T context="issue view mode">Graph</T>
+                  </ToggleGroupItem>
+                </ToggleGroup>
                 <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">
                   <PullRequestSearchInput
                     value={search.q ?? ""}
@@ -810,6 +1224,8 @@ export function IssuesPage() {
                       label: view.label,
                       assignee: view.assignee,
                       order: view.order,
+                      view: view.view,
+                      clarity: view.clarity,
                     })
                   }
                 />
@@ -821,6 +1237,15 @@ export function IssuesPage() {
                     onChange={(host) => updateSearch({ host: host || undefined })}
                   />
                 ) : null}
+                {writableScopes.length > 0 ? (
+                  <Button
+                    variant="default"
+                    onClick={() => setCreateDialog({ open: true, stage: "idea" })}
+                  >
+                    <PlusIcon aria-hidden className="size-3.5" />
+                    <T>New idea</T>
+                  </Button>
+                ) : null}
                 <Button
                   size="icon"
                   variant="outline"
@@ -831,9 +1256,96 @@ export function IssuesPage() {
                   <RefreshIcon size="md" refreshing={list.isPending} />
                 </Button>
               </div>
+              {allEntries.length > 0 ? (
+                <div
+                  className="flex flex-wrap items-center gap-1.5"
+                  aria-label={gt`Planning readiness summary`}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={search.clarity === "needs-clarification"}
+                    onClick={() =>
+                      updateSearch({
+                        clarity:
+                          search.clarity === "needs-clarification"
+                            ? undefined
+                            : "needs-clarification",
+                      })
+                    }
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                      search.clarity === "needs-clarification"
+                        ? "border-warning/60 bg-warning-surface text-foreground"
+                        : "border-border/70 bg-background text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                    )}
+                  >
+                    <CircleHelpIcon aria-hidden className="size-3.5 text-warning" />
+                    <T>Needs discussion</T>
+                    <span className="tabular-nums opacity-80">{needsClarificationCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={search.clarity === "ready"}
+                    onClick={() =>
+                      updateSearch({
+                        clarity: search.clarity === "ready" ? undefined : "ready",
+                      })
+                    }
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                      search.clarity === "ready"
+                        ? "border-success/60 bg-success/10 text-foreground"
+                        : "border-border/70 bg-background text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                    )}
+                  >
+                    <CircleDotIcon aria-hidden className="size-3.5 text-success" />
+                    <T>Ready to build</T>
+                    <span className="tabular-nums opacity-80">{readyCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={search.clarity === "blocked"}
+                    onClick={() =>
+                      updateSearch({
+                        clarity: search.clarity === "blocked" ? undefined : "blocked",
+                      })
+                    }
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                      search.clarity === "blocked"
+                        ? "border-destructive/60 bg-destructive/10 text-foreground"
+                        : "border-border/70 bg-background text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                    )}
+                  >
+                    <LockIcon aria-hidden className="size-3.5 text-destructive" />
+                    <T>Blocked</T>
+                    <span className="tabular-nums opacity-80">{blockedCount}</span>
+                  </button>
+                  {search.clarity ? (
+                    <Button
+                      size="xs"
+                      variant="ghost-muted"
+                      onClick={() => updateSearch({ clarity: undefined })}
+                    >
+                      <XIcon aria-hidden className="size-3" />
+                      <T>Clear</T>
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               {listBody}
             </WorkspacePageContainer>
           </div>
+          {createDialog.open ? (
+            <IssueCreateDialog
+              open={createDialog.open}
+              onOpenChange={(open) => setCreateDialog((prev) => ({ ...prev, open }))}
+              scopes={writableScopes}
+              entries={allEntries}
+              initialStage={createDialog.stage}
+              onCreated={(created) => selectEntry(created)}
+            />
+          ) : null}
         </div>
 
         {presence.present &&
@@ -904,6 +1416,7 @@ export function IssuesPage() {
                   key={`${panelEnvironmentId}:${renderedSurface.id}`}
                   environmentId={panelEnvironmentId}
                   listEntry={panelListEntry}
+                  boardEntries={allEntries}
                   reference={issuePanelReference({
                     projectId: renderedSurface.projectId as ProjectId,
                     tracker: renderedSurface.tracker as IssueTrackerKind,
@@ -911,6 +1424,12 @@ export function IssuesPage() {
                     scope: renderedSurface.scope,
                     key: renderedSurface.key,
                   })}
+                  onStartThread={(prompt) => {
+                    void handleNewThread(
+                      scopeProjectRef(panelEnvironmentId, renderedSurface.projectId as ProjectId),
+                      { prompt },
+                    );
+                  }}
                   onSelectPullRequest={(reference) => {
                     useRightPanelStore.getState().openPullRequest(rightPanelRef, {
                       projectId: reference.projectId,

@@ -70,6 +70,7 @@ export type T3McpToolSummaryAction =
   | "list-issues"
   | "read-issue"
   | "create-issue"
+  | "update-issue"
   | "comment-issue"
   | "set-issue-state"
   | "link-issue"
@@ -171,6 +172,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   list_issues: tool(["List", "Listing", "Listed", "issues"], "list-issues"),
   read_issue: tool(["Read", "Reading", "Read", "an issue"], "read-issue"),
   create_issue: tool(["File", "Filing", "Filed", "an issue"], "create-issue"),
+  update_issue: tool(["Update", "Updating", "Updated", "an issue"], "update-issue"),
   comment_on_issue: tool(
     ["Comment on", "Commenting on", "Commented on", "an issue"],
     "comment-issue",

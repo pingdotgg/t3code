@@ -536,6 +536,8 @@ export interface NodesCommentsIssueCommentConnection extends Schema.Struct.Type<
 export const IssueSearchSearchNodesIssue = Schema.Struct({
   __typename: Schema.Literal("Issue"),
   ...IssueRow.fields,
+  /** Identifies the body of the issue. */
+  body: Schema.String,
   /** A list of Users assigned to this object. */
   assignees: NodesAssigneesUserConnection,
   /** A list of labels associated with the object. */
@@ -576,7 +578,7 @@ export const IssueSearch = GraphQL.query("IssueSearch", {
       { name: "rows", body: "Int!" }
     ],
     selections: [
-      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "rows", " after:$", "cursor", "){pageInfo{hasNextPage endCursor}nodes{__typename...on Issue{...IssueRow assignees(first:20){nodes{login name avatarUrl}}labels(first:20){nodes{name color}}comments{totalCount}}}}"] }
+      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "rows", " after:$", "cursor", "){pageInfo{hasNextPage endCursor}nodes{__typename...on Issue{...IssueRow body assignees(first:20){nodes{login name avatarUrl}}labels(first:20){nodes{name color}}comments{totalCount}}}}"] }
     ],
     fragments: [
       { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] }
@@ -1127,6 +1129,8 @@ export declare namespace IssueCollections {
 export const IssueSearchWithStatusSearchNodesIssue = Schema.Struct({
   __typename: Schema.Literal("Issue"),
   ...IssueRow.fields,
+  /** Identifies the body of the issue. */
+  body: Schema.String,
   /**
    * The status of this issue, or null when it has none or issue statuses aren't
    * available in the repository. Issue statuses are in preview and only available
@@ -1167,7 +1171,7 @@ export const IssueSearchWithStatus = GraphQL.query("IssueSearchWithStatus", {
       { name: "rows", body: "Int!" }
     ],
     selections: [
-      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "rows", " after:$", "cursor", "){pageInfo{hasNextPage endCursor}nodes{__typename...on Issue{...IssueRow status{...PlanningStatusFields}assignees(first:20){nodes{login name avatarUrl}}labels(first:20){nodes{name color}}comments{totalCount}}}}"] }
+      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "rows", " after:$", "cursor", "){pageInfo{hasNextPage endCursor}nodes{__typename...on Issue{...IssueRow body status{...PlanningStatusFields}assignees(first:20){nodes{login name avatarUrl}}labels(first:20){nodes{name color}}comments{totalCount}}}}"] }
     ],
     fragments: [
       { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] },

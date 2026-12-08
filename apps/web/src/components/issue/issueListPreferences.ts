@@ -15,6 +15,9 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
  * search into one type for `navigate`, and sharing the pull-request page's key names would widen
  * its own literal unions with this page's values.
  */
+export type IssuePageView = "list" | "board" | "graph";
+export type IssueClarityFilter = "needs-clarification" | "ready" | "blocked";
+
 export interface IssueListPreferences {
   readonly who: IssueInvolvement;
   readonly status: IssueListState;
@@ -26,6 +29,9 @@ export interface IssueListPreferences {
   readonly label?: ReadonlyArray<string> | undefined;
   readonly assignee?: string | undefined;
   readonly order?: "created" | undefined;
+  /** Absent means `list`, keeping older URLs and saved views compatible. */
+  readonly view?: Exclude<IssuePageView, "list"> | undefined;
+  readonly clarity?: IssueClarityFilter | undefined;
 }
 
 const DEFAULT_ISSUE_LIST_PREFERENCES = {
@@ -53,6 +59,8 @@ export const IssueListPreferencesSchema = Schema.Struct({
   label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(LABELS_MAX))),
   assignee: Schema.optional(BoundedPreference),
   order: Schema.optional(Schema.Literal("created")),
+  view: Schema.optional(Schema.Literals(["board", "graph"])),
+  clarity: Schema.optional(Schema.Literals(["needs-clarification", "ready", "blocked"])),
 });
 const decodePreferences = Schema.decodeUnknownOption(IssueListPreferencesSchema);
 
@@ -72,6 +80,8 @@ export function issueListPreferences(search: {
   readonly label?: ReadonlyArray<string> | undefined;
   readonly assignee?: string | undefined;
   readonly order?: "created" | undefined;
+  readonly view?: Exclude<IssuePageView, "list"> | undefined;
+  readonly clarity?: IssueClarityFilter | undefined;
 }): IssueListPreferences {
   return {
     who: search.who,
@@ -84,6 +94,8 @@ export function issueListPreferences(search: {
     ...(search.label?.length ? { label: search.label.slice(0, LABELS_MAX).map(bounded) } : {}),
     ...(search.assignee ? { assignee: bounded(search.assignee) } : {}),
     ...(search.order ? { order: search.order } : {}),
+    ...(search.view ? { view: search.view } : {}),
+    ...(search.clarity ? { clarity: search.clarity } : {}),
   };
 }
 

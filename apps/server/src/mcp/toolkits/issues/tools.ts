@@ -3,6 +3,7 @@ import {
   IssueCommentAudience,
   IssueListState,
   IssueOperationError,
+  IssuePlanSummary,
   IssueState,
   IssueTrackerKind,
   IssueUnavailableError,
@@ -153,6 +154,7 @@ export const IssueEntry = Schema.Struct({
   labels: Schema.Array(Schema.String),
   updatedAt: Schema.String,
   commentCount: Schema.Int,
+  plan: Schema.optional(IssuePlanSummary),
 });
 export type IssueEntry = typeof IssueEntry.Type;
 
@@ -330,6 +332,26 @@ const CommentOnIssueTool = Tool.make("comment_on_issue", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true);
 
+const UpdateIssueTool = Tool.make("update_issue", {
+  description:
+    "Update an issue's title, body, labels, or assignees. Omit fields to leave unchanged; labels and assignees replace the full list.",
+  parameters: Schema.Struct({
+    ...IssueTargetInput.fields,
+    title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
+    body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
+    labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
+    assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+  }),
+  success: IssueWriteResult,
+  failure: IssueToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Update issue")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
 const SetIssueStateTool = Tool.make("set_issue_state", {
   description: "Move an issue to one of its states. read_issue lists them under states.",
   parameters: Schema.Struct({
@@ -392,6 +414,7 @@ export const IssuesToolkit = Toolkit.make(
   ListIssuesTool,
   ReadIssueTool,
   CreateIssueTool,
+  UpdateIssueTool,
   CommentOnIssueTool,
   SetIssueStateTool,
   LinkIssueTool,

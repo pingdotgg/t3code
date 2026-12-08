@@ -706,6 +706,10 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./issuePlanning": {
+      "types": "./src/issuePlanning.ts",
+      "import": "./src/issuePlanning.ts"
     }
   },
   "scripts": {

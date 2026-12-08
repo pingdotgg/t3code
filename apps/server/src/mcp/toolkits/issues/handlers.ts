@@ -186,6 +186,7 @@ const make = Effect.gen(function* () {
             labels: entry.labels.map((label) => label.name),
             updatedAt: entry.updatedAt,
             commentCount: entry.commentCount,
+            ...(entry.plan === undefined ? {} : { plan: entry.plan }),
           })),
           nextCursors: result.nextCursors,
           errors: result.errors.map((error) => ({
@@ -248,6 +249,19 @@ const make = Effect.gen(function* () {
           url: created.url,
           displayKey: created.displayKey,
         };
+      }),
+    ),
+    update_issue: McpToolAccess.writesWithCapability((input) =>
+      Effect.gen(function* () {
+        const target = yield* resolveTarget(input);
+        yield* issues.update({
+          ...refOf(target),
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(input.body === undefined ? {} : { body: input.body }),
+          ...(input.labels === undefined ? {} : { labels: input.labels }),
+          ...(input.assignees === undefined ? {} : { assignees: input.assignees }),
+        });
+        return identityOf(target);
       }),
     ),
     comment_on_issue: McpToolAccess.writesWithCapability((input) =>

@@ -73,9 +73,11 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  KanbanIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
+  NetworkIcon,
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
@@ -1843,6 +1845,32 @@ function OpenCommandPaletteDialog(props: {
       icon: <IssueGlyph.issue className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/issues", search: readIssueListPreferences() });
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:issue-board",
+      searchTerms: ["board", "kanban", "ideas", "tasks", "issues", "progress", "workflow"],
+      title: gt`Open issue board`,
+      icon: <KanbanIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/issues",
+          search: { ...readIssueListPreferences(), view: "board" },
+        });
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:issue-graph",
+      searchTerms: ["graph", "dependencies", "blockers", "issues", "critical path", "rush"],
+      title: gt`Open issue dependency graph`,
+      icon: <NetworkIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/issues",
+          search: { ...readIssueListPreferences(), view: "graph" },
+        });
       },
     });
   }

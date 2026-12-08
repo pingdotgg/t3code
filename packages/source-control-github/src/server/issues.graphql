@@ -25,6 +25,7 @@ query IssueSearch($q: String!, $cursor: String, $rows: Int!) {
     nodes {
       ... on Issue {
         ...IssueRow
+        body
         assignees(first: 20) {
           nodes {
             login
@@ -455,6 +456,7 @@ query IssueSearchWithStatus($q: String!, $cursor: String, $rows: Int!) {
     nodes {
       ... on Issue {
         ...IssueRow
+        body
         status {
           ...PlanningStatusFields
         }

@@ -10,8 +10,9 @@ import type {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
+import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -89,6 +90,7 @@ export function RightPanelSurfaceContent(props: {
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
+  const handleNewThread = useNewThreadHandler();
   if (surface === null) return null;
   switch (surface.kind) {
     case "preview":
@@ -226,6 +228,13 @@ export function RightPanelSurfaceContent(props: {
                 : { environmentId: surface.environmentId }),
               ...reference,
               ...(host ? { host } : {}),
+            });
+          }}
+          onStartThread={(prompt) => {
+            const targetEnv =
+              (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId;
+            void handleNewThread(scopeProjectRef(targetEnv, surface.projectId as ProjectId), {
+              prompt,
             });
           }}
         />

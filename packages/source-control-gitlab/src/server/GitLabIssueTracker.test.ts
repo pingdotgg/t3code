@@ -475,4 +475,38 @@ describe("GitLabIssueTracker", () => {
       expect(requests).toBe(0);
     }),
   );
+
+  it.effect(
+    "summarizes open questions, tasks, and dependencies from listed issue descriptions",
+    () =>
+      Effect.gen(function* () {
+        const api = yield* tracker(() =>
+          encode([
+            {
+              ...ISSUE,
+              iid: 99,
+              state: "opened",
+              description:
+                "## 待讨论\n- [ ] Need webhook?\n- [x] Use labels\n\n## 任务\n- [ ] Build UI\n\n## 依赖\n- Blocked by #12",
+            },
+          ]),
+        );
+        const listing = yield* api.listIssues({
+          cwd: "/w",
+          host: "gitlab.com",
+          scope: "acme/web",
+          state: "open",
+          involvement: "all",
+          sort: "updated",
+          limit: 10,
+        });
+        expect(listing.items[0]?.plan).toEqual({
+          openQuestionsTotal: 2,
+          openQuestionsResolved: 1,
+          tasksTotal: 1,
+          tasksDone: 0,
+          blockedBy: ["#12"],
+        });
+      }),
+  );
 });

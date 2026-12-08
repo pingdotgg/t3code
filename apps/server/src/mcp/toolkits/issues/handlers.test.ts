@@ -442,4 +442,38 @@ describe("issue toolkit handlers", () => {
       expect(unlinked.wasLinked).toBe(true);
     }),
   );
+
+  it.effect("updates an issue's labels and body through IssueService.update", () =>
+    Effect.gen(function* () {
+      const updates = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const issueLayer = Layer.mock(IssueService.IssueService)({
+        projectScope: (projectId) =>
+          Effect.succeed({
+            projectId,
+            tracker: GITHUB,
+            host: "github.com",
+            scope: "t3tools/t3code",
+          }),
+        update: (input) => Ref.update(updates, (recorded) => [...recorded, input]),
+      });
+      const harness = yield* makeHarness([], issueLayer);
+      const result = yield* harness.call("update_issue", {
+        key: "7",
+        labels: ["status::ready"],
+        body: "## Tasks\n- [ ] Ship board",
+      });
+      expect(result).toMatchObject({ key: "7", scope: "t3tools/t3code" });
+      expect(yield* Ref.get(updates)).toEqual([
+        {
+          projectId: PROJECT_ID,
+          tracker: GITHUB,
+          host: "github.com",
+          scope: "t3tools/t3code",
+          key: "7",
+          labels: ["status::ready"],
+          body: "## Tasks\n- [ ] Ship board",
+        },
+      ]);
+    }),
+  );
 });

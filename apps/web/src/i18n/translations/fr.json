@@ -1163,6 +1163,26 @@
       }
     ]
   ],
+  "54932d4c28fdc233": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " issue"],
+        "other": ["Updated ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "099af824337a6eed": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " issue"],
+        "other": ["Tried to update ", ["count"], " issues"]
+      }
+    ]
+  ],
   "3f367090db4eda5f": [
     [
       "count",
@@ -5560,6 +5580,7 @@
   "c0ccdf04ac123a4d": "Lister les tickets",
   "7ecbb6ac7c1ff728": "Lire un ticket",
   "751a7c7e9d81ed38": "Ouvrir un ticket",
+  "6c60b8bdb70a59df": "Update an issue",
   "73d61ab5913c6ed3": "Commenter un ticket",
   "412acd7029956ab1": "Modifier l’état d’un ticket",
   "565e362437d7ca22": "Associer un ticket",
@@ -6430,6 +6451,7 @@
     ]
   ],
   "e45dcf348dd8213e": "Cette connexion ne peut pas modifier les fils.",
+  "4cf9f622f256004d": "Dossier de travail introuvable",
   "4a57287a5c4bd4c6": "Préparation de la machine",
   "0d6d366bbbfd7ebe": "Retour en arrière dans la conversation",
   "5fe8a6634a3529f6": "Envoi des commentaires",
@@ -6498,6 +6520,8 @@
   "5e80a98bcdfca4b7": "Ouvrir un dossier WSL",
   "62b66356b58cb841": "Ouvrir les pull requests",
   "6e63446be265174c": "Ouvrir les tickets",
+  "f1547a378f8e3054": "Open issue board",
+  "c30f7401667f9233": "Open issue dependency graph",
   "c239ef746faef305": "Utiliser T3 Code dans une autre app (MCP)",
   "c4a57796810f295b": "Ouvrir les workflows",
   "cb786d50180baabf": "Ouvrir l’utilisation",
@@ -6514,6 +6538,9 @@
   "e4bcec8832791e02": "Échec de l’ouverture du projet",
   "2ec3448d40aa5a90": "Impossible d’ajouter le projet",
   "5082405bb2a3d920": "Cette connexion ne peut pas ajouter de projets.",
+  "fcd156036dc2d6e9": "Impossible de changer l’espace de travail.",
+  "a4c53bf5d0a7ed47": "Dossier du projet mis à jour",
+  "89b07083f1587c13": "Espace de travail de la conversation mis à jour",
   "e6aeb62f76f62ea7": "Nom du dépôt incomplet",
   "981cff7e9d5799b3": "Échec de la recherche du dépôt",
   "24f2dbfdf9fed41a": "Clonage indisponible",
@@ -6526,6 +6553,8 @@
   "ad9786acbc987855": "Créer un dépôt privé",
   "6e384a750c45e36f": ["Créer un dépôt privé sur ", ["host"]],
   "8fba2e6a4e322633": ["Votre compte ", ["host"]],
+  "e7bd97e7e42f893c": "Choisir un dossier de travail",
+  "39db243430e8a76e": "Utiliser ce dossier",
   "afeb64b247fd2852": "Créer et cloner",
   "5af4328e261126f1": "Cloner",
   "81afb4e119ef782b": "Créer et ajouter",
@@ -6536,6 +6565,7 @@
   "e830dd7964291ac8": "Mettez à jour le serveur pour l’activer.",
   "e42d269c5e4530d6": "Impossible d’exécuter la commande",
   "e0e454ea066773e1": "Une erreur inattendue s’est produite.",
+  "58dcadb35e8e5fce": "Choisissez un dossier sur la machine de la conversation.",
   "cf90179b9f9ca510": "Impossible d’ajouter le projet WSL",
   "8d2f1c8737f1706f": "Démarrez le backend WSL correspondant, puis choisissez à nouveau le dossier.",
   "8d74df14454ea6d5": "Choisissez un dossier dans l’environnement où le dépôt est cloné.",
@@ -6543,6 +6573,7 @@
   "50438f6f8c6a1bfd": "Créer",
   "034129c5fe38c1ab": ["Créer (", ["shortcut"], ")"],
   "b3c32a92bdd14224": [["action"], " (Enter)"],
+  "3d7f0127e2fee356": "Enregistrement…",
   "3de978c3bdd21ee5": "Clonage",
   "a43f59dc4c63b58f": "Basculer",
   "31b2ff2fd55d999b": "Sélectionner",
@@ -8298,6 +8329,8 @@
     ". Vérifiez le canal de mise à jour dans les Réglages pour terminer le changement."
   ],
   "da7dbb06eb0521bc": "À jour",
+  "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
+  "f44a122983fb1952": "Mise à jour prête à être installée",
   "3ac5c5f3a546423a": [
     "Installer la mise à jour ",
     ["version"],
@@ -8384,6 +8417,7 @@
   "3c857a9759c68dc6": "Régénération…",
   "a63790d180d14271": "Régénérer le titre",
   "9d28d58651b90271": "Marquer comme non lu",
+  "37217296b2d03faf": "Déplacer vers un projet…",
   "73b1134b02efda15": "Continuer sur une autre machine…",
   "c3f232dde5df8094": "Afficher tous les projets",
   "67e4f470a455ad23": ["Filtrer par ", ["project"]],
@@ -10655,6 +10689,20 @@
   ],
   "92347683e33e9f02": "Rediriger vers cette machine, pour toute app ici",
   "3c7763243445b28d": "Arrêter le serveur",
+  "98221e86b713e652": "Vérification…",
+  "82bae19370780d87": "Vérifier à nouveau",
+  "16a8dea865f34121": "Projet de destination",
+  "0ee67c40e79362f8": "Dossier de travail introuvable",
+  "32cfc1bf9dd250a7": "Changer le dossier du projet",
+  "23e7449cfd05fb45": "Choisir un dossier",
+  "9f7c800f44d9f94c": "Continuer sans projet",
+  "8c9cb890056dbc1b": "Déplacer la conversation vers un projet",
+  "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
+  "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
+  "6837963e9a802a65": "Dossier actuel",
+  "cf13d3cec58613fb": "Aucun projet",
+  "7ac4455553fe632a": "Continuer",
+  "dbdefddd97dbdbac": "Déplacer le fil",
   "2eb5dc55455e0d27": "(réponse vide)",
   "afe99176d9110617": "Créer un fork depuis cette réponse",
   "11fc20f20336b19a": "Répondre à cette réponse",
@@ -11610,7 +11658,6 @@
   "0ed43d49be8a8631": "État du relais indisponible",
   "2972f2817ea47c52": "Connexion…",
   "8ac7383058617d75": "Disponible",
-  "98221e86b713e652": "Vérification…",
   "4e2581faaf504db5": "Vérification de l’état du relais",
   "26f1c8878ff5e122": "Ajout…",
   "b7839c9072cf0aa7": "Ajouter une route",
@@ -11721,7 +11768,6 @@
     ". T3 Code transmet votre réponse au processus SSH local et la garde en mémoire pour la réutiliser avec cet hôte. T3 Code ne l’écrit pas sur le disque."
   ],
   "1c26f62937f27d39": "Des clés SSH peuvent remplacer un mot de passe, mais votre serveur peut toujours exiger un code de vérification.",
-  "7ac4455553fe632a": "Continuer",
   "542ef10ed251b050": "Délai dépassé pour la commande de pliage.",
   "f3e4e502366e1243": "Impossible de changer la position de pliage.",
   "0529864c1b04faee": "Commandes de pliage Android",
@@ -11850,13 +11896,11 @@
   "fe07417ad744e88c": "Accès des agents",
   "aef0117743a4cfda": "Activer le hub d’appareils",
   "3e49cb6102c735e1": "Autoriser les agents à contrôler les appareils",
-  "3d7f0127e2fee356": "Enregistrement…",
   "bb13948928f4ce11": "Installation…",
   "f2a8281b4b9a0ea7": "Installation du hub d’appareils…",
   "6167b12a3a0fa3de": "Démarrage du hub d’appareils…",
   "ddca2d2d63ab2f5e": "Mise à jour du hub d’appareils…",
   "c56f3a08b145b57d": "Le hub d’appareils est prêt.",
-  "82bae19370780d87": "Vérifier à nouveau",
   "991c8c9cf2049469": "Installation des outils de l’agent…",
   "d29cec697cb73237": "Démarrage des outils de l’agent…",
   "ac676312546f0910": "Mise à jour de l’accès des agents…",
@@ -12465,6 +12509,41 @@
   "c82c2e3732669c2f": "Les fichiers joints peuvent totaliser jusqu’à 10 Mo par message.",
   "b8fa79bd3694a4d5": "Ce fichier ne peut pas être joint. Les images doivent être au format PNG, JPEG, GIF ou WebP.",
   "4ac4425e9c5460e8": "Impossible de charger cet élément.",
+  "9a078250338e9a89": ["Add to ", ["stage"]],
+  "d9b21b2de6421e68": "On the critical path",
+  "98eec4dbd645dc19": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Unblocks ", ["count"], " issue"],
+        "other": ["Unblocks ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "85f3330bfdb5f354": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open question"],
+        "other": [["count"], " open questions"]
+      }
+    ]
+  ],
+  "7e4251cc7fd75fb2": ["Blocked by ", ["key"]],
+  "e90cc71430ff75a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " blocker"],
+        "other": [["count"], " blockers"]
+      }
+    ]
+  ],
+  "aa87e22cf40b7d27": "Drop an issue here to close it",
+  "f06656c3ab41fbec": "Show closed issues",
   "bbb158c9f8808458": "Le commentaire n’a pas pu être publié",
   "c0a2d58ea50122a3": "Le gestionnaire de tickets l’a refusé.",
   "687d9e0b04e5d23e": "Ajouter un commentaire",
@@ -12473,6 +12552,26 @@
   "bd9638c8c6126488": "Répondre au client",
   "6a66deb361123960": "Publication du commentaire",
   "75a44bdd14d5f8f2": "Commenter",
+  "e1f56be642be4aaa": "Could not create the issue",
+  "377a776b79032154": "What's the idea or goal?",
+  "9c7c2d074593bc21": "Context, rough thoughts, or expected outcome…",
+  "88547a1a3ad4901f": "Remove question",
+  "5f0609b8b1393a13": "Add an unresolved question and press Enter",
+  "24a53ee93ee98032": "Remove task",
+  "7d8cbaad8359d87a": "Add a concrete task and press Enter",
+  "539bfaaf69da46e1": "Remove dependency",
+  "56bdf546532f6d14": "New idea or task",
+  "a2255e6c1d486fb2": "Capture an idea, list what still needs discussion, or break it into tasks directly on your issue tracker.",
+  "5692b3d251f7d53a": "Stage",
+  "3ac8ed47fe50bd34": "Title",
+  "2f4ef70d15027bb0": "Notes",
+  "d1c1a37d7d1d9426": "Open questions to clarify",
+  "2c5c798252f91fdc": "Ajouter",
+  "fb976abe5b22bbe6": "Tasks",
+  "5a6f70a62a4cd1c6": "Blocked by",
+  "742c9ec007cb404b": "Add blocker",
+  "a9259586993dea80": "Creating…",
+  "baaf07d893736ec8": "Create",
   "ccb1bd8c7385aa66": "Chargement du ticket",
   "30eb15110eddb5cc": ["Ouvrir sur ", ["provider"]],
   "97881b6cf193fcf7": [
@@ -12534,6 +12633,28 @@
   "54420465784bb1bd": "Charger les commentaires plus anciens",
   "a315f1af55e1949b": "Impossible de charger les commentaires.",
   "9d82ebf35bfb4043": "Rien ne s’est encore passé ici.",
+  "396217b03afcbd38": ["Wave ", ["n"]],
+  "a42873ec14e92426": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " question"],
+        "other": [["count"], " questions"]
+      }
+    ]
+  ],
+  "9536452b4ccf16bf": ["Drag from ", ["key"], " to add a dependency"],
+  "c99db706069a21e2": ["Drag onto another issue to mark it blocked by ", ["key"]],
+  "addc7f3b72bc48c6": "Reset view",
+  "9acfa5705d2fce4a": "Ready",
+  "d30c12ef15f6c886": "Active",
+  "c272d075787f6a70": "Blocked",
+  "c40fcea50ed398d7": "Critical path",
+  "260ebeffd36551b7": "Cycle detected",
+  "f47b50c047ddabde": "Drag a card's right dot onto another card to add a dependency.",
+  "fa1c3cafd3aaf9c6": "Unlinked ideas and tasks",
+  "111a44209dc6e701": "Supprimer",
   "72676bb6ee0259c2": "État",
   "b41dac24853bef0c": "Participation",
   "5bcb1854d06fdb27": [["hidden"], " masqués"],
@@ -12559,6 +12680,31 @@
   "309a68dc21af399d": "N’importe qui",
   "4dc86e84bb5ece63": "Les personnes n’ont pas pu être lues",
   "4103b6b8e0ff3f46": "Il existe plus de personnes que celles listées ici.",
+  "1fedeec90f90ebf9": "Could not update workflow stage",
+  "ed345288ddfd9d9d": "Could not reopen the issue",
+  "f0c853960ababaca": "Could not update checklist",
+  "03ad6281806fa2ad": "Could not add open question",
+  "36598332160a35e8": "Could not add task",
+  "3f41a06e27c61ee5": "Could not split task into an issue",
+  "f2fa100d0b5389e2": ["Created ", ["key"]],
+  "188942f3d46c33c6": "Could not add dependency",
+  "2f1d850189d30aed": "Could not remove dependency",
+  "667be825b872299d": "Stage",
+  "2c6dc41417c050df": ["Workflow stage: ", ["stage"]],
+  "994e96e7073e4f63": "Plan & dependencies",
+  "4f9da4505df4dce3": [["count"], " unresolved"],
+  "5955ae336a13f1d8": "Add an open question to discuss…",
+  "f3b67cf60768a6c7": "Split task into separate issue",
+  "5645761077b1b9eb": "Split into separate issue",
+  "d9156417159f09d5": "Break down into an actionable task…",
+  "7f50fa07c1446eaf": ["Remove dependency ", ["ref"]],
+  "cc4174227a83c26b": "Discuss in thread",
+  "d559f4492b427097": "Work in thread",
+  "6275e05aa13f0755": "Open questions",
+  "abdbf5be40c174f4": "All clarified",
+  "d2795f0500e3b17a": "Dependencies",
+  "1be19b23c67da136": "No upstream blockers.",
+  "66db4a3476c7a9d2": "Blocks",
   "85da5e5141fa2893": "Impossible de dissocier le ticket",
   "8b025c5face1b204": "Impossible d’associer le ticket",
   "6d96e652810e6b8d": "Le serveur l’a refusé.",
@@ -12587,6 +12733,9 @@
   "29d8b88c443dab1f": "Mises à jour récemment",
   "b09ad1ea73a1d76c": "Plus récents",
   "ee07a37a7d4fa36f": "Le chargement de la page suivante a échoué.",
+  "030a7112b5b8db0e": "Could not move issue",
+  "aebeb96461f79d59": "Could not reopen issue",
+  "95c0422f07cafc97": "Could not load the latest issue body.",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -12600,11 +12749,15 @@
   "66f919cd9fe92841": "Ce gestionnaire de tickets ne peut pas être lu pour le moment.",
   "487e4bdd845ad99f": "Fil d’Ariane des tickets",
   "d1e2a4e443e39c86": "Sélectionnez d’abord un ticket",
+  "15f5f03f58a86ce7": "List view",
+  "0329976d38342cac": "Board view",
+  "b427bd9e1136399a": "Dependency graph view",
   "e680f3baa388d993": "Rechercher des tickets",
   "259ecde6f0782070": "Trier les tickets",
   "690ededdfdb226e2": "Trier",
   "05853523f71247da": "Filtrer par gestionnaire de tickets",
   "bae60e3f04d27020": "Actualiser les tickets",
+  "e80cd8a4b653bcfa": "Planning readiness summary",
   "df23678c28c56593": "Tous les projets sont masqués",
   "2ccf231996dc89c2": "Aucun gestionnaire de tickets à lire",
   "ffdb63a22901a1fa": "Ajoutez un projet dont le remote est sur un gestionnaire de tickets pris en charge.",
@@ -12615,11 +12768,36 @@
     },
     " Affichage des tickets chargés."
   ],
+  "2ac97727fddfe05c": "No issues under these filters",
+  "64412b35fd582194": "Adjust your filters or create a new idea to build out the dependency graph.",
+  "c85644c8d8640aec": "Clear filter",
   "952ef13679903db1": "Rien ne correspond.",
   "50d0eefcbc70f840": "Aucun ticket avec ces filtres.",
   "c9cae7bac5f42342": "Charger plus",
   "54f59582f641cbaf": "Tickets",
+  "f46ee4dae6cf18a7": "List",
+  "7055bef13e6fbded": "Board",
+  "c5c2bd526b1ef233": "Graph",
+  "fc585cd9e5640359": "New idea",
+  "f2036d780c796273": "Needs discussion",
+  "f6165b862da03c65": "Ready to build",
+  "25911e4a4804b73e": "Blocked",
+  "4f113bb0bc732b3d": "Clear",
   "5e187b57c02408b8": "Tickets qui me sont assignés",
+  "8f921d1d04a7d24b": "Idea",
+  "a806d13e72707341": "Raw thoughts and unshaped proposals",
+  "48b572c9d649ad31": "Discussing",
+  "ba2e05a2d6b46271": "Needs discussion or has unresolved questions",
+  "718cdfe3062d0558": "Ready",
+  "94d90c8bbf81ce63": "Clarified and ready to implement",
+  "d326f50bf9ee48ec": "In progress",
+  "d2a74db4460bcf02": "Currently being implemented or reviewed",
+  "a284edd541e32d49": "Done",
+  "fa1852ab5aaead69": "Implemented and closed",
+  "e60162da962c50c1": "Ready",
+  "f9fd16b32bd6d294": "Active",
+  "8f0e1a33e805ac6a": "Blocked",
+  "bcb3b6b369f7e005": "Done",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Accès",
   "11940688ec3a7047": "Connexion",
@@ -17550,9 +17728,7 @@
   "ef0e6fc93fbefb08": ["Ajouter ", ["name"], " au projet"],
   "6d08f0285e2bbf34": "Ajouter un dossier",
   "b7820a37d8ff1918": "Les dépôts situés dans ce dossier font partie du projet dès qu’ils s’y trouvent. Ajoutez un dossier pour en intégrer un situé ailleurs.",
-  "111a44209dc6e701": "Supprimer",
   "daafb41c2b3c066f": "Dans le fichier d’espace de travail",
-  "2c5c798252f91fdc": "Ajouter",
   "7e4d1ce9725c2327": "Suivez un dépôt ou un dossier situé n’importe où sur la machine de ce projet.",
   "477d4252dc7c3df4": "Chemin du dossier",
   "d00aa47a947923ee": "Chargement des dossiers…",
@@ -18603,6 +18779,7 @@
   "75824e151ce4baeb": "Police du prompt",
   "116978c1acb7c03c": "Police du code",
   "4cd47a014ad813a1": "Police du terminal",
+  "00a02d9f361fedee": "Lissage des polices",
   "0379c50b189c248a": "Fenêtre d’affichage du navigateur",
   "16e9aabb21d65288": "Zoom du navigateur",
   "f8117eec5bb99dd1": "Apparence du navigateur",
@@ -18679,6 +18856,7 @@
   "d5110e041bd41b25": "Options de report",
   "ce4c1599719b5fd0": "Retour à la ligne",
   "50ae4184e50fc9f0": "Contexte de la zone de saisie",
+  "5b0e2687bc15a535": "Lignes de fil de la barre latérale",
   "7ab7e47220db2448": "État par défaut des fichiers du diff",
   "705185649eb930eb": "Modifications d’espaces dans le diff",
   "462923364881e9ec": "Ouvrir proactivement les panneaux des pull requests et des modifications",
@@ -20272,7 +20450,6 @@
   "5d3d77350b09e739": "Taille de police du terminal",
   "c5523964c6410c74": "Utilise un lissage du texte en niveaux de gris plus fin au lieu de celui de macOS par défaut.",
   "72459557623bb3a4": "Réinitialiser le lissage des polices à la valeur par défaut",
-  "00a02d9f361fedee": "Lissage des polices",
   "59fc7da969abeb76": "Renvoie à la ligne les lignes longues dans les blocs de code, les diffs et les aperçus de fichiers par défaut.",
   "2f235e2cee4e0fa0": "Réinitialiser le retour à la ligne à la valeur par défaut",
   "dd67785d7253cec3": "Renvoyer à la ligne le code, les diffs et les aperçus de fichiers par défaut",
@@ -20675,7 +20852,6 @@
   "a85e5014889a9732": "large pleine largeur colonne mise en page messages zone de saisie écran",
   "43641551d79f7e37": "large pleine largeur intégré page rendu graphique tableau de bord artefact centré",
   "817c75fd131771b6": "personnaliser afficher masquer panneau carte environnement éditeur scripts branche pull request modifications git serveurs automatisations lignée utilisation limites 5 heures hebdomadaire quota jetons fenêtre de contexte",
-  "5b0e2687bc15a535": "Lignes de fil de la barre latérale",
   "b5c67211f1634ede": "personnaliser disposition barre latérale fil ligne carte branche worktree environnement machine projet pull request tickets terminaux agents masquer déplacer",
   "a9c3ac6e1ee4a822": "effort de raisonnement réflexion barres graphique mot libellé niveau zone de saisie",
   "d588ba32a73e7116": "latex tex katex équations formules markdown",
@@ -21237,6 +21413,18 @@
     ]
   ],
   "14eb31f3eb6dda11": "Mettre à jour",
+  "c8bac68c57d8335f": [
+    "Serveurs vers",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "3d9a2f6b9c114039": "Fournisseurs",
   "f4baf8deafbb227d": "Ignorés",
   "f938bb483eb3d189": "redémarre en dernier",
@@ -21875,8 +22063,8 @@
   "4d5b104acfa26dae": "Ouvrir comme fil complet",
   "e9fa2a9e07bc739a": "Ouvrir sur sa propre page",
   "8d190462c2dd9550": "Fermer le panneau",
-  "c39d3d15fe08b066": "Cette exécution ne le mentionne plus.",
   "cfb5a6c51e948b3f": "Ce lien n’indique pas de quelle exécution cela provient.",
+  "c39d3d15fe08b066": "Cette exécution ne le mentionne plus.",
   "115c69de3202f664": "Ouvrir",
   "a7cada74ffde72c4": [
     [
@@ -22326,38 +22514,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "4cf9f622f256004d": "Dossier de travail introuvable",
-  "fcd156036dc2d6e9": "Impossible de changer l’espace de travail.",
-  "a4c53bf5d0a7ed47": "Dossier du projet mis à jour",
-  "89b07083f1587c13": "Espace de travail de la conversation mis à jour",
-  "e7bd97e7e42f893c": "Choisir un dossier de travail",
-  "39db243430e8a76e": "Utiliser ce dossier",
-  "58dcadb35e8e5fce": "Choisissez un dossier sur la machine de la conversation.",
-  "37217296b2d03faf": "Déplacer vers un projet…",
-  "16a8dea865f34121": "Projet de destination",
-  "0ee67c40e79362f8": "Dossier de travail introuvable",
-  "32cfc1bf9dd250a7": "Changer le dossier du projet",
-  "23e7449cfd05fb45": "Choisir un dossier",
-  "9f7c800f44d9f94c": "Continuer sans projet",
-  "8c9cb890056dbc1b": "Déplacer la conversation vers un projet",
-  "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
-  "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel",
-  "cf13d3cec58613fb": "Aucun projet",
-  "dbdefddd97dbdbac": "Déplacer le fil",
-  "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
-  "f44a122983fb1952": "Mise à jour prête à être installée",
-  "c8bac68c57d8335f": [
-    "Serveurs vers",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    }
-  ]
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

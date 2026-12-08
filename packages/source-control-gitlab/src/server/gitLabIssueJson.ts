@@ -22,6 +22,7 @@ import type {
   PullRequestState,
 } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
+import { summarizeIssuePlan } from "@t3tools/shared/issuePlanning";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 
 /** GitLab's ceiling on `per_page`, which is what every bounded read asks for. */
@@ -154,6 +155,7 @@ const CLOSED: IssueState = { category: "closed", name: "Closed" };
 export const ISSUE_STATES: ReadonlyArray<IssueState> = [OPEN, CLOSED];
 
 function toSummary(raw: typeof RawIssueSchema.Type): TrackerIssueSummary {
+  const plan = summarizeIssuePlan(raw.description);
   return {
     key: String(raw.iid),
     displayKey: `#${raw.iid}`,
@@ -168,6 +170,7 @@ function toSummary(raw: typeof RawIssueSchema.Type): TrackerIssueSummary {
     assignees: (raw.assignees ?? []).flatMap((user) => toActor(user) ?? []),
     labels: toLabels(raw.labels),
     commentCount: Math.max(0, raw.user_notes_count ?? 0),
+    ...(plan === undefined ? {} : { plan }),
   };
 }
 

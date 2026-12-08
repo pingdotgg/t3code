@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import {
@@ -79,6 +80,7 @@ import {
 } from "../pullRequest/pullRequestPresentation";
 import { IssueCommentComposer } from "./IssueCommentComposer";
 import { IssueDetailGhost } from "./IssueDetailGhost";
+import { IssuePlanningSection, IssueWorkflowControls } from "./IssuePlanningSection";
 import { IssueThreadLinks } from "./IssueThreadLinks";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ReactionBar } from "../pullRequest/PullRequestReactions";
@@ -435,18 +437,24 @@ export function IssueDetailPanel({
   reference,
   threadRef = null,
   listEntry = null,
+  boardEntries,
   onSelectPullRequest,
   onSelectIssue,
+  onStartThread,
 }: {
   environmentId: EnvironmentId;
   reference: IssueRef;
   /** The list row this issue was opened from, shown until the detail arrives. */
   listEntry?: IssueListEntry | null;
   threadRef?: ScopedThreadRef | null;
+  /** Loaded issues from the surrounding board/list, for dependency picking and downstream links. */
+  boardEntries?: ReadonlyArray<EnvironmentIssueEntry> | undefined;
   /** Opens a linked change request beside this one; absent, the link goes to the host. */
   onSelectPullRequest?: ((reference: PullRequestRef) => void) | undefined;
   /** Opens a referenced issue beside this one; absent, the link goes to the host. */
   onSelectIssue?: ((reference: IssueRef & { readonly url: string }) => void) | undefined;
+  /** Launches a new thread prefilled to discuss or implement this issue. */
+  onStartThread?: ((prompt: string) => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -813,6 +821,14 @@ export function IssueDetailPanel({
           />
 
           <div className="mt-4 space-y-2">
+            <IssueWorkflowControls
+              environmentId={environmentId}
+              reference={reference}
+              detail={detail}
+              canLabel={canLabel}
+              canSetState={otherStates.length > 0}
+              onStartThread={onStartThread}
+            />
             <PullRequestMetaRow icon={<TagIcon className="size-3.5" />} label={gt`Labels`}>
               <span className="flex min-w-0 flex-wrap items-center gap-1">
                 {detail.labels.length === 0 ? (
@@ -868,6 +884,17 @@ export function IssueDetailPanel({
             </PullRequestMetaRow>
           </div>
         </div>
+
+        <IssuePlanningSection
+          environmentId={environmentId}
+          reference={reference}
+          detail={detail}
+          scrollKey={scrollKey}
+          canEdit={canEdit}
+          canCreate={canWrite && detail.writable && detail.capabilities.create}
+          boardEntries={boardEntries}
+          onSelectIssue={onSelectIssue}
+        />
 
         <PullRequestSection
           key={`description:${detail.url}`}

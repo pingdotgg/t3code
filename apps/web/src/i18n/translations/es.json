@@ -1158,6 +1158,26 @@
       }
     ]
   ],
+  "54932d4c28fdc233": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " issue"],
+        "other": ["Updated ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "099af824337a6eed": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " issue"],
+        "other": ["Tried to update ", ["count"], " issues"]
+      }
+    ]
+  ],
   "3f367090db4eda5f": [
     [
       "count",
@@ -5531,6 +5551,7 @@
   "c0ccdf04ac123a4d": "Listar issues",
   "7ecbb6ac7c1ff728": "Leer una issue",
   "751a7c7e9d81ed38": "Abrir una issue",
+  "6c60b8bdb70a59df": "Update an issue",
   "73d61ab5913c6ed3": "Comentar en una issue",
   "412acd7029956ab1": "Cambiar el estado de una issue",
   "565e362437d7ca22": "Vincular una issue",
@@ -6382,6 +6403,7 @@
     ]
   ],
   "e45dcf348dd8213e": "Esta conexión no puede cambiar hilos.",
+  "4cf9f622f256004d": "Falta la carpeta de trabajo",
   "4a57287a5c4bd4c6": "Preparando la máquina",
   "0d6d366bbbfd7ebe": "Volviendo atrás en la conversación",
   "5fe8a6634a3529f6": "Enviando comentarios",
@@ -6450,6 +6472,8 @@
   "5e80a98bcdfca4b7": "Abrir carpeta de WSL",
   "62b66356b58cb841": "Abrir pull requests",
   "6e63446be265174c": "Abrir issues",
+  "f1547a378f8e3054": "Open issue board",
+  "c30f7401667f9233": "Open issue dependency graph",
   "c239ef746faef305": "Usar T3 Code en otra app (MCP)",
   "c4a57796810f295b": "Abrir flujos de trabajo",
   "cb786d50180baabf": "Abrir uso",
@@ -6466,6 +6490,9 @@
   "e4bcec8832791e02": "No se pudo abrir el proyecto",
   "2ec3448d40aa5a90": "No se puede añadir el proyecto",
   "5082405bb2a3d920": "Esta conexión no puede añadir proyectos.",
+  "fcd156036dc2d6e9": "No se pudo cambiar el espacio de trabajo.",
+  "a4c53bf5d0a7ed47": "Carpeta del proyecto actualizada",
+  "89b07083f1587c13": "Espacio de trabajo del hilo actualizado",
   "e6aeb62f76f62ea7": "Nombre del repositorio incompleto",
   "981cff7e9d5799b3": "Falló la búsqueda del repositorio",
   "24f2dbfdf9fed41a": "Clonación no disponible",
@@ -6478,6 +6505,8 @@
   "ad9786acbc987855": "Crear repositorio privado",
   "6e384a750c45e36f": ["Crear repositorio privado en ", ["host"]],
   "8fba2e6a4e322633": ["Tu cuenta de ", ["host"]],
+  "e7bd97e7e42f893c": "Elegir una carpeta de trabajo",
+  "39db243430e8a76e": "Usar esta carpeta",
   "afeb64b247fd2852": "Crear y clonar",
   "5af4328e261126f1": "Clonar",
   "81afb4e119ef782b": "Crear y añadir",
@@ -6488,6 +6517,7 @@
   "e830dd7964291ac8": "Actualiza el servidor para activarla.",
   "e42d269c5e4530d6": "No se puede ejecutar el comando",
   "e0e454ea066773e1": "Se produjo un error inesperado.",
+  "58dcadb35e8e5fce": "Elige una carpeta en el equipo del hilo.",
   "cf90179b9f9ca510": "No se pudo añadir el proyecto de WSL",
   "8d2f1c8737f1706f": "Inicia el backend de WSL correspondiente y vuelve a elegir la carpeta.",
   "8d74df14454ea6d5": "Elige una carpeta del entorno en el que se clona el repositorio.",
@@ -6495,6 +6525,7 @@
   "50438f6f8c6a1bfd": "Crear",
   "034129c5fe38c1ab": ["Crear (", ["shortcut"], ")"],
   "b3c32a92bdd14224": [["action"], " (Enter)"],
+  "3d7f0127e2fee356": "Guardando…",
   "3de978c3bdd21ee5": "Clonando",
   "a43f59dc4c63b58f": "Alternar",
   "31b2ff2fd55d999b": "Seleccionar",
@@ -8251,6 +8282,8 @@
     ". Revisa el canal de actualizaciones en Ajustes para terminar el cambio."
   ],
   "da7dbb06eb0521bc": "Actualizado",
+  "1d45e88138b4a837": "Actualización lista para descargar",
+  "f44a122983fb1952": "Actualización lista para instalar",
   "3ac5c5f3a546423a": [
     "¿Instalar la actualización ",
     ["version"],
@@ -8337,6 +8370,7 @@
   "3c857a9759c68dc6": "Regenerando…",
   "a63790d180d14271": "Regenerar título",
   "9d28d58651b90271": "Marcar como no leído",
+  "37217296b2d03faf": "Mover a un proyecto…",
   "73b1134b02efda15": "Continuar en otra máquina…",
   "c3f232dde5df8094": "Mostrar todos los proyectos",
   "67e4f470a455ad23": ["Filtrar por ", ["project"]],
@@ -10574,6 +10608,20 @@
   ],
   "92347683e33e9f02": "Reenviar a este equipo, para cualquier app aquí",
   "3c7763243445b28d": "Detener servidor",
+  "98221e86b713e652": "Comprobando…",
+  "82bae19370780d87": "Volver a comprobar",
+  "16a8dea865f34121": "Proyecto de destino",
+  "0ee67c40e79362f8": "Falta la carpeta de trabajo",
+  "32cfc1bf9dd250a7": "Cambiar la carpeta del proyecto",
+  "23e7449cfd05fb45": "Elegir carpeta",
+  "9f7c800f44d9f94c": "Continuar sin proyecto",
+  "8c9cb890056dbc1b": "Mover el hilo a un proyecto",
+  "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
+  "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
+  "6837963e9a802a65": "Carpeta actual",
+  "cf13d3cec58613fb": "Sin proyecto",
+  "7ac4455553fe632a": "Continuar",
+  "dbdefddd97dbdbac": "Mover hilo",
   "2eb5dc55455e0d27": "(respuesta vacía)",
   "afe99176d9110617": "Bifurcar desde esta respuesta",
   "11fc20f20336b19a": "Responder a esta respuesta",
@@ -11526,7 +11574,6 @@
   "0ed43d49be8a8631": "Estado del relay no disponible",
   "2972f2817ea47c52": "Conectando…",
   "8ac7383058617d75": "Disponible",
-  "98221e86b713e652": "Comprobando…",
   "4e2581faaf504db5": "Comprobando el estado del relay",
   "26f1c8878ff5e122": "Añadiendo…",
   "b7839c9072cf0aa7": "Añadir ruta",
@@ -11637,7 +11684,6 @@
     ". T3 Code pasa tu respuesta al proceso SSH local y la mantiene en memoria para reutilizarla con este host. T3 Code no la escribe en el disco."
   ],
   "1c26f62937f27d39": "Las claves SSH pueden sustituir a una contraseña, pero tu servidor puede seguir pidiendo un código de verificación.",
-  "7ac4455553fe632a": "Continuar",
   "542ef10ed251b050": "Se agotó el tiempo del comando de plegado.",
   "f3e4e502366e1243": "No se pudo cambiar la postura de plegado.",
   "0529864c1b04faee": "Controles de plegado de Android",
@@ -11770,13 +11816,11 @@
   "fe07417ad744e88c": "Acceso de los agentes",
   "aef0117743a4cfda": "Activar el device hub",
   "3e49cb6102c735e1": "Permitir que los agentes controlen dispositivos",
-  "3d7f0127e2fee356": "Guardando…",
   "bb13948928f4ce11": "Instalando…",
   "f2a8281b4b9a0ea7": "Instalando el device hub…",
   "6167b12a3a0fa3de": "Iniciando el device hub…",
   "ddca2d2d63ab2f5e": "Actualizando el device hub…",
   "c56f3a08b145b57d": "El device hub está listo.",
-  "82bae19370780d87": "Volver a comprobar",
   "991c8c9cf2049469": "Instalando herramientas del agente…",
   "d29cec697cb73237": "Iniciando herramientas del agente…",
   "ac676312546f0910": "Actualizando el acceso de los agentes…",
@@ -12385,6 +12429,41 @@
   "c82c2e3732669c2f": "Los archivos adjuntos pueden sumar hasta 10 MB por mensaje.",
   "b8fa79bd3694a4d5": "Este archivo no se puede adjuntar. Las imágenes deben ser PNG, JPEG, GIF o WebP.",
   "4ac4425e9c5460e8": "No se pudo cargar este elemento.",
+  "9a078250338e9a89": ["Add to ", ["stage"]],
+  "d9b21b2de6421e68": "On the critical path",
+  "98eec4dbd645dc19": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Unblocks ", ["count"], " issue"],
+        "other": ["Unblocks ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "85f3330bfdb5f354": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open question"],
+        "other": [["count"], " open questions"]
+      }
+    ]
+  ],
+  "7e4251cc7fd75fb2": ["Blocked by ", ["key"]],
+  "e90cc71430ff75a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " blocker"],
+        "other": [["count"], " blockers"]
+      }
+    ]
+  ],
+  "aa87e22cf40b7d27": "Drop an issue here to close it",
+  "f06656c3ab41fbec": "Show closed issues",
   "bbb158c9f8808458": "No se pudo publicar el comentario",
   "c0a2d58ea50122a3": "El gestor de issues lo rechazó.",
   "687d9e0b04e5d23e": "Añadir un comentario",
@@ -12393,6 +12472,26 @@
   "bd9638c8c6126488": "Responder al cliente",
   "6a66deb361123960": "Publicando comentario",
   "75a44bdd14d5f8f2": "Comentar",
+  "e1f56be642be4aaa": "Could not create the issue",
+  "377a776b79032154": "What's the idea or goal?",
+  "9c7c2d074593bc21": "Context, rough thoughts, or expected outcome…",
+  "88547a1a3ad4901f": "Remove question",
+  "5f0609b8b1393a13": "Add an unresolved question and press Enter",
+  "24a53ee93ee98032": "Remove task",
+  "7d8cbaad8359d87a": "Add a concrete task and press Enter",
+  "539bfaaf69da46e1": "Remove dependency",
+  "56bdf546532f6d14": "New idea or task",
+  "a2255e6c1d486fb2": "Capture an idea, list what still needs discussion, or break it into tasks directly on your issue tracker.",
+  "5692b3d251f7d53a": "Stage",
+  "3ac8ed47fe50bd34": "Title",
+  "2f4ef70d15027bb0": "Notes",
+  "d1c1a37d7d1d9426": "Open questions to clarify",
+  "2c5c798252f91fdc": "Añadir",
+  "fb976abe5b22bbe6": "Tasks",
+  "5a6f70a62a4cd1c6": "Blocked by",
+  "742c9ec007cb404b": "Add blocker",
+  "a9259586993dea80": "Creating…",
+  "baaf07d893736ec8": "Create",
   "ccb1bd8c7385aa66": "Cargando issue",
   "30eb15110eddb5cc": ["Abrir en ", ["provider"]],
   "97881b6cf193fcf7": [
@@ -12454,6 +12553,28 @@
   "54420465784bb1bd": "Cargar comentarios anteriores",
   "a315f1af55e1949b": "No se pudieron cargar los comentarios.",
   "9d82ebf35bfb4043": "Aquí no ha pasado nada todavía.",
+  "396217b03afcbd38": ["Wave ", ["n"]],
+  "a42873ec14e92426": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " question"],
+        "other": [["count"], " questions"]
+      }
+    ]
+  ],
+  "9536452b4ccf16bf": ["Drag from ", ["key"], " to add a dependency"],
+  "c99db706069a21e2": ["Drag onto another issue to mark it blocked by ", ["key"]],
+  "addc7f3b72bc48c6": "Reset view",
+  "9acfa5705d2fce4a": "Ready",
+  "d30c12ef15f6c886": "Active",
+  "c272d075787f6a70": "Blocked",
+  "c40fcea50ed398d7": "Critical path",
+  "260ebeffd36551b7": "Cycle detected",
+  "f47b50c047ddabde": "Drag a card's right dot onto another card to add a dependency.",
+  "fa1c3cafd3aaf9c6": "Unlinked ideas and tasks",
+  "111a44209dc6e701": "Quitar",
   "72676bb6ee0259c2": "Estado",
   "b41dac24853bef0c": "Participación",
   "5bcb1854d06fdb27": [["hidden"], " ocultos"],
@@ -12479,6 +12600,31 @@
   "309a68dc21af399d": "Cualquiera",
   "4dc86e84bb5ece63": "No se pudieron leer las personas",
   "4103b6b8e0ff3f46": "Hay más personas de las que se muestran aquí.",
+  "1fedeec90f90ebf9": "Could not update workflow stage",
+  "ed345288ddfd9d9d": "Could not reopen the issue",
+  "f0c853960ababaca": "Could not update checklist",
+  "03ad6281806fa2ad": "Could not add open question",
+  "36598332160a35e8": "Could not add task",
+  "3f41a06e27c61ee5": "Could not split task into an issue",
+  "f2fa100d0b5389e2": ["Created ", ["key"]],
+  "188942f3d46c33c6": "Could not add dependency",
+  "2f1d850189d30aed": "Could not remove dependency",
+  "667be825b872299d": "Stage",
+  "2c6dc41417c050df": ["Workflow stage: ", ["stage"]],
+  "994e96e7073e4f63": "Plan & dependencies",
+  "4f9da4505df4dce3": [["count"], " unresolved"],
+  "5955ae336a13f1d8": "Add an open question to discuss…",
+  "f3b67cf60768a6c7": "Split task into separate issue",
+  "5645761077b1b9eb": "Split into separate issue",
+  "d9156417159f09d5": "Break down into an actionable task…",
+  "7f50fa07c1446eaf": ["Remove dependency ", ["ref"]],
+  "cc4174227a83c26b": "Discuss in thread",
+  "d559f4492b427097": "Work in thread",
+  "6275e05aa13f0755": "Open questions",
+  "abdbf5be40c174f4": "All clarified",
+  "d2795f0500e3b17a": "Dependencies",
+  "1be19b23c67da136": "No upstream blockers.",
+  "66db4a3476c7a9d2": "Blocks",
   "85da5e5141fa2893": "No se pudo desvincular la issue",
   "8b025c5face1b204": "No se pudo vincular la issue",
   "6d96e652810e6b8d": "El servidor lo rechazó.",
@@ -12507,6 +12653,9 @@
   "29d8b88c443dab1f": "Actualizadas recientemente",
   "b09ad1ea73a1d76c": "Más recientes",
   "ee07a37a7d4fa36f": "No se pudo cargar la página siguiente.",
+  "030a7112b5b8db0e": "Could not move issue",
+  "aebeb96461f79d59": "Could not reopen issue",
+  "95c0422f07cafc97": "Could not load the latest issue body.",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -12520,11 +12669,15 @@
   "66f919cd9fe92841": "Ahora mismo no se puede leer este gestor de issues.",
   "487e4bdd845ad99f": "Ruta de navegación de issues",
   "d1e2a4e443e39c86": "Selecciona primero una issue",
+  "15f5f03f58a86ce7": "List view",
+  "0329976d38342cac": "Board view",
+  "b427bd9e1136399a": "Dependency graph view",
   "e680f3baa388d993": "Buscar issues",
   "259ecde6f0782070": "Ordenar issues",
   "690ededdfdb226e2": "Ordenar",
   "05853523f71247da": "Filtrar por gestor de issues",
   "bae60e3f04d27020": "Actualizar issues",
+  "e80cd8a4b653bcfa": "Planning readiness summary",
   "df23678c28c56593": "Todos los proyectos están ocultos",
   "2ccf231996dc89c2": "No hay gestores de issues que leer",
   "ffdb63a22901a1fa": "Añade un proyecto cuyo remoto esté en un gestor de issues compatible.",
@@ -12535,11 +12688,36 @@
     },
     " Se muestran las issues que se cargaron."
   ],
+  "2ac97727fddfe05c": "No issues under these filters",
+  "64412b35fd582194": "Adjust your filters or create a new idea to build out the dependency graph.",
+  "c85644c8d8640aec": "Clear filter",
   "952ef13679903db1": "Nada coincide con eso.",
   "50d0eefcbc70f840": "No hay issues con estos filtros.",
   "c9cae7bac5f42342": "Cargar más",
   "54f59582f641cbaf": "Issues",
+  "f46ee4dae6cf18a7": "List",
+  "7055bef13e6fbded": "Board",
+  "c5c2bd526b1ef233": "Graph",
+  "fc585cd9e5640359": "New idea",
+  "f2036d780c796273": "Needs discussion",
+  "f6165b862da03c65": "Ready to build",
+  "25911e4a4804b73e": "Blocked",
+  "4f113bb0bc732b3d": "Clear",
   "5e187b57c02408b8": "Issues asignadas a mí",
+  "8f921d1d04a7d24b": "Idea",
+  "a806d13e72707341": "Raw thoughts and unshaped proposals",
+  "48b572c9d649ad31": "Discussing",
+  "ba2e05a2d6b46271": "Needs discussion or has unresolved questions",
+  "718cdfe3062d0558": "Ready",
+  "94d90c8bbf81ce63": "Clarified and ready to implement",
+  "d326f50bf9ee48ec": "In progress",
+  "d2a74db4460bcf02": "Currently being implemented or reviewed",
+  "a284edd541e32d49": "Done",
+  "fa1852ab5aaead69": "Implemented and closed",
+  "e60162da962c50c1": "Ready",
+  "f9fd16b32bd6d294": "Active",
+  "8f0e1a33e805ac6a": "Blocked",
+  "bcb3b6b369f7e005": "Done",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Acceso",
   "11940688ec3a7047": "Conectar",
@@ -17460,9 +17638,7 @@
   "ef0e6fc93fbefb08": ["Añadir ", ["name"], " al proyecto"],
   "6d08f0285e2bbf34": "Añadir carpeta",
   "b7820a37d8ff1918": "Los repositorios dentro de esta carpeta forman parte del proyecto en cuanto están ahí. Añade una carpeta para incorporar uno de otro lugar.",
-  "111a44209dc6e701": "Quitar",
   "daafb41c2b3c066f": "En el archivo del espacio de trabajo",
-  "2c5c798252f91fdc": "Añadir",
   "7e4d1ce9725c2327": "Sigue un repositorio o una carpeta en cualquier lugar del equipo de este proyecto.",
   "477d4252dc7c3df4": "Ruta de la carpeta",
   "d00aa47a947923ee": "Cargando carpetas…",
@@ -18503,6 +18679,7 @@
   "75824e151ce4baeb": "Fuente del prompt",
   "116978c1acb7c03c": "Fuente del código",
   "4cd47a014ad813a1": "Fuente de la terminal",
+  "00a02d9f361fedee": "Suavizado de fuentes",
   "0379c50b189c248a": "Viewport del navegador",
   "16e9aabb21d65288": "Zoom del navegador",
   "f8117eec5bb99dd1": "Apariencia del navegador",
@@ -18579,6 +18756,7 @@
   "d5110e041bd41b25": "Opciones de posponer",
   "ce4c1599719b5fd0": "Ajuste de línea",
   "50ae4184e50fc9f0": "Contexto del cuadro de mensaje",
+  "5b0e2687bc15a535": "Filas de hilos de la barra lateral",
   "7ab7e47220db2448": "Estado predeterminado de los archivos del diff",
   "705185649eb930eb": "Cambios de espacios en blanco en el diff",
   "462923364881e9ec": "Abrir los paneles de pull requests y cambios de forma proactiva",
@@ -20149,7 +20327,6 @@
   "5d3d77350b09e739": "Tamaño de la fuente de la terminal",
   "c5523964c6410c74": "Usa un suavizado de texto en escala de grises más fino en lugar del predeterminado de macOS.",
   "72459557623bb3a4": "Restablecer el suavizado de fuentes al valor predeterminado",
-  "00a02d9f361fedee": "Suavizado de fuentes",
   "59fc7da969abeb76": "Ajusta por defecto las líneas largas en los bloques de código, los diffs y las vistas previas de archivos.",
   "2f235e2cee4e0fa0": "Restablecer el ajuste de línea al valor predeterminado",
   "dd67785d7253cec3": "Ajustar las líneas del código, los diffs y las vistas previas de archivos por defecto",
@@ -20545,7 +20722,6 @@
   "a85e5014889a9732": "ancho ancho completo columna diseño mensajes cuadro mensaje compositor monitor",
   "43641551d79f7e37": "ancho ancho completo en línea página renderizar gráfico panel artefacto centrado",
   "817c75fd131771b6": "personalizar mostrar ocultar panel tarjeta entorno editor scripts rama pull request git cambios servidores automatizaciones linaje uso límites 5 horas semanal cuota tokens ventana de contexto",
-  "5b0e2687bc15a535": "Filas de hilos de la barra lateral",
   "b5c67211f1634ede": "personalizar diseño barra lateral hilo fila tarjeta línea rama worktree entorno máquina proyecto pull request incidencias terminales agentes ocultar mover",
   "a9c3ac6e1ee4a822": "esfuerzo de razonamiento pensamiento barras gráfico palabra etiqueta nivel cuadro mensaje compositor",
   "d588ba32a73e7116": "latex tex katex ecuaciones fórmulas markdown",
@@ -21119,6 +21295,18 @@
     ]
   ],
   "14eb31f3eb6dda11": "Actualizar",
+  "c8bac68c57d8335f": [
+    "Servidores a",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "3d9a2f6b9c114039": "Proveedores",
   "f4baf8deafbb227d": "Omitido",
   "f938bb483eb3d189": "se reinicia el último",
@@ -21760,8 +21948,8 @@
   "4d5b104acfa26dae": "Abrir como hilo completo",
   "e9fa2a9e07bc739a": "Abrir en su propia página",
   "8d190462c2dd9550": "Cerrar el panel",
-  "c39d3d15fe08b066": "Esta ejecución ya no lo incluye.",
   "cfb5a6c51e948b3f": "Este enlace no indica de qué ejecución proviene.",
+  "c39d3d15fe08b066": "Esta ejecución ya no lo incluye.",
   "115c69de3202f664": "Abrir",
   "a7cada74ffde72c4": [
     [
@@ -22217,38 +22405,5 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
-  "4cf9f622f256004d": "Falta la carpeta de trabajo",
-  "fcd156036dc2d6e9": "No se pudo cambiar el espacio de trabajo.",
-  "a4c53bf5d0a7ed47": "Carpeta del proyecto actualizada",
-  "89b07083f1587c13": "Espacio de trabajo del hilo actualizado",
-  "e7bd97e7e42f893c": "Elegir una carpeta de trabajo",
-  "39db243430e8a76e": "Usar esta carpeta",
-  "58dcadb35e8e5fce": "Elige una carpeta en el equipo del hilo.",
-  "37217296b2d03faf": "Mover a un proyecto…",
-  "16a8dea865f34121": "Proyecto de destino",
-  "0ee67c40e79362f8": "Falta la carpeta de trabajo",
-  "32cfc1bf9dd250a7": "Cambiar la carpeta del proyecto",
-  "23e7449cfd05fb45": "Elegir carpeta",
-  "9f7c800f44d9f94c": "Continuar sin proyecto",
-  "8c9cb890056dbc1b": "Mover el hilo a un proyecto",
-  "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
-  "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
-  "6837963e9a802a65": "Carpeta actual",
-  "cf13d3cec58613fb": "Sin proyecto",
-  "dbdefddd97dbdbac": "Mover hilo",
-  "1d45e88138b4a837": "Actualización lista para descargar",
-  "f44a122983fb1952": "Actualización lista para instalar",
-  "c8bac68c57d8335f": [
-    "Servidores a",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    }
-  ]
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
 }

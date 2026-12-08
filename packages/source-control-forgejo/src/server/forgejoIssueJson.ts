@@ -8,6 +8,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { IssueComment, IssueEvent, IssueState, IssueTemplate } from "@t3tools/contracts";
+import { summarizeIssuePlan } from "@t3tools/shared/issuePlanning";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 
 import {
@@ -91,6 +92,7 @@ const CLOSED: IssueState = { category: "closed", name: "Closed" };
 export const ISSUE_STATES: ReadonlyArray<IssueState> = [OPEN, CLOSED];
 
 export function forgejoIssue(issue: typeof ForgejoIssue.Type): TrackerIssueSummary {
+  const plan = summarizeIssuePlan(issue.body);
   return {
     key: String(issue.number),
     displayKey: `#${issue.number}`,
@@ -104,6 +106,7 @@ export function forgejoIssue(issue: typeof ForgejoIssue.Type): TrackerIssueSumma
     assignees: (issue.assignees ?? []).flatMap((user) => forgejoActor(user) ?? []),
     labels: (issue.labels ?? []).map((label) => ({ name: label.name, color: label.color ?? null })),
     commentCount: Math.max(0, issue.comments ?? 0),
+    ...(plan === undefined ? {} : { plan }),
   };
 }
 

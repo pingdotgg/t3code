@@ -1,4 +1,5 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
+import { unresolvedOpenQuestions, visibleIssueLabels } from "@t3tools/shared/issuePlanning";
 import { useGT, plural, part } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
@@ -35,6 +36,10 @@ export const IssueListRow = memo(function IssueListRow(props: {
       ? "text-drawer-foreground-muted"
       : "text-foreground-muted";
   const status = issueStatus(item.state);
+  const openQuestions = unresolvedOpenQuestions(item.plan);
+  const tasksTotal = item.plan?.tasksTotal ?? 0;
+  const tasksDone = item.plan?.tasksDone ?? 0;
+  const displayLabels = visibleIssueLabels(item.labels);
   return (
     <View style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
       <Pressable
@@ -96,14 +101,35 @@ export const IssueListRow = memo(function IssueListRow(props: {
           >
             {item.title}
           </Text>
-          {item.labels.length > 0 || item.commentCount > 0 ? (
+          {displayLabels.length > 0 ||
+          openQuestions > 0 ||
+          tasksTotal > 0 ||
+          item.commentCount > 0 ? (
             <View className="flex-row items-center gap-1.5">
               <View className="min-w-0 flex-1 flex-row items-center gap-1">
-                {item.labels.slice(0, 2).map((label) => (
+                {openQuestions > 0 ? (
+                  <Text className="shrink-0 text-2xs font-t3-medium text-warning tabular-nums">
+                    {gt`${plural(
+                      { count: openQuestions },
+                      {
+                        one: part`${{ count: openQuestions }} open question`,
+                        other: part`${{ count: openQuestions }} open questions`,
+                      },
+                    )}`}
+                  </Text>
+                ) : null}
+                {tasksTotal > 0 ? (
+                  <Text className={cn("shrink-0 text-2xs tabular-nums", muted)}>
+                    {tasksDone}/{tasksTotal}
+                  </Text>
+                ) : null}
+                {displayLabels.slice(0, 2).map((label) => (
                   <ListRowLabel key={label.name} label={label} textClassName={muted} />
                 ))}
-                {item.labels.length > 2 ? (
-                  <Text className={cn("shrink-0 text-2xs", muted)}>+{item.labels.length - 2}</Text>
+                {displayLabels.length > 2 ? (
+                  <Text className={cn("shrink-0 text-2xs", muted)}>
+                    +{displayLabels.length - 2}
+                  </Text>
                 ) : null}
               </View>
               {item.commentCount > 0 ? (

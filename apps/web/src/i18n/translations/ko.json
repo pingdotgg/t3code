@@ -1044,6 +1044,26 @@
       }
     ]
   ],
+  "54932d4c28fdc233": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " issue"],
+        "other": ["Updated ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "099af824337a6eed": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " issue"],
+        "other": ["Tried to update ", ["count"], " issues"]
+      }
+    ]
+  ],
   "3f367090db4eda5f": [
     [
       "count",
@@ -5123,6 +5143,7 @@
   "c0ccdf04ac123a4d": "이슈 목록 조회",
   "7ecbb6ac7c1ff728": "이슈 읽기",
   "751a7c7e9d81ed38": "이슈 작성",
+  "6c60b8bdb70a59df": "Update an issue",
   "73d61ab5913c6ed3": "이슈에 댓글 달기",
   "412acd7029956ab1": "이슈 상태 변경",
   "565e362437d7ca22": "이슈 연결",
@@ -5933,6 +5954,7 @@
     ]
   ],
   "e45dcf348dd8213e": "이 연결로는 스레드를 변경할 수 없습니다.",
+  "4cf9f622f256004d": "작업 폴더를 찾을 수 없음",
   "4a57287a5c4bd4c6": "머신 준비 중",
   "0d6d366bbbfd7ebe": "대화 되감는 중",
   "5fe8a6634a3529f6": "피드백 보내는 중",
@@ -6001,6 +6023,8 @@
   "5e80a98bcdfca4b7": "WSL 폴더 열기",
   "62b66356b58cb841": "풀 리퀘스트 열기",
   "6e63446be265174c": "이슈 열기",
+  "f1547a378f8e3054": "Open issue board",
+  "c30f7401667f9233": "Open issue dependency graph",
   "c239ef746faef305": "다른 앱에서 T3 Code 사용(MCP)",
   "c4a57796810f295b": "워크플로 열기",
   "cb786d50180baabf": "사용량 열기",
@@ -6017,6 +6041,9 @@
   "e4bcec8832791e02": "프로젝트를 열지 못했습니다",
   "2ec3448d40aa5a90": "프로젝트를 추가할 수 없음",
   "5082405bb2a3d920": "이 연결로는 프로젝트를 추가할 수 없습니다.",
+  "fcd156036dc2d6e9": "작업 공간을 변경할 수 없습니다.",
+  "a4c53bf5d0a7ed47": "프로젝트 폴더 업데이트됨",
+  "89b07083f1587c13": "대화 작업 공간 업데이트됨",
   "e6aeb62f76f62ea7": "저장소 이름이 불완전함",
   "981cff7e9d5799b3": "저장소 조회 실패",
   "24f2dbfdf9fed41a": "복제를 사용할 수 없음",
@@ -6029,6 +6056,8 @@
   "ad9786acbc987855": "비공개 저장소 만들기",
   "6e384a750c45e36f": [["host"], "에 비공개 저장소 만들기"],
   "8fba2e6a4e322633": ["내 ", ["host"], " 계정"],
+  "e7bd97e7e42f893c": "작업 폴더 선택",
+  "39db243430e8a76e": "폴더 사용",
   "afeb64b247fd2852": "만들고 복제",
   "5af4328e261126f1": "복제",
   "81afb4e119ef782b": "만들고 추가",
@@ -6039,6 +6068,7 @@
   "e830dd7964291ac8": "사용하려면 서버를 업데이트하세요.",
   "e42d269c5e4530d6": "명령을 실행할 수 없습니다",
   "e0e454ea066773e1": "예기치 않은 오류가 발생했습니다.",
+  "58dcadb35e8e5fce": "대화가 실행되는 컴퓨터에서 폴더를 선택하세요.",
   "cf90179b9f9ca510": "WSL 프로젝트를 추가할 수 없습니다",
   "8d2f1c8737f1706f": "해당 WSL 백엔드를 시작한 후 폴더를 다시 선택하세요.",
   "8d74df14454ea6d5": "저장소를 복제한 환경의 폴더를 선택하세요.",
@@ -6046,6 +6076,7 @@
   "50438f6f8c6a1bfd": "만들기",
   "034129c5fe38c1ab": ["만들기(", ["shortcut"], ")"],
   "b3c32a92bdd14224": [["action"], "(Enter)"],
+  "3d7f0127e2fee356": "저장하는 중…",
   "3de978c3bdd21ee5": "복제하는 중",
   "a43f59dc4c63b58f": "전환",
   "31b2ff2fd55d999b": "선택",
@@ -7697,6 +7728,8 @@
     " 릴리스를 무시합니다. 전환을 완료하려면 설정에서 업데이트 트랙을 확인하세요."
   ],
   "da7dbb06eb0521bc": "최신 상태",
+  "1d45e88138b4a837": "업데이트를 다운로드할 준비가 되었습니다",
+  "f44a122983fb1952": "업데이트를 설치할 준비가 되었습니다",
   "3ac5c5f3a546423a": [
     "업데이트 ",
     ["version"],
@@ -7783,6 +7816,7 @@
   "3c857a9759c68dc6": "다시 생성하는 중…",
   "a63790d180d14271": "제목 다시 생성",
   "9d28d58651b90271": "읽지 않음으로 표시",
+  "37217296b2d03faf": "프로젝트로 이동…",
   "73b1134b02efda15": "다른 머신에서 계속…",
   "c3f232dde5df8094": "모든 프로젝트 표시",
   "67e4f470a455ad23": [["project"], "(으)로 필터"],
@@ -9955,6 +9989,20 @@
   ],
   "92347683e33e9f02": "이 컴퓨터로 포워딩해 여기 있는 모든 앱에서 사용",
   "3c7763243445b28d": "서버 중지",
+  "98221e86b713e652": "확인 중…",
+  "82bae19370780d87": "다시 확인",
+  "16a8dea865f34121": "대상 프로젝트",
+  "0ee67c40e79362f8": "작업 폴더를 찾을 수 없음",
+  "32cfc1bf9dd250a7": "프로젝트 폴더 변경",
+  "23e7449cfd05fb45": "폴더 선택",
+  "9f7c800f44d9f94c": "프로젝트 없이 계속",
+  "8c9cb890056dbc1b": "대화를 프로젝트로 이동",
+  "2df76011417604dd": "이 대화는 빈 폴더에서 계속됩니다. 대화 기록은 여기에 남습니다.",
+  "9ed416604a3e6a5f": "대화 기록은 유지됩니다. 파일은 현재 폴더에 남습니다.",
+  "6837963e9a802a65": "현재 폴더",
+  "cf13d3cec58613fb": "프로젝트 없음",
+  "7ac4455553fe632a": "계속",
+  "dbdefddd97dbdbac": "스레드 이동",
   "2eb5dc55455e0d27": "(빈 응답)",
   "afe99176d9110617": "이 응답에서 포크",
   "11fc20f20336b19a": "이 응답에 답장",
@@ -10868,7 +10916,6 @@
   "0ed43d49be8a8631": "릴레이 상태를 알 수 없음",
   "2972f2817ea47c52": "연결하는 중…",
   "8ac7383058617d75": "사용 가능",
-  "98221e86b713e652": "확인 중…",
   "4e2581faaf504db5": "릴레이 상태 확인 중",
   "26f1c8878ff5e122": "추가하는 중…",
   "b7839c9072cf0aa7": "경로 추가",
@@ -10981,7 +11028,6 @@
     "에 필요한 비밀번호 또는 확인 코드를 입력하세요. T3 Code는 입력값을 로컬 SSH 프로세스에 전달하고 이 호스트에 다시 사용하도록 메모리에 보관합니다. 디스크에는 기록하지 않습니다."
   ],
   "1c26f62937f27d39": "SSH 키로 비밀번호를 대신할 수 있지만 서버에서 여전히 확인 코드를 요구할 수 있습니다.",
-  "7ac4455553fe632a": "계속",
   "542ef10ed251b050": "접기 명령 시간이 초과되었습니다.",
   "f3e4e502366e1243": "접힘 상태를 변경할 수 없습니다.",
   "0529864c1b04faee": "Android 접기 컨트롤",
@@ -11108,13 +11154,11 @@
   "fe07417ad744e88c": "에이전트 액세스",
   "aef0117743a4cfda": "기기 허브 사용",
   "3e49cb6102c735e1": "에이전트의 기기 제어 허용",
-  "3d7f0127e2fee356": "저장하는 중…",
   "bb13948928f4ce11": "설치하는 중…",
   "f2a8281b4b9a0ea7": "기기 허브 설치 중…",
   "6167b12a3a0fa3de": "기기 허브 시작 중…",
   "ddca2d2d63ab2f5e": "기기 허브 업데이트 중…",
   "c56f3a08b145b57d": "기기 허브가 준비되었습니다.",
-  "82bae19370780d87": "다시 확인",
   "991c8c9cf2049469": "에이전트 도구 설치 중…",
   "d29cec697cb73237": "에이전트 도구 시작 중…",
   "ac676312546f0910": "에이전트 액세스 업데이트 중…",
@@ -11712,6 +11756,41 @@
   "c82c2e3732669c2f": "첨부 파일은 메시지당 합계 10MB까지 가능합니다.",
   "b8fa79bd3694a4d5": "이 파일은 첨부할 수 없습니다. 이미지는 PNG, JPEG, GIF 또는 WebP여야 합니다.",
   "4ac4425e9c5460e8": "이 항목을 불러올 수 없습니다.",
+  "9a078250338e9a89": ["Add to ", ["stage"]],
+  "d9b21b2de6421e68": "On the critical path",
+  "98eec4dbd645dc19": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Unblocks ", ["count"], " issue"],
+        "other": ["Unblocks ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "85f3330bfdb5f354": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open question"],
+        "other": [["count"], " open questions"]
+      }
+    ]
+  ],
+  "7e4251cc7fd75fb2": ["Blocked by ", ["key"]],
+  "e90cc71430ff75a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " blocker"],
+        "other": [["count"], " blockers"]
+      }
+    ]
+  ],
+  "aa87e22cf40b7d27": "Drop an issue here to close it",
+  "f06656c3ab41fbec": "Show closed issues",
   "bbb158c9f8808458": "댓글을 게시할 수 없습니다",
   "c0a2d58ea50122a3": "트래커가 거부했습니다.",
   "687d9e0b04e5d23e": "댓글 추가",
@@ -11720,6 +11799,26 @@
   "bd9638c8c6126488": "고객에게 답변",
   "6a66deb361123960": "댓글 게시 중",
   "75a44bdd14d5f8f2": "댓글 달기",
+  "e1f56be642be4aaa": "Could not create the issue",
+  "377a776b79032154": "What's the idea or goal?",
+  "9c7c2d074593bc21": "Context, rough thoughts, or expected outcome…",
+  "88547a1a3ad4901f": "Remove question",
+  "5f0609b8b1393a13": "Add an unresolved question and press Enter",
+  "24a53ee93ee98032": "Remove task",
+  "7d8cbaad8359d87a": "Add a concrete task and press Enter",
+  "539bfaaf69da46e1": "Remove dependency",
+  "56bdf546532f6d14": "New idea or task",
+  "a2255e6c1d486fb2": "Capture an idea, list what still needs discussion, or break it into tasks directly on your issue tracker.",
+  "5692b3d251f7d53a": "Stage",
+  "3ac8ed47fe50bd34": "Title",
+  "2f4ef70d15027bb0": "Notes",
+  "d1c1a37d7d1d9426": "Open questions to clarify",
+  "2c5c798252f91fdc": "추가",
+  "fb976abe5b22bbe6": "Tasks",
+  "5a6f70a62a4cd1c6": "Blocked by",
+  "742c9ec007cb404b": "Add blocker",
+  "a9259586993dea80": "Creating…",
+  "baaf07d893736ec8": "Create",
   "ccb1bd8c7385aa66": "이슈 불러오는 중",
   "30eb15110eddb5cc": [["provider"], "에서 열기"],
   "97881b6cf193fcf7": [
@@ -11781,6 +11880,28 @@
   "54420465784bb1bd": "이전 댓글 불러오기",
   "a315f1af55e1949b": "댓글을 불러올 수 없습니다.",
   "9d82ebf35bfb4043": "아직 활동이 없습니다.",
+  "396217b03afcbd38": ["Wave ", ["n"]],
+  "a42873ec14e92426": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " question"],
+        "other": [["count"], " questions"]
+      }
+    ]
+  ],
+  "9536452b4ccf16bf": ["Drag from ", ["key"], " to add a dependency"],
+  "c99db706069a21e2": ["Drag onto another issue to mark it blocked by ", ["key"]],
+  "addc7f3b72bc48c6": "Reset view",
+  "9acfa5705d2fce4a": "Ready",
+  "d30c12ef15f6c886": "Active",
+  "c272d075787f6a70": "Blocked",
+  "c40fcea50ed398d7": "Critical path",
+  "260ebeffd36551b7": "Cycle detected",
+  "f47b50c047ddabde": "Drag a card's right dot onto another card to add a dependency.",
+  "fa1c3cafd3aaf9c6": "Unlinked ideas and tasks",
+  "111a44209dc6e701": "제거",
   "72676bb6ee0259c2": "상태",
   "b41dac24853bef0c": "참여",
   "5bcb1854d06fdb27": [["hidden"], "개 숨김"],
@@ -11805,6 +11926,31 @@
   "309a68dc21af399d": "모든 사람",
   "4dc86e84bb5ece63": "사용자 목록을 읽을 수 없습니다",
   "4103b6b8e0ff3f46": "여기에 표시된 것보다 사용자가 더 있습니다.",
+  "1fedeec90f90ebf9": "Could not update workflow stage",
+  "ed345288ddfd9d9d": "Could not reopen the issue",
+  "f0c853960ababaca": "Could not update checklist",
+  "03ad6281806fa2ad": "Could not add open question",
+  "36598332160a35e8": "Could not add task",
+  "3f41a06e27c61ee5": "Could not split task into an issue",
+  "f2fa100d0b5389e2": ["Created ", ["key"]],
+  "188942f3d46c33c6": "Could not add dependency",
+  "2f1d850189d30aed": "Could not remove dependency",
+  "667be825b872299d": "Stage",
+  "2c6dc41417c050df": ["Workflow stage: ", ["stage"]],
+  "994e96e7073e4f63": "Plan & dependencies",
+  "4f9da4505df4dce3": [["count"], " unresolved"],
+  "5955ae336a13f1d8": "Add an open question to discuss…",
+  "f3b67cf60768a6c7": "Split task into separate issue",
+  "5645761077b1b9eb": "Split into separate issue",
+  "d9156417159f09d5": "Break down into an actionable task…",
+  "7f50fa07c1446eaf": ["Remove dependency ", ["ref"]],
+  "cc4174227a83c26b": "Discuss in thread",
+  "d559f4492b427097": "Work in thread",
+  "6275e05aa13f0755": "Open questions",
+  "abdbf5be40c174f4": "All clarified",
+  "d2795f0500e3b17a": "Dependencies",
+  "1be19b23c67da136": "No upstream blockers.",
+  "66db4a3476c7a9d2": "Blocks",
   "85da5e5141fa2893": "이슈 연결을 해제할 수 없습니다",
   "8b025c5face1b204": "이슈를 연결할 수 없습니다",
   "6d96e652810e6b8d": "서버가 거부했습니다.",
@@ -11832,6 +11978,9 @@
   "29d8b88c443dab1f": "최근 업데이트순",
   "b09ad1ea73a1d76c": "최신순",
   "ee07a37a7d4fa36f": "다음 페이지를 불러오지 못했습니다.",
+  "030a7112b5b8db0e": "Could not move issue",
+  "aebeb96461f79d59": "Could not reopen issue",
+  "95c0422f07cafc97": "Could not load the latest issue body.",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -11844,11 +11993,15 @@
   "66f919cd9fe92841": "지금은 이 트래커를 읽을 수 없습니다.",
   "487e4bdd845ad99f": "이슈 탐색 경로",
   "d1e2a4e443e39c86": "먼저 이슈를 선택하세요",
+  "15f5f03f58a86ce7": "List view",
+  "0329976d38342cac": "Board view",
+  "b427bd9e1136399a": "Dependency graph view",
   "e680f3baa388d993": "이슈 검색",
   "259ecde6f0782070": "이슈 정렬",
   "690ededdfdb226e2": "정렬",
   "05853523f71247da": "트래커별 필터",
   "bae60e3f04d27020": "이슈 새로 고침",
+  "e80cd8a4b653bcfa": "Planning readiness summary",
   "df23678c28c56593": "모든 프로젝트가 숨겨져 있습니다",
   "2ccf231996dc89c2": "읽을 트래커 없음",
   "ffdb63a22901a1fa": "원격 저장소가 지원되는 트래커에 있는 프로젝트를 추가하세요.",
@@ -11859,11 +12012,36 @@
     },
     " 불러온 이슈를 표시합니다."
   ],
+  "2ac97727fddfe05c": "No issues under these filters",
+  "64412b35fd582194": "Adjust your filters or create a new idea to build out the dependency graph.",
+  "c85644c8d8640aec": "Clear filter",
   "952ef13679903db1": "일치하는 항목이 없습니다.",
   "50d0eefcbc70f840": "이 필터에 해당하는 이슈가 없습니다.",
   "c9cae7bac5f42342": "더 불러오기",
   "54f59582f641cbaf": "이슈",
+  "f46ee4dae6cf18a7": "List",
+  "7055bef13e6fbded": "Board",
+  "c5c2bd526b1ef233": "Graph",
+  "fc585cd9e5640359": "New idea",
+  "f2036d780c796273": "Needs discussion",
+  "f6165b862da03c65": "Ready to build",
+  "25911e4a4804b73e": "Blocked",
+  "4f113bb0bc732b3d": "Clear",
   "5e187b57c02408b8": "나에게 할당된 이슈",
+  "8f921d1d04a7d24b": "Idea",
+  "a806d13e72707341": "Raw thoughts and unshaped proposals",
+  "48b572c9d649ad31": "Discussing",
+  "ba2e05a2d6b46271": "Needs discussion or has unresolved questions",
+  "718cdfe3062d0558": "Ready",
+  "94d90c8bbf81ce63": "Clarified and ready to implement",
+  "d326f50bf9ee48ec": "In progress",
+  "d2a74db4460bcf02": "Currently being implemented or reviewed",
+  "a284edd541e32d49": "Done",
+  "fa1852ab5aaead69": "Implemented and closed",
+  "e60162da962c50c1": "Ready",
+  "f9fd16b32bd6d294": "Active",
+  "8f0e1a33e805ac6a": "Blocked",
+  "bcb3b6b369f7e005": "Done",
   "d10b9053652c352a": "앱",
   "e97ae06dbdd1bb66": "액세스",
   "11940688ec3a7047": "연결",
@@ -16560,9 +16738,7 @@
   "ef0e6fc93fbefb08": ["프로젝트에 ", ["name"], " 추가"],
   "6d08f0285e2bbf34": "폴더 추가",
   "b7820a37d8ff1918": "이 폴더 안의 저장소는 그곳에 생기는 즉시 프로젝트에 포함됩니다. 다른 위치의 저장소를 가져오려면 폴더를 추가하세요.",
-  "111a44209dc6e701": "제거",
   "daafb41c2b3c066f": "작업 영역 파일에 있음",
-  "2c5c798252f91fdc": "추가",
   "7e4d1ce9725c2327": "이 프로젝트의 컴퓨터 어디에 있든 저장소나 폴더를 추적합니다.",
   "477d4252dc7c3df4": "폴더 경로",
   "d00aa47a947923ee": "폴더 불러오는 중…",
@@ -17560,6 +17736,7 @@
   "75824e151ce4baeb": "프롬프트 글꼴",
   "116978c1acb7c03c": "코드 글꼴",
   "4cd47a014ad813a1": "터미널 글꼴",
+  "00a02d9f361fedee": "글꼴 다듬기",
   "0379c50b189c248a": "브라우저 뷰포트",
   "16e9aabb21d65288": "브라우저 확대/축소",
   "f8117eec5bb99dd1": "브라우저 모양",
@@ -17635,6 +17812,7 @@
   "d5110e041bd41b25": "다시 알림 옵션",
   "ce4c1599719b5fd0": "자동 줄 바꿈",
   "50ae4184e50fc9f0": "입력창 컨텍스트",
+  "5b0e2687bc15a535": "사이드바 스레드 행",
   "7ab7e47220db2448": "기본 변경 파일 상태",
   "705185649eb930eb": "공백 변경 사항",
   "462923364881e9ec": "풀 리퀘스트 및 변경 사항 패널 미리 열기",
@@ -19177,7 +19355,6 @@
   "5d3d77350b09e739": "터미널 글꼴 크기",
   "c5523964c6410c74": "macOS 기본값 대신 더 얇은 회색조 텍스트 다듬기를 사용합니다.",
   "72459557623bb3a4": "글꼴 다듬기 기본값으로 재설정",
-  "00a02d9f361fedee": "글꼴 다듬기",
   "59fc7da969abeb76": "기본적으로 코드 블록, 변경 사항, 파일 미리 보기에서 긴 줄을 줄 바꿈합니다.",
   "2f235e2cee4e0fa0": "줄 바꿈 기본값으로 재설정",
   "dd67785d7253cec3": "기본적으로 코드, 변경 사항, 파일 미리 보기 줄 바꿈",
@@ -19573,7 +19750,6 @@
   "a85e5014889a9732": "넓게 전체 너비 열 레이아웃 메시지 입력창 모니터",
   "43641551d79f7e37": "넓게 전체 너비 인라인 페이지 렌더링 차트 대시보드 아티팩트 가운데",
   "817c75fd131771b6": "사용자 지정 표시 숨기기 패널 카드 환경 편집기 스크립트 브랜치 풀 리퀘스트 git 변경 사항 서버 자동화 계보 사용량 한도 5시간 주간 할당량 토큰 컨텍스트 창",
-  "5b0e2687bc15a535": "사이드바 스레드 행",
   "b5c67211f1634ede": "사용자 지정 레이아웃 사이드바 스레드 행 카드 줄 브랜치 워크트리 환경 머신 프로젝트 풀 리퀘스트 이슈 터미널 에이전트 숨기기 이동",
   "a9c3ac6e1ee4a822": "추론 수준 생각 막대 그래프 단어 레이블 수준 입력창",
   "d588ba32a73e7116": "latex tex katex 수식 공식 마크다운",
@@ -20097,6 +20273,19 @@
     ]
   ],
   "14eb31f3eb6dda11": "업데이트",
+  "c8bac68c57d8335f": [
+    "서버를",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    "(으)로 업데이트"
+  ],
   "3d9a2f6b9c114039": "제공자",
   "f4baf8deafbb227d": "건너뜀",
   "f938bb483eb3d189": "마지막에 다시 시작",
@@ -20683,8 +20872,8 @@
   "4d5b104acfa26dae": "전체 스레드로 열기",
   "e9fa2a9e07bc739a": "전용 페이지에서 열기",
   "8d190462c2dd9550": "창 닫기",
-  "c39d3d15fe08b066": "이 실행에 더 이상 포함되지 않습니다.",
   "cfb5a6c51e948b3f": "이 링크에는 어느 실행에서 온 것인지 나와 있지 않습니다.",
+  "c39d3d15fe08b066": "이 실행에 더 이상 포함되지 않습니다.",
   "115c69de3202f664": "열기",
   "a7cada74ffde72c4": [
     [
@@ -21112,39 +21301,5 @@
   "8a7fde7c3ead39fc": "검토 가이드 준비됨",
   "6d7f7e9d1c304fbf": "검토 가이드 실패",
   "3c0251c48f1b09b1": "가이드 열기",
-  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다",
-  "4cf9f622f256004d": "작업 폴더를 찾을 수 없음",
-  "fcd156036dc2d6e9": "작업 공간을 변경할 수 없습니다.",
-  "a4c53bf5d0a7ed47": "프로젝트 폴더 업데이트됨",
-  "89b07083f1587c13": "대화 작업 공간 업데이트됨",
-  "e7bd97e7e42f893c": "작업 폴더 선택",
-  "39db243430e8a76e": "폴더 사용",
-  "58dcadb35e8e5fce": "대화가 실행되는 컴퓨터에서 폴더를 선택하세요.",
-  "37217296b2d03faf": "프로젝트로 이동…",
-  "16a8dea865f34121": "대상 프로젝트",
-  "0ee67c40e79362f8": "작업 폴더를 찾을 수 없음",
-  "32cfc1bf9dd250a7": "프로젝트 폴더 변경",
-  "23e7449cfd05fb45": "폴더 선택",
-  "9f7c800f44d9f94c": "프로젝트 없이 계속",
-  "8c9cb890056dbc1b": "대화를 프로젝트로 이동",
-  "2df76011417604dd": "이 대화는 빈 폴더에서 계속됩니다. 대화 기록은 여기에 남습니다.",
-  "9ed416604a3e6a5f": "대화 기록은 유지됩니다. 파일은 현재 폴더에 남습니다.",
-  "6837963e9a802a65": "현재 폴더",
-  "cf13d3cec58613fb": "프로젝트 없음",
-  "dbdefddd97dbdbac": "스레드 이동",
-  "1d45e88138b4a837": "업데이트를 다운로드할 준비가 되었습니다",
-  "f44a122983fb1952": "업데이트를 설치할 준비가 되었습니다",
-  "c8bac68c57d8335f": [
-    "서버를",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    "(으)로 업데이트"
-  ]
+  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다"
 }
