@@ -49,6 +49,7 @@ describe("embeddedScripts", () => {
     [`timeout 30 python3 -c 'print(1)'`, "python", "print(1)"],
     [`pwsh -NoP -exec bypass -c "Get-Date"`, "powershell", "Get-Date"],
     [`pwsh -SettingsFile s.json -c "Get-Date"`, "powershell", "Get-Date"],
+    [`powershell.exe -NoProfile -Comm "Get-Date"`, "powershell", "Get-Date"],
     [`bun --cwd dir -e 'console.log(1)'`, "typescript", "console.log(1)"],
     [`bun -d FOO:3 -l .js:jsx -e 'console.log(FOO)'`, "typescript", "console.log(FOO)"],
   ])("finds the inline script in %s", (command, language, script) => {
