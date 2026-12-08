@@ -434,6 +434,15 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
   }
 });
 
+it("resends a stripped query without the controls history already ran", () => {
+  const omitted: string[] = [];
+  expect(TerminalManager.sanitizeTerminalHistoryChunk("", "a\u001b[6\nnb", omitted)).toEqual({
+    visibleText: "a\nb",
+    pendingControlSequence: "",
+  });
+  expect(omitted).toEqual(["\u001b[6n"]);
+});
+
 it("stops holding a control sequence that outgrows its limit", () => {
   const limit = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
   // No final byte for a CSI and no terminator for a string.

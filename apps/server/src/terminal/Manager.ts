@@ -391,6 +391,8 @@ interface TerminalViewer {
   answersQueries: boolean;
   /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
   behindStreams: number;
+  /** Where its output stream left off; a reply from it answers the queries up to there. */
+  delivered?: DeliveredOutput | undefined;
 }
 
 interface PersistHistoryRequest {
@@ -661,10 +663,13 @@ function recordOmittedQueries(session: TerminalSessionState, sequence: number, d
   session.omittedQueries = queries;
 }
 
-/** Where a viewer's own output left off, so a later snapshot can resend queries it never got. */
+/**
+ * Where a viewer's own output left off, so a later snapshot can resend queries it never got.
+ * `generation` is null after a clear, which starts a generation the client is never told.
+ */
 interface DeliveredOutput {
   readonly sequence: number;
-  readonly generation: string;
+  readonly generation: string | null;
 }
 
 function omittedQueriesFor(
@@ -675,8 +680,8 @@ function omittedQueriesFor(
   if (
     delivered === undefined ||
     snapshot.sequence === undefined ||
-    delivered.generation !== session.sessionGeneration ||
-    delivered.generation !== snapshot.sessionGeneration
+    snapshot.sessionGeneration !== session.sessionGeneration ||
+    (delivered.generation !== null && delivered.generation !== session.sessionGeneration)
   ) {
     return "";
   }
@@ -1739,7 +1744,9 @@ export function sanitizeTerminalHistoryChunk(
             if (!oversized && (cancelled || !shouldStripCsiSequence(body, input[cursor] ?? ""))) {
               append(prefix + input.slice(index, cursor + 1));
             } else {
-              if (!oversized) omitted?.push(prefix + input.slice(index, cursor + 1));
+              // History keeps the executed controls, so the replay copy must not run them again.
+              const query = input.slice(index, cursor + 1).replace(/[\x00-\x0f]/g, "");
+              if (!oversized) omitted?.push(prefix + query);
               append(executedControls());
             }
             index = cursor + 1;
@@ -4401,19 +4408,39 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     // Advanced only by events this stream hands to the socket, so output the queue dropped on
     // overflow stays undelivered and its queries are resent after the resync snapshot.
-    let delivered: DeliveredOutput | undefined;
+    let delivered: DeliveredOutput | undefined =
+      input.afterSequence !== undefined && input.sessionGeneration !== undefined
+        ? { sequence: input.afterSequence, generation: input.sessionGeneration }
+        : undefined;
+    // The queries a snapshot resends follow it in the queue, so it counts once the next event
+    // leaves; an overflow before then drops them and the next resync sends them again.
+    let snapshotted: DeliveredOutput | undefined;
     const trackDelivered = (event: TerminalAttachStreamEvent) => {
+      if (snapshotted) {
+        delivered = snapshotted;
+        snapshotted = undefined;
+      }
       if ("snapshot" in event) {
         const { sequence, sessionGeneration } = event.snapshot;
-        delivered =
+        const next =
           sequence !== undefined && sessionGeneration !== undefined
             ? { sequence, generation: sessionGeneration }
             : undefined;
+        const resends =
+          next !== undefined &&
+          delivered !== undefined &&
+          (delivered.generation === null || delivered.generation === next.generation);
+        if (resends) snapshotted = next;
+        else delivered = next;
+      } else if (event.type === "cleared" && event.sequence !== undefined) {
+        delivered = { sequence: event.sequence, generation: null };
       } else if (event.type === "cleared" || event.type === "closed") {
         delivered = undefined;
       } else if (delivered && "sequence" in event && event.sequence !== undefined) {
         delivered = { ...delivered, sequence: Math.max(delivered.sequence, event.sequence) };
       }
+      const viewer = terminalViewers.get(sessionKey)?.get(viewerId);
+      if (viewer) viewer.delivered = delivered;
     };
     return Stream.unwrap(
       Effect.acquireRelease(
@@ -4543,8 +4570,22 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         terminalId,
       });
     }
-    if (input.reply && !acceptsQueryReply(toSessionKey(input.threadId, terminalId), viewerId)) {
-      return;
+    if (input.reply) {
+      const sessionKey = toSessionKey(input.threadId, terminalId);
+      if (!acceptsQueryReply(sessionKey, viewerId)) return;
+      // Another viewer that missed these queries must not answer them again after a resync.
+      const delivered =
+        viewerId === undefined
+          ? undefined
+          : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
+      if (
+        delivered !== undefined &&
+        (delivered.generation === null || delivered.generation === session.sessionGeneration)
+      ) {
+        session.omittedQueries = session.omittedQueries.filter(
+          (query) => query.sequence > delivered.sequence,
+        );
+      }
     }
     const writeError = (cause: unknown) =>
       new TerminalWriteError({
