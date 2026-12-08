@@ -571,6 +571,14 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         for (const query of ["résumé 部署", "resume 部署", "résumé"]) {
           assert.include(yield* threadIds(query), resume, query);
         }
+        // A short word's plain letter still finds that letter written as an accented capital.
+        const capitals = ThreadId.make("thread:capitals");
+        yield* Effect.forEach(
+          [thread(capitals, project), message(capitals, "capitals", "user", "Review résumé ÇÀ")],
+          projections.apply,
+          { discard: true },
+        );
+        assert.include(yield* threadIds("résumé ça"), capitals);
         // A word beats the same letters inside a longer word, even in an older message.
         const trust = ThreadId.make("thread:trust");
         const rust = ThreadId.make("thread:rust");
@@ -851,6 +859,30 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       "Use bold and code here",
     );
     assert.equal(ThreadSearch.buildSearchSnippet("Call __init__ first", 0), "Call __init__ first");
+    // Stars that are not a bold pair stay: in code, around spaces, or alone in a glob.
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("Lint `src/**/*.ts` and **/*.tsx files", 0),
+      "Lint src/**/*.ts and **/*.tsx files",
+    );
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("Is `2**10` or 2 ** 10 slow, **really**?", 0),
+      "Is 2**10 or 2 ** 10 slow, really?",
+    );
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("```py\nf(**kwargs)\n```\n\n**/a and **b**", 0),
+      "py f(**kwargs) **/a and b",
+    );
+    // A bold span reaching past either end of the excerpt still loses its marks.
+    const longBold = `**needle ${"important text ".repeat(40)}end**`;
+    assert.match(snippet(longBold, "needle"), /^needle important text /);
+    assert.equal(
+      snippet(`Remember: **always run the formatter before the needle change** ok`, "needle"),
+      "…formatter before the needle change ok",
+    );
+    assert.equal(
+      snippet(`\`f(**a, ${"x".repeat(40)} needle **b)\` ok`, "needle"),
+      "…needle **b) ok",
+    );
     // Short text still moves a late match into view.
     assert.equal(snippet(`${"word ".repeat(20)}needle`, "needle"), "…word word word word needle");
   }),

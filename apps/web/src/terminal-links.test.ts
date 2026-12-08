@@ -82,6 +82,42 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it("finds separate URLs in a Markdown label and destination", () => {
+    const label = "https://example.com/?q[0]=1";
+    const destination = "https://example.com/wiki/Foo_(bar)";
+    const line = `[see ${label}](${destination})`;
+    const destinationStart = 7 + label.length;
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "url", text: label, start: 5, end: 5 + label.length },
+      { kind: "url", text: destination, start: destinationStart, end: line.length - 1 },
+    ]);
+  });
+
+  it("finds a local Markdown destination after a URL label", () => {
+    expect(extractTerminalLinks("[https://example.com](./src/main.ts:12)")).toEqual([
+      { kind: "url", text: "https://example.com", start: 1, end: 20 },
+      { kind: "path", text: "./src/main.ts:12", start: 22, end: 38 },
+    ]);
+  });
+
+  it.each([
+    ["    at main (", "file:///tmp/esm/boom.mjs:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
+    ["    at main (", "file:///tmp/esm/boom.mjs#v1:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
+    ["**", "file:///tmp/esm/boom.mjs:2:9", "**", "file:///tmp/esm/boom.mjs#L2C9"],
+    [
+      "    at main (",
+      "file:///c%3A/my%20app/boom.mjs:10:15",
+      ")",
+      "file:///c:/my%20app/boom.mjs#L10C15",
+    ],
+  ])("opens the Node ESM stack frame %s%s%s at its location", (prefix, frame, suffix, target) => {
+    const links = extractTerminalLinks(`${prefix}${frame}${suffix}`);
+    expect(links).toEqual([
+      { kind: "path", text: target, start: prefix.length, end: prefix.length + frame.length },
+    ]);
+    expect(resolveTerminalLinkTarget(links[0]?.text ?? "", "/repo")).toBe(target);
+  });
+
   it.each([
     "src/app/[id]/page.tsx:3:10",
     "node_modules/.pnpm/react@18.3.1/node_modules/react/index.js:12:5",
@@ -149,6 +185,24 @@ describe("extractTerminalLinks", () => {
       ]);
     },
   );
+
+  it.each([
+    ['grep -n "TODO" src/app.ts | grep -v "done"', ["src/app.ts"]],
+    ["don't edit src/app.ts — it's generated", ["src/app.ts"]],
+    [String.raw`{"msg":"Failed to load \"src/my app.ts:12:4\" from disk"}`, ["src/my app.ts:12:4"]],
+    [
+      String.raw`copy "..\my dir\" "\\server\my share\" "My Folder\child\"`,
+      ["..\\my dir\\", "\\\\server\\my share\\", "My Folder\\child\\"],
+    ],
+    [`{"msg":"ENOENT: no such file, open '/tmp/my file.txt'"}`, ["/tmp/my file.txt"]],
+    [`echo "it's 'src/my file.ts'"`, ["src/my file.ts"]],
+    ["print(b'my dir/a.txt')", ["my dir/a.txt"]],
+    ["'Program Files/x.txt's", ["Program Files/x.txt"]],
+    [`echo '"' "/my folder/app.ts"`, ["/my folder/app.ts"]],
+    [`end of a wrapped string" then "src/my file.ts"`, ["src/my file.ts"]],
+  ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
+    expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {

@@ -36,6 +36,14 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),
   ).toEqual(["important description actual.ts. inline-example.ts · L42"]);
+  expect(assistantSegments("[important\ndescription](/tmp/actual.ts)")).toEqual([
+    "important description actual.ts",
+  ]);
+  const text = "See [first\nsecond](/tmp/actual.ts)";
+  expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual([
+    "See first",
+    " second actual.ts",
+  ]);
   expect(assistantSegments("See <code>./src/index.ts:42</code>.", "/work")).toEqual([
     "See index.ts · L42.",
   ]);
@@ -192,4 +200,13 @@ it("indexes backticked single-token skill mentions by display name only in assis
       skills,
     ),
   ).toEqual(["Why didn't $battle-plan run?"]);
+});
+
+it("searches skill chip labels inside table cells as the chat renders them", () => {
+  const text = "| $design |\n| --- |\n| Use $design |";
+  expect(
+    searchableMessageSegments({ role: "assistant", text, streaming: false }, undefined, [
+      { name: "design", displayName: "Design" },
+    ]),
+  ).toEqual(["Design", "Use Design"]);
 });
