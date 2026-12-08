@@ -304,11 +304,11 @@ function collectMatches(
 function* spacedFolderCandidates(line: string, folder: string): Generator<LinkCandidate> {
   const root = folder.replace(/[\\/]+$/u, "");
   for (let index = line.indexOf(root); index !== -1; index = line.indexOf(root, index + 1)) {
-    if (/[^\s"'`<>(=:[{]/u.test(line.charAt(index - 1))) continue;
+    if (/[^\s"'`<>(=:[{*]/u.test(line.charAt(index - 1))) continue;
     const rest = /^(?:[\\/][^\s"'`<>]*)?/u.exec(line.slice(index + root.length))?.[0] ?? "";
     const after = line.slice(index + root.length + rest.length);
     // `/my app2` and `/my app.bak` are other folders; `/my app.` ends a sentence.
-    if (rest === "" && !/^(?:$|[\s"'`<>)\]}]|[:,.;](?:$|\s))/u.test(after)) continue;
+    if (rest === "" && !/^(?:$|[\s"'`<>)\]}*]|[:,.;](?:$|\s))/u.test(after)) continue;
     yield { 0: root + rest, index };
   }
 }
