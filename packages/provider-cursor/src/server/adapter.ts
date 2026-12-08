@@ -3128,9 +3128,14 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             let starting = true;
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
-              const mcpServers = blocked.has(T3_MCP_SERVER)
+              const sessionServers = blocked.has(T3_MCP_SERVER)
                 ? undefined
                 : cursorMcpServers(mcpSession);
+              const mcpServers =
+                sessionServers &&
+                Object.fromEntries(
+                  Object.entries(sessionServers).filter(([name]) => !blocked.has(name)),
+                );
               const hasDeviceTools =
                 mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
               // A replay resends the stopped request as written, T3 instructions included.

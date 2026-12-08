@@ -4748,8 +4748,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
       yield* prepareUserMcp(state, turnInput.threadId, directory, mcpSession);
-      // The managed Cua Driver follows the same per-directory registration; a
-      // new daemon generation (another socket) replaces the old entry.
+      // The managed Cua Driver follows the same per-directory registration, re-added
+      // every turn like T3's; a new daemon generation (another socket) replaces the old entry.
       const cuaDriver = state.mcp === undefined ? undefined : mcpSession?.cuaDriver;
       const wantedCua =
         cuaDriver === undefined
@@ -4768,9 +4768,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* removeMcp(state.cua);
         state.cua = undefined;
       }
-      if (cuaDriver !== undefined && wantedCua !== undefined && state.cua === undefined) {
+      let computerUse = false;
+      if (cuaDriver !== undefined && wantedCua !== undefined) {
         const config = McpProviderSession.cuaOpenCodeMcpConfig(cuaDriver);
-        const added = yield* client.mcp
+        computerUse = yield* client.mcp
           .add({
             server: wantedCua.name,
             location: { directory },
@@ -4789,7 +4790,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ),
             ),
           );
-        if (added) state.cua = wantedCua;
+        if (computerUse) state.cua = wantedCua;
       }
       const instructions = [
         buildRuntimeInstructions({
@@ -4797,7 +4798,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           harness: "OpenCode",
           model: turnInput.modelSelection.model,
           runtimePolicy: turnInput.runtimePolicy,
-          computerUse: state.cua !== undefined,
+          computerUse,
         }),
         t3OrchestrationSystemPrompt(mcpAvailable, mcpSession?.capabilities?.has("device") === true),
         mcpAvailable

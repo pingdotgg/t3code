@@ -388,6 +388,8 @@ function createStdioMcpClient(spec: { command: string; args: string[]; env: Reco
     };
     current.on("exit", stopped);
     current.on("error", stopped);
+    // A write racing the driver's exit fails with EPIPE on stdin, not on the child.
+    current.stdin?.on("error", stopped);
   };
   const request = async (method: string, params?: unknown, signal?: AbortSignal) => {
     if (child === undefined) await start();

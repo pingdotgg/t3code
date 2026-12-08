@@ -59,6 +59,7 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
+  CUA_MCP_SERVER_NAME,
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionConfig,
   type McpProviderSessionTools,
@@ -547,7 +548,10 @@ export const layerWithOptions = (
       const setMcpSession = Effect.fn("ProviderSessionManagerV2.setMcpSession")(function* (
         config: McpProviderSessionConfig,
       ) {
-        const cua = Option.isSome(cuaDriver) ? yield* cuaDriver.value.acquire : Option.none();
+        // A `cua-driver` the user added in settings wins, as one in Codex's own config does.
+        const userCua = config.tools?.servers.some((server) => server.name === CUA_MCP_SERVER_NAME);
+        const cua =
+          Option.isSome(cuaDriver) && !userCua ? yield* cuaDriver.value.acquire : Option.none();
         const { cuaDriver: _previous, ...rest } = config;
         yield* mcpSessions.set(Option.isSome(cua) ? { ...rest, cuaDriver: cua.value } : rest);
       });
