@@ -23220,5 +23220,8 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "91035c5f8401f16c": "Elegir hora para posponer",
+  "3514aaa1ef2f396b": "Hora",
+  "c2fe8242ff7ad908": "Minuto"
 }

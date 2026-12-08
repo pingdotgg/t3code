@@ -15,7 +15,7 @@ import { weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useFormattingLocale } from "../i18n/I18nProvider";
 import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
-import { Input } from "./ui/input";
+import { SnoozeTimePicker } from "./SnoozeTimePicker";
 import { Label } from "./ui/label";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
 import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "./ui/select";
@@ -47,10 +47,14 @@ export function CustomSnoozeDialog() {
   const locale = useFormattingLocale();
   const id = useId();
   const navigate = useNavigate();
-  const [initial] = useState(() => new Date(Date.now() + 3_600_000));
+  // An hour out, rounded up to the time picker's five-minute steps.
+  const [initial] = useState(
+    () => new Date(Math.ceil((Date.now() + 3_600_000) / 300_000) * 300_000),
+  );
   const nowMinute = useNowMinute();
+  const nowMs = Date.parse(`${nowMinute}Z`);
   // Follows the clock so a dialog left open past midnight stops offering yesterday.
-  const today = startOfLocalDay(Date.parse(`${nowMinute}Z`));
+  const today = startOfLocalDay(nowMs);
   const [mode, setMode] = useState<CustomSnoozeInput["mode"]>("date");
   const [date, setDate] = useState(initial);
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -152,21 +156,21 @@ export function CustomSnoozeDialog() {
                         </PopoverPopup>
                       </Popover>
                     </div>
-                    <Label className="flex min-w-0 flex-col items-stretch" htmlFor={`${id}-time`}>
-                      <T context="time of day">Time</T>
-                      <Input
-                        nativeInput
+                    <div className="flex min-w-0 flex-col gap-2">
+                      <Label htmlFor={`${id}-time`}>
+                        <T context="time of day">Time</T>
+                      </Label>
+                      <SnoozeTimePicker
                         id={`${id}-time`}
-                        className="h-9 sm:h-8"
-                        type="time"
-                        required
+                        date={date}
+                        nowMs={nowMs}
                         value={time}
-                        onChange={(event) => {
-                          setTime(event.target.value);
+                        onChange={(next) => {
+                          setTime(next);
                           setError(null);
                         }}
                       />
-                    </Label>
+                    </div>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
