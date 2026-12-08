@@ -27,8 +27,9 @@ const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
 // `$$x$$ text` is a paragraph that starts with inline math, not a display math block.
 const INLINE_MATH_LINE = /^ {0,3}(\${2,})[^$\r\n].*?(?<!\$)\1(?!\$)(?=[ \t]*[^ \t\r\n])/;
-// A closing `$$` followed by non-whitespace ends multiline inline math in a paragraph, not display math.
-const INLINE_MATH_CLOSE = /(?:^|[^\\])(?:\\\\)*\${2,}(?!\$)[ \t]*[^ \t\r\n]/;
+// Text after the closing `$$` makes the preview render the lines since `$$` as a paragraph, not display math.
+// A run starts only after a non-`$` (or an escaped `$`), so a long `$` run is not retried at every offset.
+const INLINE_MATH_CLOSE = /(?:^|[^\\$]|\\\$)(?:\\\\)*\${2,}(?!\$)[ \t]*[^ \t\r\n]/;
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|\r?$)/i, /<\/(?:script|pre|style|textarea)>/i],
@@ -1220,6 +1221,8 @@ function splitMarkdownBlocks(
     shareContainedLinkAt(lineIndex, closes === null && lineIndex > definitionEnd);
 
     if (closes !== null) {
+      // After a blank line the lines are separate blocks (code, lists), not one paragraph.
+      if (blank) displayMathStart = -1;
       if (closes(continued)) {
         if (displayMathStart >= 0 && isBodyLine !== null && INLINE_MATH_CLOSE.test(continued)) {
           for (let i = displayMathStart; i <= lineIndex; i++) {

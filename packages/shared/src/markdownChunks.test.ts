@@ -519,6 +519,16 @@ describe("chunked Markdown footnotes", () => {
     expect(splitMarkdown(text, 100).footnotes?.chunkRefs.flat() ?? []).toEqual(refs);
   });
 
+  // The preview renders these as paragraphs; plain Remark would open display math, so no parity check.
+  it("finds footnotes after a double-dollar opener whose closing line carries text", () => {
+    const filler = "filler paragraph text.\n\n".repeat(10);
+    const notes = "[^1]: note\n[^2]: hidden\n";
+    const inline = `${filler}$$x[^2]\ny$$ z[^1]\n\n${filler}${notes}`;
+    expect(splitMarkdown(inline, 100).footnotes?.chunkRefs.flat()).toEqual(["1"]);
+    const code = `${filler}$$x\n\n    [^2]\n\n$$ z\n\nSee[^1].\n\n${filler}${notes}`;
+    expect(splitMarkdown(code, 100).footnotes?.chunkRefs.flat()).toEqual(["1"]);
+  });
+
   it.each([
     ["dollar math", "Tickets cost $5[^1]-$10 and $x[^2]+y$.", ["1", "2"]],
     ["TeX math in a table", "| a | b |\n| --- | --- |\n| \\([^1]\\) | $[^2]$ |", ["1", "2"]],
