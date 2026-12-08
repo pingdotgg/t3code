@@ -92,10 +92,10 @@ export function splitMarkdownDetails(
   if (!ranges.some((range) => range.block)) return whole;
   if (parser === null) {
     // Keep the visible introduction while the HTML parser loads, so fold contents never flash.
-    const firstFold = ranges.find(
-      ({ start, end, block }) =>
-        block && /^<details(?=[\t\r\n />])/iu.test(markdown.slice(start, end)),
-    );
+    const firstFold = ranges.find(({ start, end, block }) => {
+      if (!block || markdown.startsWith("<!--", start)) return false;
+      return mayHaveMarkdownDetails(markdown.slice(start, end));
+    });
     return firstFold
       ? [{ kind: "markdown", markdown: markdown.slice(0, firstFold.start), sourceOffset: 0 }]
       : whole;
@@ -115,13 +115,20 @@ export function splitMarkdownDetails(
     return adapter.isElementNode(node) ? node.childNodes.map(plainText).join("") : "";
   }
 
+  function* folds(nodes: typeof root): Iterable<ReturnType<typeof adapter.createElement>> {
+    for (const node of nodes) {
+      if (!adapter.isElementNode(node) || node.tagName === "a" || node.tagName === "pre") continue;
+      if (node.tagName === "details") yield node;
+      else yield* folds(node.childNodes);
+    }
+  }
+
   const segments: MarkdownDetailsSegment[] = [];
   let cursor = 0;
   let rangeIndex = 0;
-  for (const node of root) {
-    if (!adapter.isElementNode(node) || node.tagName !== "details") continue;
+  for (const node of folds(root)) {
     const open = node.sourceCodeLocation?.startTag;
-    if (!open) continue;
+    if (!open || open.startOffset < cursor) continue;
     while (ranges[rangeIndex] && ranges[rangeIndex]!.end <= open.startOffset) rangeIndex++;
     const range = ranges[rangeIndex];
     if (!range?.block || range.start > open.startOffset) continue;

@@ -78,10 +78,7 @@ function webUrl(url: string): URL | null {
   }
 }
 
-export function pullRequestLinkAttachment(
-  url: string,
-  label: string,
-): PullRequestAttachment | null {
+function pullRequestLinkAttachment(url: string, label: string): PullRequestAttachment | null {
   const path = webUrl(url)?.pathname;
   if (path === undefined) return null;
   const media = VIDEO_EXTENSION_PATTERN.test(path)
@@ -138,7 +135,7 @@ export function makePullRequestMediaKindAtom(
   );
 }
 
-export function standalonePullRequestMediaRange(source: string, start: number, end: number) {
+function standalonePullRequestMediaRange(source: string, start: number, end: number) {
   while (source[start - 1] === " " || source[start - 1] === "\t") start -= 1;
   while (source[end] === " " || source[end] === "\t") end += 1;
   const before = source[start - 1];
@@ -150,6 +147,26 @@ export function standalonePullRequestMediaRange(source: string, start: number, e
     (after === undefined || after === "\r" || after === "\n")
     ? { start, end }
     : null;
+}
+
+export function standalonePullRequestLink(
+  source: string,
+  start: number,
+  end: number,
+  url: string,
+  label: string,
+) {
+  let range = standalonePullRequestMediaRange(source, start, end);
+  if (range === null && /^https?:\/\//iu.test(source.slice(start, start + 8))) {
+    // GFM can trim punctuation from the end of an otherwise standalone bare URL.
+    const suffix = /^[^\s<>`]+/u.exec(source.slice(end))?.[0];
+    if (!suffix) return null;
+    end += suffix.length;
+    range = standalonePullRequestMediaRange(source, start, end);
+    url = source.slice(start, end);
+  }
+  const segment = range && pullRequestLinkAttachment(url, label);
+  return range && segment ? { ...range, linkEnd: end, segment } : null;
 }
 
 function videoAttachment(
@@ -172,6 +189,7 @@ function tableRows(
   table: HtmlElement,
   baseOffset: number,
   parser: MarkdownHtmlParser,
+  cellDefinitions: (content: string) => string | null,
 ) {
   const location = table.sourceCodeLocation;
   if (!location?.startTag || !location.endTag) return null;
@@ -209,9 +227,18 @@ function tableRows(
         const content = source.slice(start.endOffset, end.startOffset);
         // Cell indentation is HTML whitespace but can introduce a Markdown code block.
         if (/^(?: {4}| {0,3}\t)[^\r\n]*\S/mu.test(content)) return false;
+        // Appending the definitions lets Remark recognize references without shifting the cell.
+        const suffix = cellDefinitions(content);
+        if (suffix === null) return false;
         row.push({
           header: child.tagName === "th",
-          segments: splitBodyAt(content, baseOffset + start.endOffset, false, () => parser),
+          segments: splitBodyAt(
+            content,
+            baseOffset + start.endOffset,
+            false,
+            () => parser,
+            markdownParser.parse(content + suffix),
+          ),
         });
         cursor = end.startOffset;
       } else if (!row && child.tagName === "tr") {
@@ -240,6 +267,18 @@ function tableRows(
     : null;
 }
 
+function mayEncloseMarkdown(html: string) {
+  if (html.startsWith("<!--")) {
+    const close = html.indexOf("-->", 4);
+    return close < 0 || html.slice(close + 3).trim() !== "";
+  }
+  return !(
+    /^<(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)(?=[\t\r\n />])/iu.test(
+      html,
+    ) && html.indexOf("<", 1) === -1
+  );
+}
+
 function mediaRanges(
   source: string,
   tree: Root,
@@ -256,34 +295,38 @@ function mediaRanges(
     if (start === undefined || end === undefined) continue;
     if (node.type === "html") htmlRanges.push({ start, end });
     if (node.type !== "paragraph") continue;
-    const last = node.children.at(-1);
-    // HTML accepts characters such as "=" in unquoted values that CommonMark rejects.
-    // Let parse5 read the opening tag when CommonMark still sees the closing video tag.
-    if (
-      /^<video(?=[ \t\r\n>])/iu.test(source.slice(start, start + 7)) &&
-      last?.type === "html" &&
-      last.value.toLowerCase().startsWith("</video") &&
-      standalonePullRequestMediaRange(source, start, end) !== null &&
-      node.children.every(
-        (child) => child.type === "text" || child.type === "link" || child.type === "html",
-      )
-    ) {
-      htmlRanges.push({ start, end });
-      continue;
-    }
+    let opaqueThrough = start;
     for (const child of node.children) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
       if (start === undefined || end === undefined) continue;
-      if (child.type === "html") htmlRanges.push({ start, end });
+      if (child.type === "html") {
+        let htmlStart = start;
+        // An unquoted HTML attribute can contain "=" even when CommonMark rejects the opener.
+        if (/^<\/video[\t >]/iu.test(child.value)) {
+          let lineStart = start;
+          while (lineStart > 0 && source[lineStart - 1] !== "\n" && source[lineStart - 1] !== "\r")
+            lineStart -= 1;
+          const opener = start - source.slice(lineStart, start).trimStart().length;
+          if (
+            opener >= opaqueThrough &&
+            /^<video[\t >]/iu.test(source.slice(opener, opener + 7)) &&
+            standalonePullRequestMediaRange(source, opener, end) !== null
+          ) {
+            htmlStart = opener;
+            while (htmlRanges.at(-1) && htmlRanges.at(-1)!.start >= opener) htmlRanges.pop();
+          }
+        }
+        htmlRanges.push({ start: htmlStart, end });
+      } else if (child.type !== "text" && child.type !== "link") {
+        opaqueThrough = end;
+      }
       if (child.type !== "link" && child.type !== "linkReference") continue;
-      const range = standalonePullRequestMediaRange(source, start, end);
-      if (range === null) continue;
       const url = child.type === "link" ? child.url : definitions.get(child.identifier)?.url;
       if (url === undefined) continue;
       const label = source[start] === "[" ? linkLabel(child).trim() : "";
-      const segment = pullRequestLinkAttachment(url, label);
-      if (segment !== null) linkRanges.push({ ...range, segment });
+      const attachment = standalonePullRequestLink(source, start, end, url, label);
+      if (attachment !== null) linkRanges.push(attachment);
     }
   }
   if (
@@ -291,12 +334,23 @@ function mediaRanges(
     (linkRanges.length === 0 && !mayContainPullRequestHtmlMedia(source))
   )
     return linkRanges;
-  // Keep the full Markdown document together while the HTML parser is loading.
+  const firstContainer = htmlRanges.find(({ start, end }) =>
+    mayEncloseMarkdown(source.slice(start, end)),
+  );
+  if (!firstContainer) return linkRanges;
   const parser = readHtmlParser?.();
-  if (parser === undefined) return [];
+  if (parser === undefined) return linkRanges.filter(({ end }) => end <= firstContainer.start);
   const { defaultTreeAdapter } = parser;
 
   const ranges: MediaRange[] = [];
+  let definitionSource: string | undefined;
+  let addedDefinitionChars = 0;
+  function cellDefinitions(content: string) {
+    if (!definitions.size || !content.includes("[")) return "";
+    definitionSource ??= "\n\n" + toMarkdown({ type: "root", children: [...definitions.values()] });
+    addedDefinitionChars += definitionSource.length;
+    return addedDefinitionChars > DEFINITIONS_MAX_ADDED_LENGTH ? null : definitionSource;
+  }
   const html = parseMarkdownHtmlRanges(source, htmlRanges, parser)
     .flatMap((node) => {
       const location = node.sourceCodeLocation;
@@ -323,7 +377,7 @@ function mediaRanges(
       const segment = videoAttachment(node, parser);
       if (segment !== null) ranges.push({ ...range, segment });
     } else {
-      const rows = tableRows(source, node, baseOffset, parser);
+      const rows = tableRows(source, node, baseOffset, parser, cellDefinitions);
       if (rows !== null) ranges.push({ ...range, segment: { kind: "table", rows } });
     }
   }
@@ -363,6 +417,7 @@ function splitBodyAt(
   const segments: PullRequestBodySegment[] = [];
   let cursor = 0;
   for (const { start, end, segment } of ranges) {
+    if (end + bom > body.length) break;
     const markdown = markdownRun(body, cursor, start + bom, baseOffset, segments.length);
     if (markdown !== null) segments.push(markdown);
     segments.push({ ...segment, id: `${segment.kind}:${segments.length}` });

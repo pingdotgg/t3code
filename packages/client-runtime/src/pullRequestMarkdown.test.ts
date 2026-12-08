@@ -140,6 +140,36 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("lifts videos and an untruncated bare media URL on adjacent lines", () => {
+    const first = "https://example.org/demo.mp4?token=abc";
+    const bare = "https://example.org/bare.mp4?token=abc_";
+    const last = "https://example.org/last.mp4";
+    const body = `Intro\n<video src=${first}></video>\n${bare}\n<video src="${last}"></video>\nAfter`;
+    expect(splitPullRequestBody(body)).toMatchObject([
+      { kind: "markdown", text: "Intro" },
+      { kind: "attachment", url: first },
+      { kind: "attachment", url: bare },
+      { kind: "attachment", url: last },
+      { kind: "markdown", text: "After" },
+    ]);
+  });
+
+  it("lifts unrelated media while the HTML parser is unavailable", () => {
+    const url = "https://example.org/demo.mp4";
+    const body = `<!-- template --><img src=x>\n\n${url}`;
+    const readHtmlParser = vi.fn(() => undefined);
+    const img = '<img src="x">';
+    for (const html of ["<!-- template -->", img, `<!-- template -->\n\n${img}`]) {
+      expect(splitBody(`${html}\n\n${url}`, { readHtmlParser })).toMatchObject([
+        { kind: "markdown", text: html },
+        { kind: "attachment", url },
+      ]);
+    }
+    expect(readHtmlParser).not.toHaveBeenCalled();
+    expect(splitBody(body, { readHtmlParser })).toMatchObject([{ kind: "markdown", text: body }]);
+    expect(readHtmlParser).toHaveBeenCalledOnce();
+  });
+
   it("leaves an ordinary link alone, whether it is bare or written as markdown", () => {
     const body = "https://example.com/page\n\n[the docs](https://example.com/docs)";
     expect(splitPullRequestBody(body)).toEqual([
@@ -343,6 +373,31 @@ describe("media on custom hosts", () => {
 describe("media tables", () => {
   const before = "https://github.com/user-attachments/assets/c69c7c1c-ef2f-47dd-97e8-fe42e40712eb";
   const after = "https://github.com/user-attachments/assets/1867b6ec-4f88-4248-b2df-6b0f9808105b";
+
+  it("lifts a table cell's media reference using definitions outside the table", () => {
+    const body = `<table>\n<tr><td>\n\n- [ ] Review\n\n[Before][clip]\n\n</td><td>\n\n${after}\n\n</td></tr>\n</table>\n\n[clip]: ${before}`;
+    expect(splitPullRequestBody(body)).toMatchObject([
+      {
+        kind: "table",
+        rows: [
+          [
+            {
+              segments: [
+                {
+                  kind: "markdown",
+                  text: `[clip]: ${before}\n\n- [ ] Review`,
+                  sourceOffset: body.indexOf("- [ ] Review") - `[clip]: ${before}\n\n`.length,
+                },
+                { kind: "attachment", url: before, label: "Before" },
+              ],
+            },
+            { segments: [{ kind: "attachment", url: after }] },
+          ],
+        ],
+      },
+      { kind: "markdown" },
+    ]);
+  });
 
   it("leaves indented HTML in the original table when another cell has an attachment", () => {
     const body = `<table>\n<tr><td>\n    <b>Before</b>\n</td><td>\n\n${after}\n\n</td></tr>\n</table>`;

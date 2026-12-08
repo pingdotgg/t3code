@@ -63,4 +63,16 @@ describe("splitMarkdownDetails", () => {
       { kind: "markdown", markdown: "\n\nOutside." },
     ]);
   });
+
+  it.each(["<div></div>", '<div align="center">\n'])(
+    "finds a fold after %s and keeps its contents hidden while loading",
+    (wrapper) => {
+      const markdown = `Intro.\n\n${wrapper}<details><summary>More</summary>Hidden.</details>`;
+      expect(split(markdown, null)).toMatchObject([{ kind: "markdown", markdown: "Intro.\n\n" }]);
+      expect(splitMarkdownDetails(markdown)).toMatchObject([
+        { kind: "markdown", markdown: `Intro.\n\n${wrapper}` },
+        { kind: "details", summary: "More", body: "Hidden." },
+      ]);
+    },
+  );
 });

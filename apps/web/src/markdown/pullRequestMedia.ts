@@ -1,6 +1,5 @@
 import {
-  pullRequestLinkAttachment,
-  standalonePullRequestMediaRange,
+  standalonePullRequestLink,
   type PullRequestAttachment,
 } from "@t3tools/client-runtime/pull-request-markdown";
 import type { Element, ElementContent, Root } from "hast";
@@ -83,12 +82,17 @@ export function liftPullRequestMedia(root: Root, source: string) {
       const from = child.position?.start.offset;
       const to = child.position?.end.offset;
       if (typeof href !== "string" || from === undefined || to === undefined) continue;
-      if (standalonePullRequestMediaRange(source, from, to) === null) continue;
       const label = source[from] === "[" ? labelText(child).trim() : "";
-      const attachment = pullRequestLinkAttachment(href, label);
+      const attachment = standalonePullRequestLink(source, from, to, href, label);
       if (attachment === null) continue;
+      if (attachment.linkEnd > to) {
+        const next = block.children[index + 1];
+        const suffix = source.slice(to, attachment.linkEnd);
+        if (next?.type !== "text" || !next.value.startsWith(suffix)) continue;
+        block.children[index + 1] = { ...next, value: next.value.slice(suffix.length) };
+      }
       appendParagraph(index);
-      children.push(attachmentNode(attachment));
+      children.push(attachmentNode(attachment.segment));
       start = index + 1;
     }
     if (start === 0) children.push(block);

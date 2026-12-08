@@ -53,6 +53,16 @@ it.each(["gitlab"])("%s joins a single newline", async (host) => {
   expect(screen.container.querySelectorAll("p br")).toHaveLength(0);
 });
 
+it("uses the complete URL for a standalone video with a trailing underscore", async () => {
+  const video = "https://example.test/demo.mp4?token=abc_";
+  await using screen = await renderBody("github", { text: `Before\n${video}\nAfter` });
+  expect(screen.container.querySelector("video")?.getAttribute("src")).toBe(video);
+  expect([...screen.container.querySelectorAll("p")].map((node) => node.textContent)).toEqual([
+    "Before",
+    "After",
+  ]);
+});
+
 it.each(["markdown link", "video tag"])(
   "loads a %s in the pull request's repository",
   async (kind) => {

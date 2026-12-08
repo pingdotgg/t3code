@@ -206,7 +206,7 @@ function withHtmlImages(
   let rangeIndex = 0;
   function visit(nodes: typeof html, root: boolean) {
     for (const node of nodes) {
-      if (!adapter.isElementNode(node) || node.tagName === "a") continue;
+      if (!adapter.isElementNode(node) || node.tagName === "a" || node.tagName === "pre") continue;
       const tag = node.sourceCodeLocation?.startTag;
       if (node.tagName !== "img" || !tag) {
         visit(node.childNodes, false);
@@ -218,6 +218,7 @@ function withHtmlImages(
         rangeIndex++;
       }
       const range = parsed.html[rangeIndex];
+      const from = beforeImageLine(markdown, tag.startOffset);
       images.push({
         start: tag.startOffset,
         end: tag.endOffset,
@@ -225,7 +226,10 @@ function withHtmlImages(
         endLine: tag.endLine - 1,
         image: { url, alt: node.attrs.find((attr) => attr.name === "alt")?.value ?? "" },
         title: node.attrs.find((attr) => attr.name === "title")?.value,
-        lift: root && range?.lift === true && range.start <= tag.startOffset,
+        lift:
+          range?.lift === true &&
+          range.start <= tag.startOffset &&
+          (root || from === 0 || markdown[from] === "\r" || markdown[from] === "\n"),
         inTable: range?.inTable === true,
       });
     }

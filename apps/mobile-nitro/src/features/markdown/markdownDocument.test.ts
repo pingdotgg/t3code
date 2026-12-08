@@ -110,6 +110,19 @@ describe("markdownParts", () => {
     });
   });
 
+  it("lifts a standalone image out of a top-level HTML wrapper", async () => {
+    const html = await loadMarkdownHtmlParser();
+    const source = '<div>\n<img src="/tmp/a.png">\n</div>';
+    expect(markdownImageDocument(source, html).parts).toContainEqual({
+      kind: "image",
+      line: 1,
+      image: { alt: "", url: "/tmp/a.png" },
+    });
+    expect(markdownImageDocument(source.replaceAll("div", "a"), html).parts).toEqual([
+      { kind: "markdown", line: 0, text: source.replaceAll("div", "a") },
+    ]);
+  });
+
   it("handles angle-bracketed paths with spaces, titles, and CRLF line endings", () => {
     const markdown = '  ![My Shot](</Users/julius/My Shots/a.png> "Title")\\\r\nNext line';
     expect(markdownParts(markdown)).toEqual([

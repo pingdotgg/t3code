@@ -1,4 +1,6 @@
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
 export type MarkdownHtmlParser = Pick<
@@ -10,8 +12,16 @@ export function loadMarkdownHtmlParser(): Promise<MarkdownHtmlParser> {
   return import("parse5");
 }
 
+class MarkdownHtmlLoadError extends Schema.TaggedError<
+  MarkdownHtmlLoadError,
+  { readonly brand: unique symbol }
+>()("MarkdownHtmlLoadError", { cause: Schema.Defect() }) {}
+
 const parser = Atom.make(
-  Effect.promise(() => loadMarkdownHtmlParser().catch(() => undefined)),
+  Effect.tryPromise({
+    try: loadMarkdownHtmlParser,
+    catch: (cause) => new MarkdownHtmlLoadError({ cause }),
+  }).pipe(Effect.retry({ schedule: Schedule.spaced("1 second"), times: 1 })),
 ).pipe(Atom.keepAlive);
 const loadedParser = Atom.make((get) => {
   const result = get(parser);
