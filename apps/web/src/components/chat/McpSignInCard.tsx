@@ -60,6 +60,12 @@ export function McpSignInCard({
         ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
         : { ok: true, value: result.value };
     },
+    completeFinishedInBrowser: async () => {
+      const result = await complete({ environmentId, input });
+      return result._tag === "Failure"
+        ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
+        : { ok: true, value: result.value };
+    },
   });
   const icon = <McpServerIcon icon={listed?.icon} />;
 

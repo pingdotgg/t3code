@@ -36,6 +36,11 @@ export function useMcpSignInDialog(options: {
   readonly server: string;
   readonly start: () => Promise<McpSignInStep<string | null>>;
   readonly complete: (callbackUrl: string) => Promise<McpSignInStep<unknown>>;
+  /**
+   * Finishes with no address, for an agent whose own page in this browser may have finished the
+   * sign-in already. Without it, the address is required.
+   */
+  readonly completeFinishedInBrowser?: () => Promise<McpSignInStep<unknown>>;
 }) {
   const { server } = options;
   const gt = useGT();
@@ -68,11 +73,16 @@ export function useMcpSignInDialog(options: {
       setSignIn({ phase: "ready", url: result.value });
     }
   };
+  const finishedInBrowser = options.completeFinishedInBrowser;
   const finish = async (url: string) => {
-    if (callbackUrl.trim().length === 0) return;
+    const pasted = callbackUrl.trim();
+    if (pasted.length === 0 && finishedInBrowser === undefined) return;
     const current = attempt.current;
     setSignIn({ phase: "finishing", url });
-    const result = await options.complete(callbackUrl.trim());
+    const result =
+      pasted.length === 0 && finishedInBrowser !== undefined
+        ? await finishedInBrowser()
+        : await options.complete(pasted);
     if (current !== attempt.current) return;
     if (!result.ok) {
       setSignIn({ phase: "failed", url, message: result.message });
@@ -141,6 +151,11 @@ export function useMcpSignInDialog(options: {
                   onChange={(event) => setCallbackUrl(event.target.value)}
                 />
               </label>
+              {finishedInBrowser !== undefined ? (
+                <p className="text-sm text-muted-foreground">
+                  <T>If your browser said the sign-in succeeded, leave this empty and finish.</T>
+                </p>
+              ) : null}
             </form>
           ) : null}
           {signIn?.phase === "failed" ? (
@@ -162,7 +177,9 @@ export function useMcpSignInDialog(options: {
               type="submit"
               form={formId}
               disabled={
-                url === null || signIn?.phase === "finishing" || callbackUrl.trim().length === 0
+                url === null ||
+                signIn?.phase === "finishing" ||
+                (finishedInBrowser === undefined && callbackUrl.trim().length === 0)
               }
             >
               <T>Finish sign-in</T>

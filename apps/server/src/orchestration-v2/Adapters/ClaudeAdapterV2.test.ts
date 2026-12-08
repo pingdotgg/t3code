@@ -6157,6 +6157,48 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("finishes a sign-in with no address only once the browser already finished it", () =>
+    Effect.gen(function* () {
+      let linear: "needs-auth" | "connected" = "needs-auth";
+      const harness = yield* makeWakeHarnessWithOptions({
+        mcp: {
+          mcpServerStatus: Effect.sync(() => [{ name: "linear", status: linear }]),
+          readMcpResource: () => Effect.die("unexpected MCP resource read"),
+          callMcpTool: () => Effect.die("unexpected MCP tool call"),
+        },
+      });
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-sign-in-finished"),
+          text: "Plan the sprint",
+          attachments: [],
+        }),
+      );
+      const mcpSignIn = harness.runtime.mcpSignIn;
+      assert.isDefined(mcpSignIn);
+      const input = { providerThread: harness.providerThread, server: "linear" };
+      // Nothing to paste and nothing signed in yet: the user still needs the address.
+      const error = yield* Effect.flip(mcpSignIn.complete(input));
+      assert.include(error.message, "Paste the address your browser opened");
+      // Claude's own page in this browser finished it: no address is needed.
+      linear = "connected";
+      yield* mcpSignIn.complete(input);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("asks to sign in to a server T3 relays when it failed for want of T3's sign-in", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({
