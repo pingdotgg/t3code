@@ -12,8 +12,22 @@ export const isSupportedLauncherProtocol = (
 ): protocol is SupportedLauncherProtocol =>
   protocol === 3 || protocol === SERVICE_LAUNCHER_PROTOCOL;
 export const SERVICE_LAUNCHER_CONTEXT_ENV = "T3_SERVICE_LAUNCHER_CONTEXT";
-/** Says MALLOC_ARENA_MAX is the launcher's default, which the server keeps from its own children. */
+/** Says MALLOC_ARENA_MAX is T3's own default, which the server keeps from its own children. */
 export const SERVICE_ARENA_DEFAULT_ENV = "T3_SERVICE_ARENA_DEFAULT";
+// glibc gives threads their own malloc arenas, up to eight per CPU, and rarely returns freed
+// arena memory. The file index runs a thread per two CPUs, so a server on a many-core host
+// held gigabytes after one peak. glibc reads the cap only at process start, so whatever starts
+// the server sets it: the service launcher for its child, and bin.ts for a server started directly.
+/** Empty when the cap does not apply or the environment already sets one. */
+export function serverArenaEnvironment(
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv {
+  return platform !== "linux" || environment.MALLOC_ARENA_MAX !== undefined
+    ? {}
+    : { MALLOC_ARENA_MAX: "8", [SERVICE_ARENA_DEFAULT_ENV]: "1" };
+}
+
 export const SERVICE_ENV_FILE = "service.env";
 export const SERVICE_STATE_FILE = "service-state.json";
 /** Set by the unit or launch agent to its own file name, so the launcher can

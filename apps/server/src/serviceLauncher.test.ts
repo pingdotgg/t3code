@@ -28,7 +28,6 @@ import {
   type BackupSpaceProbe,
   readServiceState,
   registerServiceTask,
-  serverArenaEnvironment,
   serviceLauncherIsRunning,
   serviceLauncherIsServing,
   serviceLauncherLockPath,
@@ -41,6 +40,7 @@ import {
   SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_STOP_MARKER_FILE,
+  serverArenaEnvironment,
 } from "./cloud/serviceProtocol.ts";
 
 const spawnedChildren = vi.hoisted((): Array<NodeChildProcess.ChildProcess> => []);

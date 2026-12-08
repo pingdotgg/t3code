@@ -22,6 +22,10 @@ import * as Metrics from "./Metrics.ts";
 const RESOLUTION_MS = 1000;
 const STALL_THRESHOLD_MS = 2000;
 const SAMPLE_INTERVAL = "30 seconds";
+// Many short freezes never reach the stall threshold, yet requests queue behind a loop this busy.
+const BUSY_UTILIZATION = 0.5;
+// A client connecting samples early; a few busy milliseconds say nothing.
+const BUSY_MIN_ELAPSED_MS = 10_000;
 const STALL_LOG_MAX_BYTES = 256 * 1024;
 // Long enough that users felt it. Shorter stalls stay in the log only.
 const NOTICEABLE_STALL_MS = 5000;
@@ -114,6 +118,12 @@ const stallMs = ({ delayMaxNs, activeMs }: EventLoopReadings) => {
   return delayMs;
 };
 
+/** Whether a sample without a stall still shows a loop too busy to answer promptly. */
+export const isBusySample = (readings: EventLoopReadings): boolean =>
+  readings.elapsedMs >= BUSY_MIN_ELAPSED_MS &&
+  readings.utilization >= BUSY_UTILIZATION &&
+  stallMs(readings) === undefined;
+
 // Untraced: it runs inside every 30-second tick, which already has the monitor's own span.
 const recordGauges = Effect.fnUntraced(function* (readings: EventLoopReadings) {
   const cpuMs = (readings.usage.userCPUTime + readings.usage.systemCPUTime) / 1000;
@@ -174,17 +184,18 @@ const layerWith = (
       const tick = Effect.gen(function* () {
         const readings = yield* sample;
         yield* recordGauges(readings);
-        const delayMaxMs = stallMs(readings);
-        if (delayMaxMs === undefined) return;
+        const stalledMs = stallMs(readings);
+        const busy = isBusySample(readings);
+        if (stalledMs === undefined && !busy) return;
         const { utilization, usage, rssBytes, loadAverage, cpuCount } = readings;
         const now = yield* DateTime.now;
         const detectedAt = DateTime.formatIso(now);
-        if (delayMaxMs >= NOTICEABLE_STALL_MS) {
+        if (stalledMs !== undefined && stalledMs >= NOTICEABLE_STALL_MS) {
           yield* Ref.set(latestNoticeableStall, {
             detectedAtMs: DateTime.toEpochMillis(now),
             stall: {
               detectedAt,
-              durationMs: delayMaxMs,
+              durationMs: stalledMs,
               ...(loadAverage === undefined
                 ? {}
                 : { loadAverage: Math.round(loadAverage * 10) / 10 }),
@@ -193,7 +204,10 @@ const layerWith = (
           });
         }
         const attributes = {
-          delayMaxMs,
+          // The one-second timer rarely lands on a short freeze, so a busy line carries no delay.
+          ...(stalledMs === undefined
+            ? { busy: true, sampleMs: Math.round(readings.elapsedMs) }
+            : { delayMaxMs: stalledMs }),
           utilization: Math.round(utilization * 100) / 100,
           cpuUserMs: Math.round(usage.userCPUTime / 1000),
           cpuSystemMs: Math.round(usage.systemCPUTime / 1000),
@@ -202,9 +216,11 @@ const layerWith = (
           involuntaryContextSwitches: usage.involuntaryContextSwitches,
           rssMb: Math.round(rssBytes / 1024 / 1024),
         };
-        yield* Effect.logWarning(`event loop stalled for ${delayMaxMs} ms`).pipe(
-          Effect.withSpan("server.eventLoop.stall", { root: true, level: "Warn", attributes }),
-        );
+        if (stalledMs !== undefined) {
+          yield* Effect.logWarning(`event loop stalled for ${stalledMs} ms`).pipe(
+            Effect.withSpan("server.eventLoop.stall", { root: true, level: "Warn", attributes }),
+          );
+        }
         if (stallSink !== undefined) {
           yield* encodeStallLine({ time: detectedAt, ...attributes }).pipe(
             Effect.flatMap((line) =>

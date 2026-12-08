@@ -35,7 +35,7 @@ import {
   SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_LOCK_FILE,
   SERVICE_SERVING_LOCK_FILE,
-  SERVICE_ARENA_DEFAULT_ENV,
+  serverArenaEnvironment,
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_STATE_FILE,
@@ -331,20 +331,6 @@ async function pathExists(target: string): Promise<boolean> {
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return false;
     throw cause;
   }
-}
-
-// glibc gives threads their own malloc arenas, up to eight per CPU, and rarely returns freed
-// arena memory. The file index runs a thread per two CPUs, so a server on a many-core host
-// held gigabytes after one peak. glibc reads the cap only at process start.
-const SERVER_MALLOC_ARENA_MAX = "8";
-
-export function serverArenaEnvironment(
-  environment: Readonly<NodeJS.ProcessEnv>,
-  platform: NodeJS.Platform,
-): NodeJS.ProcessEnv {
-  return platform !== "linux" || environment.MALLOC_ARENA_MAX !== undefined
-    ? {}
-    : { MALLOC_ARENA_MAX: SERVER_MALLOC_ARENA_MAX, [SERVICE_ARENA_DEFAULT_ENV]: "1" };
 }
 
 const MANAGED_SERVICE_ENV_NAMES = new Set([

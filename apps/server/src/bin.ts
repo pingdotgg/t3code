@@ -4,7 +4,7 @@ import * as NodeModule from "node:module";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
-import { SERVICE_ARENA_DEFAULT_ENV } from "./cloud/serviceProtocol.ts";
+import { SERVICE_ARENA_DEFAULT_ENV, serverArenaEnvironment } from "./cloud/serviceProtocol.ts";
 import { isEntrypoint } from "./entrypoint.ts";
 
 // Loads the CLI outside the launcher's module graph. Packaged builds embed it as a raw asset.
@@ -46,6 +46,35 @@ async function loadCliMain(): Promise<typeof import("./binMain.ts")> {
 
 function ignoreOutputError(): void {}
 
+// A server started directly has no launcher to cap its malloc arenas (see serverArenaEnvironment),
+// and glibc reads the cap only at process start. It replaces itself in place instead: same PID,
+// arguments and stdio.
+function capServerMallocArenas(): void {
+  if (process.env[SERVICE_ARENA_DEFAULT_ENV] !== undefined) {
+    // The cap is for this process, which has read it. Agents and terminals keep their allocator.
+    delete process.env[SERVICE_ARENA_DEFAULT_ENV];
+    delete process.env.MALLOC_ARENA_MAX;
+    return;
+  }
+  const command = process.argv[2];
+  // Only the server runs long enough to matter; other commands skip the extra start.
+  const startsServer = command === undefined || command === "serve" || command.startsWith("-");
+  // Only stdio survives the replacement: an IPC channel or a bootstrap descriptor would be lost,
+  // so a parent that passes one sets the cap itself.
+  const inheritsDescriptors = process.send !== undefined || process.argv.includes("--bootstrap-fd");
+  if (!startsServer || inheritsDescriptors || typeof process.execve !== "function") return;
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- The bootstrap runs before the CLI runtime.
+  const arenaEnvironment = serverArenaEnvironment(process.env, process.platform);
+  if (arenaEnvironment.MALLOC_ARENA_MAX === undefined) return;
+  try {
+    process.execve(
+      process.execPath,
+      NodeFS.readFileSync("/proc/self/cmdline", "utf8").split("\0").slice(0, -1),
+      { ...process.env, ...arenaEnvironment },
+    );
+  } catch {}
+}
+
 if (
   isEntrypoint({
     moduleUrl: import.meta.url,
@@ -53,6 +82,7 @@ if (
     runtimeMain: import.meta.main,
   })
 ) {
+  capServerMallocArenas();
   // oxlint-disable-next-line t3code/no-global-process-runtime -- The bootstrap runs before the CLI runtime.
   if (process.platform === "linux") {
     // Write /proc/self/comm instead of setting process.title so /proc/self/cmdline and
@@ -60,13 +90,6 @@ if (
     try {
       NodeFS.writeFileSync("/proc/self/comm", "t3");
     } catch {}
-  }
-
-  // The service launcher's arena cap is for this process, which has already read it. Agents and
-  // terminals keep the allocator they would have had.
-  if (process.env[SERVICE_ARENA_DEFAULT_ENV] !== undefined) {
-    delete process.env[SERVICE_ARENA_DEFAULT_ENV];
-    delete process.env.MALLOC_ARENA_MAX;
   }
 
   // Logs go to stdout and stderr, which may be a closed desktop launcher pipe or a log file on
