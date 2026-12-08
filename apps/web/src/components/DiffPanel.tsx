@@ -504,13 +504,15 @@ export default function DiffPanel({
       : (orderedTurnDiffSummaries.find((summary) => summary.runId === selectedRunId) ??
         orderedTurnDiffSummaries[0]);
   const selectedCheckpointTurnCount = selectedTurn?.checkpointTurnCount;
+  const gitSectionId = selectedCommitSha !== null ? `commit:${selectedCommitSha}` : selectedGitScope;
   const reviewSectionId = toolCallSelection
     ? `tool-call:${toolCallSelection.threadId}:${toolCallSelection.itemId}`
     : selectedTurn
       ? `turn:${selectedTurn.runId}`
-      : selectedCommitSha !== null
-        ? `commit:${selectedCommitSha}`
-        : selectedGitScope;
+      : // A Git scope names files from the selected repository's folder, so paths repeat across them.
+        gitRepository === null
+        ? gitSectionId
+        : `${gitSectionId}:${gitRepository.repositoryPath}`;
   const collapseScopeKey = panelThreadRef
     ? `${panelThreadRef.environmentId}:${panelThreadRef.threadId}:${reviewSectionId}`
     : null;
