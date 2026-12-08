@@ -22844,5 +22844,37 @@
   "f624d18fa6181f60": "Stop",
   "e08615e08e925ba9": "Floating computer use preview",
   "8ee720af9d54a762": "Preview unavailable",
-  "7d057a319b98d72b": "Waiting for the agent…"
+  "7d057a319b98d72b": "Waiting for the agent…",
+  "ac00adc55e3b05d2": "Chrome DevTools MCP did not install. Try again.",
+  "290cac9bd85be15a": "Use your browser tabs",
+  "6111d0eef7c24b20": [
+    "Agents connect to the browser on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " that has remote debugging on. On ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", open the browser's page below and turn on remote debugging. The browser asks to allow each connection, so someone at ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " has to approve it."
+  ],
+  "2e844dc004983ebb": "No Chromium browser found. Install Chrome, Edge, Brave, Helium, or Chromium.",
+  "99859ef84af13eb3": "On",
+  "d882534a4bae8f80": "Needs setup",
+  "b2aac709fba8e183": ["Using ", ["browser"]],
+  "6e5f5bc208472dfd": "Turn on remote debugging in your browser",
+  "7df85357924044d8": [
+    "Let agents use the open tabs and sign-ins in your browser on ",
+    ["host"],
+    " through Chrome DevTools MCP."
+  ],
+  "b0c12f08535754c6": "Agent browser tabs",
+  "bab6277cfa91f76f": "chrome devtools tabs sign-ins signed in browser remote debugging edge brave"
 }

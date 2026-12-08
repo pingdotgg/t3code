@@ -2712,6 +2712,8 @@ export function makeClaudeQueryOptions(input: {
   readonly agentFeedback?: AgentFeedbackMode;
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
+  /** The browser `chrome-devtools` drives, for its prompt text. */
+  readonly browserTabs?: string;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2874,6 +2876,7 @@ export function makeClaudeQueryOptions(input: {
           agentFeedback,
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
           computerUse: input.mcpServers?.[McpProviderSession.CUA_MCP_SERVER_NAME] !== undefined,
+          browserTabs: input.browserTabs,
         }) +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
@@ -3035,6 +3038,7 @@ export function claudeMcpQueryOverrides(input: {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly sdkSettings?: ClaudeSdkSettings;
+  readonly browserTabs?: string;
 } {
   const session = input.mcpSession;
   if (session === undefined) {
@@ -3058,7 +3062,7 @@ export function claudeMcpQueryOverrides(input: {
         },
         timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
       },
-      ...McpProviderSession.cuaStdioMcpServers(session),
+      ...McpProviderSession.localStdioMcpServers(session),
     },
     ...(tools.disabledSkills.length === 0
       ? {}
@@ -3072,6 +3076,7 @@ export function claudeMcpQueryOverrides(input: {
             ),
           },
         }),
+    ...(session.browserTabs ? { browserTabs: session.browserTabs.browserName } : {}),
   };
 }
 

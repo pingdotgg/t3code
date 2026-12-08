@@ -59,6 +59,7 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
+  BROWSER_TABS_MCP_SERVER_NAME,
   CUA_MCP_SERVER_NAME,
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionConfig,
@@ -66,6 +67,7 @@ import {
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as CuaDriver from "../cua/CuaDriver.ts";
+import * as BrowserTabs from "../mcp/BrowserTabs.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -540,6 +542,7 @@ export const layerWithOptions = (
        * as settings; acquiring it returns nothing while the setting is off.
        */
       const cuaDriver = yield* Effect.serviceOption(CuaDriver.CuaDriver);
+      const browserTabs = yield* Effect.serviceOption(BrowserTabs.BrowserTabs);
       /**
        * Records the thread's session with the managed Cua Driver, when it is
        * running. A session prepared while it is off keeps its stale answer
@@ -548,12 +551,33 @@ export const layerWithOptions = (
       const setMcpSession = Effect.fn("ProviderSessionManagerV2.setMcpSession")(function* (
         config: McpProviderSessionConfig,
       ) {
-        // A `cua-driver` the user added in settings wins, as one in Codex's own config does.
-        const userCua = config.tools?.servers.some((server) => server.name === CUA_MCP_SERVER_NAME);
+        // A `cua-driver` or `chrome-devtools` the user added in settings wins, as one in
+        // Codex's own config does.
+        const userServer = (name: string) =>
+          config.tools?.servers.some((server) => server.name === name) === true;
         const cua =
-          Option.isSome(cuaDriver) && !userCua ? yield* cuaDriver.value.acquire : Option.none();
-        const { cuaDriver: _previous, ...rest } = config;
-        yield* mcpSessions.set(Option.isSome(cua) ? { ...rest, cuaDriver: cua.value } : rest);
+          Option.isSome(cuaDriver) && !userServer(CUA_MCP_SERVER_NAME)
+            ? yield* cuaDriver.value.acquire
+            : Option.none();
+        const tabs =
+          Option.isSome(browserTabs) && !userServer(BROWSER_TABS_MCP_SERVER_NAME)
+            ? yield* browserTabs.value.server
+            : Option.none<BrowserTabs.BrowserTabsMcpServer>();
+        const { cuaDriver: _cua, browserTabs: _tabs, ...rest } = config;
+        yield* mcpSessions.set({
+          ...rest,
+          ...(Option.isSome(cua) ? { cuaDriver: cua.value } : {}),
+          ...(Option.isSome(tabs)
+            ? {
+                browserTabs: {
+                  command: tabs.value.command,
+                  args: tabs.value.args,
+                  env: tabs.value.env,
+                  browserName: tabs.value.browserName,
+                },
+              }
+            : {}),
+        });
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;

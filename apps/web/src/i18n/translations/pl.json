@@ -24771,5 +24771,37 @@
   "f624d18fa6181f60": "Zatrzymaj",
   "e08615e08e925ba9": "Pływający podgląd sterowania komputerem",
   "8ee720af9d54a762": "Podgląd niedostępny",
-  "7d057a319b98d72b": "Czekanie na agenta…"
+  "7d057a319b98d72b": "Czekanie na agenta…",
+  "ac00adc55e3b05d2": "Nie udało się zainstalować Chrome DevTools MCP. Spróbuj ponownie.",
+  "290cac9bd85be15a": "Używaj kart swojej przeglądarki",
+  "6111d0eef7c24b20": [
+    "Agenci łączą się z przeglądarką na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", która ma włączone zdalne debugowanie. Na ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " otwórz poniższą stronę przeglądarki i włącz zdalne debugowanie. Przeglądarka prosi o zgodę na każde połączenie, więc ktoś przy ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " musi je zatwierdzić."
+  ],
+  "2e844dc004983ebb": "Nie znaleziono przeglądarki opartej na Chromium. Zainstaluj Chrome, Edge, Brave, Helium lub Chromium.",
+  "99859ef84af13eb3": "Włączone",
+  "d882534a4bae8f80": "Wymaga konfiguracji",
+  "b2aac709fba8e183": ["Przeglądarka: ", ["browser"]],
+  "6e5f5bc208472dfd": "Włącz zdalne debugowanie w przeglądarce",
+  "7df85357924044d8": [
+    "Pozwól agentom korzystać z otwartych kart i zalogowanych kont w przeglądarce na ",
+    ["host"],
+    " przez Chrome DevTools MCP."
+  ],
+  "b0c12f08535754c6": "Karty przeglądarki dla agentów",
+  "bab6277cfa91f76f": "chrome devtools karty logowanie zalogowany przeglądarka zdalne debugowanie edge brave"
 }

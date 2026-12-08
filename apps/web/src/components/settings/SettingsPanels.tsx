@@ -670,6 +670,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Agent browser access`]
       : []),
     ...(settings.enableCua !== DEFAULT_UNIFIED_SETTINGS.enableCua ? [gt`Computer use`] : []),
+    ...(settings.enableAgentBrowserTabs !== DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserTabs
+      ? [gt`Agent browser tabs`]
+      : []),
   ];
 
   const restoreDefaults = async () => {
@@ -804,6 +807,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
       enableCua: DEFAULT_UNIFIED_SETTINGS.enableCua,
+      enableAgentBrowserTabs: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserTabs,
     });
     setHiddenNavigationEntries([]);
     if (result.saved) onRestored?.();

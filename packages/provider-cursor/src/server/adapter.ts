@@ -253,7 +253,7 @@ export function cursorMcpServers(
         Authorization: session.authorizationHeader,
       },
     },
-    ...McpProviderSession.cuaStdioMcpServers(session),
+    ...McpProviderSession.localStdioMcpServers(session),
   };
 }
 
@@ -3064,6 +3064,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             model: turnInput.modelSelection.model,
             runtimePolicy: turnInput.runtimePolicy,
             computerUse: mcpServers?.[McpProviderSession.CUA_MCP_SERVER_NAME] !== undefined,
+            browserTabs:
+              mcpServers === undefined
+                ? undefined
+                : (yield* mcpSessions.read(turnInput.threadId))?.browserTabs?.browserName,
           });
           // Resend only on a new/compacted/rewound conversation or when the instructions change.
           const sendRuntimeInstructions = delivered.runtime !== runtimeInstructions;

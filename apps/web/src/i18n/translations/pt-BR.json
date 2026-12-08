@@ -23146,5 +23146,37 @@
   "f624d18fa6181f60": "Parar",
   "e08615e08e925ba9": "Pré-visualização flutuante do uso do computador",
   "8ee720af9d54a762": "Pré-visualização indisponível",
-  "7d057a319b98d72b": "Aguardando o agente…"
+  "7d057a319b98d72b": "Aguardando o agente…",
+  "ac00adc55e3b05d2": "O Chrome DevTools MCP não foi instalado. Tente novamente.",
+  "290cac9bd85be15a": "Usar as abas do seu navegador",
+  "6111d0eef7c24b20": [
+    "Os agentes se conectam ao navegador em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " que tem a depuração remota ativada. Em ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", abra a página do navegador abaixo e ative a depuração remota. O navegador pede para permitir cada conexão, então alguém em ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " precisa aprová-la."
+  ],
+  "2e844dc004983ebb": "Nenhum navegador Chromium encontrado. Instale Chrome, Edge, Brave, Helium ou Chromium.",
+  "99859ef84af13eb3": "Ativada",
+  "d882534a4bae8f80": "Precisa de configuração",
+  "b2aac709fba8e183": ["Usando ", ["browser"]],
+  "6e5f5bc208472dfd": "Ative a depuração remota no seu navegador",
+  "7df85357924044d8": [
+    "Permite que agentes usem as abas abertas e os logins do seu navegador em ",
+    ["host"],
+    " pelo Chrome DevTools MCP."
+  ],
+  "b0c12f08535754c6": "Abas do navegador para agentes",
+  "bab6277cfa91f76f": "chrome devtools abas logins conectado navegador depuração remota edge brave"
 }
