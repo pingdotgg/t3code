@@ -75,6 +75,15 @@ interface CacheEntry {
   readonly refused: JiraApi.JiraSession | null;
 }
 
+// A fresh probe can wrap the same token in a different session.
+function sameAuthorization(left: JiraApi.JiraSession, right: JiraApi.JiraSession): boolean {
+  return (
+    left.origin === right.origin &&
+    left.apiOrigin === right.apiOrigin &&
+    Redacted.value(left.authorization) === Redacted.value(right.authorization)
+  );
+}
+
 export const make = Effect.gen(function* () {
   const host = yield* SourceControlHost.SourceControlHost;
   const http = yield* HttpClient.HttpClient;
@@ -236,7 +245,7 @@ export const make = Effect.gen(function* () {
       !(
         rejected !== undefined &&
         Result.isSuccess(entry.result) &&
-        entry.result.success === rejected
+        sameAuthorization(entry.result.success, rejected)
       )
     ) {
       return yield* Effect.fromResult(entry.result);
@@ -279,8 +288,12 @@ export const make = Effect.gen(function* () {
           return session;
         }, operationGate.withPermits(1)),
         reject: Effect.fn("TwgJiraAuth.reject")(function* (session) {
-          if (cache && Result.isSuccess(cache.result) && cache.result.success === session) {
-            cache = { ...cache, until: 0, refused: session };
+          if (
+            cache &&
+            Result.isSuccess(cache.result) &&
+            sameAuthorization(cache.result.success, session)
+          ) {
+            cache = { ...cache, until: 0, refused: cache.result.success };
           }
         }, gate.withPermits(1)),
       });

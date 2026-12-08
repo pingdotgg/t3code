@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -123,17 +124,19 @@ function setup() {
     credentials: { get: () => Effect.sync(() => Option.some(state.credential)) },
   });
   const dependencies = Layer.mergeAll(host, http, credentials);
+  const auth = TwgJiraAuth.make.pipe(Effect.provide(dependencies));
   /** A bare JiraApi with one operation's sessions, to drive a single request. */
   const operations = Effect.gen(function* () {
-    const twg = yield* TwgJiraAuth.make;
+    const twg = yield* auth;
     return () =>
       JiraApi.make.pipe(
         Effect.provideService(JiraApi.JiraSessions, twg.forSite(SITE, false)),
         Effect.provide(dependencies),
       );
-  }).pipe(Effect.provide(dependencies));
+  });
   return {
     driver: Driver.make.pipe(Effect.provide(dependencies)),
+    auth,
     operations,
     processes,
     requests,
@@ -260,6 +263,32 @@ describe("TwgJiraAuth", () => {
         expect(mock.processes.filter((call) => call.args[0] === "env")).toHaveLength(2);
         expect(mock.requests.at(-1)?.authorization).toBe(`Bearer ${replacement}`);
       }),
+  );
+
+  it.effect.each([
+    { operation: "a retry", invalidate: false },
+    { operation: "the next operation", invalidate: true },
+  ])("refreshes a refused token for $operation after a fresh probe", ({ invalidate }) =>
+    Effect.gen(function* () {
+      const mock = setup();
+      const auth = yield* mock.auth;
+      const read = auth.forSite(SITE, false);
+      const rejected = yield* read.resolve();
+      const probed = yield* auth.forSite(SITE, true).resolve();
+      expect(probed).not.toBe(rejected);
+      expect(Redacted.value(probed.authorization)).toBe(`Bearer ${mock.first}`);
+
+      const replacement = jwt("account", 4_102_444_900);
+      mock.state.onRefresh = () => {
+        mock.state.token = replacement;
+      };
+      if (invalidate) yield* read.reject(rejected);
+      const session = invalidate
+        ? yield* auth.forSite(SITE, false).resolve()
+        : yield* read.resolve(rejected);
+      expect(Redacted.value(session.authorization)).toBe(`Bearer ${replacement}`);
+      expect(mock.processes.filter((call) => call.args[0] === "auth")).toHaveLength(1);
+    }),
   );
 
   it.effect.each(PROFILES)(
