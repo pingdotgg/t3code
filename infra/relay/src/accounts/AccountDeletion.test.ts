@@ -1,8 +1,11 @@
+import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { describe, expect, it } from "@effect/vitest";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { getTableName, type SQL, type Table } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
@@ -14,6 +17,9 @@ import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
+import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
+import * as HostRequests from "../environments/HostRequests.ts";
+import * as SandboxEnsureQueue from "../environments/SandboxEnsureQueue.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
@@ -103,6 +109,88 @@ describe("Clerk webhook", () => {
               Effect.sync(
                 () => void requested.push([userId, notifyEmail].filter(Boolean).join(" ")),
               ),
+          }),
+          Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
+        ),
+      ),
+    );
+  });
+});
+
+describe("Clerk webhook on a relay that runs sandboxes", () => {
+  it.effect("queues a new account's sandbox, which the consumer ensures once", () => {
+    const queued: Array<unknown> = [];
+    const ensured: Array<unknown> = [];
+    const outcomes: Array<string> = [];
+    const state = { linked: false, ensureFails: false };
+    const message = (body: unknown): Cloudflare.Queues.Message<unknown> => ({
+      id: `msg_${outcomes.length}`,
+      body,
+      timestamp: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+      attempts: 1,
+      ack: () => void outcomes.push("ack"),
+      retry: () => void outcomes.push("retry"),
+    });
+    const consume = (body: unknown) => SandboxEnsureQueue.processMessage(message(body));
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(SIGNED_AT_SECONDS * 1_000);
+      const created = { type: "user.created", data: { id: "user_new", object: "user" } };
+      const status = yield* clerkRequest(created).pipe(
+        Effect.flatMap(AccountDeletion.handleClerkWebhook),
+        Effect.map((response) => response.status),
+      );
+      expect(status).toBe(200);
+      expect(queued).toEqual([{ userId: "user_new" }]);
+
+      yield* consume(queued[0]);
+      expect(ensured).toEqual([{ userId: "user_new", linked: false, email: "new@example.com" }]);
+      expect(outcomes).toEqual(["ack"]);
+
+      // A failed ensure goes back to the queue, which retries it and then dead-letters it.
+      state.ensureFails = true;
+      yield* consume(queued[0]);
+      expect(outcomes).toEqual(["ack", "retry"]);
+
+      // Once the app has linked the sandbox, a late delivery has nothing to do.
+      state.linked = true;
+      yield* consume(queued[0]);
+      expect(ensured).toHaveLength(2);
+      expect(outcomes).toEqual(["ack", "retry", "ack"]);
+    }).pipe(
+      Effect.provideService(RelayConfiguration.RelayConfiguration, config),
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(AccountDeletion.AccountDeletion, {}),
+          Layer.succeed(SandboxEnsureQueue.SandboxEnsureQueue, {
+            send: (job) => Effect.sync(() => void queued.push(job)),
+          }),
+          Layer.mock(EnvironmentLinks.EnvironmentLinks, {
+            getForUser: ({ userId, environmentId }) =>
+              Effect.sync(() => {
+                expect(environmentId).toBe(sandboxEnvironmentIdForUser(userId));
+                return state.linked
+                  ? ({ environmentId } as EnvironmentLinks.RelayLinkedEnvironmentRecord)
+                  : null;
+              }),
+          }),
+          Layer.mock(HostRequests.AccountAddresses, {
+            verifiedAddress: () => Effect.succeed("new@example.com"),
+          }),
+          Layer.mock(EnvironmentWakeClient.SandboxEnsureClient, {
+            ensureSandbox: (request) =>
+              Effect.suspend(() => {
+                ensured.push(request);
+                return state.ensureFails
+                  ? Effect.fail(
+                      new EnvironmentWakeClient.SandboxEnsureError({ reason: "timed_out" }),
+                    )
+                  : Effect.succeed({
+                      status: "needs_approval" as const,
+                      environmentId: sandboxEnvironmentIdForUser("user_new"),
+                      requestId: "hr_1",
+                      code: "ABCD-EFGH",
+                    });
+              }),
           }),
           Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
         ),

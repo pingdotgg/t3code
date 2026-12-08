@@ -7,6 +7,7 @@ import * as Duration from "effect/Duration";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -21,6 +22,7 @@ import * as RelayDb from "../db.ts";
 import * as AccountEmails from "./AccountEmails.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
+import * as SandboxEnsureQueue from "../environments/SandboxEnsureQueue.ts";
 import { unlinkEnvironmentRecord } from "../http/Api.ts";
 import {
   relayAccountDeletions,
@@ -451,6 +453,32 @@ const ClerkDeletedUser = Schema.Struct({
   ),
 });
 const decodeClerkDeletedUser = Schema.decodeUnknownEffect(ClerkDeletedUser);
+const decodeClerkCreatedUser = Schema.decodeUnknownEffect(
+  Schema.Struct({ id: Schema.String.check(Schema.isNonEmpty()) }),
+);
+
+/** Creates a new account's sandbox before its first launch, where the relay runs sandboxes. */
+const handleUserCreated = Effect.fn("relay.account_deletion.user_created")(function* (
+  data: unknown,
+) {
+  const ensures = yield* Effect.serviceOption(SandboxEnsureQueue.SandboxEnsureQueue);
+  if (Option.isNone(ensures)) {
+    return HttpServerResponse.empty({ status: 204 });
+  }
+  const user = yield* decodeClerkCreatedUser(data).pipe(Effect.option);
+  if (user._tag === "None") {
+    return HttpServerResponse.empty({ status: 400 });
+  }
+  // Clerk retries only if queueing fails; the app's own ensure stays the fallback.
+  return yield* ensures.value.send({ userId: user.value.id }).pipe(
+    Effect.as(HttpServerResponse.empty({ status: 200 })),
+    Effect.catch((error) =>
+      Effect.logError("Could not queue a new account's sandbox", { cause: error }).pipe(
+        Effect.as(HttpServerResponse.empty({ status: 500 })),
+      ),
+    ),
+  );
+});
 
 export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhook")(function* (
   request: HttpServerRequest.HttpServerRequest,
@@ -473,6 +501,9 @@ export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhoo
     return HttpServerResponse.empty({ status: 400 });
   }
   yield* Effect.annotateCurrentSpan({ "relay.clerk_webhook.type": event.value.type });
+  if (event.value.type === "user.created") {
+    return yield* handleUserCreated(event.value.data);
+  }
   if (event.value.type !== "user.deleted") {
     return HttpServerResponse.empty({ status: 204 });
   }
@@ -503,11 +534,15 @@ export const layerApi = HttpApiBuilder.group(
     const config = yield* RelayConfiguration.RelayConfiguration;
     const accounts = yield* AccountDeletion;
     const mac = yield* Mac.Mac;
+    const ensures = yield* Effect.serviceOption(SandboxEnsureQueue.SandboxEnsureQueue);
     return handlers.handleRaw("clerk", ({ request }) =>
       handleClerkWebhook(request).pipe(
         Effect.provideService(RelayConfiguration.RelayConfiguration, config),
         Effect.provideService(AccountDeletion, accounts),
         Effect.provideService(Mac.Mac, mac),
+        Option.isSome(ensures)
+          ? Effect.provideService(SandboxEnsureQueue.SandboxEnsureQueue, ensures.value)
+          : (effect) => effect,
       ),
     );
   }),

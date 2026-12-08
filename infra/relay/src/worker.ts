@@ -55,6 +55,8 @@ import {
   RelayApnsDeliveryQueue,
   RelayFcmDeliveryQueue,
   RelayFcmDeliveryDeadLetterQueue,
+  RelaySandboxEnsureDeadLetterQueue,
+  RelaySandboxEnsureQueue,
 } from "./queues.ts";
 import * as WebCrypto from "./WebCrypto.ts";
 import * as FcmAssertionSigner from "./agentActivity/FcmAssertionSigner.ts";
@@ -86,6 +88,7 @@ import * as AccountEmails from "./accounts/AccountEmails.ts";
 import * as HeldHooks from "./hooks/HeldHooks.ts";
 import * as HookInbox from "./hooks/HookInbox.ts";
 import * as HookInboxObject from "./hooks/HookInboxObject.ts";
+import * as SandboxEnsureQueue from "./environments/SandboxEnsureQueue.ts";
 import * as SandboxWake from "./environments/SandboxWake.ts";
 import * as SandboxWakeObject from "./environments/SandboxWakeObject.ts";
 import * as MobileTelemetry from "./mobileTelemetry/MobileTelemetry.ts";
@@ -223,6 +226,15 @@ export const layer = Api.make(
     const environmentWakeClient = Option.isSome(sandboxWakeBinding)
       ? EnvironmentWakeClient.layerRpc(sandboxWakeBinding.value)
       : EnvironmentWakeClient.layerNoop;
+    const sandboxEnsureQueues = Option.isSome(sandboxWakeBinding)
+      ? Option.some({
+          queue: yield* RelaySandboxEnsureQueue,
+          deadLetterQueue: yield* RelaySandboxEnsureDeadLetterQueue,
+        })
+      : Option.none();
+    const sandboxEnsureQueueSender = Option.isSome(sandboxEnsureQueues)
+      ? Option.some(yield* Cloudflare.Queues.WriteQueue(sandboxEnsureQueues.value.queue))
+      : Option.none();
 
     const cloudMintPrivateKey = yield* cloudMintKeyPair.privateKey;
     const cloudMintPublicKey = yield* cloudMintKeyPair.publicKey;
@@ -349,6 +361,16 @@ export const layer = Api.make(
           }),
         })
       : SandboxWake.layerNoop;
+    const layerSandboxEnsureQueue = Option.isSome(sandboxEnsureQueueSender)
+      ? Layer.succeed(SandboxEnsureQueue.SandboxEnsureQueue, {
+          send: Effect.fn("SandboxEnsureQueue.send")(
+            function* (job) {
+              return yield* sandboxEnsureQueueSender.value.send(job);
+            },
+            Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
+          ),
+        })
+      : Layer.empty;
     const layerHookInbox = Layer.succeed(HookInbox.HookInbox, {
       hold: Effect.fn("HookInbox.hold")(function ({ endpointKey, baseUrl, hook }) {
         return hookInboxes
@@ -433,7 +455,13 @@ export const layer = Api.make(
         ApnsDeliveryQueue.layerCloudflareQueues(apnsDeliveryQueueSender, alchemyRuntimeContext),
       ),
       Layer.provideMerge(
-        Layer.mergeAll(AgentActivityRows.layer, Devices.layer, layerHookInbox, layerSandboxWake),
+        Layer.mergeAll(
+          AgentActivityRows.layer,
+          Devices.layer,
+          layerHookInbox,
+          layerSandboxWake,
+          layerSandboxEnsureQueue,
+        ),
       ),
       Layer.provideMerge(EnvironmentCredentials.layer),
       Layer.provideMerge(
@@ -598,6 +626,25 @@ export const layer = Api.make(
           Effect.provide(layerRuntime),
         ),
     );
+
+    if (Option.isSome(sandboxEnsureQueues)) {
+      yield* Cloudflare.Queues.consumeQueueMessages<unknown>(
+        sandboxEnsureQueues.value.queue,
+        {
+          batchSize: 10,
+          maxRetries: 5,
+          maxWaitTime: "1 second",
+          retryDelay: "30 seconds",
+          deadLetterQueue: sandboxEnsureQueues.value.deadLetterQueue.queueName as unknown as string,
+        },
+        (stream) =>
+          stream.pipe(
+            Stream.withSpan("relay.sandbox_ensure_queue.process_batch"),
+            Stream.runForEach(SandboxEnsureQueue.processMessage),
+            Effect.provide(layerRuntime),
+          ),
+      );
+    }
 
     yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
       Effect.all(

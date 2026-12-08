@@ -15,6 +15,7 @@ Each customer is one Clerk organization. Its id (`org_…`) is the policy servic
 
 - [`infra/plana/clerk/instance-config.json`](../../infra/plana/clerk/instance-config.json): restricted (invite-only) sign-up, email sign-in only (Google and Microsoft off), organizations on, at most 20 members per organization. Twenty is the most the Hobby plan allows without the B2B add-on.
 - The `t3-relay` template also carries `org_id` and `org_role`. The policy service accepts a Clerk token only when `org_role` is `org:admin` and `org_id` is the organization in the URL.
+- Subscribe the account deletion webhook to `user.created` as well. The relay then makes a new user's sandbox before their first launch, instead of when the app first asks for it.
 - In the dashboard, under **Organizations → Settings**, turn off **Allow user-created organizations**, so only Plana creates customer organizations.
 - The Hobby plan covers restricted sign-up and organizations, but not the email allowlist. Clerk refuses to deploy an app whose development instance has the allowlist on, so leave it off in development too.
 

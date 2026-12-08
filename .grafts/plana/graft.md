@@ -105,6 +105,11 @@ directory with `vp test run <file>`.
   with SIGKILL, because SIGTERM waits for connections that will never drain.
   `apps/server/src/cloud/ManagedEndpointRuntime.test.ts` ("restarts the relay client as soon as
   the host wakes from sleep").
+- **A new account's sandbox is made before its first launch.** Where the relay runs sandboxes,
+  Clerk's `user.created` webhook queues an ensure that a queue consumer runs, with retries and a
+  dead-letter queue. Without a wake stack, `user.created` stays a no-op as upstream's is.
+  `infra/relay/src/accounts/AccountDeletion.test.ts` ("queues a new account's sandbox, which the
+  consumer ensures once", "records a deletion only for a signed user.deleted event").
 - **One sandbox per account, by name.** The wake Worker gets the account's sandbox with
   Daytona's `getOrCreate`, named after its environment id, so concurrent first-time ensures make
   one sandbox. A restart reboots it and waits through Daytona's transient `stopped` with the same
@@ -151,7 +156,8 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   the web component that renders an app frame, and the server's MCP app request handlers.
 - **Relay.** The relay Worker's environment connector (where a client connects to an
   environment), its HTTP API and its Worker entry. The fork binds a sandbox wake Worker there and
-  adds a per-account Durable Object (`SandboxWakeObject`) next to upstream's hook inbox.
+  adds a per-account Durable Object (`SandboxWakeObject`) next to upstream's hook inbox, and a
+  sandbox ensure queue next to upstream's push delivery queues.
 - **Clerk sign-in.** The web's cloud public config, the Clerk sign-in prompt and the relay
   token options. The organization admin page signs in through them.
 - **Translations.** Each locale catalog in `apps/web/src/i18n/translations` carries the fork's
