@@ -89,7 +89,10 @@ const foldTitle = (text: string) => foldLatinDiacritics(text).toLowerCase();
  * Folds accents like the server search, so it keeps the older threads that search returned.
  */
 export function threadTitleMatchesQuery(title: string, query: string): boolean {
-  return foldTitle(title).includes(foldTitle(query.trim()));
+  const trimmed = query.trim();
+  // An exact query ("fix sidebar") matches its words as typed, without its quotes.
+  const needle = foldSearchQuery(trimmed).startsWith('"') ? trimmed.slice(1, -1).trim() : trimmed;
+  return foldTitle(title).includes(foldTitle(needle));
 }
 
 /**
