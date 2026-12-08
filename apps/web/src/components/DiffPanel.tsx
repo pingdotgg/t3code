@@ -485,13 +485,28 @@ export default function DiffPanel({
     );
   }, [storedDiffSelection, orderedTurnDiffSummaries, routeThreadRef]);
 
+  // A side chat's or subagent's tool call lives on its own thread, whose runs the parent lacks.
+  const toolCallThread = useQuietThreadProjection(
+    toolCallSelection && routeThreadRef && toolCallSelection.threadId !== routeThreadRef.threadId
+      ? scopeThreadRef(routeThreadRef.environmentId, toolCallSelection.threadId)
+      : null,
+  );
   const toolCallRunId = toolCallSelection ? (toolCallItem?.runId ?? null) : null;
   const toolCallRolledBack =
-    toolCallRunId !== null &&
-    (repositoryStructure?.projection.runs.some(
-      (run) => run.id === toolCallRunId && run.status === "rolled_back",
-    ) ??
-      false);
+    toolCallSelection !== null &&
+    ((toolCallRunId !== null &&
+      ((toolCallThread ?? repositoryStructure)?.projection.runs.some(
+        (run) => run.id === toolCallRunId && run.status === "rolled_back",
+      ) ??
+        false)) ||
+      (repositoryStructure?.projection.subagents.some(
+        (subagent) =>
+          subagent.childThreadId === toolCallSelection.threadId &&
+          repositoryStructure.projection.runs.some(
+            (run) => run.id === subagent.runId && run.status === "rolled_back",
+          ),
+      ) ??
+        false));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rewrites the persisted diff store selection when a rewind discards the selected tool call
   useEffect(() => {
     if (!routeThreadRef || !toolCallRolledBack) return;
