@@ -35,7 +35,8 @@ jobs:
         run: |
           set -euo pipefail
           base="$(jq -r .version apps/desktop/package.json)"
-          last="$(git ls-remote --tags origin "refs/tags/s3-v${base}-s3.*" | grep -v '\^{}' | sed -E 's#.*-s3\.([0-9]+)$#\1#' | sort -n | tail -1)"
+          # No matching tag yet is the first release on this base, not an error.
+          last="$(git ls-remote --tags origin "refs/tags/s3-v${base}-s3.*" | sed -nE 's#.*-s3\.([0-9]+)$#\1#p' | sort -n | tail -1)"
           version="${base}-s3.$(( ${last:-0} + 1 ))"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "### Releasing slop3 $version (upstream $base)" >> "$GITHUB_STEP_SUMMARY"
