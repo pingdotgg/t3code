@@ -81,9 +81,9 @@ function foldCarried(
   carried: ReadonlySet<string>,
   height: (index: number) => number | undefined,
 ) {
-  // A heading whose listed members all leave folds away with them.
-  const leaving = (item: SidebarListItem) =>
-    item.kind === "thread" && (item.key === activeKey || carried.has(item.key));
+  // A heading whose listed members are all carried folds away with them. The grabbed row's own
+  // heading stays until the row leaves its group, which only the target can tell.
+  const leaving = (item: SidebarListItem) => item.kind === "thread" && carried.has(item.key);
   const emptied = new Set(
     items.flatMap((item) => {
       if (item.kind !== "group") return [];
@@ -303,7 +303,7 @@ export function createSidebarSortingStrategy(input: {
         other.section === item.section;
       const emptied =
         item.kind === "group" &&
-        target.group !== item.group &&
+        (target.section !== item.section || target.group !== item.group) &&
         items.some((other) => member(other) && leaving(other)) &&
         !items.some((other) => member(other) && !leaving(other));
       if (!block.includes(item) && !emptied) groups[item.section].push(item);

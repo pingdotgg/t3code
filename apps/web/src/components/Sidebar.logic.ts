@@ -396,9 +396,13 @@ export function resolveSidebarDropTarget(
         : null;
     }
     if (item.kind === "thread" && item.group === undefined) return item.key;
-    let first = index;
-    while (inGroup(moved[first - 1], item.group!)) first -= 1;
-    if (item.kind === "group") first += 1;
+    // A heading's first member follows it. Rows above it can be a carried block that still
+    // lists the group.
+    let first = index + 1;
+    if (item.kind === "thread") {
+      first = index;
+      while (inGroup(moved[first - 1], item.group!)) first -= 1;
+    }
     const member = moved[first];
     // A heading that lost its only member to this drag has no unit.
     return inGroup(member, item.group!) ? sidebarListItemId(member!) : lead(index + step, step);

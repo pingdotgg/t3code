@@ -872,6 +872,40 @@ describe("Working shelf (beta)", () => {
           expect(listedByKeys(keys, groups)).toEqual(target.activeOrder);
         });
 
+        it("lands above a group it takes members from, as one block", () => {
+          const three: readonly SidebarListItem[] = [
+            marker("pinned-header"),
+            marker("pinned-divider"),
+            row("a", "active"),
+            heading("G"),
+            member("g1", "G"),
+            member("g2", "G"),
+            member("g3", "G"),
+            row("b", "active"),
+          ];
+          const keys = new Map([
+            ["a", "b"],
+            ["g1", "d"],
+            ["g2", "f"],
+            ["g3", "p"],
+            ["b", "h"],
+          ]);
+          const target = resolveSidebarDropTarget(three, "g2", "heading:G", new Set(["g1"]))!;
+          expect(target.group).toBeNull();
+          expect(target.activeOrder).toEqual(["a", "g1", "g2", "g3", "b"]);
+          const assignments = planSidebarSelectionMove({
+            members: ["g1", "g2"],
+            target,
+            keysById: keys,
+            reorderableKeys: new Set(keys.keys()),
+          })!;
+          const next = new Map([
+            ...keys,
+            ...assignments.map(({ id, orderKey }) => [id, orderKey] as const),
+          ]);
+          expect(listedByKeys(next, new Map([["g3", "G"]]))).toEqual(target.activeOrder);
+        });
+
         it("keys every pin when a pin made from the menu has no key", () => {
           const pins: readonly SidebarListItem[] = [
             marker("pinned-header"),

@@ -207,6 +207,21 @@ describe("sidebar collision detection", () => {
     expect(hit[0]?.id).toBe("c");
   });
 
+  it("keeps rows in place when a group's only member is picked up alone", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      thread("a", "active"),
+      { kind: "group", key: "heading:G", section: "active", group: "G" } as const,
+      { kind: "thread", key: "g1", section: "active", group: "G" } as const,
+      thread("b", "active"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const home = preview({ items, settledOrder: [], settledExpanded: true }, "g1", "g1");
+    expect(["a", "heading:G", "b"].map((id) => home.get(id)?.y)).toEqual([0, 0, 0]);
+  });
+
   it("targets rows where they show when a carried selection empties a group", () => {
     const member = (key: string): SidebarListItem => ({
       kind: "thread",
