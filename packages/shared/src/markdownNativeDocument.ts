@@ -156,9 +156,9 @@ const REST_OF_LINE_BLANK = /[^\S\r\n]*(?:\r|\n|$)/y;
 const BACKTICK_FENCE_INFO = /[^`\r\n]*(?:\r|\n|$)/y;
 
 function isLineStart(content: string, index: number): boolean {
-  let pos = index;
-  while (pos > 0 && content[pos - 1] === " " && index - pos < 3) pos -= 1;
-  return pos === 0 || content[pos - 1] === "\n" || content[pos - 1] === "\r";
+  const start =
+    Math.max(content.lastIndexOf("\n", index - 1), content.lastIndexOf("\r", index - 1)) + 1;
+  return /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+[ \t>]*)*$/.test(content.slice(start, index));
 }
 
 function isEscaped(content: string, index: number): boolean {
@@ -399,42 +399,41 @@ export function markdownReferenceDefinitionsForFragments(
   const definitions = markdownReferenceDefinitions(markdown);
   if (definitions.length === 0) return fragments.map(() => []);
   const prefix = `${definitions.join("\n")}\n\n`;
-  const starts: number[] = [];
-  let source = prefix;
-  for (const fragment of fragments) {
-    starts.push(source.length);
-    source += `${splitLeadingBom(markdownWithHtml(fragment))[1]}\n\n`;
-  }
   const firstDefinitions = new Map<string, string>();
-  const used = fragments.map(() => new Set<string>());
-  let fragmentIndex = 0;
-  const visit = (node: MarkdownNode) => {
-    const start = node.position?.start.offset;
-    if (node.type === "definition" && start !== undefined && start < prefix.length) {
-      if (!firstDefinitions.has(node.identifier))
-        firstDefinitions.set(node.identifier, source.slice(start, node.position?.end.offset));
-    } else if (
-      (node.type === "imageReference" || node.type === "linkReference") &&
-      start !== undefined &&
-      start >= prefix.length
-    ) {
-      while (fragmentIndex + 1 < starts.length && starts[fragmentIndex + 1]! <= start)
-        fragmentIndex += 1;
-      used[fragmentIndex]?.add(node.identifier);
-    }
-    if ("children" in node) node.children.forEach(visit);
-  };
-  // One parse supplies reference identities for every fragment, without repeating all definitions.
-  visit(parse(source));
-  const order = new Map(
-    [...firstDefinitions.keys()].map((identifier, index) => [identifier, index]),
-  );
-  return used.map((identifiers) =>
-    [...identifiers]
-      .filter((identifier) => firstDefinitions.has(identifier))
-      .sort((a, b) => order.get(a)! - order.get(b)!)
-      .map((identifier) => firstDefinitions.get(identifier)!),
-  );
+  for (const node of parse(prefix).children) {
+    if (node.type === "definition" && !firstDefinitions.has(node.identifier))
+      firstDefinitions.set(
+        node.identifier,
+        prefix.slice(node.position?.start.offset, node.position?.end.offset),
+      );
+  }
+  return fragments.map((fragment) => {
+    const flattened = splitLeadingBom(markdownWithHtml(fragment))[1];
+    // Only plain ASCII labels can be safely excluded by a literal search.
+    const literalLabels = /[\\&\u0080-\uFFFF]/.test(flattened) ? null : flattened.toUpperCase();
+    const candidates = [...firstDefinitions].filter(
+      ([identifier]) =>
+        literalLabels === null ||
+        !/^[a-z0-9_-]+$/i.test(identifier) ||
+        literalLabels.includes(identifier.toUpperCase()),
+    );
+    if (candidates.length === 0) return [];
+    const fragmentPrefix = `${candidates.map(([, definition]) => definition).join("\n")}\n\n`;
+    const used = new Set<string>();
+    const visit = (node: MarkdownNode) => {
+      if (
+        (node.type === "imageReference" || node.type === "linkReference") &&
+        node.position?.start.offset !== undefined &&
+        node.position.start.offset >= fragmentPrefix.length
+      )
+        used.add(node.identifier);
+      if ("children" in node) node.children.forEach(visit);
+    };
+    visit(parse(fragmentPrefix + flattened));
+    return candidates
+      .filter(([identifier]) => used.has(identifier))
+      .map(([, definition]) => definition);
+  });
 }
 
 /**

@@ -680,6 +680,8 @@ private constructor(
       "le" to "\u2264", "ge" to "\u2265", "ne" to "\u2260", "check" to "\u2713",
     )
 
+    private val ENTITY_RE = Regex("&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+
     private fun decodeEntity(name: String): String? {
       if (!name.startsWith("#")) return ENTITIES[name]
       val hex = name.length > 1 && (name[1] == 'x' || name[1] == 'X')
@@ -881,7 +883,7 @@ private constructor(
       softBreaks: Boolean,
       onImageLoaded: (() -> Unit)?,
     ): RenderedDocument {
-      val lines = raw.replace("\r\n", "\n").split("\n")
+      val lines = raw.replace("\r\n", "\n").replace('\r', '\n').split("\n")
       val references = if (raw.contains("]:")) collectReferences(lines) else emptyMap()
       val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, onImageLoaded, references))
       renderBlocks(out, lines, 0)
@@ -1123,8 +1125,17 @@ private constructor(
             i + 1 < lines.size &&
             TABLE_SEP_RE.matches(lines[i + 1].trim())
         ) {
+          val tableUnordered = UL_RE.matchEntire(line)
+          val tableOrdered = if (tableUnordered == null) OL_RE.matchEntire(line) else null
+          val tableHeader = tableUnordered?.groupValues?.get(2) ?: tableOrdered?.groupValues?.get(3) ?: trimmed
           val tableStart = i
-          val header = splitTableRow(trimmed)
+          if (tableUnordered != null || tableOrdered != null) {
+            beginText()
+            val markerStart = sb.length
+            sb.append(if (tableUnordered != null) "• " else "${tableOrdered!!.groupValues[2]}. ")
+            sb.setSpan(ForegroundColorSpan(style.bulletColor), markerStart, sb.length, EXCLUSIVE)
+          }
+          val header = splitTableRow(tableHeader)
           val alignments = splitTableRow(lines[i + 1].trim()).map { cell ->
             when {
               cell.startsWith(":") && cell.endsWith(":") -> Layout.Alignment.ALIGN_CENTER
@@ -1623,13 +1634,16 @@ private constructor(
             }
           }
           imgUrl != null -> {
+            val imageUrl = imgUrl.replace(ESCAPE_RE, "\$1").replace(ENTITY_RE) {
+              decodeEntity(it.groupValues[1]) ?: it.value
+            }
             // One wait per image and render, however often the document shows it.
-            val bitmap = requestImage(imgUrl, if (context.awaited.add(imgUrl)) context.onImageLoaded else null)
+            val bitmap = requestImage(imageUrl, if (context.awaited.add(imageUrl)) context.onImageLoaded else null)
             if (bitmap == null) context.missingImages = true
             sb.append("\uFFFC")
             sb.setSpan(
               MarkdownImageSpan(
-                url = imgUrl,
+                url = imageUrl,
                 alt = imgAlt?.takeIf { it.isNotEmpty() } ?: "image",
                 bitmap = bitmap,
                 block = allowBlockImage && match.value.length == input.trim().length,

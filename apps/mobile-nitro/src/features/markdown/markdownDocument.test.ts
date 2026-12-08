@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { markdownReferenceDefinitionsForFragments } from "@t3tools/shared/markdownNativeDocument";
 
 import {
   extractInlineMarkdownImageUrls,
@@ -48,6 +49,26 @@ describe("markdownParts", () => {
     expect(
       rewriteInlineMarkdownImageUrls(leftList, new Map([["./outside.png", "https://signed"]])),
     ).toContain("![outside](<https://signed>)");
+  });
+
+  it("keeps list-fenced HTML examples out of image extraction", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      for (const marker of ["- ", "2. ", "  - "]) {
+        const source = [
+          "<details>",
+          `${marker}~~~md`,
+          "    ![Example](./example.png)",
+          "    ~~~",
+          "</details>",
+          "",
+          "![Outside](./outside.png)",
+        ].join(ending);
+        expect(markdownParts(source).filter((part) => part.kind === "image")).toMatchObject([
+          { image: { alt: "Outside", url: "./outside.png" } },
+        ]);
+        expect(extractInlineMarkdownImageUrls(source)).toEqual(["./outside.png"]);
+      }
+    }
   });
 
   it("keeps image rows inside confirmed tables while extracting standalone images", () => {
@@ -117,6 +138,27 @@ describe("markdownParts", () => {
         `| ${reference} |\n  | Following row |`,
       );
     }
+  });
+
+  it("isolates table references from an earlier fragment's unclosed list fence", () => {
+    const source =
+      "- First\n  | A |\n  | --- |\n  | [Guide](https://example.com/guide) |\n\n  ~~~md\n  fenced\n\n![Outside](./outside.png)\n\n  - Second\n    | Plot |\n    | --- |\n    | ![Plot][p] |\n\n![Tail](./tail.png)\n\n[p]: ./plot.png\n[unused]: ./unused.png";
+    const table = markdownParts(source).find(
+      (part) => part.kind === "markdown" && part.text.includes("Second"),
+    );
+    if (table?.kind !== "markdown") throw new Error("Expected second table fragment");
+    expect(table.text).toContain("[p]: ./plot.png");
+    expect(table.text).not.toContain("[unused]");
+    expect(extractInlineMarkdownImageUrls(table.text)).toEqual(["./plot.png"]);
+    for (const [definition, reference] of [
+      ["[pk]: ./plot.png", "![pK]"],
+      ["[a b]: ./plot.png", "![a\n b]"],
+      ["[a\\*b]: ./plot.png", "![a\\*b]"],
+      ["[p]: ./plot.png", "![P]"],
+    ])
+      expect(markdownReferenceDefinitionsForFragments(definition!, [reference!])).toEqual([
+        [definition],
+      ]);
   });
 
   it("preserves first-definition precedence for a table image after a split", () => {
