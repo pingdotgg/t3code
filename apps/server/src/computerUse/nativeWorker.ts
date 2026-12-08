@@ -926,9 +926,11 @@ async function pointerGesture(
   if (!action.foreground) {
     const windows = native.windows(app.pid);
     const target = captured ?? windowFor(windows, window?.bounds ?? null, from);
-    // Posted events are all addressed to one window, so a drop in another needs real input.
+    // Posted events are all addressed to one window, so a drag that starts or drops in
+    // another needs real input.
     if (
       !target ||
+      !within(from, target.bounds) ||
       (request.drop && windowFor(windows, dropWindow?.bounds ?? null, to)?.id !== target.id)
     )
       return { ok: false, code: "input_requires_foreground" };
