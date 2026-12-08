@@ -4,9 +4,11 @@ import {
   type ForkUpdaterPhase,
   type ForkUpdaterState,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -15,6 +17,7 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import { readForkUpdaterConfig, type ForkUpdaterConfig } from "./forkUpdaterConfig.ts";
 
 function runGit(
   spawnerOpt: Option.Option<ChildProcessSpawner.ChildProcessSpawner["Service"]>,
@@ -48,6 +51,10 @@ function readRebuildCommand(): string | undefined {
   return process.env.T3_FORK_REBUILD_CMD;
 }
 
+const detachedRebuildTimeoutMillis = Duration.toMillis(Duration.minutes(20));
+const detachedRebuildTimeoutError =
+  "Fork rebuild did not finish; check ~/dev/t3code-fork-update/logs";
+
 export class ForkUpdaterService extends Context.Service<
   ForkUpdaterService,
   {
@@ -60,7 +67,52 @@ export class ForkUpdaterService extends Context.Service<
 const make = Effect.gen(function* () {
   const scheduler = yield* Scheduler.Scheduler;
   const spawnerOpt = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  const fileSystem = yield* FileSystem.FileSystem;
   const updates = yield* PubSub.unbounded<ForkUpdaterState>();
+  const readConfig = () =>
+    readForkUpdaterConfig().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+
+  const stateForConfig = Effect.fnUntraced(function* (
+    config: ForkUpdaterConfig,
+  ): Effect.fn.Return<ForkUpdaterState> {
+    const repoRoot = yield* runGit(spawnerOpt, config.repoDir, ["rev-parse", "--show-toplevel"]);
+    if (!repoRoot) {
+      return {
+        enabled: false,
+        phase: "idle",
+        branch: "fork/live",
+        runningSha: config.builtSha,
+        headSha: config.builtSha,
+        aheadCount: NonNegativeInt.make(0),
+        error: null,
+      };
+    }
+
+    let aheadCount = 0;
+    for (const [branch, builtSha] of Object.entries(config.branches)) {
+      const currentSha = yield* runGit(spawnerOpt, repoRoot, ["rev-parse", `refs/heads/${branch}`]);
+      if (!currentSha || currentSha === builtSha) continue;
+      const countRaw = yield* runGit(spawnerOpt, repoRoot, [
+        "rev-list",
+        "--count",
+        `${builtSha}..${currentSha}`,
+      ]);
+      const parsed = countRaw ? Number.parseInt(countRaw, 10) : Number.NaN;
+      aheadCount += Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+    }
+    const headSha =
+      (yield* runGit(spawnerOpt, repoRoot, ["rev-parse", "fork/live"])) ?? config.builtSha;
+
+    return {
+      enabled: true,
+      phase: aheadCount > 0 ? "ready" : "idle",
+      branch: "fork/live",
+      runningSha: config.builtSha,
+      headSha,
+      aheadCount: NonNegativeInt.make(aheadCount),
+      error: null,
+    };
+  });
 
   const configuredRepoDir = readConfiguredRepoDir();
   const repoRoot = yield* runGit(spawnerOpt, configuredRepoDir, ["rev-parse", "--show-toplevel"]);
@@ -71,7 +123,7 @@ const make = Effect.gen(function* () {
   const previewPhase = parsePreviewOverride();
   const enabled = repoRoot !== null || previewPhase !== null;
 
-  const initialState: ForkUpdaterState = {
+  const fallbackInitialState: ForkUpdaterState = {
     enabled,
     phase: previewPhase ?? "idle",
     branch: initialBranch,
@@ -80,8 +132,21 @@ const make = Effect.gen(function* () {
     aheadCount: NonNegativeInt.make(previewPhase === "ready" ? 2 : 0),
     error: null,
   };
+  const initialConfig = yield* readConfig();
+  const installedInitialState = initialConfig ? yield* stateForConfig(initialConfig) : null;
+  const initialState: ForkUpdaterState =
+    previewPhase !== null
+      ? {
+          ...(installedInitialState ?? fallbackInitialState),
+          enabled: true,
+          phase: previewPhase,
+          aheadCount: NonNegativeInt.make(previewPhase === "ready" ? 2 : 0),
+          error: null,
+        }
+      : (installedInitialState ?? fallbackInitialState);
 
   const stateRef = yield* Ref.make<ForkUpdaterState>(initialState);
+  const detachedRebuildStartedAtRef = yield* Ref.make(Option.none<number>());
 
   const publish = Effect.fnUntraced(function* (next: ForkUpdaterState) {
     yield* Ref.set(stateRef, next);
@@ -89,10 +154,43 @@ const make = Effect.gen(function* () {
     return next;
   });
 
+  const publishIfChanged = Effect.fnUntraced(function* (
+    next: ForkUpdaterState,
+    current: ForkUpdaterState,
+  ) {
+    if (
+      next.enabled !== current.enabled ||
+      next.phase !== current.phase ||
+      next.headSha !== current.headSha ||
+      next.runningSha !== current.runningSha ||
+      next.aheadCount !== current.aheadCount ||
+      next.branch !== current.branch ||
+      next.error !== current.error
+    ) {
+      return yield* publish(next);
+    }
+    return next;
+  });
+
   const check: ForkUpdaterService["Service"]["check"] = Effect.fn("ForkUpdaterService.check")(
     function* () {
+      const config = yield* readConfig();
       const current = yield* Ref.get(stateRef);
-      if (current.phase === "rebuilding") return current;
+      if (current.phase === "rebuilding") {
+        const detachedStartedAt = yield* Ref.get(detachedRebuildStartedAtRef);
+        if (Option.isSome(detachedStartedAt)) {
+          const now = yield* Clock.currentTimeMillis;
+          if (now - detachedStartedAt.value > detachedRebuildTimeoutMillis) {
+            yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
+            return yield* publish({
+              ...current,
+              phase: "error",
+              error: detachedRebuildTimeoutError,
+            });
+          }
+        }
+        return current;
+      }
       const override = parsePreviewOverride();
       if (override !== null) {
         return yield* publish({
@@ -102,6 +200,10 @@ const make = Effect.gen(function* () {
           aheadCount: NonNegativeInt.make(override === "ready" ? 2 : 0),
           error: null,
         });
+      }
+      if (config) {
+        const next = yield* stateForConfig(config);
+        return yield* publishIfChanged(next, current);
       }
       if (!repoRoot || !runningSha) {
         return current;
@@ -127,15 +229,7 @@ const make = Effect.gen(function* () {
         aheadCount: NonNegativeInt.make(aheadCount),
         error: null,
       };
-      if (
-        next.phase !== current.phase ||
-        next.headSha !== current.headSha ||
-        next.aheadCount !== current.aheadCount ||
-        next.branch !== current.branch
-      ) {
-        return yield* publish(next);
-      }
-      return next;
+      return yield* publishIfChanged(next, current);
     },
   );
 
@@ -150,6 +244,51 @@ const make = Effect.gen(function* () {
         error: null,
       };
       yield* publish(rebuilding);
+
+      const config = yield* readConfig();
+      if (config) {
+        const configuredRepoRoot = yield* runGit(spawnerOpt, config.repoDir, [
+          "rev-parse",
+          "--show-toplevel",
+        ]);
+        if (!configuredRepoRoot || Option.isNone(spawnerOpt)) {
+          return yield* publish({
+            ...rebuilding,
+            phase: "error",
+            error: "Fork rebuild failed to start: configured repository is unavailable",
+          });
+        }
+        yield* Ref.set(detachedRebuildStartedAtRef, Option.some(yield* Clock.currentTimeMillis));
+        const spawnError = yield* spawnerOpt.value
+          .exitCode(
+            ChildProcess.make(
+              "/bin/bash",
+              [
+                "-c",
+                'set -m; nohup /bin/zsh -lc "$1" </dev/null >/dev/null 2>&1 & disown',
+                "fork-updater",
+                config.rebuildCommand,
+              ],
+              { cwd: configuredRepoRoot },
+            ),
+          )
+          .pipe(
+            Effect.match({
+              onFailure: (error) => error.message,
+              onSuccess: (exitCode) =>
+                exitCode === 0 ? null : `detached launcher exited with code ${exitCode}`,
+            }),
+          );
+        if (spawnError !== null) {
+          yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
+          return yield* publish({
+            ...rebuilding,
+            phase: "error",
+            error: `Fork rebuild failed to start: ${spawnError}`,
+          });
+        }
+        return rebuilding;
+      }
 
       const rebuildCmd = readRebuildCommand();
       if (rebuildCmd && repoRoot && Option.isSome(spawnerOpt)) {
@@ -187,7 +326,7 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  if (enabled) {
+  if (initialState.enabled) {
     yield* scheduler.register("fork-updater", check().pipe(Effect.asVoid));
   }
 
