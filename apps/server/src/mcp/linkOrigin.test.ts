@@ -14,6 +14,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  type ThreadGroup,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -598,6 +599,53 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       yield* Fiber.join(refused);
       assert.isNotNull(yield* groupOf(parent));
       assert.deepEqual(yield* groupOf(beside), yield* groupOf(parent));
+      // So does a linked launch whose claim is still on its way when the refusal lands.
+      yield* setGroup(parent, null);
+      const askedAgain = yield* Deferred.make<void>();
+      const refusalAgain = yield* Deferred.make<void, string>();
+      const claimed = yield* Deferred.make<void>();
+      const replied = yield* Deferred.make<void>();
+      const slowToReply: typeof threads = {
+        ...threads,
+        dispatch: (command) =>
+          threads
+            .dispatch(command)
+            .pipe(
+              Effect.tap(() =>
+                command.commandId.endsWith("late-claim")
+                  ? Deferred.succeed(claimed, undefined).pipe(
+                      Effect.andThen(Deferred.await(replied)),
+                    )
+                  : Effect.void,
+              ),
+            ),
+      };
+      const refusedAgain = yield* SpawnGroup.groupSpawnedThread(
+        agent(true),
+        threads,
+        parent,
+        () =>
+          Deferred.succeed(askedAgain, undefined).pipe(
+            Effect.andThen(Deferred.await(refusalAgain)),
+          ),
+        "environment:laptop:thread:slow-peer-again",
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(askedAgain);
+      let joinedGroup: ThreadGroup | undefined;
+      const lateClaim = yield* SpawnGroup.groupSpawnedThread(
+        agent(true),
+        slowToReply,
+        parent,
+        (group) => Effect.sync(() => void (joinedGroup = group)),
+        "environment:laptop:thread:late-claim",
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(claimed);
+      yield* Deferred.fail(refusalAgain, "unsupported");
+      yield* Fiber.join(refusedAgain);
+      yield* Deferred.succeed(replied, undefined);
+      yield* Fiber.join(lateClaim);
+      assert.isDefined(joinedGroup);
+      assert.deepEqual(yield* groupOf(parent), joinedGroup);
       yield* setGroup(parent, shared);
 
       // Off again: the threads keep their group, and no result shows it.
