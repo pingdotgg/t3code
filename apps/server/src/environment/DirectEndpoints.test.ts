@@ -119,6 +119,44 @@ describe("resolveBoundEndpoints", () => {
     ]);
   });
 
+  it("lists the MagicDNS name over http only when it listens on the tailnet", () => {
+    const magicDnsName = "bb-1.tail1234.ts.net";
+    expect(
+      resolveBoundEndpoints({
+        platform: "darwin",
+        host: "0.0.0.0",
+        port: 3773,
+        interfaces: INTERFACES,
+        magicDnsName,
+      }),
+    ).toEqual([
+      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+      { kind: "tailnet", httpBaseUrl: "http://bb-1.tail1234.ts.net:3773/" },
+    ]);
+    expect(
+      resolveBoundEndpoints({
+        platform: "darwin",
+        host: "192.168.1.10",
+        port: 3773,
+        interfaces: INTERFACES,
+        magicDnsName,
+      }),
+    ).toEqual([{ kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" }]);
+    expect(
+      resolveBoundEndpoints({
+        platform: "darwin",
+        host: "0.0.0.0",
+        port: 3773,
+        interfaces: INTERFACES,
+        magicDnsName: "bb-1.vpn.example.com",
+      }),
+    ).toEqual([
+      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+    ]);
+  });
+
   it("skips container and VM networks, which only this machine reaches", () => {
     const interfaces = {
       ...INTERFACES,
@@ -287,8 +325,8 @@ describe("DirectEndpoints Tailscale Serve", () => {
         yield* Deferred.succeed(finishProbe, undefined);
         const validated = yield* Fiber.join(resolving);
         expect(validated).toEqual([
-          bound,
           { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+          bound,
         ]);
         expect(yield* service.resolveAvailable()).toEqual(validated);
         yield* Ref.set(status, 502);
@@ -350,7 +388,8 @@ describe("DirectEndpoints Tailscale Serve", () => {
                           Effect.as(false),
                         );
                       }
-                      if (en0Checks === 3) {
+                      // resolve() scans once before reading Tailscale and once for its endpoints.
+                      if (en0Checks === 5) {
                         return Deferred.succeed(olderResolveBridgeStarted, undefined).pipe(
                           Effect.andThen(Deferred.await(finishOlderResolveBridge)),
                           Effect.as(false),
@@ -371,14 +410,14 @@ describe("DirectEndpoints Tailscale Serve", () => {
         );
 
         const expectedSecond = [
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
           { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
           { kind: "lan", httpBaseUrl: "http://192.168.1.20:3773/" },
-          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
         ];
         const expectedThird = [
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
           { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
           { kind: "lan", httpBaseUrl: "http://192.168.1.30:3773/" },
-          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
         ];
 
         // Older resolveAvailable captures lanOnly, then blocks in async Linux bridge checks.

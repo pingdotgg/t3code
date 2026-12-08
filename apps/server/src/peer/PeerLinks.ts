@@ -37,7 +37,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
-import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import {
+  isLocalLoopbackHost,
+  isSharedAddressSpaceHost,
+  isTailnetHost,
+} from "@t3tools/shared/hostClassification";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -172,10 +176,29 @@ const failStorage = (cause: unknown) =>
   );
 
 /**
- * The base URL a peer is reached at, normalised to its origin. The pairing
- * code and then the link's token travel to it, so plain http is accepted only
- * where the network already encrypts: this machine, or a Tailscale address.
+ * Why plain http to `url` would carry the pairing code and then the link's
+ * token in clear, or undefined where the network already encrypts: this
+ * machine, or a name or address only Tailscale uses.
  */
+const plainHttpRefusal = (url: string) => {
+  const parsed = URL.parse(url);
+  if (
+    parsed === null ||
+    parsed.protocol !== "http:" ||
+    isLocalLoopbackHost(parsed.hostname) ||
+    isTailnetHost(parsed.hostname)
+  ) {
+    return undefined;
+  }
+  return isSharedAddressSpaceHost(parsed.hostname)
+    ? `${parsed.origin} is plain http to a 100.64.0.0/10 address, which networks other than Tailscale use too, so it could send the link's credentials unencrypted.`
+    : `${parsed.origin} is plain http, which would send the link's credentials unencrypted.`;
+};
+
+const plainHttpFix = (name: string) =>
+  `Use its https address or its Tailscale name ending in .ts.net, or turn on Tailscale HTTPS on ${name}.`;
+
+/** The base URL a peer is reached at, normalised to its origin. */
 const peerOrigin = (url: string) => {
   const parsed = URL.parse(url);
   if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
@@ -187,15 +210,12 @@ const peerOrigin = (url: string) => {
       }),
     );
   }
-  if (
-    parsed.protocol === "http:" &&
-    !isLocalLoopbackHost(parsed.hostname) &&
-    !isTailnetHost(parsed.hostname)
-  ) {
+  const refusal = plainHttpRefusal(url);
+  if (refusal !== undefined) {
     return Effect.fail(
       new PeerLinkError({
         reason: "unreachable",
-        message: `${parsed.origin} is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
+        message: `${refusal} ${plainHttpFix("that machine")}`,
       }),
     );
   }
@@ -472,6 +492,11 @@ const make = Effect.gen(function* () {
       urls,
       (url) =>
         Effect.gen(function* () {
+          // Said once for all addresses below, with what to use instead.
+          const refusal = plainHttpRefusal(url);
+          if (refusal !== undefined) {
+            return yield* new PeerLinkError({ reason: "unreachable", message: refusal });
+          }
           const origin = yield* peerOrigin(url);
           // Loopback is this machine, where anything may answer as the one picked.
           if (isOwnLoopback(new URL(origin).hostname)) {
@@ -495,15 +520,21 @@ const make = Effect.gen(function* () {
     const matching = checked.flatMap((result) =>
       Result.isSuccess(result) ? [result.success] : [],
     );
-    const first = matching[0];
+    // Sign in over https wherever an address offers it.
+    const first = matching.find((found) => found.origin.startsWith("https:")) ?? matching[0];
     if (first === undefined) {
       const failures = checked.flatMap((result) =>
         Result.isFailure(result) ? [result.failure] : [],
       );
       const answeredAs = failures.find((failure) => failure.answeredAs !== undefined)?.answeredAs;
+      const refusedPlainHttp = urls.some((url) => plainHttpRefusal(url) !== undefined);
       return yield* new PeerLinkError({
         reason: "unreachable",
-        message: `This environment could not reach ${name}: ${failures.map((failure) => failure.message).join(" ")}`,
+        message: [
+          `This environment could not reach ${name}:`,
+          ...failures.map((failure) => failure.message),
+          ...(refusedPlainHttp ? [plainHttpFix(name)] : []),
+        ].join(" "),
         ...(answeredAs === undefined ? {} : { answeredAs }),
       });
     }
@@ -529,7 +560,7 @@ const make = Effect.gen(function* () {
     const urls = [input.url, ...(input.alternateUrls ?? [])];
     // The user picked a machine: link through the addresses that answer as
     // it, so one that now answers as another never receives the pairing code.
-    const { primary, peer, origins } =
+    const answering =
       input.expectedEnvironmentId === undefined
         ? yield* answeringAt(urls)
         : yield* answeringAs(
@@ -537,6 +568,11 @@ const make = Effect.gen(function* () {
             input.expectedEnvironmentId,
             input.expectedLabel ?? input.expectedEnvironmentId,
           );
+    const { primary, peer } = answering;
+    // A token issued over https is never sent over plain http afterwards.
+    const origins = primary.startsWith("https:")
+      ? answering.origins.filter((origin) => origin.startsWith("https:"))
+      : answering.origins;
     const row = yield* readRow(peer.environmentId);
     const stored = Option.isSome(row) ? yield* toLink(row.value) : undefined;
     const current =

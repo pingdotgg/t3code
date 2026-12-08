@@ -13,6 +13,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as NodeNet from "node:net";
+import * as Undici from "undici";
 import { Tool, Toolkit } from "effect/ai";
 import {
   FetchHttpClient,
@@ -254,6 +256,76 @@ const serveRaw = <E, R>(
       }).pipe(Effect.provideContext(server)),
     ),
   );
+
+/**
+ * Sends every request to the peer at `peerUrl` while keeping the address as
+ * asked, and marks https ones the way Tailscale Serve forwards them.
+ */
+const servedAt = (peerUrl: string) => {
+  const reachPeer = new Undici.Agent({
+    connect: (_options, connected) => {
+      const socket = NodeNet.connect(Number(new URL(peerUrl).port), "127.0.0.1");
+      socket.once("connect", () => connected(null, socket));
+      socket.once("error", (error) => connected(error, null));
+    },
+  });
+  const fetch = (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    return Undici.fetch(url, {
+      ...(init as unknown as Undici.RequestInit),
+      headers: {
+        ...Object.fromEntries(new Headers(init?.headers)),
+        ...(url.protocol === "https:" ? { "x-forwarded-proto": "https" } : {}),
+      },
+      dispatcher: reachPeer,
+    });
+  };
+  return FetchHttpClient.layer.pipe(
+    Layer.provide(
+      Layer.succeed(FetchHttpClient.Fetch, fetch as unknown as typeof globalThis.fetch),
+    ),
+  );
+};
+
+it.effect("keeps a link signed in over https off plain http", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* layerLinkingEnvironment(
+        laptop,
+        undefined,
+        undefined,
+        undefined,
+        servedAt(b.url),
+      ).pipe(
+        Layer.build,
+        Effect.map((context) => Context.get(context, PeerLinks.PeerLinks)),
+      );
+      const link = (urls: ReadonlyArray<string>) =>
+        b.auth.issuePairingCredential({ access: "auto", purpose: "peer-link" }).pipe(
+          Effect.flatMap((pairing) =>
+            a.link({
+              url: urls[0]!,
+              alternateUrls: urls.slice(1),
+              pairingCode: pairing.credential,
+              access: "auto",
+              expectedEnvironmentId: box.environmentId,
+              expectedLabel: "Box",
+            }),
+          ),
+        );
+      // Signed in over https, the token never goes to the plain-http name.
+      const served = yield* link([
+        "http://box.tail1234.ts.net:3773",
+        "https://box.tail1234.ts.net",
+      ]);
+      expect(served.urls).toEqual(["https://box.tail1234.ts.net"]);
+      // Without Tailscale HTTPS, the plain-http name still links.
+      const plain = yield* link(["http://box.tail1234.ts.net:3773"]);
+      expect(plain.urls).toEqual(["http://box.tail1234.ts.net:3773"]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("never follows a peer's redirect with the pairing code", () =>
   Effect.scoped(
