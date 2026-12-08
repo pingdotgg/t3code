@@ -3655,15 +3655,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     threadId: ThreadId,
     runId: RunId,
   ) {
-    const projection = yield* projectionStore.getThreadRecords(
+    const run = yield* projectionStore.getRun(threadId, runId);
+    if (run?.status !== "failed" || run.restartContinuationOfRunId === undefined) return;
+    if (run.restartContinuationOfRunId === run.id) return;
+    const records = yield* projectionStore.getThreadRecords(
       threadId,
-      ["runs", "providerTurns", "turnItems"],
-      { turnItemTypes: ["error"], turnItemRunIds: [runId] },
+      ["providerTurns", "turnItems"],
+      {
+        providerTurnAttemptId: run.activeAttemptId,
+        turnItemTypes: ["error"],
+        turnItemRunIds: [runId],
+      },
     );
-    const run = projection.runs.find((candidate) => candidate.id === runId);
-    if (run === undefined) return;
-    const delayMs = continuationStartRetryDelayMs(run, projection);
-    if (delayMs !== undefined) return { run, delayMs };
+    const providerTurns = [...records.providerTurns];
+    const { turnItems } = records;
+    const runs = [run];
+    let current = run;
+    const visited = new Set([run.id]);
+    for (;;) {
+      const delayMs = continuationStartRetryDelayMs(run, { runs, providerTurns, turnItems });
+      // The policy exhausts the budget at the third failed start, before reading older history.
+      if (delayMs === undefined) return;
+      const sourceId = current.restartContinuationOfRunId;
+      if (sourceId === undefined) return { run, delayMs };
+      if (visited.has(sourceId)) return;
+      visited.add(sourceId);
+      const source = yield* projectionStore.getRun(threadId, sourceId);
+      if (source?.status !== "failed" || source.restartContinuationOfRunId === undefined)
+        return { run, delayMs };
+      const sourceRecords = yield* projectionStore.getThreadRecords(threadId, ["providerTurns"], {
+        providerTurnAttemptId: source.activeAttemptId,
+      });
+      if (!continuationFailedBeforePrompt(source, sourceRecords.providerTurns))
+        return { run, delayMs };
+      if (visited.has(source.restartContinuationOfRunId)) return;
+      runs.push(source);
+      providerTurns.push(...sourceRecords.providerTurns);
+      current = source;
+    }
   });
 
   // Under load a resumed provider can time out before taking the prompt; the restart still owes the turn.
@@ -3732,9 +3761,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         projection.turnItems.some(
           (item) => item.type === "run_interrupt_request" && item.status === "completed",
-        ) ||
-        (projection.thread.worktreePath === null &&
-          (yield* projectionStore.hasFailedWorktreePreparation(threadId)))
+        )
       )
         return;
     } else if (
@@ -3743,13 +3770,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (yield* awaitsRestartContinuation(endedRun)))
     )
       return;
+    const worktreePending =
+      completed &&
+      projection.thread.worktreePath === null &&
+      (yield* projectionStore.hasFailedWorktreePreparation(threadId));
     const recoveredRunIds = new Set<RunId>();
+    let recoveryWorkspaceKnown = true;
     let sourceId = endedRun.restartContinuationOfRunId ?? endedRun.usageLimitContinuationOfRunId;
     while (sourceId !== undefined && !recoveredRunIds.has(sourceId)) {
       recoveredRunIds.add(sourceId);
       const source = yield* projectionStore.getRun(threadId, sourceId);
+      if (
+        source === undefined ||
+        worktreeSetupPending({ thread: projection.thread, runs: [source] })
+      )
+        recoveryWorkspaceKnown = false;
       sourceId = source?.restartContinuationOfRunId ?? source?.usageLimitContinuationOfRunId;
     }
+    if (sourceId !== undefined) recoveryWorkspaceKnown = false;
     const { messages } = projection;
     const unattended = new Set(
       messages
@@ -3759,9 +3797,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const released = held.filter((run) =>
       completed
-        ? unattended.has(run.userMessageId) ||
+        ? (!worktreePending && unattended.has(run.userMessageId)) ||
           (run.queueHoldRecoveryOfRunId !== undefined &&
-            recoveredRunIds.has(run.queueHoldRecoveryOfRunId))
+            recoveredRunIds.has(run.queueHoldRecoveryOfRunId) &&
+            (!worktreePending || recoveryWorkspaceKnown))
         : run.queueHoldRecoveryOfRunId !== undefined,
     );
     if (released.length === 0) return;
@@ -3984,7 +4023,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ): Effect.fn.Return<
     boolean,
     Effect.Error<
-      ReturnType<typeof settleQueueHolds | typeof startNextQueuedRun | typeof requeueUnreadSteers>
+      ReturnType<
+        | typeof settleQueueHolds
+        | typeof startNextQueuedRun
+        | typeof requeueUnreadSteers
+        | typeof retryContinuationStart
+      >
     >
   > {
     const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
@@ -3997,6 +4041,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return false;
     }
     if (latest?.status === "completed" || latest?.status === "failed") {
+      if (latest.status === "failed" && latest.restartContinuationOfRunId !== undefined)
+        yield* retryContinuationStart(threadId, latest.id);
       if (yield* awaitsRestartContinuation(latest)) return false;
       yield* settleQueueHolds(threadId, latest.id);
     }
