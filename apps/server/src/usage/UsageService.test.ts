@@ -931,6 +931,136 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("reads allowed FX_HOME history once and resumes cumulative usage after restart", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const fxHome = NodePath.join(home, "configured-data", "fx");
+      const dir = NodePath.join(fxHome, "sessions", "v2");
+      const file = NodePath.join(dir, "original", "log.jsonl");
+      const at = Date.parse("2026-08-01T10:00:00Z");
+      const firstUsage = {
+        v: 1,
+        seq: 2,
+        ts: at + 2,
+        kind: "set",
+        key: "usage",
+        value: {
+          input_tokens: 1_000,
+          output_tokens: 40,
+          cache_read_tokens: null,
+          cache_write_tokens: null,
+          reasoning_tokens: 20,
+        },
+      };
+      const call = (seq: number, generation: string, input: number, output: number) => ({
+        v: 1,
+        seq,
+        ts: at + seq,
+        kind: "item",
+        type: "model_call",
+        data: {
+          outcome: "completed",
+          provider: "vertex-test",
+          model: "google/gemini-test",
+          generation_id: generation,
+          at_ms: at + seq,
+          input_tokens: input,
+          output_tokens: output,
+        },
+      });
+      const initial =
+        [
+          { v: 1, seq: 1, ts: at, kind: "session_created", id: "fx-session" },
+          firstUsage,
+          call(3, "generation-a", 1_000, 40),
+        ]
+          .map((entry) => encodeUnknownJsonString(entry))
+          .join("\n") + "\n";
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
+        await NodeFSP.mkdir(NodePath.join(dir, "copied"), { recursive: true });
+        await NodeFSP.writeFile(file, initial);
+        await NodeFSP.writeFile(NodePath.join(dir, "copied", "log.jsonl"), initial);
+      });
+      const instances = (usageAccess: "allowed" | "denied") =>
+        Object.fromEntries(
+          ["fx", "fx-alias"].map((id) => [
+            ProviderInstanceId.make(id),
+            {
+              driver: ProviderDriverKind.make("fx"),
+              enabled: true,
+              usageAccess,
+              environment: [{ name: "FX_HOME", value: fxHome, sensitive: false }],
+            },
+          ]),
+        );
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const denied = yield* service.readSummary(WINDOW);
+        assert.isFalse(denied.buckets.some((bucket) => bucket.provider === "fx"));
+        assert.isFalse(denied.sources.some((source) => source.fingerprint.provider === "fx"));
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const current = yield* settingsService.getSettings;
+        yield* settingsService.updateSettings({
+          providerInstances: { ...current.providerInstances, ...instances("allowed") },
+        });
+        const fx = (summary: UsageSummary) =>
+          summary.buckets.filter((bucket) => bucket.provider === "fx");
+        const first = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          fx(first).map((bucket) => [bucket.model, totalTokens(bucket.totals), bucket.records]),
+          [["google/gemini-test", 1_040, 1]],
+        );
+        assert.strictEqual(
+          first.sources.filter((source) => source.fingerprint.provider === "fx").length,
+          1,
+        );
+        yield* Effect.promise(() =>
+          NodeFSP.appendFile(
+            file,
+            encodeUnknownJsonString({
+              ...firstUsage,
+              seq: 4,
+              ts: at + 4,
+              value: {
+                ...firstUsage.value,
+                input_tokens: 2_200,
+                output_tokens: 100,
+                cache_read_tokens: 800,
+                reasoning_tokens: 45,
+              },
+            }) + "\n",
+          ),
+        );
+        assert.deepStrictEqual(fx(yield* service.readSummary(WINDOW)), fx(first));
+        yield* service.awaitPersisted;
+        const restarted = yield* UsageService.make;
+        yield* Effect.promise(() =>
+          NodeFSP.appendFile(file, encodeUnknownJsonString(call(5, "generation-b", 1_200, 60)) + "\n"),
+        );
+        assert.deepStrictEqual(
+          fx(yield* restarted.readSummary(WINDOW)).map((bucket) => [
+            totalTokens(bucket.totals),
+            bucket.records,
+          ]),
+          [[2_300, 2]],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-fx",
+            home,
+            settings: {
+              ...settings,
+              providerInstances: { ...settings.providerInstances, ...instances("denied") },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect(
     "reads Muse inference history once, persists appended usage, and reprices unknown models",
     () =>
