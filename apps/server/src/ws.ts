@@ -136,6 +136,7 @@ import {
   type PullRequestRef,
   WS_METHODS,
   WsRpcGroup,
+  TextGenerationError,
 } from "@t3tools/contracts";
 import {
   HttpRouter,
@@ -308,6 +309,7 @@ import * as IssueService from "./issue/IssueService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
+import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
 import { pullRequestSyncKey } from "./pullRequest/pullRequestSyncKey.ts";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -2055,6 +2057,8 @@ export const layerWsRpc = (
       const threadIssues = yield* ThreadIssueService.ThreadIssueService;
       const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
+      const textGeneration = yield* TextGeneration.TextGeneration;
+      const assistFileSystem = yield* FileSystem.FileSystem;
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
       const deviceService = yield* DeviceService.DeviceService;
       const deviceHostContext =
@@ -4235,6 +4239,27 @@ export const layerWsRpc = (
               () => gitWorkflow.createWorktree(input),
             ),
             Effect.tap(() => refreshGitStatus(input.cwd)),
+          ),
+        [WS_METHODS.textGenerationGenerate]: (input) =>
+          // Providers run in a working directory; a free-form answer must not read a checkout.
+          assistFileSystem.makeTempDirectoryScoped({ prefix: "noeharness-assist-" }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new TextGenerationError({
+                  operation: "generateTranscriptionPostProcessing",
+                  detail: "Could not create a working directory.",
+                  cause,
+                }),
+            ),
+            Effect.flatMap((cwd) =>
+              textGeneration.generateTranscriptionPostProcessing({
+                cwd,
+                prompt: input.prompt,
+                modelSelection: input.modelSelection,
+              }),
+            ),
+            Effect.map((result) => ({ text: result.transcription })),
+            Effect.scoped,
           ),
         [WS_METHODS.vcsRemoveWorktree]: (input) =>
           // A thread's worktree may be a task folder: its repositories' worktrees go with it.

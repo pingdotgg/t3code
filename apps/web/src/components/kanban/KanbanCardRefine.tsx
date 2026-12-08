@@ -4,7 +4,7 @@ import { CheckIcon, WandIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import {
   KanbanAssistantInput,
-  OpenAssistantThreadButton,
+  markKanbanAssistantReplyHandled,
   useKanbanAssistant,
 } from "./KanbanAssistant";
 import {
@@ -18,18 +18,15 @@ import { type KanbanManualCard, useKanbanStore } from "./kanbanStore";
 const refineSlot = (card: KanbanManualCard) => `card:${card.id}`;
 
 /**
- * A conversation with the board's AI about one card, in its own hidden thread. A proposed title
+ * A conversation with the board's AI about one card, with no thread behind it. A proposed title
  * or description applies on demand, through the board history.
  */
 export function KanbanCardRefine(props: { readonly card: KanbanManualCard }) {
   const gt = useGT();
   const { card } = props;
   const slot = refineSlot(card);
-  const assistant = useKanbanAssistant(slot, `Refine card: ${card.title}`);
-  const handledReplyId = useKanbanStore(
-    (state) => state.assistantThreads[slot]?.handledReplyId ?? null,
-  );
-  const markHandled = useKanbanStore((state) => state.markAssistantReplyHandled);
+  const assistant = useKanbanAssistant(slot);
+  const handledReplyId = assistant.handledReplyId;
   const reply = assistant.reply;
   const update = reply === null ? null : parseCardUpdate(reply.text);
   const prose = reply === null ? null : replyProse(reply.text);
@@ -42,7 +39,7 @@ export function KanbanCardRefine(props: { readonly card: KanbanManualCard }) {
     recordKanbanAiChange(update.title ?? current.title, () =>
       useKanbanStore.getState().updateCard(card.id, { ...current, ...update }),
     );
-    markHandled(slot, reply.id);
+    markKanbanAssistantReplyHandled(slot, reply.id);
   };
 
   return (
@@ -52,7 +49,6 @@ export function KanbanCardRefine(props: { readonly card: KanbanManualCard }) {
         <span className="flex-1">
           <T>Refine with AI</T>
         </span>
-        <OpenAssistantThreadButton threadRef={assistant.threadRef} />
       </header>
       {assistant.error !== null ? (
         <p className="text-destructive-foreground text-xs">{assistant.error}</p>

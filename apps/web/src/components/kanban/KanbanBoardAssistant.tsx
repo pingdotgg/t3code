@@ -15,7 +15,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   KanbanAssistantInput,
-  OpenAssistantThreadButton,
+  markKanbanAssistantReplyHandled,
   useKanbanAssistant,
 } from "./KanbanAssistant";
 import {
@@ -90,11 +90,8 @@ export function KanbanBoardAssistant(props: {
   const gt = useGT();
   const projects = useProjects();
   const baseBranchByProject = useKanbanStore((state) => state.baseBranchByProject);
-  const handledReplyId = useKanbanStore(
-    (state) => state.assistantThreads[BOARD_ASSISTANT_SLOT]?.handledReplyId ?? null,
-  );
-  const markHandled = useKanbanStore((state) => state.markAssistantReplyHandled);
-  const assistant = useKanbanAssistant(BOARD_ASSISTANT_SLOT, "Board assistant");
+  const assistant = useKanbanAssistant(BOARD_ASSISTANT_SLOT);
+  const handledReplyId = assistant.handledReplyId;
   const handleNewThread = useNewThreadHandler();
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: true });
 
@@ -220,7 +217,7 @@ export function KanbanBoardAssistant(props: {
   const replyId = reply?.id ?? null;
   const replyText = reply?.text ?? null;
   const onReply = useEffectEvent((id: string, text: string) => {
-    markHandled(BOARD_ASSISTANT_SLOT, id);
+    markKanbanAssistantReplyHandled(BOARD_ASSISTANT_SLOT, id);
     const { ops, errors } = parseKanbanOps(text);
     let applyErrors: string[] = [];
     if (ops.length > 0) {
@@ -230,7 +227,7 @@ export function KanbanBoardAssistant(props: {
     }
     useSkipped.setState({ reasons: [...errors, ...applyErrors] });
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a reply arrives from the assistant's thread on the server; its operations are applied once, when it lands
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a reply arrives from the model on the server; its operations are applied once, when it lands
   useEffect(() => {
     if (replyId === null || replyText === null || replyId === handledReplyId) return;
     onReply(replyId, replyText);
@@ -253,7 +250,6 @@ export function KanbanBoardAssistant(props: {
               </p>
             ) : null}
           </div>
-          <OpenAssistantThreadButton threadRef={assistant.threadRef} />
         </div>
       ) : null}
       <KanbanAssistantInput
