@@ -53,6 +53,7 @@ import {
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -327,10 +328,11 @@ export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
  */
 function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   const { environmentId, threadId } = threadRef;
-  const status = useAtomValue(
-    environmentThreads.stateAtom(environmentId, threadId),
-    (result) => AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE).status,
-  );
+  // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
+  const status = useAtomValue(environmentThreads.stateAtom(environmentId, threadId), (result) => {
+    const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
+    return Option.isSome(state.error) ? null : state.status;
+  });
   const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
   const connected =
     useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";

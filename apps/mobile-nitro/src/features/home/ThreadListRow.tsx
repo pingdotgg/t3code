@@ -1451,9 +1451,13 @@ function ThreadListRowView(props: ThreadRowData) {
       : rowStyles.sidebarTone;
   preloadRowIcons(theme, tone);
   const inFolder = variant === "folder";
-  const rowCard = threadCardStatus(thread, item.item.wokeAt, context.selected, context.syncing);
-  const folderCard = inFolder ? rowCard : null;
-  const syncStyle = rowCard.syncDimmed ? OPACITY_SYNC_STYLE : OPACITY_FULL_STYLE;
+  const folderCard = inFolder
+    ? threadCardStatus(thread, item.item.wokeAt, context.selected, context.syncing)
+    : null;
+  const syncDimmed =
+    context.syncing === true &&
+    (folderCard?.syncDimmed ?? resolveThreadListV2RowStatus(thread) === "ready");
+  const syncStyle = syncDimmed ? OPACITY_SYNC_STYLE : OPACITY_FULL_STYLE;
   const usesCustomLayout =
     variant === "card" &&
     !isDefaultSidebarRowLayout(context.rowLayout, MOBILE_DEFAULT_STORED_LAYOUT);

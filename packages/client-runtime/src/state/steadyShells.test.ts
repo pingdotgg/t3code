@@ -603,7 +603,7 @@ describe("createSteadyShellAtoms", () => {
     release();
   });
 
-  it("marks a resumed environment syncing until it answers or reconnects, after a delay", () => {
+  it("marks cached or resumed rows syncing until they are confirmed, after a delay", () => {
     const catalog = Atom.make<EnvironmentCatalogState>({
       isReady: true,
       entries: new Map([
@@ -617,7 +617,7 @@ describe("createSteadyShellAtoms", () => {
     ]);
     const connections = Atom.family((_: EnvironmentId) => Atom.make(connected));
     const shellStates = Atom.family((_: EnvironmentId) =>
-      Atom.make<EnvironmentShellState>({ ...EMPTY_SHELL_STATE, status: "live" }),
+      Atom.make<EnvironmentShellState>({ ...EMPTY_SHELL_STATE, status: "cached" }),
     );
     const foreground = Atom.make(0);
     const steady = createSteadyShellAtoms({
@@ -640,6 +640,21 @@ describe("createSteadyShellAtoms", () => {
       phase: "connected",
       confirmedResumes: 1,
     });
+
+    // A cold start shows the device cache while the first connection checks in.
+    expect(syncing()).toEqual([]);
+    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    expect(syncing()).toEqual([A, B]);
+    // A shell error shows as an error, not as a sync that never ends.
+    registry.set(shellStates(B), {
+      ...EMPTY_SHELL_STATE,
+      status: "cached",
+      error: Option.some("failed"),
+    });
+    expect(syncing()).toEqual([A]);
+    registry.set(shellStates(A), { ...EMPTY_SHELL_STATE, status: "live" });
+    registry.set(shellStates(B), { ...EMPTY_SHELL_STATE, status: "live" });
+    expect(syncing()).toEqual([]);
 
     // The app returns. B's socket answers at once; A's does not.
     registry.set(foreground, 1);
