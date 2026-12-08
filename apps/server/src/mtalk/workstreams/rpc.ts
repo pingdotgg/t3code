@@ -12,11 +12,16 @@ export const handlers = Effect.gen(function* () {
       ? run(service.value)
       : Effect.fail(new WorkstreamError({ stage: "unsupported" }));
   return {
-    [W.mtalkWorkstreamsEvidence]: () => call((s) => s.evidence()),
+    [W.mtalkWorkstreamsEvidence]: (input: {
+      threadIds?: Parameters<Organizer.WorkstreamOrganizer["Service"]["digest"]>[0];
+    }) => call((s) => s.evidence(input.threadIds)),
     [W.mtalkWorkstreamsDigest]: (input: {
       threadIds: Parameters<Organizer.WorkstreamOrganizer["Service"]["digest"]>[0];
     }) => call((s) => s.digest(input.threadIds)),
     [W.mtalkWorkstreamsStatus]: () => call((s) => s.status()),
+    [W.mtalkWorkstreamsForget]: (input: {
+      threads: Parameters<Organizer.WorkstreamOrganizer["Service"]["forget"]>[0];
+    }) => call((s) => s.forget(input.threads)),
     [W.mtalkWorkstreamsPlace]: (
       input: Parameters<Organizer.WorkstreamOrganizer["Service"]["place"]>[0],
     ) => call((s) => s.place(input)),

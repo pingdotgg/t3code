@@ -1,3 +1,7 @@
+import { WorkstreamColumns } from "./Layout";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { RelativeAge } from "./RelativeAge";
+import { useWorkstreamState } from "./state";
 import { useWorkstreamAvailability } from "./availability";
 import { WorkstreamBrief } from "./Brief";
 import {
@@ -10,7 +14,7 @@ import {
 } from "./Actions";
 import { Link, Navigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { WorkstreamThread, ThreadPullRequestLink } from "@t3tools/contracts";
 import {
   threadKey,
@@ -28,7 +32,7 @@ import { OrganizeDialog } from "./OrganizeDialog";
 
 export function Panel({ title, children }: { title: ReactNode; children: ReactNode }) {
   return (
-    <section className="rounded-lg border bg-card p-4">
+    <section className="min-w-0 rounded-lg border bg-card p-4 wrap-anywhere">
       <h2 className="mb-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
         {title}
       </h2>
@@ -121,7 +125,7 @@ function PrRows({
               </span>
             ))}
           {p.snapshot && now - Date.parse(p.snapshot.syncedAt) > 3600_000 ? (
-            <span className="text-xs text-muted-foreground">{gt`Checked ${{ time: new Date(p.snapshot.syncedAt).toLocaleString() }}`}</span>
+            <span className="text-xs text-muted-foreground">{gt`Checked ${{ time: formatRelativeTimeLabel(p.snapshot.syncedAt, now) }}`}</span>
           ) : null}
         </div>
       ))}
@@ -242,8 +246,9 @@ function ThreadRows({
                 ),
               )
             : undefined;
-          const reason =
-            placement?.reason === "model"
+          const reason = t.tags.some((tag) => tag.startsWith("ws:"))
+            ? gt`You added it`
+            : placement?.reason === "model"
               ? gt`Sorted by ${{ model: placement.model }}`
               : placement?.reason === "rule"
                 ? placement.rule === "branch"
@@ -252,9 +257,9 @@ function ThreadRows({
                     ? gt`Shares #${{ number: shared.number }}`
                     : placement.rule === "launch" && via && (!via.excluded || via.movedAway)
                       ? gt`Launched by ${{ title: via.title }}`
-                      : gt`Placed by rules`
+                      : gt`Sorted automatically`
                 : typeof readWorkstreamTag(t.tags) === "string"
-                  ? gt`You added it`
+                  ? gt`Sorted automatically`
                   : gt`Ungrouped`;
           return (
             <div
@@ -282,10 +287,9 @@ function ThreadRows({
                 <ThreadLink thread={t} />
                 <p className="text-xs text-muted-foreground">
                   {data.environments.presentationById.get(t.environmentId)?.entry.target.label ??
-                    t.environmentId}{" "}
+                    gt`Unknown machine`}{" "}
                   · {reason}
-                  {t.snoozed ? ` · ${gt`Snoozed`}` : ""} ·{" "}
-                  {new Date(t.updatedAt).toLocaleDateString()}
+                  {t.snoozed ? ` · ${gt`Snoozed`}` : ""} · <RelativeAge time={t.updatedAt} />
                 </p>
               </div>
               <ThreadControls thread={t} {...(name ? { name } : {})} />
@@ -348,7 +352,7 @@ function Recent({ workstream }: { workstream: Workstream }) {
         {events.slice(0, 12).map((e) => (
           <li key={e.key} className="flex gap-3 py-1 text-xs">
             <span className="shrink-0 text-muted-foreground">
-              {new Date(e.time).toLocaleDateString()}
+              <RelativeAge time={e.time} />
             </span>
             <span>{e.title}</span>
           </li>
@@ -368,10 +372,14 @@ export function WorkstreamPage({
   const gt = useGT();
   const [rename, setRename] = useState<readonly WorkstreamThread[] | null>(null);
   const w = data.workstreams.find((w) => w.name === name);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain the page's workstream as sidebar context after opening any member or automation thread
+  useEffect(() => {
+    if (data.enabled && name) useWorkstreamState.setState({ activeName: name });
+  }, [data.enabled, name]);
   const title = name ?? (ungrouped ? gt`Ungrouped threads` : gt`Needs you`);
   if (!data.enabled) return <Navigate to="/" replace />;
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+    <SidebarInset className="h-dvh min-h-0 min-w-0 overflow-hidden">
       <header className="flex min-h-12 shrink-0 items-center gap-2 border-b px-3">
         <SidebarTrigger />
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h1>
@@ -383,7 +391,7 @@ export function WorkstreamPage({
         ) : null}
       </header>
       <div className="min-h-0 flex-1 overflow-auto scrollbar-gutter-both p-3 sm:p-5">
-        <div className="mx-auto max-w-6xl space-y-4">
+        <div className="mx-auto min-w-0 max-w-6xl space-y-4">
           {data.status?.state === "unconfigured" ? (
             <WorkstreamNull />
           ) : (
@@ -400,8 +408,8 @@ export function WorkstreamPage({
                     </div>
                     <WorkstreamBrief key={w.name} workstream={w} />
                     {w.lanes.length ? <Lanes workstream={w} /> : null}
-                    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(250px,1fr)]">
-                      <div className="space-y-4">
+                    <WorkstreamColumns>
+                      <div className="min-w-0 space-y-4">
                         <Panel title={gt`To pick it back up`}>
                           <Moves threads={w.threads} name={w.name} />
                           <BabysitPrs workstream={w} />
@@ -415,12 +423,12 @@ export function WorkstreamPage({
                           <ThreadRows threads={w.threads} name={w.name} />
                         </Panel>
                       </div>
-                      <div className="space-y-4">
+                      <div className="min-w-0 space-y-4">
                         <AskWorkstream workstream={w} />
                         <ThreadComposer workstream={w} />
                         <Recent workstream={w} />
                       </div>
-                    </div>
+                    </WorkstreamColumns>
                   </>
                 ) : (
                   <Panel title={gt`Workstream unavailable`}>

@@ -7,6 +7,10 @@ export function createWorkstreamCommands<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
 ) {
   return {
+    forget: createEnvironmentRpcCommand(runtime, {
+      label: "workstreams:forget",
+      tag: WS_METHODS.mtalkWorkstreamsForget,
+    }),
     evidence: createEnvironmentRpcCommand(runtime, {
       label: "workstreams:evidence",
       tag: WS_METHODS.mtalkWorkstreamsEvidence,

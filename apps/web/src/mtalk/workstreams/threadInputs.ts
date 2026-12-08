@@ -1,5 +1,4 @@
 import { overlayWorkstreamPr } from "./prSnapshot";
-import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import type { ThreadPullRequestLink } from "@t3tools/contracts";
 import {
@@ -8,7 +7,7 @@ import {
 } from "../../state/pullRequests";
 import { environmentThreadShells } from "../../state/threads";
 
-const workstreamShellsAtom = Atom.make((get) =>
+export const workstreamShellsAtom = Atom.make((get) =>
   get(environmentThreadShells.quietThreadShellsAtom).map((t) => {
     const links = [...t.pullRequests];
     for (const fallback of [t.branchPullRequest, t.linkedPullRequest]) {
@@ -65,8 +64,3 @@ const workstreamShellsAtom = Atom.make((get) =>
     };
   }),
 );
-export function useWorkstreamShells(enabled: boolean) {
-  return useAtomValue(
-    enabled ? workstreamShellsAtom : environmentThreadShells.quietThreadShellsAtom,
-  );
-}

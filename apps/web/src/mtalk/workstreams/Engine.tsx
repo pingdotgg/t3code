@@ -1,196 +1,224 @@
-import { WORKSTREAM_MODELS } from "@t3tools/contracts";
-import { useEffect, useRef } from "react";
+import { dictionary } from "./dictionary";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import {
+  AuthOrchestrationOperateScope,
+  type WorkstreamStatus,
+  type EnvironmentId,
+} from "@t3tools/contracts";
+import { RegistryContext } from "@effect/atom-react";
+import { useContext, useEffect, useRef } from "react";
 import {
   threadKey,
   placementPrepass,
   readWorkstreamTag,
   shouldPlace,
+  placementEligible,
   placementDue,
   coveredActivity,
   briefTrigger,
+  workstreamNames,
 } from "@t3tools/client-runtime/mtalk/workstreams";
-import {
-  useConnectedEnvironmentIds,
-  useEnvironmentProviders,
-  usePrimaryEnvironmentId,
-} from "../../state/environments";
+import { useConnectedEnvironmentIds } from "../../state/environments";
+import { environmentPresentations } from "../../state/presentation";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { getClientSettings } from "../../hooks/useSettings";
 import { commands, useWorkstreamState } from "./state";
 import { useWorkstreams } from "./hooks";
 import { useWorkstreamMoves } from "./operations";
-import type { WorkstreamStatus, EnvironmentId } from "@t3tools/contracts";
+import { chooseOrganizer, chunks, readDigestChunks, briefWriteState } from "./engineHelpers";
 
 export function WorkstreamEngine() {
   const data = useWorkstreams();
   const ids = useConnectedEnvironmentIds();
-  const primary = usePrimaryEnvironmentId();
-  const providers = useEnvironmentProviders();
-  const readEvidence = useAtomCommand(commands.evidence, { reportFailure: false });
-  const digest = useAtomCommand(commands.digest, { reportFailure: false });
-  const status = useAtomCommand(commands.status, { reportFailure: false });
-  const place = useAtomCommand(commands.place, { reportFailure: false });
-  const readBrief = useAtomCommand(commands.briefRead, { reportFailure: false });
-  const writeBrief = useAtomCommand(commands.briefWrite, { reportFailure: false });
+  const registry = useContext(RegistryContext);
+  const permitted = useEnvironmentsWithScope(
+    ids.map((environmentId) => ({ environmentId })),
+    AuthOrchestrationOperateScope,
+  );
+  const status = useStableCallback(useAtomCommand(commands.status, { reportFailure: false }));
+  const readEvidence = useStableCallback(
+    useAtomCommand(commands.evidence, { reportFailure: false }),
+  );
+  const digest = useStableCallback(useAtomCommand(commands.digest, { reportFailure: false }));
+  const place = useStableCallback(useAtomCommand(commands.place, { reportFailure: false }));
+  const readBrief = useStableCallback(useAtomCommand(commands.briefRead, { reportFailure: false }));
+  const writeBrief = useStableCallback(
+    useAtomCommand(commands.briefWrite, { reportFailure: false }),
+  );
   const move = useWorkstreamMoves();
   const running = useRef(false);
-  const evidenceCovered = useRef(new Map<EnvironmentId, Set<string>>());
+  const evidenceCovered = useRef(new Map<string, string>());
   const digestCovered = useRef(new Map<string, string>());
+  const retryAt = useRef(new Map<string, number>());
+  const reading = useRef(new Set<EnvironmentId>());
   const observed = useRef(new Map<string, { signature: string; at: number }>());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a client clock evaluates debounce and age thresholds; no server work runs without a client
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a client clock evaluates age thresholds; no server work runs without a client
   useEffect(() => {
     if (!data.enabled) return;
     const timer = setInterval(() => useWorkstreamState.setState({ now: Date.now() }), 30_000);
     return () => clearInterval(timer);
   }, [data.enabled]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- provider sign-in and connection changes choose one organizer, local first
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- provider and permission changes elect one organizer across all devices
   useEffect(() => {
     if (!data.enabled) return;
     let cancelled = false;
-    const ordered = ids
-      .filter((id) => providers.has(id))
-      .sort((a, b) => Number(b === primary) - Number(a === primary));
-    void Promise.all(
-      ordered.map(async (id) => ({ id, result: await status({ environmentId: id, input: {} }) })),
-    ).then((responses) => {
-      if (cancelled) return;
-      const available = responses.flatMap(({ id, result }) =>
-        result._tag === "Success" ? [{ id, status: result.value }] : [],
-      );
-      const organizer =
-        available.find((a) => a.status.state === "ready") ??
-        available.find((a) => a.status.state === "paused");
-      const fallback: WorkstreamStatus = {
-        state: "unconfigured",
-        selection: null,
-        model: null,
-        unavailableUntil: null,
-        placements: [],
-        accounts: [],
-      };
-      const cached = WORKSTREAM_MODELS.flatMap((choice) =>
-        [...providers.values()].flatMap((list) =>
-          list
-            .filter(
-              (p) =>
-                p.driver === choice.driver &&
-                p.enabled &&
-                p.installed &&
-                p.auth.status !== "unauthenticated" &&
-                p.supportsTextGeneration !== false,
-            )
-            .map((p) => ({
-              state: "paused" as const,
-              selection: { instanceId: p.instanceId, model: choice.model },
-              model: choice.label,
-              unavailableUntil: null,
-              accounts: [],
-              placements: [],
-            })),
-        ),
-      )[0];
-      useWorkstreamState.setState((s) => ({
-        organizer: organizer?.id ?? null,
-        status:
-          organizer?.status ??
-          (available.length
-            ? fallback
-            : s.status && s.status.state !== "unconfigured"
-              ? { ...s.status, state: "paused" }
-              : (cached ?? fallback)),
-        accounts: available.length
-          ? [...new Set(available.flatMap((a) => a.status.accounts))]
-          : s.accounts,
-      }));
-    });
+    let generation = 0;
+    const refresh = () => {
+      const request = ++generation;
+      void Promise.all(
+        ids.map(async (id) => ({ id, result: await status({ environmentId: id, input: {} }) })),
+      ).then((responses) => {
+        if (cancelled || request !== generation) return;
+        const available = responses.flatMap(({ id, result }) =>
+          result._tag === "Success" ? [{ id, status: result.value }] : [],
+        );
+        const organizer = chooseOrganizer(available, permitted);
+        const fallback: WorkstreamStatus = {
+          state: "unconfigured",
+          selection: null,
+          model: null,
+          unavailableUntil: null,
+          placements: [],
+          accounts: [],
+        };
+        useWorkstreamState.setState({
+          organizer: organizer?.id ?? null,
+          status: organizer?.status ?? fallback,
+          accounts: [...new Set(available.flatMap((m) => m.status.accounts))],
+        });
+      });
+    };
+    const unsubscribe = registry.subscribe(
+      environmentPresentations.providersByEnvironmentAtom,
+      refresh,
+    );
+    refresh();
     return () => {
       cancelled = true;
+      unsubscribe();
     };
-  }, [data.enabled, ids, primary, providers, status]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bounded reads fill only missing evidence and changed message digests, outside shell sync
+  }, [data.enabled, ids, permitted, registry, status]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only changed shells need bounded evidence and digest reads; successful chunks retain coverage
   useEffect(() => {
     if (!data.enabled) return;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      void Promise.all(
-        ids.map(async (id) => {
-          const threads = data.threads.filter((t) => t.environmentId === id && !t.excluded);
-          const known = evidenceCovered.current.get(id);
-          if (threads.some((t) => !known?.has(t.threadId))) {
-            const result = await readEvidence({ environmentId: id, input: {} });
-            if (!cancelled && result._tag === "Success") {
-              evidenceCovered.current.set(id, new Set(threads.map((t) => t.threadId)));
-              useWorkstreamState.setState((s) => ({
-                evidence: [...s.evidence.filter((e) => e.environmentId !== id), ...result.value],
-              }));
+    const signatures = new Map(
+      data.shells.map((t) => [
+        threadKey({ environmentId: t.environmentId, threadId: t.id }),
+        `${t.title}:${t.latestUserAuthoredMessageAt ?? t.latestUserMessageAt}:${t.latestRun?.completedAt}:${t.latestRun?.status}:${t.source.pendingRuntimeRequest?.id}:${t.source.pendingRuntimeRequest?.kind}:${t.hasActionableProposedPlan}:${t.settledAt}`,
+      ]),
+    );
+    for (const id of ids) {
+      if (reading.current.has(id)) continue;
+      const threads = data.threads.filter((t) => t.environmentId === id && !t.excluded);
+      const changedEvidence = threads.filter(
+        (t) => evidenceCovered.current.get(threadKey(t)) !== signatures.get(threadKey(t)),
+      );
+      const changedDigests = threads.filter(
+        (t) => digestCovered.current.get(threadKey(t)) !== signatures.get(threadKey(t)),
+      );
+      if (!changedEvidence.length && !changedDigests.length) continue;
+      reading.current.add(id);
+      void (async () => {
+        if (changedEvidence.length && data.now >= (retryAt.current.get(`e:${id}`) ?? 0)) {
+          for (const chunk of chunks(changedEvidence)) {
+            const result = await readEvidence({
+              environmentId: id,
+              input: { threadIds: chunk.map((t) => t.threadId) },
+            });
+            if (result._tag !== "Success") {
+              retryAt.current.set(`e:${id}`, Date.now() + 300_000);
+              break;
             }
-          }
-          const signatures = new Map(
-            data.shells.map((t) => [
-              threadKey({ environmentId: t.environmentId, threadId: t.id }),
-              `${t.latestUserAuthoredMessageAt ?? t.latestUserMessageAt}:${t.latestRun?.completedAt}:${t.latestRun?.status}`,
-            ]),
-          );
-          const changed = threads.filter(
-            (t) => digestCovered.current.get(threadKey(t)) !== signatures.get(threadKey(t)),
-          );
-          if (!changed.length) return;
-          const result = await digest({
-            environmentId: id,
-            input: { threadIds: changed.map((t) => t.threadId) },
-          });
-          if (!cancelled && result._tag === "Success") {
-            for (const t of changed)
-              digestCovered.current.set(threadKey(t), signatures.get(threadKey(t)) ?? "");
-            const keys = new Set(result.value.map(threadKey));
+            for (const t of chunk)
+              evidenceCovered.current.set(threadKey(t), signatures.get(threadKey(t)) ?? "");
+            const keys = new Set(chunk.map(threadKey));
             useWorkstreamState.setState((s) => ({
-              digests: [...s.digests.filter((d) => !keys.has(threadKey(d))), ...result.value],
+              evidence: [...s.evidence.filter((e) => !keys.has(threadKey(e))), ...result.value],
             }));
           }
-        }),
-      );
-    }, 1000);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [data.enabled, ids, readEvidence, digest, data.shells, data.threads]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- live activity schedules model placement and brief requests, with server-side duplicate refusal
+        }
+        if (changedDigests.length && data.now >= (retryAt.current.get(`d:${id}`) ?? 0)) {
+          const succeeded = await readDigestChunks(
+            changedDigests,
+            async (chunk) => {
+              const result = await digest({
+                environmentId: id,
+                input: { threadIds: chunk.map((t) => t.threadId) },
+              });
+              return result._tag === "Success"
+                ? { ok: true as const, value: result.value }
+                : { ok: false as const };
+            },
+            (chunk, value) => {
+              for (const t of chunk)
+                digestCovered.current.set(threadKey(t), signatures.get(threadKey(t)) ?? "");
+              const keys = new Set(chunk.map(threadKey));
+              useWorkstreamState.setState((s) => ({
+                digests: [...s.digests.filter((d) => !keys.has(threadKey(d))), ...value],
+                digestMachines: new Map(s.digestMachines).set(id, "ready"),
+                digestMissing: new Set([
+                  ...[...s.digestMissing].filter((k) => !keys.has(k)),
+                  ...[...keys].filter((k) => !value.some((d) => threadKey(d) === k)),
+                ]),
+              }));
+            },
+          );
+          if (!succeeded) {
+            retryAt.current.set(`d:${id}`, Date.now() + 300_000);
+            useWorkstreamState.setState((s) => ({
+              digestMachines: new Map(s.digestMachines).set(id, "failed"),
+            }));
+          }
+        }
+      })().finally(() => reading.current.delete(id));
+    }
+  }, [data.enabled, ids, data.shells, data.threads, data.now, readEvidence, digest]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- live activity schedules placement and briefs with persistent server duplicate refusal
   useEffect(() => {
     if (
       !data.enabled ||
       !data.organizer ||
-      data.status?.state === "unconfigured" ||
-      data.status === null
+      !permitted.has(data.organizer) ||
+      !data.status ||
+      data.status.state === "unconfigured" ||
+      running.current
     )
       return;
-    if (running.current) return;
     running.current = true;
     const now = data.now;
     const seen = observed.current;
     const placementSignature = data.threads
-      .filter((t) => !t.excluded && !t.scheduled && readWorkstreamTag(t.tags) === undefined)
-      .map((t) => `${threadKey(t)}:${t.finished}`)
+      .filter((t) => placementEligible(t, now) && readWorkstreamTag(t.tags) === undefined)
+      .map((t) => threadKey(t))
       .sort()
-      .join("\n");
-    const previous = seen.get("@placement");
-    if (!previous || previous.signature !== placementSignature)
-      seen.set("@placement", { signature: placementSignature, at: now });
-    const due = placementDue(true, now, seen.get("@placement")!.at);
+      .join(";");
+    if (seen.get("placement-run")?.signature !== placementSignature)
+      seen.set("placement-run", { signature: placementSignature, at: now });
+    const nameSet = JSON.stringify(workstreamNames(data.threads));
     const remembered = new Map(data.status.placements.map((p) => [threadKey(p), p]));
     const candidates = data.threads.filter((t) =>
-      shouldPlace(t, remembered.get(threadKey(t)), now),
+      shouldPlace(t, remembered.get(threadKey(t)), now, nameSet),
     );
-    const organizer: EnvironmentId = data.organizer;
+    const rules = placementPrepass(data.threads, data.accounts, now).filter((r) =>
+      placementEligible(r.thread, now),
+    );
+    const organizer = data.organizer;
     const run = async () => {
       if (
-        due &&
-        (candidates.length || placementPrepass(data.threads, data.accounts).length) &&
-        (data.digests.length || placementPrepass(data.threads, data.accounts).length)
+        placementDue(true, now, seen.get("placement-run")!.at) &&
+        (candidates.length || rules.length)
       ) {
+        const eligibleKeys = new Set(
+          data.threads.filter((t) => placementEligible(t, now)).map(threadKey),
+        );
         const result = await place({
           environmentId: organizer,
-          input: { threads: data.threads, accounts: data.accounts, digests: data.digests },
+          input: {
+            threads: data.threads,
+            accounts: data.accounts,
+            digests: data.digests.filter((d) => eligibleKeys.has(threadKey(d))),
+          },
         });
         if (!getClientSettings().workstreamsEnabled) return;
         if (result._tag === "Success") {
@@ -205,79 +233,85 @@ export function WorkstreamEngine() {
       }
       for (const w of data.workstreams) {
         if (!getClientSettings().workstreamsEnabled) return;
-        if (!(w.name in data.briefs)) {
+        const current = useWorkstreamState.getState();
+        if (!Object.hasOwn(current.briefs, w.name)) {
           const result = await readBrief({ environmentId: organizer, input: { name: w.name } });
           if (result._tag === "Success")
             useWorkstreamState.setState((s) => ({
-              briefs: { ...s.briefs, [w.name]: result.value },
+              briefs: dictionary(s.briefs, { [w.name]: result.value }),
             }));
           continue;
         }
-        if (data.status?.state !== "ready") continue;
+        if (
+          data.status?.state !== "ready" ||
+          now - (current.briefAttempts.get(w.name) ?? 0) < 600_000
+        )
+          continue;
         const newest = w.threads
           .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
           .slice(0, 12);
-        if (newest.some((t) => !data.digests.some((d) => threadKey(d) === threadKey(t)))) continue;
+        if (
+          newest.some(
+            (t) =>
+              ids.includes(t.environmentId) &&
+              current.digestMachines.get(t.environmentId) !== "failed" &&
+              !current.digestMissing.has(threadKey(t)) &&
+              !current.digests.some((d) => threadKey(d) === threadKey(t)),
+          )
+        )
+          continue;
         const activity = coveredActivity(w.threads, w.prs);
+        const key = `brief:${w.name}`;
         const signature = JSON.stringify(activity);
-        if (seen.get(w.name)?.signature !== signature) seen.set(w.name, { signature, at: now });
+        if (seen.get(key)?.signature !== signature) seen.set(key, { signature, at: now });
         if (
           !briefTrigger({
             enabled: true,
             name: w.name,
             settled: w.section === "settled",
-            brief: data.briefs[w.name] ?? null,
+            brief: current.briefs[w.name] ?? null,
             activity,
             now,
-            changedAt: seen.get(w.name)!.at,
+            changedAt: seen.get(key)!.at,
           })
         )
           continue;
+        useWorkstreamState.setState((s) => ({
+          briefAttempts: new Map(s.briefAttempts).set(w.name, now),
+        }));
+        const available = newest.filter(
+          (t) =>
+            ids.includes(t.environmentId) &&
+            current.digestMachines.get(t.environmentId) === "ready",
+        );
+        const digests = available.flatMap((t) =>
+          current.digests.filter((d) => threadKey(d) === threadKey(t)),
+        );
         const result = await writeBrief({
           environmentId: organizer,
           input: {
             name: w.name,
             activity,
-            digests: w.threads
-              .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-              .slice(0, 12)
-              .flatMap((t) => {
-                const d = data.digests.find((d) => threadKey(d) === threadKey(t));
-                return d ? [d] : [];
-              }),
+            digests,
             prs: w.prs,
             refresh: false,
+            unavailable: newest
+              .filter((t) => !digests.some((d) => threadKey(d) === threadKey(t)))
+              .map((t) => ({
+                environmentId: t.environmentId,
+                threadId: t.threadId,
+                title: t.title,
+              })),
           },
         });
-        useWorkstreamState.setState((s) => ({
-          briefs: result._tag === "Success" ? { ...s.briefs, [w.name]: result.value } : s.briefs,
-          briefErrors: { ...s.briefErrors, [w.name]: result._tag !== "Success" },
-        }));
+        useWorkstreamState.setState((s) =>
+          briefWriteState(w.name, result._tag === "Success" ? result.value : null, s),
+        );
       }
     };
-    void run().then(
-      () => {
-        running.current = false;
-      },
-      () => {
-        running.current = false;
-      },
-    );
-  }, [
-    data.enabled,
-    data.organizer,
-    data.status,
-    data.now,
-    data.threads,
-    data.accounts,
-    data.digests,
-    data.workstreams,
-    data.briefs,
-    place,
-    move,
-    status,
-    readBrief,
-    writeBrief,
-  ]);
+    void run().finally(() => {
+      running.current = false;
+    });
+  }, [data, ids, permitted, place, move, status, readBrief, writeBrief]);
   return null;
 }

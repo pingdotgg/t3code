@@ -1,3 +1,8 @@
+import { useWorkstreamAvailability } from "./availability";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { useConnectedEnvironmentIds } from "../../state/environments";
+import { briefWriteState } from "./engineHelpers";
+import { RelativeAge } from "./RelativeAge";
 import { useEffect, useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 import {
@@ -17,20 +22,31 @@ import { Panel } from "./Page";
 export function WorkstreamBrief({ workstream }: { workstream: Workstream }) {
   const data = useWorkstreams();
   const gt = useGT();
+  const ids = useConnectedEnvironmentIds();
+  const availability = useWorkstreamAvailability(
+    data.organizer ?? workstream.threads[0]!.environmentId,
+  );
   const write = useAtomCommand(commands.briefWrite, { reportFailure: false });
   const [busy, setBusy] = useState(false);
   const attempted = useRef(false);
   const brief = data.briefs[workstream.name];
   const activity = coveredActivity(workstream.threads, workstream.prs);
-  const refresh = async (manual: boolean) => {
+  const refresh = useStableCallback(async (manual: boolean) => {
     if (
       !getClientSettings().workstreamsEnabled ||
       workstream.section === "settled" ||
       !data.organizer ||
       data.status?.state !== "ready" ||
-      busy
+      busy ||
+      !availability.canOperate ||
+      (!manual &&
+        Date.now() - (useWorkstreamState.getState().briefAttempts.get(workstream.name) ?? 0) <
+          600_000)
     )
       return;
+    useWorkstreamState.setState((s) => ({
+      briefAttempts: new Map(s.briefAttempts).set(workstream.name, Date.now()),
+    }));
     setBusy(true);
     const newest = workstream.threads
       .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -41,33 +57,45 @@ export function WorkstreamBrief({ workstream }: { workstream: Workstream }) {
         name: workstream.name,
         activity,
         digests: newest.flatMap((t) => {
-          const d = data.digests.find((d) => threadKey(d) === threadKey(t));
+          const d =
+            ids.includes(t.environmentId) && data.digestMachines.get(t.environmentId) === "ready"
+              ? data.digests.find((d) => threadKey(d) === threadKey(t))
+              : undefined;
           return d ? [d] : [];
         }),
         prs: workstream.prs,
         refresh: manual,
         unavailable: newest
-          .filter((t) => !data.digests.some((d) => threadKey(d) === threadKey(t)))
+          .filter(
+            (t) =>
+              !ids.includes(t.environmentId) ||
+              data.digestMachines.get(t.environmentId) !== "ready" ||
+              !data.digests.some((d) => threadKey(d) === threadKey(t)),
+          )
           .map((t) => ({ environmentId: t.environmentId, threadId: t.threadId, title: t.title })),
       },
     });
-    useWorkstreamState.setState((s) => ({
-      briefs:
-        result._tag === "Success" ? { ...s.briefs, [workstream.name]: result.value } : s.briefs,
-      briefErrors: { ...s.briefErrors, [workstream.name]: result._tag !== "Success" },
-    }));
+    useWorkstreamState.setState((s) =>
+      briefWriteState(workstream.name, result._tag === "Success" ? result.value : null, s),
+    );
     setBusy(false);
-  };
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- first page open requests a missing brief after bounded digest context arrives
   useEffect(() => {
     if (
       attempted.current ||
-      brief !== null ||
+      (brief !== null && brief?.writtenAt !== 0) ||
       !data.organizer ||
       workstream.threads
         .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .slice(0, 12)
-        .some((t) => !data.digests.some((d) => threadKey(d) === threadKey(t))) ||
+        .some(
+          (t) =>
+            ids.includes(t.environmentId) &&
+            data.digestMachines.get(t.environmentId) !== "failed" &&
+            !data.digestMissing.has(threadKey(t)) &&
+            !data.digests.some((d) => threadKey(d) === threadKey(t)),
+        ) ||
       data.status?.state !== "ready" ||
       workstream.section === "settled"
     )
@@ -78,7 +106,10 @@ export function WorkstreamBrief({ workstream }: { workstream: Workstream }) {
     brief,
     data.organizer,
     data.digests,
+    data.digestMachines,
+    data.digestMissing,
     data.status?.state,
+    ids,
     workstream.threads,
     workstream.section,
     refresh,
@@ -93,7 +124,7 @@ export function WorkstreamBrief({ workstream }: { workstream: Workstream }) {
             <p className="text-sm text-muted-foreground">{brief.where}</p>
             <p className="text-sm text-muted-foreground">{gt`Then: ${{ next: brief.nextStep }}`}</p>
             <p className="text-xs text-muted-foreground">
-              {brief.model} · {new Date(brief.writtenAt).toLocaleString()}
+              {brief.model} · <RelativeAge time={brief.writtenAt} />
               {!sameActivity(brief.activity, activity) ? ` · ${gt`Updated since`}` : ""}
             </p>
             <div className="space-y-2">
@@ -140,10 +171,18 @@ export function WorkstreamBrief({ workstream }: { workstream: Workstream }) {
             <T>Couldn't refresh · Retry</T>
           </p>
         ) : null}
+        {availability.reason ? (
+          <p className="text-xs text-muted-foreground">{availability.reason}</p>
+        ) : null}
         <Button
           variant="outline"
           size="sm"
-          disabled={busy || data.status?.state !== "ready" || workstream.section === "settled"}
+          disabled={
+            busy ||
+            !availability.canOperate ||
+            data.status?.state !== "ready" ||
+            workstream.section === "settled"
+          }
           onClick={() => {
             void refresh(true);
           }}

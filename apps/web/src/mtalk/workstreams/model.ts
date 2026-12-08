@@ -43,6 +43,7 @@ export function workstreamThread(
   const d = digests.find((d) => threadKey(d) === threadKey(ref));
   const project = projects.find((p) => p.environmentId === t.environmentId && p.id === t.projectId);
   const waiting =
+    t.source.pendingRuntimeRequest?.kind === "auth_refresh" ||
     t.hasPendingUserInput ||
     t.hasPendingApprovals ||
     t.hasActionableProposedPlan ||

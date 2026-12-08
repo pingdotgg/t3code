@@ -13,6 +13,8 @@ export {
   ruleLinks,
   placementPrepass,
   shouldPlace,
+  placementEligible,
+  workstreamNames,
   placementDue,
 } from "@t3tools/shared/mtalk/workstreamPlacement";
 import {
@@ -40,17 +42,19 @@ export function prTone(p: ThreadPullRequestLink, threads: readonly WorkstreamThr
   )
     return "you";
   if (
-    s?.reviewDecision === "changes-requested" ||
-    s?.checksState === "failing" ||
-    s?.mergeability === "conflicting" ||
-    s?.rebaseRequired ||
-    threads.some((t) => threadTone(t) === "blocked")
+    s?.state === "open" &&
+    (s.reviewDecision === "changes-requested" ||
+      s?.checksState === "failing" ||
+      s?.mergeability === "conflicting" ||
+      s?.rebaseRequired ||
+      threads.some((t) => threadTone(t) === "blocked"))
   )
     return "blocked";
   if (
-    threads.some((t) => t.working && !t.snoozed) ||
-    (s?.checksState === "pending" &&
-      threads.some((t) => visiblePrs(t).some((q) => prKey(q) === prKey(p) && q.watch)))
+    s?.state === "open" &&
+    (threads.some((t) => t.working && !t.snoozed) ||
+      (s?.checksState === "pending" &&
+        threads.some((t) => visiblePrs(t).some((q) => prKey(q) === prKey(p) && q.watch))))
   )
     return "moving";
   return s && s.state !== "open" && threads.every((t) => t.settledAt) ? "done" : "idle";
@@ -60,6 +64,25 @@ export function threadStep(t: WorkstreamThread) {
   if (t.stepHint === "full-send" || t.worktreePath) return 3;
   if (t.plan || t.stepHint === "architect") return 2;
   return t.stepHint === "dive" ? 1 : 0;
+}
+function informativePrs(links: readonly ThreadPullRequestLink[]) {
+  const byPr = new Map<string, ThreadPullRequestLink>();
+  for (const p of links) {
+    const prior = byPr.get(prKey(p));
+    const a = prior?.snapshot,
+      b = p.snapshot;
+    if (
+      !prior ||
+      (!a && b) ||
+      (a &&
+        b &&
+        ((a.state === "open" && b.state !== "open") ||
+          (a.state === b.state &&
+            Date.parse(b.updatedAt ?? b.syncedAt) > Date.parse(a.updatedAt ?? a.syncedAt))))
+    )
+      byPr.set(prKey(p), p);
+  }
+  return [...byPr.values()];
 }
 export function groupWorkstreams(
   threads: readonly WorkstreamThread[],
@@ -81,14 +104,9 @@ export function groupWorkstreams(
   }
   const workstreams = [...groups]
     .map(([name, members]) => {
-      const prs = [
-        ...new Map(
-          members
-            .flatMap(visiblePrs)
-            .filter((p) => p.snapshot === null || ownedPr(p, accounts))
-            .map((p) => [prKey(p), p]),
-        ).values(),
-      ];
+      const prs = informativePrs(members.flatMap(visiblePrs)).filter(
+        (p) => !p.snapshot || ownedPr(p, accounts),
+      );
       const automation = threads.filter(
         (t) =>
           t.scheduled &&
@@ -108,7 +126,10 @@ export function groupWorkstreams(
               pr: p,
               threads: linked,
               step: p.snapshot!.state === "merged" ? 5 : p.snapshot!.isDraft ? 3 : 4,
-              tone: prTone(p, linked),
+              tone: prTone(
+                p,
+                linked.filter((t) => !t.scheduled),
+              ),
             };
           }),
         ...members
@@ -235,22 +256,16 @@ export function unattendedPrs(threads: readonly WorkstreamThread[], accounts: re
       .filter((p) => p.watch)
       .map(prKey),
   );
-  return [
-    ...new Map(
-      threads
-        .filter((t) => !t.excluded && !t.scheduled)
-        .flatMap(visiblePrs)
-        .filter(
-          (p) =>
-            ownedPr(p, accounts) &&
-            p.snapshot?.state === "open" &&
-            !watched.has(prKey(p)) &&
-            (p.snapshot.reviewDecision === "changes-requested" ||
-              p.snapshot.checksState === "failing" ||
-              p.snapshot.mergeability === "conflicting" ||
-              p.snapshot.rebaseRequired),
-        )
-        .map((p) => [prKey(p), p]),
-    ).values(),
-  ];
+  return informativePrs(
+    threads.filter((t) => !t.excluded && !t.scheduled).flatMap(visiblePrs),
+  ).filter(
+    (p) =>
+      ownedPr(p, accounts) &&
+      p.snapshot?.state === "open" &&
+      !watched.has(prKey(p)) &&
+      (p.snapshot.reviewDecision === "changes-requested" ||
+        p.snapshot.checksState === "failing" ||
+        p.snapshot.mergeability === "conflicting" ||
+        p.snapshot.rebaseRequired),
+  );
 }

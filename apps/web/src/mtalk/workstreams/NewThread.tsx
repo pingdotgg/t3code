@@ -1,3 +1,4 @@
+import { dictionary } from "./dictionary";
 import { useState } from "react";
 import { T, useGT } from "gt-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -5,6 +6,7 @@ import type { Workstream } from "@t3tools/client-runtime/mtalk/workstreams";
 import { useQuietThreadShell } from "../../state/entities";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useProjects } from "../../state/entities";
+import { useEnvironments } from "../../state/environments";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
@@ -35,6 +37,7 @@ export function NewWorkstreamThread({
   close: () => void;
 }) {
   const projects = useProjects();
+  const environments = useEnvironments();
   const ids = useConnectedEnvironmentIds();
   const gt = useGT();
   const permitted = useEnvironmentsWithScope(
@@ -55,6 +58,7 @@ export function NewWorkstreamThread({
   const [selected, setSelected] = useState(
     preferred ? `${preferred.environmentId}:${preferred.id}` : "",
   );
+  const selectedProject = available.find((p) => `${p.environmentId}:${p.id}` === selected);
   const [busy, setBusy] = useState(false);
   const create = useNewThreadHandler();
   const start = async () => {
@@ -69,14 +73,13 @@ export function NewWorkstreamThread({
     const name = workstream.name;
     if (draft && name) {
       useWorkstreamDrafts.setState((s) => ({
-        assignments: {
-          ...s.assignments,
+        assignments: dictionary(s.assignments, {
           [draft.draftId]: {
             environmentId: p.environmentId,
             threadId: draft.threadId,
             name,
           },
-        },
+        }),
       }));
     }
     if (draft) close();
@@ -96,6 +99,13 @@ export function NewWorkstreamThread({
           <T>The draft joins the workstream when you send its first message.</T>
         </DialogDescription>
         <div className="py-4">
+          {!available.length ? (
+            <p className="text-xs text-muted-foreground">
+              {ids.length
+                ? gt`This connection cannot change threads.`
+                : gt`This machine is offline.`}
+            </p>
+          ) : null}
           <Select
             value={selected}
             onValueChange={(v) => {
@@ -103,12 +113,20 @@ export function NewWorkstreamThread({
             }}
           >
             <SelectTrigger aria-label={gt`Machine and project`}>
-              <SelectValue />
+              <SelectValue>
+                {selectedProject?.title} ·{" "}
+                {(selectedProject
+                  ? environments.presentationById.get(selectedProject.environmentId)?.entry.target
+                      .label
+                  : undefined) ?? gt`Unknown machine`}
+              </SelectValue>
             </SelectTrigger>
             <SelectPopup>
               {available.map((p) => (
                 <SelectItem key={`${p.environmentId}:${p.id}`} value={`${p.environmentId}:${p.id}`}>
-                  {p.title} · {p.environmentId}
+                  {p.title} ·{" "}
+                  {environments.presentationById.get(p.environmentId)?.entry.target.label ??
+                    gt`Unknown machine`}
                 </SelectItem>
               ))}
             </SelectPopup>

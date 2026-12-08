@@ -16,6 +16,7 @@ export function stepHint(text: string): WorkstreamEvidence["stepHint"] {
 }
 export const readEvidence = Effect.fn("WorkstreamEvidence.read")(function* (
   environmentId: EnvironmentId,
+  threadIds?: readonly ThreadId[],
 ) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{
@@ -34,7 +35,7 @@ export const readEvidence = Effect.fn("WorkstreamEvidence.read")(function* (
       json_extract(t.payload_json, '$.lineage.sideChat') AS side_chat,
       json_extract(t.payload_json, '$.lineage.rootThreadId') AS root,
       (SELECT json_object('sender', json_extract(m.payload_json,'$.senderThreadId'), 'linked', json_extract(m.payload_json,'$.linkedSender'), 'scheduled', json_extract(m.payload_json,'$.scheduledTaskId')) FROM orchestration_v2_projection_messages m WHERE m.thread_id=t.thread_id AND m.role='user' ORDER BY m.created_at, m.message_id LIMIT 1) AS first,
-      (SELECT group_concat(text, ' ') FROM (SELECT substr(json_extract(m.payload_json,'$.text'),1,800) AS text FROM orchestration_v2_projection_messages m WHERE m.thread_id=t.thread_id AND m.role='user' AND json_extract(m.payload_json,'$.createdBy')='user' ORDER BY m.created_at DESC LIMIT 8)) AS hints
+      (SELECT group_concat(text, ' ') FROM (SELECT substr(json_extract(m.payload_json,'$.text'),1,800) AS text FROM orchestration_v2_projection_messages m WHERE m.thread_id=t.thread_id ${threadIds ? sql`AND ${sql.in("t.thread_id", threadIds)}` : sql``} AND m.role='user' AND json_extract(m.payload_json,'$.createdBy')='user' ORDER BY m.created_at DESC LIMIT 8)) AS hints
     FROM orchestration_v2_projection_threads t WHERE t.deleted_at IS NULL
   `.pipe(Effect.mapError((cause) => new WorkstreamError({ stage: "evidence", cause })));
   const byId = new Map(rows.map((r) => [r.thread_id, r]));
@@ -50,7 +51,11 @@ export const readEvidence = Effect.fn("WorkstreamEvidence.read")(function* (
     return id;
   };
   return rows
-    .filter((r) => !r.parent || r.relationship === "fork")
+    .filter(
+      (r) =>
+        (!threadIds || threadIds.some((id) => id === r.thread_id)) &&
+        (!r.parent || r.relationship === "fork"),
+    )
     .map((r): WorkstreamEvidence => {
       const first = JSON.parse(r.first ?? "{}") as {
         sender?: string;
@@ -88,7 +93,8 @@ export const readDigests = Effect.fn("WorkstreamEvidence.digest")(function* (
     Effect.gen(function* () {
       const titles = yield* sql<{
         title: string;
-      }>`SELECT title FROM orchestration_v2_projection_threads WHERE thread_id=${threadId} AND deleted_at IS NULL`;
+        settled_at: string | null;
+      }>`SELECT title,json_extract(payload_json,'$.settledAt') AS settled_at FROM orchestration_v2_projection_threads WHERE thread_id=${threadId} AND deleted_at IS NULL`;
       if (!titles[0]) return [];
       const counts = yield* sql<{ owners: number; assistants: number }>`
       SELECT COALESCE(SUM(role='user' AND json_extract(payload_json,'$.createdBy')='user'),0) AS owners,
@@ -106,9 +112,32 @@ export const readDigests = Effect.fn("WorkstreamEvidence.digest")(function* (
       const latest = yield* sql<{
         message_id: string;
       }>`SELECT message_id FROM orchestration_v2_projection_messages m WHERE thread_id=${threadId} AND ((role='user' AND json_extract(payload_json,'$.createdBy')='user') OR (role='assistant' AND streaming=0 AND (run_id IS NULL OR EXISTS(SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.run_id=m.run_id AND r.status='completed')))) ORDER BY created_at DESC,message_id DESC LIMIT 1`;
+      const runs = yield* sql<{
+        status: string;
+      }>`SELECT status FROM orchestration_v2_projection_runs WHERE thread_id=${threadId} ORDER BY ordinal DESC LIMIT 1`;
+      const requests = yield* sql<{
+        kind: string;
+      }>`SELECT json_extract(payload_json,'$.kind') AS kind FROM orchestration_v2_projection_runtime_requests WHERE thread_id=${threadId} AND status='pending' LIMIT 1`;
+      const plans = yield* sql<{
+        active: number;
+      }>`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_plans WHERE thread_id=${threadId} AND kind='proposed_plan' AND status='active') AS active`;
+      const request = requests[0]?.kind;
+      const state =
+        request === "user_input"
+          ? "waiting on question"
+          : request === "auth_refresh"
+            ? "waiting on authentication"
+            : request
+              ? "waiting on approval"
+              : plans[0]?.active
+                ? "waiting on plan"
+                : titles[0].settled_at
+                  ? "settled"
+                  : (runs[0]?.status ?? "idle");
       const digest: WorkstreamDigest = {
         environmentId,
         threadId,
+        state,
         title: titles[0].title,
         messageCount: (counts[0]?.owners ?? 0) + (counts[0]?.assistants ?? 0),
         latestMessageId: latest[0]?.message_id ?? "",

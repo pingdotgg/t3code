@@ -27,7 +27,7 @@ export function cheapModelStatus(
         !p.installed ||
         p.auth.status === "unauthenticated" ||
         !isProviderTextGenerationCapable(p) ||
-        p.models.find((m) => m.slug === choice.model)?.supportsTextGeneration === false
+        !p.models.some((m) => m.slug === choice.model && m.supportsTextGeneration !== false)
       )
         continue;
       const window = exhaustedUsageWindow(p, now, choice.model);

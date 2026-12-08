@@ -1,3 +1,6 @@
+import { dictionary } from "./dictionary";
+import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
+import { useEnvironments } from "../../state/environments";
 import { useState } from "react";
 import { T, useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
@@ -16,7 +19,7 @@ import {
 } from "../../state/entities";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { readEnvironmentScope } from "../../state/session";
+import { useEnvironmentsWithScope, readEnvironmentScope } from "../../state/session";
 import { readEnvironment } from "../../state/environments";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
@@ -111,6 +114,9 @@ function ComposerTarget({
 }) {
   const drafts = useWorkstreamDrafts();
   const gt = useGT();
+  const environments = useEnvironments();
+  const label = (id: WorkstreamThread["environmentId"]) =>
+    environments.presentationById.get(id)?.entry.target.label ?? gt`Unknown machine`;
   const ref = scopeThreadRef(thread.environmentId, thread.threadId);
   const shell = useQuietThreadShell(ref);
   const detail = useQuietThreadProjection(shell?.hasPendingUserInput ? ref : null);
@@ -146,7 +152,8 @@ function ComposerTarget({
     setError(result._tag !== "Success");
     if (result._tag === "Success")
       useWorkstreamDrafts.setState((s) => ({
-        text: s.text[workstream.name] === text ? { ...s.text, [workstream.name]: "" } : s.text,
+        text:
+          s.text[workstream.name] === text ? dictionary(s.text, { [workstream.name]: "" }) : s.text,
       }));
   };
   return (
@@ -158,17 +165,26 @@ function ComposerTarget({
             if (key === "@new") setNewThread(true);
             else if (key)
               useWorkstreamDrafts.setState((s) => ({
-                targets: { ...s.targets, [workstream.name]: key },
+                targets: dictionary(s.targets, { [workstream.name]: key }),
               }));
           }}
         >
           <SelectTrigger aria-label={gt`Message target`}>
-            <SelectValue />
+            <SelectValue>
+              {thread.title} · {a.label}
+            </SelectValue>
           </SelectTrigger>
           <SelectPopup>
             {workstream.threads.map((t) => (
-              <SelectItem key={threadKey(t)} value={threadKey(t)}>
-                {t.title} · {t.environmentId}
+              <SelectItem
+                key={threadKey(t)}
+                value={threadKey(t)}
+                disabled={
+                  environments.presentationById.get(t.environmentId)?.connection.phase !==
+                  "connected"
+                }
+              >
+                {t.title} · {label(t.environmentId)}
               </SelectItem>
             ))}
             <SelectItem value="@new">
@@ -184,7 +200,7 @@ function ComposerTarget({
           value={text}
           onChange={(e) =>
             useWorkstreamDrafts.setState((s) => ({
-              text: { ...s.text, [workstream.name]: e.target.value },
+              text: dictionary(s.text, { [workstream.name]: e.target.value }),
             }))
           }
         />
@@ -234,7 +250,15 @@ export function Moves({ threads, name }: { threads: readonly WorkstreamThread[];
   const gt = useGT();
   const data = useWorkstreams();
   const pending = threads.filter(
-    (t) => !t.snoozed && (t.waiting || t.reply || t.failed || t.interrupted),
+    (t) =>
+      !t.snoozed &&
+      (t.waiting ||
+        t.reply ||
+        t.failed ||
+        t.interrupted ||
+        (!t.settledAt &&
+          !t.working &&
+          t.pullRequests.every((p) => p.snapshot?.state === "merged"))),
   );
   return (
     <div className="space-y-3">
@@ -247,10 +271,16 @@ export function Moves({ threads, name }: { threads: readonly WorkstreamThread[];
             <p className="text-xs text-muted-foreground">
               {t.failed || t.interrupted
                 ? gt`Stopped mid-run`
-                : gt`Finished and waiting for your reply`}
+                : t.reply
+                  ? gt`Finished and waiting for your reply`
+                  : gt`Ready to settle`}
             </p>
             <blockquote className="border-l-2 pl-3 text-sm text-muted-foreground">
-              {data.digests.find((d) => threadKey(d) === threadKey(t))?.lastAssistant}
+              {searchableMessageSegments({
+                role: "assistant",
+                text: data.digests.find((d) => threadKey(d) === threadKey(t))?.lastAssistant ?? "",
+                streaming: false,
+              })?.join(" ")}
             </blockquote>
             {name ? (
               <Button
@@ -261,6 +291,7 @@ export function Moves({ threads, name }: { threads: readonly WorkstreamThread[];
                 <T>Reply…</T>
               </Button>
             ) : null}
+            <ThreadControls thread={t} {...(name ? { name } : {})} />
             <ThreadLink thread={t}>
               <T>Open thread</T>
             </ThreadLink>
@@ -406,7 +437,10 @@ export function AskWorkstream({ workstream }: { workstream: Workstream }) {
   const projects = useProjects();
   const navigate = useNavigate();
   const gt = useGT();
-  const candidates = workstream.threads.filter((t) => ids.includes(t.environmentId));
+  const permitted = useEnvironmentsWithScope(workstream.threads, AuthOrchestrationOperateScope);
+  const candidates = workstream.threads.filter(
+    (t) => ids.includes(t.environmentId) && permitted.has(t.environmentId),
+  );
   const counts = new Map(
     candidates.map((t) => [
       t.environmentId,
@@ -424,7 +458,11 @@ export function AskWorkstream({ workstream }: { workstream: Workstream }) {
   const unreachable = workstream.threads.filter(
     (t) => t.environmentId !== target.environmentId && !links.has(t.environmentId),
   );
-  const [question, setQuestion] = useState("");
+  const drafts = useWorkstreamDrafts();
+  const question = drafts.ask[workstream.name] ?? "";
+  const setQuestion = (text: string) =>
+    useWorkstreamDrafts.setState((s) => ({ ask: dictionary(s.ask, { [workstream.name]: text }) }));
+  const environments = useEnvironments();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -466,15 +504,15 @@ export function AskWorkstream({ workstream }: { workstream: Workstream }) {
       },
     });
     if (result._tag === "Success") {
+      setQuestion("");
       useWorkstreamDrafts.setState((s) => ({
-        assignments: {
-          ...s.assignments,
+        assignments: dictionary(s.assignments, {
           [threadKey({ environmentId: target.environmentId, threadId })]: {
             environmentId: target.environmentId,
             threadId,
             name: workstream.name,
           },
-        },
+        }),
       }));
       await navigate({
         to: "/$environmentId/$threadId",
@@ -523,7 +561,9 @@ export function AskWorkstream({ workstream }: { workstream: Workstream }) {
           <ul className="py-3 text-sm">
             {unreachable.map((t) => (
               <li key={threadKey(t)}>
-                {t.title} · {t.environmentId}
+                {t.title} ·{" "}
+                {environments.presentationById.get(t.environmentId)?.entry.target.label ??
+                  gt`Unknown machine`}
               </li>
             ))}
           </ul>

@@ -46,7 +46,10 @@ export function OrganizeDialog({
     }
     setBusy(true);
     setRetryName(target);
-    const missing = await move(failed ?? threads, target);
+    const missing = await move(
+      confirm && Object.is(target, retryName) ? (failed ?? threads) : threads,
+      target,
+    );
     setBusy(false);
     if (!missing.length) {
       if (rename && typeof target === "string") void go(target);
@@ -80,6 +83,7 @@ export function OrganizeDialog({
             onChange={(e) => {
               setName(e.target.value);
               setMerge(false);
+              setFailed(null);
             }}
             maxLength={61}
           />
@@ -89,13 +93,30 @@ export function OrganizeDialog({
             </p>
           ) : null}
           {similar ? (
-            <Button variant="outline" size="sm" onClick={() => setName(similar.name)}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setName(similar.name);
+                setFailed(null);
+                setMerge(false);
+              }}
+            >
               {similar.name}
             </Button>
           ) : null}
           <div className="flex flex-wrap gap-2">
             {data.workstreams.map((w) => (
-              <Button key={w.name} variant="outline" size="sm" onClick={() => setName(w.name)}>
+              <Button
+                key={w.name}
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setName(w.name);
+                  setFailed(null);
+                  setMerge(false);
+                }}
+              >
                 {w.name}
               </Button>
             ))}
@@ -123,15 +144,18 @@ export function OrganizeDialog({
           ) : null}
         </div>
         <DialogFooter>
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              void apply(null);
-            }}
-          >
-            <T>Remove from workstream</T>
-          </Button>
+          {!rename ? (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setFailed(null);
+                void apply(null);
+              }}
+            >
+              <T>Remove from workstream</T>
+            </Button>
+          ) : null}
           <Button
             variant="outline"
             disabled={busy}

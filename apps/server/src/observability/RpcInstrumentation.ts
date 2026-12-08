@@ -237,6 +237,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.mtalkWorkstreamsEvidence]: "fleet",
   [WS_METHODS.mtalkWorkstreamsDigest]: "fleet",
   [WS_METHODS.mtalkWorkstreamsStatus]: "fleet",
+  [WS_METHODS.mtalkWorkstreamsForget]: "fleet",
   [WS_METHODS.mtalkWorkstreamsPlace]: "fleet",
   [WS_METHODS.mtalkWorkstreamsBriefRead]: "fleet",
   [WS_METHODS.mtalkWorkstreamsBriefWrite]: "fleet",

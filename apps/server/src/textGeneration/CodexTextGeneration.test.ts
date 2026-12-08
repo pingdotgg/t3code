@@ -325,6 +325,44 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       ),
   );
 
+  it.effect("dispatches only the exact workstream model and refuses an unlisted model", () =>
+    withFakeCodexEnv(
+      {
+        output: '{"placements":[]}',
+        models: ["gpt-6-luna", "gpt-6-astra"],
+        requireArg: "--model gpt-6-luna",
+      },
+      (generator) =>
+        Effect.gen(function* () {
+          expect(
+            yield* generator.generateWorkstreamJson({
+              cwd: process.cwd(),
+              modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna"),
+              prompt: "Sort",
+              outputSchema: Schema.Struct({ placements: Schema.Array(Schema.Unknown) }),
+            }),
+          ).toEqual({ placements: [] });
+        }),
+    ),
+  );
+  it.effect("fails instead of substituting the available expensive model for workstreams", () =>
+    withFakeCodexEnv(
+      { output: '{"placements":[]}', models: ["gpt-6-astra"], requireArg: "--model gpt-6-astra" },
+      (generator) =>
+        Effect.gen(function* () {
+          const error = yield* Effect.flip(
+            generator.generateWorkstreamJson({
+              cwd: process.cwd(),
+              modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna"),
+              prompt: "Sort",
+              outputSchema: Schema.Struct({ placements: Schema.Array(Schema.Unknown) }),
+            }),
+          );
+          expect(error.detail).toBe("The requested workstream model is not available.");
+        }),
+    ),
+  );
+
   it.effect("drops the requested model's options when falling back to another model", () =>
     withFakeCodexEnv(
       {

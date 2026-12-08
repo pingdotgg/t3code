@@ -1,4 +1,8 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useClientSettings } from "../../hooks/useSettings";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
+import { RelativeAge } from "./RelativeAge";
+import { useWorkstreamState } from "./state";
+import { Link, useNavigate, useLocation } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { SquarePenIcon } from "lucide-react";
@@ -46,9 +50,10 @@ export function WorkstreamNull() {
 }
 export function WorkstreamAvailability() {
   const { status } = useWorkstreams();
+  const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const gt = useGT();
   return status?.state === "paused" ? (
-    <p className="p-3 text-xs text-muted-foreground">{gt`Sorting paused: ${{ model: status.model ?? "" }} is unavailable until ${{ time: status.unavailableUntil ? new Date(status.unavailableUntil).toLocaleString() : gt`it recovers` }}`}</p>
+    <p className="p-3 text-xs text-muted-foreground">{gt`Sorting paused: ${{ model: status.model ?? "" }} is unavailable until ${{ time: status.unavailableUntil ? formatUpcomingTimestamp(status.unavailableUntil, timestampFormat) : gt`it recovers` }}`}</p>
   ) : null;
 }
 export function WorkstreamSwitch() {
@@ -87,6 +92,7 @@ export function WorkstreamSwitch() {
 }
 export function WorkstreamSidebar({ onNewThread }: { onNewThread: () => void }) {
   const data = useWorkstreams();
+  const pathname = useLocation({ select: (l) => l.pathname });
   const [query, setQuery] = useState("");
   const gt = useGT();
   const { setOpenMobile } = useSidebarMobile();
@@ -151,14 +157,18 @@ export function WorkstreamSidebar({ onNewThread }: { onNewThread: () => void }) 
                   to="/workstreams/$workstream"
                   params={{ workstream: w.name }}
                   onClick={close}
-                  className="block rounded-md px-2 py-2 hover:bg-sidebar-row-hover"
+                  className="block rounded-md px-2 py-2 hover:bg-sidebar-row-hover data-[active=true]:bg-sidebar-row-active"
                   activeProps={{ className: "bg-sidebar-row-active" }}
+                  data-active={
+                    (!pathname.startsWith("/workstreams") && data.activeName === w.name) ||
+                    undefined
+                  }
                 >
                   <div className="flex items-center gap-2 text-sm">
                     <StateDot tone={w.tone} />
                     <span className="flex-1 truncate">{w.name}</span>
                     <span className="text-xs text-muted-foreground">
-                      {new Date(w.updatedAt).toLocaleDateString()}
+                      <RelativeAge time={w.updatedAt} />
                     </span>
                   </div>
                   <div className="truncate pl-4 text-xs text-muted-foreground">
@@ -189,6 +199,7 @@ export function useWorkstreamNavigation() {
   const navigate = useNavigate();
   return (name?: string) => {
     setSidebarView("workstreams");
+    useWorkstreamState.setState({ activeName: name ?? null });
     return name
       ? navigate({ to: "/workstreams/$workstream", params: { workstream: name } })
       : navigate({ to: "/workstreams" });

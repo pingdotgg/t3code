@@ -1,3 +1,4 @@
+import { clearWorkstreamDraftAssignment } from "../mtalk/workstreams/actionState";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -134,6 +135,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     } = useComposerDraftStore.getState();
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedPrompt = (draftId: DraftId) => {
+      clearWorkstreamDraftAssignment(draftId);
       if (options?.prompt === undefined) return;
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
       setPrompt(draftId, options.prompt);

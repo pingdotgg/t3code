@@ -12,7 +12,7 @@ export function useWorkstreamAvailability(environmentId: EnvironmentId) {
   const connected = environment?.connection.phase === "connected";
   return {
     canOperate: connected && permitted,
-    label: environment?.label ?? environmentId,
+    label: environment?.label ?? gt`Unknown machine`,
     reason: !connected
       ? gt`This machine is offline.`
       : !permitted

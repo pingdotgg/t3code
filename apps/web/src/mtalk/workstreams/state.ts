@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
 import { createWorkstreamCommands } from "@t3tools/client-runtime/mtalk/workstreamRpc";
 import type {
   EnvironmentId,
@@ -22,6 +24,10 @@ export const useWorkstreamState = create<{
     string,
     { environmentId: EnvironmentId; threadId: import("@t3tools/contracts").ThreadId; name: string }
   >;
+  digestMissing: ReadonlySet<string>;
+  digestMachines: ReadonlyMap<EnvironmentId, "ready" | "failed">;
+  briefAttempts: ReadonlyMap<string, number>;
+  activeName: string | null;
   now: number;
 }>(() => ({
   evidence: [],
@@ -29,9 +35,18 @@ export const useWorkstreamState = create<{
   accounts: [],
   organizer: null,
   status: null,
-  briefs: {},
-  briefErrors: {},
-  drafts: {},
-  pendingTags: {},
+  briefs: Object.create(null),
+  briefErrors: Object.create(null),
+  drafts: Object.create(null),
+  pendingTags: Object.create(null),
+  digestMissing: new Set(),
+  digestMachines: new Map(),
+  briefAttempts: new Map(),
+  activeName: null,
   now: Date.now(),
 }));
+
+export const pendingProjectionRead = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "workstreams:pending-projection",
+  tag: ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+});

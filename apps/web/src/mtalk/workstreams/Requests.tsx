@@ -1,10 +1,15 @@
-import { useState } from "react";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { pendingProjectionRead } from "./state";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { useEffect, useState } from "react";
 import { T, useGT } from "gt-react";
 import type {
   WorkstreamThread,
   ProviderApprovalDecision,
   RuntimeRequestId,
 } from "@t3tools/contracts";
+import { threadKey } from "@t3tools/client-runtime/mtalk/workstreams";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
@@ -23,7 +28,45 @@ import { useWorkstreamAvailability } from "./availability";
 export function PendingRequest({ thread }: { thread: WorkstreamThread }) {
   const ref = scopeThreadRef(thread.environmentId, thread.threadId);
   const shell = useQuietThreadShell(ref);
-  const detail = useQuietThreadProjection(ref);
+  const streamed = useQuietThreadProjection(ref);
+  const requestKey = `${threadKey(thread)}:${thread.pendingRequestId ?? ""}`;
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    projection: OrchestrationV2ThreadProjection;
+  } | null>(null);
+  const [timedOutKey, setTimedOutKey] = useState<string | null>(null);
+  const timedOut = timedOutKey === requestKey;
+  const read = useStableCallback(useAtomCommand(pendingProjectionRead, { reportFailure: false }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetch the pending question explicitly; a stalled detail stream must not leave an endless loader
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setTimedOutKey(requestKey);
+      controller.abort();
+    }, 10_000);
+    void read(
+      { environmentId: thread.environmentId, input: { threadId: thread.threadId } },
+      { signal: controller.signal },
+    ).then((result) => {
+      if (controller.signal.aborted) return;
+      clearTimeout(timer);
+      if (result._tag === "Success") setLoaded({ key: requestKey, projection: result.value });
+      else setTimedOutKey(requestKey);
+    });
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [thread.environmentId, thread.threadId, requestKey, read]);
+  const currentStream =
+    streamed &&
+    (!thread.pendingRequestId ||
+      streamed.projection.runtimeRequests.some(
+        (r) => r.id === thread.pendingRequestId && r.status === "pending",
+      ))
+      ? streamed
+      : null;
+  const detail = currentStream ?? (loaded?.key === requestKey ? loaded : null);
   const loadError = useThreadError(ref);
   const availability = useWorkstreamAvailability(thread.environmentId);
   const answer = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
@@ -87,15 +130,17 @@ export function PendingRequest({ thread }: { thread: WorkstreamThread }) {
       </div>
       {!detail ? (
         <p className="text-xs text-muted-foreground">
-          {loadError ? gt`Couldn't load the question. Open thread.` : gt`Loading…`}
+          {loadError || timedOut ? gt`Open thread` : gt`Loading…`}
         </p>
       ) : complex ? (
         <p className="text-sm">
-          {shell?.hasActionableProposedPlan
-            ? gt`Plan ready · Open thread`
-            : shell?.pendingGuestMessageCount
-              ? gt`Guest message · Open thread`
-              : gt`Answer in thread`}
+          {prompt?.responseCapability === "not_resumable"
+            ? gt`Can't be answered any more · Open thread`
+            : shell?.hasActionableProposedPlan
+              ? gt`Plan ready · Open thread`
+              : shell?.pendingGuestMessageCount
+                ? gt`Guest message · Open thread`
+                : gt`Answer in thread`}
         </p>
       ) : prompt && question ? (
         <>

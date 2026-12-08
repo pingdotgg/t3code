@@ -22,6 +22,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.mtalkWorkstreamsEvidence]: AuthOrchestrationReadScope,
   [WS_METHODS.mtalkWorkstreamsDigest]: AuthOrchestrationReadScope,
   [WS_METHODS.mtalkWorkstreamsStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.mtalkWorkstreamsForget]: AuthOrchestrationOperateScope,
   [WS_METHODS.mtalkWorkstreamsPlace]: AuthOrchestrationOperateScope,
   [WS_METHODS.mtalkWorkstreamsBriefRead]: AuthOrchestrationReadScope,
   [WS_METHODS.mtalkWorkstreamsBriefWrite]: AuthOrchestrationOperateScope,

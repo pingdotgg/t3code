@@ -2086,7 +2086,13 @@ function OpenCommandPaletteDialog(props: {
     enabled: !isLinkedThreadSearch,
   });
   const workstreamPaletteGroups = useWorkstreamPaletteGroups(threadSearchQuery);
-  const filteredGroups = [...baseFilteredGroups, ...fleetPaletteGroups, ...workstreamPaletteGroups];
+  const filteredGroups = [
+    ...baseFilteredGroups,
+    ...fleetPaletteGroups,
+    ...(currentView === null && !isActionsOnly && !isLinkedThreadSearch
+      ? workstreamPaletteGroups
+      : []),
+  ];
 
   function captureProjectViewCurrent(): () => boolean {
     const palette = useCommandPaletteStore.getState();

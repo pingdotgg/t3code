@@ -13,6 +13,7 @@ export const MTALK_WORKSTREAM_WS_METHODS = {
   mtalkWorkstreamsEvidence: "mtalk.workstreams.evidence",
   mtalkWorkstreamsDigest: "mtalk.workstreams.digest",
   mtalkWorkstreamsStatus: "mtalk.workstreams.status",
+  mtalkWorkstreamsForget: "mtalk.workstreams.forget",
   mtalkWorkstreamsPlace: "mtalk.workstreams.place",
   mtalkWorkstreamsBriefRead: "mtalk.workstreams.brief.read",
   mtalkWorkstreamsBriefWrite: "mtalk.workstreams.brief.write",
@@ -41,6 +42,7 @@ export const WorkstreamDigest = Schema.Struct({
   ownerMessages: Schema.Array(Schema.String),
   lastAssistant: Schema.String,
   finished: Schema.Boolean,
+  state: Schema.optionalKey(Schema.String),
 });
 export type WorkstreamDigest = typeof WorkstreamDigest.Type;
 export const WorkstreamThread = Schema.Struct({
@@ -52,6 +54,7 @@ export const WorkstreamThread = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   worktreePath: Schema.NullOr(Schema.String),
   tags: Schema.Array(Schema.String),
+  automaticEligible: Schema.optionalKey(Schema.Boolean),
   personal: Schema.Boolean,
   excluded: Schema.Boolean,
   movedAway: Schema.optionalKey(Schema.Boolean),
@@ -78,6 +81,8 @@ export const WorkstreamPlacement = Schema.Struct({
   ...WorkstreamRef.fields,
   name: Schema.NullOr(WorkstreamName),
   model: Schema.String,
+  recordedAt: Schema.optionalKey(Schema.Number),
+  nameSet: Schema.optionalKey(Schema.String),
   reason: Schema.Literals(["rule", "model"]),
   rule: Schema.optionalKey(Schema.Literals(["launch", "pr", "branch"])),
   via: Schema.optionalKey(WorkstreamRef),
@@ -117,6 +122,11 @@ export const WorkstreamBrief = Schema.Struct({
   activity: WorkstreamActivity,
 });
 export type WorkstreamBrief = typeof WorkstreamBrief.Type;
+export const WorkstreamBriefWriteResult = Schema.Struct({
+  brief: Schema.NullOr(WorkstreamBrief),
+  written: Schema.Boolean,
+});
+export type WorkstreamBriefWriteResult = typeof WorkstreamBriefWriteResult.Type;
 export const WorkstreamStatus = Schema.Struct({
   accounts: Schema.Array(Schema.String),
   state: Schema.Literals(["ready", "paused", "unconfigured"]),

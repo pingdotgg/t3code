@@ -106,16 +106,23 @@ describe("workstream tags", () => {
 describe("placement rules", () => {
   it("inherits launch transitively before PR and branch, without merging explicit placements or creating automatic groups", () => {
     const root = thread("root", { tags: ["ws:Launch"] });
-    const child = thread("child", { launchedBy: { environmentId: env, threadId: root.threadId } });
-    const grand = thread("grand", { launchedBy: { environmentId: env, threadId: child.threadId } });
+    const child = thread("child", {
+      worktreePath: null,
+      launchedBy: { environmentId: env, threadId: root.threadId },
+    });
+    const grand = thread("grand", {
+      worktreePath: null,
+      launchedBy: { environmentId: env, threadId: child.threadId },
+    });
     const named = thread("named", { tags: ["ws:Other"] });
     const removed = thread("removed", { tags: ["ws:-"] });
-    const result = placementPrepass([grand, child, root, named, removed], accounts);
+    const result = placementPrepass([grand, child, root, named, removed], accounts, now);
+    expect(result.every((r) => r.reason === "launch")).toBe(true);
     expect(result.map((r) => [r.thread.threadId, r.name])).toEqual([
-      ["grand", "Launch"],
       ["child", "Launch"],
+      ["grand", "Launch"],
     ]);
-    expect(placementPrepass([thread("a"), thread("b")], accounts)).toEqual([]);
+    expect(placementPrepass([thread("a"), thread("b")], accounts, now)).toEqual([]);
     expect(groupWorkstreams([thread("a"), thread("b")], accounts, now).ungrouped).toHaveLength(2);
   });
   it("joins only owned loaded PRs and limits broad PR-linking threads", () => {
@@ -152,7 +159,7 @@ describe("placement rules", () => {
     expect(ruleLinks(a, b, accounts)).toBe("branch");
     expect(ruleLinks({ ...a, branch: "main" }, { ...b, branch: "main" }, accounts)).toBeUndefined();
     expect(ruleLinks({ ...a, worktreePath: null }, b, accounts)).toBeUndefined();
-    expect(placementPrepass([a, { ...b, scheduled: true }], accounts)).toEqual([]);
+    expect(placementPrepass([a, { ...b, scheduled: true }], accounts, now)).toEqual([]);
     expect(
       placementPrepass(
         [
@@ -160,6 +167,7 @@ describe("placement rules", () => {
           { ...b, launchedBy: { environmentId: env, threadId: a.threadId } },
         ],
         accounts,
+        now,
       ),
     ).toEqual([]);
     expect(
@@ -172,6 +180,7 @@ describe("placement rules", () => {
           },
         ],
         accounts,
+        now,
       ),
     ).toEqual([]);
     const departed = { ...a, excluded: true, movedAway: true };
@@ -179,6 +188,7 @@ describe("placement rules", () => {
       placementPrepass(
         [departed, { ...b, launchedBy: { environmentId: env, threadId: a.threadId } }],
         accounts,
+        now,
       )[0]?.name,
     ).toBe("Feature");
   });
@@ -272,7 +282,7 @@ it("attaches scheduled automation to an owned PR without creating membership", (
   const result = groupWorkstreams([parent, automation], accounts, now);
   expect(result.workstreams[0]?.threads).toEqual([parent]);
   expect(result.workstreams[0]?.automation).toEqual([automation]);
-  expect(result.workstreams[0]?.lanes[0]?.tone).toBe("moving");
+  expect(result.workstreams[0]?.lanes[0]?.tone).toBe("idle");
   expect(result.ungrouped).toEqual([]);
 });
 describe("brief trigger rules", () => {
@@ -379,4 +389,141 @@ describe("brief trigger rules", () => {
       }),
     ).toBe(true);
   });
+});
+
+it("owner tags always beat later organizer tags and all owner actions clear automatic tags", () => {
+  expect(readWorkstreamTag(["ws:Owner", "ws~:Later"])).toBe("Owner");
+  expect(readWorkstreamTag(["ws:-", "ws~:Later"])).toBeNull();
+  expect(readWorkstreamTag(["ws~:First", "ws~:Last"])).toBe("Last");
+  for (const target of ["Moved", "Renamed", null, undefined]) {
+    let tags = ["ws~:Auto", "ws:Old", "unrelated"];
+    for (const c of workstreamTagChanges(tags, target))
+      tags = c.enabled ? [...tags, c.tag] : tags.filter((t) => t !== c.tag);
+    expect(tags.some((t) => t.startsWith("ws~:"))).toBe(false);
+    expect(readWorkstreamTag(tags)).toBe(target);
+  }
+  expect(workstreamTagChanges(["ws:Owner", "ws~:Old"], "New", true)).not.toContainEqual({
+    tag: "ws:Owner",
+    enabled: false,
+  });
+});
+it("closed PRs ignore old failure and moving signals and duplicate links keep terminal, loaded, newest snapshots", () => {
+  const t = thread("t", { tags: ["ws:Feature"], failed: true, working: true });
+  for (const state of ["closed", "merged"] as const) {
+    expect(
+      prTone(pr({ state, checksState: "failing", reviewDecision: "changes-requested" }), [t]),
+    ).toBe("idle");
+    expect(
+      prTone(
+        pr(
+          { state, checksState: "pending" },
+          {
+            watch: {
+              startedAt: t.updatedAt,
+              headSha: null,
+              failedChecks: [],
+              passed: false,
+              passedChecks: [],
+              remarksThrough: t.updatedAt,
+              remarkIds: [],
+              conflicting: false,
+              wakes: 0,
+            },
+          },
+        ),
+        [t],
+      ),
+    ).toBe("idle");
+  }
+  const merged = pr({ state: "merged", updatedAt: "2026-12-06T00:00:00Z" });
+  for (const links of [
+    [merged, pr(), pr({}, { snapshot: null })],
+    [pr({}, { snapshot: null }), pr(), merged],
+  ]) {
+    const grouped = groupWorkstreams(
+      links.map((p, i) => thread(String(i), { tags: ["ws:Feature"], pullRequests: [p] })),
+      accounts,
+      now,
+    );
+    expect(grouped.workstreams[0]?.prs).toHaveLength(1);
+    expect(grouped.workstreams[0]?.prs[0]?.snapshot?.state).toBe("merged");
+  }
+  expect(
+    unattendedPrs(
+      [
+        thread("open", { pullRequests: [pr({ checksState: "failing" })] }),
+        thread("merged", { pullRequests: [merged] }),
+      ],
+      accounts,
+    ),
+  ).toEqual([]);
+  const newer = pr({ title: "New", updatedAt: "2026-12-07T11:00:00Z" });
+  expect(
+    groupWorkstreams(
+      [
+        thread("a", { tags: ["ws:F"], pullRequests: [newer] }),
+        thread("b", { tags: ["ws:F"], pullRequests: [pr()] }),
+      ],
+      accounts,
+      now,
+    ).workstreams[0]?.prs[0]?.snapshot?.title,
+  ).toBe("New");
+});
+it("groups reserved JavaScript keys safely", () => {
+  expect(
+    groupWorkstreams(
+      [thread("a", { tags: ["ws:__proto__"] }), thread("b", { tags: ["ws:constructor"] })],
+      accounts,
+      now,
+    )
+      .workstreams.map((w) => w.name)
+      .sort(),
+  ).toEqual(["__proto__", "constructor"]);
+});
+it("reasks none once for new names, excluding offline and read-only threads", () => {
+  const t = thread("a");
+  const previous = {
+    environmentId: env,
+    threadId: t.threadId,
+    name: null,
+    model: "Luna",
+    reason: "model" as const,
+    messageCount: 2,
+    nameSet: '["A"]',
+  };
+  expect(shouldPlace(t, previous, now, '["A","B"]')).toBe(true);
+  expect(shouldPlace(t, { ...previous, nameSet: '["A","B"]' }, now, '["A","B"]')).toBe(false);
+  expect(shouldPlace(t, previous, now, "[]")).toBe(false);
+  expect(shouldPlace({ ...t, automaticEligible: false }, undefined, now)).toBe(false);
+  for (const n of ["ungrouped", "Ungrouped", "/", ".", "..", "x?y", "x#y"])
+    expect(validWorkstreamName(n)).toBe(false);
+});
+
+it("revisits launch inheritance when a parent becomes placed by PR", () => {
+  const anchor = thread("anchor", { tags: ["ws:PR"], worktreePath: null, pullRequests: [pr()] });
+  const parent = thread("parent", { worktreePath: null, pullRequests: [pr()] });
+  const child = thread("child", { launchedBy: { environmentId: env, threadId: parent.threadId } });
+  const branch = thread("branch", { tags: ["ws:Branch"] });
+  const result = placementPrepass([child, parent, branch, anchor], accounts, now);
+  expect(result.find((r) => r.thread.threadId === child.threadId)?.name).toBe("PR");
+  expect(result.find((r) => r.thread.threadId === child.threadId)?.reason).toBe("launch");
+});
+
+it("propagates a source's upgraded name to PR-dependent placements", () => {
+  const branchAnchor = thread("a", { tags: ["ws:A"] });
+  const prAnchor = thread("b", { tags: ["ws:B"], worktreePath: null, pullRequests: [pr()] });
+  const root = thread("root");
+  const parent = thread("parent", {
+    worktreePath: null,
+    launchedBy: { environmentId: env, threadId: root.threadId },
+    pullRequests: [pr(), pr({}, { number: 2 })],
+  });
+  const dependent = thread("dependent", {
+    worktreePath: null,
+    pullRequests: [pr({}, { number: 2 })],
+  });
+  const result = placementPrepass([parent, dependent, root, prAnchor, branchAnchor], accounts, now);
+  expect(result.find((p) => p.thread.threadId === parent.threadId)?.name).toBe("A");
+  expect(result.find((p) => p.thread.threadId === dependent.threadId)?.name).toBe("A");
+  expect(result.find((p) => p.thread.threadId === dependent.threadId)?.reason).toBe("pr");
 });

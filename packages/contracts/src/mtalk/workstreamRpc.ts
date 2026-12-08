@@ -13,11 +13,20 @@ import {
   WorkstreamName,
   WorkstreamBrief,
   WorkstreamBriefWriteInput,
+  WorkstreamBriefWriteResult,
+  WorkstreamRef,
 } from "./workstreams.ts";
 const error = Schema.Union([WorkstreamError, EnvironmentAuthorizationError]);
 export const workstreamRpcs = [
+  Rpc.make(W.mtalkWorkstreamsForget, {
+    payload: Schema.Struct({ threads: Schema.Array(WorkstreamRef) }),
+    success: Schema.Void,
+    error,
+  }),
   Rpc.make(W.mtalkWorkstreamsEvidence, {
-    payload: Schema.Struct({}),
+    payload: Schema.Struct({
+      threadIds: Schema.optionalKey(Schema.Array(ThreadId).check(Schema.isMaxLength(300))),
+    }),
     success: Schema.Array(WorkstreamEvidence),
     error,
   }),
@@ -43,7 +52,7 @@ export const workstreamRpcs = [
   }),
   Rpc.make(W.mtalkWorkstreamsBriefWrite, {
     payload: WorkstreamBriefWriteInput,
-    success: Schema.NullOr(WorkstreamBrief),
+    success: WorkstreamBriefWriteResult,
     error,
   }),
 ] as const;

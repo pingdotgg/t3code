@@ -212,12 +212,12 @@ export const make = Effect.gen(function* () {
           operation: "generateWorkstreamJson",
           detail: "No usable cheap workstream model is available.",
         });
-      const service = yield* resolveInstance(
-        registry,
-        "generateWorkstreamJson",
+      return yield* installationGate.execute(
         input.modelSelection.instanceId,
+        resolveInstance(registry, "generateWorkstreamJson", input.modelSelection.instanceId).pipe(
+          Effect.flatMap((service) => service.generateWorkstreamJson(input)),
+        ),
       );
-      return yield* service.generateWorkstreamJson(input);
     }),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(

@@ -9,6 +9,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Option from "effect/Option";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as Stream from "effect/Stream";
@@ -86,6 +88,7 @@ describe("cheap workstream models", () => {
     expect(cheapModelStatus([], settings, now).state).toBe("unconfigured");
     for (const patch of [
       { enabled: false },
+      { models: [] },
       { installed: false },
       { auth: { status: "unauthenticated" as const } },
       { supportsTextGeneration: false },
@@ -133,7 +136,7 @@ describe("cheap workstream models", () => {
         settings,
         now,
       ).selection?.model,
-    ).toBe("gpt-6-luna");
+    ).toBeUndefined();
   });
 });
 it("counts authenticated source-control accounts across hosts, including legacy single-account snapshots", () => {
@@ -178,16 +181,29 @@ it("persists real brief records and refuses duplicates, the ten-minute floor and
     expect(db.claim("Feature", "a", now, activity)).toBe(true);
     expect(db.claim("Feature", "b", now, activity, true)).toBe(false);
     db.saveBrief(brief);
-    db.release("Feature", "a");
+    db.release("Feature", "a", true);
     expect(db.brief("Feature")).toEqual(brief);
     expect(db.claim("Feature", "b", now + 600000, activity)).toBe(false);
     const changed = { ...activity, prs: [{ key: "pr", state: "merged" }] };
     expect(db.claim("Feature", "b", now + 599999, changed)).toBe(false);
     expect(db.claim("Feature", "b", now + 600000, changed)).toBe(true);
-    db.release("Feature", "b");
+    db.release("Feature", "b", true);
     expect(db.claim("Feature", "b", now + 1, activity, true)).toBe(true);
-    db.release("Feature", "wrong-owner");
+    db.release("Feature", "wrong-owner", true);
     expect(db.claim("Feature", "c", now + 2, changed)).toBe(false);
+  } finally {
+    db.close();
+  }
+});
+it("keeps placement leases separate from every brief name", () => {
+  const db = new WorkstreamDb(":memory:");
+  try {
+    for (const name of ["placement-run", "@placement", "__proto__", "constructor"]) {
+      expect(db.claim(name, "brief", now, activity)).toBe(true);
+      expect(db.claim("@placement", "placement", now, undefined, true)).toBe(true);
+      db.release("@placement", "placement");
+      db.release(name, "brief", true);
+    }
   } finally {
     db.close();
   }
@@ -297,6 +313,9 @@ it.effect(
       expect(evidence.find((e) => e.threadId === "fork-launch")?.launchedBy?.threadId).toBe("fork");
       expect(evidence.some((e) => e.threadId === "child" || e.threadId === "deleted")).toBe(false);
       expect(evidence.every((e) => !("text" in e))).toBe(true);
+      const changed = yield* readEvidence(env, [ThreadId.make("launched")]);
+      expect(changed).toHaveLength(1);
+      expect(changed[0]?.stepHint).toBe("architect");
       const [d] = yield* readDigests(env, [ThreadId.make("launched")]);
       expect(d?.messageCount).toBe(2);
       expect(d?.firstUser).toBe("do this");
@@ -312,12 +331,36 @@ it.effect(
     Effect.gen(function* () {
       let calls = 0;
       let fail = false;
+      let stall = false;
+      const stalled = yield* Deferred.make<void>();
+      let placementReply = JSON.stringify({
+        placements: [{ key: "1", name: "Feature", goal: "Ship it" }],
+      });
       let gate: Deferred.Deferred<void> | undefined;
       const entered = yield* Deferred.make<void>();
       const fake = fromRunner(
         "WorkstreamTest",
         Effect.fn(function* (request) {
           calls++;
+          if (request.prompt.startsWith("Sort"))
+            expect(Schema.toJsonSchemaDocument(Schema.toType(request.outputSchema))).toMatchObject({
+              schema: {
+                type: "object",
+                properties: {
+                  placements: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: { key: { type: "string" }, goal: { type: "string" } },
+                    },
+                  },
+                },
+              },
+            });
+          if (stall) {
+            yield* Deferred.succeed(stalled, undefined);
+            return yield* Effect.never;
+          }
           if (fail)
             return yield* new TextGenerationError({
               operation: "generateWorkstreamJson",
@@ -331,7 +374,7 @@ it.effect(
             request,
             "WorkstreamTest",
             request.prompt.startsWith("Sort")
-              ? '{"placements":[{"key":"[\\"test-machine\\",\\"t\\"]","name":"Feature","goal":"Ship it"}]}'
+              ? placementReply
               : '{"goal":"Ship it","where":"Ready","nextStep":"Review","replies":[]}',
           );
         }),
@@ -346,8 +389,12 @@ it.effect(
         streamChanges: Stream.empty,
         subscribeChanges: Effect.die("unused"),
       } satisfies ProviderRegistry.ProviderInstanceRegistry["Service"];
+      let discoveries = 0;
       const source = {
-        discover: Effect.succeed([]),
+        discover: Effect.sync(() => {
+          discoveries++;
+          return [];
+        }),
       } as unknown as SourceControl.SourceControlProviderRegistry["Service"];
       const projectStore = {
         list: () => Effect.succeed([]),
@@ -407,9 +454,10 @@ it.effect(
       expect(calls).toBe(1);
       const input = { name: "Feature", activity, digests: [], prs: [], refresh: false };
       const brief = yield* rpc["mtalk.workstreams.brief.write"](input);
-      expect(brief?.goal).toBe("Ship it");
+      expect(brief.brief?.goal).toBe("Ship it");
       yield* rpc["mtalk.workstreams.brief.write"](input);
       expect(calls).toBe(2);
+      expect(discoveries).toBe(0);
       gate = yield* Deferred.make<void>();
       const [first, second] = yield* Effect.all(
         [
@@ -419,8 +467,10 @@ it.effect(
         ],
         { concurrency: "unbounded" },
       );
-      expect(first?.goal).toBe("Ship it");
-      expect(second).toEqual(first);
+      expect(first.brief?.goal).toBe("Ship it");
+      expect(first.written).toBe(true);
+      expect(second.written).toBe(false);
+      expect(second.brief?.goal).toBe("Ship it");
       expect(calls).toBe(3);
       gate = undefined;
       fail = true;
@@ -428,5 +478,104 @@ it.effect(
       expect((yield* rpc["mtalk.workstreams.brief.read"]({ name: "Feature" }))?.goal).toBe(
         "Ship it",
       );
+      fail = false;
+      yield* TestClock.adjust("2 minutes");
+      const makeThread = (id: string) => ({ ...t, threadId: ThreadId.make(id) });
+      const batch = [
+        makeThread("case"),
+        makeThread("reserved"),
+        makeThread("omitted"),
+        makeThread("invalid"),
+        makeThread("new"),
+      ];
+      placementReply = JSON.stringify({
+        placements: [
+          { key: "1", name: " feature ", goal: "Existing goal" },
+          { key: "2", name: "ungrouped", goal: "Bad" },
+          { key: "4", name: 123, goal: "Bad" },
+          { key: "5", name: "New name", goal: "New goal" },
+        ],
+      });
+      const anchor = { ...t, threadId: ThreadId.make("anchor"), tags: ["ws:Feature"] };
+      const placed = yield* service.place({
+        threads: [...batch, anchor],
+        digests: [],
+        accounts: [],
+      });
+      expect(placed.map((p) => [p.threadId, p.name, p.messageCount])).toEqual([
+        ["case", "Feature", 2],
+        ["reserved", null, 2],
+        ["omitted", null, 2],
+        ["invalid", null, 2],
+        ["new", "New name", 2],
+      ]);
+      expect((yield* service.briefRead("New name"))?.goal).toBe("New goal");
+      expect(
+        (yield* service.status()).placements.find((p) => p.threadId === "omitted")?.name,
+      ).toBeNull();
+      yield* service.forget([batch[0]!]);
+      expect((yield* service.status()).placements.some((p) => p.threadId === "case")).toBe(false);
+      // Whole-call failures preserve launch placements, and retries back off independently of the run lease.
+      fail = true;
+      yield* TestClock.adjust("2 minutes");
+      const child = {
+        ...makeThread("child"),
+        launchedBy: { environmentId: env, threadId: anchor.threadId },
+      };
+      const inputPlace = {
+        threads: [anchor, child, makeThread("failure")],
+        digests: [],
+        accounts: [],
+      };
+      const before = calls;
+      expect((yield* service.place(inputPlace)).map((p) => [p.threadId, p.reason])).toEqual([
+        ["child", "rule"],
+      ]);
+      expect((yield* service.status()).placements.some((p) => p.threadId === "child")).toBe(true);
+      expect(calls).toBe(before + 1);
+      yield* service.place(inputPlace);
+      expect(calls).toBe(before + 1);
+      yield* TestClock.adjust("2 minutes");
+      yield* service.place(inputPlace);
+      expect(calls).toBe(before + 2);
+      yield* TestClock.adjust("2 minutes");
+      yield* service.place(inputPlace);
+      expect(calls).toBe(before + 2);
+      yield* TestClock.adjust("8 minutes");
+      yield* service.place(inputPlace);
+      expect(calls).toBe(before + 3);
+      yield* TestClock.adjust("10 minutes");
+      yield* service.place(inputPlace);
+      expect(calls).toBe(before + 3);
+      yield* TestClock.adjust("50 minutes");
+      fail = false;
+      placementReply = '{"placements":[]}';
+      yield* service.place(inputPlace);
+      expect(calls).toBe(before + 4);
+      yield* TestClock.adjust("2 minutes");
+      fail = true;
+      yield* service.place({
+        ...inputPlace,
+        threads: [...inputPlace.threads, makeThread("after-success")],
+      });
+      expect(calls).toBe(before + 5);
+      yield* TestClock.adjust("1 hour");
+      fail = false;
+      yield* service.place({
+        ...inputPlace,
+        threads: [...inputPlace.threads, makeThread("reset-backoff")],
+      });
+      yield* TestClock.adjust("2 minutes");
+      stall = true;
+      const slowInput = { ...inputPlace, threads: [...inputPlace.threads, makeThread("timeout")] };
+      const slow = yield* service.place(slowInput).pipe(Effect.forkScoped);
+      yield* Deferred.await(stalled);
+      yield* TestClock.adjust("3 minutes");
+      yield* Fiber.join(slow);
+      const afterTimeout = calls;
+      stall = false;
+      fail = false;
+      yield* service.place(slowInput);
+      expect(calls).toBe(afterTimeout);
     }).pipe(Effect.scoped, Effect.provide(base)),
 );
