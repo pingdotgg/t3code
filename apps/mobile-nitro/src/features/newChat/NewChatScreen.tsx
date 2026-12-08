@@ -155,17 +155,25 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     }
   }, [draft.projectId, fallbackProject]);
 
+  // Also while the first read is in flight: its answer may predate the repository.
+  const awaitsRepositoryChoice =
+    !isScratchDraft &&
+    (project?.trackedFolders?.length ?? 0) > 0 &&
+    (context.repositoryChoices === null || context.repositoryChoices.length === 0);
   const offersNoRepositoryChoice =
     workspaceMode === "worktree" && context.repositoryChoices?.length === 0;
   const refreshRepositoryChoices = useEffectEvent(context.refreshRepositoryChoices);
-  // A hidden repository picker has nothing to press; re-read on entry or app return.
+  // A hidden repository picker has nothing to press; re-read when it is offered.
   useEffect(() => {
-    if (!offersNoRepositoryChoice) return;
-    refreshRepositoryChoices();
+    if (offersNoRepositoryChoice) refreshRepositoryChoices();
+  }, [offersNoRepositoryChoice]);
+  // A tracked folder may have become a repository outside the app, whatever mode the draft holds.
+  useEffect(() => {
+    if (!awaitsRepositoryChoice) return;
     return onAppStateChange((state) => {
       if (state === "active") refreshRepositoryChoices();
     });
-  }, [offersNoRepositoryChoice]);
+  }, [awaitsRepositoryChoice]);
 
   const effective: NewChatDraft = {
     ...draft,
