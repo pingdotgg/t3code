@@ -342,6 +342,14 @@ describe("server browser element refs", () => {
     },
   );
 
+  it("selects the named option when another option shares its value", async () => {
+    await page.setContent(
+      '<select><option value="eu">Paris</option><option value="eu"> Berlin </option></select>',
+    );
+    await ServerBrowserPage.select(page, { selector: "select", values: ["Berlin"] });
+    expect(await page.evaluate("document.querySelector('select').selectedIndex")).toBe(1);
+  });
+
   it("evaluates top-level await and returns the last expression's value", async () => {
     await page.setContent("<title>Ready</title>");
     const result = await ServerBrowserPage.evaluate(
