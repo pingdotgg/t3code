@@ -103,18 +103,15 @@ function markdownNodeText(node: Nodes): string {
 }
 
 /** Markdown as one line of the text it renders, without markup or link targets. */
-export function markdownPlainText(
-  markdown: string,
-  options?: { escapeHtml?: boolean; singleTilde?: boolean },
-): string {
-  return markdownNodeText(markdownTree(markdown, options)).replace(/\s+/g, " ").trim();
+export function markdownPlainText(markdown: string, options?: { escapeHtml?: boolean }): string {
+  // As the chat reads it: a single `~` stays text.
+  return markdownNodeText(markdownTree(markdown, { ...options, singleTilde: false }))
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
-function markdownMinimapPreview(
-  markdown: string | null,
-  options?: { escapeHtml?: boolean; singleTilde?: boolean },
-) {
+function markdownMinimapPreview(markdown: string | null, options?: { escapeHtml?: boolean }) {
   if (markdown === null) return null;
   const compact = markdownPlainText(
     markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500),
@@ -137,8 +134,7 @@ export function resolveTimelineMinimapPreview(
             : assistantCitationsToPlainText(
                 replaceComposerContextReferences(item.userText, (reference) => reference.label),
               ),
-          // As the bubble reads it: a single `~` stays text.
-          { escapeHtml: true, singleTilde: false },
+          { escapeHtml: true },
         ),
         assistantText: markdownMinimapPreview(item.assistantText),
       };

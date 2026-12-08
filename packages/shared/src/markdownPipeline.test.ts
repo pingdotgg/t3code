@@ -68,7 +68,8 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
       ["__https://x.com/dimasike__", `**${link("https://x.com/dimasike")}**`],
       ["~~https://example.com/name_~~", `~~${link("https://example.com/name_")}~~`],
       ["~~https://example.com/name~~", `~~${link("https://example.com/name")}~~`],
-      ["~https://example.com/name~", `~~${link("https://example.com/name")}~~`],
+      // A single `~` is text, so the closing one stays in the URL as it would without the opener.
+      ["~https://example.com/name~", `~${link("https://example.com/name~")}`],
       ["*https://example.com/name~*", `*${link("https://example.com/name~")}*`],
       ["_https://example.com/name~_", `*${link("https://example.com/name~")}*`],
       ["[test](https://example.com/name~)", "[test](https://example.com/name~)"],

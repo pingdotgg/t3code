@@ -122,6 +122,12 @@ describe("wordsHast", () => {
     );
   });
 
+  it("keeps single tildes in agent replies", () => {
+    expect(wordsHtml("About ~4.5L, then (~£500). 2~3 days. ~~gone~~")).toBe(
+      '<p dir="ltr">About ~4.5L, then (~£500). 2~3 days. <del>gone</del></p>',
+    );
+  });
+
   it("keeps the composer's tildes and list numbers in user messages", () => {
     const markdown = "Install as ~/a/x, then (~/b.md). ~one~ ~~two~~\n\n3. three\n5. five";
     expect(wordsHtml(markdown, { extensions: { userMessage: true } })).toBe(
