@@ -153,6 +153,28 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   }
 
   @Test
+  fun openingTheThreadRemovesItsAlertButNotOtherThreads() {
+    AgentNotifications.setThreadOnScreen(null)
+    AgentNotifications.receive(context, update("needs-input", false))
+    AgentNotifications.receive(
+      context,
+      update("other-thread", false) + mapOf(
+        "alert_group" to "environment/other",
+        "alert_path" to "/threads/environment/other",
+      )
+    )
+    assertEquals(2, manager.activeNotifications.size)
+
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.setThreadOnScreen("/threads/environment/thread")
+
+    assertEquals(
+      listOf("t3-agent-alert-thread:environment/other"),
+      manager.activeNotifications.map { it.tag }
+    )
+  }
+
+  @Test
   fun repeatedThreadAlertsReplaceOneNotificationAndClear() {
     val earlier = (System.currentTimeMillis() - 1000).toString()
     val late = mapOf("alert_body" to "Late", "updated_at" to earlier)
