@@ -1462,9 +1462,7 @@ export const layer = Layer.effect(
             Effect.suspend(() => {
               // A missed fixed-time slot does not skip a later one within its grace period.
               const missed = isMissedScheduledRun(task.schedule, dueAt, now);
-              const slot = missed
-                ? currentFixedTimeSlot(task.schedule, now)
-                : dueAt;
+              const slot = missed ? currentFixedTimeSlot(task.schedule, now) : dueAt;
               return slot === null
                 ? rescheduleMissedRun(
                     task,

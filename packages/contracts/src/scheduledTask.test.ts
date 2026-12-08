@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { MIN_SCHEDULED_TASK_INTERVAL_MS, ScheduledTaskSchedule, ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
+import {
+  MIN_SCHEDULED_TASK_INTERVAL_MS,
+  ScheduledTaskSchedule,
+  ScheduledTaskUpsertSchedule,
+} from "./scheduledTask.ts";
 const decodeSchedule = Schema.decodeUnknownSync(ScheduledTaskSchedule);
 const decodeUpsertSchedule = Schema.decodeUnknownSync(ScheduledTaskUpsertSchedule);
 
