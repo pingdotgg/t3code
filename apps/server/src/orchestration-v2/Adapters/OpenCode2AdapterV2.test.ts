@@ -2211,6 +2211,41 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("cancels a global MCP elicitation no running turn can own", () =>
+    Effect.gen(function* () {
+      const formID = "frm_256777181001svS8q2cA61SfJ1";
+      const cancelled = yield* Deferred.make<void>();
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+          event("form.created", {
+            form: {
+              id: formID,
+              sessionID: "global",
+              title: "approver is requesting input",
+              metadata: { kind: "mcp-elicitation", server: "approver" },
+              fields: [{ key: "approval_choice", type: "string", required: true }],
+            },
+          }),
+          out("session.form.cancel", { sessionID: "global", formID }),
+          reply("session.form.cancel", null),
+        ],
+        {
+          beforeResponse: (path) =>
+            path.includes(formID)
+              ? Deferred.succeed(cancelled, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+        },
+      );
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      yield* Deferred.await(cancelled);
+    }),
+  );
+
   it.effect("asks a subagent's permission request on the parent thread's turn", () =>
     Effect.gen(function* () {
       const child = "ses_f0e5aa64cffelFnoQRL0DAA9BH";
@@ -2385,6 +2420,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     replyData("permission.list", permissions),
     out("session.form.list", { sessionID: SESSION }),
     replyData("session.form.list", forms),
+    out("session.form.list", { sessionID: "global" }),
+    replyData("session.form.list", []),
   ];
 
   const turnItems = (collected: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
@@ -2775,7 +2812,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             supervised: true,
             replayGate: gate,
             beforeResponse: (path) =>
-              holdReads && path.endsWith(source === "stream" ? "/form" : "/message")
+              holdReads && path.endsWith(source === "stream" ? "/global/form" : "/message")
                 ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume)))
                 : Effect.void,
           },

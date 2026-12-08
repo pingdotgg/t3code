@@ -549,6 +549,8 @@ const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<R
 // Rejection without a message stops the whole execution, meaning Cancel.
 const DECLINED = "The user declined this request.";
 const DISMISSED = "The user dismissed this question. Continue without an answer.";
+// OpenCode files MCP elicitation forms under this owner, not the session whose tool call asks.
+const GLOBAL_FORM_OWNER = "global";
 
 // Steer before decline; otherwise the model sees only Unable to execute command and retries.
 const declinedNote = (action: string, resources: ReadonlyArray<string>) =>
@@ -1041,7 +1043,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return calls;
     };
 
-    const requestTurn = (sessionId: string) => {
+    const requestTurn = (
+      sessionId: string,
+    ): { readonly state: ThreadState; readonly turn: ActiveTurn } | undefined => {
+      if (sessionId === GLOBAL_FORM_OWNER) return onlyRunningTurn();
       const state = ownerOf(sessionId);
       if (state === undefined) return undefined;
       const background = callsAbove(sessionId).findLast((call) => call.background);
@@ -1051,6 +1056,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           : undefined;
       }
       return state.active === undefined ? undefined : { state, turn: state.active };
+    };
+
+    // A global form names no session; it belongs to a turn only when exactly one is running.
+    const onlyRunningTurn = () => {
+      const targets = [...threads.keys()].flatMap((sessionId) => {
+        const target = requestTurn(sessionId);
+        return target === undefined || target.turn.awaitingStart ? [] : [target];
+      });
+      if (new Set(targets.map((target) => target.turn)).size !== 1) return undefined;
+      return targets.find((target) => target.state.subagent === undefined) ?? targets[0];
     };
 
     const shellInfo = new Map<string, Shell.Info>();
@@ -2858,6 +2873,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* Effect.logWarning("Declined an OpenCode form T3 Code cannot show.", {
         reason: mapped.unsupported,
       });
+      // Cancelling a global form fails only the asking tool call; the turn goes on.
+      if (form.sessionID === GLOBAL_FORM_OWNER) {
+        return yield* stopStaleRequest(form.sessionID, { type: "form", id: form.id });
+      }
       const cancelled = yield* deliver(
         client.session.form.cancel({ sessionID: form.sessionID, formID: form.id }),
       );
@@ -2888,9 +2907,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : { type: "form", id: asked.form.id },
         );
       }
+      const target = requestTurn(asking);
+      if (asking === GLOBAL_FORM_OWNER && asked.type === "form") {
+        if (target !== undefined) return yield* onFormCreated(asked.form);
+        // Nobody can answer a form no running turn owns; cancel it so the tool call fails.
+        return yield* stopStaleRequest(asking, { type: "form", id: asked.form.id });
+      }
       const state = ownerOf(asking);
       if (state === undefined) return;
-      const target = requestTurn(asking);
       if (target !== undefined && !target.turn.awaitingStart) {
         if (asked.type === "permission") return yield* onPermissionAsked(asked.request);
         return yield* onFormCreated(asked.form);
@@ -3974,6 +3998,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
             for (const form of forms) {
               if (!shown.has(form.id) && !known.has(form.id))
+                yield* onAsked({ type: "form", form });
+            }
+          }),
+        );
+      }
+      // Global forms name no session; one can only be waiting while an owned session runs.
+      if (Object.keys(active).some((sessionId) => ownerOf(sessionId) !== undefined)) {
+        const globalTurn = requestTurn(GLOBAL_FORM_OWNER)?.turn;
+        const globalKnown = new Set([...pending.values()].map((entry) => entry.native.id));
+        const globalForms = yield* client.session.form.list({ sessionID: GLOBAL_FORM_OWNER }).pipe(
+          Effect.tapError(() => Effect.logWarning("Could not list OpenCode's global forms.")),
+          Effect.option,
+        );
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            if (globalForms._tag === "None" || requestTurn(GLOBAL_FORM_OWNER)?.turn !== globalTurn)
+              return;
+            listed.set(GLOBAL_FORM_OWNER, new Set(globalForms.value.map((form) => form.id)));
+            const shown = new Set([...pending.values()].map((entry) => entry.native.id));
+            for (const form of globalForms.value) {
+              if (!shown.has(form.id) && !globalKnown.has(form.id))
                 yield* onAsked({ type: "form", form });
             }
           }),
