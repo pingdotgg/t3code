@@ -2125,33 +2125,35 @@ const make = Effect.gen(function* () {
             ...extras,
             ...(input.branch === null ? [] : [{ branch: input.branch, commit: input.tip }]),
           ];
-          const checkedOut = new Set<string>();
-          if (branches.length > 0) {
-            yield* streamNullRecords(
-              repoRoot,
-              ["worktree", "list", "--porcelain", "-z"],
-              (field) => {
-                if (field.startsWith("branch ")) checkedOut.add(field.slice(7));
-              },
-            );
-          }
           for (const { branch: name, commit } of branches) {
             const ref = `refs/heads/${name}`;
+            // A checkout can claim the branch without moving its tip. Check again on undo.
+            const branchAvailable = Effect.gen(function* () {
+              let available = true;
+              yield* streamNullRecords(
+                repoRoot,
+                ["worktree", "list", "--porcelain", "-z"],
+                (field) => {
+                  if (field === `branch ${ref}`) available = false;
+                },
+              );
+              return available;
+            });
             const existing = yield* git(repoRoot, ["rev-parse", "--verify", "--quiet", ref], {
               allowNonZeroExit: true,
             });
             const previous = existing.exitCode === 0 ? existing.stdout.trim() : null;
-            if (checkedOut.has(ref)) {
-              if (previous !== commit)
-                return yield* new HandoffBranchCheckedOutError({ branch: name });
-              if (name === targetBranch) targetBranch = null;
+            if (previous === commit) {
+              if (name === targetBranch && !(yield* branchAvailable)) targetBranch = null;
               continue;
             }
-            if (previous === commit) continue;
-            if (
-              previous !== null &&
-              !(yield* ok(repoRoot, ["merge-base", "--is-ancestor", previous, commit]))
-            ) {
+            const canAdvance =
+              previous === null ||
+              (yield* ok(repoRoot, ["merge-base", "--is-ancestor", previous, commit]));
+            if (!(yield* branchAvailable)) {
+              return yield* new HandoffBranchCheckedOutError({ branch: name });
+            }
+            if (!canAdvance) {
               return yield* new HandoffBranchDivergedError({ branch: name });
             }
             // Register undo only for a successful compare-and-swap. A later change wins.
@@ -2165,7 +2167,7 @@ const make = Effect.gen(function* () {
                     undo.push(
                       git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ...restore], {
                         env: noHooksEnv,
-                      }).pipe(Effect.ignore),
+                      }).pipe(Effect.when(branchAvailable), Effect.ignore),
                     );
                   }),
                 ),
