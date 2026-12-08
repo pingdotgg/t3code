@@ -1691,7 +1691,7 @@ function splitMarkdownBlocks(
           const quotedContent = quoted === undefined ? "" : line.slice(quoted.length);
           const depth = quoted?.split(">").length ?? 0;
           const inQuotedFence = quotedFence?.depth === depth;
-          if (inQuotedFence) {
+          if (quotedFence?.depth === depth) {
             const closer = QUOTED_FENCE_CLOSE.exec(quotedContent)?.[1];
             if (
               closer !== undefined &&
