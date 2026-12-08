@@ -364,10 +364,23 @@ describe("media on custom hosts", () => {
 
   it("keeps inline links and media examples in code as prose", () => {
     const body =
-      "See [recording](https://drop.example.com/a.mp4) for context.\n\n> ```md\n> https://drop.example.com/a.png\n> ```\n\n<div>\n\nhttps://drop.example.com/a.mp4\n\n</div>";
+      "See [recording](https://drop.example.com/a.mp4) for context.\n\n> ```md\n> https://drop.example.com/a.png\n> ```";
     expect(splitPullRequestBody(body)).toEqual([
       { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
     ]);
+  });
+
+  it("lifts a standalone video out of an HTML wrapper such as a fold", () => {
+    const url = "https://example.org/demo.mp4";
+    for (const video of [url, `<video src="${url}"></video>`]) {
+      expect(
+        splitPullRequestBody(`<details open>\n<summary>Videos</summary>\n\n${video}\n\n</details>`),
+      ).toMatchObject([
+        { kind: "markdown", text: "<details open>\n<summary>Videos</summary>" },
+        { kind: "attachment", url, media: "video" },
+        { kind: "markdown", text: "</details>" },
+      ]);
+    }
   });
 });
 

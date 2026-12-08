@@ -64,6 +64,7 @@ type SplitOptions = {
 const markdownParser = unified().use(remarkParse).use(remarkGfm).freeze();
 const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg)$/iu;
 const VIDEO_EXTENSION_PATTERN = /\.(?:mp4|webm|mov|m4v|ogv)$/iu;
+const OWNING_ELEMENTS = new Set(["a", "code", "pre", "table", "template", "textarea", "video"]);
 
 export function mayContainPullRequestHtmlMedia(body: string): boolean {
   return /<(?:video|table)(?=[\t\r\n />])/iu.test(body);
@@ -361,37 +362,38 @@ function mediaRanges(
     addedDefinitionChars += definitionSource.length;
     return addedDefinitionChars > DEFINITIONS_MAX_ADDED_LENGTH ? null : definitionSource;
   }
-  const html = parseMarkdownHtmlRanges(source, htmlRanges, parser)
-    .flatMap((node) => {
+  // Media inside these is part of them; a wrapper such as <div> or <details> is searched instead.
+  const owned: SourceRange[] = [];
+  const visit = (nodes: ReturnType<typeof parseMarkdownHtmlRanges>) => {
+    for (const node of nodes) {
       const location = node.sourceCodeLocation;
-      return node.nodeName === "#text" || !location ? [] : [{ node, location }];
-    })
-    .sort((a, b) => a.location.startOffset - b.location.startOffset);
-  let linkIndex = 0;
-  let coveredThrough = 0;
-  for (const { node, location } of html) {
-    if (location.startOffset < coveredThrough) continue;
-    coveredThrough = location.endOffset;
-    while (linkIndex < linkRanges.length && linkRanges[linkIndex]!.end <= location.startOffset) {
-      ranges.push(linkRanges[linkIndex++]!);
+      if (node.nodeName === "#text" || !location) continue;
+      const { startOffset: start, endOffset: end } = location;
+      if (!defaultTreeAdapter.isElementNode(node)) {
+        owned.push({ start, end });
+        continue;
+      }
+      const media = node.tagName === "video" || (node.tagName === "table" && allowTables);
+      const range =
+        media && node.sourceCodeLocation?.endTag
+          ? standalonePullRequestMediaRange(source, start, end)
+          : null;
+      if (range !== null && node.tagName === "video") {
+        const segment = videoAttachment(node, parser);
+        if (segment !== null) ranges.push({ ...range, segment });
+      } else if (range !== null) {
+        const rows = tableRows(source, node, baseOffset, parser, cellDefinitions);
+        if (rows !== null) ranges.push({ ...range, segment: { kind: "table", rows } });
+      }
+      if (OWNING_ELEMENTS.has(node.tagName)) owned.push({ start, end });
+      else visit(node.childNodes);
     }
-    // A link inside a raw HTML element belongs to that element, even across a blank line.
-    while (linkIndex < linkRanges.length && linkRanges[linkIndex]!.start < location.endOffset) {
-      linkIndex += 1;
-    }
-    if (!defaultTreeAdapter.isElementNode(node) || !node.sourceCodeLocation?.endTag) continue;
-    if (node.tagName !== "video" && (node.tagName !== "table" || !allowTables)) continue;
-    const range = standalonePullRequestMediaRange(source, location.startOffset, location.endOffset);
-    if (range === null) continue;
-    if (node.tagName === "video") {
-      const segment = videoAttachment(node, parser);
-      if (segment !== null) ranges.push({ ...range, segment });
-    } else {
-      const rows = tableRows(source, node, baseOffset, parser, cellDefinitions);
-      if (rows !== null) ranges.push({ ...range, segment: { kind: "table", rows } });
-    }
-  }
-  return ranges.concat(linkRanges.slice(linkIndex));
+  };
+  visit(parseMarkdownHtmlRanges(source, htmlRanges, parser));
+  const links = linkRanges.filter(
+    (link) => !owned.some(({ start, end }) => link.start < end && link.end > start),
+  );
+  return ranges.concat(links).sort((a, b) => a.start - b.start);
 }
 
 function markdownRun(body: string, start: number, end: number, baseOffset: number, index: number) {

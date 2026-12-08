@@ -62,11 +62,18 @@ function trimParagraphEdge(children: ElementContent[], atEnd: boolean) {
   }
 }
 
-export function liftPullRequestMedia(root: Root, source: string) {
-  const children: Root["children"] = [];
-  for (const block of root.children) {
-    if (block.type !== "element" || block.tagName !== "p") {
+// Media inside these is part of them; a wrapper such as <div> or <details> is searched instead.
+const OWNING_ELEMENTS = new Set(["a", "code", "pre", "table", "template", "textarea", "video"]);
+
+function liftMedia(blocks: ElementContent[], source: string): ElementContent[] {
+  const children: ElementContent[] = [];
+  for (const block of blocks) {
+    if (block.type !== "element" || OWNING_ELEMENTS.has(block.tagName)) {
       children.push(block);
+      continue;
+    }
+    if (block.tagName !== "p") {
+      children.push({ ...block, children: liftMedia(block.children, source) });
       continue;
     }
     let start = 0;
@@ -98,5 +105,9 @@ export function liftPullRequestMedia(root: Root, source: string) {
     if (start === 0) children.push(block);
     else appendParagraph(block.children.length);
   }
-  root.children = children;
+  return children;
+}
+
+export function liftPullRequestMedia(root: Root, source: string) {
+  root.children = liftMedia(root.children as ElementContent[], source);
 }

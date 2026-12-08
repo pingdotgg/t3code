@@ -53,7 +53,7 @@ it.each(["gitlab"])("%s joins a single newline", async (host) => {
   expect(screen.container.querySelectorAll("p br")).toHaveLength(0);
 });
 
-it.each(["markdown link", "video tag"])(
+it.each(["markdown link", "video tag", "fold"])(
   "loads a %s in the pull request's repository",
   async (kind) => {
     setup();
@@ -61,7 +61,13 @@ it.each(["markdown link", "video tag"])(
     const video = "https://github.com/user-attachments/assets/2f8c1a90-1b2c-4d5e-8f90-abcdef123456";
     await using _screen = await renderBody("github", {
       repository: "enterprise/private",
-      text: `![shot](${image})\n\n${kind === "video tag" ? `<video src="${video}"></video>` : video}`,
+      text: `![shot](${image})\n\n${
+        kind === "video tag"
+          ? `<video src="${video}"></video>`
+          : kind === "fold"
+            ? `<details open>\n<summary>Videos</summary>\n\n${video}\n\n</details>`
+            : video
+      }`,
     });
     await vi.waitFor(() =>
       expect(requested).toEqual(
