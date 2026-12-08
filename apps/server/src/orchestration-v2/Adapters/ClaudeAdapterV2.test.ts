@@ -14,6 +14,7 @@ import type {
   SDKMessage,
   SDKResultMessage,
   SDKUserMessage,
+  SessionCronSummary,
   SpawnedProcess,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -11624,7 +11625,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         }
       });
       const marks = (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) =>
-        tasks.map((task) => [task.taskId, task.awaited === true]);
+        tasks.map((task) => [task.taskId, task.awaited === true, task.needsUserAction === true]);
 
       yield* harness.runtime.startTurn(
         makeClaudeTestTurnInput({
@@ -11646,13 +11647,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         providerThread: harness.providerThread,
         taskIds: [WAKE_TASK_ID, "already-finished"],
         awaited: true,
+        needsUserAction: true,
       });
       assert.deepStrictEqual(marked.matched, [WAKE_TASK_ID]);
       assert.deepStrictEqual(
         marks(yield* nextRoster((tasks) => tasks.some((task) => task.awaited === true))),
         [
-          [WAKE_TASK_ID, true],
-          ["dev-server", false],
+          [WAKE_TASK_ID, true, true],
+          ["dev-server", false, false],
         ],
       );
       // A replacing level rebuilds every entry; the mark must survive it.
@@ -11663,36 +11665,58 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.deepStrictEqual(
         marks(yield* nextRoster((tasks) => tasks[0]?.taskId === "dev-server")),
         [
-          ["dev-server", false],
-          [WAKE_TASK_ID, true],
+          ["dev-server", false, false],
+          [WAKE_TASK_ID, true, true],
         ],
       );
+      // Off the live roster, it still holds for its wake but no longer asks the user to act.
+      yield* Queue.offer(
+        harness.sdkMessages,
+        roster(["dev-server"], "00000000-0000-4000-8000-000000000305"),
+      );
+      assert.deepStrictEqual(marks(yield* nextRoster((tasks) => tasks.length === 2)), [
+        ["dev-server", false, false],
+        [WAKE_TASK_ID, true, false],
+      ]);
 
       // Once the task ends, a reused id starts unmarked.
       yield* Queue.offer(
         harness.sdkMessages,
         claudeSdkFrame({ ...wakeNotification, uuid: "00000000-0000-4000-8000-000000000303" }),
       );
-      yield* nextRoster((tasks) => tasks.length === 1);
       yield* Queue.offer(
         harness.sdkMessages,
         roster(["dev-server", WAKE_TASK_ID], "00000000-0000-4000-8000-000000000304"),
       );
       assert.deepStrictEqual(marks(yield* nextRoster((tasks) => tasks.length === 2)), [
-        ["dev-server", false],
-        [WAKE_TASK_ID, false],
+        ["dev-server", false, false],
+        [WAKE_TASK_ID, false, false],
       ]);
 
       yield* awaitBackgroundTasks({
         providerThread: harness.providerThread,
         taskIds: ["dev-server"],
         awaited: true,
+        needsUserAction: true,
+      });
+      yield* nextRoster((tasks) => tasks.some((task) => task.needsUserAction === true));
+      // A plain mark replaces the last one, so the task keeps waiting without asking the user.
+      yield* awaitBackgroundTasks({
+        providerThread: harness.providerThread,
+        taskIds: ["dev-server"],
+        awaited: true,
       });
       assert.deepStrictEqual(
-        marks(yield* nextRoster((tasks) => tasks.some((task) => task.awaited === true))),
+        marks(
+          yield* nextRoster(
+            (tasks) =>
+              tasks.some((task) => task.awaited === true) &&
+              !tasks.some((task) => task.needsUserAction === true),
+          ),
+        ),
         [
-          ["dev-server", true],
-          [WAKE_TASK_ID, false],
+          ["dev-server", true, false],
+          [WAKE_TASK_ID, false, false],
         ],
       );
       const released = yield* awaitBackgroundTasks({
@@ -11704,8 +11728,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.deepStrictEqual(
         marks(yield* nextRoster((tasks) => !tasks.some((task) => task.awaited === true))),
         [
-          ["dev-server", false],
-          [WAKE_TASK_ID, false],
+          ["dev-server", false, false],
+          [WAKE_TASK_ID, false, false],
         ],
       );
       yield* Queue.offer(harness.sdkMessages, turnOneResult);
@@ -12371,6 +12395,68 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     yield* Queue.offer(harness.sdkMessages, result);
     yield* harness.awaitTerminal(1);
   });
+
+  // CronCreate and /loop jobs live only in the Claude process, which the SDK
+  // reports only through the Stop hook's session_crons.
+  it.effect("a pending session cron keeps the idle Claude session from being released", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-session-cron-1"),
+          text: "Run this at 00:13.",
+          attachments: [],
+        }),
+      );
+      const cron: SessionCronSummary = {
+        id: "35f28405",
+        schedule: "13 0 * * *",
+        recurring: false,
+        prompt: "Start the overnight task.",
+      };
+      yield* Effect.promise(() =>
+        Promise.all(
+          (harness.getOpenedOptions()?.hooks?.Stop ?? []).flatMap((matcher) =>
+            matcher.hooks.map((hook) =>
+              hook(
+                {
+                  hook_event_name: "Stop",
+                  session_id: WAKE_NATIVE_SESSION,
+                  transcript_path: "/tmp/transcript.jsonl",
+                  cwd: "/tmp",
+                  stop_hook_active: false,
+                  session_crons: [cron],
+                },
+                undefined,
+                { signal: new AbortController().signal },
+              ),
+            ),
+          ),
+        ),
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000013439", result: "Scheduled." }),
+      );
+      yield* harness.awaitTerminal(1);
+      assert.isTrue(
+        yield* harness.hasPendingBackgroundWork,
+        "a session cron that has not fired must keep the session from being released",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 
   const publishedRoster = (harness: Effect.Success<typeof makeWakeHarness>) =>
     providerThreadRosterEvents(harness.events).at(-1)?.providerThread.pendingBackgroundTasks ?? [];
