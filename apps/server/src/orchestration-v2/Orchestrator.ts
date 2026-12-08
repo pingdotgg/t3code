@@ -3993,23 +3993,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     const latest = latestExecutedRun(runs);
     if (latest !== null && (yield* awaitsCheckpointCapture(latest))) {
-      yield* reactAfterFailedCapture(
-        threadId,
-        latest.id,
-        threadReactions.run(
-          threadId,
-          threadDispatch.withLock(threadId, maintainTerminalQueue(threadId)).pipe(
-            Effect.asVoid,
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to recover the queue after checkpoint capture", {
-                threadId,
-                runId: latest.id,
-                cause,
-              }),
-            ),
-          ),
-        ),
-      );
+      yield* reactAfterFailedCapture(threadId, latest.id);
       return false;
     }
     if (latest?.status === "completed" || latest?.status === "failed") {
@@ -18430,116 +18414,113 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
-  const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
-    function* (
-      stored: OrchestrationV2StoredEvent,
-      afterCaptureFailure = false,
-    ): Effect.fn.Return<void, Effect.Error<ReturnType<typeof updateDelegatedParentTask>>> {
-      if (stored.event.type !== "run.updated") return;
-      const threadId = stored.event.threadId;
-      const run = stored.event.payload;
-      // Take parent and child locks sequentially, never nested: delegation holds the parent
-      // while writing child events, so nesting parent inside child would invert the order.
-      // The keyed semaphores are neither reentrant nor deadlock-aware.
-      const terminal = delegatedTaskTerminalStatus(run.status) !== null;
-      const awaitingCapture = terminal && (yield* awaitsCheckpointCapture(run));
-      if (awaitingCapture) {
-        yield* reactAfterFailedCapture(
-          threadId,
-          run.id,
-          threadReactions.run(threadId, handleRunUpdate(stored, true)),
+  const reactToRunUpdate = Effect.fn("Orchestrator.reactToRunUpdate")(function* (
+    threadId: ThreadId,
+    run: OrchestrationV2Run,
+    afterCaptureFailure = false,
+  ): Effect.fn.Return<void, Effect.Error<ReturnType<typeof updateDelegatedParentTask>>> {
+    // Take parent and child locks sequentially, never nested: delegation holds the parent
+    // while writing child events, so nesting parent inside child would invert the order.
+    // The keyed semaphores are neither reentrant nor deadlock-aware.
+    const terminal = delegatedTaskTerminalStatus(run.status) !== null;
+    const awaitingCapture = terminal && (yield* awaitsCheckpointCapture(run));
+    if (awaitingCapture) {
+      yield* reactAfterFailedCapture(threadId, run.id);
+    }
+    if (terminal && !awaitingCapture) {
+      // Before the parent hears of the failure: a pending continuation keeps the task open.
+      if (run.status === "failed" && run.restartContinuationOfRunId !== undefined) {
+        yield* threadDispatch.withLock(threadId, retryContinuationStart(threadId, run.id)).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to schedule a restart continuation retry", {
+              threadId,
+              runId: run.id,
+              cause,
+            }),
+          ),
         );
       }
-      if (terminal && !awaitingCapture) {
-        // Before the parent hears of the failure: a pending continuation keeps the task open.
-        if (run.status === "failed" && run.restartContinuationOfRunId !== undefined) {
-          yield* threadDispatch.withLock(threadId, retryContinuationStart(threadId, run.id)).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to schedule a restart continuation retry", {
-                threadId,
-                runId: run.id,
-                cause,
-              }),
-            ),
-          );
-        }
-        yield* threadDispatch
-          .withLock(threadId, finalizeDelegatedCompletionDelivery(threadId, run.id))
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to settle a delegated completion delivery", {
-                threadId,
-                runId: run.id,
-                cause,
-              }),
-            ),
-          );
-        yield* threadDispatch
-          .withLock(
-            threadId,
-            (run.status === "completed" || run.status === "failed"
-              ? settleQueueHolds(threadId, run.id)
-              : Effect.void
-            ).pipe(
-              Effect.andThen(
-                requeueUnreadSteers(threadId, [run.id]).pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.logWarning("Failed to read unread steers", { threadId, cause }),
-                  ),
+      yield* threadDispatch
+        .withLock(threadId, finalizeDelegatedCompletionDelivery(threadId, run.id))
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to settle a delegated completion delivery", {
+              threadId,
+              runId: run.id,
+              cause,
+            }),
+          ),
+        );
+      yield* threadDispatch
+        .withLock(
+          threadId,
+          (run.status === "completed" || run.status === "failed"
+            ? settleQueueHolds(threadId, run.id)
+            : Effect.void
+          ).pipe(
+            Effect.andThen(
+              requeueUnreadSteers(threadId, [run.id]).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Failed to read unread steers", { threadId, cause }),
                 ),
               ),
-              Effect.andThen(
-                Effect.gen(function* () {
-                  // A newer run that ended since has its own reaction decide on the queue.
-                  if (afterCaptureFailure) {
-                    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
-                    if (latestStartedRun(runs)?.id !== run.id) return;
-                  }
-                  yield* startNextQueuedRun(threadId, {
-                    endedRunId: run.id,
-                    ...(run.status === "failed" ? { failedRunId: run.id } : {}),
-                  });
-                }),
-              ),
             ),
-          )
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to start the next queued V2 run", { threadId, cause }),
+            Effect.andThen(
+              Effect.gen(function* () {
+                // A newer run that ended since has its own reaction decide on the queue.
+                if (afterCaptureFailure) {
+                  const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+                  if (latestStartedRun(runs)?.id !== run.id) return;
+                }
+                yield* startNextQueuedRun(threadId, {
+                  endedRunId: run.id,
+                  ...(run.status === "failed" ? { failedRunId: run.id } : {}),
+                });
+              }),
             ),
-          );
-      }
-      yield* updateDelegatedParentTask(threadId, run.id);
-    },
-    (effect, stored, _afterCaptureFailure?: boolean) =>
-      effect.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to react to V2 run update", {
-            threadId: stored.event.threadId,
-            sequence: stored.sequence,
-            cause,
-          }),
-        ),
-      ),
-  );
+          ),
+        )
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to start the next queued V2 run", { threadId, cause }),
+          ),
+        );
+    }
+    yield* updateDelegatedParentTask(threadId, run.id);
+  });
 
   // One thread's reactions run in event order; a reaction waiting on one thread's lock must
   // not hold up another thread's.
   const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
 
-  // A failed capture writes no run update, so react again once it gives up; a successful one
-  // repeats the update itself.
+  // A failed capture writes no run update. Every caller registers the full terminal reaction,
+  // so queue maintenance cannot occupy the run's waiter with only part of its bookkeeping.
   const failedCaptureWaits = yield* FiberMap.make<RunId>();
-  const reactAfterFailedCapture = <E>(
+  const reactAfterFailedCapture = Effect.fn("Orchestrator.reactAfterFailedCapture")(function* (
     threadId: ThreadId,
     runId: RunId,
-    reaction: Effect.Effect<void, E>,
-  ): Effect.Effect<void> => {
+  ): Effect.fn.Return<void> {
     const captureId = `effect:checkpoint.capture:${runId}`;
-    return effectOutbox.awaitSettled(captureId).pipe(
+    yield* effectOutbox.awaitSettled(captureId).pipe(
       Effect.andThen(effectOutbox.get(captureId)),
       Effect.flatMap((capture) =>
-        Option.exists(capture, (effect) => effect.status === "failed") ? reaction : Effect.void,
+        Option.exists(capture, (effect) => effect.status === "failed")
+          ? threadReactions.run(
+              threadId,
+              Effect.gen(function* () {
+                const run = yield* projectionStore.getRun(threadId, runId);
+                if (run !== undefined) yield* reactToRunUpdate(threadId, run, true);
+              }).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Failed to recover a run after checkpoint capture", {
+                    threadId,
+                    runId,
+                    cause,
+                  }),
+                ),
+              ),
+            )
+          : Effect.void,
       ),
       Effect.catchCause((cause) =>
         Effect.logWarning("Failed to react to a failed checkpoint capture", {
@@ -18551,7 +18532,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       FiberMap.run(failedCaptureWaits, runId, { onlyIfMissing: true }),
       Effect.asVoid,
     );
-  };
+  });
+
+  const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
+    function* (stored: OrchestrationV2StoredEvent) {
+      if (stored.event.type !== "run.updated") return;
+      yield* reactToRunUpdate(stored.event.threadId, stored.event.payload);
+    },
+    (effect, stored) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to react to V2 run update", {
+            threadId: stored.event.threadId,
+            sequence: stored.sequence,
+            cause,
+          }),
+        ),
+      ),
+  );
 
   // Projections already contain historical terminals; replaying them delays startup queue promotion with database size.
   const terminalEventsAfterSequence = yield* eventSink.latestSequence().pipe(Effect.orDie);

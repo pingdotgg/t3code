@@ -25,6 +25,8 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1502,16 +1504,26 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
     { name: "an interrupt keeps", holdQueue: false, siblingFinishesFirst: false },
     { name: "Stop disposes", holdQueue: true, siblingFinishesFirst: false },
     { name: "an interrupt reserves", holdQueue: false, siblingFinishesFirst: true },
-  ])("$name a completion wake's other siblings", ({ holdQueue, siblingFinishesFirst }) =>
+    {
+      name: "failed capture reserves",
+      holdQueue: false,
+      siblingFinishesFirst: true,
+      captureFails: true,
+    },
+  ])("$name a completion wake's other siblings", (scenario) =>
     Effect.gen(function* () {
+      const { holdQueue, siblingFinishesFirst } = scenario;
+      const captureFails = "captureFails" in scenario;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
       const now = yield* DateTime.now;
-      const key = holdQueue
-        ? "sibling-stop"
-        : siblingFinishesFirst
-          ? "sibling-finished-interrupt"
-          : "sibling-interrupt";
+      const key = captureFails
+        ? "sibling-capture-failure"
+        : holdQueue
+          ? "sibling-stop"
+          : siblingFinishesFirst
+            ? "sibling-finished-interrupt"
+            : "sibling-interrupt";
       const threadId = ThreadId.make(`${key}-parent`);
       const originRunId = RunId.make(`${key}-origin`);
       const incomingTaskId = NodeId.make(`${key}-incoming`);
@@ -1642,29 +1654,140 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
         );
       }
       const beforeInterrupt = yield* sink.latestSequence();
-      const interrupted = yield* orchestrator.dispatch({
-        type: "run.interrupt",
-        commandId: CommandId.make(`${key}-interrupt`),
-        threadId,
-        runId: wake.id,
-        ...(holdQueue ? { holdQueue } : {}),
-      });
+      const interrupted = captureFails
+        ? undefined
+        : yield* orchestrator.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make(`${key}-interrupt`),
+            threadId,
+            runId: wake.id,
+            ...(holdQueue ? { holdQueue } : {}),
+          });
+      if (captureFails) {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const captureEffectId = `effect:checkpoint.capture:${wake.id}`;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${key}-queue`),
+          threadId,
+          messageId: MessageId.make(`${key}-queued`),
+          text: "Queued while the delivery is running.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.status === "queued",
+        )!;
+        yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["provider-turn.start"],
+          reason: "provider completion supplied by fixture",
+        });
+        const completed = {
+          ...wake,
+          status: "completed" as const,
+          startedAt: now,
+          completedAt: now,
+        };
+        // Recovery writes are already in the projection but do not run live terminal reactions.
+        yield* sink.writeWithEffects({
+          commandId: reconcileCommandId(`${key}-completed`),
+          events: [
+            {
+              ...runEvent({
+                threadId,
+                runId: wake.id,
+                ordinal: wake.ordinal,
+                status: "completed",
+                now,
+              }),
+              payload: completed,
+            },
+          ],
+          effects: [
+            {
+              id: captureEffectId,
+              commandId: CommandId.make(`${key}-capture`),
+              threadId,
+              request: {
+                type: "checkpoint.capture",
+                runId: wake.id,
+                scopeId: (yield* orchestrator.getThreadProjection(threadId)).checkpointScopes[0]!
+                  .id,
+              },
+              availableAt: DateTime.makeUnsafe(-1),
+            },
+          ],
+        });
+        // Maintenance owns the waiter before the live completion reaction registers its own.
+        yield* orchestrator.resumeQueuedRuns;
+        const liveReaction = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
+        const get = outbox.get;
+        const getSpy = vi
+          .spyOn(outbox, "get")
+          .mockImplementation((effectId) =>
+            get(effectId).pipe(
+              Effect.tap(() =>
+                effectId === captureEffectId
+                  ? Effect.flatMap(Effect.fiber, (fiber) => Deferred.succeed(liveReaction, fiber))
+                  : Effect.void,
+              ),
+            ),
+          );
+        yield* Effect.addFinalizer(() => Effect.sync(() => getSpy.mockRestore()));
+        yield* sink.write({
+          commandId: CommandId.make(`${key}-live-completed`),
+          events: [
+            {
+              ...runEvent({
+                threadId,
+                runId: wake.id,
+                ordinal: wake.ordinal,
+                status: "completed",
+                now,
+              }),
+              id: EventId.make(`${key}-live-completed`),
+              payload: completed,
+            },
+          ],
+        });
+        // Awaiting that reaction proves its registration finished before the capture fails.
+        const reactionExit = yield* Fiber.await(yield* Deferred.await(liveReaction));
+        assert.equal(reactionExit._tag, "Success");
+        getSpy.mockRestore();
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(`${key}-cancel-queued`),
+          threadId,
+          runId: queued.id,
+        });
+        const workerId = `${key}-capture-worker`;
+        assert.equal(Option.getOrThrow(yield* outbox.claimNext({ workerId })).id, captureEffectId);
+        assert.isTrue(
+          yield* outbox.fail({ effectId: captureEffectId, workerId, error: "capture failed" }),
+        );
+      }
+
       // The wake's terminal may claim the sibling right after commit, so read what the interrupt
       // itself wrote rather than a later projection.
       const interruptDelivery = new Map(
-        interrupted.storedEvents.flatMap(({ event }) =>
+        (interrupted?.storedEvents ?? []).flatMap(({ event }) =>
           event.type === "subagent.updated"
             ? [[event.payload.id, event.payload.completionDelivery?.state] as const]
             : [],
         ),
       );
-      const interruptCohort = interrupted.storedEvents.flatMap(({ event }) =>
+      const interruptCohort = (interrupted?.storedEvents ?? []).flatMap(({ event }) =>
         event.type === "run.updated" && event.payload.id === originRunId
           ? [event.payload.delegatedCompletion]
           : [],
       );
-      assert.equal(interruptDelivery.get(incomingTaskId), "disposed");
-      assert.equal(interruptCohort.at(-1)?.disposition, holdQueue ? "stopped" : "open");
+      if (!captureFails) {
+        assert.equal(interruptDelivery.get(incomingTaskId), "disposed");
+        assert.equal(interruptCohort.at(-1)?.disposition, holdQueue ? "stopped" : "open");
+      }
       if (holdQueue) {
         assert.equal(interruptDelivery.get(sibling.id), "disposed");
         return;
@@ -1686,6 +1809,12 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
       const woken = yield* orchestrator.getThreadProjection(threadId);
       const successor = woken.runs.find((run) => run.id === originRunId)?.delegatedCompletion
         ?.delivery;
+      if (captureFails) {
+        assert.equal(
+          woken.subagents.find((task) => task.id === incomingTaskId)?.completionDelivery?.state,
+          "delivered",
+        );
+      }
       assert.equal(successor?.generation, delivery.generation + 1);
       assert.deepEqual(successor?.taskIds, [sibling.id]);
       assert.notEqual(successor?.messageId, delivery.messageId);
