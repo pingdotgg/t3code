@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import {
   createBottomTabNavigator,
@@ -187,16 +187,14 @@ export function App() {
   );
 }
 
-function AndroidChromeSync(props: { readonly visibleTabs: ReadonlyArray<NavigationTab> }) {
+function NativeChromeSync() {
   const theme = useTheme();
   const navPreference = useAtomValue(preferencesAtom, (prefs) => prefs.androidNavigationStyle);
   const hasConnections = useAtomValue(
     workspaceConnections.environmentsAtom,
     (envs) => envs.length > 0,
   );
-  const chatsTabIndex = props.visibleTabs.indexOf("threads");
   useEffect(() => {
-    if (Platform.OS !== "android") return;
     try {
       const manufacturer = t3Platform().deviceManufacturer();
       const style = resolveAndroidNavigationStyle(navPreference, manufacturer);
@@ -205,13 +203,12 @@ function AndroidChromeSync(props: { readonly visibleTabs: ReadonlyArray<Navigati
           theme,
           style,
           hasConnections,
-          chatsTabIndex,
         }),
       );
     } catch {
       // Non-fatal on stub runtimes.
     }
-  }, [theme, navPreference, hasConnections, chatsTabIndex]);
+  }, [theme, navPreference, hasConnections]);
   return null;
 }
 
@@ -232,8 +229,11 @@ function TabsScreen() {
   const cancelTitle = m(msg("Cancel"));
   const okTitle = m(msg("OK"));
 
-  // The compose button floats beside the native tab bar (T3UIKit), like apps/mobile's.
-  useEffect(() => {
+  // The compose button floats beside the native tab bar (T3UIKit), like apps/mobile's. Installing
+  // it decides whether the system tab bar shows, which has to be settled before UIKit first lays
+  // the tabs out: decided later, the iPhone Duo's rail comes up without its tabs. A layout effect
+  // is queued before that first pass; a passive effect lands on either side of it.
+  useLayoutEffect(() => {
     const activeTabs = (
       visibleTabsKey ? visibleTabsKey.split(",") : []
     ) as ReadonlyArray<NavigationTab>;
@@ -249,7 +249,7 @@ function TabsScreen() {
 
   return (
     <>
-      {Platform.OS === "android" ? <AndroidChromeSync visibleTabs={visibleTabs} /> : null}
+      <NativeChromeSync />
       <Tabs.Navigator key={visibleTabsKey} initialRouteName={initialRouteName}>
         {visibleTabs.map((tab) => {
           switch (tab) {
