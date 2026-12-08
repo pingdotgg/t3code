@@ -8310,6 +8310,93 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("starts user messages held by a restart once its continuation completes", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const threadId = ThreadId.make("runtime-layer-restart-continuation-held-queue");
+      const { send, runFor, end } = yield* queueTestThread(threadId);
+      yield* send("active", "user", true);
+      yield* send("first", "user", false);
+      yield* send("second", "user", false);
+      const active = yield* runFor("active");
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:active:running`),
+            type: "run.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...active, status: "running", startedAt: now },
+          },
+          {
+            id: EventId.make(`${threadId}:active:accepted`),
+            type: "provider-turn.updated",
+            threadId,
+            runId: active.id,
+            occurredAt: now,
+            payload: {
+              id: ProviderTurnId.make(`${threadId}:active:turn`),
+              providerThreadId: active.providerThreadId!,
+              nodeId: active.rootNodeId!,
+              runAttemptId: active.activeAttemptId,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+        ],
+      });
+      yield* recovery.reconcile("startup");
+      assert.equal((yield* runFor("active")).status, "cancelled");
+      assert.isTrue((yield* runFor("first")).queueHeld);
+      assert.isTrue((yield* runFor("second")).queueHeld);
+
+      // The server's restart continuation of the cut turn, as RestartContinuation dispatches it.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:restart-continuation`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:message:continuation`),
+        text: "Continue where you left off.",
+        notification: {
+          source: { kind: "system" },
+          outcome: "updated",
+          summary: "T3 Code restarted and resumed this turn",
+          detail: "Continue where you left off.",
+        },
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "server",
+        restartContinuationOfRunId: active.id,
+      });
+      assert.equal((yield* runFor("continuation")).status, "starting");
+      const witness = yield* queueTestThread(
+        ThreadId.make("runtime-layer-restart-continuation-witness"),
+      );
+      yield* witness.send("active", "agent", true);
+      yield* witness.send("queued", "agent", false);
+      yield* end("continuation", "completed");
+      // One listener handles every thread's completions in order, so the witness starting
+      // means the continuation's completion was handled too.
+      yield* witness.end("active", "completed");
+      assert.equal(yield* Queue.take(witness.startedRunIds), (yield* witness.runFor("queued")).id);
+
+      // The continuation finished the cut turn, so what the user queued behind it goes out in order.
+      const [first, second] = [yield* runFor("first"), yield* runFor("second")];
+      assert.isNotTrue(first.queueHeld, "the first queued message is still held");
+      assert.isNotTrue(second.queueHeld, "the second queued message is still held");
+      assert.equal(first.status, "starting");
+      assert.equal(second.status, "queued");
+    }),
+  );
+
   it.effect("keeps held agent messages while the thread's worktree setup is unresolved", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
