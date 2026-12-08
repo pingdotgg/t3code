@@ -51,3 +51,6 @@ node_modules/
 .pnpm-store/
 
 /packages/ssh/.ssh-launcher-test-*/
+
+# Packed by infra/plana/scripts/pack-sandbox-t3.ts into the sandbox image build context.
+infra/plana/sandbox-image/t3.tgz

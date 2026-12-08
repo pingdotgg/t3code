@@ -34,7 +34,9 @@ export function presentSavedCloudEnvironmentConnection(
       return {
         buttonLabel: connection.awaitingApproval
           ? resolve(msg("Waiting for approval…"))
-          : resolve(msg("Reconnecting…")),
+          : connection.wakingSandbox
+            ? resolve(msg({ context: "cloud workspace connection status" })`Waking…`)
+            : resolve(msg("Reconnecting…")),
         statusText: connectionStatusText(connection, resolve),
         tone: "connecting",
       };

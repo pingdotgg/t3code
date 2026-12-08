@@ -60,13 +60,11 @@ import {
   primaryServerSettingsAtom,
   serverEnvironment,
 } from "~/state/server";
+import { isManagedClientSettingPath, type ManagedPolicySummary } from "@t3tools/contracts";
 import {
   applyManagedClientSettings,
   filterUnlockedClientSettingsPatch,
-  isManagedClientSettingPath,
-  type ManagedPolicySummary,
-} from "@t3tools/contracts";
-import { resolveUiSurfaces } from "~/uiSurfaces.logic";
+} from "~/managedClientSettings.logic";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTheme } from "./useTheme";
@@ -131,12 +129,10 @@ function getEffectiveClientSettingsSnapshot(): ClientSettings {
   ) {
     return effectiveClientSettingsCache.effective;
   }
-  const shell = resolveUiSurfaces(policy?.ui).shell;
   const effective = applyManagedClientSettings({
     persisted: clientSettingsSnapshot,
     persistedKeys: persistedClientSettingKeys,
     policy,
-    shell,
   });
   effectiveClientSettingsCache = {
     raw: clientSettingsSnapshot,

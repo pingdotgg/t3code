@@ -1170,7 +1170,9 @@ function connectionStateText(
     case "reconnecting":
       return environment?.connection.awaitingApproval
         ? gt`Waiting for approval`
-        : gt`Reconnecting…`;
+        : environment?.connection.wakingSandbox
+          ? gt({ context: "cloud workspace connection status" })`Waking…`
+          : gt`Reconnecting…`;
     case "unsupported":
       return gt`Client not supported`;
     case "error":

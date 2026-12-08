@@ -44,6 +44,7 @@ import { cn, randomUUID } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { observeResize } from "~/lib/observeResize";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
@@ -317,6 +318,15 @@ export function McpAppFrameView(props: {
     }
   };
 
+  const sendToolCall = useStableCallback((host: McpAppHost) => {
+    if (toolCall === undefined) return;
+    // A page opening another row hands its running app the new call.
+    if (page && toolCall.result !== undefined) {
+      host.replaceToolCall({ arguments: toolCall.arguments, result: toolCall.result });
+    } else {
+      host.setToolCall(toolCall);
+    }
+  });
   const attachFrame = useStableCallback((frame: HTMLIFrameElement) => {
     if (appDocument === null) return;
     frameRef.current = frame;
@@ -406,6 +416,9 @@ export function McpAppFrameView(props: {
           input: { ...input, name, arguments: args },
         });
         if (result._tag !== "Success") throw commandFailure(result);
+        if (!info.value.readOnly) {
+          appAtomRegistry.update(mcpAppEnvironment.appChanges(environmentId), (count) => count + 1);
+        }
         return result.value;
       },
       readResource: async ({ uri }) => {
@@ -495,6 +508,7 @@ export function McpAppFrameView(props: {
       },
     });
     hostRef.current = host;
+    sendToolCall(host);
     return () => {
       hostRef.current = null;
       frameRef.current = null;
@@ -510,17 +524,11 @@ export function McpAppFrameView(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Context changes trigger a resend.
   }, [theme, width, boxHeight, displayMode, toolDefinition]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the current tool call to the MCP app host, again for each new iframe document
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends a changed tool call to the MCP app host; a new host gets it when it attaches
   useEffect(() => {
-    if (toolCall === undefined) return;
-    // A page opening another row hands its running app the new call.
-    if (page && toolCall.result !== undefined) {
-      hostRef.current?.replaceToolCall({ arguments: toolCall.arguments, result: toolCall.result });
-    } else {
-      hostRef.current?.setToolCall(toolCall);
-    }
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each new document needs the call.
-  }, [toolCall, appDocument, page]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A changed call is resent.
+    if (hostRef.current !== null) sendToolCall(hostRef.current);
+  }, [toolCall, page]);
 
   if (closed) {
     return (

@@ -333,8 +333,7 @@ import {
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
-import { PlanaPropertyCards } from "../plana/PlanaPropertyCards";
-import { usePrimaryUiSurfaces, useUiSurfaces } from "../uiSurfaces";
+import { useUiSurfaces } from "../uiSurfaces";
 import { withoutHiddenKeybindings } from "../uiSurfaces.logic";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
@@ -594,7 +593,6 @@ export default function ChatView(props: ChatViewProps) {
   const accessControlsVisible = ui.visible("accessControls");
   const workspaceDetailsVisible = ui.visible("workspaceDetails");
   // The shell is app-wide; the sidebar and index read the same global policy.
-  const planaShell = usePrimaryUiSurfaces().shell === "plana";
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
@@ -4114,14 +4112,11 @@ export default function ChatView(props: ChatViewProps) {
               }}
               inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
-              className={cn(
-                "scrollbar-gutter-both z-20",
-                isDraftHeroState && planaShell
-                  ? "pointer-events-auto absolute inset-0 flex flex-col overflow-y-auto pt-24 pb-8 *:shrink-0"
-                  : isDraftHeroState
-                    ? "pointer-events-none absolute inset-0 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
-                    : "pointer-events-none absolute inset-x-0 bottom-0 pt-1.5 sm:pt-2",
-              )}
+              className={
+                isDraftHeroState
+                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
+                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
+              }
             >
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
                 <div
@@ -4450,12 +4445,6 @@ export default function ChatView(props: ChatViewProps) {
                   </div>
                 </div>
               </div>
-              {isDraftHeroState &&
-              planaShell &&
-              activeProject !== null &&
-              !activeProjectIsScratch ? (
-                <PlanaPropertyCards activeProject={activeProject} />
-              ) : null}
             </div>
 
             {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser && !embedded ? (

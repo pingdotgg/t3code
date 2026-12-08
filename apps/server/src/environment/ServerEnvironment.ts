@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -93,6 +94,9 @@ const makeIdentity = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const random = yield* SecureRandom.SecureRandom;
+  const provisionedEnvironmentId = yield* Config.option(
+    Config.NonEmptyString("T3CODE_ENVIRONMENT_ID"),
+  ).pipe(Effect.orElseSucceed(() => Option.none<string>()));
 
   const readPersistedEnvironmentId = Effect.gen(function* () {
     const exists = yield* fileSystem.exists(serverConfig.environmentIdPath).pipe(
@@ -166,7 +170,10 @@ const makeIdentity = Effect.gen(function* () {
       return persisted;
     }
 
-    const generated = yield* random.uuidV4();
+    // A provisioner that registered this environment before its first start names the id.
+    const generated = Option.isSome(provisionedEnvironmentId)
+      ? provisionedEnvironmentId.value
+      : yield* random.uuidV4();
     yield* persistEnvironmentId(generated, "create");
     let winner = yield* readPersistedEnvironmentId;
     if (winner === null) {

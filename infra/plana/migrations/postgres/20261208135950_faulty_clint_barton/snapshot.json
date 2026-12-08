@@ -1,0 +1,158 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "158a7909-661e-4343-8906-12a50759b9b5",
+  "prevIds": ["60cc1c07-ff16-44a7-aa20-759dab41f522"],
+  "footprints": [
+    {
+      "statementType": "drop_table",
+      "statementTarget": ["table", "public", "plana_user_settings"],
+      "writes": [
+        "s|tbl|public.plana_user_settings",
+        "n|tbl|public.plana_user_settings",
+        "e|tbl|public.plana_user_settings",
+        "n|rel|public.plana_user_settings",
+        "n|type|public.plana_user_settings"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "plana_scoped_secrets",
+        "idx_plana_scoped_secrets_scope_name"
+      ],
+      "writes": [
+        "s|idx|public.idx_plana_scoped_secrets_scope_name",
+        "n|idx|public.idx_plana_scoped_secrets_scope_name",
+        "e|idx|public.idx_plana_scoped_secrets_scope_name",
+        "n|rel|public.idx_plana_scoped_secrets_scope_name"
+      ],
+      "reads": [
+        "n|tbl|public.plana_scoped_secrets",
+        "n|sch|public",
+        "e|col|public.plana_scoped_secrets.org_id",
+        "e|col|public.plana_scoped_secrets.user_id",
+        "e|col|public.plana_scoped_secrets.name"
+      ],
+      "sharedWrites": ["e|uniqueness|public.plana_scoped_secrets.name.org_id.user_id"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "plana_config_audit_log", "user_id"],
+      "writes": [
+        "s|col|public.plana_config_audit_log.user_id",
+        "n|col|public.plana_config_audit_log.user_id",
+        "e|col|public.plana_config_audit_log.user_id"
+      ],
+      "reads": ["n|tbl|public.plana_config_audit_log", "n|sch|public"]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": ["column", "public", "plana_scoped_secrets", "user_id"],
+      "writes": [
+        "s|col|public.plana_scoped_secrets.user_id",
+        "n|col|public.plana_scoped_secrets.user_id",
+        "e|col|public.plana_scoped_secrets.user_id"
+      ],
+      "reads": ["n|tbl|public.plana_scoped_secrets", "n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "plana_scoped_secrets",
+        "idx_plana_scoped_secrets_org_name"
+      ],
+      "writes": [
+        "s|idx|public.idx_plana_scoped_secrets_org_name",
+        "n|idx|public.idx_plana_scoped_secrets_org_name",
+        "e|idx|public.idx_plana_scoped_secrets_org_name",
+        "n|rel|public.idx_plana_scoped_secrets_org_name"
+      ],
+      "reads": [
+        "n|tbl|public.plana_scoped_secrets",
+        "n|sch|public",
+        "n|col|public.plana_scoped_secrets.org_id",
+        "n|col|public.plana_scoped_secrets.name"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "plana_scoped_secrets",
+        "name": "idx_plana_scoped_secrets_org_name",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "name",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"plana_user_settings\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"plana_config_audit_log\",\"user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"plana_scoped_secrets\",\"user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"plana_user_settings\",\"org_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"plana_user_settings\",\"user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"plana_user_settings\",\"settings_json\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"plana_user_settings\",\"updated_by\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"plana_user_settings\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"idx_plana_scoped_secrets_scope_name\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"plana_user_settings\",\"plana_user_settings_pkey\"]"
+    }
+  ]
+}

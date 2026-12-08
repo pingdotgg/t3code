@@ -384,6 +384,10 @@
       "types": "./src/terminalLabels.ts",
       "import": "./src/terminalLabels.ts"
     },
+    "./cloudflaredRelease": {
+      "types": "./src/cloudflaredRelease.ts",
+      "import": "./src/cloudflaredRelease.ts"
+    },
     "./relayClient": {
       "types": "./src/relayClient.ts",
       "import": "./src/relayClient.ts"
@@ -435,6 +439,10 @@
     "./managedPolicyFile": {
       "types": "./src/managedPolicyFile.ts",
       "import": "./src/managedPolicyFile.ts"
+    },
+    "./managedPolicySettings": {
+      "types": "./src/managedPolicySettings.ts",
+      "import": "./src/managedPolicySettings.ts"
     },
     "./FeatureFlags": {
       "types": "./src/FeatureFlags.ts",

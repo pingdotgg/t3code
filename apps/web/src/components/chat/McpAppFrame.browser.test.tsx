@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -36,11 +37,16 @@ ask(2, "tools/call", { name: "list", arguments: {} });
 ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] });
 ${sizeChanged(777)}`;
 
-const asset = vi.hoisted(() => ({ html: "", proof: undefined as string | undefined }));
+const asset = vi.hoisted(() => ({
+  html: "",
+  proof: undefined as string | undefined,
+  loading: false,
+}));
 const commands = vi.hoisted(() => ({ labels: [] as Array<string> }));
 const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   asset.html = html;
   asset.proof = proof ?? undefined;
+  asset.loading = false;
   commands.labels = [];
 };
 
@@ -55,12 +61,15 @@ vi.mock(import("~/state/use-atom-command"), () => ({
 }));
 
 vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
-  useLongLivedAssetUrl: () => ({
-    _tag: "Success",
-    url: `data:text/html,${encodeURIComponent(asset.html)}`,
-    ...(asset.proof === undefined ? {} : { mcpAppDocumentProof: asset.proof }),
-    expiresAt: Date.now() + 60 * 60_000,
-  }),
+  useLongLivedAssetUrl: () =>
+    asset.loading
+      ? { _tag: "Loading" }
+      : {
+          _tag: "Success",
+          url: `data:text/html,${encodeURIComponent(asset.html)}`,
+          ...(asset.proof === undefined ? {} : { mcpAppDocumentProof: asset.proof }),
+          expiresAt: Date.now() + 60 * 60_000,
+        },
 }));
 
 import { McpAppFrame, McpAppFrameView } from "./McpAppFrame";
@@ -239,22 +248,28 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     const updateModelContext = vi.fn(async (params: { content?: unknown }) => {
       seen.push(params.content);
     });
+    // StrictMode attaches a late-mounting frame twice; the second host still needs the call.
     const page = (id: string) => (
-      <McpAppFrameView
-        environmentId={EnvironmentId.make("environment")}
-        target={{ pageTool: "items.show_item" }}
-        app={{
-          attachmentId: "attachment",
-          server: "executor",
-          tool: "items.show_item",
-          resourceUri: "ui://items/list",
-        }}
-        toolCall={{ arguments: { id }, result: { content: [] } }}
-        active
-        handlers={{ sendMessage: undefined, updateModelContext, openLink: async () => {} }}
-      />
+      <StrictMode>
+        <McpAppFrameView
+          environmentId={EnvironmentId.make("environment")}
+          target={{ pageTool: "items.show_item" }}
+          app={{
+            attachmentId: "attachment",
+            server: "executor",
+            tool: "items.show_item",
+            resourceUri: "ui://items/list",
+          }}
+          toolCall={{ arguments: { id }, result: { content: [] } }}
+          active
+          handlers={{ sendMessage: undefined, updateModelContext, openLink: async () => {} }}
+        />
+      </StrictMode>
     );
+    asset.loading = true;
     await using screen = await render(page("1"));
+    asset.loading = false;
+    await screen.rerender(page("1"));
     const frame = screen.getByTitle("executor app").element();
     await vi.waitFor(() => expect(seen).toEqual([[{ type: "text", text: "1" }]]));
     await screen.rerender(page("2"));

@@ -42,6 +42,7 @@ import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
+import * as SandboxWake from "../environments/SandboxWake.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as HostRequests from "../environments/HostRequests.ts";
@@ -125,7 +126,9 @@ describe("device listing compatibility", () => {
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
           EnvironmentWakeClient.layerNoop,
+          SandboxWake.layerNoop,
           Layer.mock(HostRequests.HostRequests, {}),
+          Layer.mock(HostRequests.AccountAddresses, {}),
         ),
       ),
       Layer.provideMerge(
@@ -173,7 +176,10 @@ describe("device listing compatibility", () => {
 describe("sandbox ensure", () => {
   const ensureAs = (input: {
     readonly linkedEnvironmentIds?: ReadonlyArray<string>;
+    /** The account's verified address; `null` for none. */
+    readonly email?: string | null;
     readonly sandboxes: Layer.Layer<EnvironmentWakeClient.SandboxEnsureClient>;
+    readonly sandboxWake?: SandboxWake.SandboxWake["Service"];
   }) => {
     const layerHandlers = RelayHttpApi.layerClientApi.pipe(
       HttpRouter.provideRequest(
@@ -196,7 +202,10 @@ describe("sandbox ensure", () => {
               expect(userId).toBe("user-1");
               return Effect.succeed(
                 input.linkedEnvironmentIds?.includes(environmentId)
-                  ? ({ environmentId } as EnvironmentLinks.RelayLinkedEnvironmentRecord)
+                  ? ({
+                      environmentId,
+                      endpoint: { httpBaseUrl: "https://sandbox.example.test/" },
+                    } as EnvironmentLinks.RelayLinkedEnvironmentRecord)
                   : null,
               );
             },
@@ -206,7 +215,17 @@ describe("sandbox ensure", () => {
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
           Layer.mock(HostRequests.HostRequests, {}),
+          Layer.mock(HostRequests.AccountAddresses, {
+            verifiedAddress: (userId) => {
+              expect(userId).toBe("user-1");
+              return Effect.succeed(input.email === undefined ? "owner@example.com" : input.email);
+            },
+          }),
           input.sandboxes,
+          Layer.succeed(
+            SandboxWake.SandboxWake,
+            input.sandboxWake ?? { awaitReady: () => Effect.die("unexpected sandbox wake") },
+          ),
         ),
       ),
       Layer.provideMerge(
@@ -237,8 +256,12 @@ describe("sandbox ensure", () => {
             new Request("https://relay.example.test/v1/sandbox/ensure", {
               method: "POST",
               headers: { authorization: "Bearer test-token", "content-type": "application/json" },
-              // The account is the bearer's; a body naming another one changes nothing.
-              body: JSON.stringify({ userId: "user-2", linked: true }),
+              // The account and its address are the bearer's; a body naming others changes nothing.
+              body: JSON.stringify({
+                userId: "user-2",
+                linked: true,
+                email: "attacker@example.com",
+              }),
             }),
           ),
         ),
@@ -269,33 +292,75 @@ describe("sandbox ensure", () => {
     }),
   );
 
-  it.effect("asks for the bearer's own account and says whether its sandbox is linked", () =>
+  it.effect("asks for the bearer's own account, with its verified address until linked", () =>
     Effect.gen(function* () {
       const environmentId = sandboxEnvironmentIdForUser("user-1");
-      const prompt = {
+      const approval = {
         status: "needs_approval" as const,
         environmentId,
-        verificationUri: "https://clerk.example/device",
-        userCode: "ABCD-EFGH",
+        requestId: "hr_1",
+        code: "ABCD-EFGH",
       };
       const seen: Array<unknown> = [];
       expect(
-        yield* ensureAs({ sandboxes: layerRecordingSandboxes(seen, Effect.succeed(prompt)) }),
-      ).toEqual({ status: 200, body: prompt });
+        yield* ensureAs({ sandboxes: layerRecordingSandboxes(seen, Effect.succeed(approval)) }),
+      ).toEqual({ status: 200, body: approval });
       // A link to some other environment does not count as the sandbox's link.
       yield* ensureAs({
         linkedEnvironmentIds: ["env-laptop"],
-        sandboxes: layerRecordingSandboxes(seen, Effect.succeed(prompt)),
-      });
-      yield* ensureAs({
-        linkedEnvironmentIds: [environmentId],
-        sandboxes: layerRecordingSandboxes(seen, Effect.succeed(prompt)),
+        sandboxes: layerRecordingSandboxes(seen, Effect.succeed(approval)),
       });
       expect(seen).toEqual([
-        { userId: "user-1", linked: false },
-        { userId: "user-1", linked: false },
-        { userId: "user-1", linked: true },
+        { userId: "user-1", linked: false, email: "owner@example.com" },
+        { userId: "user-1", linked: false, email: "owner@example.com" },
       ]);
+    }),
+  );
+
+  it.effect("answers ready for a linked sandbox only once its server answers", () =>
+    Effect.gen(function* () {
+      const environmentId = sandboxEnvironmentIdForUser("user-1");
+      const woken: Array<SandboxWake.SandboxWakeTarget> = [];
+      const ensureWhile = (readiness: SandboxWake.SandboxReadiness) =>
+        ensureAs({
+          linkedEnvironmentIds: [environmentId],
+          sandboxes: layerRecordingSandboxes([], Effect.die("unused")),
+          sandboxWake: {
+            awaitReady: (target) =>
+              Effect.sync(() => {
+                woken.push(target);
+                return readiness;
+              }),
+          },
+        });
+      expect(yield* ensureWhile({ status: "starting" })).toEqual({
+        status: 200,
+        body: { status: "starting", environmentId },
+      });
+      expect(yield* ensureWhile({ status: "ready" })).toEqual({
+        status: 200,
+        body: { status: "ready", environmentId },
+      });
+      const failed = yield* ensureWhile({ status: "failed", reason: "timed_out" });
+      expect(failed.status).toBe(500);
+      expect(woken[0]).toEqual({
+        userId: "user-1",
+        environmentId,
+        httpBaseUrl: "https://sandbox.example.test/",
+      });
+    }),
+  );
+
+  it.effect("makes no sandbox for an account without a verified address", () =>
+    Effect.gen(function* () {
+      const seen: Array<unknown> = [];
+      expect(
+        yield* ensureAs({
+          email: null,
+          sandboxes: layerRecordingSandboxes(seen, Effect.die("unused")),
+        }),
+      ).toEqual({ status: 200, body: { status: "unavailable" } });
+      expect(seen).toEqual([]);
     }),
   );
 
@@ -306,7 +371,7 @@ describe("sandbox ensure", () => {
           [],
           Effect.fail(
             new EnvironmentWakeClient.SandboxEnsureError({
-              reason: "create_failed",
+              reason: "ensure_failed",
               cause: "daytona quota for org plana",
             }),
           ),
@@ -358,7 +423,9 @@ describe("Cloudflare rate-limit retry hint", () => {
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
           EnvironmentWakeClient.layerNoop,
+          SandboxWake.layerNoop,
           Layer.mock(HostRequests.HostRequests, {}),
+          Layer.mock(HostRequests.AccountAddresses, {}),
         ),
       ),
       Layer.provideMerge(

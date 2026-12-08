@@ -228,6 +228,7 @@ function makeHarness() {
             Effect.succeed(
               userId === OWNER ? [HostRequests.hostRequestAddressDigest("theo@example.com")] : [],
             ),
+          verifiedAddress: () => Effect.die("unused"),
         }),
         Layer.succeed(DpopProofs.DpopProofReplay, {
           verifyAndConsume: () => Effect.die("unused"),

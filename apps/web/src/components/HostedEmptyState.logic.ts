@@ -5,10 +5,10 @@ export const SANDBOX_SETUP_RETRY_INTERVAL_MS = 2_000;
 /** How many times the first ensure is tried before setup gives up without showing anything. */
 const SANDBOX_SETUP_MAX_INITIAL_ATTEMPTS = 3;
 
-/** The device code the signed-in account approves to link its new cloud workspace. */
+/** The `t3 connect --for` request the signed-in account approves to add its cloud workspace. */
 export interface SandboxApproval {
-  readonly verificationUri: string;
-  readonly userCode: string;
+  readonly requestId: string;
+  readonly code: string;
 }
 
 /** The card on the home screen. `approval` is null while the workspace starts without a code. */
@@ -55,20 +55,16 @@ export function nextSandboxSetupStep(
       askAgainInMs: SANDBOX_SETUP_POLL_INTERVAL_MS,
     };
   }
-  // The link opens in a new tab, so only a web address is shown.
-  if (result.status !== "needs_approval" || !result.verificationUri.startsWith("https://")) {
+  if (result.status !== "needs_approval") {
     return { state: INITIAL_SANDBOX_SETUP_STATE, askAgainInMs: null };
   }
   const shown = previous.card?.approval;
-  const unchanged =
-    shown?.verificationUri === result.verificationUri && shown.userCode === result.userCode;
+  const unchanged = shown?.requestId === result.requestId && shown.code === result.code;
   return {
     state: unchanged
       ? previous
       : {
-          card: {
-            approval: { verificationUri: result.verificationUri, userCode: result.userCode },
-          },
+          card: { approval: { requestId: result.requestId, code: result.code } },
           initialFailures: 0,
         },
     askAgainInMs: SANDBOX_SETUP_POLL_INTERVAL_MS,

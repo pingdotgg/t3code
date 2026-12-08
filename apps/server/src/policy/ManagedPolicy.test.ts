@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -563,5 +564,53 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         Effect.provide(ManagedPolicy.layerFromSource.pipe(Layer.provide(sourceLayer))),
       );
     }),
+  );
+  it.effect("starts unmanaged while the org's remote policy is missing or unreachable", () =>
+    Effect.gen(function* () {
+      let reply: "unreachable" | "missing" | "outage" | ManagedPolicyDocument = "unreachable";
+      const fetchStub: typeof globalThis.fetch = async () => {
+        if (reply === "unreachable") throw new TypeError("fetch failed");
+        if (reply === "missing") return new Response(null, { status: 404 });
+        if (reply === "outage") return new Response("Bad gateway", { status: 502 });
+        return Response.json(reply, { headers: { etag: '"v1"' } });
+      };
+      const remote = (startWith: typeof reply) => {
+        reply = startWith;
+        return Effect.service(ManagedPolicy.ManagedPolicy).pipe(
+          Effect.provide(
+            ManagedPolicy.layerFromSource.pipe(
+              Layer.provide(
+                Layer.succeed(
+                  ManagedPolicy.PolicySource,
+                  ManagedPolicy.makeRemotePolicySource({
+                    url: "https://policy.example/v1/orgs/acme/policy",
+                  }),
+                ),
+              ),
+            ),
+          ),
+          Effect.provideService(FetchHttpClient.Fetch, fetchStub),
+        );
+      };
+
+      for (const startWith of ["missing", "outage"] as const) {
+        assert.strictEqual((yield* remote(startWith)).summary, undefined);
+      }
+
+      const policy = yield* remote("unreachable");
+      assert.strictEqual(policy.summary, undefined);
+
+      reply = { schemaVersion: 1, organization: "Acme", ui: { shell: "plana", hidden: ["git"] } };
+      yield* policy.reload.pipe(Effect.provideService(FetchHttpClient.Fetch, fetchStub));
+      assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git"] });
+
+      // Once the policy applied, an outage keeps it instead of dropping to unmanaged.
+      reply = "unreachable";
+      yield* policy.reload.pipe(
+        Effect.provideService(FetchHttpClient.Fetch, fetchStub),
+        Effect.flip,
+      );
+      assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git"] });
+    }).pipe(Effect.scoped),
   );
 });

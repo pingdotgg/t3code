@@ -5,26 +5,18 @@ import * as Schema from "effect/Schema";
 export class SecretCryptoError extends Schema.TaggedError<SecretCryptoError>()(
   "SecretCryptoError",
   {
-    operation: Schema.Literals(["derive-key", "encrypt", "decrypt", "hash"]),
+    operation: Schema.Literals(["derive-key", "encrypt", "hash"]),
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 
 const toBase64 = (bytes: Uint8Array): string => {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary);
-};
-
-const fromBase64 = (encoded: string): Uint8Array => {
-  const binary = atob(encoded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return bytes;
 };
 
 const toHex = (bytes: Uint8Array): string =>
@@ -52,7 +44,7 @@ export interface EncryptedSecretPayload {
   readonly iv: string;
 }
 
-/** Encrypt a plaintext secret with AES-256-GCM bound to its `(orgId, userId, name)` AAD. */
+/** Encrypt a plaintext secret with AES-256-GCM bound to its `(orgId, name)` AAD. */
 export const encryptSecret = Effect.fn("PlanaCrypto.encryptSecret")(function* (input: {
   readonly kek: Redacted.Redacted<string>;
   readonly plaintext: Redacted.Redacted<string>;
@@ -76,37 +68,6 @@ export const encryptSecret = Effect.fn("PlanaCrypto.encryptSecret")(function* (i
       new SecretCryptoError({
         operation: "encrypt",
         message: "Failed to encrypt secret payload.",
-        cause,
-      }),
-  });
-});
-
-export const decryptSecret = Effect.fn("PlanaCrypto.decryptSecret")(function* (input: {
-  readonly kek: Redacted.Redacted<string>;
-  readonly ciphertext: string;
-  readonly iv: string;
-  readonly aad: string;
-}) {
-  const key = yield* deriveAesKey(input.kek);
-  return yield* Effect.tryPromise({
-    try: async (): Promise<Redacted.Redacted<string>> => {
-      const ivBytes = new Uint8Array(fromBase64(input.iv));
-      const cipherBytes = new Uint8Array(fromBase64(input.ciphertext));
-      const decrypted = await crypto.subtle.decrypt(
-        {
-          name: "AES-GCM",
-          iv: ivBytes,
-          additionalData: encoder.encode(input.aad),
-        },
-        key,
-        cipherBytes,
-      );
-      return Redacted.make(decoder.decode(decrypted));
-    },
-    catch: (cause) =>
-      new SecretCryptoError({
-        operation: "decrypt",
-        message: "Failed to decrypt secret payload.",
         cause,
       }),
   });

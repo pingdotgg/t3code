@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { PlanaPolicyAdminPage } from "../plana/PlanaPolicyAdminPage";
+import { CompanyPolicyPage } from "../plana/CompanyPolicyPage";
 
 export const Route = createFileRoute("/_chat/settings/organization")({
-  component: PlanaPolicyAdminPage,
+  component: CompanyPolicyPage,
 });

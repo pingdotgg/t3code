@@ -9,7 +9,7 @@ import {
 } from "./HostedEmptyState.logic";
 
 const environmentId = EnvironmentId.make("env-1");
-const approval = { verificationUri: "https://clerk.example/device", userCode: "ABCD-EFGH" };
+const approval = { requestId: "hr_1", code: "ABCD-EFGH" };
 const needsApproval = { status: "needs_approval" as const, environmentId, ...approval };
 const stop = { state: INITIAL_SANDBOX_SETUP_STATE, askAgainInMs: null };
 
@@ -45,8 +45,9 @@ describe("nextSandboxSetupStep", () => {
     // The same code keeps the same object, so a poll re-renders nothing.
     expect(nextSandboxSetupStep(shown.state, needsApproval).state).toBe(shown.state);
     expect(
-      nextSandboxSetupStep(shown.state, { ...needsApproval, userCode: "WXYZ-1234" }).state.card,
-    ).toEqual({ approval: { ...approval, userCode: "WXYZ-1234" } });
+      nextSandboxSetupStep(shown.state, { ...needsApproval, requestId: "hr_2", code: "WXYZ-1234" })
+        .state.card,
+    ).toEqual({ approval: { requestId: "hr_2", code: "WXYZ-1234" } });
     expect(nextSandboxSetupStep(shown.state, { status: "ready", environmentId })).toEqual(stop);
   });
 
@@ -68,14 +69,5 @@ describe("nextSandboxSetupStep", () => {
       state: shown,
       askAgainInMs: SANDBOX_SETUP_POLL_INTERVAL_MS,
     });
-  });
-
-  it("shows no link that is not a web address", () => {
-    expect(
-      nextSandboxSetupStep(INITIAL_SANDBOX_SETUP_STATE, {
-        ...needsApproval,
-        verificationUri: "javascript:alert(1)",
-      }),
-    ).toEqual(stop);
   });
 });

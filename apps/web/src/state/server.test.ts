@@ -171,12 +171,11 @@ describe("createShortcutKeybindingsAtom", () => {
     });
     expect(harness.cmdN()).toBe("terminal.toggle");
 
-    // The Plana shell's default hidden surfaces drop dev shortcuts too.
     harness.registry.set(
       harness.primaryConfigAtom,
       config(terminalOnCmdN, undefined, { shell: "plana" }),
     );
-    expect(harness.cmdN()).toBe("chat.new");
+    expect(harness.cmdN()).toBe("terminal.toggle");
 
     harness.registry.set(
       harness.primaryConfigAtom,

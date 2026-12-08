@@ -1,14 +1,24 @@
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
-import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { managedRelaySessionAtom, verifiedHostRequestCode } from "@t3tools/client-runtime/relay";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { APP_DISPLAY_NAME, DESKTOP_DOWNLOAD_URL } from "~/branding";
-import { ensureManagedRelaySandboxCommand } from "~/cloud/managedRelayState";
+import {
+  decideManagedRelayHostRequestCommand,
+  ensureManagedRelaySandboxCommand,
+  useManagedRelayHostRequests,
+} from "~/cloud/managedRelayState";
+import { relayFailureReason } from "~/cloud/relayFailureReason";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
@@ -16,6 +26,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import {
   INITIAL_SANDBOX_SETUP_STATE,
   nextSandboxSetupStep,
+  type SandboxApproval,
   type SandboxSetupCard,
 } from "./HostedEmptyState.logic";
 import { InstallT3Commands } from "./InstallT3Commands";
@@ -25,6 +36,7 @@ import { CloudEnvironmentConnectRows } from "./cloud/CloudEnvironmentConnectList
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
+import { toastManager } from "./ui/toast";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
 /** Home screen for the hosted app before any computer is added. */
@@ -79,9 +91,9 @@ export function HostedEmptyState() {
 }
 
 /**
- * Asks the relay after sign-in to create or wake the account's cloud workspace. Shows the device
- * code to approve while the workspace waits for it, the card alone while it starts without one,
- * and nothing otherwise.
+ * Asks the relay after sign-in to create or wake the account's cloud workspace. Offers to add it
+ * to the account while its request waits for approval, shows the card alone while it starts
+ * without one, and nothing otherwise.
  */
 function SandboxSetupCard() {
   const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
@@ -127,29 +139,65 @@ function SandboxSetupCard() {
   return (
     <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
       <p className="font-medium">
-        <T>Your workspace is being prepared</T>
+        {approval === null ? (
+          <T>Waking your workspace…</T>
+        ) : (
+          <T>Your workspace is being prepared</T>
+        )}
       </p>
-      {approval === null ? null : (
-        <>
-          <p className="mt-1 text-xs text-muted-foreground">
-            <T>
-              Approve it to finish. The page shows the code{" "}
-              <code className="font-mono text-foreground">
-                <Var>{approval.userCode}</Var>
-              </code>
-              .
-            </T>
-          </p>
-          <Button
-            size="sm"
-            className="mt-3"
-            render={<a href={approval.verificationUri} target="_blank" rel="noreferrer noopener" />}
-          >
-            <T>Approve workspace</T>
-          </Button>
-        </>
-      )}
+      {approval === null ? null : <SandboxApprovalAction approval={approval} />}
     </div>
+  );
+}
+
+/**
+ * Approves the workspace's `t3 connect --for` request, the one T3 Connect lists under machines
+ * waiting to join. Only a listed request whose code matches the workspace's is approved.
+ */
+function SandboxApprovalAction({ approval }: { readonly approval: SandboxApproval }) {
+  const gt = useGT();
+  const m = useMessages();
+  const requests = useManagedRelayHostRequests();
+  const decide = useAtomCommand(decideManagedRelayHostRequestCommand, { reportFailure: false });
+  const [adding, setAdding] = useState(false);
+  const request =
+    requests.data?.find(
+      (candidate) =>
+        candidate.requestId === approval.requestId &&
+        candidate.status === "pending" &&
+        verifiedHostRequestCode(candidate) === approval.code,
+    ) ?? null;
+
+  const add = async () => {
+    if (request === null || requests.accountId === null || adding) return;
+    setAdding(true);
+    const result = await decide({ accountId: requests.accountId, request, decision: "approve" });
+    setAdding(false);
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    const cause = squashAtomCommandFailure(result);
+    toastManager.add({
+      type: "error",
+      title: gt`Could not add workspace`,
+      description:
+        relayFailureReason(cause) ?? thrownErrorMessage(cause, m) ?? gt`Try again in a moment.`,
+    });
+  };
+
+  return (
+    <>
+      <p className="mt-1 text-xs text-muted-foreground">
+        <T>
+          Add it to your account to finish. Verification code{" "}
+          <code className="font-mono text-foreground">
+            <Var>{approval.code}</Var>
+          </code>
+          .
+        </T>
+      </p>
+      <Button size="sm" className="mt-3" disabled={request === null || adding} onClick={add}>
+        <T>Add workspace</T>
+      </Button>
+    </>
   );
 }
 

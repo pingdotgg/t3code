@@ -218,6 +218,32 @@ export function mapManagedRelayError(error: ManagedRelayClientError): Connection
   }
 }
 
+/**
+ * The relay holds a connect to the account's own sandbox while the sandbox wakes, then answers
+ * with its endpoint timeout, or with a 504 when its request deadline passes first.
+ */
+export function mapManagedRelayConnectError(
+  error: ManagedRelayClientError,
+  input: { readonly sandbox: boolean },
+): ConnectionAttemptError {
+  const mapped = mapManagedRelayError(error);
+  const waking =
+    input.sandbox &&
+    mapped._tag === "ConnectionTransientError" &&
+    error._tag === "ManagedRelayRequestFailedError" &&
+    (error.status === 504 || error.relayError?._tag === "RelayEnvironmentEndpointTimedOutError");
+  if (!waking) return mapped;
+  return new ConnectionTransientError({
+    reason: "sandbox-waking",
+    detail: mapped.detail,
+    ...(mapped.i18nMessage !== undefined ? { i18nMessage: mapped.i18nMessage } : {}),
+    ...(mapped.traceId !== undefined ? { traceId: mapped.traceId } : {}),
+    ...(mapped.hop !== undefined ? { hop: mapped.hop } : {}),
+    ...(mapped.failureCause !== undefined ? { failureCause: mapped.failureCause } : {}),
+    ...(mapped.httpStatus !== undefined ? { httpStatus: mapped.httpStatus } : {}),
+  });
+}
+
 export function mapRemoteEnvironmentError(
   error: RemoteEnvironmentAuthError,
   connectionMethod: ClientConnectionMethod = "direct",

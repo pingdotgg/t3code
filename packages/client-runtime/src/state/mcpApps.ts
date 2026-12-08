@@ -18,12 +18,23 @@ export function createMcpAppEnvironmentAtoms<R, E>(
   } = {},
 ) {
   const { settingsValueAtom } = options;
+  const appChanges = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(0).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`environment-data:mcp-apps:app-changes:${environmentId}`),
+    ),
+  );
   const pagesConfig = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
+      const changes = get(appChanges(environmentId));
       const settings =
         settingsValueAtom === undefined ? null : get(settingsValueAtom(environmentId));
       if (settings === null) return null;
-      return JSON.stringify([mcpAppPagesConnectionKey(settings), settings.mcpAppPages.hidden]);
+      return JSON.stringify([
+        mcpAppPagesConnectionKey(settings),
+        settings.mcpAppPages.hidden,
+        changes,
+      ]);
     }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-config:${environmentId}`)),
   );
   return {
@@ -57,6 +68,8 @@ export function createMcpAppEnvironmentAtoms<R, E>(
       tag: WS_METHODS.mcpAppsListPages,
       refreshTrigger: ({ environmentId }) => pagesConfig(environmentId),
     }),
+    /** Bump after an app tool that is not read-only succeeds, so app pages re-list their rows. */
+    appChanges,
     openPage: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:mcp-apps:open-page",
       tag: WS_METHODS.mcpAppsOpenPage,

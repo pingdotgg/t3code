@@ -3,6 +3,7 @@ import * as Axiom from "@alchemy.run/axiom";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Postgres";
 import * as Config from "effect/Config";
+import * as Duration from "effect/Duration";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
@@ -54,6 +55,8 @@ import {
   RelayApnsDeliveryQueue,
   RelayFcmDeliveryQueue,
   RelayFcmDeliveryDeadLetterQueue,
+  RelaySandboxEnsureDeadLetterQueue,
+  RelaySandboxEnsureQueue,
 } from "./queues.ts";
 import * as WebCrypto from "./WebCrypto.ts";
 import * as FcmAssertionSigner from "./agentActivity/FcmAssertionSigner.ts";
@@ -85,6 +88,9 @@ import * as AccountEmails from "./accounts/AccountEmails.ts";
 import * as HeldHooks from "./hooks/HeldHooks.ts";
 import * as HookInbox from "./hooks/HookInbox.ts";
 import * as HookInboxObject from "./hooks/HookInboxObject.ts";
+import * as SandboxEnsureQueue from "./environments/SandboxEnsureQueue.ts";
+import * as SandboxWake from "./environments/SandboxWake.ts";
+import * as SandboxWakeObject from "./environments/SandboxWakeObject.ts";
 import * as MobileTelemetry from "./mobileTelemetry/MobileTelemetry.ts";
 
 const layerWebcrypto = Layer.mergeAll(
@@ -137,6 +143,16 @@ const sandboxWakeWorkerRef = (stack: string) =>
   }) as unknown as Parameters<
     typeof Cloudflare.RpcWorker.bind<unknown, RpcGroup.Rpcs<typeof EnvironmentWakeRpcs>>
   >[0];
+
+/** Shared by the Worker and its `SandboxWakeObject`s, so the service binding is declared once. */
+const layerSandboxWakeBinding = Layer.effect(
+  EnvironmentWakeClient.SandboxWakeBinding,
+  Effect.gen(function* () {
+    const stack = yield* Config.option(Config.NonEmptyString("RELAY_SANDBOX_WAKE_STACK"));
+    if (Option.isNone(stack)) return Option.none();
+    return Option.some(yield* Cloudflare.RpcWorker.bind(sandboxWakeWorkerRef(stack.value)));
+  }).pipe(Effect.orDie),
+);
 
 export const layer = Api.make(
   RelayDeploymentConfig.pipe(
@@ -205,14 +221,20 @@ export const layer = Api.make(
     const t3ChatBaseUrl = yield* Config.String("T3CHAT_URL").pipe(
       Config.withDefault("https://t3.chat"),
     );
-    const sandboxWakeStack = yield* Config.option(
-      Config.NonEmptyString("RELAY_SANDBOX_WAKE_STACK"),
-    );
-    const environmentWakeClient = Option.isSome(sandboxWakeStack)
-      ? EnvironmentWakeClient.layerRpc(
-          yield* Cloudflare.RpcWorker.bind(sandboxWakeWorkerRef(sandboxWakeStack.value)),
-        )
+    const sandboxWakeBinding = yield* EnvironmentWakeClient.SandboxWakeBinding;
+    const sandboxWakeObjects = yield* SandboxWakeObject.SandboxWakeObject;
+    const environmentWakeClient = Option.isSome(sandboxWakeBinding)
+      ? EnvironmentWakeClient.layerRpc(sandboxWakeBinding.value)
       : EnvironmentWakeClient.layerNoop;
+    const sandboxEnsureQueues = Option.isSome(sandboxWakeBinding)
+      ? Option.some({
+          queue: yield* RelaySandboxEnsureQueue,
+          deadLetterQueue: yield* RelaySandboxEnsureDeadLetterQueue,
+        })
+      : Option.none();
+    const sandboxEnsureQueueSender = Option.isSome(sandboxEnsureQueues)
+      ? Option.some(yield* Cloudflare.Queues.WriteQueue(sandboxEnsureQueues.value.queue))
+      : Option.none();
 
     const cloudMintPrivateKey = yield* cloudMintKeyPair.privateKey;
     const cloudMintPublicKey = yield* cloudMintKeyPair.publicKey;
@@ -322,6 +344,33 @@ export const layer = Api.make(
             ),
           ),
         );
+    const layerSandboxWake = Option.isSome(sandboxWakeBinding)
+      ? Layer.succeed(SandboxWake.SandboxWake, {
+          awaitReady: Effect.fn("SandboxWake.awaitReady")(function (target, wait) {
+            return sandboxWakeObjects
+              .getByName(target.userId)
+              .awaitReady(target, Duration.toMillis(wait))
+              .pipe(
+                Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Sandbox wake object call failed", { cause }).pipe(
+                    Effect.as({ status: "failed" as const, reason: "wake_failed" as const }),
+                  ),
+                ),
+              );
+          }),
+        })
+      : SandboxWake.layerNoop;
+    const layerSandboxEnsureQueue = Option.isSome(sandboxEnsureQueueSender)
+      ? Layer.succeed(SandboxEnsureQueue.SandboxEnsureQueue, {
+          send: Effect.fn("SandboxEnsureQueue.send")(
+            function* (job) {
+              return yield* sandboxEnsureQueueSender.value.send(job);
+            },
+            Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
+          ),
+        })
+      : Layer.empty;
     const layerHookInbox = Layer.succeed(HookInbox.HookInbox, {
       hold: Effect.fn("HookInbox.hold")(function ({ endpointKey, baseUrl, hook }) {
         return hookInboxes
@@ -405,7 +454,15 @@ export const layer = Api.make(
       Layer.provideMerge(
         ApnsDeliveryQueue.layerCloudflareQueues(apnsDeliveryQueueSender, alchemyRuntimeContext),
       ),
-      Layer.provideMerge(Layer.mergeAll(AgentActivityRows.layer, Devices.layer, layerHookInbox)),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          AgentActivityRows.layer,
+          Devices.layer,
+          layerHookInbox,
+          layerSandboxWake,
+          layerSandboxEnsureQueue,
+        ),
+      ),
       Layer.provideMerge(EnvironmentCredentials.layer),
       Layer.provideMerge(
         Layer.mergeAll(
@@ -570,6 +627,25 @@ export const layer = Api.make(
         ),
     );
 
+    if (Option.isSome(sandboxEnsureQueues)) {
+      yield* Cloudflare.Queues.consumeQueueMessages<unknown>(
+        sandboxEnsureQueues.value.queue,
+        {
+          batchSize: 10,
+          maxRetries: 5,
+          maxWaitTime: "1 second",
+          retryDelay: "30 seconds",
+          deadLetterQueue: sandboxEnsureQueues.value.deadLetterQueue.queueName as unknown as string,
+        },
+        (stream) =>
+          stream.pipe(
+            Stream.withSpan("relay.sandbox_ensure_queue.process_batch"),
+            Stream.runForEach(SandboxEnsureQueue.processMessage),
+            Effect.provide(layerRuntime),
+          ),
+      );
+    }
+
     yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
       Effect.all(
         [
@@ -677,6 +753,8 @@ export const layer = Api.make(
         Layer.provideMerge(Cloudflare.R2.ReadBucketBinding),
         Layer.provideMerge(Cloudflare.Email.SendBinding),
         Layer.provideMerge(HookInboxObject.layer),
+        Layer.provideMerge(SandboxWakeObject.layer),
+        Layer.provideMerge(layerSandboxWakeBinding),
         // Disable the duplicate runtime span; ours applies route/header/token redaction and rejects sender traceparent.
         Layer.provideMerge(
           Alchemy.Telemetry.layer(Layer.succeed(HttpMiddleware.TracerDisabledWhen)(() => true)),

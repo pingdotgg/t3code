@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -296,6 +297,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       expect(second.capabilities.projectProviderInstanceOverrides).toBe(true);
       expect(second.capabilities.wsAckWindow).toBe(4);
       expect(second.capabilities.agentActivityPublishing).toBe(false);
+    }),
+  );
+
+  it.effect("adopts T3CODE_ENVIRONMENT_ID on first start and keeps its persisted id after", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-server-environment-test-",
+      });
+      const environmentIdWith = (env: Record<string, string>) =>
+        Effect.gen(function* () {
+          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+          return (yield* serverEnvironment.getDescriptor).environmentId;
+        }).pipe(
+          Effect.provide(
+            layerServerEnvironment(baseDir).pipe(
+              Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env))),
+            ),
+          ),
+        );
+
+      const first = yield* environmentIdWith({ T3CODE_ENVIRONMENT_ID: "env-provisioned" });
+      const second = yield* environmentIdWith({ T3CODE_ENVIRONMENT_ID: "env-other" });
+
+      expect(first).toBe("env-provisioned");
+      expect(second).toBe("env-provisioned");
     }),
   );
 

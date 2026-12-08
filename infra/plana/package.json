@@ -10,14 +10,16 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
-    "@alchemy.run/daytona-v2": "file:../../packages/sandbox-core/deps/alchemy-daytona-v2-pr3982.tgz",
+    "@alchemy.run/daytona": "file:../../packages/sandbox-core/deps/alchemy-daytona-969b35a.tgz",
     "@alchemy.run/drizzle": "catalog:",
     "@alchemy.run/infisical": "catalog:",
     "@alchemy.run/planetscale": "catalog:",
-    "@distilled.cloud/daytona-v2": "file:../../packages/sandbox-core/deps/distilled-daytona-v2-pr2047.tgz",
+    "@clerk/backend": "catalog:",
     "@effect/sql-pg": "catalog:",
+    "@t3tools/client-runtime": "workspace:*",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/sandbox-core": "workspace:*",
+    "@t3tools/shared": "workspace:*",
     "alchemy": "catalog:",
     "drizzle-orm": "1.0.0-rc.5",
     "effect": "catalog:"

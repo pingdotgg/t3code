@@ -8,10 +8,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as HttpRouter from "effect/http/HttpRouter";
 
+import { makeClerkTokenVerifier } from "./clerkAuth.ts";
 import * as PlanaDbResources from "./db.ts";
-import { makePolicyHttpHandler, type OrgScopedTokens } from "./http.ts";
+import { layer as policyHttpLayer, type OrgScopedTokens } from "./http.ts";
 import { PlanaDb, PolicyKek, layerPostgres } from "./service.ts";
+
+const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
 
 export class PolicyApi extends Cloudflare.Worker<PolicyApi, {}>()("PlanaPolicyApi") {}
 
@@ -19,28 +23,33 @@ const OrgTokensEnvSchema = Schema.fromJsonString(
   Schema.Record(
     Schema.String,
     Schema.Struct({
-      read: Schema.optional(Schema.String),
-      admin: Schema.optional(Schema.String),
+      read: Schema.optional(Schema.NonEmptyString),
+      admin: Schema.optional(Schema.NonEmptyString),
     }),
   ),
 );
 const decodeOrgTokensEnvExit = Schema.decodeUnknownExit(OrgTokensEnvSchema);
 
-const parseOrgTokens = (
+// The decode error is dropped because its message can quote the secret value.
+const parseOrgTokens = Effect.fn("PolicyWorker.parseOrgTokens")(function* (
   raw: Option.Option<Redacted.Redacted<string>>,
-): Readonly<Record<string, OrgScopedTokens>> | undefined => {
+) {
   if (Option.isNone(raw)) return undefined;
   const decoded = decodeOrgTokensEnvExit(Redacted.value(raw.value));
-  if (Exit.isFailure(decoded)) return undefined;
+  if (Exit.isFailure(decoded)) {
+    return yield* Effect.die(
+      'PLANA_POLICY_ORG_TOKENS is not JSON shaped like {"<orgId>": {"read"?: "<token>", "admin"?: "<token>"}} with non-empty tokens',
+    );
+  }
   const entries: Record<string, OrgScopedTokens> = {};
   for (const [orgId, tokens] of Object.entries(decoded.value)) {
     entries[orgId] = {
-      ...(tokens.read ? { read: Redacted.make(tokens.read) } : {}),
-      ...(tokens.admin ? { admin: Redacted.make(tokens.admin) } : {}),
+      ...(tokens.read === undefined ? {} : { read: Redacted.make(tokens.read) }),
+      ...(tokens.admin === undefined ? {} : { admin: Redacted.make(tokens.admin) }),
     };
   }
   return entries;
-};
+});
 
 export const layer = PolicyApi.make(
   Alchemy.Stack.pipe(
@@ -48,6 +57,7 @@ export const layer = PolicyApi.make(
       name: stage === "prod" ? "plana-policy-api" : `plana-policy-api-${stage}`,
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
+      ...(stage === "prod" ? { domain: POLICY_PROD_DOMAIN, workersDev: false } : {}),
     })),
   ),
   Effect.gen(function* () {
@@ -59,31 +69,34 @@ export const layer = PolicyApi.make(
       client: { prepare: false },
     });
     const kek = yield* Config.Redacted("PLANA_POLICY_KEK");
-    const adminToken = yield* Config.Redacted("PLANA_POLICY_ADMIN_TOKEN");
+    // The relay's Clerk values: admins send the same JWT-template token the relay accepts.
+    const verifyClerkToken = makeClerkTokenVerifier({
+      key: yield* Config.Redacted("CLERK_SECRET_KEY").pipe(
+        Config.map((secretKey) => ({ secretKey })),
+        Config.orElse(() =>
+          Config.Redacted("CLERK_JWT_KEY").pipe(Config.map((jwtKey) => ({ jwtKey }))),
+        ),
+      ),
+      audience: yield* Config.NonEmptyString("CLERK_JWT_AUDIENCE"),
+    });
     const readToken = yield* Config.option(Config.Redacted("PLANA_POLICY_READ_TOKEN"));
     const orgTokensRaw = yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS"));
-    const allowedOriginsRaw = yield* Config.option(Config.String("PLANA_POLICY_ALLOWED_ORIGINS"));
-
-    const allowedOrigins = Option.match(allowedOriginsRaw, {
-      onNone: () => [] as ReadonlyArray<string>,
-      onSome: (value) =>
-        value
-          .split(",")
-          .map((origin) => origin.trim())
-          .filter((origin) => origin.length > 0),
-    });
 
     const dbLayer = Layer.succeed(PlanaDb, db);
     const appLayer = layerPostgres.pipe(
       Layer.provide([dbLayer, Layer.succeed(PolicyKek, { kek, keyVersion: 1 })]),
     );
 
-    const fetch = makePolicyHttpHandler({
-      adminToken,
+    const fetch = policyHttpLayer({
+      verifyClerkToken,
       readToken: Option.getOrUndefined(readToken),
-      orgTokens: parseOrgTokens(orgTokensRaw),
-      allowedOrigins,
-    }).pipe(Effect.provide(appLayer));
+      orgTokens: yield* parseOrgTokens(orgTokensRaw),
+    }).pipe(
+      Layer.provide(appLayer),
+      HttpRouter.toHttpEffect,
+      // User ids travel as path params; the router's default 100-character cap would 404 long ones.
+      Effect.provideService(HttpRouter.RouterConfig, { maxParamLength: 512 }),
+    );
 
     return { fetch };
   }).pipe(Effect.provide(Cloudflare.Hyperdrive.ConnectBinding)),
