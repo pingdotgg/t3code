@@ -37,20 +37,22 @@ yourself, that agent keeps yours and T3 Code does not add a second one.
 
 ## Watch the agent work
 
-In the web or desktop composer, type `@` followed by an app name, such as
-`@Helium`, and select it to tell the agent which app to use. With Computer use
-enabled, suggestions include apps on the selected environment's computer,
-including when you connect remotely. Selecting an app does not launch it.
+In the web or desktop composer, type `@` and one word of an app's name, such as
+`@Helium` or `@Chrome`, and select the app to tell the agent which one to use.
+With Computer use enabled, suggestions include apps on the selected
+environment's computer, including when you connect remotely. Selecting an app
+does not launch it.
 
 Each action an agent takes shows in the thread with the app's icon and a plain
 title, such as **Clicked in Safari**.
 
 On the web and desktop, a floating card shows the window the agent is driving
-and refreshes while the turn runs, then keeps the last frame. The card follows
-**Auto-show floating preview** under **Settings → Browser**. Closing it
-stops the capture until the agent's next action. If the host cannot capture
-its screen, for example because Screen Recording is off on a Mac, the card
-says why.
+while the turn runs and closes when the turn ends. It opens on its own unless
+**Auto-show floating preview** is off under **Settings → Browser**, which only
+the desktop app can change. The host captures only while a card is open; a
+card you close comes back with the agent's next action. If the host cannot
+capture its screen, for example because Screen Recording is off on a Mac, the
+card says why.
 
 ## Use your browser tabs
 

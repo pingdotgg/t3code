@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
@@ -38,6 +39,7 @@ const makeHarness = Effect.fn(function* (
   options: { displayOnly?: boolean; image?: () => string; appName?: string } = {},
 ) {
   const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+  const captureStarted = yield* Queue.unbounded<void>();
   const captures: string[] = [];
   const windows: Array<{ pid: number; windowId: bigint }> = [];
   let clients = 0;
@@ -75,6 +77,7 @@ const makeHarness = Effect.fn(function* (
     },
     getWindowState: async (input: { pid: number; windowId: bigint }) => {
       windows.push(input);
+      Queue.offerUnsafe(captureStarted, undefined);
       await onWindowCapture?.();
       if (windowFailure === "throw" || (windowFailure === "transient" && windows.length < 3))
         return Promise.reject(new Error("Window capture interrupted"));
@@ -127,6 +130,7 @@ const makeHarness = Effect.fn(function* (
   return {
     service,
     emit: (event: OrchestrationV2DomainEvent) => PubSub.publish(events, event),
+    nextCapture: Queue.take(captureStarted),
     captures,
     windows,
     rawCalls,
@@ -247,7 +251,7 @@ describe("CuaWindowPreview", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.live("stops capture at turn end and waits for a fresh window in the next turn", () =>
+  it.effect("stops capture at turn end and waits for a fresh window in the next turn", () =>
     Effect.gen(function* () {
       yield* setCuaSession;
       clearCuaToolContext(threadId);
@@ -304,6 +308,7 @@ describe("CuaWindowPreview", () => {
         args: { pid: 43, window_id: 8 },
         status: "completed",
       });
+      yield* TestClock.adjust(1500);
       yield* Deferred.await(resumed);
       expect(harness.windows.at(-1)).toMatchObject({ pid: 43, windowId: 8n });
       expect(states).not.toContain("unavailable");
@@ -311,7 +316,7 @@ describe("CuaWindowPreview", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.live("prefers the window the agent last targeted", () =>
+  it.effect("prefers the window the agent last targeted", () =>
     Effect.gen(function* () {
       yield* setCuaSession;
       rememberCuaToolResult(
@@ -356,7 +361,7 @@ describe("CuaWindowPreview", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.live("follows window selection and switching after capture has started", () =>
+  it.effect("follows window selection and switching after capture has started", () =>
     Effect.gen(function* () {
       clearCuaToolContext(threadId);
       yield* setCuaSession;
@@ -387,6 +392,7 @@ describe("CuaWindowPreview", () => {
         args: { pid: 42, window_id: 7 },
         status: "completed",
       });
+      yield* TestClock.adjust(1500);
       yield* Deferred.await(firstWindow);
       cuaToolPresentation({
         threadId,
@@ -394,13 +400,14 @@ describe("CuaWindowPreview", () => {
         args: { pid: 43, window_id: 8 },
         status: "completed",
       });
+      yield* TestClock.adjust(20);
       yield* Deferred.await(secondWindow);
       expect(harness.windows.at(-1)).toMatchObject({ pid: 43, windowId: 8n });
       expect(harness.counts().clients).toBe(1);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.live("discards a completed capture after the agent switches windows", () =>
+  it.effect("discards a completed capture after the agent switches windows", () =>
     Effect.gen(function* () {
       yield* setCuaSession;
       yield* Effect.addFinalizer(() => Effect.sync(() => clearCuaToolContext(threadId)));
@@ -422,13 +429,15 @@ describe("CuaWindowPreview", () => {
       );
       yield* Effect.yieldNow;
       yield* harness.emit(turnEvent("turn.started"));
+      yield* harness.nextCapture;
+      yield* TestClock.adjust(20);
       const state = yield* Fiber.join(first);
       expect(state._tag === "Some" ? state.value.status : null).toBe("live");
       expect(harness.windows.map((window) => window.windowId)).toEqual([7n, 8n]);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.live("retries transient capture failures without publishing unavailable", () =>
+  it.effect("retries transient capture failures without publishing unavailable", () =>
     Effect.gen(function* () {
       yield* setCuaSession;
       yield* Effect.addFinalizer(() => Effect.sync(() => clearCuaToolContext(threadId)));
@@ -446,6 +455,10 @@ describe("CuaWindowPreview", () => {
       );
       yield* Effect.yieldNow;
       yield* harness.emit(turnEvent("turn.started"));
+      for (let attempt = 0; attempt < 2; attempt++) {
+        yield* harness.nextCapture;
+        yield* TestClock.adjust(150);
+      }
       const state = yield* Fiber.join(first);
       expect(state._tag === "Some" ? state.value.status : null).toBe("live");
       expect(harness.windows).toHaveLength(3);
@@ -453,7 +466,7 @@ describe("CuaWindowPreview", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.live.each([
+  it.effect.each([
     ["missing", false],
     ["throw", false],
     ["missing", true],
@@ -477,6 +490,10 @@ describe("CuaWindowPreview", () => {
         );
         yield* Effect.yieldNow;
         yield* harness.emit(turnEvent("turn.started"));
+        for (let attempt = 0; attempt < 2; attempt++) {
+          yield* harness.nextCapture;
+          yield* TestClock.adjust(150);
+        }
         const state = yield* Fiber.join(unavailable);
         expect(state._tag === "Some" ? state.value.status : null).toBe("unavailable");
         expect(state._tag === "Some" ? state.value.frame : null).toBeUndefined();
