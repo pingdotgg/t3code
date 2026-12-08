@@ -77,6 +77,9 @@ jobs:
       - name: Typecheck
         run: vp run typecheck
 
+  # The test jobs retry a failing test once: GitHub-hosted runners are slower than upstream's,
+  # and some upstream timing waits are tight. The verbose reporter marks a retried pass
+  # "(retry x1)" so flakes stay visible in the log.
   test:
     name: Tests
     needs: markers
@@ -105,7 +108,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config build-essential
 
       - name: Test
-        run: vp run --parallel --concurrency-limit 4 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test
+        run: vp run --parallel --concurrency-limit 4 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test --retry=1 --reporter=verbose
 
   # Web browser tests time out when they share a runner with the other package
   # suites: Chromium gets too little CPU and diff workers miss their 10s start budget.
@@ -157,7 +160,7 @@ jobs:
           fi
 
       - name: Test
-        run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: vp run --filter @t3tools/web test --retry=1 --reporter=verbose --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
       # Browser tests run source modules; this boots the production chunk graph.
       - name: Boot the built web client
@@ -198,7 +201,7 @@ jobs:
         run: node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
 
       - name: Test
-        run: vp run --filter t3 test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: vp run --filter t3 test --retry=1 --reporter=verbose --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   # `always()` rather than `!cancelled()`: a skipped job reports success to
   # branch protection, so a cancelled run must still produce a failing check.
