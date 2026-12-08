@@ -8,6 +8,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadBoundedSnapshot,
   type OrchestrationV2ThreadDetailSnapshot,
+  type OrchestrationV2ThreadExport,
   type OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadTranscript,
   ProjectId,
@@ -46,6 +47,7 @@ import { v2Projection } from "../../src/state/orchestrationV2TestFixtures.ts";
 import * as PullRequestDiffLoader from "../../src/state/pullRequestDiffHttp.ts";
 import { fetchEnvironmentSessionState, sessionDeniesScope } from "../../src/state/session.ts";
 import { fetchEnvironmentShellSnapshot } from "../../src/state/shellSnapshotHttp.ts";
+import { fetchEnvironmentThreadExport } from "../../src/state/threadExportHttp.ts";
 import { fetchEnvironmentThreadHistoryPage } from "../../src/state/threadHistoryHttp.ts";
 import * as ThreadSnapshotLoader from "../../src/state/threadSnapshotHttp.ts";
 import { fetchEnvironmentThreadTranscript } from "../../src/state/threadTranscriptHttp.ts";
@@ -77,6 +79,14 @@ const TRANSCRIPT = {
   updatedAt: v2Projection.updatedAt,
   items: v2Projection.visibleTurnItems,
 } satisfies OrchestrationV2ThreadTranscript;
+const THREAD_EXPORT = {
+  threadId: v2Projection.thread.id,
+  title: v2Projection.thread.title,
+  format: "md",
+  filename: "thread.md",
+  mimeType: "text/markdown; charset=utf-8",
+  content: "# Thread\n",
+} satisfies OrchestrationV2ThreadExport;
 
 const FIXTURES = {
   PREVIOUS_ORIGIN: "https://previous.example.test",
@@ -125,6 +135,7 @@ type LoaderKind =
   | "session"
   | "shell"
   | "thread-transcript"
+  | "thread-export"
   | "bounded-thread"
   | "thread-history";
 type CallKind =
@@ -183,6 +194,17 @@ const LOADER_BY_KIND: Record<LoaderKind, LoaderDef> = {
     expected: TRANSCRIPT,
     wire: encodeThreadTranscript(TRANSCRIPT),
     load: (i) => fetchEnvironmentThreadTranscript({ ...i, threadId: TRANSCRIPT.threadId }),
+  },
+  "thread-export": {
+    method: "GET",
+    path: `/api/orchestration/threads/${THREAD_EXPORT.threadId}/export`,
+    expected: THREAD_EXPORT,
+    load: (i) =>
+      fetchEnvironmentThreadExport({
+        ...i,
+        threadId: THREAD_EXPORT.threadId,
+        format: "md",
+      }),
   },
   "bounded-thread": {
     method: "GET",

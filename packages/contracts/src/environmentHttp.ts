@@ -99,8 +99,10 @@ import {
   OrchestrationV2ShellResumable,
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
+  OrchestrationV2ThreadExport,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadTranscript,
+  ThreadExportFormat,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
 import {
@@ -141,6 +143,7 @@ export const EnvironmentRequestInvalidReason = Schema.Literals([
   "project_not_empty",
   "invalid_history_cursor",
   "thread_transcript_too_large",
+  "thread_export_too_large",
   "invalid_audio",
   "speech_unavailable",
   "speech_busy",
@@ -188,6 +191,7 @@ export const EnvironmentInternalErrorReason = Schema.Literals([
   "project_mutation_failed",
   "orchestration_snapshot_failed",
   "orchestration_thread_snapshot_failed",
+  "orchestration_thread_export_failed",
   "orchestration_thread_bounded_snapshot_failed",
   "orchestration_thread_history_failed",
   "preview_open_failed",
@@ -819,6 +823,11 @@ export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
   compactItemBodies: Schema.optionalKey(Schema.String),
 });
 
+const EnvironmentOrchestrationThreadExportQuery = Schema.Struct({
+  format: Schema.optional(ThreadExportFormat),
+  includeTools: Schema.optional(Schema.Literals(["0", "1"])),
+});
+
 const EnvironmentOrchestrationThreadHistoryErrors = [
   EnvironmentRequestInvalidError,
   EnvironmentScopeRequiredError,
@@ -848,6 +857,15 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
       headers: OrchestrationProtocolHeaders,
       params: EnvironmentOrchestrationThreadSnapshotParams,
       success: OrchestrationV2ThreadTranscript,
+      error: [EnvironmentRequestInvalidError, ...EnvironmentOrchestrationThreadSnapshotErrors],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get("threadExport", "/api/orchestration/threads/:threadId/export", {
+      headers: OrchestrationProtocolHeaders,
+      params: EnvironmentOrchestrationThreadSnapshotParams,
+      query: EnvironmentOrchestrationThreadExportQuery,
+      success: OrchestrationV2ThreadExport,
       error: [EnvironmentRequestInvalidError, ...EnvironmentOrchestrationThreadSnapshotErrors],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
