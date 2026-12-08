@@ -43,6 +43,8 @@ export const BUILTIN_DELEGATE_ROLE_LABELS = {
 export interface DelegateRoleSaveResult {
   readonly role: string;
   readonly config: DelegateRoleConfig;
+  readonly excludeEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  readonly onSavedEnvironments?: (environmentIds: ReadonlyArray<EnvironmentId>) => void;
 }
 
 export interface DelegateRoleDialogProps {
@@ -59,10 +61,13 @@ export interface DelegateRoleDialogProps {
   readonly onSave: (result: DelegateRoleSaveResult) => Promise<boolean> | boolean | void;
 }
 
-type DelegateRoleFormProps = Omit<DelegateRoleDialogProps, "open">;
+type DelegateRoleFormProps = Omit<DelegateRoleDialogProps, "open"> & {
+  readonly onSavingChange: (saving: boolean) => void;
+};
 
 function DelegateRoleForm({
   onOpenChange,
+  onSavingChange,
   existingRoles,
   fallbackSelection,
   entries,
@@ -74,16 +79,26 @@ function DelegateRoleForm({
   onSave,
 }: DelegateRoleFormProps) {
   const gt = useGT();
+  const [initialExistingRoles] = useState(() => new Set(existingRoles));
   const [rawName, setRawName] = useState("");
   const [descriptionText, setDescriptionText] = useState("");
   const [draftSelection, setDraftSelection] = useState<ModelSelection | null>(null);
   const [promptText, setPromptText] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [retryingRole, setRetryingRole] = useState<string | null>(null);
+  const [acceptedEnvironmentIds, setAcceptedEnvironmentIds] = useState<ReadonlySet<EnvironmentId>>(
+    () => new Set(),
+  );
 
   const normalizedName = normalizeDelegateRoleName(rawName);
   const nameValid = isValidDelegateRoleName(normalizedName);
-  const nameDuplicate = normalizedName !== "" && existingRoles.has(normalizedName);
+  const isRetryingFailedRole =
+    retryingRole !== null &&
+    normalizedName === retryingRole &&
+    !initialExistingRoles.has(normalizedName);
+  const nameDuplicate =
+    normalizedName !== "" && existingRoles.has(normalizedName) && !isRetryingFailedRole;
   const showNameError = rawName.trim().length > 0 && (!nameValid || nameDuplicate);
 
   const effectivePickerSelection =
@@ -110,15 +125,29 @@ function DelegateRoleForm({
       ...(promptText.trim() !== "" ? { prompt: promptText } : {}),
     };
     setSaving(true);
+    onSavingChange(true);
     setSaveFailed(false);
+    const excludedForAttempt = isRetryingFailedRole
+      ? acceptedEnvironmentIds
+      : new Set<EnvironmentId>();
     const saved = await onSave({
       role: normalizedName,
       config,
+      ...(excludedForAttempt.size > 0 ? { excludeEnvironmentIds: excludedForAttempt } : {}),
+      onSavedEnvironments: (ids) => {
+        setAcceptedEnvironmentIds((current) => {
+          const next = new Set(isRetryingFailedRole ? current : []);
+          for (const id of ids) next.add(id);
+          return next;
+        });
+      },
     });
     setSaving(false);
+    onSavingChange(false);
     if (saved !== false) {
       onOpenChange(false);
     } else {
+      setRetryingRole(normalizedName);
       setSaveFailed(true);
     }
   };
@@ -312,10 +341,17 @@ function DelegateRoleForm({
 }
 
 export function DelegateRoleDialog(props: DelegateRoleDialogProps) {
+  const [saving, setSaving] = useState(false);
+  const handleOpenChange = (open: boolean) => {
+    if (!open && saving) return;
+    props.onOpenChange(open);
+  };
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogPopup className="max-w-lg">
-        {props.open ? <DelegateRoleForm {...props} /> : null}
+    <Dialog open={props.open} onOpenChange={handleOpenChange}>
+      <DialogPopup className="max-w-lg" showCloseButton={!saving}>
+        {props.open ? (
+          <DelegateRoleForm {...props} onOpenChange={handleOpenChange} onSavingChange={setSaving} />
+        ) : null}
       </DialogPopup>
     </Dialog>
   );

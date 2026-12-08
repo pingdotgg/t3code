@@ -54,7 +54,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
-import { listScopedDelegateRoles } from "./scopedSettings";
+import { listScopedDelegateRoles, resolveScopedDelegateRoleState } from "./scopedSettings";
 import {
   useResetDelegateRoleModel,
   useScopedSettings,
@@ -212,7 +212,7 @@ function RoleDetailsEditor({
   const descriptionDirty = draftDescription !== initialDescription;
   const promptDirty = draftPrompt !== initialPrompt;
   const dirty = descriptionDirty || promptDirty;
-  const canSave = dirty || promptMixed;
+  const canSave = dirty;
 
   const saveDetails = async () => {
     const patch: { description?: string | null; prompt?: string | null } = {};
@@ -224,7 +224,7 @@ function RoleDetailsEditor({
         patch.description = trimmed === "" ? (role.builtin ? "" : null) : trimmed;
       }
     }
-    if (promptDirty || promptMixed) {
+    if (promptDirty) {
       const trimmed = draftPrompt.trim();
       patch.prompt = trimmed === "" ? null : draftPrompt;
     }
@@ -411,6 +411,16 @@ export function DelegationSettings() {
 
   const scopedRoles = listScopedDelegateRoles({ settings }, targets);
   const existingRoleSet = new Set(scopedRoles.map(({ role }) => role.id));
+  const reservedRoleSet = new Set(existingRoleSet);
+  if (isProjectScope) {
+    for (const environment of connectedEnvironments) {
+      const envRoles = environment.serverConfig?.settings.delegateRoles;
+      if (!envRoles) continue;
+      for (const roleId of Object.keys(envRoles)) {
+        reservedRoleSet.add(roleId);
+      }
+    }
+  }
   const activeSelectedRole =
     selectedRole !== null && existingRoleSet.has(selectedRole) ? selectedRole : null;
   const activeRenamingRole =
@@ -447,7 +457,14 @@ export function DelegationSettings() {
   };
 
   const renameCustomRole = async (role: DelegateRole, newRoleId: string): Promise<boolean> => {
-    if (isBuiltinDelegateRole(role.id) || newRoleId === role.id || !canRenameRoles) return false;
+    if (
+      isBuiltinDelegateRole(role.id) ||
+      newRoleId === role.id ||
+      reservedRoleSet.has(newRoleId) ||
+      !canRenameRoles
+    ) {
+      return false;
+    }
     const saved = await updateSettings({
       delegateRoles: {
         [role.id]: null,
@@ -458,16 +475,25 @@ export function DelegationSettings() {
       },
     });
     if (!saved) return false;
-    setSelectedRole(newRoleId);
-    setRenamingRole(null);
-    if (expandedRole === role.id) setExpandedRole(newRoleId);
+    setSelectedRole((current) => (current === role.id ? newRoleId : current));
+    setRenamingRole((current) => (current === role.id ? null : current));
+    setExpandedRole((current) => (current === role.id ? newRoleId : current));
     return true;
   };
 
   const handleAddRole = async (result: DelegateRoleSaveResult): Promise<boolean> => {
-    const saved = await updateSettings({
-      delegateRoles: { [result.role]: result.config },
-    });
+    const patch = { delegateRoles: { [result.role]: result.config } };
+    const saved =
+      connectedEnvironments.length > 1 || result.excludeEnvironmentIds !== undefined
+        ? await updateSettings(patch, {
+            ...(result.excludeEnvironmentIds !== undefined
+              ? { excludeEnvironmentIds: result.excludeEnvironmentIds }
+              : {}),
+            ...(result.onSavedEnvironments !== undefined
+              ? { onSavedEnvironments: result.onSavedEnvironments }
+              : {}),
+          })
+        : await updateSettings(patch);
     if (saved) {
       setSelectedRole(result.role);
     }
@@ -603,47 +629,16 @@ export function DelegationSettings() {
                 const hasCustomDetails =
                   customPromptConfigured || (role.builtin && hasCustomDescription);
 
-                const roleEnabledMixed =
-                  missingFromSomeTarget ||
-                  (targets.length > 1 &&
-                    targets.some(
-                      (candidate) =>
-                        (ownRoleConfig(candidate.settings.delegateRoles, role.id)?.enabled ??
-                          true) !== role.enabled,
-                    ));
-                const roleModelMixed =
-                  missingFromSomeTarget ||
-                  (targets.length > 1 &&
-                    targets.some(
-                      (candidate) =>
-                        JSON.stringify(
-                          ownRoleConfig(candidate.settings.delegateRoles, role.id)
-                            ?.modelSelection ?? null,
-                        ) !== JSON.stringify(roleSelection),
-                    ));
-                const rolePromptMixed =
-                  missingFromSomeTarget ||
-                  (targets.length > 1 &&
-                    targets.some(
-                      (candidate) =>
-                        (ownRoleConfig(candidate.settings.delegateRoles, role.id)?.prompt ??
-                          null) !== (ownConfig?.prompt ?? null),
-                    ));
-                const roleDetailsMixed =
-                  rolePromptMixed ||
-                  (targets.length > 1 &&
-                    targets.some(
-                      (candidate) =>
-                        (ownRoleConfig(candidate.settings.delegateRoles, role.id)?.description ??
-                          null) !== (ownConfig?.description ?? null),
-                    ));
-                const hasAnyModelOverride =
-                  roleSelection !== null ||
-                  targets.some(
-                    (candidate) =>
-                      (ownRoleConfig(candidate.settings.delegateRoles, role.id)?.modelSelection ??
-                        null) !== null,
-                  );
+                const {
+                  enabledMixed: roleEnabledMixed,
+                  modelMixed: roleModelMixed,
+                  promptMixed: rolePromptMixed,
+                  detailsMixed: roleDetailsMixed,
+                  hasAnyModelOverride,
+                } = resolveScopedDelegateRoleState({ settings }, targets, {
+                  role,
+                  missingFromSomeTarget,
+                });
 
                 const effectiveRoleSelection = roleSelection ?? delegateSelection;
                 const roleEntry = entries.find(
@@ -774,10 +769,12 @@ export function DelegationSettings() {
                               key={`rename-${role.id}`}
                               roleId={role.id}
                               roleLabel={roleLabel}
-                              existingRoles={existingRoleSet}
+                              existingRoles={reservedRoleSet}
                               disabled={rolesReadOnly}
                               onSave={(newRoleId) => renameCustomRole(role, newRoleId)}
-                              onClose={() => setRenamingRole(null)}
+                              onClose={() =>
+                                setRenamingRole((current) => (current === role.id ? null : current))
+                              }
                             />
                           ) : null}
                         </div>
@@ -802,6 +799,7 @@ export function DelegationSettings() {
                               activeInstanceId={effectiveRoleSelection.instanceId}
                               model={effectiveRoleSelection.model}
                               lockedProvider={null}
+                              disabled={rolesReadOnly}
                               instanceEntries={entries}
                               modelOptionsByInstance={roleModelOptions}
                               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
@@ -851,6 +849,7 @@ export function DelegationSettings() {
                                 model={roleSelection.model}
                                 modelOptions={roleSelection.options ?? []}
                                 allowPromptInjectedEffort={false}
+                                disabled={rolesReadOnly}
                                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                                 onModelOptionsChange={(options) =>
                                   updateSettings({
@@ -890,7 +889,9 @@ export function DelegationSettings() {
                             delegateRoles: { [role.id]: patch },
                           })
                         }
-                        onClose={() => setExpandedRole(null)}
+                        onClose={() =>
+                          setExpandedRole((current) => (current === role.id ? null : current))
+                        }
                       />
                     ) : null}
                   </div>
@@ -945,7 +946,7 @@ export function DelegationSettings() {
       <DelegateRoleDialog
         open={addDialogOpen}
         onOpenChange={setAddDialogOpen}
-        existingRoles={existingRoleSet}
+        existingRoles={reservedRoleSet}
         fallbackSelection={fallbackSelection}
         entries={entries}
         providers={providers}
