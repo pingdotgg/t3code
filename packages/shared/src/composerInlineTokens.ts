@@ -37,15 +37,34 @@ export const SKILL_MENTION_PATTERN = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s|$
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
+// Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`).
+const FILE_LINK_TRAILING_CHARS = "*~.,!?;:)";
 const FILE_LINK_TOKEN_REGEX = new RegExp(
-  `(^|\\s)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(([^)\\s]+)\\)(?=\\s)`,
+  `((?:^|\\s)[*~]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*\\s)`,
   "g",
 );
+const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(`^[${FILE_LINK_TRAILING_CHARS}]*$`);
 const URI_SCHEME_REGEX = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
 const SCOPED_PACKAGE_REFERENCE_REGEX =
   /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*(?:\/[^\s@"]+)*$/;
 const DECORATOR_CALL_REFERENCE_REGEX = /^[\p{ID_Start}_$][\p{ID_Continue}.$\u200c\u200d]*\(/u;
+
+function stripTrailingMentionPunctuation(path: string): string {
+  let end = path.length;
+  let extraCloseParens = 0;
+  for (const char of path) {
+    if (char === ")") extraCloseParens += 1;
+    else if (char === "(") extraCloseParens -= 1;
+  }
+  while (end > 0) {
+    const char = path[end - 1] ?? "";
+    if (char === ")" && extraCloseParens > 0) extraCloseParens -= 1;
+    else if (!/[.,!?;:]/.test(char)) break;
+    end -= 1;
+  }
+  return path.slice(0, end);
+}
 
 function collectMentionTokens(text: string): ComposerInlineToken[] {
   const matches: ComposerInlineToken[] = [];
@@ -87,8 +106,11 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     const fullMatch = match[0];
     const prefix = match[1] ?? "";
     const quotedPath = match[2];
+    const rawPath = match[3] ?? "";
     const path =
-      quotedPath !== undefined ? quotedPath.replace(/\\(["\\])/g, "$1") : (match[3] ?? "");
+      quotedPath !== undefined
+        ? quotedPath.replace(/\\(["\\])/g, "$1")
+        : stripTrailingMentionPunctuation(rawPath);
     if (
       !path ||
       (quotedPath === undefined &&
@@ -97,7 +119,8 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
       continue;
     }
     const start = (match.index ?? 0) + prefix.length;
-    const end = start + fullMatch.length - prefix.length;
+    const trimmed = quotedPath === undefined ? rawPath.length - path.length : 0;
+    const end = start + fullMatch.length - prefix.length - trimmed;
     matches.push({
       type: "mention",
       value: path,
@@ -195,6 +218,19 @@ export function collectComposerInlineTokens(
     cursor = token.end;
   }
   return resolved;
+}
+
+/**
+ * Sending trims the space that confirms a trailing chip, so a sent prompt reopened for editing
+ * gets it back. `collect` is the composer's own token reader, which waits for that space.
+ */
+export function restoreTrailingTokenSpace(
+  text: string,
+  collect: (text: string) => ReadonlyArray<{ readonly end: number }>,
+): string {
+  const endsInToken = (value: string) =>
+    collect(value).some((token) => TRAILING_TOKEN_DELIMITER_REGEX.test(text.slice(token.end)));
+  return !endsInToken(text) && endsInToken(`${text} `) ? `${text} ` : text;
 }
 
 /** Shows each `@`-file link by its file name, as its composer chip does, for one-line previews. */

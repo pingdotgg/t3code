@@ -72,15 +72,18 @@ const handlers = {
           threadId: caller.thread.threadId,
           taskIds: input.taskIds,
           awaited: input.waiting ?? true,
+          needsUserAction: input.needsUserAction === true,
         })
         .pipe(
           Effect.mapError(
             (cause) =>
               new OrchestratorMcpFailure({
                 code:
-                  cause.reason === "unsupported" || cause.reason === "unmatched"
-                    ? "invalid_request"
-                    : "orchestration_error",
+                  cause.reason === "unmatched"
+                    ? "task_not_found"
+                    : cause.reason === "unsupported" || cause.reason === "user_action_unsupported"
+                      ? "invalid_request"
+                      : "orchestration_error",
                 message: cause.message,
               }),
           ),
@@ -152,14 +155,14 @@ const handlers = {
       return yield* service.createThreads(scope, input);
     }),
   ),
-  t3_thread_list: McpToolAccess.reads((input) =>
+  t3_thread_list: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.listThreads(scope, input);
     }),
   ),
-  t3_thread_read: McpToolAccess.reads((input) =>
+  t3_thread_read: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
