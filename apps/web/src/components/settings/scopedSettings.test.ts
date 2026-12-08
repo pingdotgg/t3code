@@ -20,6 +20,7 @@ import {
   applyPendingScopedWrites,
   createScopedSettingsWriter,
   listProjectOverrides,
+  listScopedDelegateRoles,
   pendingScopedWritesAtom,
   persistScopedSettingsPatch,
   planScopedSettingsClear,
@@ -916,6 +917,42 @@ describe("model selection patches at project scope", () => {
   });
 });
 
+describe("listScopedDelegateRoles", () => {
+  const withCustom = environment("With", {
+    settings: { delegateRoles: { security: { description: "audit auth" } } },
+  });
+  const withoutCustom = environment("Without", { settings: { delegateRoles: {} } });
+  const withTarget = { settings: withCustom.serverConfig!.settings };
+  const withoutTarget = { settings: withoutCustom.serverConfig!.settings };
+
+  it("includes custom roles from every target and flags a missing custom role", () => {
+    const scoped = listScopedDelegateRoles(withoutTarget, [withoutTarget, withTarget]);
+    expect(scoped.map(({ role }) => role.id)).toEqual([
+      "explorer",
+      "implementer",
+      "verifier",
+      "reviewer",
+      "advisor",
+      "security",
+    ]);
+    expect(scoped.find(({ role }) => role.id === "security")?.missingFromSomeTarget).toBe(true);
+    expect(scoped.find(({ role }) => role.id === "reviewer")?.missingFromSomeTarget).toBe(false);
+  });
+
+  it("keeps single-target ordering and state", () => {
+    const scoped = listScopedDelegateRoles(withTarget, [withTarget]);
+    expect(scoped.map(({ role }) => role.id)).toEqual([
+      "explorer",
+      "implementer",
+      "verifier",
+      "reviewer",
+      "advisor",
+      "security",
+    ]);
+    expect(scoped.every(({ missingFromSomeTarget }) => !missingFromSomeTarget)).toBe(true);
+  });
+});
+
 describe("delegateRoles patches at environment and project scope", () => {
   const codex = ProviderInstanceId.make("codex");
   const claude = ProviderInstanceId.make("claudeAgent");
@@ -985,6 +1022,32 @@ describe("delegateRoles patches at environment and project scope", () => {
       });
       expect("security" in next.delegateRoles).toBe(false);
     }
+  });
+
+  it("keeps explicit inheritance when resetting a project role model with no environment model", () => {
+    const projectOnlyModel = environment("Server", {
+      settings: {
+        delegateRoles: { reviewer: { prompt: "Environment review prompt." } },
+        projectSettingsOverrides: {
+          [projectId]: { delegateRoles: { reviewer: { modelSelection: saved } } },
+        },
+      },
+    });
+
+    const plan = planScopedSettingsPatch(checkout, [projectOnlyModel], {
+      delegateRoles: { reviewer: { modelSelection: null } },
+    });
+    const override =
+      plan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]?.delegateRoles;
+    expect(override).toEqual({ reviewer: { modelSelection: null } });
+
+    const applied = applyServerSettingsPatch(
+      projectOnlyModel.serverConfig!.settings,
+      plan.serverWrites[0]!.patch,
+    );
+    expect(
+      resolveProjectSettings(applied, projectId).settings.delegateRoles.reviewer?.modelSelection,
+    ).toBeNull();
   });
 
   it("updates and suppresses roles at project scope without copying unrelated environment roles or leaking options", () => {

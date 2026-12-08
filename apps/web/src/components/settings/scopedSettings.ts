@@ -2,6 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   ClientSettingsSchema,
   type ClientSettingsPatch,
+  type DelegateRole,
   type EnvironmentId,
   globalIdleCompaction,
   idleCompactionPatch,
@@ -17,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import { isBuiltinDelegateRole, listAllDelegateRoles } from "@t3tools/shared/delegateRoles";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
@@ -228,6 +230,41 @@ export function scopedSettingsAreMixed(
   );
 }
 
+export interface ScopedDelegateRole {
+  readonly role: DelegateRole;
+  readonly missingFromSomeTarget: boolean;
+}
+
+/** The representative labels a role; every selected target decides which custom roles exist. */
+export function listScopedDelegateRoles(
+  representative: Pick<ScopedSettingsTarget, "settings">,
+  targets: readonly Pick<ScopedSettingsTarget, "settings">[],
+): readonly ScopedDelegateRole[] {
+  const representativeRoles = listAllDelegateRoles(representative.settings);
+  if (targets.length <= 1) {
+    return representativeRoles.map((role) => ({ role, missingFromSomeTarget: false }));
+  }
+
+  const rolesById = new Map<string, DelegateRole>(
+    representativeRoles.map((role) => [role.id, role]),
+  );
+  for (const target of targets) {
+    for (const role of listAllDelegateRoles(target.settings)) {
+      if (!rolesById.has(role.id)) rolesById.set(role.id, role);
+    }
+  }
+  const roles = [...rolesById.values()];
+  const customs = roles
+    .filter((role) => !isBuiltinDelegateRole(role.id))
+    .sort((left, right) => left.id.localeCompare(right.id));
+  return [...roles.filter((role) => isBuiltinDelegateRole(role.id)), ...customs].map((role) => ({
+    role,
+    missingFromSomeTarget:
+      !isBuiltinDelegateRole(role.id) &&
+      targets.some((target) => !Object.hasOwn(target.settings.delegateRoles, role.id)),
+  }));
+}
+
 /**
  * Servers store the idle compaction mode differently by version, so selected
  * environments are compared by the mode each resolves to, and "Never" is offered
@@ -329,10 +366,6 @@ function mergeScopedDelegateRoles(
     if (!isPlainObject(roleValue)) continue;
     const mergedRole = Object.hasOwn(merged, role) ? merged[role] : undefined;
     const nextRole: Record<string, unknown> = isPlainObject(mergedRole) ? { ...mergedRole } : {};
-    const envRole =
-      environmentRoles !== undefined && Object.hasOwn(environmentRoles, role)
-        ? environmentRoles[role]
-        : undefined;
     const baseRole = isPlainObject(base) && Object.hasOwn(base, role) ? base[role] : undefined;
 
     if (roleValue.enabled !== undefined) nextRole.enabled = roleValue.enabled;
@@ -340,11 +373,8 @@ function mergeScopedDelegateRoles(
     if (roleValue.prompt !== undefined) nextRole.prompt = roleValue.prompt;
     if (roleValue.modelSelection !== undefined) {
       if (roleValue.modelSelection === null) {
-        if (envRole?.modelSelection !== undefined && envRole.modelSelection !== null) {
-          nextRole.modelSelection = null;
-        } else {
-          delete nextRole.modelSelection;
-        }
+        // Explicit inheritance blocks an environment role model, including one added later.
+        nextRole.modelSelection = null;
       } else if (isPlainObject(roleValue.modelSelection)) {
         const existingModel = isPlainObject(nextRole.modelSelection)
           ? nextRole.modelSelection
