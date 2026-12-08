@@ -114,6 +114,10 @@ export class GitWorkflowService extends Context.Service<
       readonly remoteName: string;
       readonly refName: string;
     }) => Effect.Effect<boolean, GitCommandError>;
+    readonly localBranchExists: (input: {
+      readonly cwd: string;
+      readonly refName: string;
+    }) => Effect.Effect<boolean, GitCommandError>;
     readonly resolvePrimaryRemoteName: (cwd: string) => Effect.Effect<string, GitCommandError>;
     readonly resolvePublishedBranchRef: (
       cwd: string,
@@ -508,6 +512,11 @@ export const make = Effect.gen(function* () {
     remoteBranchExists: Effect.fn("GitWorkflowService.remoteBranchExists")(function (input) {
       return ensureGitCommand("GitWorkflowService.remoteBranchExists", input.cwd).pipe(
         Effect.andThen(git.remoteBranchExists(input)),
+      );
+    }),
+    localBranchExists: Effect.fn("GitWorkflowService.localBranchExists")(function (input) {
+      return ensureGitCommand("GitWorkflowService.localBranchExists", input.cwd).pipe(
+        Effect.andThen(git.localBranchExists(input)),
       );
     }),
     resolvePrimaryRemoteName: Effect.fn("GitWorkflowService.resolvePrimaryRemoteName")(

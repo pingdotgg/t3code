@@ -207,8 +207,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
   ) {
     const { cwd, worktreePath, branch } = input;
     yield* gitWorkflow.pruneWorktrees({ cwd });
-    const localBranchNames = yield* gitWorkflow.listLocalBranchNames(cwd);
-    if (localBranchNames.includes(branch)) {
+    if (yield* gitWorkflow.localBranchExists({ cwd, refName: branch })) {
       yield* gitWorkflow.createWorktree(
         { cwd, refName: branch, path: worktreePath },
         createWorktreeOptions,

@@ -309,6 +309,11 @@ export interface GitRemoteBranchExistsInput extends GitRemoteExistsInput {
   refName: string;
 }
 
+export interface GitLocalBranchExistsInput {
+  readonly cwd: string;
+  readonly refName: string;
+}
+
 export interface GitResolveRemoteTrackingCommitInput {
   cwd: string;
   refName: string;
@@ -555,6 +560,9 @@ export class GitVcsDriver extends Context.Service<
     readonly remoteExists: (input: GitRemoteExistsInput) => Effect.Effect<boolean, GitCommandError>;
     readonly remoteBranchExists: (
       input: GitRemoteBranchExistsInput,
+    ) => Effect.Effect<boolean, GitCommandError>;
+    readonly localBranchExists: (
+      input: GitLocalBranchExistsInput,
     ) => Effect.Effect<boolean, GitCommandError>;
     readonly resolveRemoteTrackingCommit: (
       input: GitResolveRemoteTrackingCommitInput,

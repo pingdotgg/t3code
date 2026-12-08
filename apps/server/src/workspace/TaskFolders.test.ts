@@ -882,6 +882,7 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       yield* fileSystem.makeDirectory(path.join(shop, "tools"), { recursive: true });
       yield* fileSystem.makeDirectory(path.join(shop, "taken"), { recursive: true });
       yield* fileSystem.makeDirectory(path.join(shop, "unborn"), { recursive: true });
+      yield* fileSystem.makeDirectory(path.join(shop, "broken"), { recursive: true });
       yield* fileSystem.writeFileString(path.join(shop, "tools", "run.sh"), "#!/bin/sh\n");
       state.workspaceRoot = shop;
       const { taskFolder } = yield* create("feature", [{ path: api }]);
@@ -938,6 +939,17 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       yield* run(unborn, "init", "-b", "main");
       yield* taskFolders.addRepository({ threadId, repositoryPath: unborn }).pipe(Effect.flip);
       assert.equal(yield* fileSystem.readLink(path.join(root, "unborn")), unborn);
+
+      const broken = yield* repository("shop/broken");
+      yield* fileSystem.writeFileString(
+        path.join(broken, ".git", "packed-refs"),
+        "CORRUPT_PACKED_REFS_LINE\n",
+      );
+      const brokenError = yield* taskFolders
+        .addRepository({ threadId, repositoryPath: broken })
+        .pipe(Effect.flip);
+      assert.include(brokenError.detail, "Could not check for the branch");
+      assert.equal(yield* fileSystem.readLink(path.join(root, "broken")), broken);
 
       // A copy of a checkout Git registered elsewhere is not the thread's worktree: it is not
       // restored over, nor resumed in.

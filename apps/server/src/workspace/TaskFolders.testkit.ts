@@ -59,6 +59,7 @@ export const layerTaskFoldersWithGit = (
         createWorktree: git.createWorktree,
         removeWorktree: git.removeWorktree,
         deleteLocalBranch: git.deleteLocalBranch,
+        localBranchExists: git.localBranchExists,
         listLocalBranchNames: (cwd) =>
           git
             .listLocalBranchNames(cwd)

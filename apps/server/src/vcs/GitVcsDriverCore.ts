@@ -1204,6 +1204,78 @@ const collectOutput = Effect.fnUntraced(function* (
   };
 });
 
+interface RawStdoutLineConsumer {
+  readonly maxLineBytes: number;
+  readonly onLine: (lineBytes: Uint8Array) => Effect.Effect<void, never>;
+}
+
+const collectRawStdoutLines = Effect.fnUntraced(function* (
+  input: Pick<GitVcsDriver.ExecuteGitInput, "operation" | "cwd" | "args">,
+  stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
+  consumer: RawStdoutLineConsumer,
+): Effect.fn.Return<{ readonly text: string; readonly truncated: boolean }, GitCommandError> {
+  let pendingLineBytes: Uint8Array = new Uint8Array(0);
+  let discardingOversizedLine = false;
+
+  const emitLineBytes = (lineBytes: Uint8Array) => {
+    const trimmed =
+      lineBytes.length > 0 && lineBytes[lineBytes.length - 1] === 0x0d
+        ? lineBytes.subarray(0, lineBytes.length - 1)
+        : lineBytes;
+    return trimmed.length > 0 ? consumer.onLine(trimmed) : Effect.void;
+  };
+
+  const processChunk = Effect.fnUntraced(function* (chunk: Uint8Array) {
+    let start = 0;
+    for (let index = 0; index < chunk.length; index += 1) {
+      if (chunk[index] !== 0x0a) continue;
+      if (discardingOversizedLine) {
+        discardingOversizedLine = false;
+        pendingLineBytes = new Uint8Array(0);
+        start = index + 1;
+        continue;
+      }
+      const slice = chunk.subarray(start, index);
+      if (pendingLineBytes.length + slice.length <= consumer.maxLineBytes) {
+        const lineBytes =
+          pendingLineBytes.length > 0 ? Buffer.concat([pendingLineBytes, slice]) : slice;
+        yield* emitLineBytes(lineBytes);
+      }
+      pendingLineBytes = new Uint8Array(0);
+      start = index + 1;
+    }
+
+    if (start < chunk.length && !discardingOversizedLine) {
+      const remainder = chunk.subarray(start);
+      if (pendingLineBytes.length + remainder.length > consumer.maxLineBytes) {
+        discardingOversizedLine = true;
+        pendingLineBytes = new Uint8Array(0);
+      } else {
+        pendingLineBytes =
+          pendingLineBytes.length > 0
+            ? Buffer.concat([pendingLineBytes, remainder])
+            : Uint8Array.from(remainder);
+      }
+    }
+  });
+
+  yield* Stream.runForEach(stream, processChunk).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        new GitCommandError({
+          ...gitCommandContext(input),
+          detail: "Failed to read Git process output.",
+          cause,
+        }),
+    }),
+  );
+
+  if (!discardingOversizedLine && pendingLineBytes.length > 0) {
+    yield* emitLineBytes(pendingLineBytes);
+  }
+  return { text: "", truncated: false };
+});
+
 /** Windows Git needs core.longpaths beyond MAX_PATH (260); OS LongPathsEnabled alone is insufficient. */
 const windowsLongPathConfigEnv = (
   platform: NodeJS.Platform,
@@ -1514,8 +1586,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
   });
 
-  const executeRaw: GitVcsDriver.GitVcsDriver["Service"]["execute"] = Effect.fnUntraced(
-    function* (input) {
+  const executeRaw: (
+    input: GitVcsDriver.ExecuteGitInput,
+    rawStdoutLine?: RawStdoutLineConsumer,
+  ) => Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError> = Effect.fnUntraced(
+    function* (input, rawStdoutLine) {
       const commandInput = {
         ...input,
         args: [...input.args],
@@ -1588,14 +1663,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
         const [stdout, stderr, exitCode] = yield* Effect.all(
           [
-            collectOutput(
-              commandInput,
-              child.stdout,
-              maxOutputBytes,
-              appendTruncationMarker,
-              input.progress?.onStdoutLine,
-              input.keepLineCallbacksAfterTruncation,
-            ),
+            rawStdoutLine
+              ? collectRawStdoutLines(commandInput, child.stdout, rawStdoutLine)
+              : collectOutput(
+                  commandInput,
+                  child.stdout,
+                  maxOutputBytes,
+                  appendTruncationMarker,
+                  input.progress?.onStdoutLine,
+                  input.keepLineCallbacksAfterTruncation,
+                ),
             collectOutput(
               commandInput,
               child.stderr,
@@ -1693,8 +1770,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }),
     );
 
-  const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) =>
-    executeRaw(input).pipe(
+  const runExecutedGit = (
+    input: GitVcsDriver.ExecuteGitInput,
+    rawStdoutLine?: RawStdoutLineConsumer,
+  ): Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError> =>
+    executeRaw(input, rawStdoutLine).pipe(
       withMetrics({
         counter: gitCommandsTotal,
         timer: gitCommandDuration,
@@ -1723,6 +1803,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       (execution) =>
         input.writesSharedConfig ? withSharedConfigLock(input.cwd, execution) : execution,
     );
+
+  const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) => runExecutedGit(input);
 
   const checkoutCache = yield* makeWorktreeCheckoutCache({
     cacheDir: worktreeCheckoutCacheDir,
@@ -9321,6 +9403,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // Match the exact local ref: for-each-ref also returns its descendants.
       const localBranch = yield* runGitStdout("GitVcsDriver.resolveWorktreeBaseRemote", input.cwd, [
         "for-each-ref",
+        "--count=1",
         "--format=%(refname)\t%(upstream:remotename)\t%(upstream:remoteref)",
         `refs/heads/${input.refName}`,
       ]).pipe(
@@ -9680,6 +9763,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               {
                 timeoutMs: 5_000,
                 allowNonZeroExit: true,
+                maxOutputBytes: REF_SNAPSHOT_MAX_OUTPUT_BYTES,
               },
             ).pipe(
               Effect.map((result) =>
@@ -9840,12 +9924,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const listLocalBranchNames: GitVcsDriver.GitVcsDriver["Service"]["listLocalBranchNames"] = (
     cwd,
   ) =>
-    runGitStdout("GitVcsDriver.listLocalBranchNames", cwd, [
-      "branch",
-      "--list",
-      "--no-column",
-      "--format=%(refname:lstrip=2)",
-    ]).pipe(
+    runGitStdoutWithOptions(
+      "GitVcsDriver.listLocalBranchNames",
+      cwd,
+      ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"],
+      { maxOutputBytes: REF_SNAPSHOT_MAX_OUTPUT_BYTES },
+    ).pipe(
       Effect.map((stdout) => {
         const branchNames: Array<string> = [];
         for (const line of stdout.split("\n")) {
@@ -9857,6 +9941,51 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return branchNames;
       }),
     );
+
+  const localBranchExists: GitVcsDriver.GitVcsDriver["Service"]["localBranchExists"] = Effect.fn(
+    "GitVcsDriver.localBranchExists",
+  )(function* (input) {
+    let matched = false;
+    const maxLineBytes = Math.max(64 * 1024, Buffer.byteLength(input.refName, "utf8") * 4 + 16);
+    const args = ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"] as const;
+    const result = yield* runExecutedGit(
+      {
+        operation: "GitVcsDriver.localBranchExists",
+        cwd: input.cwd,
+        args,
+        allowNonZeroExit: true,
+        maxOutputBytes: 4_096,
+        appendTruncationMarker: true,
+      },
+      {
+        maxLineBytes,
+        onLine: (lineBytes) =>
+          Effect.sync(() => {
+            if (matched) return;
+            const branchName = trimAsciiWhitespace(decodeGitText(lineBytes, false));
+            if (branchName.length > 0 && branchName === input.refName) {
+              matched = true;
+            }
+          }),
+      },
+    );
+    if (result.exitCode !== 0) {
+      const reason = classifyGitFailure(result.stderr);
+      return yield* new GitCommandError({
+        ...gitCommandContext({
+          operation: "GitVcsDriver.localBranchExists",
+          cwd: input.cwd,
+          args,
+        }),
+        ...(reason === null ? {} : { reason }),
+        detail: gitFailureDetail(reason),
+        ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+        stdoutLength: result.stdout.length,
+        stderrLength: result.stderr.length,
+      });
+    }
+    return matched;
+  });
 
   const listWorktreePaths: GitVcsDriver.GitVcsDriver["Service"]["listWorktreePaths"] = Effect.fn(
     "GitVcsDriver.listWorktreePaths",
@@ -10060,6 +10189,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     remoteExists,
     remoteBranchExists,
+    localBranchExists,
     resolveRemoteTrackingCommit,
     resolveWorktreeBaseRemote,
     fetchWorktreeBaseCommit: Effect.fnUntraced(function* (input) {

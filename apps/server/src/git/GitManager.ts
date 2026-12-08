@@ -3787,6 +3787,7 @@ export const make = Effect.gen(function* () {
           cwd: cacheCwd,
           args: [
             "for-each-ref",
+            "--count=1",
             "--format=%(refname)%00%(upstream:short)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(objectname)",
             `refs/heads/${branch}`,
           ],
@@ -4248,16 +4249,7 @@ export const make = Effect.gen(function* () {
         ...toPullRequestHeadRemoteInfo(pullRequestSummary),
       } as const;
       const localBranches = pullRequestWithRemoteInfo.isCrossRepository
-        ? new Set(
-            (yield* gitCore.execute({
-              operation: "GitManager.preparePullRequestThread.localBranches",
-              cwd: input.cwd,
-              args: ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"],
-              timeoutMs: 5_000,
-            })).stdout
-              .split("\n")
-              .filter((name) => name.length > 0),
-          )
+        ? new Set(yield* gitCore.listLocalBranchNames(input.cwd))
         : new Set<string>();
       const localPullRequestBranch = resolvePullRequestWorktreeLocalBranchName(
         pullRequestWithRemoteInfo,
@@ -4474,8 +4466,14 @@ export const make = Effect.gen(function* () {
               ),
             );
         const publishedHead =
-          (yield* gitLines(["for-each-ref", "--contains", headCommit, "refs/remotes"])).length >
-            0 ||
+          (yield* gitLines([
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            "--contains",
+            headCommit,
+            "refs/remotes",
+          ])).length > 0 ||
           (yield* gitLines(["log", "--walk-reflogs", "--format=%H", "@{upstream}"])).includes(
             headCommit,
           );

@@ -1550,11 +1550,12 @@ const make = Effect.gen(function* () {
               Effect.ignoreCause({ log: true }),
             )
           : Effect.void;
-        const existing = (yield* git
-          .listLocalBranchNames(repositoryPath)
-          .pipe(Effect.mapError(fail("add-repository", "Could not list branches")))).includes(
-          branch,
-        );
+        const existing = yield* git
+          .localBranchExists({ cwd: repositoryPath, refName: branch })
+          .pipe(
+            Effect.onError(() => relink),
+            Effect.mapError(fail("add-repository", "Could not check for the branch")),
+          );
         yield* Effect.gen(function* () {
           yield* fileSystem.makeDirectory(path.dirname(worktreePath), { recursive: true });
           if (existing) {

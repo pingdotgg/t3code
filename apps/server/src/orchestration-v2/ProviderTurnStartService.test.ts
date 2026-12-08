@@ -172,7 +172,6 @@ function startWithMissingWorktree(
         })
       : Effect.fail(createWorktreeFailure),
   );
-  const listLocalBranchNames = vi.fn(() => Effect.succeed(["feature/restore"]));
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -210,7 +209,7 @@ function startWithMissingWorktree(
         Layer.mock(GitWorkflow.GitWorkflowService)({
           pruneWorktrees,
           createWorktree,
-          listLocalBranchNames,
+          localBranchExists: () => Effect.succeed(true),
         }),
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
@@ -356,7 +355,7 @@ const layerRestoreLeaseTest = () =>
         Layer.mock(GitWorkflow.GitWorkflowService)({
           pruneWorktrees: () => Effect.void,
           createWorktree: restoreLeaseCreateWorktree,
-          listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
+          localBranchExists: () => Effect.succeed(true),
         }),
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
@@ -461,7 +460,7 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
             Layer.mock(GitWorkflow.GitWorkflowService)({
               pruneWorktrees: () => Effect.void,
               createWorktree,
-              listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
+              localBranchExists: () => Effect.succeed(true),
             }),
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
@@ -1621,7 +1620,7 @@ function makeLocalCommandHarness(input: {
         input.gitWorkflow === undefined
           ? Layer.mock(GitWorkflow.GitWorkflowService)({
               pruneWorktrees: () => Effect.void,
-              listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
+              localBranchExists: () => Effect.succeed(true),
               createWorktree,
               updateWorktreeSubmodules,
             })
@@ -2039,6 +2038,75 @@ effectIt.effect(
         expect(harness.projection().runs.at(-1)?.status).toBe("running");
       }
     }).pipe(Effect.scoped, Effect.provide(layerRealGit)),
+);
+
+effectIt.effect("recreates a kept branch's worktree when local branch names pass 1 MB", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const { worktreesDir } = yield* ServerConfig.ServerConfig;
+    const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-recreate-repo-",
+    });
+    const worktreePath = path.join(worktreesDir, "project", "restore");
+    const git = (cwd: string, args: ReadonlyArray<string>, stdin?: string) =>
+      driver
+        .execute({
+          operation: "test.worktreeRecovery",
+          cwd,
+          args,
+          ...(stdin === undefined ? {} : { stdin }),
+        })
+        .pipe(Effect.map((result) => result.stdout.trim()));
+    yield* git(workspaceRoot, ["init", "-b", "main"]);
+    yield* git(workspaceRoot, ["config", "user.name", "Test"]);
+    yield* git(workspaceRoot, ["config", "user.email", "test@example.com"]);
+    yield* git(workspaceRoot, ["commit", "--allow-empty", "-m", "base"]);
+    yield* git(workspaceRoot, ["worktree", "add", "-b", "feature/restore", worktreePath]);
+    yield* git(worktreePath, ["commit", "--allow-empty", "-m", "thread tip"]);
+    const threadTip = yield* git(worktreePath, ["rev-parse", "HEAD"]);
+    const defaultGitOutputLimitBytes = 1_000_000;
+    const branchPadding = "x".repeat(220);
+    const branchCount =
+      Math.ceil(defaultGitOutputLimitBytes / `bulk-0000-${branchPadding}\n`.length) + 1;
+    yield* git(
+      workspaceRoot,
+      ["update-ref", "--stdin"],
+      Array.from(
+        { length: branchCount },
+        (_, index) =>
+          `create refs/heads/bulk-${String(index).padStart(4, "0")}-${branchPadding} ${threadTip}\n`,
+      ).join(""),
+    );
+    yield* fileSystem.remove(worktreePath, { recursive: true });
+
+    yield* Effect.flatMap(ThreadWorktreeRestore, ({ restore }) =>
+      restore({
+        id: ThreadId.make("thread_bulk_branches_restore"),
+        projectId: ProjectId.make("project_bulk_branches_restore"),
+        worktreePath,
+        branch: "feature/restore",
+      }),
+    ).pipe(
+      Effect.provide(
+        layerThreadWorktreeRestore.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerNoTaskFolders,
+              ServerSettings.layerTest(),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: () => Effect.succeedSome({ workspaceRoot } as never),
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(yield* git(worktreePath, ["branch", "--show-current"])).toBe("feature/restore");
+    expect(yield* git(worktreePath, ["rev-parse", "HEAD"])).toBe(threadTip);
+  }).pipe(Effect.scoped, Effect.provide(layerRealGit)),
 );
 
 effectIt.effect("leaves a managed worktree folder without .git that holds user files", () =>

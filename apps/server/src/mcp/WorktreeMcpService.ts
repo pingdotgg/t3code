@@ -210,12 +210,12 @@ const make = Effect.gen(function* () {
       );
     }
 
-    const localBranchNames = projectIsRepository
-      ? yield* gitWorkflow
-          .listLocalBranchNames(projectCwd)
-          .pipe(asOperationFailed("Unable to list branches"))
-      : [];
-    if (localBranchNames.includes(input.branch)) {
+    const branchExists =
+      projectIsRepository &&
+      (yield* gitWorkflow
+        .localBranchExists({ cwd: projectCwd, refName: input.branch })
+        .pipe(asOperationFailed("Unable to check for the branch")));
+    if (branchExists) {
       const existingRef = yield* gitWorkflow
         .listRefs({ cwd: projectCwd, query: input.branch, refKind: "local" })
         .pipe(

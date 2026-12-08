@@ -132,7 +132,7 @@ const handoffFrom = <A, E>(
                   hasWorkingTreeChanges: false,
                   workingTree: { files: [], insertions: 0, deletions: 0 },
                 }),
-              listLocalBranchNames: driver.listLocalBranchNames,
+              localBranchExists: driver.localBranchExists,
               createWorktree: driver.createWorktree,
             });
           }),

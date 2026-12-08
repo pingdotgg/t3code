@@ -136,13 +136,10 @@ const makeHarness = (options: HarnessOptions = {}) => {
       ),
     ),
   );
-  const listLocalBranchNames = vi.fn((_: string) =>
-    Effect.succeed(
-      options.existingBranchWorktreePath === undefined
-        ? ["dev"]
-        : ["dev", "feature/taken", "feature/taken-idle"],
-    ),
-  );
+  const localBranchNames =
+    options.existingBranchWorktreePath === undefined
+      ? ["dev"]
+      : ["dev", "feature/taken", "feature/taken-idle"];
   const getThreadRecords = vi.fn((id: ThreadId) => {
     if (options.threadReadError === "dispatch") {
       return Effect.fail(
@@ -301,7 +298,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
         }),
         Layer.mock(GitWorkflowService.GitWorkflowService)({
           listRefs,
-          listLocalBranchNames,
+          localBranchExists: ({ refName }) => Effect.succeed(localBranchNames.includes(refName)),
           localStatus,
           fetchWorktreeBaseCommit,
           createWorktree,

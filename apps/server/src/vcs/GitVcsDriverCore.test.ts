@@ -354,6 +354,24 @@ const gitWithStdin = (
     driver.execute({ operation: "GitVcsDriver.test.git", cwd, args, stdin, timeoutMs: 10_000 }),
   ).pipe(Effect.map((result) => result.stdout.trim()));
 
+const DEFAULT_GIT_OUTPUT_LIMIT_BYTES = 1_000_000;
+const BULK_BRANCH_PADDING = "x".repeat(220);
+const BULK_BRANCH_COUNT =
+  Math.ceil(DEFAULT_GIT_OUTPUT_LIMIT_BYTES / `bulk-0000-${BULK_BRANCH_PADDING}\n`.length) + 1;
+const createBulkBranches = (cwd: string, prefix = "bulk-") =>
+  Effect.gen(function* () {
+    const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+    yield* gitWithStdin(
+      cwd,
+      ["update-ref", "--stdin"],
+      Array.from(
+        { length: BULK_BRANCH_COUNT },
+        (_, index) =>
+          `create refs/heads/${prefix}${String(index).padStart(4, "0")}-${BULK_BRANCH_PADDING} ${head}\n`,
+      ).join(""),
+    );
+  });
+
 // Git blocks file submodule transports (CVE-2022-39253) despite repo config; local fixtures need env permission.
 const withGitFileProtocol = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.flatMap(HostProcess.Environment, (env) =>
@@ -6485,6 +6503,188 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal((yield* driver.switchRef({ cwd, refName: "feature" })).refName, "feature");
           assert.equal(yield* git(cwd, ["symbolic-ref", "HEAD"]), "refs/heads/feature");
         }),
+    );
+
+    it.effect("lists every local branch when their names pass 1 MB", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* createBulkBranches(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const branches = yield* driver.listLocalBranchNames(cwd);
+
+        assert.lengthOf(branches, BULK_BRANCH_COUNT + 1);
+        assert.include(branches, initialBranch);
+        assert.isAbove(Buffer.byteLength(branches.join("\n")), 1_000_000);
+      }),
+    );
+
+    it.effect("switches to the local branch tracking a remote ref among 1 MB of branches", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", "HEAD:refs/heads/feature"]);
+        yield* git(cwd, ["fetch", "origin"]);
+        yield* git(cwd, ["branch", "--track", "tracked-feature", "origin/feature"]);
+        yield* createBulkBranches(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const result = yield* driver.switchRef({ cwd, refName: "origin/feature" });
+
+        assert.equal(result.refName, "tracked-feature");
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), "tracked-feature");
+      }),
+    );
+
+    it.effect(
+      "matches exact branch casing and propagates fatal Git errors from localBranchExists",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const fileSystem = yield* FileSystem.FileSystem;
+          const pathService = yield* Path.Path;
+          const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* git(cwd, ["branch", "Feature"]);
+          yield* git(cwd, ["branch", "Topic/Sub"]);
+          yield* writeTextFile(
+            cwd,
+            ".git/packed-refs",
+            `# pack-refs with: peeled fully-peeled sorted \n${head} refs/heads/FEATURE\n`,
+          );
+          if (symlinksSupported) {
+            yield* fileSystem.symlink(
+              "Feature",
+              pathService.join(cwd, ".git", "refs", "heads", "Alias"),
+            );
+          }
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          assert.isTrue(yield* driver.localBranchExists({ cwd, refName: initialBranch }));
+          assert.isTrue(yield* driver.localBranchExists({ cwd, refName: "Feature" }));
+          assert.isTrue(yield* driver.localBranchExists({ cwd, refName: "FEATURE" }));
+          assert.isFalse(yield* driver.localBranchExists({ cwd, refName: "feature" }));
+          if (symlinksSupported) {
+            assert.isTrue(yield* driver.localBranchExists({ cwd, refName: "Alias" }));
+            assert.isFalse(yield* driver.localBranchExists({ cwd, refName: "alias" }));
+          }
+          assert.isTrue(yield* driver.localBranchExists({ cwd, refName: "Topic/Sub" }));
+          assert.isFalse(yield* driver.localBranchExists({ cwd, refName: "topic/Sub" }));
+          assert.isFalse(yield* driver.localBranchExists({ cwd, refName: "Topic/sub" }));
+          assert.isFalse(yield* driver.localBranchExists({ cwd, refName: "Topic" }));
+          assert.isFalse(yield* driver.localBranchExists({ cwd, refName: "does-not-exist" }));
+
+          const refSnapshotOutputLimitBytes = 16 * 1024 * 1024;
+          const packedBranchPrefix = `bulk-${"p".repeat(220)}-`;
+          const outputLineLength = `${packedBranchPrefix}000000\n`.length;
+          const packedBranchCount = Math.ceil(refSnapshotOutputLimitBytes / outputLineLength) + 1;
+          assert.isAbove(packedBranchCount * outputLineLength, refSnapshotOutputLimitBytes);
+          const packedLines = [
+            "# pack-refs with: peeled fully-peeled sorted ",
+            `${head} refs/heads/FEATURE`,
+            `${head} refs/heads/Feature/nested`,
+            `${head} refs/heads/a\u2028b`,
+          ];
+          for (let index = 0; index < packedBranchCount; index += 1) {
+            packedLines.push(
+              `${head} refs/heads/${packedBranchPrefix}${String(index).padStart(6, "0")}`,
+            );
+          }
+          const gb18030PackedLine = Buffer.concat([
+            Buffer.from(`${head} refs/heads/`, "utf8"),
+            Buffer.from([0xd6, 0xd0, 0x0a]),
+          ]);
+          yield* fileSystem.writeFile(
+            pathService.join(cwd, ".git", "packed-refs"),
+            Buffer.concat([Buffer.from(`${packedLines.join("\n")}\n`, "utf8"), gb18030PackedLine]),
+          );
+          yield* writeTextFile(cwd, ".git/refs/heads/dangling-obj", `${"1".repeat(40)}\n`);
+          const lastPackedBranch = `${packedBranchPrefix}${String(packedBranchCount - 1).padStart(6, "0")}`;
+          assert.isTrue(yield* driver.localBranchExists({ cwd, refName: "Feature" }));
+          assert.isTrue(yield* driver.localBranchExists({ cwd, refName: "FEATURE" }));
+          assert.isTrue(yield* driver.localBranchExists({ cwd, refName: "Feature/nested" }));
+          assert.isTrue(yield* driver.localBranchExists({ cwd, refName: "dangling-obj" }));
+          assert.isFalse(yield* driver.localBranchExists({ cwd, refName: "feature" }));
+          assert.isTrue(yield* driver.localBranchExists({ cwd, refName: "a\u2028b" }));
+          assert.isTrue(yield* driver.localBranchExists({ cwd, refName: "中" }));
+          assert.isFalse(yield* driver.localBranchExists({ cwd, refName: "\uFFFD\uFFFD" }));
+          assert.isTrue(yield* driver.localBranchExists({ cwd, refName: lastPackedBranch }));
+          assert.isFalse(yield* driver.localBranchExists({ cwd, refName: "" }));
+          if (symlinksSupported) {
+            assert.isTrue(yield* driver.localBranchExists({ cwd, refName: "Alias" }));
+          }
+
+          yield* writeTextFile(cwd, ".git/packed-refs", "CORRUPT_PACKED_REFS_LINE\n");
+          const missingError = yield* driver
+            .localBranchExists({ cwd, refName: "does-not-exist" })
+            .pipe(Effect.flip);
+          const looseError = yield* driver
+            .localBranchExists({ cwd, refName: "Feature" })
+            .pipe(Effect.flip);
+
+          assert.equal(missingError._tag, "GitCommandError");
+          assert.equal(missingError.exitCode, 128);
+          assert.equal(looseError._tag, "GitCommandError");
+          assert.equal(looseError.exitCode, 128);
+
+          const oversizedStreamDriver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make(() =>
+                Effect.succeed(
+                  ChildProcessSpawner.makeHandle({
+                    ...makeSuccessfulHandle(""),
+                    stdout: Stream.fromIterable([
+                      Buffer.from("a".repeat(40_000), "utf8"),
+                      Buffer.from("a".repeat(30_000), "utf8"),
+                      Buffer.from("suffix\nvalid-branch\n", "utf8"),
+                    ]),
+                  }),
+                ),
+              ),
+            ),
+          );
+          assert.isFalse(
+            yield* oversizedStreamDriver.localBranchExists({ cwd, refName: "suffix" }),
+          );
+          assert.isTrue(
+            yield* oversizedStreamDriver.localBranchExists({ cwd, refName: "valid-branch" }),
+          );
+        }),
+    );
+
+    it.effect("lists local branches without branch.sort config or detached HEAD rows", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["config", "branch.sort", "invalid-sort-key"]);
+        yield* git(cwd, ["checkout", "--quiet", "--detach"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const branches = yield* driver.listLocalBranchNames(cwd);
+
+        assert.deepEqual(branches, [initialBranch]);
+      }),
+    );
+
+    it.effect("resolves worktree base remote past 1 MB of descendant branches", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* createBulkBranches(cwd, "bulk/");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const target = yield* driver.resolveWorktreeBaseRemote({ cwd, refName: "bulk" });
+
+        assert.deepEqual(target, { remoteName: "origin", branchName: "bulk" });
+      }),
     );
 
     it.effect("rejects a missing branch without restoring a matching dirty file", () =>
