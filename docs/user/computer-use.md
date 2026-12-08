@@ -12,11 +12,11 @@ Let agents read and operate native macOS apps on the machine running your T3 Cod
 
 Agents can open an allowed app, read its controls and menu bar, and act on them: press buttons, type, choose menu commands, scroll, and press keys and shortcuts. An agent can send up to 20 steps in one call. Each step aimed at a control checks that it is still the one the agent saw, and the batch stops at the first change it cannot account for. Typing or a key press with no control named goes to whatever has focus in the app.
 
-Almost everything runs in the background. The app stays behind your windows, your pointer does not move, keys go only to the target app, and if an app brings itself to the front while opening, T3 Code puts your app back in front. A few things need the app in front:
+Almost everything runs in the background. The app stays behind your windows, your pointer does not move, keys go only to the target app, and if an app brings itself to the front while opening, T3 Code tries to put your app back in front. A few things need the app in front:
 
 - Some menu items are disabled while an app is in the background, such as Finder's New Folder.
 - Shortcuts that act on a text selection, such as Select All, may do nothing.
-- A rare control ignores background input. The agent can then use your real pointer only if the app is already in front and nothing covers the control; otherwise it asks you to bring the app forward.
+- A rare control ignores background input. The agent can then use your real pointer only if the app is already in front and no other app's window covers the control; otherwise it asks you to bring the app forward.
 
 The Apple menu and each app's Services menu stay out of reach, shortcuts included, because they act outside the allowed app.
 

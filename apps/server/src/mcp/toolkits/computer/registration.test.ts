@@ -285,6 +285,7 @@ it.effect(
       expect(hovered).toContain("only under the user's real pointer");
       // A click delivered through accessibility is not a hover, so it gets no note.
       const clicked = yield* act(hovered, [{ ref: 1, action: "click" }]);
+      expect(clicked).toContain("Completed 1 of 1 steps (accessibility)");
       expect(clicked).not.toContain("real pointer");
     }).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),

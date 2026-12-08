@@ -36,15 +36,20 @@ export function windowFor(
   point: Point,
 ): PointerWindow | undefined {
   const normal = windows.filter((window) => window.layer === 0);
-  const matched =
-    axWindow &&
-    normal.find(
-      (window) =>
-        Math.abs(window.bounds.x - axWindow.x) < 2 &&
-        Math.abs(window.bounds.y - axWindow.y) < 2 &&
-        Math.abs(window.bounds.width - axWindow.width) < 2 &&
-        Math.abs(window.bounds.height - axWindow.height) < 2,
-    );
+  // The closest frame wins; identical frames keep front-to-back order.
+  let matched: ListedWindow | undefined;
+  let best = Number.POSITIVE_INFINITY;
+  for (const window of normal) {
+    if (!axWindow) break;
+    const dx = Math.abs(window.bounds.x - axWindow.x);
+    const dy = Math.abs(window.bounds.y - axWindow.y);
+    const dw = Math.abs(window.bounds.width - axWindow.width);
+    const dh = Math.abs(window.bounds.height - axWindow.height);
+    if (Math.max(dx, dy, dw, dh) < 2 && dx + dy + dw + dh < best) {
+      matched = window;
+      best = dx + dy + dw + dh;
+    }
+  }
   const window = matched || normal.find((candidate) => contains(candidate.bounds, point));
   return window && contains(window.bounds, point)
     ? { id: window.id, bounds: window.bounds }

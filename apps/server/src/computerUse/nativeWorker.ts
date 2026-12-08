@@ -1101,14 +1101,16 @@ async function act(
     }
     return typeText(native, app.pid, resolved, request.target, action);
   }
+  // foreground: true asks for the real pointer, so it skips accessibility shortcuts.
+  const foreground = "foreground" in action && action.foreground === true;
   const pointerOnly =
-    clickNeedsPointer(action, element.role, true) && (await insideWebArea(element));
+    foreground || (clickNeedsPointer(action, element.role, true) && (await insideWebArea(element)));
   const background = pointerOnly ? undefined : backgroundAction(action, element.actions);
   if (background) {
     await element.performAction(background);
     return { ok: true, via: "accessibility" };
   }
-  if (action.kind === "scroll") {
+  if (action.kind === "scroll" && !foreground) {
     // Scroll views usually own the page actions; walk up from the element.
     const name = scrollPageAction(action.dx, action.dy);
     let ancestor = await element.parent();

@@ -153,10 +153,12 @@ export const listen: Effect.Effect<
   /** Visible agents with the same name get numbered tags; visible cursors get distinct tag colors. */
   const cursorFor = (id: string, name: string): Cursor => {
     const existing = cursors.get(id);
-    if (existing && existing.name === name) return existing;
     const others = [...cursors.entries()].filter(([other]) => other !== id).map(([, c]) => c);
     // Cursors of finished threads stay in the map, so only on-screen ones claim a number.
+    // One that comes back keeps its tag unless an on-screen cursor took it meanwhile.
     const taken = new Set(others.filter((other) => other.visible).map((other) => other.tag));
+    if (existing && existing.name === name && (existing.visible || !taken.has(existing.tag)))
+      return existing;
     let number = 1;
     while (taken.has(number === 1 ? name : `${name} ${number}`)) number += 1;
     let tone = 0;

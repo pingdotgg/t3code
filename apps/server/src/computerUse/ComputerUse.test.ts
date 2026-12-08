@@ -465,59 +465,75 @@ it.effect("checks live settings before an existing session can act", () => {
   }).pipe(Effect.provide(setup(calls)));
 });
 
-it.effect("stops a batch or an app launch when computer use is turned off while it runs", () => {
-  const calls: WorkerRequest[] = [];
-  // The user turns computer use off while the first step's native work runs.
-  const layer = ComputerUse.layer.pipe(
-    Layer.provide(
-      Layer.effect(
-        Driver.Driver,
-        Effect.gen(function* () {
-          const settings = yield* ServerSettings.ServerSettingsService;
-          return {
-            withSession: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect,
-            execute: (request: WorkerRequest) =>
-              Effect.gen(function* () {
-                calls.push(request);
-                if (request.kind === "snapshot") return { ok: true as const, snapshot };
-                yield* settings
-                  .updateSettings({ enableAgentComputerAccess: false })
-                  .pipe(Effect.orDie);
-                return { ok: true as const };
-              }),
-          };
+it.effect(
+  "stops a batch, an app launch or a capture when access is turned off while it runs",
+  () => {
+    const calls: WorkerRequest[] = [];
+    // The user turns computer use off while the first step's native work runs,
+    // and turns captures off while a capture runs.
+    const layer = ComputerUse.layer.pipe(
+      Layer.provide(
+        Layer.effect(
+          Driver.Driver,
+          Effect.gen(function* () {
+            const settings = yield* ServerSettings.ServerSettingsService;
+            return {
+              withSession: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect,
+              execute: (request: WorkerRequest) =>
+                Effect.gen(function* () {
+                  calls.push(request);
+                  if (request.kind === "snapshot") {
+                    if (request.includeImage)
+                      yield* settings.updateSettings({ enableComputerScreenCapture: false });
+                    return { ok: true as const, snapshot };
+                  }
+                  yield* settings.updateSettings({ enableAgentComputerAccess: false });
+                  return { ok: true as const };
+                }).pipe(Effect.orDie),
+            };
+          }),
+        ),
+      ),
+      Layer.provideMerge(
+        ServerSettings.layerTest({
+          enableAgentComputerAccess: true,
+          enableComputerScreenCapture: true,
+          computerUseAllowedApps: ["Calculator"],
         }),
       ),
-    ),
-    Layer.provideMerge(
-      ServerSettings.layerTest({
-        enableAgentComputerAccess: true,
-        computerUseAllowedApps: ["Calculator"],
-      }),
-    ),
-    Layer.provide(
-      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, DesktopTelemetryReceiver.layerTest()),
-    ),
-  );
-  return Effect.gen(function* () {
-    const computer = yield* ComputerUse.ComputerUse;
-    const shot = yield* computer.snapshot("a", { app: "Calculator", includeImage: false });
-    const press = { ref: 1, action: "click" as const };
-    const result = yield* computer.act("a", { snapshotId: shot.snapshotId, steps: [press, press] });
-    expect(result.completed).toEqual(["accessibility"]);
-    expect(result.error?.code).toBe("disabled");
-    expect(result.snapshotError?.code).toBe("disabled");
-    expect(calls.filter((call) => call.kind === "action")).toHaveLength(1);
-    yield* (yield* ServerSettings.ServerSettingsService)
-      .updateSettings({ enableAgentComputerAccess: true })
-      .pipe(Effect.orDie);
-    expect(yield* code(computer.open("a", { app: "Calculator", activate: false }))).toBe(
-      "disabled",
+      Layer.provide(
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, DesktopTelemetryReceiver.layerTest()),
+      ),
     );
-    // The launched app is never read once access is off.
-    expect(calls.at(-1)?.kind).toBe("open");
-  }).pipe(Effect.provide(layer));
-});
+    return Effect.gen(function* () {
+      const computer = yield* ComputerUse.ComputerUse;
+      const shot = yield* computer.snapshot("a", { app: "Calculator", includeImage: false });
+      const press = { ref: 1, action: "click" as const };
+      const result = yield* computer.act("a", {
+        snapshotId: shot.snapshotId,
+        steps: [press, press],
+      });
+      expect(result.completed).toEqual(["accessibility"]);
+      expect(result.error?.code).toBe("disabled");
+      expect(result.snapshotError?.code).toBe("disabled");
+      expect(calls.filter((call) => call.kind === "action")).toHaveLength(1);
+      yield* (yield* ServerSettings.ServerSettingsService)
+        .updateSettings({ enableAgentComputerAccess: true })
+        .pipe(Effect.orDie);
+      expect(yield* code(computer.open("a", { app: "Calculator", activate: false }))).toBe(
+        "disabled",
+      );
+      // The launched app is never read once access is off.
+      expect(calls.at(-1)?.kind).toBe("open");
+      yield* (yield* ServerSettings.ServerSettingsService)
+        .updateSettings({ enableAgentComputerAccess: true })
+        .pipe(Effect.orDie);
+      expect(yield* code(computer.snapshot("a", { app: "Calculator", includeImage: true }))).toBe(
+        "capture_denied",
+      );
+    }).pipe(Effect.provide(layer));
+  },
+);
 
 /** A driver whose snapshots walk `walks` in turn, numbered 1..n like the worker; the last repeats. */
 const walking = (

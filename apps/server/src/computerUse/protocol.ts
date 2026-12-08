@@ -92,7 +92,8 @@ export const ComputerAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("type"), text: BoundedText, replace: Schema.Boolean }),
   Schema.Struct({
     kind: Schema.Literal("perform"),
-    action: Schema.String.check(Schema.isMaxLength(128)),
+    // The raw descriptor of a custom action runs longer than the title agents see.
+    action: Schema.String.check(Schema.isMaxLength(1000)),
   }),
   // A key or shortcut such as "Return", "Escape", "Down" or "cmd+shift+t".
   Schema.Struct({

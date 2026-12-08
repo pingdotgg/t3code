@@ -122,7 +122,9 @@ function start(execPath: string, args: string[], env: NodeJS.ProcessEnv): Sessio
             new Promise<WorkerResponse>((resolve, reject) => {
               if (stopped) return reject(stopped);
               const raw = encodeRequest(request);
-              if (Buffer.byteLength(raw) > 65_536) return reject(failure("worker_start"));
+              // Text near the length limit can still exceed the worker's frame once escaped.
+              if (Buffer.byteLength(raw) > 65_536)
+                return reject(new ComputerUseError({ code: "invalid_input" }));
               const abort = () => stop(failure("worker_exit"));
               const timer = setTimeout(abort, request.kind === "open" ? 25_000 : 12_000);
               const finish = () => {

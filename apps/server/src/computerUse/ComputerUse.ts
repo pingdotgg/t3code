@@ -359,6 +359,8 @@ const make = Effect.gen(function* () {
     // The caller's snapshots of other apps keep their refs and captures.
     for (const [id, receipt] of receipts) if (mine(receipt)) receipts.delete(id);
     const result = yield* execute({ kind: "snapshot", app, includeImage, options });
+    // Access or captures may have been turned off while the worker read the app.
+    yield* check(app, includeImage);
     if (!result.snapshot) return yield* fail("failed");
     const { elements, nextRef } = carryRefs(
       previous?.snapshot.pid === result.snapshot.pid ? previous.snapshot.elements : [],
@@ -479,7 +481,15 @@ const make = Effect.gen(function* () {
                   continue;
                 }
                 const from = target ?? step.screen?.from ?? step.screen?.to;
-                if (from) yield* cursor.point(caller, action, from);
+                if (from) {
+                  yield* cursor.point(caller, action, from);
+                  // Access can be turned off while the cursor glides to the step.
+                  const still = yield* Effect.result(check(app, false));
+                  if (Result.isFailure(still)) {
+                    error = still.failure;
+                    break;
+                  }
+                }
                 // Each step re-finds its element, so a step that changes the
                 // app cannot redirect a later step to a different element.
                 const outcome = yield* Effect.result(
