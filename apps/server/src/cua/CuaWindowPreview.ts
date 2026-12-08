@@ -222,7 +222,7 @@ export const make = Effect.fn("CuaWindowPreview.make")(function* (
         }),
         (client) =>
           Effect.promise(() => client.shutdown()).pipe(
-            Effect.ignore,
+            Effect.ignoreCause,
             Effect.andThen(Effect.sync(() => client.uniffiDestroy())),
           ),
       );
