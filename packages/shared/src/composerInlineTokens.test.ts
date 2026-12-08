@@ -161,6 +161,12 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it("ends an unclosed file link destination where the next link starts", () => {
+    expect(collectComposerInlineTokens("（[a.md](a（[b.md](b.md)）")).toEqual([
+      { type: "mention", value: "b.md", source: "[b.md](b.md)", start: 10, end: 22 },
+    ]);
+  });
+
   it("keeps a file link chip inside bold, italic or strikethrough markers", () => {
     expect(collectComposerInlineTokens("Look **at [a.md](a.md)** now")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 10, end: 22 },
