@@ -548,6 +548,22 @@ function mayNeedTableNormalization(markdown: string): boolean {
   return false;
 }
 
+/** Source offsets for code the image rewriter must leave literal, including multiline spans. */
+export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [number, number]> {
+  const [bom, source] = splitLeadingBom(markdown);
+  const ranges: Array<readonly [number, number]> = [];
+  const visit = (node: MarkdownNode) => {
+    if ((node.type === "inlineCode" || node.type === "code") && node.position) {
+      ranges.push([
+        bom.length + node.position.start.offset!,
+        bom.length + node.position.end.offset!,
+      ]);
+    } else if ("children" in node) node.children.forEach(visit);
+  };
+  visit(parse(source));
+  return ranges;
+}
+
 /** Keep tables and their containing list items together when splitting around images. */
 export function markdownTableLineRanges(
   markdown: string,

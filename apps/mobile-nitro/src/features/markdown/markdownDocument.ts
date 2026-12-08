@@ -1,4 +1,5 @@
 import {
+  markdownCodeRanges,
   markdownReferenceDefinitions,
   markdownTableLineRanges,
   markdownWithTableBreaks,
@@ -712,14 +713,17 @@ export function rewriteInlineMarkdownImageUrls(
   return rewriteImageUrls(markdown, replacements, false);
 }
 
+const imageCodeRanges = cached(markdownCodeRanges);
+
 function rewriteImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
   normalizeHtml: boolean,
 ): string {
+  const hasHtmlImage = /<img\b/i.test(markdown);
   if (
-    (replacements.size === 0 && !normalizeHtml) ||
-    (!markdown.includes("![") && !/<img\b/i.test(markdown))
+    (replacements.size === 0 && (!normalizeHtml || !hasHtmlImage)) ||
+    (!markdown.includes("![") && !hasHtmlImage)
   ) {
     return markdown;
   }
@@ -727,42 +731,34 @@ function rewriteImageUrls(
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(markdown)
     : new Map<string, string>();
-  let fence: string | null = null;
   let changed = false;
+  const codeRanges = imageCodeRanges(markdown);
+  let codeIndex = 0;
+  let offset = 0;
   const rewritten = rawLines.map((line) => {
-    const marker = fenceMarker(line, fence);
-    if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
-        fence = null;
-      }
-      return line;
-    }
-    if (marker !== undefined) {
-      fence = marker;
-      return line;
-    }
+    const lineStart = offset;
+    offset +=
+      line.length +
+      (markdown[offset + line.length] === "\r" && markdown[offset + line.length + 1] === "\n"
+        ? 2
+        : 1);
     if (!line.includes("![") && !/<img\b/i.test(line)) return line;
 
     let out = "";
     let cursor = 0;
     let pos = 0;
     while (pos < line.length) {
-      const ch = line[pos]!;
-      if (ch === "`") {
-        let ticks = 1;
-        while (pos + ticks < line.length && line[pos + ticks] === "`") ticks += 1;
-        const close = line.indexOf("`".repeat(ticks), pos + ticks);
-        if (close >= 0) {
-          pos = close + ticks;
-          continue;
-        }
-        pos += ticks;
+      while (codeRanges[codeIndex] && codeRanges[codeIndex]![1] <= lineStart + pos) codeIndex += 1;
+      const code = codeRanges[codeIndex];
+      if (code && code[0] <= lineStart + pos) {
+        pos = Math.min(line.length, code[1] - lineStart);
         continue;
       }
+      const ch = line[pos]!;
       if (ch === "!" && line[pos + 1] === "[") {
         const parsed = parseMarkdownImageAt(line, pos, definitions);
         if (parsed !== null) {
-          const replacement = replacements.get(parsed.image.url);
+          const replacement = replacements.get(parsed.image.url)?.replaceAll("|", "%7C");
           if (replacement !== undefined) {
             changed = true;
             if (parsed.destStart >= 0 && parsed.destEnd >= parsed.destStart) {
@@ -770,7 +766,7 @@ function rewriteImageUrls(
               out += parsed.angled ? replacement : `<${replacement}>`;
               cursor = parsed.destEnd;
             } else {
-              const escapedAlt = parsed.image.alt.replace(/[\\[\]]/g, "\\$&");
+              const escapedAlt = parsed.image.alt.replace(/[\\[\]|]/g, "\\$&");
               out += line.slice(cursor, parsed.start);
               out += `![${escapedAlt}](<${replacement}>)`;
               cursor = parsed.end;
@@ -786,11 +782,13 @@ function rewriteImageUrls(
         if (match !== null && match.index === pos) {
           const parsed = parseHtmlImgTag(match[0]);
           const replacement = parsed
-            ? (replacements.get(parsed.url) ?? (normalizeHtml ? parsed.url : undefined))
+            ? (
+                replacements.get(parsed.url) ?? (normalizeHtml ? parsed.url : undefined)
+              )?.replaceAll("|", "%7C")
             : undefined;
           if (parsed !== null && replacement !== undefined) {
             changed = true;
-            const escapedAlt = parsed.alt.replace(/[\\[\]]/g, "\\$&");
+            const escapedAlt = parsed.alt.replace(/[\\[\]|]/g, "\\$&");
             out += line.slice(cursor, pos);
             out += `![${escapedAlt}](<${replacement}>)`;
             cursor = pos + match[0].length;

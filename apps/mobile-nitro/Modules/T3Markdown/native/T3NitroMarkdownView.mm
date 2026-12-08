@@ -2508,6 +2508,12 @@ static void T3RunIdleWarmStep(void)
     return nil;
   }
 
+  for (UIView *view in ENRMDescendantSegmentViews(views)) {
+    if ([view isKindOfClass:[ENRMCodeBlockContainerView class]]) {
+      ((ENRMCodeBlockContainerView *)view).pending = NO;
+    }
+  }
+
   T3MarkdownWarmEntry *entry = [[T3MarkdownWarmEntry alloc] init];
   entry.docKey = docKey;
   entry.views = views;
