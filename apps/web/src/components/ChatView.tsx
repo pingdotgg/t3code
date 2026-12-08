@@ -367,7 +367,6 @@ import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
 import { ThreadDetailsTasks } from "./chat/ThreadDetailsTasks";
 import { PinnedTaskPanel } from "./chat/PinnedTaskPanel";
-import { PinnedUsageCard } from "./chat/PinnedUsageCard";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
   offersWorkspaceModes,
@@ -4161,14 +4160,6 @@ export default function ChatView(props: ChatViewProps) {
                               />
                             ) : null}
                             {detailsTaskList ? <PinnedTaskPanel plan={detailsTaskList} /> : null}
-                            <PinnedUsageCard
-                              providerInstanceId={activeProviderInstanceId}
-                              model={activeUsageModel}
-                              providers={providerStatuses}
-                              sources={
-                                serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES
-                              }
-                            />
                             {!composerMounted ? null : (
                               <ChatComposer
                                 canOperateThread={canOperateThread}
