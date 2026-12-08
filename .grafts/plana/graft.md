@@ -255,6 +255,8 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   where each manageable row gets Default and Lock controls.
 - **Translations.** Each locale catalog in `apps/web/src/i18n/translations` carries the fork's
   strings next to upstream's.
+- **Glossary.** The `## Plana` section at the end of upstream's shared glossary
+  (`docs/internals/00_glossary.md`) defines Plana's domain terms using upstream's vocabulary.
 
 ## Anchors
 
