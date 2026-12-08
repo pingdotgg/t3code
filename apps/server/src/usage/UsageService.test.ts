@@ -1106,6 +1106,10 @@ describe("UsageService", () => {
               providerInstances: { ...settings.providerInstances, ...instances("denied") },
             },
             ratesDocument: {
+              "google/gemini-test": {
+                input_cost_per_token: 0.00002,
+                output_cost_per_token: 0.00004,
+              },
               "gemini-test": {
                 input_cost_per_token: 0.000002,
                 output_cost_per_token: 0.000004,
