@@ -20,7 +20,7 @@ import {
 import type { OpenThread } from "../home/HostPressurePill";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
-import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
+import { ANDROID_THREAD_SIDEBAR_ROW_LAYOUT, THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
 import { use, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
@@ -879,7 +879,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 ref={listRef}
                 onLayout={shelfAnchor.sync}
                 onLoad={shelfAnchor.sync}
-                itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
+                itemLayoutAnimation={ANDROID_THREAD_SIDEBAR_ROW_LAYOUT}
                 data={listItems}
                 drawDistance={500}
                 estimatedItemSize={64}
