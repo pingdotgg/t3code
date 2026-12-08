@@ -4,6 +4,7 @@ import {
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
   threadPullRequestKeyOf,
+  visibleThreadPullRequests,
 } from "../threadPullRequests.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -111,9 +112,12 @@ type GroupMember = Pick<
 >;
 
 function pullRequestIdentity(thread: GroupMember) {
-  // Every link counts: a row with a second pull request shows a badge its sibling does not.
-  if (resolveThreadCurrentPullRequestLink(thread.pullRequests)) {
-    return (thread.pullRequests ?? []).map(threadPullRequestKeyOf).sort().join("\n");
+  // Every shown link counts: a row with a second pull request shows a badge its sibling does not.
+  if (thread.pullRequests && resolveThreadCurrentPullRequestLink(thread.pullRequests)) {
+    return visibleThreadPullRequests(thread.pullRequests)
+      .map(threadPullRequestKeyOf)
+      .sort()
+      .join("\n");
   }
   const legacy = thread.linkedPullRequest ?? thread.branchPullRequest;
   return legacy ? threadPullRequestKeyOf(legacyThreadPullRequestKey(legacy)) : null;

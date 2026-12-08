@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import { CommandId, type ThreadGroup, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 
 import { newGroupFor } from "../orchestration-v2/threadGroups.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -26,7 +27,8 @@ export const joinSpawnGroup = (threads: Threads, threadId: ThreadId, group: Thre
 /**
  * New groups whose first thread has not joined yet, by group id. The parent leaves a new group
  * only when the last launch that uses it ends and none of them joined a thread. A launch that
- * succeeds beside one that fails keeps the parent with its thread.
+ * succeeds beside one that fails keeps the parent with its thread. A cancelled launch may have
+ * joined its thread, so it counts as one that did.
  */
 const unjoinedGroups = new Map<string, { launches: number; joined: boolean }>();
 
@@ -71,8 +73,13 @@ export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(fun
         }),
       );
     if (claim === "seen") return;
-    // Another launch or the user changed the parent's group first. The new thread follows it.
-    if (claim === "lost") group = yield* groupOfParent;
+    if (claim === "lost") {
+      // Another launch or the user changed the parent's group first. The new thread follows it.
+      // An unchanged group was refused for another reason, such as Thread groups turned off.
+      const current = yield* groupOfParent;
+      if (current?.id === parent.group?.id && current?.name === parent.group?.name) return;
+      group = current;
+    }
     if (group === undefined) return;
     madeHere = claim === "claimed" && made !== undefined;
   }
@@ -84,22 +91,26 @@ export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(fun
   }
   if (madeHere) unjoinedGroups.set(group.id, use);
   use.launches += 1;
-  const joined = yield* joinChild(group).pipe(
-    Effect.as(true),
-    Effect.orElseSucceed(() => false),
+  const used = group;
+  yield* joinChild(used).pipe(
+    Effect.onExit((exit) =>
+      Effect.suspend(() => {
+        use.launches -= 1;
+        use.joined ||= Exit.isSuccess(exit) || Exit.hasInterrupts(exit);
+        if (use.launches > 0) return Effect.void;
+        unjoinedGroups.delete(used.id);
+        if (use.joined) return Effect.void;
+        return threads
+          .dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make(`spawn-group:undo:${NodeCrypto.randomUUID()}`),
+            threadId: parentId,
+            group: null,
+            expectedGroup: used,
+          })
+          .pipe(Effect.ignore);
+      }),
+    ),
+    Effect.ignore,
   );
-  use.launches -= 1;
-  use.joined ||= joined;
-  if (use.launches > 0) return;
-  unjoinedGroups.delete(group.id);
-  if (!use.joined)
-    yield* threads
-      .dispatch({
-        type: "thread.group.set",
-        commandId: CommandId.make(`spawn-group:undo:${NodeCrypto.randomUUID()}`),
-        threadId: parentId,
-        group: null,
-        expectedGroup: group,
-      })
-      .pipe(Effect.ignore);
 });
