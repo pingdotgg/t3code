@@ -1333,6 +1333,16 @@ const program = Effect.gen(function* () {
             rawInput: { pattern: "needle", path: "src" },
             rawOutput: "src/a.ts:3:const needle = 1;\nsrc/b.ts:9:needle();",
           },
+          // ripgrep prints no filename when its target is one file.
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "structured-search-single-file",
+            title: "Grep",
+            kind: "search",
+            status: "completed",
+            rawInput: { pattern: "name", path: "package.json" },
+            rawOutput: '2:  "name": "t3",\n3:  "version": "0.0.0",\n',
+          },
           {
             sessionUpdate: "tool_call_update",
             toolCallId: "structured-search-query-no-output",
