@@ -441,15 +441,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         const [origin, { issue, pullRequests }, page, allowed, me] = yield* Effect.all(
           [
             jira.origin,
-            jira.getIssue(key).pipe(
-              Effect.flatMap((issue) =>
-                jira.developmentPullRequests(issue.id).pipe(
-                  // The API is undocumented; when it fails the issue still opens, without them.
-                  Effect.orElseSucceed(() => []),
-                  Effect.map((pullRequests) => ({ issue, pullRequests })),
-                ),
-              ),
-            ),
+            jira.getIssueWithPullRequests(key),
             jira.getComments({ key, startAt: 0, limit: COMMENTS_PAGE }),
             jira
               .permissions(key, [

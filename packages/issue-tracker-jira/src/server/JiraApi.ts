@@ -182,6 +182,14 @@ interface JiraSite {
   readonly session?: JiraSession | undefined;
 }
 
+interface JiraRequest {
+  readonly method: "GET" | "POST" | "PUT";
+  readonly path: string;
+  readonly query?: Query;
+  readonly body?: unknown;
+  readonly credential?: IssueTrackerCredential | undefined;
+}
+
 export const fail = (
   operation: string,
   reason: IssueTrackerError["reason"],
@@ -256,6 +264,13 @@ export class JiraApi extends Context.Service<
     >;
     /** With the description, the transitions the account may make, and the change history. */
     readonly getIssue: (key: string) => Effect.Effect<JiraIssue, IssueTrackerError>;
+    readonly getIssueWithPullRequests: (key: string) => Effect.Effect<
+      {
+        readonly issue: JiraIssue;
+        readonly pullRequests: ReadonlyArray<JiraDevelopmentPullRequest>;
+      },
+      IssueTrackerError
+    >;
     /** Newest first, `startAt` counting from the newest. */
     readonly getComments: (input: {
       readonly key: string;
@@ -387,17 +402,15 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const send = Effect.fn("JiraApi.send")(function* <S extends Schema.Top>(
+  const sendWithSession = Effect.fn("JiraApi.send")(function* <S extends Schema.Top>(
     operation: string,
     schema: S,
-    request: {
-      readonly method: "GET" | "POST" | "PUT";
-      readonly path: string;
-      readonly query?: Query;
-      readonly body?: unknown;
-      readonly credential?: IssueTrackerCredential | undefined;
-    },
-  ): Effect.fn.Return<S["Type"], IssueTrackerError, S["DecodingServices"]> {
+    request: JiraRequest,
+  ): Effect.fn.Return<
+    { readonly value: S["Type"]; readonly session: JiraSession | undefined },
+    IssueTrackerError,
+    S["DecodingServices"]
+  > {
     yield* Effect.annotateCurrentSpan({ "jira.operation": operation });
     const site =
       request.credential === undefined
@@ -464,12 +477,13 @@ export const make = Effect.gen(function* () {
         return yield* refusal(operation, response, body, session);
       }
       // A write answers 204 with no body; `Schema.Void` reads nothing.
-      if (response.status === 204) return undefined as S["Type"];
-      return yield* HttpClientResponse.schemaBodyJson(schema)(response).pipe(
+      if (response.status === 204) return { value: undefined as S["Type"], session };
+      const value = yield* HttpClientResponse.schemaBodyJson(schema)(response).pipe(
         Effect.mapError((cause) =>
           fail(operation, "failed", "Jira returned an unexpected body.", { cause }),
         ),
       );
+      return { value, session };
     }).pipe(
       Effect.timeout(REQUEST_TIMEOUT),
       Effect.mapError((error) =>
@@ -479,6 +493,9 @@ export const make = Effect.gen(function* () {
       ),
     );
   });
+
+  const send = <S extends Schema.Top>(operation: string, schema: S, request: JiraRequest) =>
+    sendWithSession(operation, schema, request).pipe(Effect.map(({ value }) => value));
 
   /**
    * Reads `startAt` pages until Jira has no more or the cap is reached. A `filtered` endpoint
@@ -540,8 +557,8 @@ export const make = Effect.gen(function* () {
       Effect.map((page) => ({ issues: page.issues, nextPageToken: page.nextPageToken ?? null })),
     );
 
-  const getIssue: JiraApi["Service"]["getIssue"] = (key) =>
-    send("getIssue", Issue, {
+  const readIssue = (key: string) =>
+    sendWithSession("getIssue", Issue, {
       method: "GET",
       path: `/rest/api/3/issue/${encodeURIComponent(key)}`,
       query: {
@@ -549,6 +566,9 @@ export const make = Effect.gen(function* () {
         expand: "transitions,changelog",
       },
     });
+
+  const getIssue: JiraApi["Service"]["getIssue"] = (key) =>
+    readIssue(key).pipe(Effect.map(({ value }) => value));
 
   const getComments: JiraApi["Service"]["getComments"] = (input) =>
     send("getComments", Schema.Struct({ comments: Schema.Array(Comment), total: Schema.Number }), {
@@ -685,12 +705,13 @@ export const make = Effect.gen(function* () {
       query: { query, maxResults: 20 },
     });
 
-  const developmentPullRequests: JiraApi["Service"]["developmentPullRequests"] = Effect.fn(
-    "JiraApi.developmentPullRequests",
-  )(function* (issueId) {
-    const site = yield* storedSite("developmentPullRequests");
-    if (site.session?.oauth === true && Option.isSome(sessions)) {
-      return yield* sessions.value.linkedPullRequests(site.session, issueId);
+  const developmentPullRequests = Effect.fn("JiraApi.developmentPullRequests")(function* (
+    issueId: string,
+    issueSession?: JiraSession,
+  ) {
+    const session = issueSession ?? (yield* storedSite("developmentPullRequests")).session;
+    if (session?.oauth === true && Option.isSome(sessions)) {
+      return yield* sessions.value.linkedPullRequests(session, issueId);
     }
     // The detail is read per integration; the summary names those holding pull requests.
     const summary = yield* send("developmentSummary", DevelopmentSummary, {
@@ -716,12 +737,24 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const getIssueWithPullRequests: JiraApi["Service"]["getIssueWithPullRequests"] = (key) =>
+    readIssue(key).pipe(
+      Effect.flatMap(({ value: issue, session }) =>
+        // Another concurrent Jira read may have refreshed the operation's login.
+        developmentPullRequests(issue.id, session).pipe(
+          Effect.orElseSucceed(() => []),
+          Effect.map((pullRequests) => ({ issue, pullRequests })),
+        ),
+      ),
+    );
+
   return JiraApi.of({
     origin: storedSite("origin").pipe(Effect.map((site) => site.origin)),
     myself,
     projects,
     search,
     getIssue,
+    getIssueWithPullRequests,
     getComments,
     permissions,
     issueTypes,

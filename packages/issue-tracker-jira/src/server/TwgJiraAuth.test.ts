@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -58,9 +59,11 @@ function setup(allowLinkedPullRequests = false) {
     profile: "work" as string | null,
     exported: undefined as string | undefined,
     context: "",
+    invalidContextUtf8: false,
     contextFailure: undefined as VcsProcessSpawnError | undefined,
     exitCode: 0,
     onRefresh: () => {},
+    beforeRespond: undefined as ((seen: Seen) => Effect.Effect<void>) | undefined,
     respond: undefined as ((seen: Seen) => unknown) | undefined,
   };
   const first = state.token;
@@ -104,6 +107,7 @@ function setup(allowLinkedPullRequests = false) {
             stderr: "",
             stdoutTruncated: false,
             stderrTruncated: false,
+            stdoutInvalidUtf8: input.args[0] === "context" && state.invalidContextUtf8,
           };
         }),
     },
@@ -111,13 +115,14 @@ function setup(allowLinkedPullRequests = false) {
   const http = Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const seen = {
           method: request.method,
           url: request.url,
           authorization: request.headers.authorization,
         };
         requests.push(seen);
+        if (state.beforeRespond) yield* state.beforeRespond(seen);
         const value = state.respond
           ? state.respond(seen)
           : request.url === RESOURCES
@@ -551,6 +556,66 @@ describe("TwgJiraAuth", () => {
     }),
   );
 
+  it.effect("uses the issue response's login when a concurrent read refreshes it", () =>
+    Effect.gen(function* () {
+      const mock = setup(true);
+      const issueStarted = yield* Deferred.make<void>();
+      const refreshed = yield* Deferred.make<void>();
+      const replacement = jwt("account", 4_102_444_900);
+      const original = `Bearer ${mock.first}`;
+      const isPermissions = (seen: Seen) => new URL(seen.url).pathname.endsWith("/mypermissions");
+      const isIssue = (seen: Seen) => new URL(seen.url).pathname.endsWith("/issue/ENG-1");
+      mock.state.onRefresh = () => {
+        mock.state.token = replacement;
+      };
+      mock.state.beforeRespond = Effect.fnUntraced(function* (seen) {
+        if (isIssue(seen)) {
+          yield* Deferred.succeed(issueStarted, undefined);
+          yield* Deferred.await(refreshed);
+        } else if (isPermissions(seen)) {
+          yield* Deferred.await(issueStarted);
+          if (seen.authorization === `Bearer ${replacement}`) {
+            yield* Deferred.succeed(refreshed, undefined);
+          }
+        }
+      });
+      mock.state.respond = (seen) => {
+        if (isPermissions(seen)) {
+          return seen.authorization === original
+            ? new Response(null, { status: 401 })
+            : { permissions: {} };
+        }
+        return (
+          resources(seen) ?? {
+            id: "10007",
+            key: "ENG-1",
+            fields: {
+              summary: "Keep the issue's session",
+              status: { id: "1", name: "Open" },
+              created: "2026-01-01T00:00:00Z",
+              updated: "2026-01-01T00:00:00Z",
+            },
+          }
+        );
+      };
+      mock.state.context = '{"data":{"relationships":[]}}';
+      const operation = yield* mock.operations;
+      const api = yield* operation();
+      const [detail] = yield* Effect.all(
+        [api.getIssueWithPullRequests("ENG-1"), api.permissions("ENG-1", ["EDIT_ISSUES"])],
+        { concurrency: "unbounded" },
+      );
+      expect(detail.issue.key).toBe("ENG-1");
+      expect(mock.requests.filter(isPermissions).map((seen) => seen.authorization)).toEqual([
+        original,
+        `Bearer ${replacement}`,
+      ]);
+      expect(
+        mock.processes.find((call) => call.args[0] === "context")?.env?.["TWG_OAUTH_ACCESS_TOKEN"],
+      ).toBe(mock.first);
+    }),
+  );
+
   it.effect("pins and caches enriched TWG lookups when opted in", () =>
     Effect.gen(function* () {
       const mock = setup(true);
@@ -653,6 +718,12 @@ describe("TwgJiraAuth", () => {
       // A valid empty response can replace the invalid response immediately.
       mock.state.contextFailure = undefined;
       mock.state.context = '{"data":{"relationshipSummary":[]}}';
+      mock.state.invalidContextUtf8 = true;
+      const invalidUtf8 = yield* (yield* operation())
+        .developmentPullRequests("10007")
+        .pipe(Effect.flip);
+      expect(invalidUtf8.detail).toBe(refused.detail);
+      mock.state.invalidContextUtf8 = false;
       expect(yield* (yield* operation()).developmentPullRequests("10007")).toEqual([]);
     }),
   );

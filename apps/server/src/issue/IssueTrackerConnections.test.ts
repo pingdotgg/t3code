@@ -284,6 +284,25 @@ describe("IssueTrackerConnections environment login", () => {
     }).pipe(Effect.provide(h.layer));
   });
 
+  it.effect("rejects a second TWG account for the same normalized Jira site", () => {
+    const h = harness({});
+    return Effect.gen(function* () {
+      const service = yield* IssueTrackerConnections.IssueTrackerConnections;
+      const login = { tracker: JIRA, authentication: "environment" as const };
+      yield* service.connect({ ...login, fields: SITE });
+      const duplicate = yield* service
+        .connect({ ...login, addAccount: true, fields: { site: "acme" } })
+        .pipe(Effect.flip);
+      expect(duplicate.detail).toBe("This credential is already connected as another account.");
+      yield* service.connect({
+        ...login,
+        addAccount: true,
+        fields: { site: "other.atlassian.net" },
+      });
+      expect((yield* service.list).accounts).toHaveLength(1);
+    }).pipe(Effect.provide(h.layer));
+  });
+
   it.effect.each([
     { name: "no token", input: { tracker: JIRA, fields: SITE } },
     { name: "no site", input: { tracker: JIRA, authentication: "environment" as const } },

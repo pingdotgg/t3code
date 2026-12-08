@@ -217,13 +217,19 @@ const make = Effect.gen(function* () {
     return disconnected(api, accountId);
   });
 
-  /** Whether another of the tracker's accounts already holds this exact credential. */
+  /** Whether another of the tracker's accounts already holds this credential. */
   const heldElsewhere = Effect.fn("IssueTrackerConnections.heldElsewhere")(function* (
     api: StandaloneIssueTrackerApi,
     accountId: IssueTrackerAccountId | null,
     credential: IssueTrackerCredential,
   ) {
     const wanted = decoder.decode(encodeIssueTrackerCredential(credential));
+    const siteOrigin =
+      api.kind === "jira" && credential.authentication === "environment"
+        ? (yield* Effect.promise(() => import("@t3tools/issue-tracker-jira/server/driver")))
+            .siteOrigin
+        : undefined;
+    const wantedSite = siteOrigin?.(credential.fields["site"] ?? "") ?? null;
     const saved = yield* bindings.listAccounts.pipe(
       Effect.mapError(secretFailure(api.kind, "The saved accounts could not be read.")),
     );
@@ -237,7 +243,17 @@ const make = Effect.gen(function* () {
       const stored = yield* secrets
         .get(issueTrackerSecretName(api.kind, other))
         .pipe(Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")));
-      if (Option.isSome(stored) && decoder.decode(stored.value) === wanted) return true;
+      if (Option.isNone(stored)) continue;
+      if (decoder.decode(stored.value) === wanted) return true;
+      if (siteOrigin !== undefined && wantedSite !== null) {
+        const savedCredential = decodeIssueTrackerCredential(stored.value);
+        if (
+          savedCredential.authentication === "environment" &&
+          siteOrigin(savedCredential.fields["site"] ?? "") === wantedSite
+        ) {
+          return true;
+        }
+      }
     }
     return false;
   });

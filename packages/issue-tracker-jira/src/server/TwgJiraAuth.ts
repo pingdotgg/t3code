@@ -234,7 +234,10 @@ export const make = Effect.gen(function* () {
         outputMode: "error",
       })
       .pipe(Effect.mapError(failed));
-    const context = result.exitCode === 0 ? decodeContext(result.stdout) : Option.none();
+    const context =
+      result.exitCode === 0 && !result.stdoutInvalidUtf8
+        ? decodeContext(result.stdout)
+        : Option.none();
     if (Option.isNone(context)) return yield* failed();
     const { relationships, relationshipSummary } = context.value.data;
     return (relationships ?? relationshipSummary ?? [])
