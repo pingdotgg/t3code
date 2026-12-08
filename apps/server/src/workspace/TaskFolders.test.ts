@@ -883,6 +883,7 @@ it.live("fails a plain folder whose every found repository fails", () =>
       const error = yield* create("feature").pipe(Effect.flip);
 
       assert.include(String((error as { readonly detail?: string }).detail), "broken worktree");
+      assert.isDefined((error as { readonly cause?: unknown }).cause);
       assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
     }),
   ),

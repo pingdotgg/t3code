@@ -1370,6 +1370,7 @@ const make = Effect.gen(function* () {
         const skipped: string[] = [];
         const optional = new Set(taskPlan.optionalRepositories ?? []);
         const leftOut: Array<{ name: string; path: string; detail: string }> = [];
+        let firstLeftOutCause: Cause.Cause<TaskFolderError> | undefined;
         // A repository inside another waits for the one that holds it.
         const levels = Map.groupBy(
           taskPlan.repositories,
@@ -1443,6 +1444,7 @@ const make = Effect.gen(function* () {
             // creation made would break that one.
             branchMadeIn = branchMadeIn.filter((cwd) => cwd !== repository.path);
             leftOut.push({ name: repository.name, path: repository.path, detail });
+            firstLeftOutCause ??= exit.cause;
             yield* Effect.logWarning("Left a found repository out of a task folder", {
               root,
               repository: repository.path,
@@ -1451,11 +1453,12 @@ const make = Effect.gen(function* () {
           }
         }
         // A plain folder holds nothing of its own, so one left with no repository is no worktree.
-        if (!taskPlan.projectIsRepository && created.length === 0 && leftOut.length > 0) {
-          return yield* new TaskFolderError({
-            operation: "create",
-            detail: leftOut.map((repository) => repository.detail).join("; "),
-          });
+        if (
+          !taskPlan.projectIsRepository &&
+          created.length === 0 &&
+          firstLeftOutCause !== undefined
+        ) {
+          return yield* Effect.failCause(firstLeftOutCause);
         }
         const taskFolder = current();
         yield* store.put(taskFolder);
