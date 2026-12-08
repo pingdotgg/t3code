@@ -466,6 +466,7 @@ const make = Effect.gen(function* () {
     server: ResolvedMcpServer,
     endpoint: string,
     redirectUri: string,
+    scope: string | undefined,
   ) {
     const body = yield* encodeRegistration({
       client_name: "T3 Code",
@@ -473,6 +474,8 @@ const make = Effect.gen(function* () {
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",
+      // Some servers authorize a public client only for the scopes it registered.
+      ...(scope === undefined ? {} : { scope }),
     }).pipe(Effect.orDie);
     const response = yield* send(
       HttpClientRequest.post(endpoint).pipe(HttpClientRequest.bodyText(body, "application/json")),
@@ -503,12 +506,13 @@ const make = Effect.gen(function* () {
     const redirectUri = `http://127.0.0.1:${port}/callback`;
     const registered =
       server.transport.type === "http" ? server.transport.oauth?.clientId : undefined;
+    const scope = discovery.scopes.length > 0 ? discovery.scopes.join(" ") : undefined;
     let client: { readonly clientId: string; readonly issuedClientSecret: string | undefined };
     if (registered !== undefined) {
       if (!configuredIssuerAllowed(server, discovery.issuer)) return yield* refuseTrust(server);
       client = { clientId: registered, issuedClientSecret: undefined };
     } else if (discovery.registrationEndpoint !== undefined) {
-      client = yield* register(server, discovery.registrationEndpoint, redirectUri);
+      client = yield* register(server, discovery.registrationEndpoint, redirectUri, scope);
     } else {
       return yield* fail(
         server,
@@ -529,7 +533,7 @@ const make = Effect.gen(function* () {
     params.set("code_challenge", challenge);
     params.set("code_challenge_method", "S256");
     params.set("resource", url);
-    if (discovery.scopes.length > 0) params.set("scope", discovery.scopes.join(" "));
+    if (scope !== undefined) params.set("scope", scope);
     // Google issues a refresh token only when asked for offline access.
     if (authorization.hostname.endsWith("google.com")) {
       params.set("access_type", "offline");
