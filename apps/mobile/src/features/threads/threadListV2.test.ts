@@ -1118,7 +1118,7 @@ describe("Working section beta", () => {
   const ids = (layout: ReturnType<typeof buildThreadListV2Items>) =>
     layout.items.map((item) => item.thread.id);
 
-  it("keeps a cross-machine group in Working until a member needs input", () => {
+  it("moves only a group's working members to Working", () => {
     const group = { id: "remote", name: "Remote work" };
     const id = ThreadId.make("same-id");
     const modelSelection = makeRawThreadShell({}).modelSelection;
@@ -1131,22 +1131,20 @@ describe("Working section beta", () => {
       environmentId: EnvironmentId.make("remote"),
     });
     const other = makeThread({ id: ThreadId.make("other"), title: "Unrelated", runtime: running });
-    const hidden = build({ threads: [local, other, remote] });
-    expect(hidden.workingCount).toBe(3);
-    expect(hidden.items).toHaveLength(0);
+    const split = build({ threads: [local, other, remote] });
+    expect(split.workingCount).toBe(2);
+    expect(split.items.map((item) => item.thread.title)).toEqual(["Pairing"]);
+    expect(split.items[0]?.outline?.heading).toBe("Remote work  ·  1");
     // A pin keeps the whole group in view while a member works.
     const pinned = build({ threads: [{ ...local, pinnedAt: NOW }, remote] });
     expect(pinned.workingCount).toBe(0);
     expect(pinned.items.map((item) => item.pinned)).toEqual([true, false]);
-    const visible = build({ threads: [local, other, { ...remote, hasPendingApprovals: true }] });
-    expect(visible.workingCount).toBe(1);
-    expect(visible.items[0]?.outline?.differences).toMatchObject({
+    expect(pinned.items[0]?.outline?.differences).toMatchObject({
       environment: true,
       model: false,
       pullRequest: false,
       multiline: false,
     });
-    expect(visible.items.map((item) => item.thread.title).sort()).toEqual(["Handoff", "Pairing"]);
   });
 
   it("folds unpinned working threads into a collapsed shelf", () => {
