@@ -388,6 +388,8 @@ export interface TerminalSessionOptions {
   readonly gridSize: TerminalGridSize;
   /** Written once, after the first attachment snapshot lands and the shell has the measured grid. */
   readonly initialInput?: string | undefined;
+  /** Asks the server to exit the shell once `initialInput` succeeds. */
+  readonly initialInputClosesOnSuccess?: boolean | undefined;
   /** Read right before every command, so revoking operate stops them at once. */
   readonly canOperate: () => boolean;
   /** The shell ended while attached; the store has already closed it. */
@@ -466,7 +468,12 @@ export function createTerminalSession(
       initialInputPending = false;
       void runAtomCommand(registry, atoms.write, {
         environmentId,
-        input: { threadId, terminalId, data },
+        input: {
+          threadId,
+          terminalId,
+          data,
+          ...(options.initialInputClosesOnSuccess ? { closeOnSuccess: true } : {}),
+        },
       });
     });
   };

@@ -303,6 +303,9 @@ export const TerminalWriteInput = Schema.Struct({
   reply: Schema.optionalKey(Schema.Boolean),
   // Reject the write if the process that owns the paste has gone.
   expectedPid: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  // `data` is one command line; the server exits the shell after it succeeds when the shell
+  // accepts `&&`. Older servers ignore it and leave the terminal open.
+  closeOnSuccess: Schema.optionalKey(Schema.Boolean),
 }).check(
   Schema.makeFilter(({ data, plainWrite }) => (plainWrite === "abort") === (data.length === 0)),
 );

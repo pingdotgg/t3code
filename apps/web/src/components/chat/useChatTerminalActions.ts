@@ -19,11 +19,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import {
-  clientClosesOnSuccess,
-  closeOnSuccessCommand,
-  projectScriptTerminalInput,
-} from "@t3tools/shared/projectScripts";
+import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
 import { type SetStateAction } from "react";
 import {
   isAtomCommandInterrupted,
@@ -58,8 +54,6 @@ import {
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { previewEnvironment } from "../../state/preview";
 import { readEnvironmentScope } from "../../state/session";
-import { environmentServerConfigsAtom } from "../../state/server";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 const SCRIPT_TERMINAL_COLS = 120;
@@ -288,15 +282,12 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       return;
     }
 
-    const closeOnSuccess = clientClosesOnSuccess(
-      script,
-      appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.platform.os,
-    );
     const writeResult = await terminalActions.writeToTerminal(
       targetTerminalId,
       options?.shellHistory === "preserve"
-        ? `${closeOnSuccess ? closeOnSuccessCommand(script.command) : script.command}\r`
-        : projectScriptTerminalInput(script.command, { closeOnSuccess }),
+        ? `${script.command}\r`
+        : projectScriptTerminalInput(script.command),
+      { closeOnSuccess: script.closeOnSuccess === true },
     );
     if (!writeResult) return;
     if (writeResult._tag === "Failure") {

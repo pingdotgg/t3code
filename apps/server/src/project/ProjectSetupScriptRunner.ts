@@ -3,6 +3,7 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import {
   projectScriptRuntimeEnv,
   projectScriptTerminalInput,
+  shellAcceptsAndList,
   resolveProjectScripts,
   settleProjectScript,
   setupProjectScript,
@@ -188,13 +189,6 @@ function resolveCompletionShell(shell: string): CompletionShell | null {
   if (name === "nu") return "nushell";
   if (name === "pwsh" || name === "powershell") return "powershell";
   return "posix";
-}
-
-// Windows PowerShell 5.1, cmd, and nushell reject `&&`.
-function supportsAndList(shell: string): boolean {
-  const completionShell = resolveCompletionShell(shell);
-  if (completionShell === "posix" || completionShell === "fish") return true;
-  return shellName(shell) === "pwsh";
 }
 
 const utf8 = new TextEncoder();
@@ -641,7 +635,8 @@ export const make = Effect.gen(function* () {
         }
         echoedWrapperLines.push(...commandLine.split("\r").filter((line) => line.length > 0));
         // Observed runs already close their terminal after a successful sentinel.
-        const closeOnSuccess = !observe && script.closeOnSuccess === true && supportsAndList(shell);
+        const closeOnSuccess =
+          !observe && script.closeOnSuccess === true && shellAcceptsAndList(shell);
         return { completionShell, commandLine, shellPid: opened.pid, closeOnSuccess };
       },
     ).pipe(
