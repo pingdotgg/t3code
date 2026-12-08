@@ -46,7 +46,6 @@ import {
   pullRequestRoutingConnectionKey,
 } from "./pullRequestRoutingPermissions.ts";
 import {
-  RELAY_ROUTE_ID,
   connectionRouteId,
   connectionRoutes,
   credentialConnectionId,
@@ -56,6 +55,7 @@ import {
   hasSavedBearerRoute,
   mergeLearnedRoutes,
   routesAfterRemoving,
+  routesAfterSignOut,
   routesWithLabel,
   upsertRoute,
   type ReportedEndpoint,
@@ -1138,17 +1138,24 @@ export const make = Effect.gen(function* () {
     function* () {
       yield* Ref.update(relayGeneration, (current) => current + 1);
       const relayEnvironmentIds = [...(yield* SubscriptionRef.get(entries)).values()]
-        .filter((entry) =>
-          connectionRoutes(entry).some((route) => route.target._tag === "RelayConnectionTarget"),
-        )
+        .filter((entry) => {
+          const routes = connectionRoutes(entry);
+          return routesAfterSignOut(routes).length !== routes.length;
+        })
         .map((entry) => entry.target.environmentId);
 
       yield* Effect.forEach(
         relayEnvironmentIds,
         (environmentId) =>
-          removeRoute(environmentId, RELAY_ROUTE_ID).pipe(
-            Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
-          ),
+          withLeaseLock(
+            environmentId,
+            Effect.gen(function* () {
+              const entry = yield* userEntry(environmentId);
+              const remaining = routesAfterSignOut(connectionRoutes(entry));
+              if (remaining.length === 0) return yield* removeLocked(environmentId);
+              yield* replaceRoutesLocked(entry, remaining);
+            }),
+          ).pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void })),
         {
           concurrency: "unbounded",
           discard: true,

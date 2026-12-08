@@ -1803,10 +1803,29 @@ describe("EnvironmentRegistry routes", () => {
 
   it.effect("signing out of T3 Connect keeps an environment that still has a LAN route", () =>
     Effect.gen(function* () {
+      // Paired with a code minted over Connect, so it belongs to the signed-in account.
+      const pairedOverConnect = new BearerConnectionTarget({
+        environmentId: SECOND_RELAY_TARGET.environmentId,
+        label: SECOND_RELAY_TARGET.label,
+        connectionId: "bearer:paired-over-connect",
+      });
       const harness = yield* makeHarness(
-        [LAN_TARGET, RELAY_TARGET, SECOND_RELAY_TARGET],
-        [LAN_PROFILE],
-        [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
+        [LAN_TARGET, RELAY_TARGET, pairedOverConnect, SECOND_RELAY_TARGET],
+        [
+          LAN_PROFILE,
+          new BearerConnectionProfile({
+            connectionId: pairedOverConnect.connectionId,
+            environmentId: pairedOverConnect.environmentId,
+            label: pairedOverConnect.label,
+            httpBaseUrl: "http://192.168.1.11:3773/",
+            wsBaseUrl: "ws://192.168.1.11:3773/",
+            pairedOver: "t3-connect",
+          }),
+        ],
+        [
+          [LAN_TARGET.connectionId, BEARER_CREDENTIAL],
+          [pairedOverConnect.connectionId, BEARER_CREDENTIAL],
+        ],
       );
       yield* Effect.gen(function* () {
         const registry = yield* EnvironmentRegistry.EnvironmentRegistry;

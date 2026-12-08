@@ -18,12 +18,15 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   canRemoveRoute,
+  ConnectionOnboarding,
   type ConnectionRoute,
   connectionRouteAddress,
   connectionRouteId,
   connectionRouteLabelText,
   connectionRoutes,
   isLearned,
+  isPairedOverConnect,
+  isRelayLearnedRoute,
   pendingRouteOrder,
 } from "@t3tools/client-runtime/connection";
 import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
@@ -32,6 +35,7 @@ import { useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { environmentCatalog } from "~/connection/catalog";
+import { pairRouteDirectly } from "~/connection/onboarding";
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { usePreparedConnection } from "~/state/session";
@@ -65,6 +69,12 @@ export function EnvironmentRoutesList({
       : null;
   const reorder = useAtomCommand(environmentCatalog.reorderRoutes, "Reorder routes");
   const removeRoute = useAtomCommand(environmentCatalog.removeRoute, "Remove route");
+  const pairDirectly = useAtomCommand(pairRouteDirectly, "Pair directly");
+  // A code is minted over the live session, on a host that can bind it to this device.
+  const canMintDirectPairing =
+    activeRouteId !== null &&
+    prepared._tag === "Some" &&
+    ConnectionOnboarding.supportsDirectPairing(prepared.value.descriptor);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -118,6 +128,15 @@ ${{ address }}`,
                 refused={environment.refusedRouteIds.includes(connectionRouteId(route.target))}
                 removable={canRemoveRoute(routes, route)}
                 onRemove={() => void confirmRemove(route)}
+                onPairDirectly={
+                  canMintDirectPairing && isRelayLearnedRoute(route)
+                    ? () =>
+                        void pairDirectly({
+                          environmentId: environment.environmentId,
+                          routeId: connectionRouteId(route.target),
+                        })
+                    : null
+                }
               />
             ))}
           </ol>
@@ -140,6 +159,7 @@ function SortableRouteRow({
   refused,
   removable,
   onRemove,
+  onPairDirectly,
 }: {
   readonly route: ConnectionRoute;
   readonly position: number;
@@ -147,6 +167,7 @@ function SortableRouteRow({
   readonly refused: boolean;
   readonly removable: boolean;
   readonly onRemove: () => void;
+  readonly onPairDirectly: (() => void) | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -190,6 +211,7 @@ function SortableRouteRow({
           <p className="truncate text-2xs text-muted-foreground">
             {address}
             {isLearned(route) ? ` · ${gt`found automatically`}` : ""}
+            {isPairedOverConnect(route) ? ` · ${gt`paired over T3 Connect`}` : ""}
           </p>
         ) : null}
         {refused && address !== null ? (
@@ -198,6 +220,19 @@ function SortableRouteRow({
           </p>
         ) : null}
       </div>
+      {onPairDirectly !== null ? (
+        <SharedTooltipTrigger
+          render={<Button type="button" size="xs" variant="ghost-muted" onClick={onPairDirectly} />}
+          label={
+            <T>
+              Pair this address so it keeps working without T3 Connect. The host lists this device
+              under Sharing & access.
+            </T>
+          }
+        >
+          <T>Pair directly</T>
+        </SharedTooltipTrigger>
+      ) : null}
       <button
         type="button"
         ref={setActivatorNodeRef}
