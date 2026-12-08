@@ -703,20 +703,30 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       return id !== activeId && (cooldowns.get(id) ?? 0n) <= checkNow;
     });
     if (alternates.length === 0) return;
-    const results = yield* Effect.forEach(
-      alternates,
-      (route: ConnectionRoute) => driver.preflight(latest, route),
-      { concurrency: "unbounded" },
-    );
+    const preflightAll = (routes: ReadonlyArray<ConnectionRoute>) =>
+      Effect.forEach(routes, (route: ConnectionRoute) => driver.preflight(latest, route), {
+        concurrency: "unbounded",
+      });
+    // Preparing a route with no HTTP check (SSH can launch a server) is slow, so it runs only
+    // when no checked alternate is ready.
+    const checked = alternates.filter((route) => routeHttpBaseUrl(route) !== null);
+    const unchecked = alternates.filter((route) => routeHttpBaseUrl(route) === null);
+    const checkedResults = yield* preflightAll(checked);
     if (!(yield* isLiveLease(lease))) return;
-    yield* recordRefusedRoutes(lease, alternates, results);
+    const fallBack = !checkedResults.includes("ready") && unchecked.length > 0;
+    const candidates = fallBack ? [...checked, ...unchecked] : checked;
+    const results = fallBack
+      ? [...checkedResults, ...(yield* preflightAll(unchecked))]
+      : checkedResults;
+    if (!(yield* isLiveLease(lease))) return;
+    yield* recordRefusedRoutes(lease, candidates, results);
     const pickReadyRouteId = () =>
       Ref.get(currentEntry).pipe(
         Effect.map((entry) => {
           const usableIds = new Set(
             usableRoutes(entry).map((route) => connectionRouteId(route.target)),
           );
-          const candidate = alternates.find(
+          const candidate = candidates.find(
             (route, position) =>
               results[position] === "ready" && usableIds.has(connectionRouteId(route.target)),
           );

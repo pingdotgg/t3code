@@ -2154,88 +2154,105 @@ describe("EnvironmentSupervisor routes", () => {
       }),
   );
 
-  it.effect("switches to a ready alternate route when the live HTTP origin stops answering", () =>
-    Effect.gen(function* () {
-      const staleRoute: ConnectionRoute = {
-        target: new BearerConnectionTarget({
-          environmentId: TARGET.environmentId,
-          label: TARGET.label,
-          connectionId: "bearer:tailnet-dns",
-        }),
-        profile: Option.some(
-          new BearerConnectionProfile({
+  it.effect(
+    "switches to a ready alternate route when the live HTTP origin stops answering, without waiting on a slow SSH route",
+    () =>
+      Effect.gen(function* () {
+        const staleRoute: ConnectionRoute = {
+          target: new BearerConnectionTarget({
+            environmentId: TARGET.environmentId,
+            label: TARGET.label,
             connectionId: "bearer:tailnet-dns",
+          }),
+          profile: Option.some(
+            new BearerConnectionProfile({
+              connectionId: "bearer:tailnet-dns",
+              environmentId: TARGET.environmentId,
+              label: TARGET.label,
+              httpBaseUrl: "https://old-host.tail1234.ts.net:4001/",
+              wsBaseUrl: "wss://old-host.tail1234.ts.net:4001/",
+              network: "tailscale",
+            }),
+          ),
+        };
+        const tailnetIpRoute: ConnectionRoute = {
+          target: new BearerConnectionTarget({
             environmentId: TARGET.environmentId,
             label: TARGET.label,
-            httpBaseUrl: "https://old-host.tail1234.ts.net:4001/",
-            wsBaseUrl: "wss://old-host.tail1234.ts.net:4001/",
-            network: "tailscale",
-          }),
-        ),
-      };
-      const tailnetIpRoute: ConnectionRoute = {
-        target: new BearerConnectionTarget({
-          environmentId: TARGET.environmentId,
-          label: TARGET.label,
-          connectionId: "bearer:tailnet-ip",
-        }),
-        profile: Option.some(
-          new BearerConnectionProfile({
             connectionId: "bearer:tailnet-ip",
-            environmentId: TARGET.environmentId,
-            label: TARGET.label,
-            httpBaseUrl: "http://100.100.1.2:3773/",
-            wsBaseUrl: "ws://100.100.1.2:3773/",
-            network: "tailscale",
           }),
-        ),
-      };
-      const entry: ConnectionCatalogEntry = {
-        target: staleRoute.target,
-        profile: staleRoute.profile,
-        alternateRoutes: [tailnetIpRoute],
-        enabled: true,
-      };
-      const dnsAlive = yield* Ref.make(true);
-      const harness = yield* makeHarness({
-        checkRoute: (route) =>
-          connectionRouteId(route.target) === "bearer:tailnet-dns"
-            ? Ref.get(dnsAlive).pipe(Effect.map((alive) => (alive ? "answered" : "silent")))
-            : Effect.succeed("answered"),
-        checkHost: (prepared) =>
-          connectionRouteId(prepared.target) === "bearer:tailnet-dns"
-            ? Ref.get(dnsAlive).pipe(Effect.map((alive) => (alive ? "answered" : "silent")))
-            : Effect.succeed("answered"),
-        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
-      });
-      const supervisor = yield* EnvironmentSupervisor.make(entry, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+          profile: Option.some(
+            new BearerConnectionProfile({
+              connectionId: "bearer:tailnet-ip",
+              environmentId: TARGET.environmentId,
+              label: TARGET.label,
+              httpBaseUrl: "http://100.100.1.2:3773/",
+              wsBaseUrl: "ws://100.100.1.2:3773/",
+              network: "tailscale",
+            }),
+          ),
+        };
+        const entry: ConnectionCatalogEntry = {
+          target: staleRoute.target,
+          profile: staleRoute.profile,
+          alternateRoutes: [{ target: SSH_ENTRY.target, profile: Option.none() }, tailnetIpRoute],
+          enabled: true,
+        };
+        const dnsAlive = yield* Ref.make(true);
+        const checkRoute = (route: ConnectionRoute) =>
+          routeHttpBaseUrl(route) === null
+            ? Effect.succeed<ConnectionDriver.RouteCheck>("unchecked")
+            : connectionRouteId(route.target) === "bearer:tailnet-dns"
+              ? Ref.get(dnsAlive).pipe(
+                  Effect.map((alive): ConnectionDriver.RouteCheck =>
+                    alive ? "answered" : "silent",
+                  ),
+                )
+              : Effect.succeed<ConnectionDriver.RouteCheck>("answered");
+        const harness = yield* makeHarness({
+          checkRoute,
+          // SSH preparation can wait minutes for a server to launch.
+          preflight: (route) =>
+            ConnectionDriver.preflightRoute(
+              checkRoute(route),
+              route.target._tag === "SshConnectionTarget"
+                ? Effect.never
+                : Effect.succeed(preparedFor(route.target)),
+            ),
+          checkHost: (prepared) =>
+            connectionRouteId(prepared.target) === "bearer:tailnet-dns"
+              ? Ref.get(dnsAlive).pipe(Effect.map((alive) => (alive ? "answered" : "silent")))
+              : Effect.succeed("answered"),
+          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(entry, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
 
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 1,
-      );
-      expect(
-        connectionRouteId(
-          Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
-        ),
-      ).toBe("bearer:tailnet-dns");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 1,
+        );
+        expect(
+          connectionRouteId(
+            Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
+          ),
+        ).toBe("bearer:tailnet-dns");
 
-      // The host's DNS name stops resolving while the existing WebSocket stays open.
-      yield* Ref.set(dnsAlive, false);
-      yield* supervisor.checkHttpOrigin ?? Effect.fail("missing checkHttpOrigin");
+        // The host's DNS name stops resolving while the existing WebSocket stays open.
+        yield* Ref.set(dnsAlive, false);
+        yield* supervisor.checkHttpOrigin ?? Effect.fail("missing checkHttpOrigin");
 
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 2,
-      );
-      expect(
-        connectionRouteId(
-          Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
-        ),
-      ).toBe("bearer:tailnet-ip");
-    }).pipe(Effect.provide(TestClock.layer())),
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(
+          connectionRouteId(
+            Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
+          ),
+        ).toBe("bearer:tailnet-ip");
+      }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("recovers a lost HTTP origin through the saved T3 Connect route", () =>
