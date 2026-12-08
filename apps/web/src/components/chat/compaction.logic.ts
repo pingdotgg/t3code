@@ -1,4 +1,3 @@
-import { providerSupportsCompaction } from "@t3tools/client-runtime/state/context-window";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
@@ -7,6 +6,12 @@ import {
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
+
+function providerSupportsManualCompaction(
+  provider: ProviderInstanceEntry | null | undefined,
+): boolean {
+  return provider?.snapshot.slashCommands.some((command) => command.name === "compact") ?? false;
+}
 
 export function hasAvailableCompactionProvider(input: {
   readonly providers: ReadonlyArray<ProviderInstanceEntry>;
@@ -27,11 +32,9 @@ export function hasAvailableCompactionProvider(input: {
       )
     : driverProviders;
 
-  const provider = resolveSelectableProviderInstanceEntry(
-    compatibleProviders,
-    input.instanceId ?? undefined,
+  return providerSupportsManualCompaction(
+    resolveSelectableProviderInstanceEntry(compatibleProviders, input.instanceId ?? undefined),
   );
-  return provider ? providerSupportsCompaction(provider.snapshot) : false;
 }
 
 export function formatContextWindowCompactionMessage(
