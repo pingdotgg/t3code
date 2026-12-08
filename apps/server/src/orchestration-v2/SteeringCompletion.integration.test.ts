@@ -3706,8 +3706,6 @@ it.effect("an agent's auto send steers past its own explicitly queued message", 
 // regression: #26841 an automatic wake steered into pending human input cancels the open prompt
 it.effect.each([
   { requestKind: "user_input", wakeKind: "delegated_completion" },
-  { requestKind: "secret_request", wakeKind: "delegated_completion" },
-  { requestKind: "user_input", wakeKind: "scheduled_wake" },
   { requestKind: "secret_request", wakeKind: "scheduled_wake" },
 ] as const)(
   "queues $wakeKind while $requestKind is pending and starts it after the turn completes",

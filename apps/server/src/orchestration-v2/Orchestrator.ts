@@ -143,7 +143,7 @@ import {
   CommandPolicyV2,
   followUpOwnerRun,
   goalCommandStopsActiveRun,
-  hasPendingHumanRuntimeRequest,
+  hasPendingHumanRequest,
   isActiveRun,
   isAutomaticWakeMessage,
   isNativeMaintenanceCommand,
@@ -8221,6 +8221,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       goalCommand === null
         ? resolveMessageDispatch(projection, command)
         : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
+    // Steering a turn that waits on a person can cancel their open question or approval.
     if (
       dispatchMode.type === "steer_active" &&
       automaticWake &&
@@ -14628,7 +14629,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     runId: RunId,
   ) =>
-    hasPendingHumanRuntimeRequest(projection, runId)
+    hasPendingHumanRequest(projection, runId)
       ? Effect.succeed(true)
       : projectionStore
           .getThreadRecords(threadId, ["turnItems"], {
@@ -14638,7 +14639,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           })
           .pipe(
             Effect.map(({ turnItems }) =>
-              hasPendingHumanRuntimeRequest({ ...projection, turnItems }, runId),
+              hasPendingHumanRequest({ ...projection, turnItems }, runId),
             ),
             mapDispatchError(command),
           );
