@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { T, useGT } from "gt-react";
 import { FolderXIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
@@ -18,7 +19,6 @@ import {
 } from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { useComboboxFilter } from "../ui/combobox";
 import {
   Dialog,
   DialogDescription,
@@ -98,6 +98,13 @@ export function ThreadWorkspaceDialogHost() {
   );
 }
 
+function foldSearchText(text: string) {
+  return text
+    .toLowerCase()
+    .normalize("NFC")
+    .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
+}
+
 function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceDialogRequest }) {
   const { thread, mode } = request;
   const gt = useGT();
@@ -105,15 +112,16 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
   const current = useProject(shell ? scopeProjectRef(thread.environmentId, shell.projectId) : null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
-  const query = search.trim();
-  const { contains } = useComboboxFilter();
+  const query = foldSearchText(search.trim());
   const projects = useProjects().filter(
     (project) =>
       project.environmentId === thread.environmentId &&
       !project.archivedAt &&
       !project.isScratch &&
       (project.id !== shell?.projectId || shell.worktreePath !== null) &&
-      (query === "" || contains(project.title, query) || contains(project.workspaceRoot, query)),
+      (query === "" ||
+        foldSearchText(project.title).includes(query) ||
+        foldSearchText(project.workspaceRoot).includes(query)),
   );
   const move = useAtomCommand(projectEnvironment.moveThreadWorkspace, { reportFailure: false });
   const [selection, setSelection] = useState<ProjectId | "scratch" | null>(null);
