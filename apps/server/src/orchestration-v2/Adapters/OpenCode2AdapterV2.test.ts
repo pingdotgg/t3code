@@ -2241,9 +2241,22 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     ],
   };
   const elicitationCancelled: ReadonlyArray<ProviderReplayEntry> = [
-    out("session.form.cancel", { sessionID: "global", formID: elicitation.id }),
+    out("session.form.cancel", { sessionID: "global", directory: WORK, formID: elicitation.id }),
     reply("session.form.cancel", null),
   ];
+  const elicitationAskedIn = (directory: string): ProviderReplayEntry => ({
+    type: "emit_inbound",
+    frame: {
+      type: "sdk.event",
+      event: {
+        id: "evt_formcreated0001",
+        created: 1,
+        type: "form.created",
+        location: { directory },
+        data: { form: elicitation },
+      },
+    },
+  });
   const requestsUntil = (
     runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
     terminals: number,
@@ -2256,6 +2269,34 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       Effect.forkScoped,
     );
   };
+
+  // OpenCode finds a global form only in the location its event names, not in the request's default one.
+  it.effect("answers a global MCP elicitation in the location OpenCode asked it in", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        elicitationAskedIn("/work/asked here"),
+        out("session.form.reply", {
+          sessionID: "global",
+          directory: "/work/asked here",
+          formID: elicitation.id,
+          answer: { approval_choice: "ALLOW_ONCE" },
+        }),
+        reply("session.form.reply", null),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      const request = yield* Fiber.join(requested);
+      yield* runtime.respondToRuntimeRequest({
+        requestId: request!.id,
+        answers: { approval_choice: "ALLOW_ONCE" },
+      });
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }),
+  );
 
   // The form names no session, so while another client's session runs it may be theirs to answer.
   it.effect("leaves a global MCP elicitation alone while another client's session runs", () =>
@@ -2300,6 +2341,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           replyData("session.active", { [SESSION]: { type: "running" } }),
           out("session.form.reply", {
             sessionID: "global",
+            directory: WORK,
             formID: elicitation.id,
             answer: { approval_choice: "ALLOW_ONCE" },
           }),
@@ -2369,7 +2411,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         out("session.instructions.entry.put", { sessionID: OTHER, key: "t3-code", value: "<any>" }),
         reply("session.instructions.entry.put", null),
         ...promptInto(OTHER, "msg_recorded_turn_b"),
-        event("form.created", { form: elicitation }),
+        elicitationAskedIn(WORK),
         ...elicitationCancelled,
         event("session.execution.succeeded", { sessionID: SESSION }),
         event("session.execution.succeeded", { sessionID: OTHER }),
@@ -2571,7 +2613,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     replyData("permission.list", permissions),
     out("session.form.list", { sessionID: SESSION }),
     replyData("session.form.list", forms),
-    out("session.form.list", { sessionID: "global" }),
+    out("session.form.list", { sessionID: "global", directory: WORK }),
     replyData("session.form.list", globalForms),
   ];
 
@@ -2584,6 +2626,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         ...openRequests([], [], [elicitation]),
         out("session.form.reply", {
           sessionID: "global",
+          directory: WORK,
           formID: elicitation.id,
           answer: { approval_choice: "DENY_ONCE" },
         }),

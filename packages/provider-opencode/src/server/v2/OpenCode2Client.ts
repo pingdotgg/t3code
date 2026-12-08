@@ -96,6 +96,11 @@ const decodeImageJob = Schema.decodeUnknownOption(NativeImageJob);
 /** events resolves on subscription acceptance; subscribe before work because the stream is volatile. */
 export interface OpenCode2Api {
   readonly client: OpenCodeClient;
+  /**
+   * A client whose requests name this location. OpenCode keeps the forms it files under the
+   * "global" session per location and finds one only there; the bundled client cannot say which.
+   */
+  readonly inDirectory: (directory: string) => Effect.Effect<OpenCodeClient>;
   readonly usageLimits: (
     directory: string | undefined,
   ) => Effect.Effect<import("@t3tools/contracts").ServerProviderUsageLimits | undefined>;
@@ -284,10 +289,20 @@ export const make = Effect.gen(function* () {
         httpClient,
         HttpClientRequest.setHeader("Authorization", basicAuthorization(password)),
       );
-      return OpenCode.make({ baseUrl }).pipe(
-        Effect.provideService(HttpClient.HttpClient, fillCompactionRecents(authenticated)),
+      const clientOver = (http: HttpClient.HttpClient) =>
+        OpenCode.make({ baseUrl }).pipe(
+          Effect.provideService(HttpClient.HttpClient, fillCompactionRecents(http)),
+        );
+      return clientOver(authenticated).pipe(
         Effect.map((client) => ({
           client,
+          inDirectory: (directory) =>
+            clientOver(
+              HttpClient.mapRequest(
+                authenticated,
+                HttpClientRequest.setHeader("x-opencode-directory", encodeURIComponent(directory)),
+              ),
+            ),
           usageLimits: (directory) =>
             readServerUsageLimits(directory).pipe(
               Effect.provideService(
