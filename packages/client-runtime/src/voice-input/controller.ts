@@ -805,6 +805,25 @@ export class VoiceInputController {
   }
 }
 
+export type PendingVoiceSendAction = "send" | "clear" | "wait";
+
+/**
+ * Decides what a stop-and-send tap does once dictation settles. Idle alone is not enough:
+ * cancelling during transcription also lands in idle, so only a committed transcript sends.
+ */
+export function resolvePendingVoiceSend(input: {
+  readonly pending: boolean;
+  readonly committed: boolean;
+  readonly targetsCurrentDraft: boolean;
+  readonly phase: VoiceInputPhase;
+  readonly canSend: boolean;
+}): PendingVoiceSendAction {
+  if (!input.pending) return "wait";
+  if (!input.targetsCurrentDraft || input.phase === "error") return "clear";
+  if (input.phase !== "idle") return "wait";
+  return input.committed && input.canSend ? "send" : "clear";
+}
+
 export function resetVoiceInputGlobalsForTests(): void {
   activeSession = null;
   activeTranscriptionOperation = null;

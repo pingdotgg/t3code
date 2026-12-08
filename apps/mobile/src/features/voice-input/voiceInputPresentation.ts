@@ -7,7 +7,6 @@ export type VoiceComposerPresentation = {
   readonly leadingAction: "cancel" | null;
   readonly trailingAction: "mic" | "confirm";
   readonly showsSend: boolean;
-  readonly showsDictationSend: boolean;
   readonly statusKind: "active" | "error" | null;
   readonly statusLabel: string | null;
   readonly confirmationEnabled: boolean;
@@ -24,7 +23,6 @@ export function resolveVoiceComposerPresentation(
         leadingAction: null,
         trailingAction: "mic",
         showsSend: true,
-        showsDictationSend: false,
         statusKind: null,
         statusLabel: null,
         confirmationEnabled: false,
@@ -34,7 +32,6 @@ export function resolveVoiceComposerPresentation(
         leadingAction: null,
         trailingAction: "mic",
         showsSend: true,
-        showsDictationSend: false,
         statusKind: "error",
         statusLabel: state.error,
         confirmationEnabled: false,
@@ -44,7 +41,6 @@ export function resolveVoiceComposerPresentation(
         leadingAction: "cancel",
         trailingAction: "confirm",
         showsSend: false,
-        showsDictationSend: true,
         statusKind: "active",
         statusLabel: resolve(msg({ context: "voice input status" })`Preparing`),
         confirmationEnabled: false,
@@ -55,7 +51,6 @@ export function resolveVoiceComposerPresentation(
         leadingAction: "cancel",
         trailingAction: "confirm",
         showsSend: false,
-        showsDictationSend: true,
         statusKind: "active",
         statusLabel: resolve(
           msg`Recording ${{ time: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` }}`,
@@ -69,32 +64,9 @@ export function resolveVoiceComposerPresentation(
         leadingAction: "cancel",
         trailingAction: "confirm",
         showsSend: false,
-        showsDictationSend: false,
         statusKind: "active",
         statusLabel: resolve(msg({ context: "voice input status" })`Transcribing`),
         confirmationEnabled: false,
       };
   }
-}
-
-export type PendingVoiceSendAction = "send" | "clear" | "wait";
-
-/**
- * Decides what a stop-and-send tap does once dictation settles. Idle alone is not enough:
- * cancelling during transcription also lands in idle, so only a committed transcript sends.
- * A send applies only to the draft the tap targeted.
- */
-export function resolvePendingVoiceSend(input: {
-  readonly pending: boolean;
-  readonly committed: boolean;
-  /** False once the composer shows a different draft than the one the tap targeted. */
-  readonly targetsCurrentDraft: boolean;
-  readonly phase: VoiceInputState["phase"];
-  readonly canSend: boolean;
-}): PendingVoiceSendAction {
-  if (!input.pending) return "wait";
-  if (!input.targetsCurrentDraft) return "clear";
-  if (input.phase === "error") return "clear";
-  if (input.phase !== "idle") return "wait";
-  return input.committed && input.canSend ? "send" : "clear";
 }

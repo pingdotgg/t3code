@@ -339,19 +339,15 @@ function VoiceActionButton({
   readonly icon: AppSymbolName;
   readonly loading?: boolean;
   readonly onPress: () => void;
-  readonly variant?: "plain" | "primary";
+  readonly variant?: "plain" | "secondary" | "primary";
 }) {
   const { scale } = useAndroidControlSizing();
   const variant = props.variant ?? "plain";
+  const isCircle = variant !== "plain";
   const loading = props.loading === true;
   const large = props.size === "large";
   const circleSize = Math.round((large ? 44 : 30) * scale);
-  const iconSize = Math.round(
-    (variant === "primary" ? (large ? 20 : 16) : large ? 24 : 20) * scale,
-  );
-  const primaryStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(loading ? 0 : 1, DICTATION_TIMING),
-  }));
+  const iconSize = Math.round((isCircle ? (large ? 20 : 16) : large ? 24 : 20) * scale);
 
   return (
     <Pressable
@@ -376,24 +372,27 @@ function VoiceActionButton({
       <View
         className={cn(
           "items-center justify-center",
-          variant === "primary" ? "rounded-full bg-subtle" : "size-[44px]",
+          variant === "primary"
+            ? "rounded-full bg-primary"
+            : variant === "secondary"
+              ? "rounded-full bg-subtle"
+              : "size-[44px]",
         )}
-        style={variant === "primary" ? { width: circleSize, height: circleSize } : undefined}
+        style={isCircle ? { width: circleSize, height: circleSize } : undefined}
       >
-        {variant === "primary" ? (
-          <Animated.View
-            className="absolute inset-0 rounded-full bg-primary"
-            style={primaryStyle}
-          />
-        ) : null}
         <View className="absolute inset-0 items-center justify-center">
           {props.loading ? (
-            <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+            <AppActivityIndicator
+              size="small"
+              colorClassName={
+                variant === "primary" ? "accent-primary-foreground" : "accent-icon-muted"
+              }
+            />
           ) : (
             <SymbolView
               name={props.icon}
               size={iconSize}
-              weight={variant === "primary" ? "semibold" : "regular"}
+              weight={isCircle ? "semibold" : "regular"}
               tintColorClassName={
                 variant === "primary" ? "accent-primary-foreground" : "accent-icon"
               }
@@ -442,11 +441,12 @@ export function ComposerDictationStatus(props: {
   readonly presentation: VoiceComposerPresentation;
 }) {
   const recording = props.phase === "recording";
+  const transcribing = props.phase === "transcribing" || props.phase === "post-processing";
   const waveformStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(recording ? 1 : 0, DICTATION_TIMING),
+    opacity: withTiming(recording ? 1 : transcribing ? 0.35 : 0, DICTATION_TIMING),
   }));
   const labelStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(recording ? 0 : 1, DICTATION_TIMING),
+    opacity: withTiming(recording || transcribing ? 0 : 1, DICTATION_TIMING),
   }));
 
   if (!props.presentation.statusLabel || props.presentation.statusKind === "error") return null;
@@ -506,6 +506,7 @@ export function ComposerDictationPrimaryAction({
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
   readonly secondary?: boolean;
+  readonly loading?: boolean;
 }) {
   const gt = useGT();
   if (props.presentation.trailingAction === "confirm") {
@@ -520,14 +521,35 @@ export function ComposerDictationPrimaryAction({
         }
         disabled={!props.presentation.confirmationEnabled}
         icon="checkmark"
-        loading={!props.presentation.confirmationEnabled}
+        loading={props.loading ?? !props.presentation.confirmationEnabled}
         onPress={props.onConfirm}
-        variant={props.secondary ? "plain" : "primary"}
+        variant={props.secondary ? "secondary" : "primary"}
       />
     );
   }
 
   return <ComposerDictationStartAction ref={ref} {...props} />;
+}
+
+export function ComposerDictationSendAction(props: {
+  readonly size?: "regular" | "large";
+  readonly accessibilityLabel: string;
+  readonly disabled?: boolean;
+  readonly icon: AppSymbolName;
+  readonly loading?: boolean;
+  readonly onPress: () => void;
+}) {
+  return (
+    <VoiceActionButton
+      size={props.size}
+      accessibilityLabel={props.accessibilityLabel}
+      disabled={props.disabled}
+      icon={props.icon}
+      loading={props.loading}
+      onPress={props.onPress}
+      variant="primary"
+    />
+  );
 }
 
 export function ComposerDictationStartAction({
