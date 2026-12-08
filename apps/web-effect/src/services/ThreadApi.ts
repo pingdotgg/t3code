@@ -816,7 +816,8 @@ const make = Effect.gen(function* () {
       Effect.timeout("30 seconds"),
       Effect.ignore,
       Effect.ensuring(Effect.sync(() => prefetching.delete(threadId))),
-      Effect.forkDetach,
+      // In the caller's turn: a press must reach the cache and socket before the click's render.
+      Effect.forkDetach({ startImmediately: true }),
     );
   });
 
