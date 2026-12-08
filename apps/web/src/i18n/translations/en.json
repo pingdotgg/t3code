@@ -8758,6 +8758,22 @@
   "e6a7b5c15491a5bc": "The model is not ready. Try downloading it again.",
   "0237efa9069e2814": "Could not download the model. Check this environment's connection and try again.",
   "1b2183fa95a0b204": [["provider"], " via ", ["environment"]],
+  "1c4350924777156d": "Checking voice input.",
+  "a3c9cb1e15bd635f": "Loading voice settings.",
+  "449294344461b603": "Voice input is off. Turn it on in Settings > Voice.",
+  "61219795317ed11e": [["destination"], " is not connected. Check Settings > Voice."],
+  "0023a6d9ad09d08e": "The voice destination is not connected. Check Settings > Voice.",
+  "470c0a3bf3a9dfae": [
+    ["destination"],
+    " can't transcribe voice. Pick another destination in Settings > Voice."
+  ],
+  "ee0796a77974c62e": "The voice destination can't transcribe voice. Pick another destination in Settings > Voice.",
+  "526d960a27026bad": [
+    "Voice input is not ready on ",
+    ["destination"],
+    ". Check Settings > Voice."
+  ],
+  "cecb51f873f6dc0f": "Voice input is not ready on the voice destination. Check Settings > Voice.",
   "f9aca37d9d1c0ab4": "Voice input has no draft to record into.",
   "1b97c33e42a717f1": "The draft's environment is unavailable for transcript cleanup.",
   "1db011556ef33d67": "The original transcript was added.",
@@ -9071,6 +9087,7 @@
   "986d460ef539bde2": "Expand composer",
   "8c0b1d41a7ce30df": "Enable a provider in Settings",
   "409d88c5c6a1eabc": "Ask anything...",
+  "af3f008d527296eb": "Stop voice input",
   "5f51a8d065816bd0": "Finding pull request...",
   "c1f54d3646d691c0": "Searching workspace skills...",
   "162c2231ff3c1679": "Searching workspace files...",
@@ -9280,6 +9297,7 @@
   "2e34de0062311a6e": "Submit answer",
   "3f3fb47cac945d51": "Stopping",
   "e7bc4bcbd3a22324": "Stop generation",
+  "961240491098ddd5": ["Stop voice input (", ["shortcut"], ")"],
   "5274e0fdc6fa45c5": "Stopping…",
   "54ecd49e45235577": "Interrupt",
   "b81daff902d87761": "Previous question",
@@ -9313,10 +9331,14 @@
   "b40f317a248dc666": "Recording",
   "50fbd8d1734a2f2a": "Transcribing…",
   "bcf43ae7b6c16ae5": "Cleaning up…",
-  "21755d6e9eaa5f1c": "Start voice input",
+  "a3edb5a4f8bb2dce": "Dismiss voice input error",
   "3a81dfd73de98e14": "Cancel voice input",
-  "6d1165b931746846": "Skip",
   "7a69052b947a709b": "Finish voice input",
+  "4fd2650e76e97386": "Transcribing",
+  "aa55d3ee53e8d7b3": "Skip post-processing",
+  "21755d6e9eaa5f1c": "Start voice input",
+  "6466e48fcd54d8c6": "(Esc cancels)",
+  "6d1165b931746846": "Skip",
   "f2b995a78c426a3c": ["Stashed prompts: ", ["count"], ". Open stash."],
   "fdef2f64c0315320": "Stash",
   "d016468aeddc1f00": "(empty)",
@@ -10971,7 +10993,6 @@
   "802c2f17566cc3ae": "Retry transcription",
   "f9106424bd118ead": "Retry",
   "6f2675f0185e0a7c": "Record again",
-  "a3edb5a4f8bb2dce": "Dismiss voice input error",
   "991e292dfcee7568": ["Dismiss (", ["shortcut"], ")"],
   "670c758e070f7814": "Couldn’t list microphones. The system default still works.",
   "2d305326dda2e5da": "System default",
@@ -20195,7 +20216,7 @@
     ":",
     " ",
     {
-      "t": "strong",
+      "t": "Text",
       "i": 2,
       "c": {
         "i": 3,
@@ -20223,7 +20244,7 @@
     "Speed:",
     " ",
     {
-      "t": "strong",
+      "t": "Text",
       "i": 1,
       "c": [
         {

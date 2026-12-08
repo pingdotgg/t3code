@@ -2,6 +2,7 @@ import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@t3tools/contr
 import { T, useLocale, Var } from "gt-react";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { Text } from "../ui/text";
 import { compareLanguageLabels, languageLabel } from "./SpeechLanguageSelect";
 
 const commonLanguages = [
@@ -73,7 +74,7 @@ export function ModelBenchmarks({
           (code): code is string => code !== undefined,
         );
   return (
-    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-meta text-muted-foreground tabular-nums">
       {visible.map((code) => {
         const score = data?.accuracy[code];
         return (
@@ -81,9 +82,9 @@ export function ModelBenchmarks({
             {score ? (
               <T>
                 <Var>{languageLabel(code, locale)}</Var>:{" "}
-                <strong className="font-medium text-foreground">
+                <Text variant="meta" tone="strong" emphasis>
                   <Var>{score.grade}</Var>
-                </strong>{" "}
+                </Text>{" "}
                 (<Var>{decimal.format(score.errorPercent)}</Var>% error)
               </T>
             ) : (
@@ -103,9 +104,9 @@ export function ModelBenchmarks({
           ) : (
             <T>
               Speed:{" "}
-              <strong className="font-medium text-foreground">
+              <Text variant="meta" tone="strong" emphasis>
                 <Var>{decimal.format(seconds)}</Var> s
-              </strong>{" "}
+              </Text>{" "}
               / 30 s
             </T>
           )}
