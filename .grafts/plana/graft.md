@@ -129,6 +129,9 @@ directory with `vp test run <file>`.
   organization from the token and refuses members and other organizations.
   `apps/web/src/plana/planaPolicyAdmin.logic.test.ts` ("control plane auth"),
   `infra/plana/src/clerkAuth.test.ts`.
+- **Release smoke installs the fork's alchemy tarballs.** The smoke resolves the lockfile in a
+  copy of the workspace, so it copies `packages/sandbox-core/deps` next to upstream's own tarball
+  folders. `node scripts/release-smoke.ts` from the repo root.
 - **Plana's own packages keep passing.** These packages don't exist upstream, so an upstream
   change can only break them through shared code. Run the tests in `infra/plana` and
   `packages/sandbox-core`.
