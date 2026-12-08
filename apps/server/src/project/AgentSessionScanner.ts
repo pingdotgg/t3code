@@ -93,6 +93,7 @@ const MAX_IMPORTED_TRANSCRIPT_BYTES = 4 * 1024 * 1024 * 1024;
 const MAX_IMPORTED_MESSAGES = 200;
 const MAX_IMPORT_HISTORY_BYTES = 32 * 1024 * 1024;
 const MAX_IMPORT_BYTES = 4 * 1024 * 1024 * 1024;
+const MIGRATED_COMPARISON_CHUNK_BYTES = 64 * 1024;
 const MAX_IMPORT_TRANSCRIPTS = 100;
 const MAX_IMPORT_RECORDS = 100_000;
 
@@ -1086,6 +1087,87 @@ export const make = Effect.gen(function* () {
 
   const statOption = (target: string) =>
     fileSystem.stat(target).pipe(Effect.asSome, Effect.orElseSucceed(Option.none));
+
+  const compareFilesByteExact = Effect.fn("AgentSessionScanner.compareFilesByteExact")(function* (
+    leftPath: string,
+    leftExpected: ReturnType<typeof transcriptIdentity>,
+    rightPath: string,
+    rightExpected: ReturnType<typeof transcriptIdentity>,
+    budget: { bytesRemaining: number },
+  ): Effect.fn.Return<boolean> {
+    const expectedSize = leftExpected.size;
+    if (
+      expectedSize !== rightExpected.size ||
+      expectedSize > MAX_IMPORTED_TRANSCRIPT_BYTES ||
+      expectedSize * 2 > budget.bytesRemaining
+    ) {
+      return false;
+    }
+    // Untraced: called per chunk inside the caller's traced comparison.
+    const readExactInto = Effect.fnUntraced(function* (
+      file: FileSystem.File,
+      buffer: Uint8Array,
+      length: number,
+    ) {
+      let offset = 0;
+      while (offset < length) {
+        const slice = buffer.subarray(offset, length);
+        if (slice.byteLength > budget.bytesRemaining) {
+          return false;
+        }
+        const bytesRead = yield* file.read(slice);
+        budget.bytesRemaining = Math.max(0, budget.bytesRemaining - bytesRead);
+        if (bytesRead === 0) {
+          return false;
+        }
+        offset += bytesRead;
+      }
+      return true;
+    });
+
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const leftFile = yield* fileSystem.open(leftPath, { flag: "r" });
+        const rightFile = yield* fileSystem.open(rightPath, { flag: "r" });
+        const leftStat = yield* leftFile.stat;
+        const rightStat = yield* rightFile.stat;
+        if (
+          leftStat.type !== "File" ||
+          rightStat.type !== "File" ||
+          !sameTranscriptIdentity(leftExpected, transcriptIdentity(leftPath, leftStat)) ||
+          !sameTranscriptIdentity(rightExpected, transcriptIdentity(rightPath, rightStat))
+        ) {
+          return false;
+        }
+        const chunkSize = Math.min(MIGRATED_COMPARISON_CHUNK_BYTES, Math.max(1, expectedSize));
+        const leftBuf = Buffer.allocUnsafe(chunkSize);
+        const rightBuf = Buffer.allocUnsafe(chunkSize);
+        let remaining = expectedSize;
+        while (remaining > 0) {
+          const targetBytes = Math.min(chunkSize, remaining);
+          if (targetBytes * 2 > budget.bytesRemaining) {
+            return false;
+          }
+          if (!(yield* readExactInto(leftFile, leftBuf, targetBytes))) return false;
+          if (!(yield* readExactInto(rightFile, rightBuf, targetBytes))) return false;
+          if (
+            Buffer.compare(leftBuf.subarray(0, targetBytes), rightBuf.subarray(0, targetBytes)) !==
+            0
+          ) {
+            return false;
+          }
+          remaining -= targetBytes;
+        }
+        const eofProbe = new Uint8Array(1);
+        const leftExtra = yield* leftFile.read(eofProbe);
+        budget.bytesRemaining = Math.max(0, budget.bytesRemaining - leftExtra);
+        if (leftExtra !== 0) return false;
+        const rightExtra = yield* rightFile.read(eofProbe);
+        budget.bytesRemaining = Math.max(0, budget.bytesRemaining - rightExtra);
+        return rightExtra === 0;
+      }),
+    ).pipe(Effect.orElseSucceed(() => false));
+  });
 
   const transcriptChunkReader = Effect.fn("AgentSessionScanner.transcriptChunkReader")(function* (
     file: FileSystem.File,
@@ -2627,7 +2709,7 @@ export const make = Effect.gen(function* () {
     );
     const importedSessions = new Set<string>();
     const codexThreadNamesByHome = new Map<string, ReadonlyMap<string, string>>();
-    let bytesRemaining = MAX_IMPORT_BYTES;
+    const importBudget = { bytesRemaining: MAX_IMPORT_BYTES };
     const decompressionBudget = { bytesRemaining: MAX_IMPORT_BYTES };
     let transcriptsRemaining = MAX_IMPORT_TRANSCRIPTS;
     const codexRolloutPathsByHome = new Map<string, ReadonlyMap<string, string>>();
@@ -2681,14 +2763,15 @@ export const make = Effect.gen(function* () {
         if (filePath === undefined) return null;
         const compressed = isCompressedTranscript(filePath);
         if (
-          base.end_byte_offset > (compressed ? decompressionBudget.bytesRemaining : bytesRemaining)
+          base.end_byte_offset >
+          (compressed ? decompressionBudget.bytesRemaining : importBudget.bytesRemaining)
         ) {
           return null;
         }
         visited.add(base.thread_id);
         const stats = yield* statOption(filePath);
         if (Option.isNone(stats) || stats.value.type !== "File") return null;
-        if (!compressed) bytesRemaining -= base.end_byte_offset;
+        if (!compressed) importBudget.bytesRemaining -= base.end_byte_offset;
         const inherited = yield* readTranscript(
           filePath,
           transcriptIdentity(filePath, stats.value),
@@ -2719,7 +2802,7 @@ export const make = Effect.gen(function* () {
           if (
             completed === undefined &&
             legacyCompletedCandidates.length === 0 &&
-            (transcriptsRemaining === 0 || bytesRemaining === 0)
+            (transcriptsRemaining === 0 || importBudget.bytesRemaining === 0)
           ) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
@@ -2740,29 +2823,27 @@ export const make = Effect.gen(function* () {
                 legacy.source.provider !== candidate.source ||
                 !sameTranscriptIdentity(legacy.source, legacy.identity) ||
                 identity.size !== legacy.identity.size ||
-                identity.size > MAX_IMPORTED_TRANSCRIPT_BYTES
+                identity.size > MAX_IMPORTED_TRANSCRIPT_BYTES ||
+                identity.size * 2 > importBudget.bytesRemaining
               ) {
                 continue;
               }
               const legacyStats = yield* statOption(legacy.filePath);
-              if (
-                Option.isNone(legacyStats) ||
-                legacyStats.value.type !== "File" ||
-                !sameTranscriptIdentity(
-                  legacy.source,
-                  transcriptIdentity(legacy.filePath, legacyStats.value),
-                )
-              ) {
+              if (Option.isNone(legacyStats) || legacyStats.value.type !== "File") {
                 continue;
               }
-              const [shadowBytes, legacyBytes] = yield* Effect.all([
-                fileSystem.readFile(transcript.filePath).pipe(Effect.option),
-                fileSystem.readFile(legacy.filePath).pipe(Effect.option),
-              ]);
+              const legacyIdentity = transcriptIdentity(legacy.filePath, legacyStats.value);
+              if (!sameTranscriptIdentity(legacy.source, legacyIdentity)) {
+                continue;
+              }
               if (
-                Option.isSome(shadowBytes) &&
-                Option.isSome(legacyBytes) &&
-                Buffer.compare(shadowBytes.value, legacyBytes.value) === 0
+                yield* compareFilesByteExact(
+                  transcript.filePath,
+                  identity,
+                  legacy.filePath,
+                  legacyIdentity,
+                  importBudget,
+                )
               ) {
                 completedSource = legacy.source;
                 break;
@@ -2781,13 +2862,13 @@ export const make = Effect.gen(function* () {
           if (
             transcriptsRemaining === 0 ||
             identity.size > MAX_IMPORTED_TRANSCRIPT_BYTES ||
-            identity.size > bytesRemaining ||
+            identity.size > importBudget.bytesRemaining ||
             (isCompressedTranscript(transcript.filePath) &&
               decompressionBudget.bytesRemaining === 0)
           ) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
-          bytesRemaining -= identity.size;
+          importBudget.bytesRemaining -= identity.size;
           const snapshot = yield* readTranscript(
             transcript.filePath,
             identity,

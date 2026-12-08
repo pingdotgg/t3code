@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ByteSize from "effect/ByteSize";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -965,6 +966,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             }),
           ].join("\n");
 
+          const migratedPadding = "p".repeat(140 * 1024);
           const migratedRollout = [
             encodeTranscriptRecord({
               type: "session_meta",
@@ -972,6 +974,15 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                 id: migratedThreadId,
                 cwd: workspace,
                 model_provider: "openai_token_sharing",
+              },
+            }),
+            encodeTranscriptRecord({
+              type: "response_item",
+              timestamp: "2026-11-08T10:04:00.000Z",
+              payload: {
+                type: "function_call_output",
+                call_id: "call-migrated-padding",
+                output: migratedPadding,
               },
             }),
             encodeTranscriptRecord({
@@ -1140,8 +1151,12 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           );
           yield* scanAndImport;
 
-          // Completed import recorded against the legacy shared path matches unchanged shadow copy,
-          // but a same-length content edit in the shadow copy must NOT be treated as AlreadyImported.
+          // Completed import recorded against the legacy shared path matches unchanged shadow copy
+          // via bounded 64 KiB chunked reads (never whole-file readFile), while a same-length edit
+          // in a later chunk must NOT be treated as AlreadyImported, and comparisons debit the
+          // per-import byte budget.
+          const migratedSize = Buffer.byteLength(migratedRollout);
+          expect(migratedSize).toBeGreaterThan(128 * 1024);
           const sharedStats = yield* fileSystem.stat(sharedMigratedPath);
           const legacyCompletedSource = decodeImportSource({
             provider: "codex",
@@ -1157,8 +1172,114 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             ),
           });
 
+          const migratedThreadId2 = "019a5f00-0000-7000-8000-00000000a004";
+          const migratedRel2 = path.join(
+            "sessions",
+            "2026",
+            "11",
+            "08",
+            `rollout-2026-11-08T10-04-00-${migratedThreadId2}.jsonl`,
+          );
+          const sharedMigratedPath2 = path.join(sharedCodexHome, migratedRel2);
+          const shadowMigratedPath2 = path.join(managedShadowHome, migratedRel2);
+          const migratedRollout2 = migratedRollout.replace(migratedThreadId, migratedThreadId2);
+          const guardedRolloutPaths = new Set([
+            sharedMigratedPath,
+            shadowMigratedPath,
+            sharedMigratedPath2,
+            shadowMigratedPath2,
+          ]);
+          const spoofedSizes = new Map<string, number>();
+          let maxReadChunkBytes = 0;
+          const readCallsByPath = new Map<string, number>();
+          const bytesReadByPath = new Map<string, number>();
+          const opensByPath = new Map<string, number>();
+          const resetCounters = () => {
+            maxReadChunkBytes = 0;
+            readCallsByPath.clear();
+            bytesReadByPath.clear();
+            opensByPath.clear();
+          };
+          const applySpoofedSize = (target: string, info: FileSystem.File.Info) => {
+            const spoofed = spoofedSizes.get(target);
+            return spoofed === undefined ? info : { ...info, size: ByteSize.bytes(spoofed) };
+          };
+          const instrumentedFs = FileSystem.FileSystem.of({
+            ...fileSystem,
+            readFile: (target) =>
+              guardedRolloutPaths.has(target)
+                ? Effect.die(new Error(`Unexpected whole-file readFile on ${target}`))
+                : fileSystem.readFile(target),
+            readFileString: (target, encoding) =>
+              guardedRolloutPaths.has(target)
+                ? Effect.die(new Error(`Unexpected whole-file readFileString on ${target}`))
+                : fileSystem.readFileString(target, encoding),
+            stat: (target) =>
+              fileSystem.stat(target).pipe(Effect.map((info) => applySpoofedSize(target, info))),
+            open: (target, options) => {
+              if (guardedRolloutPaths.has(target)) {
+                opensByPath.set(target, (opensByPath.get(target) ?? 0) + 1);
+              }
+              return fileSystem.open(target, options).pipe(
+                Effect.map(
+                  (file) =>
+                    new Proxy(file, {
+                      get(obj, prop) {
+                        if (prop === "stat") {
+                          return obj.stat.pipe(
+                            Effect.map((info) => applySpoofedSize(target, info)),
+                          );
+                        }
+                        if (prop === "read") {
+                          return (buffer: Uint8Array, readOptions?: FileSystem.File.ReadOptions) =>
+                            obj.read(buffer, readOptions).pipe(
+                              Effect.tap((bytes) =>
+                                Effect.sync(() => {
+                                  if (guardedRolloutPaths.has(target)) {
+                                    maxReadChunkBytes = Math.max(
+                                      maxReadChunkBytes,
+                                      buffer.byteLength,
+                                    );
+                                    readCallsByPath.set(
+                                      target,
+                                      (readCallsByPath.get(target) ?? 0) + 1,
+                                    );
+                                    bytesReadByPath.set(
+                                      target,
+                                      (bytesReadByPath.get(target) ?? 0) + bytes,
+                                    );
+                                  }
+                                }),
+                              ),
+                            );
+                        }
+                        if (prop === "readAlloc") {
+                          return (size: number, readOptions?: FileSystem.File.ReadOptions) =>
+                            obj.readAlloc(size, readOptions).pipe(
+                              Effect.tap((chunk) =>
+                                Effect.sync(() => {
+                                  if (guardedRolloutPaths.has(target) && Option.isSome(chunk)) {
+                                    maxReadChunkBytes = Math.max(
+                                      maxReadChunkBytes,
+                                      chunk.value.byteLength,
+                                    );
+                                  }
+                                }),
+                              ),
+                            );
+                        }
+                        const value = Reflect.get(obj, prop);
+                        return typeof value === "function" ? value.bind(obj) : value;
+                      },
+                    }),
+                ),
+              );
+            },
+          });
+
           const checkCompletion = Effect.gen(function* () {
             const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+            resetCounters();
             const unchangedOutcomes = yield* scanner
               .recentThreads(workspace, [legacyCompletedSource])
               .pipe(
@@ -1172,18 +1293,24 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                   outcome.source.providerSessionId === migratedThreadId,
               ),
             ).toBeDefined();
+            expect(maxReadChunkBytes).toBeGreaterThan(0);
+            expect(maxReadChunkBytes).toBeLessThanOrEqual(64 * 1024);
+            expect(readCallsByPath.get(sharedMigratedPath) ?? 0).toBeGreaterThanOrEqual(3);
+            expect(bytesReadByPath.get(sharedMigratedPath)).toBe(migratedSize);
 
-            // Replace shadow file with a different message of the EXACT same byte length.
+            // Replace shadow file with a different message of the EXACT same byte length in the
+            // final chunk (> 128 KiB into the file).
             const editedSameLength = migratedRollout.replace(
               "Migrated prompt alpha",
               "Migrated prompt omega",
             );
-            expect(Buffer.byteLength(editedSameLength)).toBe(Buffer.byteLength(migratedRollout));
+            expect(Buffer.byteLength(editedSameLength)).toBe(migratedSize);
             yield* writeTranscript({
               filePath: shadowMigratedPath,
               contents: editedSameLength,
               mtimeMs: nowMs - 30_000,
             });
+            resetCounters();
             const editedOutcomes = yield* scanner
               .recentThreads(workspace, [legacyCompletedSource])
               .pipe(
@@ -1200,6 +1327,117 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                 "Migrated prompt omega",
               );
             }
+            expect(maxReadChunkBytes).toBeLessThanOrEqual(64 * 1024);
+
+            // Verify comparison budget enforcement: restore unchanged pair 1, add unchanged pair 2,
+            // and place a newer transcript whose spoofed size leaves a controlled remainder of the
+            // 4 GiB per-import byte budget.
+            yield* writeTranscript({
+              filePath: shadowMigratedPath,
+              contents: migratedRollout,
+              mtimeMs: nowMs - 20_000,
+            });
+            yield* writeTranscript({
+              filePath: sharedMigratedPath2,
+              contents: migratedRollout2,
+              mtimeMs: nowMs - 30_000,
+            });
+            yield* writeTranscript({
+              filePath: shadowMigratedPath2,
+              contents: migratedRollout2,
+              mtimeMs: nowMs - 30_000,
+            });
+            const sharedStats2 = yield* fileSystem.stat(sharedMigratedPath2);
+            const legacyCompletedSource2 = decodeImportSource({
+              provider: "codex",
+              providerInstanceId: managedId,
+              providerSessionId: migratedThreadId2,
+              filePath: sharedMigratedPath2,
+              size: Number(sharedStats2.size),
+              mtimeMs: Option.getOrNull(Option.map(sharedStats2.mtime, (date) => date.getTime())),
+              device: Number(sharedStats2.dev),
+              inode: Option.getOrNull(Option.map(sharedStats2.ino, String)),
+              birthtimeMs: Option.getOrNull(
+                Option.map(sharedStats2.birthtime, (date) => date.getTime()),
+              ),
+            });
+            const budgetDrainerPath = path.join(
+              managedShadowHome,
+              "sessions",
+              "2026",
+              "11",
+              "08",
+              "rollout-2026-11-08T11-59-55-019a5f00-0000-7000-8000-00000000a099.jsonl",
+            );
+            yield* writeTranscript({
+              filePath: budgetDrainerPath,
+              contents: `${encodeTranscriptRecord({
+                type: "session_meta",
+                payload: {
+                  id: "019a5f00-0000-7000-8000-00000000a099",
+                  cwd: workspace,
+                  model_provider: "openai_token_sharing",
+                },
+              })}\n`,
+              mtimeMs: nowMs - 5_000,
+            });
+            const maxImportBytes = 4 * 1024 * 1024 * 1024;
+
+            // Budget covers importing pair 1 (1x size) but NOT comparing both files (2x size):
+            // conservatively skip comparison without reading legacy file and keep Importable.
+            spoofedSizes.set(budgetDrainerPath, maxImportBytes - (migratedSize + 1024));
+            yield* scanner.scan;
+            resetCounters();
+            const tightBudgetOutcomes = yield* scanner
+              .recentThreads(workspace, [legacyCompletedSource, legacyCompletedSource2])
+              .pipe(
+                Stream.runCollect,
+                Effect.map((items) => Array.from(items)),
+              );
+            expect(
+              tightBudgetOutcomes.find(
+                (outcome) =>
+                  outcome._tag === "AlreadyImported" &&
+                  outcome.source.providerSessionId === migratedThreadId,
+              ),
+            ).toBeUndefined();
+            expect(
+              tightBudgetOutcomes.find(
+                (outcome) =>
+                  outcome._tag === "Importable" && outcome.source.filePath === shadowMigratedPath,
+              ),
+            ).toBeDefined();
+            expect(opensByPath.get(sharedMigratedPath) ?? 0).toBe(0);
+            expect(bytesReadByPath.get(sharedMigratedPath) ?? 0).toBe(0);
+
+            // Budget covers comparing pair 1 (2x size) leaving < 2x size for pair 2:
+            // pair 1 debits the budget and returns AlreadyImported; pair 2 fails closed without
+            // opening its legacy file or falsely claiming AlreadyImported.
+            spoofedSizes.set(budgetDrainerPath, maxImportBytes - (migratedSize * 2 + 1024));
+            resetCounters();
+            const exhaustedOutcomes = yield* scanner
+              .recentThreads(workspace, [legacyCompletedSource, legacyCompletedSource2])
+              .pipe(
+                Stream.runCollect,
+                Effect.map((items) => Array.from(items)),
+              );
+            expect(
+              exhaustedOutcomes.find(
+                (outcome) =>
+                  outcome._tag === "AlreadyImported" &&
+                  outcome.source.providerSessionId === migratedThreadId,
+              ),
+            ).toBeDefined();
+            expect(bytesReadByPath.get(sharedMigratedPath)).toBe(migratedSize);
+            expect(
+              exhaustedOutcomes.find(
+                (outcome) =>
+                  outcome._tag === "AlreadyImported" &&
+                  outcome.source.providerSessionId === migratedThreadId2,
+              ),
+            ).toBeUndefined();
+            expect(opensByPath.get(sharedMigratedPath2) ?? 0).toBe(0);
+            expect(bytesReadByPath.get(sharedMigratedPath2) ?? 0).toBe(0);
           }).pipe(
             Effect.provide(
               layerScannerTest({
@@ -1208,6 +1446,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                 providerInstances,
               }),
             ),
+            Effect.provideService(FileSystem.FileSystem, instrumentedFs),
             Effect.provideService(HostProcess.HomeDirectory, homeDir),
           );
           yield* checkCompletion;

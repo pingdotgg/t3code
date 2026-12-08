@@ -1164,15 +1164,7 @@ const ensureConfigOverlayMcpCredentials = Effect.fn(
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
   readonly sharedHasCredentials: boolean;
-}): Effect.fn.Return<
-  {
-    readonly independent: boolean;
-    readonly sharedBySymlink: boolean;
-    readonly fileSymlinkDenied: boolean;
-  },
-  CodexShadowHomeError,
-  Path.Path
-> {
+}): Effect.fn.Return<{ readonly sharedBySymlink: boolean }, CodexShadowHomeError, Path.Path> {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const entryName = MCP_CREDENTIALS_ENTRY;
@@ -1183,23 +1175,6 @@ const ensureConfigOverlayMcpCredentials = Effect.fn(
     entryName,
     linkPath: link,
   });
-
-  if (!input.sharedHasCredentials) {
-    return {
-      independent: state._tag === "NotSymlink",
-      sharedBySymlink: false,
-      fileSymlinkDenied: false,
-    };
-  }
-
-  // Already a real per-home runtime credential store: never clobber refreshes or re-auths.
-  if (state._tag === "NotSymlink") {
-    return {
-      independent: true,
-      sharedBySymlink: false,
-      fileSymlinkDenied: false,
-    };
-  }
 
   const fsError = (
     operation: CodexShadowHomeFileSystemError["operation"],
@@ -1217,14 +1192,31 @@ const ensureConfigOverlayMcpCredentials = Effect.fn(
       cause,
     });
 
+  if (!input.sharedHasCredentials) {
+    // Detach any stale symlink (e.g. pointing to a prior shared home) while leaving
+    // an independent per-home regular .credentials.json untouched.
+    if (state._tag === "Symlink") {
+      yield* input.fileSystem.remove(link).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            cause.reason._tag === "NotFound"
+              ? Effect.void
+              : Effect.fail(fsError("remove", link, cause)),
+        }),
+      );
+    }
+    return { sharedBySymlink: false };
+  }
+
+  // Already a real per-home runtime credential store: never clobber refreshes or re-auths.
+  if (state._tag === "NotSymlink") {
+    return { sharedBySymlink: false };
+  }
+
   if (state._tag === "Symlink") {
     const resolvedExisting = path.resolve(path.dirname(link), state.target);
     if (samePath(platform, resolvedExisting, path.resolve(target))) {
-      return {
-        independent: false,
-        sharedBySymlink: true,
-        fileSymlinkDenied: false,
-      };
+      return { sharedBySymlink: true };
     }
     yield* input.fileSystem.remove(link).pipe(
       Effect.catchTags({
@@ -1247,7 +1239,7 @@ const ensureConfigOverlayMcpCredentials = Effect.fn(
       }),
     );
     if (Option.isNone(source)) {
-      return { independent: true, sharedBySymlink: false, fileSymlinkDenied: true };
+      return { sharedBySymlink: false };
     }
     const sourceMode = yield* readFileMode(input.fileSystem, target);
     const seedMode = restrictFileMode([sourceMode, 0o600], 0o600);
@@ -1261,11 +1253,11 @@ const ensureConfigOverlayMcpCredentials = Effect.fn(
       entryName,
       targetPath: target,
     });
-    return { independent: true, sharedBySymlink: false, fileSymlinkDenied: true };
+    return { sharedBySymlink: false };
   });
 
   return yield* input.fileSystem.symlink(target, link).pipe(
-    Effect.as({ independent: false, sharedBySymlink: true, fileSymlinkDenied: false }),
+    Effect.as({ sharedBySymlink: true }),
     Effect.catchTags({
       PlatformError: (cause) => {
         if (isAlreadyExistsError(cause)) {
@@ -1274,19 +1266,11 @@ const ensureConfigOverlayMcpCredentials = Effect.fn(
               if (concurrentState._tag === "Symlink") {
                 const resolvedConcurrent = path.resolve(path.dirname(link), concurrentState.target);
                 if (samePath(platform, resolvedConcurrent, path.resolve(target))) {
-                  return Effect.succeed({
-                    independent: false,
-                    sharedBySymlink: true,
-                    fileSymlinkDenied: false,
-                  });
+                  return Effect.succeed({ sharedBySymlink: true });
                 }
               }
               if (concurrentState._tag === "NotSymlink") {
-                return Effect.succeed({
-                  independent: true,
-                  sharedBySymlink: false,
-                  fileSymlinkDenied: false,
-                });
+                return Effect.succeed({ sharedBySymlink: false });
               }
               return Effect.fail(fsError("symlink", link, cause, target));
             }),
@@ -2283,7 +2267,6 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
         }
       }
 
-      let fileSymlinksDenied = false;
       yield* Effect.forEach(
         entries,
         (entryName) => {
@@ -2305,14 +2288,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
             ...(mode === "configOverlay"
               ? { copiedFiles, manifestPath: copiedFilesManifestPath }
               : {}),
-          }).pipe(
-            Effect.tap((fellBackToCopy) =>
-              Effect.sync(() => {
-                if (fellBackToCopy) fileSymlinksDenied = true;
-              }),
-            ),
-            Effect.asVoid,
-          );
+          }).pipe(Effect.asVoid);
         },
         { discard: true },
       );
@@ -2324,16 +2300,11 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
           effectiveHomePath,
           sharedHasCredentials: entries.has(MCP_CREDENTIALS_ENTRY),
         });
-        if (mcpCredsResult.fileSymlinkDenied) {
-          fileSymlinksDenied = true;
-        }
         yield* ensureConfigOverlayMcpOauthLocks({
           fileSystem,
           sharedHomePath: layout.sharedHomePath,
           effectiveHomePath,
-          keepPrivate:
-            !mcpCredsResult.sharedBySymlink &&
-            (mcpCredsResult.independent || fileSymlinksDenied || copiedFiles.size > 0),
+          keepPrivate: !mcpCredsResult.sharedBySymlink,
         });
 
         const bundledEntryName = path.join(".tmp", BUNDLED_MARKETPLACES_DIR);

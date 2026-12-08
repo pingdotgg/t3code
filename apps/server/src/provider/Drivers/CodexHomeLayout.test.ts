@@ -369,6 +369,58 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(yield* fileSystem.readFileString(path.join(shadowHome, "auth.json"))).toContain(
             "shadowAuth",
           );
+
+          // Switching to a new shared home that has no .credentials.json must unlink the stale
+          // symlink to the old home (leaving the old target intact) and detach mcp-oauth-locks so
+          // locks stay private rather than pointing to the new home.
+          const nextSharedHome = yield* makeTempDir("t3code-codex-shared-next-");
+          const nextLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: nextSharedHome, shadowHomePath: shadowHome }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+          yield* materializeCodexShadowHome(nextLayout);
+
+          expect(yield* fileSystem.exists(path.join(shadowHome, ".credentials.json"))).toBe(false);
+          expect(
+            (yield* fileSystem
+              .readLink(path.join(shadowHome, ".credentials.json"))
+              .pipe(Effect.result))._tag,
+          ).toBe("Failure");
+          expect(yield* fileSystem.readFileString(path.join(sharedHome, ".credentials.json"))).toBe(
+            '{"mcp":{"oauth":"token"}}\n',
+          );
+          expect(yield* fileSystem.exists(path.join(shadowHome, "mcp-oauth-locks"))).toBe(false);
+          expect(
+            (yield* fileSystem
+              .readLink(path.join(shadowHome, "mcp-oauth-locks"))
+              .pipe(Effect.result))._tag,
+          ).toBe("Failure");
+
+          // An independent regular per-home .credentials.json in the shadow home must be retained
+          // across materializations while keeping mcp-oauth-locks private.
+          yield* writeTextFile(
+            path.join(shadowHome, ".credentials.json"),
+            '{"mcp":{"oauth":"private-shadow-token"}}\n',
+          );
+          yield* fileSystem.makeDirectory(path.join(shadowHome, "mcp-oauth-locks"), {
+            recursive: true,
+          });
+          yield* materializeCodexShadowHome(nextLayout);
+
+          expect(
+            (yield* fileSystem
+              .readLink(path.join(shadowHome, ".credentials.json"))
+              .pipe(Effect.result))._tag,
+          ).toBe("Failure");
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, ".credentials.json"))).toBe(
+            '{"mcp":{"oauth":"private-shadow-token"}}\n',
+          );
+          expect(
+            (yield* fileSystem
+              .readLink(path.join(shadowHome, "mcp-oauth-locks"))
+              .pipe(Effect.result))._tag,
+          ).toBe("Failure");
+          expect(yield* fileSystem.exists(path.join(shadowHome, "mcp-oauth-locks"))).toBe(true);
         }),
     );
 
