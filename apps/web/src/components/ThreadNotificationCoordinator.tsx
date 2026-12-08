@@ -487,14 +487,16 @@ export function startThreadNotifications(
       primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
       resolveEnvironmentLabel: () => null,
     });
-    scopedProjectKeys = resolveSidebarProjectScope({
+    const scope = resolveSidebarProjectScope({
       groups,
       keys: useUiStateStore.getState().sidebarProjectScopeKeys,
       settings,
       canClearMissingScope:
         registry.get(allEnvironmentProjectSnapshotsReadyAtom) &&
         registry.get(environmentProjects.projectConfigsReadyAtom),
-    }).scopedProjectKeys;
+    });
+    scopedProjectKeys =
+      scope.scopedProjectKeys ?? (scope.projectScopeKeys.length > 0 ? new Set<string>() : null);
     closeHiddenPending();
   };
   const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {
