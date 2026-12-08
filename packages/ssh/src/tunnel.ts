@@ -494,11 +494,12 @@ T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
 if [ -f "$HOME/.t3/fork.json" ]; then
   # \`t3 fork\` builds this host from its owner's repository. Its own t3 serves it whatever
   # version connects: a release must never start on a fork's data.
-  [ -n "$T3_SYSTEM_EXECUTABLE" ] || T3_SYSTEM_EXECUTABLE="$HOME/.local/bin/t3"
-  case "$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null || true)" in
-    *-fork.[0-9]*) exec "$T3_SYSTEM_EXECUTABLE" "$@" ;;
-  esac
-  printf 'This host is built from a T3 Code fork, but the t3 command on its PATH is not that build. Run t3 update on it, or add its t3 to PATH for non-interactive shells.\\n' >&2
+  for T3_FORK_EXECUTABLE in "$T3_SYSTEM_EXECUTABLE" "$HOME/.local/bin/t3"; do
+    case "$("$T3_FORK_EXECUTABLE" --version 2>/dev/null || true)" in
+      *-fork.[0-9]*) exec "$T3_FORK_EXECUTABLE" "$@" ;;
+    esac
+  done
+  printf 'This host is built from a T3 Code fork, but no t3 command on it is that build. Run t3 update on it.\\n' >&2
   exit 1
 fi
 if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then

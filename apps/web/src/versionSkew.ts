@@ -97,7 +97,7 @@ export function resolveVersionMismatch(
 export function serverRunsTarget(serverVersion: string, target: string): boolean {
   return forkUpdateTargetCommit(target) !== undefined || forkBuildCommitOf(target) !== undefined
     ? serverRunsUpdateTarget(serverVersion, target)
-    : resolveVersionMismatch(serverVersion, target) === null;
+    : !isForkBuildVersion(serverVersion) && resolveVersionMismatch(serverVersion, target) === null;
 }
 
 export function resolveServerConfigVersionMismatch(

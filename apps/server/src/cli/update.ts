@@ -565,7 +565,8 @@ export const runForkUpdate = Effect.fn("cli.update.run_fork")(function* (input: 
           Effect.filterOrFail(
             (saved) =>
               Option.isSome(saved) &&
-              ForkRuntime.forkSourceKey(saved.value) === ForkRuntime.forkSourceKey(input.source),
+              saved.value.repository === input.source.repository &&
+              saved.value.branch === input.source.branch,
             () =>
               new CliUpdateError({
                 reason: `This T3 home stopped following ${label} while its build ran, so t3 did not switch to it.`,

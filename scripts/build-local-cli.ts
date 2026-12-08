@@ -92,6 +92,9 @@ const buildLocalCli = Effect.fn("buildLocalCli")(function* (input: {
     "--release",
     "--manifest-path",
     "native/resource-monitor/Cargo.toml",
+    // The copy below reads this folder, whatever CARGO_TARGET_DIR says.
+    "--target-dir",
+    path.join(repoRoot, "native/resource-monitor/target"),
   ]);
   const monitorName = platform === "win" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
   const monitorDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-resource-monitor-" });

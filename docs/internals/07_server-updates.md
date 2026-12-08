@@ -26,8 +26,9 @@ the runtime store, and the trial are the same; these are the decisions that keep
   host stamps its own time, so compare two hosts by commit, never by version.
 - **Source.** `<home>/fork.json` is the only record that a home follows a fork
   ([ForkRuntime.ts](../../apps/server/src/fork/ForkRuntime.ts)). Only `t3 fork` on the host writes
-  or removes it, at the last step before it changes anything else, so a failed switch leaves the
-  old source and a rerun completes an interrupted one. Read it on each use, not once at startup.
+  or removes it, at the last step before it changes anything else. A failure before that step
+  leaves the old source. A failure after it leaves the new one, and a rerun completes the switch.
+  Read it on each use, not once at startup.
 - **One source per home.** A server start and a service installation refuse a build whose kind
   (fork or release) does not match the record, the SSH runner starts a fork host's own `t3`, and
   a server on a fork refuses release targets. A release must never run on a fork's data without

@@ -19,7 +19,7 @@ The web app that a fork host serves says **T3 Fork** in the sidebar. `t3 fork` w
 ## Update to the newest commit
 
 - On the machine: `t3 update`.
-- From any client: the **Update** button at the bottom of the sidebar, or **Settings → Environments** on mobile.
+- From any client: the **Update** button at the bottom of the sidebar, or **Settings → Environments** on mobile. This needs the [background service](./background-service.md) on the machine. Without it, run `t3 update` there.
 
 Machines that follow the same fork move to the same commit. Clients ask each fork host for its newest commit every few minutes, and again when you click the update button. A build takes about a minute on a fast desktop and longer on a small server.
 

@@ -3,6 +3,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { isForkBuildVersion } from "@t3tools/shared/forkBuild";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
 import { useContext } from "react";
@@ -143,7 +144,7 @@ export function useUpdateEverything(
     /** Asks every fork host for its repository's newest commit now, not at the next poll. */
     checkForks: () => {
       for (const machine of machines) {
-        if (machine.fork !== null) {
+        if (isForkBuildVersion(machine.serverConfig?.environment.serverVersion)) {
           atomRegistry.refresh(
             serverEnvironment.forkStatus({ environmentId: machine.environmentId, input: {} }),
           );

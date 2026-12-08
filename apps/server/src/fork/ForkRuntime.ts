@@ -53,6 +53,9 @@ export type ForkSource = typeof ForkSource.Type;
 const ForkSourceJson = fromJsonStringPretty(ForkSource);
 const decodeForkSource = Schema.decodeUnknownEffect(ForkSourceJson);
 const encodeForkSource = Schema.encodeEffect(ForkSourceJson);
+const decodeManifestVersion = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ version: Schema.String })),
+);
 
 export class ForkError extends Schema.TaggedError<ForkError>()("ForkError", {
   reason: Schema.String,
@@ -330,7 +333,12 @@ const make = Effect.fn("ForkRuntime.make")(function* (config: {
     input.onStage?.("fetch");
     const git = (doing: string, args: ReadonlyArray<string>) =>
       run({ doing, command: "git", args, cwd: sourceDir, timeout: GIT_TIMEOUT });
-    yield* git("preparing the checkout", ["init", "--quiet"]);
+    // Git cannot fetch a commit into a repository of the other hash format.
+    yield* git("preparing the checkout", [
+      "init",
+      "--quiet",
+      `--object-format=${input.commit.length === 64 ? "sha256" : "sha1"}`,
+    ]);
     // The exact commit, so a branch that moved since the check never changes what is built.
     yield* git(`fetching ${label}`, [
       "fetch",
@@ -347,10 +355,13 @@ const make = Effect.fn("ForkRuntime.make")(function* (config: {
       return yield* failed(`${label} did not return commit ${input.commit}.`);
     }
 
-    const manifest = yield* fs
+    const baseVersion = yield* fs
       .readFileString(path.join(sourceDir, "apps/server/package.json"))
-      .pipe(Effect.orElseSucceed(() => ""));
-    const baseVersion = /"version":\s*"([^"]+)"/.exec(manifest)?.[1];
+      .pipe(
+        Effect.flatMap(decodeManifestVersion),
+        Effect.map((manifest) => manifest.version),
+        Effect.orElseSucceed(() => undefined),
+      );
     // A clock set back must not make this build older than the one it replaces.
     const builtAfter = forkBuildTimeOf(input.newerThan) ?? 0;
     const version =
