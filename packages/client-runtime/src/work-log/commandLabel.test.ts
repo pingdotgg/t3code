@@ -26,6 +26,9 @@ describe("commandProgramName", () => {
     ["fish -C 'set -x CI 1' -c 'git status'", "git"],
     ["fish -dcomplete -lc 'git status'", "git"],
     ["fish --debug-output fish.log -c 'git status'", "git"],
+    // Bash's `-O` takes a shopt name; zsh's is a flag
+    ["bash -O extglob -c 'git status'", "git"],
+    ["zsh -O -c 'git status'", "git"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });

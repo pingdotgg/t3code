@@ -281,7 +281,7 @@ function shellCommandArgumentIndex(
       commandMode = true;
       continue;
     }
-    // zsh's `-O` is SH_FILE_EXPANSION, not Bash's shopt `-O name`.
+    // zsh's `-O` is the CORRECT_ALL flag, not Bash's shopt `-O name`.
     const isZshFlag = shell === "zsh" && option === "-O";
     if ((SHELL_OPTIONS_WITH_VALUE.has(option) && !isZshFlag) || takesValue) {
       index += 1;
