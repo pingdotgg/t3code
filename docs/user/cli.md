@@ -48,5 +48,5 @@ See [Install Context Agent](./install.md#command-line) for installation (`curl -
 | `ca-desktop doctor`        | Inspect database size and reclaim disk space (`--dry-run`, `--fix`).                                       |
 | `ca-desktop browser setup` | One-time Linux host setup (AppArmor sandbox profile, libraries, fonts) for the headless preview browser.   |
 | `ca-desktop trace summary` | Summarize local server trace latency and errors (`--since 30m`, `--limit 50`).                             |
-| `ca-desktop triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the T3 triage playbook.                    |
+| `ca-desktop triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the triage playbook.                       |
 | `ca-desktop feedback`      | Send or inspect agent feedback reports (`list [--json]`, `--kind`, `--subject`, `--expected`, `--actual`). |

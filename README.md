@@ -65,7 +65,7 @@ Context Agent needs one agent that is installed and signed in. For example, inst
 
 ## Contributing
 
-- Report bugs and ideas in [Issues](https://github.com/CreeJee/context-generactive-t3code/issues).
+- Report bugs in [Issues](https://github.com/CreeJee/context-generactive-t3code/issues) and suggest ideas in [Discussions](https://github.com/CreeJee/context-generactive-t3code/discussions/categories/ideas).
 - Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
 
 ## License
