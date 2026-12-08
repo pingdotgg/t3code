@@ -81,6 +81,11 @@ const LargeTextPreviewMessage = UiSchema.TaggedEnum({
   PressedLoadAnyway: {},
 });
 
+export const LargeTextPreviewEvents = UiSchema.TaggedEnum({
+  /** The whole text arrived, so a find over it counts every match (apps/web's file.done). */
+  FinishedLoading: {},
+});
+
 const countLineBreaks = (text: string, prevCr = false) => {
   let lines = 0;
   for (let i = 0; i < text.length; i += 1) {
@@ -326,6 +331,7 @@ const LargeTextPreviewNoDeps = Html.component({
   props: LargeTextPreviewProps,
   model: LargeTextPreviewModel,
   message: LargeTextPreviewMessage,
+  events: LargeTextPreviewEvents,
   reads: { i18n: I18n },
   restore: false,
 }).make({
@@ -344,7 +350,8 @@ const LargeTextPreviewNoDeps = Html.component({
   },
   update: {
     ReceivedText: ($, { text }) => ($.model.plain ? $ : $.evolve({ text })),
-    FinishedText: ($) => ($.model.plain ? $ : $.evolve({ done: true })),
+    FinishedText: ($) =>
+      $.model.plain ? $ : $.evolve({ done: true }).emit(LargeTextPreviewEvents.FinishedLoading()),
     FellBackToPlain: ($) => $.evolve({ plain: true, text: "", done: false }),
     ReceivedMeta: ($, { meta }) => $.evolve({ meta }),
     FailedViewer: ($, { failure }) => $.evolve({ error: failure }),

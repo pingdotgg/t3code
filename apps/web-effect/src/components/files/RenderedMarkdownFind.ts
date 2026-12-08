@@ -400,6 +400,8 @@ export const RenderedMarkdownFind = Html.component({
   props: Schema.Struct({
     /** Bumped by each find shortcut the preview takes; the bar opens, or takes focus again. */
     request: Schema.Number,
+    /** The file is still downloading: the count says Searching… and nothing is painted yet. */
+    loading: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
@@ -449,10 +451,11 @@ export const RenderedMarkdownFind = Html.component({
   ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
-    const searching = model.open && model.query.length > 0;
+    const loading = h.props.loading === true;
+    const searching = model.open && model.query.length > 0 && !loading;
     const { search } = model;
     // Rows report their counts a frame after the query changes.
-    const counting = searching && search.measured.size === 0;
+    const counting = loading || (searching && search.measured.size === 0);
     const total = searching ? totalOf(search) : 0;
     const activeRow = searching ? (search.active?.row ?? 0) : 0;
     let activeIndex = search.active?.occurrence ?? 0;
