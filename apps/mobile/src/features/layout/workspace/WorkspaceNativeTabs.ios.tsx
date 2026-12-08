@@ -37,6 +37,8 @@ import { useDeviceType } from "../../../native/native-layout-metrics";
 import { WorkspaceTabDock } from "./WorkspaceTabDock";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
+import { HaloPhoneTabBar } from "./HaloPhoneTabBar";
+import { HALO_PHONE_TABS } from "./halo-phone-tabs-platform";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const ISSUE_ICON = require("../../../../assets/icons/issue.png");
@@ -295,7 +297,11 @@ export function WorkspaceNativeTabs(props: {
       !props.hidden &&
       !props.tabsInSidebarColumn &&
       !hiddenWithSidebar ? (
-        <WorkspaceTabDock placement="window" />
+        HALO_PHONE_TABS ? (
+          <HaloPhoneTabBar />
+        ) : (
+          <WorkspaceTabDock placement="window" />
+        )
       ) : null}
     </View>
   );

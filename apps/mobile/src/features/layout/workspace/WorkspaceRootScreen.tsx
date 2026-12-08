@@ -55,6 +55,7 @@ import { WorkspaceHubScreen } from "../../workspace-hub/WorkspaceHubScreen";
 import { useHaloWorkspaceBackHeaderItems } from "./useHaloWorkspaceBack";
 import { HaloChatsScreen } from "../../chats/HaloChatsScreen";
 import { HALO_PHONE_TABS } from "./halo-phone-tabs-platform";
+import { haloTabBarHeight } from "./halo-phone-tabs";
 
 const TAB_TITLES = WORKSPACE_TAB_LABELS;
 
@@ -138,14 +139,17 @@ function WorkspaceRootContent() {
       : isDuoDevice(deviceType)
         ? // The column's safe area holds the Duo's search toolbar, but not the sidebar's own tab bar.
           Math.max(insets.bottom + (sidebarPicker ? 64 : 0), keyboardHeight) + 16
-        : compactTabs || deviceType === "pad"
-          ? workspaceDockBottomClearance({ bottomInset: insets.bottom, keyboardHeight })
-          : Math.max(insets.bottom, keyboardHeight) +
-            (systemTabBar || sidebarTabs || tab.searchMode !== "resting"
-              ? sidebarPicker
-                ? 80
-                : 16
-              : WORKSPACE_DOCK.height + WORKSPACE_DOCK.bottomGap + 16);
+        : HALO_PHONE_TABS && compactTabs
+          ? // Halo's iPhone bar is a solid row on the bottom edge; content ends just above it.
+            Math.max(haloTabBarHeight(insets.bottom), keyboardHeight) + 8
+          : compactTabs || deviceType === "pad"
+            ? workspaceDockBottomClearance({ bottomInset: insets.bottom, keyboardHeight })
+            : Math.max(insets.bottom, keyboardHeight) +
+              (systemTabBar || sidebarTabs || tab.searchMode !== "resting"
+                ? sidebarPicker
+                  ? 80
+                  : 16
+                : WORKSPACE_DOCK.height + WORKSPACE_DOCK.bottomGap + 16);
   const sectionCompose = useSectionHeaderCompose();
   const usageComposeButton =
     sectionCompose !== null ? (

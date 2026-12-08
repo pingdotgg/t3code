@@ -22,6 +22,13 @@ export const HALO_PHONE_DOCK_TABS: readonly HaloDockTab[] = [
   "usage",
 ];
 
+export const HALO_TAB_ROW_HEIGHT = 48;
+
+/** The iPhone tab bar's full height; its row dips partly into the home indicator's inset. */
+export function haloTabBarHeight(bottomInset: number) {
+  return HALO_TAB_ROW_HEIGHT + Math.max(bottomInset - 12, 8);
+}
+
 /** The bar item to highlight: pages opened from the Workspace page keep Workspace selected. */
 export function haloDockSelection(selected: NavigationTab, settingsOpen: boolean): HaloDockTab {
   if (settingsOpen) return "settings";
