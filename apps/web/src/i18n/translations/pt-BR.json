@@ -7987,7 +7987,8 @@
   "e383e5fef833243b": "Renomear grupo",
   "21f8efe601147a0f": "Reunir novos threads…",
   "45f575476350be27": "Reunir novos threads",
-  "944048749f714e72": "Novos threads nesta máquina entram no grupo quando o branch ou o worktree corresponde. Use * como curinga e coloque cada padrão em uma linha.",
+  "d040b32c9d09d371": "Novos threads nesta máquina entram no grupo quando o branch ou o worktree corresponde. Use * como curinga e coloque cada padrão em uma linha. Por tema permite que o modelo de títulos coloque no grupo um thread cujo assunto combine com ele.",
+  "d3ff18ecff03e918": "Por tema",
   "1291273f8193891a": [
     "Salvar altera a regra apenas em ",
     {

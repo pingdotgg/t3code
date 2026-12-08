@@ -7848,7 +7848,8 @@
   "e383e5fef833243b": "Rename group",
   "21f8efe601147a0f": "Collect new threads…",
   "45f575476350be27": "Collect new threads",
-  "944048749f714e72": "New threads on this machine join the group when their branch or worktree matches. Use * as a wildcard and put each pattern on its own line.",
+  "d040b32c9d09d371": "New threads on this machine join the group when their branch or worktree matches. Use * as a wildcard and put each pattern on its own line. By topic lets the title model file a thread whose subject fits the group.",
+  "d3ff18ecff03e918": "By topic",
   "1291273f8193891a": [
     "Saving changes the rule on ",
     {

@@ -8760,7 +8760,8 @@
   "e383e5fef833243b": "Zmień nazwę grupy",
   "21f8efe601147a0f": "Zbieraj nowe wątki…",
   "45f575476350be27": "Zbieraj nowe wątki",
-  "944048749f714e72": "Nowe wątki na tej maszynie dołączają do grupy, gdy ich gałąź lub worktree pasuje. Użyj * jako symbolu wieloznacznego i wpisz każdy wzorzec w osobnym wierszu.",
+  "d040b32c9d09d371": "Nowe wątki na tej maszynie dołączają do grupy, gdy ich gałąź lub worktree pasuje. Użyj * jako symbolu wieloznacznego i wpisz każdy wzorzec w osobnym wierszu. Według tematu pozwala modelowi tytułów dodać wątek, którego temat pasuje do grupy.",
+  "d3ff18ecff03e918": "Według tematu",
   "1291273f8193891a": [
     "Zapisanie zmienia regułę tylko na ",
     {

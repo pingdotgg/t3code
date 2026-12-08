@@ -4867,7 +4867,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       // Filers read before they dispatch, and an archive can land in between. Checked here, under
-      // the dispatch lock, so no rule filer files or removes an archived thread.
+      // the dispatch lock, so no rule or topic filer files or removes an archived thread.
       if (command.byRule === true && thread.archivedAt !== null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -4878,6 +4878,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Same race for a branch or worktree change: the rule must still match under the lock.
       if (
         command.byRule === true &&
+        command.byTopic !== true &&
         command.group !== null &&
         command.rule &&
         !threadMatchesGroupRule(command.rule, thread)

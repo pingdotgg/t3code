@@ -579,6 +579,8 @@ export const ThreadGroupRule = Schema.Struct({
   branches: Schema.optional(ThreadGroupRulePatterns),
   /** Matched against the worktree's full path or its last folder name. */
   worktrees: Schema.optional(ThreadGroupRulePatterns),
+  /** The title model files a new ungrouped thread here when its subject fits the group's name. */
+  topic: Schema.optional(Schema.Boolean),
 });
 export type ThreadGroupRule = typeof ThreadGroupRule.Type;
 
@@ -589,6 +591,8 @@ export const ThreadGroup = Schema.Struct({
   rule: Schema.optional(ThreadGroupRule),
   /** Set on a thread that a group's rule filed, so only those move when it stops matching. */
   filedBy: Schema.optional(Schema.Literal("rule")),
+  /** Set with `filedBy` when the title model filed it by topic, so its branch never moves it out. */
+  filedByTopic: Schema.optional(Schema.Literal(true)),
 });
 export type ThreadGroup = typeof ThreadGroup.Type;
 
@@ -3826,6 +3830,8 @@ export const OrchestrationV2Command = Schema.Union([
     expectedGroup: Schema.optional(Schema.NullOr(ThreadGroup)),
     /** The group's rule files the thread. Otherwise the server clears `group.filedBy`. */
     byRule: Schema.optional(Schema.Literal(true)),
+    /** With `byRule`: the title model filed it by topic. */
+    byTopic: Schema.optional(Schema.Literal(true)),
     /** Sets (null clears) the stored rule. Absent: the thread's own group keeps its rule. */
     rule: Schema.optional(Schema.NullOr(ThreadGroupRule)),
   }),

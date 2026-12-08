@@ -75,6 +75,7 @@ import {
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as ThreadGroupRules from "./ThreadGroupRules.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
@@ -334,6 +335,10 @@ function makeHarness(options: HarnessOptions = {}) {
         layerThreadManagement,
         layerProjectedProjects,
         layerExternalServices,
+        ThreadGroupRules.layer.pipe(
+          Layer.provide(layerOrchestrator),
+          Layer.provide(layerServerSettings),
+        ),
         NodeServices.layer,
       ),
     ),

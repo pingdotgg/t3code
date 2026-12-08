@@ -47,7 +47,12 @@ export const listedOnItsOwn = (
  * A group copy as placed by hand. Only the rule filer marks a thread as filed by a rule, and only
  * an explicit rule sets one, so a copy from another machine never brings its rule here.
  */
-export const handPlaced = ({ filedBy: _, rule: __, ...group }: ThreadGroup): ThreadGroup => group;
+export const handPlaced = ({
+  filedBy: _,
+  filedByTopic: __,
+  rule: ___,
+  ...group
+}: ThreadGroup): ThreadGroup => group;
 
 /**
  * The group a `thread.group.set` stores. The thread's own group keeps its rule unless the command
@@ -59,17 +64,22 @@ export const groupToStore = (
   command: {
     readonly group: ThreadGroup | null;
     readonly byRule?: true | undefined;
+    readonly byTopic?: true | undefined;
     readonly rule?: ThreadGroupRule | null | undefined;
   },
 ): ThreadGroup | null => {
   if (command.group === null) return null;
   const same = current?.id === command.group.id;
   const rule = command.rule !== undefined ? command.rule : same ? current?.rule : undefined;
+  const kept = same && command.byRule !== true;
   return {
     ...handPlaced(command.group),
     ...(rule ? { rule } : {}),
-    ...(command.byRule === true || (same && current?.filedBy === "rule")
+    ...(command.byRule === true || (kept && current?.filedBy === "rule")
       ? { filedBy: "rule" as const }
+      : {}),
+    ...(command.byTopic === true || (kept && current?.filedByTopic === true)
+      ? { filedByTopic: true as const }
       : {}),
   };
 };

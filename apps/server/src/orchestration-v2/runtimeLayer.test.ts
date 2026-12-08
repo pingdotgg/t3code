@@ -3947,7 +3947,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           );
       assert.deepEqual(yield* createdGroup("lifecycle-grouped-create"), group);
       // A rule files a new ungrouped thread, then moves it out when its branch stops matching.
-      const ruled = { ...group, rule: { branches: ["Feature/*"] } };
+      const ruled = { ...group, rule: { branches: ["Feature/*"], topic: true } };
       // Setting a rule reaches every member on this machine, archived ones included.
       const archivedMemberId = ThreadId.make("lifecycle-rule-archived-member");
       yield* orchestrator.dispatch({
@@ -4049,6 +4049,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         threadId: archivedId,
       });
       assert.isNull(yield* fileAndRead(archivedId));
+      // A filer that read the thread before it was archived is refused at dispatch.
+      yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-rule-archived-late-file"),
+          threadId: archivedId,
+          group: ruled,
+          expectedGroup: null,
+          rule: ruled.rule,
+          byRule: true,
+        })
+        .pipe(Effect.flip);
+      assert.isNull((yield* orchestrator.getThreadProjection(archivedId)).thread.group ?? null);
       yield* orchestrator.dispatch({
         type: "thread.metadata.update",
         commandId: CommandId.make("lifecycle-rule-filed-branch"),
@@ -4123,6 +4136,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.deepEqual((yield* orchestrator.getThreadProjection(worktreeId)).thread.group, {
         ...ruled,
         filedBy: "rule",
+      });
+      // A thread the title model filed by topic never matched the globs, so it stays.
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-rule-topic"),
+        threadId: filedId,
+        group: ruled,
+        rule: ruled.rule,
+        byRule: true,
+        byTopic: true,
+      });
+      assert.deepEqual(yield* fileAndRead(filedId), {
+        ...ruled,
+        filedBy: "rule",
+        filedByTopic: true,
       });
       yield* settings.updateSettings({ threadGroupsEnabled: false });
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));

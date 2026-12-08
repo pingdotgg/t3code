@@ -7925,7 +7925,8 @@
   "e383e5fef833243b": "Byt namn på grupp",
   "21f8efe601147a0f": "Samla nya trådar…",
   "45f575476350be27": "Samla nya trådar",
-  "944048749f714e72": "Nya trådar på den här datorn går med i gruppen när deras gren eller worktree matchar. Använd * som jokertecken och skriv varje mönster på en egen rad.",
+  "d040b32c9d09d371": "Nya trådar på den här datorn går med i gruppen när deras gren eller worktree matchar. Använd * som jokertecken och skriv varje mönster på en egen rad. Efter ämne låter titelmodellen lägga till en tråd vars ämne passar gruppen.",
+  "d3ff18ecff03e918": "Efter ämne",
   "1291273f8193891a": [
     "Att spara ändrar regeln bara på ",
     {

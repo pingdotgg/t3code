@@ -42,6 +42,7 @@ import {
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
+import { Switch } from "./ui/switch";
 import { toastManager } from "./ui/toast";
 
 type Thread = EnvironmentThreadShell;
@@ -233,6 +234,7 @@ function ThreadGroupDialog({
     request.kind === "rule" ? groupRuleDraft(ruleSource?.group?.rule, request.threads) : {};
   const [branches, setBranches] = useState(draftRule.branches?.join("\n") ?? "");
   const [worktrees, setWorktrees] = useState(draftRule.worktrees?.join("\n") ?? "");
+  const [topic, setTopic] = useState(draftRule.topic === true);
   const [busy, setBusy] = useState(false);
   const setGroups = useSetThreadGroups();
   const setGroupRule = useOrchestrationCommand(orchestrationEnvironment.setGroupRule, {
@@ -298,6 +300,7 @@ function ThreadGroupDialog({
       const rule = {
         ...(patterns(branches) ? { branches: patterns(branches) } : {}),
         ...(patterns(worktrees) ? { worktrees: patterns(worktrees) } : {}),
+        ...(topic ? { topic } : {}),
       };
       return void applyRule(request.group.id, Object.keys(rule).length > 0 ? rule : null);
     }
@@ -338,7 +341,8 @@ function ThreadGroupDialog({
               <DialogDescription>
                 <T>
                   New threads on this machine join the group when their branch or worktree matches.
-                  Use * as a wildcard and put each pattern on its own line.
+                  Use * as a wildcard and put each pattern on its own line. By topic lets the title
+                  model file a thread whose subject fits the group.
                 </T>
               </DialogDescription>
             ) : null}
@@ -383,6 +387,12 @@ function ThreadGroupDialog({
                     aria-invalid={tooManyPatterns(worktrees) || undefined}
                     onChange={(event) => setWorktrees(event.target.value)}
                   />
+                </div>
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="thread-group-rule-topic" className="flex-1">
+                    <T>By topic</T>
+                  </Label>
+                  <Switch id="thread-group-rule-topic" checked={topic} onCheckedChange={setTopic} />
                 </div>
               </div>
             ) : removing ? null : (
