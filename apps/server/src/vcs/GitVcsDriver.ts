@@ -54,6 +54,71 @@ import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
+// Case- and normalization-insensitive filesystems (Windows, macOS) treat paths that differ only
+// in case as the same file on disk.
+const foldCase = (file: string) => file.normalize("NFC").toLowerCase();
+
+function hasCaseCollision(paths: ReadonlyArray<string>): boolean {
+  const seen = new Map<string, string>();
+  for (const entry of paths) {
+    let current = entry;
+    while (current.length > 0) {
+      const folded = foldCase(current);
+      const existing = seen.get(folded);
+      if (existing !== undefined && existing !== current) {
+        return true;
+      }
+      seen.set(folded, current);
+      const slash = current.lastIndexOf("/");
+      if (slash <= 0) break;
+      current = current.slice(0, slash);
+    }
+  }
+  return false;
+}
+
+function findCaseCollidingIndexPaths(
+  indexPaths: ReadonlyArray<string>,
+  targetPaths: ReadonlyArray<string>,
+): string[] {
+  const targetExact = new Set(targetPaths);
+  const targetFolded = new Map<string, Set<string>>();
+  for (const entry of targetPaths) {
+    let current = entry;
+    while (current.length > 0) {
+      const folded = foldCase(current);
+      let spellings = targetFolded.get(folded);
+      if (!spellings) {
+        spellings = new Set();
+        targetFolded.set(folded, spellings);
+      }
+      spellings.add(current);
+      const slash = current.lastIndexOf("/");
+      if (slash <= 0) break;
+      current = current.slice(0, slash);
+    }
+  }
+
+  const colliding: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of indexPaths) {
+    if (seen.has(entry) || targetExact.has(entry)) continue;
+    seen.add(entry);
+    let current = entry;
+    while (current.length > 0) {
+      const spellings = targetFolded.get(foldCase(current));
+      if (spellings && (spellings.size > 1 || !spellings.has(current))) {
+        colliding.push(entry);
+        break;
+      }
+      const slash = current.lastIndexOf("/");
+      if (slash <= 0) break;
+      current = current.slice(0, slash);
+    }
+  }
+  return colliding;
+}
+
 export interface ExecuteGitInput {
   readonly operation: string;
   readonly cwd: string;
@@ -2466,6 +2531,58 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
       // An empty index and checkpoint have nothing for git restore's pathspec to match.
       if (tracked.stdout.length > 0) {
+        // On case-insensitive filesystems (Windows, macOS), `git restore` walks the index in
+        // byte order: it writes `Components/Button.tsx` (0x43) before unlinking
+        // `components/Button.tsx` (0x63), deleting the file it just wrote. Remove any
+        // case-colliding index entries first so `git restore` writes into clean paths.
+        if (hasCaseCollision(splitNullSeparatedGitStdoutPaths(tracked))) {
+          const [targetTree, currentIndex] = yield* Effect.all(
+            [
+              execute({
+                operation,
+                cwd: input.cwd,
+                args: [
+                  "ls-tree",
+                  "--full-name",
+                  "-r",
+                  "--name-only",
+                  "-z",
+                  commitOid,
+                  "--",
+                  ...scope,
+                ],
+              }),
+              execute({
+                operation,
+                cwd: input.cwd,
+                args: ["ls-files", "--full-name", "--cached", "-z", "--", ...scope],
+              }),
+            ],
+            { concurrency: 2 },
+          );
+          const colliding = findCaseCollidingIndexPaths(
+            splitNullSeparatedGitStdoutPaths(currentIndex),
+            splitNullSeparatedGitStdoutPaths(targetTree),
+          );
+          if (colliding.length > 0) {
+            yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: [
+                ...longPaths,
+                "rm",
+                "-f",
+                "--quiet",
+                "--ignore-unmatch",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+              ],
+              stdin: colliding.map((entry) => `:(top,literal)${entry}\0`).join(""),
+              onSpawn,
+            });
+            yield* recreateWorkspace;
+          }
+        }
         const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.

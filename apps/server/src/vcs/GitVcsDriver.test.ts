@@ -1907,6 +1907,63 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect(
+  "restores a checkpoint after a folder is renamed to lowercase without deleting its files",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-case-restore-" });
+      const git = (args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "checkpoint-test", cwd, args });
+
+      yield* git(["init", "-b", "main"]);
+      yield* git(["config", "user.name", "Test"]);
+      yield* git(["config", "user.email", "test@test.com"]);
+      yield* fileSystem.makeDirectory(path.join(cwd, "Components"));
+      yield* fileSystem.writeFileString(path.join(cwd, "Components", "Button.tsx"), "v1\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "Components", "Card.tsx"), "card\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "README.md"), "readme\n");
+      yield* git(["add", "-A"]);
+      yield* git(["commit", "-m", "Initial components"]);
+
+      // Capture checkpoint with an uncommitted edit inside the capitalized folder.
+      yield* fileSystem.writeFileString(path.join(cwd, "Components", "Button.tsx"), "edited\n");
+      const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/case-restore");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+      // Two-step rename to lowercase, matching how agents rename folders on Windows.
+      yield* git(["mv", "Components", "tmp_rename"]);
+      yield* git(["mv", "tmp_rename", "components"]);
+      yield* git(["commit", "-m", "Rename Components folder to components"]);
+
+      assert.isTrue(
+        yield* driver.checkpoints.restoreCheckpoint({
+          cwd,
+          checkpointRef,
+          fallbackToHead: false,
+        }),
+      );
+
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "Components", "Button.tsx")),
+        "edited\n",
+      );
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "Components", "Card.tsx")),
+        "card\n",
+      );
+      assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "README.md")), "readme\n");
+      const platform = yield* HostProcess.Platform;
+      if (platform === "win32" || platform === "darwin") {
+        const rootEntries = yield* fileSystem.readDirectory(cwd);
+        assert.isTrue(rootEntries.includes("Components"));
+        assert.isFalse(rootEntries.includes("components"));
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("copies a checkpoint under another name without making a commit", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
