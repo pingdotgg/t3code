@@ -12,11 +12,14 @@ import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopCustomFrontend from "../app/DesktopCustomFrontend.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { applyLanguage, m, onLocaleChange } from "../i18n/messages.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
+import { pickCustomFrontend } from "./DesktopFrontendPicker.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 
 export class DesktopApplicationMenuActionError extends Schema.TaggedError<DesktopApplicationMenuActionError>()(
@@ -42,7 +45,9 @@ type DesktopApplicationMenuRuntimeServices =
   | DesktopCustomFrontend.DesktopCustomFrontend
   | DesktopUpdates.DesktopUpdates
   | DesktopWindow.DesktopWindow
-  | ElectronDialog.ElectronDialog;
+  | ElectronDialog.ElectronDialog
+  | ElectronShell.ElectronShell
+  | ElectronWindow.ElectronWindow;
 
 const { logInfo: logUpdaterInfo } = makeComponentLogger("desktop-updater");
 
@@ -70,6 +75,61 @@ const runMainContentsCommand = Effect.fn("desktop.menu.runMainContentsCommand")(
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   yield* desktopWindow.runMainContentsCommand(command);
 });
+
+const chooseCustomFrontendFromMenu = Effect.gen(function* () {
+  const customFrontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
+  const electronDialog = yield* ElectronDialog.ElectronDialog;
+  const current = customFrontend.current();
+  const initial =
+    current === null ? "" : current._tag === "Directory" ? current.path : current.origin.origin;
+  const choice = yield* pickCustomFrontend(initial);
+  if (choice === undefined) return;
+  const candidateUrl =
+    /^https?:\/\//i.test(choice) && URL.canParse(choice) ? new URL(choice) : null;
+  if (candidateUrl !== null && DesktopCustomFrontend.isUnencryptedNetworkUrl(candidateUrl)) {
+    const confirmation = yield* electronDialog.showMessageBox({
+      type: "warning",
+      title: m(msg("Custom frontend")),
+      message: m(msg("This address is not encrypted")),
+      detail: [
+        candidateUrl.origin,
+        m(
+          msg(
+            "Others on your network could change what loads. Only continue if you trust this network.",
+          ),
+        ),
+      ].join("\n\n"),
+      buttons: [m(msg("Cancel")), m(msg("Trust and Use"))],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (confirmation.response !== 1) return;
+  }
+  yield* customFrontend.set(choice).pipe(
+    Effect.catchTags({
+      DesktopCustomFrontendInvalidError: (error) =>
+        electronDialog
+          .showMessageBox({
+            type: "warning",
+            title: m(msg("Custom frontend")),
+            message: m(msg("Could not use this as the frontend.")),
+            detail: `${error.value}\n\n${error.reason}`,
+            buttons: [m(msg("OK"))],
+          })
+          .pipe(Effect.asVoid),
+      DesktopSettingsWriteError: () =>
+        electronDialog
+          .showMessageBox({
+            type: "warning",
+            title: m(msg("Custom frontend")),
+            message: m(msg("Could not save the frontend preference")),
+            buttons: [m(msg("OK"))],
+          })
+          .pipe(Effect.asVoid),
+    }),
+  );
+}).pipe(Effect.withSpan("desktop.menu.chooseCustomFrontend"));
 
 const restoreBundledFrontendFromMenu = Effect.gen(function* () {
   const customFrontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
@@ -352,23 +412,24 @@ export const make = Effect.gen(function* () {
             click: mainContentsClick("toggleDevTools"),
           },
           {
-            label: m(msg("Use Custom Frontend...")),
-            click: () =>
-              runMenuEffect("use-custom-frontend", dispatchMenuAction("use-custom-frontend")),
+            label: m(msg("Use Custom Frontend…")),
+            click: () => runMenuEffect("use-custom-frontend", chooseCustomFrontendFromMenu),
           },
           ...(currentFrontend === null
             ? []
             : [
                 {
-                  label:
-                    currentFrontend._tag === "Directory"
-                      ? currentFrontend.path
-                      : currentFrontend.origin.origin,
+                  label: (currentFrontend._tag === "Directory"
+                    ? currentFrontend.path
+                    : currentFrontend.origin.origin
+                  ).replaceAll("&", "&&"),
                   enabled: false,
                 },
               ]),
           {
-            label: m(msg("Restore Bundled Frontend")),
+            label: environment.isDevelopment
+              ? m(msg("Restore Default Frontend"))
+              : m(msg("Restore Bundled Frontend")),
             enabled: currentFrontend !== null,
             click: () => runMenuEffect("restore-bundled-frontend", restoreBundledFrontendFromMenu),
           },

@@ -15,18 +15,11 @@ export const getCustomFrontend = makeSyncIpcMethod({
   }),
 });
 
-/** Null switches back to the bundled frontend. Returns why a value was refused, or null. */
-export const setCustomFrontend = makeIpcMethod({
-  channel: IpcChannels.SET_CUSTOM_FRONTEND_CHANNEL,
-  payload: Schema.NullOr(Schema.String),
-  result: Schema.NullOr(Schema.String),
-  handler: Effect.fn("desktop.ipc.customFrontend.set")(function* (value) {
-    return yield* (yield* DesktopCustomFrontend.DesktopCustomFrontend).set(value).pipe(
-      Effect.as(null),
-      Effect.catchTags({
-        DesktopCustomFrontendInvalidError: (error) => Effect.succeed(error.reason),
-      }),
-      Effect.orDie,
-    );
+export const restoreBundledFrontend = makeIpcMethod({
+  channel: IpcChannels.RESTORE_BUNDLED_FRONTEND_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.customFrontend.restoreBundled")(function* () {
+    yield* (yield* DesktopCustomFrontend.DesktopCustomFrontend).set(null).pipe(Effect.orDie);
   }),
 });

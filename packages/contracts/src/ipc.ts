@@ -1124,6 +1124,11 @@ export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
 export interface DesktopBridge {
+  readonly connectConfig?: {
+    readonly clerkPublishableKey: string;
+    readonly clerkJwtTemplate: string;
+    readonly relayUrl: string;
+  } | null;
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */
@@ -1252,11 +1257,8 @@ export interface DesktopBridge {
   customFrontend?: {
     /** The directory or dev server origin in use, or null on the bundled frontend. */
     get: () => string | null;
-    /**
-     * A folder path or http(s) URL; null switches back to the bundled frontend. Resolves with why
-     * the value was refused, or null once the window reloads on it.
-     */
-    set: (value: string | null) => Promise<string | null>;
+    /** Switches back to the bundled frontend and reloads the window. */
+    restoreBundled: () => Promise<void>;
   };
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;

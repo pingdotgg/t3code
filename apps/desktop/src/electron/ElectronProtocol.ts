@@ -1,3 +1,4 @@
+import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -171,6 +172,7 @@ const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function* (
   request: Request,
   targetOrigin: URL,
   contentSecurityPolicy: string,
+  isCustom: boolean,
 ) {
   const requestUrl = new URL(request.url);
   if (requestUrl.host !== DESKTOP_HOST) {
@@ -181,6 +183,13 @@ const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function* (
   const targetUrl = new URL(targetOrigin);
   targetUrl.pathname = requestUrl.pathname;
   targetUrl.search = requestUrl.search;
+  if (
+    isCustom &&
+    ((request.method !== "GET" && request.method !== "HEAD") ||
+      isDevProxiedPath(targetUrl.pathname))
+  ) {
+    return new Response(null, { status: 404 });
+  }
   const headers = new Headers(request.headers);
   const headersToRemove: string[] = [];
   for (const name of headers.keys()) {
@@ -203,6 +212,7 @@ const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function* (
   const init: RequestInit = {
     method: request.method,
     headers,
+    ...(isCustom ? { credentials: "omit", redirect: "error", cache: "no-store" } : {}),
   };
   if (request.method !== "GET" && request.method !== "HEAD") {
     init.body = request.body;
@@ -212,12 +222,40 @@ const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function* (
     request.method === "GET" || request.method === "HEAD"
       ? yield* fetchWithTransientRetry(targetUrl.toString(), init)
       : yield* netFetch(targetUrl.toString(), init);
+
+  // Vite normally derives HMR from import.meta.url (t3code://app here) and falls back to the
+  // server's loopback address, which can be a different machine.
+  const isViteClient =
+    isCustom &&
+    request.method === "GET" &&
+    response.ok &&
+    (targetUrl.pathname === "/@vite/client" || targetUrl.pathname === "/bundledDevClient.mjs");
+  if (isViteClient) {
+    const source = yield* Effect.tryPromise({
+      try: () => response.text(),
+      catch: (cause) => new ElectronProtocolFetchError({ cause }),
+    });
+    const rewritten = source
+      .replaceAll("import.meta.url", `"${targetUrl.origin}${targetUrl.pathname}"`)
+      .replace(/const directSocketHost = .*?;/, "const directSocketHost = socketHost;");
+    const responseHeaders = new Headers(response.headers);
+    responseHeaders.delete("content-length");
+    responseHeaders.delete("content-encoding");
+    responseHeaders.set("Content-Security-Policy", contentSecurityPolicy);
+    return new Response(rewritten, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: responseHeaders,
+    });
+  }
+
   return withContentSecurityPolicy(response, contentSecurityPolicy);
 });
 
 const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   request: Request,
   assetDirectory: string,
+  enforceContainment: boolean,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -240,6 +278,20 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   if (mayFallbackToIndex) {
     const stat = yield* fileSystem.stat(assetPath).pipe(Effect.orElseSucceed(() => null));
     if (stat?.type !== "File") filePath = path.join(root, "index.html");
+  }
+  if (enforceContainment) {
+    const resolvedRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => null));
+    const resolvedFile = yield* fileSystem
+      .realPath(filePath)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (
+      resolvedRoot === null ||
+      resolvedFile === null ||
+      !resolvedFile.startsWith(resolvedRoot + path.sep)
+    ) {
+      return new Response(null, { status: 404 });
+    }
+    filePath = resolvedFile;
   }
   const contents = yield* fileSystem.readFile(filePath).pipe(Effect.orElseSucceed(() => null));
   if (contents === null) return new Response(null, { status: 404 });
@@ -289,7 +341,7 @@ button{font:inherit;padding:6px 12px;border-radius:6px;border:1px solid color-mi
 <code>${escapeHtml(describeFrontendSource(source))}</code>
 <div class="actions">
 <button onclick="location.reload()">${escapeHtml(m(msg("Try again")))}</button>
-<button onclick="window.desktopBridge?.customFrontend?.set(null)">${escapeHtml(m(msg("Use bundled frontend")))}</button>
+<button onclick="window.desktopBridge?.customFrontend?.restoreBundled()">${escapeHtml(m(msg("Use bundled frontend")))}</button>
 </div>
 </main></body></html>`;
   return new Response(html, {
@@ -309,14 +361,14 @@ const serveFrontendSource = Effect.fn("desktop.protocol.serveFrontendSource")(fu
   isCustom: boolean,
 ) {
   if (source._tag === "Directory") {
-    const response = yield* serveDesktopAsset(request, source.path);
+    const response = yield* serveDesktopAsset(request, source.path, isCustom);
     if (isCustom && response.status === 404 && isDocumentRequest(request)) {
       return customFrontendUnavailablePage(source);
     }
     response.headers.set("Content-Security-Policy", contentSecurityPolicy);
     return response;
   }
-  return yield* proxyRequest(request, source.origin, contentSecurityPolicy).pipe(
+  return yield* proxyRequest(request, source.origin, contentSecurityPolicy, isCustom).pipe(
     Effect.catchTags({
       ElectronProtocolFetchError: (error) =>
         isCustom

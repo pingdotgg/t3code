@@ -1,4 +1,11 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  isLocalLoopbackHost,
+  isPrivateNetworkHost,
+  isSharedAddressSpaceHost,
+  isTailnetHost,
+  isWildcardHost,
+} from "@t3tools/shared/hostClassification";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
@@ -10,6 +17,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
+import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import type { DesktopFrontendSource } from "../electron/ElectronProtocol.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
@@ -28,10 +36,21 @@ export class DesktopCustomFrontendInvalidError extends Schema.TaggedError<Deskto
   }
 }
 
-/** Accepts an http(s) dev server, such as one on this machine, the LAN or a tailnet, or an absolute directory. */
+/** Tailscale traffic is encrypted and loopback never leaves the machine; other plain http can be altered in transit. */
+export function isUnencryptedNetworkUrl(origin: URL): boolean {
+  return (
+    origin.protocol === "http:" &&
+    !isLocalLoopbackHost(origin.hostname) &&
+    !isTailnetHost(origin.hostname) &&
+    !isSharedAddressSpaceHost(origin.hostname)
+  );
+}
+
+/** Accepts an http(s) dev server on this device, LAN, or tailnet, or an absolute (or `~/`) directory. */
 export function parseCustomFrontend(
   value: string,
   path: Path.Path,
+  homeDirectory?: string,
 ): DesktopFrontendSource | DesktopCustomFrontendInvalidError {
   if (/^https?:\/\//i.test(value)) {
     const url = URL.canParse(value) ? new URL(value) : null;
@@ -41,15 +60,29 @@ export function parseCustomFrontend(
         reason: m(msg("This is not a valid URL.")),
       });
     }
+    if (
+      url.port === "0" ||
+      isWildcardHost(url.hostname) ||
+      (!isPrivateNetworkHost(url.hostname) && !url.hostname.endsWith(".lan"))
+    ) {
+      return new DesktopCustomFrontendInvalidError({
+        value,
+        reason: m(msg("Use a development server on this device, your LAN, or your tailnet.")),
+      });
+    }
     return { _tag: "DevServer", origin: new URL(url.origin) };
   }
-  if (!path.isAbsolute(value)) {
+  const expanded =
+    homeDirectory !== undefined && /^~[\\/]/.test(value)
+      ? path.join(homeDirectory, value.slice(2))
+      : value;
+  if (!path.isAbsolute(expanded)) {
     return new DesktopCustomFrontendInvalidError({
       value,
       reason: m(msg("Use an absolute folder path or an http:// or https:// URL.")),
     });
   }
-  return { _tag: "Directory", path: path.resolve(value) };
+  return { _tag: "Directory", path: path.resolve(expanded) };
 }
 
 /** `--custom-frontend=<dir|url>` switches; `--custom-frontend=bundled` switches back. */
@@ -81,6 +114,7 @@ export class DesktopCustomFrontend extends Context.Service<
 >()("@t3tools/desktop/app/DesktopCustomFrontend") {}
 
 const make = Effect.gen(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
@@ -96,16 +130,23 @@ const make = Effect.gen(function* () {
 
   const reloadMain = desktopWindow.runMainContentsCommand("forceReload");
 
+  const hasContainedIndex = Effect.fn("desktop.customFrontend.hasContainedIndex")(
+    function* (directory: string) {
+      const root = yield* fileSystem.realPath(directory);
+      const resolved = yield* fileSystem.realPath(path.join(root, "index.html"));
+      return (
+        resolved.startsWith(root + path.sep) && (yield* fileSystem.stat(resolved)).type === "File"
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   // A build empties the folder first; reload once index.html is back and writes have settled.
   const watchDirectory = (directory: string) =>
-    fileSystem.watch(directory).pipe(
+    fileSystem.watch(directory, { recursive: true }).pipe(
       Stream.debounce("300 millis"),
-      Stream.runForEach(() =>
-        fileSystem.exists(path.join(directory, "index.html")).pipe(
-          Effect.orElseSucceed(() => false),
-          Effect.flatMap((ready) => (ready ? reloadMain : Effect.void)),
-        ),
-      ),
+      Stream.filterEffect(() => hasContainedIndex(directory)),
+      Stream.runForEach(() => reloadMain),
       Effect.catchCause((cause) =>
         Effect.logWarning("Stopped watching the custom frontend folder", cause),
       ),
@@ -125,18 +166,24 @@ const make = Effect.gen(function* () {
   const set = Effect.fn("desktop.customFrontend.set")(function* (value: string | null) {
     let source: DesktopFrontendSource | null = null;
     if (value !== null) {
-      const parsed = parseCustomFrontend(value, path);
+      const parsed = parseCustomFrontend(value, path, environment.homeDirectory);
       if (parsed._tag === "DesktopCustomFrontendInvalidError") return yield* parsed;
       if (parsed._tag === "Directory") {
-        const stat = yield* fileSystem.stat(parsed.path).pipe(Effect.option);
-        if (stat._tag === "None" || stat.value.type !== "Directory") {
+        const canonical = yield* fileSystem.realPath(parsed.path).pipe(Effect.option);
+        const stat =
+          canonical._tag === "Some"
+            ? yield* fileSystem.stat(canonical.value).pipe(Effect.option)
+            : canonical;
+        if (canonical._tag === "None" || stat._tag === "None" || stat.value.type !== "Directory") {
           return yield* new DesktopCustomFrontendInvalidError({
             value,
             reason: m(msg("This folder does not exist.")),
           });
         }
+        source = { _tag: "Directory", path: canonical.value };
+      } else {
+        source = parsed;
       }
-      source = parsed;
     }
     yield* settings.setCustomFrontend(
       source === null ? null : source._tag === "Directory" ? source.path : source.origin.href,
@@ -168,7 +215,7 @@ const make = Effect.gen(function* () {
   const start = Effect.gen(function* () {
     const saved = (yield* settings.get).customFrontend;
     if (saved !== null) {
-      const parsed = parseCustomFrontend(saved, path);
+      const parsed = parseCustomFrontend(saved, path, environment.homeDirectory);
       // A saved folder that is missing right now still applies: its page explains how to recover.
       if (parsed._tag === "DesktopCustomFrontendInvalidError") {
         yield* Effect.logWarning(parsed.message);

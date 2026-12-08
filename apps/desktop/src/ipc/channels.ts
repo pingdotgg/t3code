@@ -159,4 +159,4 @@ export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
 export const GET_CUSTOM_FRONTEND_CHANNEL = "desktop:get-custom-frontend";
-export const SET_CUSTOM_FRONTEND_CHANNEL = "desktop:set-custom-frontend";
+export const RESTORE_BUNDLED_FRONTEND_CHANNEL = "desktop:restore-bundled-frontend";

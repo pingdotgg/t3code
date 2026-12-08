@@ -44,15 +44,12 @@ An agent can run a one-off `vp build` after each change instead of `--watch`. Th
 Edits show up instantly without a reload. Expect the app to feel slower than a build: dev mode serves unbundled code.
 
 ```sh
-cd apps/web
-HOST=127.0.0.1 PORT=5799 vp dev
+vp run dev:web
 ```
 
-Then point the app at `http://127.0.0.1:5799`. Pick any free port.
+Then point the app at the **Local** URL Vite prints (usually `http://127.0.0.1:5733`).
 
-`HOST` is required: it pins the hot-reload connection to that address. Without it, the page loads but edits do not appear until you reload.
-
-The dev server can run on another machine, such as the one your agents work on. Set `HOST` to that machine's Tailscale or LAN address and point the app at it, for example `HOST=100.101.102.103 PORT=5799 vp dev` and `http://100.101.102.103:5799`. `*.ts.net` names work too. Other hostnames must be added to `T3CODE_DEV_ALLOWED_HOSTS` (comma-separated) (Vite rejects unknown hosts).
+The dev server can also run on another machine, such as the one your agents work on. Run `vp run dev:web --share` for Tailscale HTTPS, or `HOST=<LAN-IP> PORT=5799 vp dev` from `apps/web` for a trusted LAN, then point the app at that address (for example `https://desk.example.ts.net:5733` or `http://100.101.102.103:5799`). Only loopback, LAN, and tailnet addresses are allowed. Other hostnames must be added to `T3CODE_DEV_ALLOWED_HOSTS` (comma-separated) so Vite accepts them.
 
 ## Switch frontends
 
@@ -85,9 +82,8 @@ The app loads your build at its own `t3code://app` address and relies on a few t
 - **The desktop bridge contract** (`DesktopBridge` in `packages/contracts/src/ipc.ts`). The bridge comes from the installed app, not your build, so new bridge methods do nothing until the app ships them.
 - **Hash routing on desktop.** Reloads keep your place because routes live in the URL hash.
 - **The router's error page** (`RootRouteErrorView` in `apps/web/src/routes/__root.tsx`). Keep its **Use bundled frontend** button so a broken build always has a way back.
-- **The Use Custom Frontend dialog** (`apps/web/src/components/desktop/CustomFrontendDialog.tsx`). The menu item opens whatever your build shows for it, so keep it if you want to switch sources from the menu.
 
-For T3 Connect sign-in in a source build, copy `.env.example` to `.env` at the repository root before building. It holds the same public identifiers as official builds.
+If your custom frontend has no T3 Connect environment variables configured, it automatically inherits the public T3 Connect settings bundled with the desktop app so your existing sign-in keeps working without creating a `.env` file. Supplying your own Clerk/relay variables takes precedence and stays separate from the desktop defaults.
 
 ## Limits
 

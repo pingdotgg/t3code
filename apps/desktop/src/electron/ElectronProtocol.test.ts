@@ -131,4 +131,78 @@ describe("ElectronProtocol", () => {
       assert.deepEqual(unhandleMock.mock.calls, [["t3code-dev"]]);
     }).pipe(Effect.provide(layerProtocol)),
   );
+
+  it.effect("hardens custom dev server proxying and rewrites Vite HMR client", () =>
+    Effect.gen(function* () {
+      let handler: ((request: Request) => Promise<Response>) | undefined;
+      handleMock.mockImplementation((_scheme, nextHandler) => {
+        handler = nextHandler;
+      });
+      netFetchMock.mockResolvedValue(
+        new Response("const base = import.meta.url; const directSocketHost = '127.0.0.1:5733';", {
+          headers: { "content-type": "application/javascript" },
+        }),
+      );
+
+      const protocol = yield* ElectronProtocol.ElectronProtocol;
+      yield* protocol.registerDesktopProtocol({
+        scheme: "t3code",
+        bundled: { _tag: "Directory", path: "/unused" },
+        custom: () => ({ _tag: "DevServer", origin: new URL("http://192.168.1.10:5733") }),
+        clerkFrontendApiHostname: undefined,
+      });
+
+      assert.equal(
+        (yield* Effect.promise(() => handler!(new Request("t3code://app/api/health")))).status,
+        404,
+      );
+      assert.equal(
+        (yield* Effect.promise(() =>
+          handler!(new Request("t3code://app/index.html", { method: "POST" })),
+        )).status,
+        404,
+      );
+      assert.equal(netFetchMock.mock.calls.length, 0);
+
+      const viteClient = yield* Effect.promise(() =>
+        handler!(new Request("t3code://app/@vite/client")),
+      );
+      assert.equal(
+        yield* Effect.promise(() => viteClient.text()),
+        'const base = "http://192.168.1.10:5733/@vite/client"; const directSocketHost = socketHost;',
+      );
+      assert.equal(netFetchMock.mock.calls[0]?.[1]?.credentials, "omit");
+      assert.equal(netFetchMock.mock.calls[0]?.[1]?.redirect, "error");
+    }).pipe(Effect.provide(layerProtocol)),
+  );
+
+  it.effect("blocks symlink escapes out of a custom frontend directory", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const outside = yield* fileSystem.makeTempDirectoryScoped();
+      const directory = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.writeFileString(`${outside}/secret.txt`, "secret");
+      yield* fileSystem.writeFileString(`${directory}/index.html`, "<html>custom</html>");
+      yield* fileSystem.symlink(`${outside}/secret.txt`, `${directory}/leak.txt`);
+
+      let handler: ((request: Request) => Promise<Response>) | undefined;
+      handleMock.mockImplementation((_scheme, nextHandler) => {
+        handler = nextHandler;
+      });
+      const protocol = yield* ElectronProtocol.ElectronProtocol;
+      yield* protocol.registerDesktopProtocol({
+        scheme: "t3code",
+        bundled: { _tag: "Directory", path: "/unused" },
+        custom: () => ({ _tag: "Directory", path: directory }),
+        clerkFrontendApiHostname: undefined,
+      });
+
+      assert.equal(
+        (yield* Effect.promise(() => handler!(new Request("t3code://app/leak.txt")))).status,
+        404,
+      );
+      const page = yield* Effect.promise(() => handler!(new Request("t3code://app/")));
+      assert.equal(yield* Effect.promise(() => page.text()), "<html>custom</html>");
+    }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
+  );
 });
