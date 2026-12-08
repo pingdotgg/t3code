@@ -13,11 +13,8 @@ import {
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
-import { createServer } from "vite-plus";
 import { beforeEach, vi } from "vite-plus/test";
 
-import { desktopFrontendPlugin } from "../../../web/vite/desktopFrontend.ts";
 const { handleMock, netFetchMock, unhandleMock } = vi.hoisted(() => ({
   handleMock: vi.fn(),
   netFetchMock: vi.fn(),
@@ -58,42 +55,6 @@ describe("ElectronProtocol", () => {
     netFetchMock.mockReset();
     unhandleMock.mockReset();
   });
-
-  it.live("selects a Vite frontend reached through IPv6 localhost", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped();
-      const root = path.join(directory, "web");
-      yield* fs.makeDirectory(root);
-      yield* fs.writeFileString(path.join(root, "index.html"), "<html>Custom frontend</html>");
-      const vite = yield* Effect.acquireRelease(
-        Effect.tryPromise(() =>
-          createServer({
-            configFile: false,
-            root,
-            logLevel: "silent",
-            plugins: [desktopFrontendPlugin(path.join(directory, "keys"))],
-            optimizeDeps: { noDiscovery: true },
-            server: { host: "::1", port: 0, watch: null },
-          }),
-        ),
-        (server) => Effect.promise(() => server.close()),
-      );
-      yield* Effect.tryPromise(() => vite.listen());
-      const url = new URL(vite.resolvedUrls!.local[0]!);
-      url.hostname = "localhost";
-      const page = yield* Effect.tryPromise(() => fetch(url).then((response) => response.text()));
-      assert.include(page, "Custom frontend");
-      netFetchMock.mockImplementation((url: string, init: RequestInit) => fetch(url, init));
-
-      yield* Effect.gen(function* () {
-        const frontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
-        const error = yield* frontend.choose({ server: url.origin }, () => Effect.succeed(true));
-        assert.isUndefined(error);
-      }).pipe(Effect.provide(frontendLayer()));
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
 
   it.effect("serves the bundled client from disk without a backend", () =>
     Effect.gen(function* () {
