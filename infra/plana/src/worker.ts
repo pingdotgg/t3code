@@ -21,28 +21,33 @@ const OrgTokensEnvSchema = Schema.fromJsonString(
   Schema.Record(
     Schema.String,
     Schema.Struct({
-      read: Schema.optional(Schema.String),
-      admin: Schema.optional(Schema.String),
+      read: Schema.optional(Schema.NonEmptyString),
+      admin: Schema.optional(Schema.NonEmptyString),
     }),
   ),
 );
 const decodeOrgTokensEnvExit = Schema.decodeUnknownExit(OrgTokensEnvSchema);
 
-const parseOrgTokens = (
+// The decode error is dropped because its message can quote the secret value.
+const parseOrgTokens = Effect.fn("PolicyWorker.parseOrgTokens")(function* (
   raw: Option.Option<Redacted.Redacted<string>>,
-): Readonly<Record<string, OrgScopedTokens>> | undefined => {
+) {
   if (Option.isNone(raw)) return undefined;
   const decoded = decodeOrgTokensEnvExit(Redacted.value(raw.value));
-  if (Exit.isFailure(decoded)) return undefined;
+  if (Exit.isFailure(decoded)) {
+    return yield* Effect.die(
+      'PLANA_POLICY_ORG_TOKENS is not JSON shaped like {"<orgId>": {"read"?: "<token>", "admin"?: "<token>"}} with non-empty tokens',
+    );
+  }
   const entries: Record<string, OrgScopedTokens> = {};
   for (const [orgId, tokens] of Object.entries(decoded.value)) {
     entries[orgId] = {
-      ...(tokens.read ? { read: Redacted.make(tokens.read) } : {}),
-      ...(tokens.admin ? { admin: Redacted.make(tokens.admin) } : {}),
+      ...(tokens.read === undefined ? {} : { read: Redacted.make(tokens.read) }),
+      ...(tokens.admin === undefined ? {} : { admin: Redacted.make(tokens.admin) }),
     };
   }
   return entries;
-};
+});
 
 export const layer = PolicyApi.make(
   Alchemy.Stack.pipe(
@@ -93,7 +98,7 @@ export const layer = PolicyApi.make(
     const fetch = policyHttpLayer({
       verifyClerkToken,
       readToken: Option.getOrUndefined(readToken),
-      orgTokens: parseOrgTokens(orgTokensRaw),
+      orgTokens: yield* parseOrgTokens(orgTokensRaw),
       allowedOrigins,
     }).pipe(
       Layer.provide(appLayer),
