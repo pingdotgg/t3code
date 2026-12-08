@@ -20,13 +20,12 @@ import {
 } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import type { ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
   ClockIcon,
   ChevronDownIcon,
   CircleCheckIcon,
-  EllipsisIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -35,6 +34,7 @@ import {
   UngroupIcon,
 } from "lucide-react";
 import { cn } from "~/lib/utils";
+import { openContextMenuFromKeyboard } from "../../contextMenuSource";
 import {
   animateSidebarLayoutChanges,
   resolveSidebarFolderDot,
@@ -46,13 +46,11 @@ import {
   SIDEBAR_SORTABLE_DRAG_DISABLED,
   SIDEBAR_SORTABLE_DRAG_ENABLED,
 } from "./SidebarThreadRow";
-import { Button } from "../ui/button";
 import {
   Menu,
   MenuItem,
   MenuPopup,
   MenuSeparator,
-  MenuTrigger,
   MenuSub,
   MenuSubTrigger,
   MenuSubPopup,
@@ -210,7 +208,6 @@ export function SidebarThreadGroup(props: {
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
 }) {
-  const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
@@ -221,8 +218,7 @@ export function SidebarThreadGroup(props: {
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
   const { environmentId } = members[0]!;
   const [menuOpen, setMenuOpen] = useState(false);
-  // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
-  const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
+  const [menuPoint, setMenuPoint] = useState({ x: 0, y: 0 });
   const prepareMenu = () => {
     setDestinations(props.newThreadDestinations());
     if (!snoozed)
@@ -288,6 +284,7 @@ export function SidebarThreadGroup(props: {
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
+        onKeyDown={openContextMenuFromKeyboard}
         className={cn(
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           active
@@ -324,39 +321,14 @@ export function SidebarThreadGroup(props: {
           {props.outline.partial ? "+" : null}
         </span>
       </button>
-      <Menu
-        open={menuOpen}
-        onOpenChange={(open) => {
-          if (open) {
-            setMenuPoint(null);
-            prepareMenu();
-          }
-          setMenuOpen(open);
-        }}
-      >
-        <MenuTrigger
-          render={
-            <Button
-              data-sidebar-action-for={id}
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Group actions for ${{ name: group.name }}`}
-            />
-          }
-        >
-          <EllipsisIcon />
-        </MenuTrigger>
+      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <MenuPopup
-          align={menuPoint ? "start" : "end"}
-          {...(menuPoint
-            ? {
-                sideOffset: 0,
-                anchor: {
-                  getBoundingClientRect: () =>
-                    DOMRect.fromRect({ x: menuPoint.x, y: menuPoint.y, width: 0, height: 0 }),
-                },
-              }
-            : {})}
+          align="start"
+          sideOffset={0}
+          anchor={{
+            getBoundingClientRect: () =>
+              DOMRect.fromRect({ x: menuPoint.x, y: menuPoint.y, width: 0, height: 0 }),
+          }}
         >
           {destinations.length > 1 ? (
             <MenuSub>
