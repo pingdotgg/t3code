@@ -29,8 +29,12 @@ function resolveAcpPermissionPath(path: string, cwd: string | null): string | un
   return `${cwd}${cwd.endsWith(NodePath.sep) ? "" : NodePath.sep}${path}`;
 }
 
+function normalizePathForCompare(value: string): string {
+  return NodePath.sep === "\\" ? value.toLowerCase() : value;
+}
+
 function acpPathIsWithinRoot(path: string, root: string): boolean {
-  const relative = NodePath.relative(root, path);
+  const relative = NodePath.relative(normalizePathForCompare(root), normalizePathForCompare(path));
   return (
     relative === "" ||
     (relative !== ".." &&
@@ -214,11 +218,10 @@ export function acpReadTargetsInRoot(input: {
   readonly homeDir?: string | undefined;
   readonly extraPathKeys?: ReadonlyArray<string> | undefined;
   readonly toolCall: {
-    readonly kind?: string | null | undefined;
     readonly locations?: unknown;
     readonly rawInput?: unknown;
   };
-}): ReadonlyArray<string | null> | "unknown" {
+}): ReadonlyArray<string> | "unknown" {
   const root = NodePath.resolve(input.root);
   const canonicalRoot = acpCanonicalPathForContainment(root);
   if (canonicalRoot === undefined) return "unknown";
@@ -226,8 +229,11 @@ export function acpReadTargetsInRoot(input: {
   const addPath = (value: unknown) => {
     if (
       typeof value === "string" &&
-      (value === "~" || value.startsWith("~/") || value.startsWith("~\\")) &&
-      !value.includes("\0")
+      (value === "~" ||
+        value.startsWith("~/") ||
+        (NodePath.sep === "\\" && value.startsWith("~\\"))) &&
+      !value.includes("\0") &&
+      !(NodePath.sep === "/" && value.includes("\\"))
     ) {
       paths.add(value);
       return true;
@@ -252,7 +258,7 @@ export function acpReadTargetsInRoot(input: {
     const pathKeys =
       input.extraPathKeys === undefined
         ? ACP_RAW_INPUT_PATH_KEYS
-        : [...ACP_RAW_INPUT_PATH_KEYS, ...input.extraPathKeys];
+        : new Set([...ACP_RAW_INPUT_PATH_KEYS, ...input.extraPathKeys]);
     for (const key of pathKeys) {
       const value = rawInput[key];
       if (value == null) continue;
@@ -265,7 +271,7 @@ export function acpReadTargetsInRoot(input: {
   }
   if (paths.size > MAX_ACP_CHANGED_PATHS) return "unknown";
   const homeDir = input.homeDir ?? NodeOS.homedir();
-  const targets: Array<string | null> = [];
+  const targets: Array<string> = [];
   for (const raw of paths) {
     // Substitute home without normalizing: `..` must resolve after symlinks, not before.
     const expanded = raw.startsWith("~")
@@ -277,8 +283,8 @@ export function acpReadTargetsInRoot(input: {
     if (resolved === undefined) return "unknown";
     const canonical = acpCanonicalPathForContainment(resolved);
     if (canonical !== undefined) {
+      if (acpPathIsWithinRoot(canonicalRoot, canonical)) return "unknown";
       if (acpPathIsWithinRoot(canonical, canonicalRoot)) targets.push(canonical);
-      else if (acpPathIsWithinRoot(canonicalRoot, canonical)) targets.push(null);
     } else {
       const resolvedAbs = NodePath.resolve(resolved);
       if (
@@ -287,7 +293,7 @@ export function acpReadTargetsInRoot(input: {
         acpPathIsWithinRoot(resolvedAbs, root) ||
         acpPathIsWithinRoot(root, resolvedAbs)
       ) {
-        targets.push(null);
+        return "unknown";
       }
     }
   }

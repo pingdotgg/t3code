@@ -26,8 +26,7 @@ export function makeThreadAttachmentAccess(input: {
       if (Option.isNone(root) || Option.isNone(candidate)) return false;
       const canonicalPath = candidate.value;
       if (
-        normalizeForCompare(NodePath.dirname(canonicalPath)) !== normalizeForCompare(root.value) ||
-        NodePath.basename(canonicalPath) === ""
+        normalizeForCompare(NodePath.dirname(canonicalPath)) !== normalizeForCompare(root.value)
       ) {
         return false;
       }

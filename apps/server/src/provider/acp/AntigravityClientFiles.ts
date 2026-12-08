@@ -16,10 +16,7 @@ function isInsideRoot(path: Path.Path, root: string, candidate: string): boolean
   const relative = path.relative(normalizeForCompare(root), normalizeForCompare(candidate));
   return (
     relative === "" ||
-    (relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !relative.startsWith("../") &&
-      !path.isAbsolute(relative))
+    (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
   );
 }
 
@@ -97,9 +94,7 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
       }
       if (isInsideRoot(path, attachmentsRoot.value, real)) {
         const allowed =
-          input.isAllowedAttachment !== undefined &&
-          normalizeForCompare(path.dirname(real)) === normalizeForCompare(attachmentsRoot.value) &&
-          (yield* input.isAllowedAttachment(real));
+          input.isAllowedAttachment !== undefined && (yield* input.isAllowedAttachment(real));
         return allowed ? real : yield* outside;
       }
     }

@@ -478,21 +478,25 @@ describe("acpReadTargetsInRoot", () => {
         assert.deepEqual(targets({ locations: [{ path: "linked/a.txt" }] }), [file]);
         assert.deepEqual(targets({ rawInput: { path: "~/attachments/a.txt" } }), [file]);
         assert.deepEqual(targets({ rawInput: { path: "~/sub-link/../a.txt" } }), [file]);
-        assert.deepEqual(targets({ rawInput: { SearchPath: "~" } }), [null]);
-        assert.deepEqual(targets({ kind: "search", rawInput: { query: "effect ts" } }), []);
+        assert.equal(targets({ rawInput: { SearchPath: "~" } }), "unknown");
+        assert.equal(targets({ rawInput: { SearchPath: root } }), "unknown");
+        assert.deepEqual(targets({ rawInput: { query: "effect ts" } }), []);
         assert.deepEqual(
           acpReadTargetsInRoot({
             cwd: null,
             root,
             extraPathKeys,
-            toolCall: { kind: "search", rawInput: { query: "effect ts" } },
+            toolCall: { rawInput: { query: "effect ts" } },
           }),
           [],
         );
         assert.deepEqual(targets({ rawInput: { path: "", SearchPath: "  " } }), []);
-        assert.deepEqual(targets({ rawInput: { SearchPath: cwd } }), [null]);
+        assert.equal(targets({ rawInput: { SearchPath: cwd } }), "unknown");
         assert.deepEqual(targets({ rawInput: { path: NodePath.join(cwd, "missing.txt") } }), []);
         assert.equal(targets({ rawInput: { SearchPath: "~other/file" } }), "unknown");
+        if (NodePath.sep === "/") {
+          assert.equal(targets({ rawInput: { path: "~/attachments\\a.txt" } }), "unknown");
+        }
 
         assert.isTrue(acpReadRequiresApprovalForUnownedAttachment({ runtimeMode: "auto", cwd }));
         assert.isTrue(

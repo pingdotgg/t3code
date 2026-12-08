@@ -138,16 +138,12 @@ export function parseAttachmentIdFromFileName(fileName: string): string | null {
   const dot = base.indexOf(".");
   if (dot <= 0 || dot !== base.lastIndexOf(".") || dot === base.length - 1) return null;
   const id = base.slice(0, dot);
-  const segment = parseThreadSegmentFromAttachmentId(id);
-  if (
-    parseAttachmentUuid(id) === null ||
-    segment === null ||
-    segment === PENDING_ATTACHMENT_THREAD_SEGMENT
-  ) {
+  const match = id.match(ATTACHMENT_ID_PATTERN);
+  if (!match || match[1]?.toLowerCase() === PENDING_ATTACHMENT_THREAD_SEGMENT) {
     return null;
   }
   const ext = base.slice(dot + 1).toLowerCase();
-  const idExt = parseAttachmentFileExtension(id);
+  const idExt = match[3]?.toLowerCase() ?? null;
   return (idExt === null ? ATTACHMENT_FILENAME_EXTENSIONS.includes(`.${ext}`) : idExt === ext)
     ? id
     : null;
