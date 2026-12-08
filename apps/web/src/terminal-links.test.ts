@@ -94,6 +94,24 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["    at main (", "file:///tmp/esm/boom.mjs:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
+    ["    at main (", "file:///tmp/esm/boom.mjs#v1:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
+    ["**", "file:///tmp/esm/boom.mjs:2:9", "**", "file:///tmp/esm/boom.mjs#L2C9"],
+    [
+      "    at main (",
+      "file:///c%3A/my%20app/boom.mjs:10:15",
+      ")",
+      "file:///c:/my%20app/boom.mjs#L10C15",
+    ],
+  ])("opens the Node ESM stack frame %s%s%s at its location", (prefix, frame, suffix, target) => {
+    const links = extractTerminalLinks(`${prefix}${frame}${suffix}`);
+    expect(links).toEqual([
+      { kind: "path", text: target, start: prefix.length, end: prefix.length + frame.length },
+    ]);
+    expect(resolveTerminalLinkTarget(links[0]?.text ?? "", "/repo")).toBe(target);
+  });
+
+  it.each([
     "src/app/[id]/page.tsx:3:10",
     "node_modules/.pnpm/react@18.3.1/node_modules/react/index.js:12:5",
     "main.c:1:25",

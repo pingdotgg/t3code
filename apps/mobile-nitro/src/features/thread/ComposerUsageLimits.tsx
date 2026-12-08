@@ -158,7 +158,13 @@ function AccountLimits(props: {
         </Text>
         {instanceLabel !== driverLabel ? <InstanceLabel value={instanceLabel} /> : null}
         {account.plan ? (
-          <Text fontSize={14} color={theme.secondary} numberOfLines={1} layout={{ flexShrink: 1 }}>
+          <Text
+            fontSize={14}
+            color={theme.secondary}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flexShrink: 1 }}
+          >
             {`· ${account.plan}`}
           </Text>
         ) : null}
@@ -194,7 +200,7 @@ function InstanceLabel(props: { readonly value: string }) {
   const theme = useTheme();
   const [revealed, setRevealed] = useState(false);
   const label = (
-    <Text fontSize={12} color={theme.tertiary} numberOfLines={1}>
+    <Text fontSize={12} color={theme.tertiary} numberOfLines={1} iosRenderer="label">
       {`· ${!props.value.includes("@") || revealed ? props.value : "••••••@••••••"}`}
     </Text>
   );
