@@ -13824,7 +13824,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -15404,7 +15414,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15433,10 +15450,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16136,7 +16167,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -18053,7 +18093,6 @@
   "fc15ae821dce55c3": "Läuft in diesem Checkout oder seinem Worktree, optional mit Tastenkürzel.",
   "35d8256c1b3e02ba": "Hinzufügen",
   "ad1f1aefc728e522": "Unterschiedliche Aktionen in den Checkouts",
-  "05cca2c86b13b183": "Grenze die Auswahl oben auf einen Checkout ein, um dessen Liste zu bearbeiten. Eine hier hinzugefügte Aktion wird jedem ausgewählten Checkout hinzugefügt.",
   "90e03ca401b2b7cc": "t3.json ist ungültig",
   "29095c755b4a1320": "In diesem Checkout gibt es eine t3.json, die sich nicht parsen lässt, daher werden alle darin deklarierten Aktionen und Symbole ignoriert. Prüfe die JSON-Syntax und die Symbolwerte.",
   "df4cf566c6d08a4b": "Skripte importieren",
@@ -23859,8 +23898,21 @@
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
@@ -23884,11 +23936,21 @@
     " in den Versionskontrolle-Einstellungen."
   ],
   "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " das Standardkonto."
   ],
   "4e1b110c75783939": "Überschreibung entfernen",
@@ -24034,5 +24096,56 @@
   "c92bbabf1eecd3d7": "Beitrittsanfragen für T3 Connect",
   "af82430ae1f4707a": "Benachrichtigen, wenn eine Maschine beitreten möchte. Wenn du die Benachrichtigung schließt oder die Anfrage ablehnst, erhältst du 24 Stunden lang keine neuen Benachrichtigungen.",
   "01a419e11bbdf6df": "Maschine hinzufügen",
-  "db97f5806fa2df30": "Gemeldeter Name"
+  "db97f5806fa2df30": "Gemeldeter Name",
+  "f0e9487f0e42afb6": "Aktionen stimmen in allen Checkouts überein",
+  "0540f0fe7357a535": "Wähle oben einen Checkout, um seine Aktionen und Tastenkürzel zu bearbeiten. Eine hier hinzugefügte Aktion wird jedem ausgewählten Checkout hinzugefügt.",
+  "7d1f84713d93249b": "Aktionen zwischen Umgebungen kopieren",
+  "81c1d42b51ac9c21": "Wähle einen Quell-Checkout, um die Aktionslisten dieses Projekts in den anderen verbundenen Umgebungen zu ersetzen.",
+  "12734e117bf25210": "Aktionen synchronisieren",
+  "78ee2949b3f9e682": "Aktionen synchronisiert",
+  "73bca2b2043edc9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Aktion"],
+        "other": [["count"], " Aktionen"]
+      }
+    ],
+    " in ",
+    [
+      "checkouts",
+      "plural",
+      {
+        "one": [["checkouts"], " Checkout"],
+        "other": [["checkouts"], " Checkouts"]
+      }
+    ],
+    " kopiert."
+  ],
+  "57aee58edc5da4b1": "Checkout auswählen",
+  "576fd60086df6332": "Dieser Checkout hat keine Aktionen. Die Synchronisierung leert die Ziellisten.",
+  "c08cd8b7e551c15f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Aktion"],
+        "other": [["count"], " Aktionen"]
+      }
+    ],
+    ": ",
+    ["names"]
+  ],
+  "eda263afd955f1e6": [["checkout"], " (offline, übersprungen)"],
+  "f7e67a782bdb8b1b": [["checkout"], " (keine Berechtigung zum Bearbeiten von Aktionen)"],
+  "0eb752742620a001": "Kopiere Aktionen einmalig in die Checkouts dieses Projekts in anderen verbundenen Umgebungen. Deren Aktionslisten werden ersetzt. Tastenkürzel werden nicht kopiert.",
+  "0d524ab8acf497c7": "Kopieren von",
+  "d98471210aa76a8b": "Kopieren nach",
+  "90c192ce947a92b1": "Verbinde eine weitere Umgebung mit diesem Projekt, um seine Aktionen zu synchronisieren.",
+  "dac5a3488e43a6ba": [
+    "Aktionen wurden bereits in ",
+    ["checkouts"],
+    " gespeichert. Versuche es erneut, um den Vorgang abzuschließen."
+  ]
 }
