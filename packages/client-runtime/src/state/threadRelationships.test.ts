@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
   deriveThreadRelationshipGraph,
   immediateThreadRelationships,
+  isParentThreadRelationship,
   isSpawnedChildLineage,
   orderWebThreadLineageRows,
   resolveMergeBackTargetThreadId,
@@ -91,6 +92,86 @@ describe("thread relationships", () => {
       expect(resolveMergeBackTargetThreadId(projection)).toBe(
         relationshipToParent === "fork" ? parent : null,
       );
+    },
+  );
+
+  it.each([
+    { links: "both", reverse: false, activityRunStatus: "running", expectedStatus: "running" },
+    { links: "both", reverse: true, activityRunStatus: null, expectedStatus: "completed" },
+    { links: "from", reverse: true, activityRunStatus: null, expectedStatus: "completed" },
+    { links: "to", reverse: false, activityRunStatus: "running", expectedStatus: "running" },
+  ] as const)(
+    "derives one directional handoff from $links metadata (reversed: $reverse)",
+    ({ links, reverse, activityRunStatus, expectedStatus }) => {
+      const environmentId = EnvironmentId.make("local");
+      const sourceId = ThreadId.make("source");
+      const targetId = ThreadId.make("target");
+      const source = {
+        id: sourceId,
+        lineage: { parentThreadId: null },
+        status: "idle",
+        ...(links === "from"
+          ? {}
+          : { handedOffTo: { environmentId, threadId: targetId, title: "Target" } }),
+      };
+      const target = {
+        id: targetId,
+        lineage: { parentThreadId: null },
+        status: "completed",
+        activityRunStatus,
+        ...(links === "to"
+          ? {}
+          : {
+              handedOffFrom: {
+                environmentId,
+                threadId: sourceId,
+                title: "Source",
+                file: "/handoffs/source.md",
+              },
+            }),
+      };
+      const graph = deriveThreadRelationshipGraph({
+        threads: (reverse ? [target, source] : [source, target]) as never,
+        projection: null,
+      });
+      expect(graph.edges).toEqual([
+        {
+          sourceThreadId: sourceId,
+          targetThreadId: targetId,
+          kind: "handoff",
+          status: expectedStatus,
+        },
+      ]);
+      expect(isParentThreadRelationship(graph.edges[0]!, targetId)).toBe(false);
+    },
+  );
+
+  it.each(["absent", "remote", "unlinked"] as const)(
+    "derives no local handoff edge when both links are %s",
+    (links) => {
+      const environmentId = EnvironmentId.make("local");
+      const remote = EnvironmentId.make("remote");
+      const id = ThreadId.make("current");
+      const otherId = ThreadId.make("other");
+      const link = {
+        environmentId: links === "remote" ? remote : environmentId,
+        threadId: otherId,
+        title: "Other thread",
+      };
+      const current = {
+        id,
+        lineage: { parentThreadId: null },
+        ...(links === "unlinked"
+          ? {}
+          : { handedOffFrom: { ...link, file: "/handoffs/other.md" }, handedOffTo: link }),
+      };
+      const other = { id: otherId, lineage: { parentThreadId: null } };
+      const graph = deriveThreadRelationshipGraph({
+        threads: (links === "absent" ? [current] : [current, other]) as never,
+        projection: null,
+        ...(links === "remote" ? { environmentId } : {}),
+      });
+      expect(graph.edges).toEqual([]);
     },
   );
 

@@ -4,11 +4,13 @@ import * as Schema from "effect/Schema";
 import {
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
+  OrchestratorMcpThreadFreshHandoffInput,
   OrchestratorMcpThreadWaitResult,
 } from "./orchestratorMcp.ts";
 
 const decodeDelegateTaskInput = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskInput);
 const decodeDelegateTaskResult = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskResult);
+const decodeFreshHandoffInput = Schema.decodeUnknownSync(OrchestratorMcpThreadFreshHandoffInput);
 const decodeThreadWaitResult = Schema.decodeUnknownSync(OrchestratorMcpThreadWaitResult);
 
 const linkedTaskResult = {
@@ -153,5 +155,23 @@ describe("orchestrator MCP contracts", () => {
         next,
       }).next,
     ).toBe(next);
+  });
+
+  it.each([
+    { name: "empty", input: { file: "" } },
+    { name: "blank", input: { file: " \t " } },
+    { name: "missing", input: {} },
+    { name: "numeric", input: { file: 42 } },
+    { name: "null", input: { file: null } },
+    { name: "overlong", input: { file: "a".repeat(4097) } },
+  ])("rejects a fresh-handoff request when the file path is $name", ({ input }) => {
+    expect(() => decodeFreshHandoffInput(input)).toThrow();
+  });
+
+  it.each([
+    { length: 1, file: "a" },
+    { length: 4096, file: "a".repeat(4096) },
+  ])("decodes a fresh-handoff file path of length $length", ({ file }) => {
+    expect(decodeFreshHandoffInput({ file })).toStrictEqual({ file });
   });
 });

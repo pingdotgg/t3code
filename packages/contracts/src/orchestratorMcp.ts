@@ -39,6 +39,8 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
+  OrchestrationV2HandedOffFrom,
+  OrchestrationV2HandoffLink,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
 } from "./orchestrationV2.ts";
@@ -475,6 +477,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   /** The linked environment's thread that delegated this one; absent otherwise. */
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  handedOffFrom: Schema.optional(OrchestrationV2HandedOffFrom),
+  handedOffTo: Schema.optional(OrchestrationV2HandoffLink),
   itemCount: NonNegativeInt,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -534,6 +538,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   /** The linked environment's thread that delegated this one; absent otherwise. */
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  handedOffFrom: Schema.optional(OrchestrationV2HandedOffFrom),
+  handedOffTo: Schema.optional(OrchestrationV2HandoffLink),
   runCount: NonNegativeInt,
   itemCount: NonNegativeInt,
   pendingRequestCount: NonNegativeInt,
@@ -821,6 +827,39 @@ export const OrchestratorMcpThreadHandoffResult = Schema.Struct({
   message: Schema.String,
 });
 export type OrchestratorMcpThreadHandoffResult = typeof OrchestratorMcpThreadHandoffResult.Type;
+
+export const OrchestratorMcpThreadFreshHandoffInput = Schema.Struct({
+  file: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)).annotate({
+    description:
+      "Path of the handoff file you wrote: absolute, or relative to the thread's checkout.",
+  }),
+  threadId: Schema.optional(
+    ThreadId.annotate({ description: "Thread handing off; omit for this thread." }),
+  ),
+  title: Schema.optional(OrchestratorMcpTitle),
+  targetEnvironmentId: Schema.optional(
+    EnvironmentId.annotate({
+      description: "A linked environment to continue on; omit for this machine.",
+    }),
+  ),
+  targetProjectId: Schema.optional(
+    ProjectId.annotate({
+      description: "That environment's project; omit for the one with this thread's repository.",
+    }),
+  ),
+});
+export type OrchestratorMcpThreadFreshHandoffInput =
+  typeof OrchestratorMcpThreadFreshHandoffInput.Type;
+
+export const OrchestratorMcpThreadFreshHandoffResult = Schema.Struct({
+  threadId: ThreadId,
+  environmentId: EnvironmentId,
+  link: Schema.optional(Schema.String),
+  title: Schema.String,
+  message: Schema.String,
+});
+export type OrchestratorMcpThreadFreshHandoffResult =
+  typeof OrchestratorMcpThreadFreshHandoffResult.Type;
 
 export const OrchestratorMcpEnvironmentLink = Schema.Struct({
   environmentId: EnvironmentId,

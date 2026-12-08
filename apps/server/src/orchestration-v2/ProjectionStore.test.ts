@@ -2861,6 +2861,74 @@ it.effect("SQL projection keeps background thread updates out of updatedAt", () 
   backgroundThreadUpdatesKeepTimestamp.pipe(Effect.provide(layerTest)),
 );
 
+it.effect("exposes both handoff links in shell and awareness snapshots", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const createdAt = yield* DateTime.now;
+    const updatedAt = DateTime.add(createdAt, { seconds: 1 });
+    const id = ThreadId.make("thread:handoff-projection");
+    const handedOffFrom = {
+      environmentId: EnvironmentId.make("environment:source"),
+      threadId: ThreadId.make("thread:source"),
+      title: "Source thread",
+      file: "/tmp/handoffs/source.md",
+    };
+    const handedOffTo = {
+      environmentId: EnvironmentId.make("environment:target"),
+      threadId: ThreadId.make("thread:target"),
+      title: "Target thread",
+    };
+    const thread = {
+      id,
+      createdBy: "agent",
+      creationSource: "server",
+      projectId: ProjectId.make("project:handoff-projection"),
+      title: "Fresh thread",
+      providerInstanceId,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+      forkedFrom: null,
+      createdAt,
+      updatedAt: createdAt,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    } as const;
+    yield* store.apply({
+      id: EventId.make("event:handoff-projection:created"),
+      type: "thread.created",
+      threadId: id,
+      occurredAt: createdAt,
+      payload: { ...thread, handedOffFrom },
+    });
+    yield* store.apply({
+      id: EventId.make("event:handoff-projection:recorded"),
+      type: "thread.metadata-updated",
+      threadId: id,
+      occurredAt: updatedAt,
+      payload: { ...thread, handedOffFrom, handedOffTo, updatedAt },
+    });
+
+    const [listed] = (yield* store.getShellSnapshot()).threads;
+    const [aware] = (yield* store.getAgentAwarenessSnapshot(id)).threads;
+    const projected = ProjectionStore.threadShellFromProjection(
+      yield* store.getThreadProjection(id),
+    );
+    for (const shell of [listed, aware, projected]) {
+      assert.equal(shell?.id, id);
+      assert.deepPropertyVal(shell, "handedOffFrom", handedOffFrom);
+      assert.deepPropertyVal(shell, "handedOffTo", handedOffTo);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("awareness snapshots leave a linked environment's finished task to its parent", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

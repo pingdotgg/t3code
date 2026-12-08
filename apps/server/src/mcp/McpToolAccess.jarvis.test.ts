@@ -313,6 +313,7 @@ it.effect.each([
     { environmentId: linkedEnvironment, continuationPrompt: "Continue" },
     scope,
   ],
+  ["t3_thread_fresh_handoff", { file: "/tmp/handoff.md" }, scope],
   [
     "t3_thread_import",
     {

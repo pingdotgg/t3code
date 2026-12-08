@@ -5,6 +5,7 @@ import { assert, describe, expect, it } from "vite-plus/test";
 
 import {
   detectComposerTrigger,
+  parseHandoffCommand,
   parseSideChatCommand,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
@@ -233,5 +234,32 @@ describe("parseSideChatCommand", () => {
     expect(parseSideChatCommand("/sidebar")).toBeNull();
     expect(parseSideChatCommand("/btwx")).toBeNull();
     expect(parseSideChatCommand("ask /side later")).toBeNull();
+  });
+});
+
+describe("parseHandoffCommand", () => {
+  it.each([
+    { text: "/handoff", note: "", regression: "requires a note" },
+    { text: "/handoff \t\n", note: "", regression: "requires non-whitespace after the command" },
+    { text: "/handoff  finish the tests", note: "finish the tests", regression: "drops the note" },
+    { text: "  /handoff x \t", note: "x", regression: "leaves surrounding whitespace" },
+    { text: "/HaNdOfF", note: "", regression: "requires lowercase" },
+    { text: "/handoff\tfirst\nsecond", note: "first\nsecond", regression: "drops the second line" },
+    { text: "/handoff\nnext", note: "next", regression: "requires a space before the note" },
+  ])("parses $text (regression: parser $regression)", ({ text, note }) => {
+    expect(parseHandoffCommand(text)).toEqual({ note });
+  });
+
+  it.each([
+    { text: "/handoffs", regression: "accepts a command prefix" },
+    { text: "/handoffs finish the tests", regression: "accepts a longer command with a note" },
+    { text: "please /handoff", regression: "looks for a command at the end" },
+    { text: "please /handoff finish the tests", regression: "looks for a command anywhere" },
+    { text: "/handoff:next", regression: "accepts punctuation as a separator" },
+    { text: "handoff", regression: "makes the slash optional" },
+    { text: "", regression: "accepts an empty message" },
+    { text: " \t\n", regression: "accepts a whitespace-only message" },
+  ])("rejects $text (regression: parser $regression)", ({ text }) => {
+    expect(parseHandoffCommand(text)).toBeNull();
   });
 });

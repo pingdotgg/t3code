@@ -7,6 +7,7 @@ import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
+import { freshHandoff } from "../../threadFreshHandoff.ts";
 import { readCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -235,6 +236,14 @@ const handlers = {
             proposed.label === undefined ? "" : ` to ${proposed.label}`
           } in a card. End your turn: the thread moves if they accept and stays here if they decline. Do not ask again.`,
         };
+      }),
+  ),
+  t3_thread_fresh_handoff: McpToolAccess.writesThreads(
+    (input) => (input.threadId === undefined ? [] : [input.threadId]),
+    (input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        return yield* freshHandoff(scope, input);
       }),
   ),
   t3_environment_links: McpToolAccess.reads(() =>

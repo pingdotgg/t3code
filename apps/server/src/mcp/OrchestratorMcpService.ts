@@ -1042,6 +1042,8 @@ function listItemFromShell(
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
+    ...(shell.handedOffFrom == null ? {} : { handedOffFrom: shell.handedOffFrom }),
+    ...(shell.handedOffTo == null ? {} : { handedOffTo: shell.handedOffTo }),
     itemCount: shell.visibleItemCount,
     createdAt: DateTime.formatIso(shell.createdAt),
     updatedAt: DateTime.formatIso(shell.updatedAt),
@@ -1109,6 +1111,12 @@ function threadDetail(
     ...(projection.thread.delegatedFrom == null
       ? {}
       : { delegatedFrom: projection.thread.delegatedFrom }),
+    ...(projection.thread.handedOffFrom == null
+      ? {}
+      : { handedOffFrom: projection.thread.handedOffFrom }),
+    ...(projection.thread.handedOffTo == null
+      ? {}
+      : { handedOffTo: projection.thread.handedOffTo }),
     runCount,
     itemCount,
     pendingRequestCount: projection.runtimeRequests.filter(

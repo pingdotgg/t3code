@@ -183,3 +183,9 @@ export function parseSideChatCommand(text: string): { prompt: string } | null {
   const match = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/i.exec(text.trim());
   return match ? { prompt: match[1]?.trim() ?? "" } : null;
 }
+
+/** `/handoff [note]` as the whole message. */
+export function parseHandoffCommand(text: string): { note: string } | null {
+  const match = /^\/handoff(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  return match ? { note: match[1]?.trim() ?? "" } : null;
+}

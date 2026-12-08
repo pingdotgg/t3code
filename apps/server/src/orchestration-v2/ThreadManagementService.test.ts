@@ -44,7 +44,7 @@ import {
   WorktreeRecreateError,
 } from "../workspace/restoreMissingWorktree.ts";
 
-it("stamps authoritative provenance on commands that create threads or messages", () => {
+it.each([true, false])("stamps creation provenance (handoff: %s)", (hasHandoff) => {
   const command: OrchestrationV2Command = {
     type: "thread.create",
     createdBy: "agent",
@@ -68,6 +68,16 @@ it("stamps authoritative provenance on commands that create threads or messages"
       threadId: ThreadId.make("thread:elsewhere"),
       title: "Somewhere else",
     },
+    ...(hasHandoff
+      ? {
+          handedOffFrom: {
+            environmentId: EnvironmentId.make("environment:elsewhere"),
+            threadId: ThreadId.make("thread:elsewhere"),
+            title: "Somewhere else",
+            file: "/tmp/handoffs/forged.md",
+          },
+        }
+      : {}),
     // A client's message goes through intake; only the server folds one into the creation.
     initialMessage: {
       messageId: MessageId.make("message:thread-management:forged"),
@@ -88,11 +98,15 @@ it("stamps authoritative provenance on commands that create threads or messages"
     creationSource: "web",
   });
   expect(stamped).toMatchObject({
+    type: "thread.create",
+    threadId: ThreadId.make("thread:thread-management:create"),
+    title: "Thread management",
     createdBy: "user",
     creationSource: "web",
   });
   expect(stamped).not.toHaveProperty("linkOrigin");
   expect(stamped).not.toHaveProperty("delegatedFrom");
+  expect(stamped).not.toHaveProperty("handedOffFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
 });

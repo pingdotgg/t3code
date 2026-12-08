@@ -538,9 +538,21 @@ it.effect("leaves delegated tasks and workflow agent steps out of the top-level 
   return Effect.gen(function* () {
     const launches = yield* ThreadLaunch.ThreadLaunchService;
     const threads = yield* ThreadManagement.ThreadManagementService;
-    yield* launches.launch(
-      launchInput({ command: "command:top-level", thread: "thread:top-level" }),
-    );
+    const handedOffFrom = {
+      environmentId: EnvironmentId.make("environment:local"),
+      threadId: ThreadId.make("thread:handoff-source"),
+      title: "Handoff source",
+      file: "/tmp/handoffs/source.md",
+    };
+    const handoffLaunch = {
+      ...launchInput({ command: "command:top-level", thread: "thread:top-level" }),
+      handedOffFrom,
+    };
+    const launched = yield* launches.launch(handoffLaunch);
+    const retried = yield* launches.launch(handoffLaunch);
+    assert.equal(retried.threadId, launched.threadId);
+    const shell = yield* threads.getThreadShell(launched.threadId);
+    assert.deepEqual(shell?.handedOffFrom, handedOffFrom);
     const delegated = yield* launches.launch({
       ...launchInput({ command: "command:delegated", thread: "thread:delegated" }),
       createdBy: "agent",

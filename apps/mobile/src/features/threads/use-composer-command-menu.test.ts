@@ -105,6 +105,22 @@ describe("mobile slash commands", () => {
     expect(build(false)).toEqual(["pcmd:clear"]);
     expect(build(true, false)).toEqual([]);
   });
+
+  it("offers /handoff only in a thread and only at the message start", () => {
+    const build = (hasThread: boolean, atMessageStart = true) =>
+      buildComposerSlashCommandItems({
+        query: "hand",
+        atMessageStart,
+        hasThread,
+        selectedProviderStatus: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          slashCommands: [],
+        },
+      }).map((item) => item.id);
+    expect(build(true)).toEqual(["cmd:handoff"]);
+    expect(build(false)).toEqual([]);
+    expect(build(true, false)).toEqual([]);
+  });
 });
 
 describe("mobile model mentions", () => {

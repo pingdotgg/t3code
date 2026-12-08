@@ -44,6 +44,7 @@ RuCode is an open-source control plane for coding agents. It gives the coding ag
 ### Everyday workflow
 
 - [Working with threads](./thread-sidebar.md) — Starting threads, scratch threads, pinning, settling, snoozing, archiving, and side chats.
+- [Hand off to a fresh thread](./thread-handoff.md) — Carry work into a new thread using a handoff file.
 - [Messages and context](./composer.md) — Composer formatting, attachments, queueing/steering, `@` threads/models, `#` PRs, `/goal`, stash, and rewind.
 - [Notes](./notes.md) — Capturing quick notes, working through the daily list on the Notes page, and finishing linked notes when you settle a thread.
 - [Permission modes](./permission-modes.md) — Supervised, Auto-accept edits, Auto, Full access, push-hook prompts, and provider differences.

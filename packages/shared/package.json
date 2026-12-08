@@ -311,6 +311,10 @@
       "types": "./src/composerTrigger.ts",
       "import": "./src/composerTrigger.ts"
     },
+    "./threadHandoff": {
+      "types": "./src/threadHandoff.ts",
+      "import": "./src/threadHandoff.ts"
+    },
     "./triagePrompt": {
       "types": "./src/triagePrompt.ts",
       "import": "./src/triagePrompt.ts"

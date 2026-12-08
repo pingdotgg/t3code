@@ -1,6 +1,7 @@
 import {
   NonNegativeInt,
   OrchestratorMcpFailure,
+  OrchestratorMcpThreadFreshHandoffResult,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
@@ -986,6 +987,7 @@ const threadArgument = Argument.String("thread").pipe(Argument.withDescription("
 
 const decodeThreadIdValue = Schema.decodeUnknownEffect(ThreadId);
 const decodeTitle = Schema.decodeUnknownEffect(TrimmedNonEmptyString);
+const decodeProjectId = Schema.decodeEffect(ProjectId);
 const decodeThreadId = (value: string) =>
   decodeThreadIdValue(value.trim()).pipe(
     Effect.mapError(() => new ThreadUsageError({ detail: `'${value}' is not a thread id.` })),
@@ -1233,6 +1235,88 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+const threadHandoffCommand = Command.make("handoff", {
+  ...projectLocationFlags,
+  file: Flag.String("file").pipe(
+    Flag.withDescription("The handoff file the thread's agent wrote. Relative to this directory."),
+  ),
+  thread: Flag.String("thread").pipe(
+    Flag.withDescription("Thread handing off. Defaults to $T3CODE_THREAD_ID."),
+    Flag.optional,
+  ),
+  environment: Flag.String("environment").pipe(
+    Flag.withDescription(
+      "A linked environment to start the fresh thread on. Defaults to this one.",
+    ),
+    Flag.optional,
+  ),
+  project: Flag.String("project").pipe(
+    Flag.withDescription(
+      "The project on --environment to start in. Defaults to the one with this thread's repository.",
+    ),
+    Flag.optional,
+  ),
+  title: Flag.String("title").pipe(
+    Flag.withDescription("The fresh thread's title. Defaults to the source's title with (cont.)."),
+    Flag.optional,
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Start a fresh thread from a handoff file and link it to the thread that wrote it. The thread defaults to $T3CODE_THREAD_ID. Exits 3 when no RuCode server is running.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const named = Option.getOrUndefined(flags.thread)?.trim() || undefined;
+      const inherited = (yield* HostProcess.Environment).T3CODE_THREAD_ID?.trim() || undefined;
+      const thread = named ?? inherited;
+      if (thread === undefined) {
+        return yield* new ThreadUsageError({
+          detail: "Pass --thread: T3CODE_THREAD_ID is not set, so there is no thread to hand off.",
+        });
+      }
+      const threadId = yield* decodeThreadId(thread);
+      const path = yield* Path.Path;
+      const file = path.resolve(
+        yield* HostProcess.WorkingDirectory,
+        yield* expandHomePath(flags.file),
+      );
+      const title = Option.isNone(flags.title)
+        ? undefined
+        : yield* decodeTitle(flags.title.value).pipe(
+            Effect.mapError(() => new ThreadUsageError({ detail: "The title is empty." })),
+          );
+      const environment = Option.getOrUndefined(flags.environment)?.trim() || undefined;
+      const projectValue = Option.getOrUndefined(flags.project)?.trim() || undefined;
+      const targetProjectId =
+        projectValue === undefined
+          ? undefined
+          : yield* decodeProjectId(projectValue).pipe(
+              Effect.mapError(
+                () => new ThreadUsageError({ detail: `'${projectValue}' is not a project id.` }),
+              ),
+            );
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.handoff")(function* (tools) {
+          const started = yield* tools.call(
+            "t3_thread_fresh_handoff",
+            {
+              threadId,
+              file,
+              ...(title === undefined ? {} : { title }),
+              ...(environment === undefined ? {} : { targetEnvironmentId: environment }),
+              ...(targetProjectId === undefined ? {} : { targetProjectId }),
+            },
+            OrchestratorMcpThreadFreshHandoffResult,
+          );
+          yield* flags.json ? printJson(started) : Console.log(started.threadId);
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1240,5 +1324,6 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadHandoffCommand,
   ]),
 );

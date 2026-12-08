@@ -131,3 +131,5 @@ A supervisor's question is shown on its card and its line, but it doesn't add th
 ## Pairs started elsewhere
 
 A pair started from a terminal still runs in tmux, the terminal session manager, rather than in RuCode's own process. On the phone, a pair's seats appear as ordinary threads in your list. The phone has no pair card, so use a computer to start, control or settle a pair.
+
+Pair seats keep resetting their agent sessions in place, and an ad hoc driver handover can use [`t3 thread handoff`](./thread-handoff.md#for-scripts-dp-and-dispatch).

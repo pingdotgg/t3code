@@ -2,7 +2,12 @@ import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  parseHandoffCommand,
+  parseSideChatCommand,
+} from "@t3tools/shared/composerTrigger";
+import { freshHandoffRequestPrompt } from "@t3tools/shared/threadHandoff";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
@@ -1101,8 +1106,18 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
-    // Read once: an arm made while this send is in flight belongs to the next message.
-    const freshArm = freshSessionAvailable ? readFreshSessionArm(routeThreadKey) : undefined;
+    const handoffCommand =
+      isServerThread &&
+      activeMessageCount > 0 &&
+      composerHoldsOnlyText &&
+      !draftHasNonPromptContent(composerDraftTarget)
+        ? parseHandoffCommand(promptAtSend)
+        : null;
+    // A handoff needs the current session's context. An arm belongs to the next regular message.
+    const freshArm =
+      freshSessionAvailable && handoffCommand === null
+        ? readFreshSessionArm(routeThreadKey)
+        : undefined;
     if (!hasSendableContent) {
       if (expiredTerminalContextCount > 0) {
         const toastCopy = buildExpiredTerminalContextToastCopy(
@@ -1133,7 +1148,8 @@ export function useComposerSend(input: ComposerSendInput) {
     const sendNotes = draftNotesIn(composerDraftTarget, promptForSend);
     const sendSnapshot = {
       ...snapshotComposerSend({
-        prompt: promptForSend,
+        prompt:
+          handoffCommand === null ? promptForSend : freshHandoffRequestPrompt(handoffCommand.note),
         images: composerImages,
         files: composerFiles,
         terminalContexts: composerTerminalContexts,

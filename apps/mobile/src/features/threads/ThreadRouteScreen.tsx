@@ -597,15 +597,32 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
+  const handedOffFrom = selectedThread?.handedOffFrom ?? null;
+  const handedOffTo = selectedThread?.handedOffTo ?? null;
+  const handedOffFromThread = useThreadShell(
+    handedOffFrom === null
+      ? null
+      : scopeThreadRef(handedOffFrom.environmentId, handedOffFrom.threadId),
+  );
+  const handedOffToThread = useThreadShell(
+    handedOffTo === null ? null : scopeThreadRef(handedOffTo.environmentId, handedOffTo.threadId),
+  );
   const headerSubtitle = [
     selectedThreadProject?.title ?? null,
     selectedEnvironmentConnection?.environmentLabel ?? null,
     // A linked environment's delegated task names its parent; other linked work its origin.
     delegatedFrom !== null
       ? gt("Subagent of {title}", { title: delegatedFromThread?.title ?? delegatedFrom.title })
-      : selectedThread?.linkOrigin
-        ? gt("From {origin}", { origin: selectedThread.linkOrigin.label })
-        : null,
+      : handedOffFrom !== null
+        ? gt("Handed off from {title}", {
+            title: handedOffFromThread?.title ?? handedOffFrom.title,
+          })
+        : selectedThread?.linkOrigin
+          ? gt("From {origin}", { origin: selectedThread.linkOrigin.label })
+          : null,
+    handedOffTo !== null
+      ? gt("Handed off to {title}", { title: handedOffToThread?.title ?? handedOffTo.title })
+      : null,
   ]
     .filter(Boolean)
     .join(" · ");

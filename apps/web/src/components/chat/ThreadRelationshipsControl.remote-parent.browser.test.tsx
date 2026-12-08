@@ -24,6 +24,13 @@ const child = {
     title: "Parent",
   },
 } as Partial<OrchestrationV2ThreadShell> as OrchestrationV2ThreadShell;
+const handoffThreadId = ThreadId.make("handoff-thread");
+const handoff = {
+  ...child,
+  id: handoffThreadId,
+  delegatedFrom: undefined,
+  handedOffTo: child.delegatedFrom!,
+};
 
 vi.mock(import("../../state/orchestration"), async (original) => {
   const Effect = await import("effect/Effect");
@@ -46,7 +53,9 @@ vi.mock(import("../../state/orchestration"), async (original) => {
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useThreadProjection: () => null,
-  useThreadRelationshipShells: () => [child],
+  useThreadRelationshipShells: (ref: { threadId: ThreadId }) => [
+    ref.threadId === handoffThreadId ? handoff : child,
+  ],
   // The parent is absent from this client's shell, as for a parent never loaded here.
   useQuietThreadShell: () => null,
 }));
@@ -115,6 +124,29 @@ it("opens a remote parent this client has not loaded", async () => {
   await parentRow(screen).click();
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(parentPath));
   expect(toast).not.toHaveBeenCalled();
+});
+
+it("opens a linked handoff destination by its environment and thread ID", async () => {
+  read.mockReset();
+  read.mockResolvedValueOnce(live);
+  toast.mockReset();
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={childEnvironmentId}
+      threadId={handoffThreadId}
+      showLineage
+      showSideChats={false}
+    />,
+    { router: `/${childEnvironmentId}/${handoffThreadId}` },
+  );
+  const row = parentRow(screen);
+  await expect.element(row.getByText("Handed off to", { exact: true })).toBeVisible();
+  await row.click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(parentPath));
+  expect(read).toHaveBeenCalledWith({
+    environmentId: parentEnvironmentId,
+    input: { threadIds: ["parent-thread"] },
+  });
 });
 
 it("leaves the user where they went when the parent read answers late", async () => {

@@ -159,9 +159,19 @@ export function buildComposerSlashCommandItems(
       description: resolve(msg("Start a fresh session")),
     });
   }
+  if (input.hasThread && "handoff".includes(query)) {
+    items.push({
+      id: "cmd:handoff",
+      type: "slash-command",
+      command: "handoff",
+      label: "/handoff",
+      description: resolve(msg("Hand this work off to a fresh thread")),
+    });
+  }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
     if (!command.name.toLowerCase().includes(query)) continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
+    if (command.name === "handoff" && input.hasThread) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
       continue;

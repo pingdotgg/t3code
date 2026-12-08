@@ -92,6 +92,9 @@ import {
 } from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
+import * as ServerConfig from "../../apps/server/src/config.ts";
+import * as ThreadLaunch from "../../apps/server/src/orchestration-v2/ThreadLaunchService.ts";
+import * as Project from "../../apps/server/src/project/ProjectService.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
@@ -1144,7 +1147,17 @@ export const withBackgroundWait = Effect.fn("evaluateMcpToolUse.withBackgroundWa
 ) {
   const running = sample.testCase.setup.world?.backgroundTasks;
   if (running === undefined) return;
-  const backgroundWait = yield* makeBackgroundWait(running);
+  const backgroundWait = yield* makeBackgroundWait(running).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.mock(Project.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-evals-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
   sample.backgroundWait = backgroundWait;
   for (const call of (sample.testCase.setup.priorTurns ?? []).flatMap((t) => t.toolCalls ?? [])) {
     if (call.result !== "default" || call.tool !== "t3_background_wait") continue;

@@ -33,7 +33,7 @@ import {
   isProviderNativeSubagentThread,
   NodeId,
   type EnvironmentId,
-  type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2HandoffLink,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
@@ -233,6 +233,7 @@ function relationshipHint(
   resolve: MessageResolver,
 ) {
   if (sideChat) return resolve(msg("Open side chat"));
+  if (edge.kind === "handoff") return resolve(msg("Open thread"));
   if (edge.kind === "transfer") return resolve(msg("Open context transfer in this chat"));
   if (edge.kind === "subagent") {
     return edge.sourceThreadId === currentThreadId
@@ -428,52 +429,77 @@ function RemoteSubagentRow(props: {
   );
 }
 
-/**
- * The thread on a linked environment whose agent delegated this one. It opens
- * there when this client is connected to that environment.
- */
-function DelegatedFromRow(props: {
-  readonly delegatedFrom: OrchestrationV2DelegatedFrom;
-  readonly fallbackLabel: string | undefined;
+function RelationshipRowTitle(props: {
+  readonly title: string;
+  readonly label?: string | undefined;
+}) {
+  return (
+    <span className="min-w-0 flex-1">
+      <span className="block truncate text-left text-sm font-medium leading-4 text-foreground/85">
+        {props.title}
+      </span>
+      {props.label === undefined ? null : (
+        <span className="block truncate text-left text-2xs text-muted-foreground">
+          {props.label}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function LinkedRelationshipRow(props: {
+  readonly link: OrchestrationV2HandoffLink;
+  readonly fallbackLabel?: string | undefined;
   readonly anyInstanceBadge: boolean;
+  readonly handoffLabel?: string | undefined;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
   const router = useRouter();
-  const { delegatedFrom } = props;
-  const environment = useEnvironment(delegatedFrom.environmentId);
-  const parentRef = scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
-  // The title it had at delegation, until this client sees the parent itself.
-  const parent = useQuietThreadShell(parentRef);
-  const readParent = useAtomCommand(threadTitlesRead);
+  const { link, handoffLabel } = props;
+  const environment = useEnvironment(link.environmentId);
+  const linkedRef = scopeThreadRef(link.environmentId, link.threadId);
+  const linkedThread = useQuietThreadShell(linkedRef);
+  const readLinkedThread = useAtomCommand(threadTitlesRead);
   const [opening, setOpening] = useState(false);
   const label = environment?.label ?? props.fallbackLabel;
-  const title = parent?.title ?? delegatedFrom.title;
-  // The parent may have been deleted there since delegation, and the shell can't
-  // tell a deleted parent from one this client never loaded, so ask its environment.
-  const openParent = async () => {
+  const title = linkedThread?.title ?? link.title;
+  // A missing shell does not distinguish an unloaded thread from a deleted one.
+  const openLinkedThread = async () => {
     if (opening) return;
     setOpening(true);
     const location = router.latestLocation;
-    const result = await readParent({
-      environmentId: delegatedFrom.environmentId,
-      input: { threadIds: [delegatedFrom.threadId] },
+    const result = await readLinkedThread({
+      environmentId: link.environmentId,
+      input: { threadIds: [link.threadId] },
     });
     setOpening(false);
     // The read can outlast the user's stay on this thread; a late answer must not pull them back.
     if (router.latestLocation !== location) return;
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: gt("Could not open the parent thread") });
+      toastManager.add({
+        type: "error",
+        title:
+          handoffLabel === undefined
+            ? gt("Could not open the parent thread")
+            : gt("Could not open the thread"),
+      });
       return;
     }
     // Deleted and unknown threads are absent from the titles.
-    if (result.value[delegatedFrom.threadId] === undefined) {
-      toastManager.add({ type: "info", title: gt("The parent thread was deleted") });
+    if (result.value[link.threadId] === undefined) {
+      toastManager.add({
+        type: "info",
+        title:
+          handoffLabel === undefined
+            ? gt("The parent thread was deleted")
+            : gt("The thread was deleted"),
+      });
       return;
     }
     void navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(parentRef),
+      params: buildThreadRouteParams(linkedRef),
     });
   };
   return (
@@ -489,21 +515,17 @@ function DelegatedFromRow(props: {
               aria-disabled={environment === null || undefined}
               onClick={() => {
                 if (environment === null) return;
-                void openParent();
+                void openLinkedThread();
               }}
             />
           }
         >
           <ThreadRelationshipIcon
             anyInstanceBadge={props.anyInstanceBadge}
-            fallbackIcon={CornerLeftUpIcon}
+            fallbackIcon={handoffLabel === undefined ? CornerLeftUpIcon : ArrowRightIcon}
             status={null}
           />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-left text-sm font-medium leading-4 text-foreground/85">
-              {title}
-            </span>
-          </span>
+          <RelationshipRowTitle title={title} label={handoffLabel} />
           {label ? (
             <span className="max-w-1/2 shrink-0 truncate text-2xs text-muted-foreground">
               <T>
@@ -516,20 +538,38 @@ function DelegatedFromRow(props: {
           <LineageTooltipContent
             title={title}
             hint={
-              environment === null
-                ? label
-                  ? gt("Delegated from {label}. Connect to it to open the parent thread.", {
-                      label,
-                    })
-                  : gt(
-                      "Delegated from a linked environment. Connect to it to open the parent thread.",
-                    )
-                : gt("Open parent agent on {label}", { label: environment.label })
+              handoffLabel !== undefined
+                ? environment === null
+                  ? gt("Connect to the linked environment to open this thread")
+                  : gt("Open thread on {label}", { label: environment.label })
+                : environment === null
+                  ? label
+                    ? gt("Delegated from {label}. Connect to it to open the parent thread.", {
+                        label,
+                      })
+                    : gt(
+                        "Delegated from a linked environment. Connect to it to open the parent thread.",
+                      )
+                  : gt("Open parent agent on {label}", { label: environment.label })
             }
           />
         </TooltipPopup>
       </Tooltip>
     </li>
+  );
+}
+
+function HandoffLinkRow(props: {
+  readonly link: OrchestrationV2HandoffLink;
+  readonly label: string;
+  readonly anyInstanceBadge: boolean;
+}) {
+  return (
+    <LinkedRelationshipRow
+      link={props.link}
+      handoffLabel={props.label}
+      anyInstanceBadge={props.anyInstanceBadge}
+    />
   );
 }
 
@@ -558,6 +598,18 @@ export function ThreadRelationshipsPanel(props: {
     projection?.thread ??
     relationshipShells.find((thread) => thread.id === props.threadId) ??
     archivedShells?.find((thread) => thread.id === props.threadId);
+  const handedOffFrom = currentThread?.handedOffFrom;
+  const handedOffTo = currentThread?.handedOffTo;
+  const localHandoffSource = useQuietThreadShell(
+    handedOffFrom?.environmentId === props.environmentId
+      ? scopeThreadRef(props.environmentId, handedOffFrom.threadId)
+      : null,
+  )?.source;
+  const localHandoffTarget = useQuietThreadShell(
+    handedOffTo?.environmentId === props.environmentId
+      ? scopeThreadRef(props.environmentId, handedOffTo.threadId)
+      : null,
+  )?.source;
   const parentThreadId =
     currentThread?.forkedFrom?.type === "run"
       ? currentThread.forkedFrom.threadId
@@ -623,11 +675,16 @@ export function ThreadRelationshipsPanel(props: {
   const workflowGroupsById = new Map(
     deriveWorkflowGroups(runtimeSubagents, m).map((group) => [group.workflow.id, group]),
   );
-  const shells: ReadonlyArray<OrchestrationV2ThreadShell> = [
+  const liveShells: ReadonlyArray<OrchestrationV2ThreadShell> = [
     ...relationshipShells,
-    ...(archivedShells ?? []),
+    ...(localHandoffSource === undefined ? [] : [localHandoffSource]),
+    ...(localHandoffTarget === undefined ? [] : [localHandoffTarget]),
   ];
-  const graph = deriveThreadRelationshipGraph({ threads: shells, projection });
+  const graph = deriveThreadRelationshipGraph({
+    threads: [...liveShells, ...(archivedShells ?? [])],
+    projection,
+    environmentId: props.environmentId,
+  });
   const isHiddenRelation = (threadId: ThreadId) =>
     hiddenKeys.has(threadKey({ environmentId: props.environmentId, threadId }));
   // While hiding, an unloaded parent, fork or transfer may be hidden; unloaded subagent
@@ -671,7 +728,7 @@ export function ThreadRelationshipsPanel(props: {
   const unlistedThreadIds = relationshipRows
     .filter(
       ({ threadId, edge }) =>
-        !relationshipShells.some((thread) => thread.id === threadId) &&
+        !liveShells.some((thread) => thread.id === threadId) &&
         (edge.kind !== "subagent" || !subagentsByThreadId.get(threadId)?.title),
     )
     .map(({ threadId }) => threadId);
@@ -701,6 +758,7 @@ export function ThreadRelationshipsPanel(props: {
     previous = [],
     sideChats = [],
   } = groupBy(visibleRelationships, ({ threadId, edge }) => {
+    if (edge.kind === "handoff") return "related";
     const isParent = isParentThreadRelationship(edge, props.threadId);
     if (!isParent && graph.nodes.get(threadId)?.thread?.lineage.sideChat === true)
       return "sideChats";
@@ -735,6 +793,19 @@ export function ThreadRelationshipsPanel(props: {
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
+  const handedOffFromLabel = gt("Handed off from");
+  const handedOffToLabel = gt("Handed off to");
+  const separateHandoffLinks = [
+    { link: handedOffFrom, label: handedOffFromLabel, direction: "from" },
+    { link: handedOffTo, label: handedOffToLabel, direction: "to" },
+  ].filter(
+    (row): row is typeof row & { link: OrchestrationV2HandoffLink } =>
+      row.link !== undefined &&
+      !hiddenKeys.has(threadKey(row.link)) &&
+      (row.link.environmentId !== props.environmentId ||
+        (row.direction === "to" && !graph.nodes.get(row.link.threadId)?.thread)),
+  );
+  const hasSeparateRelationships = delegatedFrom !== undefined || separateHandoffLinks.length > 0;
 
   const lineageVisible =
     props.showLineage &&
@@ -744,7 +815,7 @@ export function ThreadRelationshipsPanel(props: {
       runningCount > 0 ||
       remoteActive.length > 0 ||
       remotePrevious.length > 0 ||
-      delegatedFrom !== undefined ||
+      hasSeparateRelationships ||
       // Disconnect lives in this heading, so a thread with only side chats still shows it.
       (canDetach && sideChats.length > 0));
   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
@@ -872,13 +943,18 @@ export function ThreadRelationshipsPanel(props: {
       (isParent && threadId === parentRef?.threadId
         ? (node?.thread?.activityRunStatus ?? parentNativeStatus)
         : undefined) ?? threadRelationshipRowStatus(graph, { threadId, edge });
-    const RelationshipIcon = isParent
-      ? CornerLeftUpIcon
-      : isSubagent || edge.kind === "spawned"
-        ? BotIcon
-        : node?.thread?.lineage.sideChat === true
-          ? MessagesSquareIcon
-          : GitForkIcon;
+    const isHandoff = edge.kind === "handoff";
+    const incoming = edge.targetThreadId === props.threadId;
+    const handoffLink = isHandoff ? (incoming ? handedOffFrom : handedOffTo) : undefined;
+    const RelationshipIcon = isHandoff
+      ? ArrowRightIcon
+      : isParent
+        ? CornerLeftUpIcon
+        : isSubagent || edge.kind === "spawned"
+          ? BotIcon
+          : node?.thread?.lineage.sideChat === true
+            ? MessagesSquareIcon
+            : GitForkIcon;
 
     const projectedAgent = isSubagent && !isParent ? subagentsByThreadId.get(threadId) : undefined;
     const workflowGroup =
@@ -905,6 +981,7 @@ export function ThreadRelationshipsPanel(props: {
           : undefined) ??
         node?.thread?.title ??
         agent?.title ??
+        (handoffLink?.threadId === threadId ? handoffLink.title : undefined) ??
         threadId,
       isSubagent,
     });
@@ -922,7 +999,7 @@ export function ThreadRelationshipsPanel(props: {
       ? "group-hover:opacity-0 group-focus-within:opacity-0 pointer-coarse:opacity-0 [@media(hover:none)]:opacity-0"
       : "";
     const project = projects.find((project) => project.id === node?.thread?.projectId);
-    const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
+    const isSideChat = !isHandoff && node?.thread?.lineage.sideChat === true && !isParent;
     const hint = relationshipHint(edge, props.threadId, isSideChat, m);
     const openProps =
       isSideChat || (isSubagent && !isParent)
@@ -960,11 +1037,10 @@ export function ThreadRelationshipsPanel(props: {
           fallbackIcon={RelationshipIcon}
           status={rowStatus}
         />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-left text-sm font-medium leading-4 text-foreground/85">
-            {threadTitle}
-          </span>
-        </span>
+        <RelationshipRowTitle
+          title={threadTitle}
+          label={isHandoff ? (incoming ? handedOffFromLabel : handedOffToLabel) : undefined}
+        />
         {agent ? null : (
           <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
         )}
@@ -1134,7 +1210,7 @@ export function ThreadRelationshipsPanel(props: {
             related.length > 0 ||
             active.length > 0 ||
             remoteActive.length > 0 ||
-            delegatedFrom !== undefined
+            hasSeparateRelationships
           }
           data-thread-relationships-panel
           actions={
@@ -1163,15 +1239,25 @@ export function ThreadRelationshipsPanel(props: {
             ) : null
           }
         >
-          {delegatedFrom === undefined ? null : (
+          {hasSeparateRelationships ? (
             <ThreadLineageRowList hiddenCount={0} onShowMore={() => {}}>
-              <DelegatedFromRow
-                delegatedFrom={delegatedFrom}
-                fallbackLabel={currentThread?.linkOrigin?.label}
-                anyInstanceBadge={hasInstanceBadge(providerEntries)}
-              />
+              {delegatedFrom === undefined ? null : (
+                <LinkedRelationshipRow
+                  link={delegatedFrom}
+                  fallbackLabel={currentThread?.linkOrigin?.label}
+                  anyInstanceBadge={hasInstanceBadge(providerEntries)}
+                />
+              )}
+              {separateHandoffLinks.map(({ link, label, direction }) => (
+                <HandoffLinkRow
+                  key={direction}
+                  link={link}
+                  label={label}
+                  anyInstanceBadge={hasInstanceBadge(providerEntries)}
+                />
+              ))}
             </ThreadLineageRowList>
-          )}
+          ) : null}
           {groups.map((group) => (
             <ThreadLineageGroup key={`${scopedThreadKey(ref)}:${group.id}`} {...group}>
               {(visibleRows) =>

@@ -105,7 +105,12 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  parseHandoffCommand,
+  parseSideChatCommand,
+} from "@t3tools/shared/composerTrigger";
+import { freshHandoffRequestPrompt } from "@t3tools/shared/threadHandoff";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
@@ -870,6 +875,13 @@ export function useThreadComposerState(input: {
       }
     }
 
+    const handoffCommand =
+      beforeDispatch === undefined && attachments.length === 0 && draft.context === undefined
+        ? parseHandoffCommand(text)
+        : null;
+    const outgoingText =
+      handoffCommand === null ? text : freshHandoffRequestPrompt(handoffCommand.note);
+
     // Resolve at send time because outbox delivery may be delayed.
     // An approval redirect must steer the waiting turn instead of queueing behind it.
     const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
@@ -887,8 +899,9 @@ export function useThreadComposerState(input: {
         ? null
         : followUpAction;
 
-    // A redirect belongs to the approval it answers; the armed session waits for the next message.
-    const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
+    // A handoff needs the current session's context, so an armed fresh session waits for the next message.
+    const freshContext =
+      beforeDispatch === undefined && handoffCommand === null && isFreshSessionPending(threadKey);
     const metadata = makeQueuedMessageMetadata();
     // A fresh session drops the context a compaction would summarize. Only a send the notice
     // announced compacts, since the notice's minute clock can trail the exact deadline.
@@ -897,7 +910,7 @@ export function useThreadComposerState(input: {
       !freshContext &&
       followUpDispatchMode === null &&
       appAtomRegistry.get(fullHistoryThreadKeysAtom)[threadKey] !== true &&
-      resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
+      resumeCompactionTokens(modelSelection, outgoingText, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
@@ -906,7 +919,7 @@ export function useThreadComposerState(input: {
       threadId: selectedThreadShell.id,
       messageId,
       commandId: CommandId.make(metadata.commandId),
-      text,
+      text: outgoingText,
       attachments,
       context: draft.context,
       modelSelection,
