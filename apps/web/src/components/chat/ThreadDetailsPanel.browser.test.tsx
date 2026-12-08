@@ -253,6 +253,7 @@ function Panel({
   draftId,
   draftEnvMode,
   worktreePath,
+  workspaceMissing = false,
   isGitRepo = false,
   offersWorkspaceModes = false,
   forceNewWorktree = false,
@@ -264,6 +265,7 @@ function Panel({
   /** Renders an unsent draft in this mode instead of a started thread. */
   draftEnvMode?: "local" | "worktree";
   worktreePath?: string | null;
+  workspaceMissing?: boolean;
   isGitRepo?: boolean;
   offersWorkspaceModes?: boolean;
   forceNewWorktree?: boolean;
@@ -310,6 +312,7 @@ function Panel({
         openInShortcutEnabled={false}
         gitCwd={state.folder}
         workspaceMutationId={null}
+        workspaceMissing={workspaceMissing}
         isGitRepo={isGitRepo}
         offersWorkspaceModes={offersWorkspaceModes}
         forceNewWorktree={forceNewWorktree}
@@ -383,4 +386,49 @@ it("updates the draft base branch instead of checking out a previous worktree wh
     worktreePath: null,
     envMode: "worktree",
   });
+});
+
+it("shows Workspace folder missing instead of Initialize Git for a missing worktree or workspace, and keeps Initialize Git for a plain project folder", async () => {
+  const worktreePath = "/work/repo/.t3/worktrees/removed";
+  using worktreeFixture = setup({ workspaceRoot: "/work/repo", folder: worktreePath });
+  {
+    await using _screen = await render(
+      <Panel fixture={worktreeFixture} worktreePath={worktreePath} isGitRepo={false} />,
+    );
+    await expect
+      .element(page.getByRole("button", { name: "Workspace folder missing" }))
+      .toBeDisabled();
+    await expect
+      .element(page.getByRole("button", { name: "Initialize Git" }))
+      .not.toBeInTheDocument();
+  }
+
+  using missingProjectFixture = setup({ workspaceRoot: "/work/missing", folder: "/work/missing" });
+  {
+    await using _screen = await render(
+      <Panel
+        fixture={missingProjectFixture}
+        worktreePath={null}
+        workspaceMissing
+        isGitRepo={false}
+      />,
+    );
+    await expect
+      .element(page.getByRole("button", { name: "Workspace folder missing" }))
+      .toBeDisabled();
+    await expect
+      .element(page.getByRole("button", { name: "Initialize Git" }))
+      .not.toBeInTheDocument();
+  }
+
+  using plainProjectFixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+  {
+    await using _screen = await render(
+      <Panel fixture={plainProjectFixture} worktreePath={null} isGitRepo={false} />,
+    );
+    await expect.element(page.getByRole("button", { name: "Initialize Git" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Workspace folder missing" }))
+      .not.toBeInTheDocument();
+  }
 });

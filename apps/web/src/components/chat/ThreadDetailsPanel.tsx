@@ -75,6 +75,7 @@ interface ThreadDetailsPanelProps extends Pick<
   openInShortcutEnabled: boolean;
   gitCwd: string | null;
   workspaceMutationId: string | null;
+  workspaceMissing?: boolean;
   isGitRepo: boolean;
   /** False when no worktree can come from this folder, so it offers no workspace modes. */
   offersWorkspaceModes: boolean;
@@ -124,7 +125,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   );
   const taskFolder = taskFolderQuery.data?.taskFolder ?? null;
   // A task folder's plain project directory can sit inside someone else's repository.
-  const folderIsRepo = props.isGitRepo && taskFolder?.projectIsWorktree !== false;
+  const folderIsRepo =
+    props.isGitRepo && !props.workspaceMissing && taskFolder?.projectIsWorktree !== false;
   // A No project thread's folder sits inside the shared scratch root, so it must never get git.
   // Until the config and project load, a No project thread looks like any other folder.
   const offersGit =
@@ -132,6 +134,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     serverConfig !== undefined &&
     project !== null &&
     !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+  // A non-scratch worktree is always a checkout, so a non-repository status means it is gone.
+  const workspaceMissing =
+    props.workspaceMissing === true ||
+    (props.worktreePath !== null && !folderIsRepo && !tracksFolders && taskFolder === null);
   const branchToolbarProps = {
     showGitControls: folderIsRepo,
     environmentId: props.environmentId,
@@ -268,6 +274,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 gitCwd={props.gitCwd}
                 name={props.activeProjectName ?? ""}
                 workspaceMutationId={props.workspaceMutationId}
+                workspaceMissing={workspaceMissing}
                 activeThreadRef={activeThreadRef}
                 {...(props.draftId ? { draftId: props.draftId } : {})}
                 {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}

@@ -37,6 +37,7 @@ import {
   CloudDownloadIcon,
   CloudUploadIcon,
   FileDiffIcon,
+  FolderXIcon,
   GitBranchPlusIcon,
   GitCommitIcon,
   InfoIcon,
@@ -162,6 +163,7 @@ interface GitActionsViewProps {
   showChanges?: boolean;
   onOpenChanges?: () => void;
   workspaceMutationId?: string | null;
+  workspaceMissing?: boolean;
 }
 
 interface GitActionsControlProps extends GitActionsViewProps {
@@ -1012,6 +1014,7 @@ function CheckoutGitActionsControl({
   showChanges = true,
   onOpenChanges,
   workspaceMutationId = null,
+  workspaceMissing = false,
 }: GitActionsControlProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -1611,7 +1614,14 @@ function CheckoutGitActionsControl({
 
   return (
     <>
-      {!showActions ? null : !isRepo ? (
+      {!showActions ? null : workspaceMissing ? (
+        <ThreadDetailsControl size="xs" variant="ghost" part="row" panel tone="muted" disabled>
+          <FolderXIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+          <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+            <T>Workspace folder missing</T>
+          </span>
+        </ThreadDetailsControl>
+      ) : !isRepo ? (
         <ThreadDetailsControl
           size="xs"
           variant="ghost"
@@ -1762,7 +1772,7 @@ function CheckoutGitActionsControl({
         </div>
       )}
 
-      {showChanges && isRepo && !quietEmptyDraft ? (
+      {showChanges && isRepo && !workspaceMissing && !quietEmptyDraft ? (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -2048,7 +2058,7 @@ function CheckoutGitActionsControl({
       </Dialog>
 
       {/* Its discovery query should stop when the Git actions row that opens it is hidden. */}
-      {showActions ? (
+      {showActions && !workspaceMissing ? (
         <PublishRepositoryDialog
           open={isPublishDialogOpen}
           onOpenChange={setIsPublishDialogOpen}
