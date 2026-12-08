@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Act as the Vite plugin with a real Ed25519 key.
+// @effect-diagnostics nodeBuiltinImport:off -- Act as the Vite plugin with a real ML-DSA key.
 import * as NodeCrypto from "node:crypto";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -192,8 +192,8 @@ describe("ElectronProtocol", () => {
         assert.equal(netFetchMock.mock.calls.length, 0);
 
         let stream = new TransformStream<Uint8Array, Uint8Array>();
-        const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ed25519");
-        const pin = publicKey.export({ format: "jwk" }).x!;
+        const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ml-dsa-44");
+        const pin = publicKey.export({ format: "der", type: "spki" }).toString("base64url");
         let instance = "vite";
         netFetchMock.mockImplementation((url: string, init: RequestInit) => {
           const challenge = new Headers(init.headers).get(DESKTOP_FRONTEND_HEADER)!;

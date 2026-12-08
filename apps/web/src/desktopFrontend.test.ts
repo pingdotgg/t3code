@@ -58,9 +58,11 @@ it.each([
       connection = watch.response;
       const instance = connection.headers.get(DESKTOP_FRONTEND_HEADER)!;
       const key = NodeCrypto.createPublicKey({
-        format: "jwk",
-        key: { kty: "OKP", crv: "Ed25519", x: connection.headers.get(DESKTOP_FRONTEND_KEY)! },
+        format: "der",
+        type: "spki",
+        key: Buffer.from(connection.headers.get(DESKTOP_FRONTEND_KEY)!, "base64url"),
       });
+      expect(key.asymmetricKeyType).toBe("ml-dsa-44");
       const verify = (response: Response, proof: Uint8Array) => {
         expect(response.status).toBe(200);
         expect(response.headers.get(DESKTOP_FRONTEND_HEADER)).toBe(instance);

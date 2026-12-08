@@ -1,14 +1,16 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Electron verifies signed Vite responses with Node's Ed25519 implementation.
+// @effect-diagnostics nodeBuiltinImport:off -- Electron verifies signed Vite responses with Node's ML-DSA implementation.
 import * as NodeCrypto from "node:crypto";
 
 import {
   DESKTOP_FRONTEND_HEADER,
   DESKTOP_FRONTEND_HEARTBEAT_MS,
   DESKTOP_FRONTEND_KEY,
+  DESKTOP_FRONTEND_KEY_TYPE,
   DESKTOP_FRONTEND_MAX_BYTES,
   DESKTOP_FRONTEND_PROOF,
   DESKTOP_FRONTEND_WATCH_PATH,
   desktopViteClient,
+  frontendFingerprint,
   frontendProof,
   isDevProxiedPath,
 } from "@t3tools/shared/devProxy";
@@ -79,13 +81,15 @@ function verifyServer(headers: Headers, challenge: string) {
   const instance = headers.get(DESKTOP_FRONTEND_HEADER);
   const publicKey = headers.get(DESKTOP_FRONTEND_KEY);
   const signature = headers.get(DESKTOP_FRONTEND_PROOF);
-  if (!instance || !publicKey || !signature || !/^[\w-]{43}$/.test(publicKey)) return;
+  if (!instance || !publicKey || !signature || !/^[\w-]{1,4096}$/.test(publicKey)) return;
   try {
     const key = NodeCrypto.createPublicKey({
-      key: { kty: "OKP", crv: "Ed25519", x: publicKey },
-      format: "jwk",
+      key: Buffer.from(publicKey, "base64url"),
+      format: "der",
+      type: "spki",
     });
     if (
+      key.asymmetricKeyType === DESKTOP_FRONTEND_KEY_TYPE &&
       NodeCrypto.verify(
         null,
         frontendProof(challenge, instance),
@@ -99,6 +103,9 @@ function verifyServer(headers: Headers, challenge: string) {
     return;
   }
 }
+
+export const serverFingerprint = (publicKey: string) =>
+  frontendFingerprint(NodeCrypto.createHash("sha256").update(publicKey).digest("hex"));
 
 export const openDevFrontend = Effect.fn("desktop.protocol.openDevFrontend")(function* (frontend: {
   readonly server: string;

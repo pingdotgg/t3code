@@ -1,4 +1,3 @@
-import { frontendFingerprint } from "@t3tools/shared/devProxy";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
@@ -8,6 +7,7 @@ import { msg } from "gt-i18n";
 import type { DesktopCustomFrontend } from "../app/DesktopCustomFrontend.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
+import { serverFingerprint } from "../electron/FrontendServer.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m } from "../i18n/messages.ts";
@@ -73,7 +73,7 @@ export const pickCustomFrontend = Effect.fn("desktop.menu.pickCustomFrontend")(f
             "Compare this fingerprint with the one printed in the server terminal. Only continue if they match and you trust the network.",
           ),
         ),
-        frontendFingerprint(candidate.publicKey),
+        serverFingerprint(candidate.publicKey),
       );
       const confirmation = yield* dialog.showMessageBox(
         {

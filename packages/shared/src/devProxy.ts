@@ -16,8 +16,11 @@ export function isDevProxiedPath(pathname: string): boolean {
   );
 }
 
-export function frontendFingerprint(publicKey: string) {
-  return publicKey.slice(0, 16).replace(/.{4}(?=.)/g, "$& ");
+export const DESKTOP_FRONTEND_KEY_TYPE = "ml-dsa-44";
+
+/** Takes the hex SHA-256 of the encoded public key; ML-DSA keys are too long to compare by eye. */
+export function frontendFingerprint(publicKeyDigest: string) {
+  return publicKeyDigest.slice(0, 24).replace(/.{4}(?=.)/g, "$& ");
 }
 
 // Vite derives HMR from import.meta.url (t3code://app on desktop) and otherwise
@@ -37,6 +40,6 @@ export function frontendProof(
   digest?: string,
 ) {
   return new TextEncoder().encode(
-    JSON.stringify(["t3code-frontend-v1", challenge, instance, url, status, type, digest]),
+    JSON.stringify(["t3code-frontend-v2", challenge, instance, url, status, type, digest]),
   );
 }

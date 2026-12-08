@@ -10,6 +10,7 @@ import {
   DESKTOP_FRONTEND_HEADER,
   DESKTOP_FRONTEND_HEARTBEAT_MS,
   DESKTOP_FRONTEND_KEY,
+  DESKTOP_FRONTEND_KEY_TYPE,
   DESKTOP_FRONTEND_MAX_BYTES,
   DESKTOP_FRONTEND_PROOF,
   DESKTOP_FRONTEND_WATCH_PATH,
@@ -25,18 +26,23 @@ function worktreeKey(root: string, directory: string) {
   const id = NodeCrypto.createHash("sha256")
     .update(JSON.stringify([root, dev, ino, birthtimeMs]))
     .digest("hex");
-  const file = NodePath.join(directory, id + ".pem");
+  const file = NodePath.join(directory, `${id}.${DESKTOP_FRONTEND_KEY_TYPE}.pem`);
   NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (!NodeFS.existsSync(file)) {
-    const { privateKey } = NodeCrypto.generateKeyPairSync("ed25519");
+    const { privateKey } = NodeCrypto.generateKeyPairSync(DESKTOP_FRONTEND_KEY_TYPE);
     NodeFS.writeFileSync(file, privateKey.export({ format: "pem", type: "pkcs8" }), {
       flag: "wx",
       mode: 0o600,
     });
   }
   const key = NodeCrypto.createPrivateKey(NodeFS.readFileSync(file));
-  const publicKey = NodeCrypto.createPublicKey(key).export({ format: "jwk" }).x!;
-  return { key, publicKey };
+  const publicKey = NodeCrypto.createPublicKey(key)
+    .export({ format: "der", type: "spki" })
+    .toString("base64url");
+  const fingerprint = frontendFingerprint(
+    NodeCrypto.createHash("sha256").update(publicKey).digest("hex"),
+  );
+  return { key, publicKey, fingerprint };
 }
 
 export function desktopFrontendPlugin(
@@ -56,13 +62,14 @@ export function desktopFrontendPlugin(
           res.writeHead(404).end();
           return;
         }
-        const { key, publicKey } = (identity ??= worktreeKey(server.config.root, keyDirectory));
+        const { key, publicKey, fingerprint } = (identity ??= worktreeKey(
+          server.config.root,
+          keyDirectory,
+        ));
         res.setHeader("Cache-Control", "no-store");
         res.setHeader(DESKTOP_FRONTEND_HEADER, instance);
         if (url === DESKTOP_FRONTEND_WATCH_PATH) {
-          server.config.logger.info(
-            `[T3 Code] Frontend fingerprint ${frontendFingerprint(publicKey)}`,
-          );
+          server.config.logger.info(`[T3 Code] Frontend fingerprint ${fingerprint}`);
           res.setHeader(DESKTOP_FRONTEND_KEY, publicKey);
           res.setHeader(
             DESKTOP_FRONTEND_PROOF,
