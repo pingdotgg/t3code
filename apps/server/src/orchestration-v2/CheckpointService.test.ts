@@ -202,6 +202,70 @@ it.effect(
     }),
 );
 
+it.effect("bounds a baseline queued behind another thread's slow capture of the same folder", () =>
+  Effect.gen(function* () {
+    const scopeFor = (name: string): OrchestrationV2CheckpointScope => ({
+      id: CheckpointScopeId.make(`checkpoint-scope:${name}`),
+      threadId: ThreadId.make(`thread:${name}`),
+      runId: RunId.make(`run:${name}:1`),
+      nodeId: NodeId.make(`node:${name}:1`),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make(`provider-thread:${name}`),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd: "/repo/many-submodules",
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    });
+    const finishing = scopeFor("finishing");
+    const starting = scopeFor("starting");
+    const postTurnStarted = yield* Deferred.make<void>();
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () => Effect.succeed(true),
+            hasCheckpointRef: () => Effect.succeed(false),
+            // A post-turn capture in a checkout with hundreds of submodules takes minutes.
+            captureCheckpoint: () =>
+              Deferred.succeed(postTurnStarted, undefined).pipe(
+                Effect.andThen(Effect.sleep("270 seconds")),
+                Effect.as(null),
+              ),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      yield* checkpoints
+        .capture({
+          scope: finishing,
+          ordinalWithinScope: 1,
+          runId: finishing.runId!,
+          nodeId: finishing.nodeId!,
+          appRunOrdinal: 1,
+          capturedAt: finishing.createdAt,
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(postTurnStarted);
+      const baseline = yield* checkpoints
+        .captureBaseline({ scope: starting, ordinalWithinScope: 0 })
+        .pipe(Effect.result, Effect.forkChild);
+      // The baseline budget is 5 s; the provider session it runs beside idles out after 120 s.
+      yield* TestClock.adjust("10 seconds");
+      assert.isDefined(
+        baseline.pollUnsafe(),
+        "the new turn's baseline is still waiting for another thread's post-turn capture",
+      );
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
 it.effect.each([
   { label: "a reused checkpoint", source: 2, copy: true, calls: ["copy"] },
   { label: "a declined copy", source: 2, copy: false, calls: ["copy", "snapshot"] },
