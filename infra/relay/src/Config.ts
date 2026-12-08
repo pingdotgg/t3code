@@ -54,6 +54,13 @@ export interface T3ChatSettings {
   readonly linkSecret: Redacted.Redacted<string>;
 }
 
+/** A trusted service that links environments for listed accounts (auth/ServiceLink.ts). */
+export interface ServiceLinkSettings {
+  readonly secret: Redacted.Redacted<string>;
+  /** Emails of the accounts it may act for, lowercased. */
+  readonly users: ReadonlyArray<string>;
+}
+
 export class RelayConfiguration extends Context.Service<
   RelayConfiguration,
   {
@@ -74,6 +81,7 @@ export class RelayConfiguration extends Context.Service<
     readonly legacyManagedEndpointCleanupMode?: ManagedEndpointCleanupMode;
     readonly legacyTunnelGraceMinutes?: number;
     readonly t3Chat?: T3ChatSettings;
+    readonly serviceLink?: ServiceLinkSettings;
   }
 >()("t3code-relay/Config/RelayConfiguration") {}
 

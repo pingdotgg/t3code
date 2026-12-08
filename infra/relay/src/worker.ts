@@ -184,6 +184,18 @@ export const layer = Api.make(
         (value) => Redacted.value(value).trim().length > 0,
       ),
     );
+    const serviceLinkSecret = Option.getOrUndefined(
+      Option.filter(
+        yield* Config.option(Config.Redacted("RELAY_SERVICE_LINK_SECRET")),
+        (value) => Redacted.value(value).trim().length >= 32,
+      ),
+    );
+    const serviceLinkUsers = (yield* Config.String("RELAY_SERVICE_LINK_USERS").pipe(
+      Config.withDefault(""),
+    ))
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean);
     const t3ChatBaseUrl = yield* Config.String("T3CHAT_URL").pipe(
       Config.withDefault("https://t3.chat"),
     );
@@ -275,6 +287,9 @@ export const layer = Api.make(
         ...(legacyTunnelGraceMinutes === undefined ? {} : { legacyTunnelGraceMinutes }),
         ...(t3ChatLinkSecret
           ? { t3Chat: { baseUrl: t3ChatBaseUrl, linkSecret: t3ChatLinkSecret } }
+          : {}),
+        ...(serviceLinkSecret && serviceLinkUsers.length
+          ? { serviceLink: { secret: serviceLinkSecret, users: serviceLinkUsers } }
           : {}),
       });
     });

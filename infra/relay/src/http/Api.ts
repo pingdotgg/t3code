@@ -23,6 +23,8 @@ import * as HttpApiError from "effect/http-api/HttpApiError";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
+import * as ServiceLink from "../auth/ServiceLink.ts";
+
 import {
   RelayApi,
   RelayAgentActivityPublishProofExpiredError,
@@ -310,6 +312,33 @@ export const layerClientAuth = Layer.effect(
     return {
       clientBearer: Effect.fn("relay.auth.client.bearer")(function* (httpEffect, { credential }) {
         const token = readHttpAuthorizationCredential(credential);
+        // A trusted service linking an environment for a listed account (auth/ServiceLink.ts).
+        if (ServiceLink.isServiceLinkToken(token)) {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const userId = yield* ServiceLink.resolveServiceLinkUser(
+            config.serviceLink,
+            { secretKey: config.clerkSecretKey, publishableKey: config.clerkPublishableKey },
+            {
+              token,
+              method: request.method,
+              pathname: new URL(request.url, "http://relay").pathname,
+              email: request.headers[ServiceLink.SERVICE_LINK_FOR_HEADER],
+            },
+          ).pipe(
+            Effect.tapError((error) =>
+              Effect.annotateCurrentSpan("relay.auth.service_link_refused", error.reason),
+            ),
+            Effect.catch(() => relayAuthInvalidError("not_authorized")),
+          );
+          yield* Effect.annotateCurrentSpan({
+            "relay.auth.mode": "service_link",
+            "relay.auth.subject": userId,
+          });
+          return yield* httpEffect.pipe(
+            withSpanAttributes({ "user.id": userId }),
+            Effect.provideService(RelayClientPrincipal, { userId, token }),
+          );
+        }
         const verified = yield* verifyRelayClientBearerToken(config, token).pipe(
           Effect.tapError((error) =>
             Effect.annotateCurrentSpan(
