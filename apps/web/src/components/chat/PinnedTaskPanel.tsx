@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { CheckIcon, ChevronDownIcon, CircleIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -6,6 +7,7 @@ import { type TaskListPlan } from "../../session-logic";
 
 /** The agent's latest task list, pinned above the composer; collapses to a one-line summary. */
 export function PinnedTaskPanel({ plan }: { readonly plan: TaskListPlan }) {
+  const gt = useGT();
   const [expanded, setExpanded] = useState(true);
   const done = plan.steps.filter((step) => step.status === "completed").length;
   const total = plan.steps.length;
@@ -17,7 +19,7 @@ export function PinnedTaskPanel({ plan }: { readonly plan: TaskListPlan }) {
       <button
         type="button"
         aria-expanded={expanded}
-        aria-label={expanded ? "Collapse tasks" : "Expand tasks"}
+        aria-label={expanded ? gt`Collapse tasks` : gt`Expand tasks`}
         onClick={() => setExpanded((value) => !value)}
         className="flex w-full items-center gap-2 px-3.5 pt-3 pb-2 text-left"
       >
@@ -25,12 +27,12 @@ export function PinnedTaskPanel({ plan }: { readonly plan: TaskListPlan }) {
           aria-hidden
           className={cn("size-3.5 shrink-0 text-[#8f8f97] transition-transform", !expanded && "-rotate-90")}
         />
-        <span className="text-[13px] font-medium text-[#e2e2e8]">Tasks</span>
+        <span className="text-[13px] font-medium text-[#e2e2e8]"><T>Tasks</T></span>
         <span className="text-xs text-[#8ab4ff] tabular-nums">
           {done}/{total}
         </span>
         <span className="min-w-0 flex-1 truncate text-right text-xs text-[#63636c]">
-          {current?.text ?? "All done"}
+          {current?.text ?? <T>All done</T>}
         </span>
       </button>
       <div className="mx-3.5 mb-1.5 h-[3px] overflow-hidden rounded-full bg-[#1b1b1e]">
@@ -51,7 +53,10 @@ export function PinnedTaskPanel({ plan }: { readonly plan: TaskListPlan }) {
                 step.status === "pending" && "text-[#84848c]",
               )}
             >
-              <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">
+              <span className="sr-only">
+                {step.status === "completed" ? <T>Completed</T> : step.status === "running" ? <T>Running</T> : <T>Pending</T>}
+              </span>
+              <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center" aria-hidden>
                 {step.status === "completed" ? (
                   <CheckIcon aria-hidden className="size-3.5 text-[#3fb950]" strokeWidth={2.6} />
                 ) : step.status === "running" ? (
@@ -60,7 +65,7 @@ export function PinnedTaskPanel({ plan }: { readonly plan: TaskListPlan }) {
                   <CircleIcon aria-hidden className="size-3.5 text-[#5b5b63]" />
                 )}
               </span>
-              <span className="min-w-0 flex-1">{step.text}</span>
+              <span className="min-w-0 flex-1 wrap-anywhere">{step.text}</span>
             </li>
           ))}
         </ul>
