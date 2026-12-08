@@ -862,7 +862,7 @@ private final class WorkspaceTabBar: UITabBar {
 
 /// apps/mobile's T3SidebarTabBarView / WorkspaceTabDock: a real native UITabBar (genuine iOS 26
 /// Liquid Glass chrome, lensing, and sizing) with a separate .glass() compose circle beside it
-/// on phone and unfolded Duo portrait tabs, and full-sidebar width without compose on iPad Split View.
+/// on phones and inside the sidebar on iPad Split View and the unfolded Duo in portrait.
 @MainActor
 final class ComposeTab: UIView, UITabBarDelegate {
   static let splitLayoutChanged = Notification.Name("T3SplitDisplayModeChanged")
@@ -904,14 +904,6 @@ final class ComposeTab: UIView, UITabBarDelegate {
 
   static var isDuoDevice: Bool {
     UIDevice.current.userInterfaceIdiom != .pad && hasHinge
-  }
-
-  static var showsFloatingCompose: Bool {
-    if let current, let shows = current.appliedShowsCompose {
-      return shows
-    }
-    return !hasVerticalRail() && !isDuoDevice
-      && rootTraitCollection()?.horizontalSizeClass != .regular
   }
 
   static func rootTraitCollection() -> UITraitCollection? {
@@ -1214,8 +1206,10 @@ final class ComposeTab: UIView, UITabBarDelegate {
     return (leading: 0, width: min(maxReasonable, isDuoPortrait ? 350 : 336))
   }
 
+  /// Compose sits beside the tab bar wherever this bar draws: full width on phones, in the
+  /// sidebar on iPad and the unfolded Duo in portrait. The Duo's rail postures place it elsewhere.
   private func wantsCompose(compact: Bool, posture: String) -> Bool {
-    compact ? !Self.isDuoDevice : posture == "duo-unfolded-portrait"
+    compact ? !Self.isDuoDevice : posture == "duo-unfolded-portrait" || posture == "pad"
   }
 
   private func isActiveSplitSidebarHidden(in controller: UITabBarController) -> Bool {
@@ -1249,12 +1243,11 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let sidebarWidth = sidebarPlacement?.width
     let isCompact = sidebarWidth == nil
     let showsCompose = wantsCompose(compact: isCompact, posture: posture)
-    let showsComposeChanged = appliedShowsCompose != showsCompose
     appliedSidebarWidth = sidebarWidth
     appliedShowsCompose = showsCompose
 
     composeButton.isHidden = !showsCompose
-    tabBarTrailing.constant = posture == "duo-unfolded-portrait" ? -74 : showsCompose ? -64 : 0
+    tabBarTrailing.constant = showsCompose ? (isCompact ? -64 : -74) : 0
 
     if let leadingConstraint, let trailingConstraint, let widthConstraint {
       if let sidebarPlacement {
@@ -1292,8 +1285,6 @@ final class ComposeTab: UIView, UITabBarDelegate {
     WorkspaceComposeAction.action = action
     if previous?.title != title || previous?.systemImage != systemImage {
       NotificationCenter.default.post(name: WorkspaceComposeAction.changed, object: nil)
-    } else if showsComposeChanged {
-      NotificationCenter.default.post(name: Self.chromePostureChanged, object: nil)
     }
   }
 

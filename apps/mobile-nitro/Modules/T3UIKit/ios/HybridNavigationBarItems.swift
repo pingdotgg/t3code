@@ -135,7 +135,6 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   private var keyboardDismissItems: [UIBarButtonItem] = []
 
   private var composeButton: UIBarButtonItem?
-  private var splitDetailComposeButton: UIBarButtonItem?
   private var toolbarComposeButton: UIBarButtonItem?
 
   override init(frame: CGRect) {
@@ -253,7 +252,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     let mine: [UIBarButtonItem] =
       actionButtons
       + keyboardDismissItems
-      + [filterButton, composeButton, splitDetailComposeButton].compactMap { $0 }
+      + [filterButton, composeButton].compactMap { $0 }
     item.rightBarButtonItems = item.rightBarButtonItems?.filter { button in
       !mine.contains { $0 === button }
     }
@@ -278,7 +277,6 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     appliedGroupedTrailing = false
     filterButton = nil
     composeButton = nil
-    splitDetailComposeButton = nil
     configuredItem = nil
     configuredController = nil
     dirty = true
@@ -565,15 +563,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
             !inInspector && ComposeTab.hasVerticalRail()
             ? [filterButton, searchSlot]
             : [filterButton, UIBarButtonItem.fixedSpace(8), searchSlot]
-        } else if duoSidebarBottomSearch, railCompose, let action = WorkspaceComposeAction.action {
-          let button =
-            toolbarComposeButton
-            ?? UIBarButtonItem(
-              image: UIImage(systemName: action.systemImage),
-              primaryAction: UIAction(title: action.title) { _ in WorkspaceComposeAction.action?.run() })
-          button.accessibilityLabel = action.title
-          button.sharesBackground = false
-          toolbarComposeButton = button
+        } else if duoSidebarBottomSearch, let button = sidebarToolbarCompose() {
           desiredItems = [searchSlot, UIBarButtonItem.fixedSpace(0), button]
         } else {
           desiredItems = [searchSlot]
@@ -598,7 +588,21 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       if item.searchController === searchController {
         item.searchController = nil
       }
-      clearBottomSearchToolbar(for: controller)
+      // A sidebar list without search (Workflows) still carries compose in its bottom toolbar.
+      if #available(iOS 26.0, *), duoSidebarBottomSearch, let button = sidebarToolbarCompose() {
+        if !ownsBottomSearchToolbar || controller.toolbarItems?.last !== button
+          || controller.toolbarItems?.count != 2
+        {
+          let items = [UIBarButtonItem.flexibleSpace(), button]
+          controller.toolbarItems = items
+          appliedToolbarItems = items
+          appliedBottomFilter = false
+        }
+        ownsBottomSearchToolbar = true
+        syncToolbarVisibility(for: controller)
+      } else {
+        clearBottomSearchToolbar(for: controller)
+      }
     }
 
     applyTitle(item)
@@ -727,32 +731,23 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     syncToolbarVisibility(for: controller)
   }
 
-  /// Places compose per device posture, matching apps/mobile:
+  /// Places compose in this screen's bar where no sidebar or floating tab bar carries it:
   /// - Duo folded: workspace tab roots' trailing bar (UIKit lifts it into the vertical rail); never on pushed screens.
-  /// - Duo unfolded: detail column's trailing bar (Thread & empty detail) only while the sidebar is hidden, and full-width tab roots' trailing bar (Usage) when floating compose is hidden.
-  /// - iPad Split View: detail column's leading bar beside the sidebar toggle, and full-width tab roots' trailing bar (Usage) when floating compose is hidden.
+  /// - Duo unfolded landscape: full-width tab roots' trailing bar (Usage), which have no sidebar.
+  /// Split layouts keep compose in the sidebar (its tab bar or bottom toolbar), never in the detail column.
   private func applyCompose(
     _ item: UINavigationItem, controller: UIViewController,
     columnInfo: (split: UISplitViewController, column: SplitColumnKind)?,
     posture: String, inInspector: Bool, isPresentedModal: Bool
   ) {
     let isRootOfColumn = controller.navigationController?.viewControllers.first === controller
-    let isUnfoldedDuo = posture == "duo-unfolded-landscape" || posture == "duo-unfolded-portrait"
-    let isFullWidthWorkspaceRoot = columnInfo == nil && isRootOfColumn
     let wantsTrailingCompose =
       railCompose
       && WorkspaceComposeAction.action != nil
       && !inInspector
       && !isPresentedModal
-      && ((posture == "duo-folded" && isRootOfColumn)
-        || (isUnfoldedDuo
-          && isRootOfColumn
-          && (columnInfo == nil
-            ? !ComposeTab.showsFloatingCompose
-            : columnInfo?.column == .secondary
-              && columnInfo?.split.isCollapsed == false
-              && columnInfo?.split.displayMode == .secondaryOnly))
-        || (posture == "pad" && isFullWidthWorkspaceRoot && !ComposeTab.showsFloatingCompose))
+      && isRootOfColumn
+      && (posture == "duo-folded" || (posture == "duo-unfolded-landscape" && columnInfo == nil))
     let withoutRight = (item.rightBarButtonItems ?? []).filter { $0 !== composeButton }
     if wantsTrailingCompose, let action = WorkspaceComposeAction.action {
       let button =
@@ -763,42 +758,28 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       button.accessibilityLabel = action.title
       if #available(iOS 26.0, *) { button.sharesBackground = false }
       composeButton = button
-      // Matches apps/mobile's V5StackHeader: append compose after trailing actions so it sits left
-      // of More on horizontal bars (Duo unfolded portrait) and above More on vertical rails.
+      // Matches apps/mobile's V5StackHeader: append compose after trailing actions so it sits
+      // above More on vertical rails.
       item.rightBarButtonItems = withoutRight + [button]
     } else {
       if composeButton != nil { item.rightBarButtonItems = withoutRight }
       composeButton = nil
     }
+  }
 
-    let wantsSplitDetailCompose =
-      railCompose
-      && WorkspaceComposeAction.action != nil
-      && posture == "pad"
-      && !inInspector
-      && !isPresentedModal
-      && columnInfo?.column == .secondary
-      && columnInfo?.split.isCollapsed == false
-      && isRootOfColumn
-    let withoutLeft = (item.leftBarButtonItems ?? []).filter { $0 !== splitDetailComposeButton }
-    if wantsSplitDetailCompose, let action = WorkspaceComposeAction.action {
-      let button =
-        splitDetailComposeButton
-        ?? UIBarButtonItem(
-          image: UIImage(systemName: action.systemImage),
-          primaryAction: UIAction(title: action.title) { _ in WorkspaceComposeAction.action?.run() })
-      button.accessibilityLabel = action.title
-      if #available(iOS 26.0, *) { button.sharesBackground = false }
-      splitDetailComposeButton = button
-      item.leftItemsSupplementBackButton = true
-      // Place after the sidebar toggle item (if present) so the order is [Sidebar Toggle] [Compose].
-      if item.leftBarButtonItems?.contains(button) != true {
-        item.leftBarButtonItems = withoutLeft + [button]
-      }
-    } else {
-      if splitDetailComposeButton != nil { item.leftBarButtonItems = withoutLeft }
-      splitDetailComposeButton = nil
-    }
+  /// The unfolded-landscape Duo sidebar's compose button, which sits in its bottom toolbar.
+  @available(iOS 26.0, *)
+  private func sidebarToolbarCompose() -> UIBarButtonItem? {
+    guard railCompose, let action = WorkspaceComposeAction.action else { return nil }
+    let button =
+      toolbarComposeButton
+      ?? UIBarButtonItem(
+        image: UIImage(systemName: action.systemImage),
+        primaryAction: UIAction(title: action.title) { _ in WorkspaceComposeAction.action?.run() })
+    button.accessibilityLabel = action.title
+    button.sharesBackground = false
+    toolbarComposeButton = button
+    return button
   }
 
   /// Matches apps/mobile's V5StackHeader: the Duo vertical bar has no keyboard accessory row, so

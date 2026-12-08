@@ -1359,7 +1359,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
           <NavigationBar
             minimization="automatic"
-            railCompose={inspectorPreview === undefined}
             title={{
               text: shell?.title ?? params.title,
               // A running git action shows here, like apps/mobile's progress toast.

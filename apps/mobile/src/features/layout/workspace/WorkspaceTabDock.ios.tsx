@@ -42,7 +42,9 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const compose = useWorkspaceCompose();
   // Floating tabs carry compose beside them, and keep its room when it's gone so the tabs hold still.
   const compact = useFloatingWorkspaceTabs();
-  const sidebarCompose = useSidebarWorkspaceTabs() === "picker";
+  // A split view keeps compose in its sidebar, beside the tabs, and never in the detail column.
+  const sidebarPicker = useSidebarWorkspaceTabs() === "picker";
+  const sidebarCompose = sidebarPicker || (deviceType === "pad" && layout.usesSplitView);
   const onCompose = compact || sidebarCompose ? compose?.onPress : undefined;
   const width =
     props.placement === "column"
