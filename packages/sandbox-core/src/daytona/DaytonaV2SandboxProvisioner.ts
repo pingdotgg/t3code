@@ -8,12 +8,17 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
+  buildServerAnswersProbeArgv,
   buildT3ConnectRequestArgv,
   buildT3ConnectRequestStatusArgv,
   decodeConnectRequestOutput,
   planaSandboxInput,
 } from "../bootstrap/sandboxBlueprint.ts";
-import { type RunningSandbox, SandboxProvisioner } from "../wake/SandboxWakeWorker.ts";
+import {
+  type RunningSandbox,
+  SandboxProvisioner,
+  SandboxServerNotReady,
+} from "../wake/SandboxWakeWorker.ts";
 
 export class DaytonaV2ConnectRequestError extends Schema.TaggedError<DaytonaV2ConnectRequestError>()(
   "DaytonaV2ConnectRequestError",
@@ -30,6 +35,11 @@ export class DaytonaV2ConnectRequestError extends Schema.TaggedError<DaytonaV2Co
 }
 
 const CONNECT_REQUEST_TIMEOUT = Duration.seconds(30);
+/**
+ * A new sandbox's server migrates its database for a few seconds after Daytona reports it
+ * running. With the create and both `t3 connect` calls, this fits the relay's 60 s ensure.
+ */
+const SERVER_ANSWER_TIMEOUT = Duration.seconds(20);
 
 /** One Daytona project's `CreateSandbox` binding, and the Worker it runs in. */
 export interface DaytonaV2Sandboxes {
@@ -61,9 +71,9 @@ const approvalFrom = (result: {
 };
 
 /**
- * Asks a running sandbox to join its account with `t3 connect --for`, once per request. The
- * sandbox's image runs `t3` on every boot with the env set at create, and the server links once
- * the account approves the request.
+ * Asks a running sandbox to join its account with `t3 connect --for`, once per request, after
+ * its server answers. The sandbox's image runs `t3` on every boot with the env set at create, and
+ * the server links once the account approves the request.
  */
 const linkable = (
   sandbox: DaytonaV2.ScopedDaytonaV2Sandbox,
@@ -79,6 +89,21 @@ const linkable = (
         Effect.mapError(failed),
       );
 
+    // `t3 connect` refuses while the server is still starting.
+    yield* provide(
+      sandbox.waitUntilReady(
+        { command: buildServerAnswersProbeArgv({ environmentId }) },
+        { timeout: SERVER_ANSWER_TIMEOUT },
+      ),
+    ).pipe(
+      Effect.mapError(
+        () =>
+          new SandboxServerNotReady({
+            sandboxId: sandbox.sandboxId,
+            timeout: Duration.format(SERVER_ANSWER_TIMEOUT),
+          }),
+      ),
+    );
     // Fails while the sandbox has no request yet.
     const saved = approvalFrom(yield* connect(buildT3ConnectRequestStatusArgv({ environmentId })));
     if (saved !== "no_request") {

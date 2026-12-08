@@ -1,7 +1,8 @@
-import type * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as DaytonaV2 from "@alchemy.run/daytona/v2";
 import { describe, expect, it } from "@effect/vitest";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import type * as Alchemy from "alchemy";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
@@ -16,14 +17,14 @@ const BASE_DIR = `/var/lib/t3/${ENVIRONMENT_ID}`;
 type GetOrCreateInput = Parameters<DaytonaV2.CreateSandboxClient["getOrCreate"]>[1];
 
 /**
- * One Daytona project. `getOrCreate` is the only way in, as in the wake Worker. A restart passes
- * through `stopped`, where starting the sandbox fails with Daytona's 409; `getOrCreate` waits it
- * out. The sandbox's `t3 connect` CLI keeps one request record the way the real one does: `--for`
- * files a pending request unless the sandbox is linked.
+ * One Daytona project. A restart passes through `stopped`, where starting fails with Daytona's
+ * 409; `getOrCreate` waits it out. The fake `t3 connect` keeps one request record like the real
+ * one and refuses while the server starts; a `starting` server serves once something waits.
  */
 const makeDaytona = () => {
   const state = {
     status: "running",
+    server: "serving" as "starting" | "serving" | "never",
     getOrCreates: [] as Array<{ name: string; input: GetOrCreateInput }>,
     restarts: 0,
     linkedLocally: false,
@@ -46,9 +47,21 @@ const makeDaytona = () => {
       }),
     startSandbox: conflict,
     resumeSandbox: conflict,
+    waitUntilReady: (_check: unknown, options: { readonly timeout: Duration.Duration }) => {
+      if (state.server === "never") {
+        return Effect.fail(
+          new DaytonaV2.SandboxNotReady({
+            check: "command",
+            timeout: Duration.format(options.timeout),
+          }),
+        );
+      }
+      return Effect.sync(() => void (state.server = "serving"));
+    },
     exec: (command: ReadonlyArray<string>) =>
       Effect.sync(() => {
         state.execs.push(command);
+        if (state.server !== "serving") return failed("T3 Code is still starting.");
         if (command[2] === "request") {
           return state.request === null
             ? failed("No T3 Connect request on this machine.")
@@ -163,6 +176,29 @@ describe("DaytonaV2SandboxProvisioner", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect("waits for a starting server before it asks to join the account", () => {
+    const { state, layer } = makeDaytona();
+    state.server = "starting";
+    return Effect.gen(function* () {
+      expect(yield* requestLink).toEqual({ requestId: "hr_1", code: "CODE-0001" });
+      expect(state.requests).toBe(1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("fails as not ready, without running t3 connect, when the server never answers", () => {
+    const { state, layer } = makeDaytona();
+    state.server = "never";
+    return Effect.gen(function* () {
+      const result = yield* Effect.result(requestLink);
+      expect(Result.isFailure(result) && result.failure).toMatchObject({
+        _tag: "SandboxServerNotReady",
+        sandboxId: "sbx_acme_1",
+        timeout: "20s",
+      });
+      expect(state.execs).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("fails with the CLI's error when t3 connect --for fails", () => {
     const { state, layer } = makeDaytona();

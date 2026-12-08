@@ -134,6 +134,8 @@ const makeEnsureHarness = (options: {
   readonly provisioning?: boolean;
   /** The sandbox is linked or approved, so it needs no approval. */
   readonly approved?: boolean;
+  /** The sandbox runs, but its server has not answered yet. */
+  readonly serverStarting?: boolean;
   readonly ensureFails?: boolean;
 }) => {
   const sandboxes = new Set(options.sandboxes ?? []);
@@ -156,6 +158,14 @@ const makeEnsureHarness = (options: {
                 sandboxes.add(userId);
                 return Effect.succeed({
                   requestLink: (email) => {
+                    if (options.serverStarting) {
+                      return Effect.fail(
+                        new SandboxWakeWorker.SandboxServerNotReady({
+                          sandboxId: "sbx_1",
+                          timeout: "20s",
+                        }),
+                      );
+                    }
                     calls.push(`link:${environmentId}:${email}`);
                     return Effect.succeed(options.approved ? null : APPROVAL);
                   },
@@ -217,6 +227,17 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
         status: "starting",
         environmentId: USER_ENVIRONMENT_ID,
       });
+    }),
+  );
+
+  it.effect("answers starting, not link_failed, while the sandbox's server is starting", () =>
+    Effect.gen(function* () {
+      const { calls, ensure } = makeEnsureHarness({ serverStarting: true });
+      expect(yield* ensure(unlinked)).toEqual({
+        status: "starting",
+        environmentId: USER_ENVIRONMENT_ID,
+      });
+      expect(calls).toEqual([`create:${USER_ENVIRONMENT_ID}`]);
     }),
   );
 

@@ -42,16 +42,33 @@ export class EnvironmentSandboxRegistry extends Context.Service<
   }
 >()("@t3tools/sandbox-core/wake/SandboxWakeWorker/EnvironmentSandboxRegistry") {}
 
+/** The sandbox runs, but its server did not answer within `timeout`. */
+export class SandboxServerNotReady extends Schema.TaggedError<SandboxServerNotReady>()(
+  "SandboxServerNotReady",
+  {
+    sandboxId: Schema.String,
+    timeout: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Sandbox '${this.sandboxId}' runs, but its server did not answer within ${this.timeout}`;
+  }
+}
+
 /** An account's sandbox, running. */
 export interface RunningSandbox {
   /**
    * Asks the sandbox to join the account with `email`, a verified address of it
    * (`t3 connect --for`), unless it is linked or about to be. Answers the request that waits for
-   * approval, if any; repeated calls answer the same one.
+   * approval, if any; repeated calls answer the same one. Fails with `SandboxServerNotReady` while
+   * the sandbox's server is still starting.
    */
   readonly requestLink: (
     email: string,
-  ) => Effect.Effect<{ readonly requestId: string; readonly code: string } | null, Error>;
+  ) => Effect.Effect<
+    { readonly requestId: string; readonly code: string } | null,
+    SandboxServerNotReady | Error
+  >;
 }
 
 /**
@@ -115,11 +132,18 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
         if (request.linked) {
           return { status: "ready" as const, environmentId };
         }
-        const approval = yield* sandbox
-          .requestLink(request.email)
-          .pipe(Effect.mapError(failedFor(request.userId, "link_failed")));
+        const approval = yield* sandbox.requestLink(request.email).pipe(
+          Effect.catchTags({
+            SandboxServerNotReady: (notReady) =>
+              Effect.logWarning("Sandbox server did not answer", { detail: notReady.message }).pipe(
+                Effect.as(null),
+              ),
+          }),
+          Effect.mapError(failedFor(request.userId, "link_failed")),
+        );
         if (approval === null) {
-          // Without the relay's link the server is still registering; the caller asks again.
+          // The server is still starting, or registering without the relay's link; the caller
+          // asks again.
           return { status: "starting" as const, environmentId };
         }
         return { status: "needs_approval" as const, environmentId, ...approval };

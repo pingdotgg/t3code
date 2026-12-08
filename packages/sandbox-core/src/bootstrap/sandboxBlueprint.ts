@@ -97,6 +97,26 @@ export function buildT3ConnectRequestStatusArgv(input: {
   ];
 }
 
+/**
+ * Passes once the sandbox's server answers its descriptor with its own environment id, the
+ * signal the relay's wake object waits for. The port alone is not enough: the server listens
+ * while it migrates its database and answers 503 until it serves.
+ */
+export function buildServerAnswersProbeArgv(input: {
+  readonly environmentId: EnvironmentId;
+  readonly port?: number;
+}): readonly [string, ...Array<string>] {
+  const port = input.port ?? SANDBOX_DEFAULT_PORT;
+  return [
+    "sh",
+    "-c",
+    'curl -fsS "$1" | jq -e --arg id "$2" \'.environmentId == $id\' > /dev/null',
+    "sh",
+    `http://${SANDBOX_LOOPBACK_HOST}:${port}/.well-known/t3/environment`,
+    input.environmentId,
+  ];
+}
+
 /** What `t3 connect --for --json` and `t3 connect request status --json` print. */
 const ConnectRequestOutput = Schema.Union([
   Schema.Struct({ status: Schema.Literal("already_linked") }),
