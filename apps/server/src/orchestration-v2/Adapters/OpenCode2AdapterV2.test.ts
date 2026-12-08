@@ -2246,6 +2246,40 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("leaves a global MCP elicitation on a shared server to the other clients", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("form.created", {
+            form: {
+              id: "frm_256777181001svS8q2cA61SfJ2",
+              sessionID: "global",
+              title: "approver is requesting input",
+              metadata: { kind: "mcp-elicitation", server: "approver" },
+              fields: [{ key: "approval_choice", type: "string", required: true }],
+            },
+          }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { external: true },
+      );
+      const seen = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const collected = Array.from(yield* Fiber.join(seen));
+      assert.notInclude(
+        collected.map((event) => event.type),
+        "runtime_request.updated",
+      );
+      assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "completed" });
+    }),
+  );
+
   it.effect("asks a subagent's permission request on the parent thread's turn", () =>
     Effect.gen(function* () {
       const child = "ses_f0e5aa64cffelFnoQRL0DAA9BH";

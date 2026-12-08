@@ -2909,6 +2909,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const target = requestTurn(asking);
       if (asking === GLOBAL_FORM_OWNER && asked.type === "form") {
+        // On a shared server the form may be another client's; leave it to them.
+        if (connection.external) return;
         if (target !== undefined) return yield* onFormCreated(asked.form);
         // Nobody can answer a form no running turn owns; cancel it so the tool call fails.
         return yield* stopStaleRequest(asking, { type: "form", id: asked.form.id });
@@ -4004,7 +4006,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       }
       // Global forms name no session; one can only be waiting while an owned session runs.
-      if (Object.keys(active).some((sessionId) => ownerOf(sessionId) !== undefined)) {
+      if (
+        !connection.external &&
+        Object.keys(active).some((sessionId) => ownerOf(sessionId) !== undefined)
+      ) {
         const globalTurn = requestTurn(GLOBAL_FORM_OWNER)?.turn;
         const globalKnown = new Set([...pending.values()].map((entry) => entry.native.id));
         const globalForms = yield* client.session.form.list({ sessionID: GLOBAL_FORM_OWNER }).pipe(
