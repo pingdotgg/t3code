@@ -369,12 +369,11 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           watchPromptOutcome: (sessionId, turnStart) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
-          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
+          subagentsOutlivingPrompt: ({ sessionId, subagents }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,
               rootSessionId: sessionId,
-              toolCallIds: nativeTaskIds,
-              ...(childSessionIds === undefined ? {} : { childSessionIds }),
+              subagents,
             }),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>

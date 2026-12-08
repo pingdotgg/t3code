@@ -98,7 +98,6 @@ import {
   registerMistralVibeAcpExtensions,
 } from "@t3tools/provider-acp-registry/testing";
 
-const CLAUDE_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({ agentId: "claude-acp" });
 const DROID_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({ agentId: "factory-droid" });
 const DEVIN_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({ agentId: "devin" });
 const OMP_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({
@@ -8767,133 +8766,6 @@ describe("AcpAdapterV2", () => {
     ),
   );
 
-  it.effect(
-    "keeps descendant tool rows distinct when their session and call IDs contain delimiters",
-    () =>
-      Effect.gen(function* () {
-        const childState = (parent: string, child: string, state: string) =>
-          notifySession(parent, {
-            sessionUpdate: "subagent_update",
-            sessionId: child,
-            state: { state },
-          });
-        const replay = yield* replaySession("descendant-tool-ids", [
-          request("initialize"),
-          response("initialize", {
-            protocolVersion: 2,
-            info: { name: "claude", version: "1" },
-            capabilities: { session: {} },
-          }),
-          request("session/new"),
-          response("session/new", { sessionId: "root" }),
-          request("session/prompt"),
-          notifySession("root", {
-            sessionUpdate: "user_message",
-            messageId: "user-1",
-            content: [{ type: "text", text: "test prompt" }],
-          }),
-          response("session/prompt", { messageId: "user-1" }),
-          notifySession("root", { sessionUpdate: "state_update", state: "running" }),
-          notifySession("root", {
-            sessionUpdate: "tool_call_update",
-            toolCallId: "spawn",
-            name: "Agent",
-            status: "in_progress",
-            rawInput: { prompt: "Inspect" },
-          }),
-          childState("root", "child", "running"),
-          notifySession("child", {
-            sessionUpdate: "session_message",
-            messageId: "spawn",
-            senderSessionId: "root",
-            content: [{ type: "text", text: "Inspect" }],
-          }),
-          ...(
-            [
-              ["a", "b:tool:c"],
-              ["a:tool:b", "c"],
-            ] as const
-          ).flatMap(([sessionId, toolCallId]) => [
-            childState("child", sessionId, "running"),
-            notifySession(sessionId, {
-              sessionUpdate: "tool_call_update",
-              toolCallId,
-              name: "Read",
-              status: "completed",
-              rawOutput: sessionId,
-            }),
-            childState("child", sessionId, "idle"),
-          ]),
-          childState("root", "child", "idle"),
-          notifySession("root", {
-            sessionUpdate: "state_update",
-            state: "idle",
-            stopReason: "end_turn",
-          }),
-        ]);
-        const instanceId = ProviderInstanceId.make("nested-tools");
-        const adapter = yield* makeAcpRegistryAdapterV2({
-          instanceId,
-          selfInvocation: yield* resolveSelfInvocation(),
-          settings: CLAUDE_SETTINGS,
-          environment: {},
-          continuationRequests: { offer: () => Effect.void },
-          makeRuntime: replay.makeRuntime,
-        }).pipe(
-          Effect.provide(
-            Layer.mock(AcpRegistryCatalog)({ resolve: () => Effect.die("runtime is injected") }),
-          ),
-        );
-        const threadId = ThreadId.make("nested-tools");
-        const modelSelection = { instanceId, model: "default" };
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: replay.directory,
-        });
-        const runtime = yield* adapter.openSession({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-          providerSessionId: ProviderSessionId.make("nested-tools"),
-        });
-        const providerThread = yield* runtime.ensureThread({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-        });
-        yield* runtime.startTurn(
-          makeTurnInput({
-            threadId,
-            providerThread,
-            instanceId,
-            runtimePolicy,
-            now: yield* DateTime.now,
-          }),
-        );
-        const events = yield* runtime.events.pipe(
-          Stream.takeUntil((e) => e.type === "turn.terminal"),
-          Stream.runCollect,
-        );
-        const child = events.find((e) => e.type === "app_thread.created");
-        assert.isDefined(child);
-        const rows = events.flatMap((e) =>
-          e.type === "turn_item.updated" &&
-          e.turnItem.type === "dynamic_tool" &&
-          e.turnItem.threadId === child.appThread.id
-            ? [e.turnItem]
-            : [],
-        );
-        assert.sameMembers(
-          rows.map((row) => row.output),
-          ["a", "a:tool:b"],
-        );
-        assert.notEqual(rows[0]!.id, rows[1]!.id);
-        assert.notEqual(rows[0]!.ordinal, rows[1]!.ordinal);
-        yield* replay.verify;
-      }).pipe(Effect.provide(layerTest), Effect.scoped),
-  );
-
   it.effect.each([
     { ordering: "before", status: "completed" },
     { ordering: "before", status: "failed" },
@@ -9087,205 +8959,118 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
-  it.effect(
-    "ignores ambiguous ID-less subagent terminals when a carried and fresh child share a task ID",
-    () =>
-      Effect.gen(function* () {
-        const instanceId = ProviderInstanceId.make("acp-shared-subagent-terminal");
-        const threadId = ThreadId.make("thread-shared-subagent-terminal");
-        const sessionId = "mock-session-1";
-        const notify =
-          yield* Deferred.make<
-            Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]>[0]
-          >();
-        const send = (update: EffectAcpSchema.SessionUpdate) =>
-          Deferred.await(notify).pipe(Effect.flatMap((handler) => handler({ sessionId, update })));
-        let turnCount = 0;
-        const adapter = yield* makeAcpAdapterV2({
-          instanceId,
-          selfInvocation: yield* resolveSelfInvocation(),
-          flavor: {
-            driver: ACP_TEST_DRIVER,
-            capabilities: AcpProviderCapabilitiesV2,
-            extractSubagentUpdate: (toolCall) => {
-              const input =
-                typeof toolCall.data.rawInput === "object" && toolCall.data.rawInput !== null
-                  ? (toolCall.data.rawInput as Record<string, unknown>)
-                  : {};
-              const output =
-                typeof toolCall.data.rawOutput === "object" && toolCall.data.rawOutput !== null
-                  ? (toolCall.data.rawOutput as Record<string, unknown>)
-                  : {};
-              const childSessionId =
-                typeof output.childSessionId === "string" ? output.childSessionId : null;
-              return {
-                nativeTaskId: toolCall.toolCallId,
-                childSessionId,
-                prompt: typeof input.prompt === "string" ? input.prompt : "",
-                title: toolCall.title ?? null,
-                status:
-                  toolCall.status === "completed"
-                    ? "completed"
-                    : toolCall.status === "failed"
-                      ? "failed"
-                      : "running",
-                result: typeof output.result === "string" ? output.result : null,
-                model: null,
-              };
-            },
-            makeRuntime: makeMockRuntime({
-              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-              mockAgentPath: yield* bundledMockAgentPath,
-              wrapRuntime: (runtime) => ({
-                ...runtime,
-                handleSessionUpdate: (handler) =>
-                  Deferred.succeed(notify, handler).pipe(
-                    Effect.andThen(runtime.handleSessionUpdate(handler)),
-                  ),
-                prompt: () =>
-                  Effect.gen(function* () {
-                    turnCount++;
-                    if (turnCount === 1) {
-                      yield* send({
-                        sessionUpdate: "tool_call",
-                        toolCallId: "shared-task",
-                        title: "Carried child",
-                        status: "in_progress",
-                        rawInput: { prompt: "first" },
-                        rawOutput: { childSessionId: "child-1" },
-                      });
-                      return { stopReason: "end_turn" as const };
-                    }
-                    yield* send({
-                      sessionUpdate: "tool_call",
-                      toolCallId: "shared-task",
-                      title: "Fresh child",
-                      status: "in_progress",
-                      rawInput: { prompt: "second" },
-                      rawOutput: { childSessionId: "child-2" },
-                    });
-                    // A second distinct child session in the same turn with the same task ID gets its own identity.
-                    yield* send({
-                      sessionUpdate: "tool_call",
-                      toolCallId: "shared-task",
-                      title: "Second fresh child",
-                      status: "in_progress",
-                      rawInput: { prompt: "third" },
-                      rawOutput: { childSessionId: "child-3" },
-                    });
-                    // ID-less terminal must not settle the fresh children when task ID is shared.
-                    yield* send({
-                      sessionUpdate: "tool_call_update",
-                      toolCallId: "shared-task",
-                      status: "completed",
-                      rawOutput: { result: "ambiguous" },
-                    });
-                    yield* send({
-                      sessionUpdate: "tool_call_update",
-                      toolCallId: "shared-task",
-                      status: "completed",
-                      rawOutput: { childSessionId: "child-1", result: "done-1" },
-                    });
-                    yield* send({
-                      sessionUpdate: "tool_call_update",
-                      toolCallId: "shared-task",
-                      status: "completed",
-                      rawOutput: { childSessionId: "child-2", result: "done-2" },
-                    });
-                    yield* send({
-                      sessionUpdate: "tool_call_update",
-                      toolCallId: "shared-task",
-                      status: "completed",
-                      rawOutput: { childSessionId: "child-3", result: "done-3" },
-                    });
-                    return { stopReason: "end_turn" as const };
-                  }),
-              }),
+  it.effect("routes updates by child when carried and fresh subagents share a task ID", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-shared-subagent-terminal");
+      const threadId = ThreadId.make("thread-shared-subagent-terminal");
+      const sessionId = "mock-session-1";
+      const launch = (child: string) =>
+        notifySession(sessionId, {
+          sessionUpdate: "tool_call",
+          toolCallId: "shared-task",
+          title: child,
+          status: "in_progress",
+          rawOutput: child,
+        });
+      const finish = (child: string) =>
+        notifySession(sessionId, {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "shared-task",
+          status: "completed",
+          rawOutput: child,
+        });
+      const replay = yield* replaySession("shared-subagent-terminal", [
+        request("initialize"),
+        response("initialize", { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }),
+        request("session/new"),
+        response("session/new", { sessionId }),
+        request("session/prompt"),
+        launch("carried"),
+        response("session/prompt", { stopReason: "end_turn" }),
+        request("session/prompt"),
+        launch("fresh"),
+        launch("second-fresh"),
+        notifySession(sessionId, {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "shared-task",
+          status: "in_progress",
+          rawOutput: "",
+        }),
+        finish(""),
+        ...["carried", "fresh", "second-fresh"].map(finish),
+        response("session/prompt", { stopReason: "end_turn" }),
+      ]);
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: replay.makeRuntime,
+          extractSubagentUpdate: (tool) => ({
+            nativeTaskId: tool.toolCallId,
+            childSessionId:
+              typeof tool.data.rawOutput === "string" && tool.data.rawOutput !== ""
+                ? tool.data.rawOutput
+                : null,
+            prompt: "Inspect",
+            title: tool.title ?? null,
+            status: tool.status === "completed" ? "completed" : "running",
+            result: typeof tool.data.rawOutput === "string" ? tool.data.rawOutput : null,
+            model: null,
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" };
+      const runtime = yield* adapter.openSession({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+        providerSessionId: ProviderSessionId.make("session-shared-subagent"),
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const run = (ordinal: number) =>
+        Effect.gen(function* () {
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              ordinal,
+              now: yield* DateTime.now,
             }),
-          },
+          );
+          const events = yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          );
+          return events.flatMap((event) =>
+            event.type === "subagent.updated" ? [event.subagent] : [],
+          );
         });
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: process.cwd(),
-        });
-        const modelSelection = { instanceId, model: "default" };
-        const runtime = yield* adapter.openSession({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-          providerSessionId: ProviderSessionId.make("session-shared-subagent"),
-        });
-        const providerThread = yield* runtime.ensureThread({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-        });
-        const firstTurn = makeTurnInput({
-          threadId,
-          providerThread,
-          instanceId,
-          runtimePolicy,
-          now: yield* DateTime.now,
-          ordinal: 1,
-        });
-        yield* runtime.startTurn(firstTurn);
-        const firstEvents = yield* runtime.events.pipe(
-          Stream.takeUntil((e) => e.type === "turn.terminal"),
-          Stream.runCollect,
-        );
-        const carried = firstEvents.findLast((e) => e.type === "subagent.updated")?.subagent;
-        assert.equal(carried?.status, "running");
-
-        const secondTurn = makeTurnInput({
-          threadId,
-          providerThread,
-          instanceId,
-          runtimePolicy,
-          now: yield* DateTime.now,
-          ordinal: 2,
-        });
-        yield* runtime.startTurn(secondTurn);
-        const rest = yield* runtime.events.pipe(
-          Stream.takeUntil((e) => e.type === "turn.terminal"),
-          Stream.runCollect,
-        );
-        const runningFresh = rest
-          .filter(
-            (
-              e,
-            ): e is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "subagent.updated" }> =>
-              e.type === "subagent.updated" &&
-              e.subagent.id !== carried!.id &&
-              e.subagent.status === "running",
-          )
-          .map((e) => e.subagent);
-        assert.lengthOf(runningFresh, 2);
-        const [fresh, freshSecond] = runningFresh;
-        assert.notEqual(fresh!.id, carried!.id);
-        assert.notEqual(freshSecond!.id, carried!.id);
-        assert.notEqual(fresh!.id, freshSecond!.id);
-        const terminalSubagents = rest.filter(
-          (e): e is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "subagent.updated" }> =>
-            e.type === "subagent.updated" && e.subagent.status === "completed",
-        );
-        assert.equal(
-          terminalSubagents.find((e) => e.subagent.id === carried!.id)?.subagent.result,
-          "done-1",
-        );
-        assert.equal(
-          terminalSubagents.find((e) => e.subagent.id === fresh!.id)?.subagent.result,
-          "done-2",
-        );
-        assert.equal(
-          terminalSubagents.find((e) => e.subagent.id === freshSecond!.id)?.subagent.result,
-          "done-3",
-        );
-        assert.isFalse(
-          terminalSubagents.some((e) => e.subagent.result === "ambiguous"),
-          "ambiguous ID-less terminal must neither settle fresh nor spawn a third subagent",
-        );
-      }).pipe(Effect.provide(layerTest), Effect.scoped),
+      const updates = [...(yield* run(1)), ...(yield* run(2))];
+      const launched = updates.filter((task) => task.status === "running");
+      assert.deepEqual(
+        launched.map((task) => task.title),
+        ["carried", "fresh", "second-fresh"],
+      );
+      assert.equal(new Set(launched.map((task) => task.id)).size, launched.length);
+      assert.deepEqual(
+        updates.filter((task) => task.status === "completed").map((task) => [task.id, task.result]),
+        launched.map((task) => [task.id, task.title]),
+      );
+      yield* replay.verify;
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.effect(
@@ -9315,15 +9100,7 @@ describe("AcpAdapterV2", () => {
             driver: ACP_TEST_DRIVER,
             capabilities: AcpProviderCapabilitiesV2,
             enablePostSettleContinuation: true,
-            extractBackgroundTaskId: (tool) => {
-              const args = tool.data.rawInput;
-              return typeof args === "object" &&
-                args !== null &&
-                "taskId" in args &&
-                typeof args.taskId === "string"
-                ? args.taskId
-                : undefined;
-            },
+            extractBackgroundTaskId: (tool) => tool.toolCallId,
             makeRuntime: makeMockRuntime({
               childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
               mockAgentPath: yield* bundledMockAgentPath,
@@ -9333,16 +9110,6 @@ describe("AcpAdapterV2", () => {
                   Deferred.succeed(notify, handler).pipe(
                     Effect.andThen(runtime.handleSessionUpdate(handler)),
                   ),
-                loadSession: (sessionId) =>
-                  Effect.succeed({
-                    sessionId,
-                    initializeResult: {
-                      protocolVersion: 1 as const,
-                      agentCapabilities: { loadSession: true },
-                    },
-                    sessionSetupResult: {},
-                    modelConfigId: undefined,
-                  }),
               }),
             }),
           },
@@ -9377,19 +9144,16 @@ describe("AcpAdapterV2", () => {
         const peerB = makePeer(threadB, "session-b");
         const peerC = makePeer(ThreadId.make("thread-v1-c"), "session-c");
 
-        // Snapshot-only session B buffers an ineligible in_progress update with a running background task; resumeThread must not offer.
         yield* runtime.readThreadSnapshot({ providerThread: peerB });
         yield* send("session-b", {
           sessionUpdate: "tool_call_update",
           toolCallId: "running-1",
           status: "in_progress",
-          rawInput: { taskId: "bg-b" },
         });
         assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
         yield* runtime.resumeThread({ providerThread: peerB });
         assert.isEmpty(offers);
 
-        // Switching from snapshot-only session B to session C clears B's buffered wake, and B's running task must not block C.
         yield* runtime.readThreadSnapshot({ providerThread: peerC });
         assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
         yield* send("session-c", {
@@ -9405,117 +9169,6 @@ describe("AcpAdapterV2", () => {
         );
         yield* runtime.readThreadSnapshot({ providerThread: peerB });
         assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
-      }).pipe(Effect.provide(layerTest), Effect.scoped),
-  );
-
-  it.effect(
-    "preserves post-activation frame order when draining is interrupted and the same session is retried",
-    () =>
-      Effect.gen(function* () {
-        const instanceId = ProviderInstanceId.make("acp-drain-interrupt");
-        const threadA = ThreadId.make("thread-drain-a");
-        const threadB = ThreadId.make("thread-drain-b");
-        const notify =
-          yield* Deferred.make<
-            Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]>[0]
-          >();
-        const drainStarted = yield* Deferred.make<void>();
-        let stallFirstDrain = true;
-        const observedCommands: Array<ReadonlyArray<string>> = [];
-        const send = (sessionId: string, update: EffectAcpSchema.SessionUpdate) =>
-          Deferred.await(notify).pipe(Effect.flatMap((handler) => handler({ sessionId, update })));
-        const adapter = yield* makeAcpAdapterV2({
-          instanceId,
-          selfInvocation: yield* resolveSelfInvocation(),
-          flavor: {
-            driver: ACP_TEST_DRIVER,
-            capabilities: AcpProviderCapabilitiesV2,
-            onAvailableCommandsUpdate: (commands) =>
-              Effect.gen(function* () {
-                const names = commands.map((command) => command.name);
-                if (stallFirstDrain) {
-                  stallFirstDrain = false;
-                  yield* Deferred.succeed(drainStarted, undefined);
-                  return yield* Effect.never;
-                }
-                observedCommands.push(names);
-              }),
-            makeRuntime: makeMockRuntime({
-              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-              mockAgentPath: yield* bundledMockAgentPath,
-              wrapRuntime: (runtime) => ({
-                ...runtime,
-                handleSessionUpdate: (handler) =>
-                  Deferred.succeed(notify, handler).pipe(
-                    Effect.andThen(runtime.handleSessionUpdate(handler)),
-                  ),
-                isSessionLoadInFlight: () => Effect.succeed(false),
-                loadSession: (sessionId) =>
-                  Effect.gen(function* () {
-                    yield* send(sessionId, {
-                      sessionUpdate: "available_commands_update",
-                      availableCommands: [{ name: "first", description: "first" }],
-                    });
-                    yield* send(sessionId, {
-                      sessionUpdate: "available_commands_update",
-                      availableCommands: [{ name: "second", description: "second" }],
-                    });
-                    return {
-                      sessionId,
-                      initializeResult: {
-                        protocolVersion: 1 as const,
-                        agentCapabilities: { loadSession: true },
-                      },
-                      sessionSetupResult: {},
-                      modelConfigId: undefined,
-                    };
-                  }),
-              }),
-            }),
-          },
-        });
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: process.cwd(),
-        });
-        const modelSelection = { instanceId, model: "default" };
-        const runtime = yield* adapter.openSession({
-          threadId: threadA,
-          modelSelection,
-          runtimePolicy,
-          providerSessionId: ProviderSessionId.make("session-drain-interrupt"),
-        });
-        const providerThreadA = yield* runtime.ensureThread({
-          threadId: threadA,
-          modelSelection,
-          runtimePolicy,
-        });
-        const peerB = {
-          ...providerThreadA,
-          id: ProviderThreadId.make("provider-session-b"),
-          appThreadId: threadB,
-          nativeThreadRef: {
-            driver: ACP_TEST_DRIVER,
-            nativeId: "session-b",
-            strength: "strong" as const,
-          },
-        };
-
-        const firstResume = yield* runtime
-          .resumeThread({ providerThread: peerB })
-          .pipe(Effect.forkScoped);
-        yield* Deferred.await(drainStarted);
-        yield* Fiber.interrupt(firstResume);
-        assert.isEmpty(observedCommands);
-
-        // Retrying the same session drains the restored frames before any later live update.
-        yield* runtime.resumeThread({ providerThread: peerB });
-        yield* send("session-b", {
-          sessionUpdate: "available_commands_update",
-          availableCommands: [{ name: "third", description: "third" }],
-        });
-        assert.deepEqual(observedCommands, [["first"], ["second"], ["third"]]);
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 

@@ -8,7 +8,10 @@ import type {
   OrchestrationV2NativeChildStep,
   OrchestrationV2NativeChildWork,
 } from "@t3tools/contracts";
-import type { AcpSubagentTranscriptEntry } from "@t3tools/provider-acp/server/adapter";
+import type {
+  AcpOutlivingSubagent,
+  AcpSubagentTranscriptEntry,
+} from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -1650,18 +1653,16 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
 /**
  * agy 1.5 children outlive their `invoke_subagent` call and the agent reports no end for them:
  * a child is done, or waits for guidance, once its message or idle notice is in the parent's
- * inbox or its record says it was killed. Returns the launching tool call ids of children with neither; none when the
- * records prove nothing.
+ * inbox or its record says it was killed. Returns the IDs of tracked subagents whose children are still at work.
  */
 export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
   function* (input: {
     readonly profileDirectory: string;
     readonly rootSessionId: string;
-    readonly toolCallIds: ReadonlyArray<string>;
-    readonly childSessionIds?: ReadonlyMap<string, string>;
+    readonly subagents: ReadonlyArray<AcpOutlivingSubagent>;
   }) {
     if (!NATIVE_ID.test(input.rootSessionId)) return [];
-    const read = async (): Promise<ReadonlyArray<string>> => {
+    const read = async () => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return [];
       const detachedChildIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
@@ -1696,16 +1697,8 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         }
         return reported;
       };
-      const taskIdsByChildSessionId = new Map<string, Array<string>>();
-      if (input.childSessionIds !== undefined) {
-        for (const [taskId, childSessionId] of input.childSessionIds) {
-          if (!input.toolCallIds.includes(taskId)) continue;
-          const list = taskIdsByChildSessionId.get(childSessionId);
-          if (list === undefined) taskIdsByChildSessionId.set(childSessionId, [taskId]);
-          else list.push(taskId);
-        }
-      }
-      const atWork = new Set<string>();
+      const unbound = input.subagents.filter((subagent) => subagent.childSessionId === null);
+      const atWork = new Set<AcpOutlivingSubagent["id"]>();
       for (const childId of childIds) {
         const swarmMember = swarmMembers.get(childId);
         let childMessages: ReadonlyArray<ChildMessage> | undefined;
@@ -1730,29 +1723,26 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
-        let matchedDirectly = false;
-        const directTaskId = `swarm:${childId}`;
-        if (input.toolCallIds.includes(directTaskId)) {
-          atWork.add(directTaskId);
-          matchedDirectly = true;
+        const bound = input.subagents.filter((candidate) => candidate.childSessionId === childId);
+        if (bound.length > 0) {
+          for (const candidate of bound) atWork.add(candidate.id);
+          continue;
         }
-        for (const taskId of taskIdsByChildSessionId.get(childId) ?? []) {
-          atWork.add(taskId);
-          matchedDirectly = true;
-        }
-        if (swarmMember !== undefined && matchedDirectly) continue;
+        if (unbound.length === 0) continue;
+        const nativeTaskIds = new Set([`swarm:${childId}`]);
         if (childMessages === undefined) {
           try {
             childMessages = await readInbox(profileRoot, childId);
           } catch {
-            continue;
+            childMessages = [];
           }
         }
         for (const message of childMessages) {
           const launch = detachedLaunchCall(message, input.rootSessionId);
-          if (launch !== undefined && input.toolCallIds.includes(launch.id)) {
-            atWork.add(launch.id);
-          }
+          if (launch !== undefined) nativeTaskIds.add(launch.id);
+        }
+        for (const subagent of unbound) {
+          if (nativeTaskIds.has(subagent.nativeTaskId)) atWork.add(subagent.id);
         }
       }
       return [...atWork];
@@ -1760,7 +1750,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     return yield* Effect.tryPromise({
       try: read,
       catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-    }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    }).pipe(Effect.orElseSucceed(() => []));
   },
 );
 

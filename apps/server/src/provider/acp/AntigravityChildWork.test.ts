@@ -3,6 +3,7 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { NodeId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -388,15 +389,18 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
 
       // agy 1.5.13 `manage_subagents(kill)` only rewrites the record's state; nothing reaches the parent's inbox.
       yield* child(CHILD, "SUBAGENT_STATE_ALIVE", "call_alive");
-      yield* child(killed, "SUBAGENT_STATE_KILLED", "call_killed");
+      yield* child(killed, "SUBAGENT_STATE_KILLED", "call_alive");
 
       expect(
         yield* readAntigravityChildrenAtWork({
           profileDirectory: profile,
           rootSessionId: ROOT,
-          toolCallIds: ["call_alive", "call_killed"],
+          subagents: [
+            { id: NodeId.make("live"), nativeTaskId: "call_alive", childSessionId: CHILD },
+            { id: NodeId.make("killed"), nativeTaskId: "call_alive", childSessionId: killed },
+          ],
         }),
-      ).toEqual(["call_alive"]);
+      ).toEqual(["live"]);
     }),
   );
 
@@ -444,7 +448,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         yield* readAntigravityChildrenAtWork({
           profileDirectory: profile,
           rootSessionId: ROOT,
-          toolCallIds: ["call_idle"],
+          subagents: [{ id: NodeId.make("idle"), nativeTaskId: "call_idle", childSessionId: null }],
         }),
       ).toEqual([]);
     }),

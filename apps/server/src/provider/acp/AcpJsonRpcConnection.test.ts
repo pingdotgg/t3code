@@ -128,6 +128,61 @@ describe("AcpSessionRuntime", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect("sends Stop to the agent while a steer follows a released prompt", () =>
+    Effect.gen(function* () {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acp-steer-stop-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+      );
+      const requestLogPath = NodePath.join(dir, "requests.ndjson");
+      const released = yield* Deferred.make<void>();
+      const loading = yield* Deferred.make<void>();
+      const finishLoad = yield* Deferred.make<void>();
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: {
+          ...mockRuntimeOptions.spawn,
+          env: {
+            T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1",
+            T3_ACP_REQUEST_LOG_PATH: requestLogPath,
+          },
+        },
+        requestLogger: (event) =>
+          event.method === "session/load" && event.status === "started"
+            ? Deferred.succeed(loading, undefined).pipe(Effect.andThen(Deferred.await(finishLoad)))
+            : Effect.void,
+      });
+      const { sessionId } = yield* runtime.start();
+      yield* Deferred.succeed(released, undefined);
+      const first = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "first" }] }, { released })
+        .pipe(Effect.forkChild);
+      yield* runtime.getEvents().pipe(
+        Stream.filter((event) => event._tag === "ToolCallUpdated"),
+        Stream.runHead,
+      );
+      // Hold dispatch while the released prompt is still on the wire.
+      const load = yield* runtime.loadSession(sessionId).pipe(Effect.forkChild);
+      yield* Deferred.await(loading);
+      const steer = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "steer" }] })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* runtime.cancel;
+      yield* runtime.request("_test/finish-cancel", {});
+      expect(readReceived(requestLogPath, ["session/prompt", "session/cancel"])).toEqual([
+        "session/prompt",
+        "session/cancel",
+      ]);
+      expect(yield* Fiber.join(first)).toMatchObject({
+        stopReason: "cancelled",
+        _meta: { nativeCancel: true },
+      });
+      yield* Fiber.interrupt(steer);
+      yield* Deferred.succeed(finishLoad, undefined);
+      yield* Fiber.join(load);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect("waits for native cancellation and drains final updates before another prompt", () =>
     Effect.gen(function* () {
       const toolStarted = yield* Deferred.make<void>();
