@@ -1986,7 +1986,13 @@ export const make = Effect.gen(function* () {
           nextChannel !== desktopUpdateChannelOf(environment.appVersion),
         );
         return yield* Ref.get(updateStateRef);
-      }).pipe(Effect.ensuring(finishUpdateAction("channel")));
+      }).pipe(
+        Effect.ensuring(finishUpdateAction("channel")),
+        // The switch's check held the updater, so its automatic download was refused.
+        Effect.tap((state) =>
+          state.status === "available" ? startAutomaticDownload : Effect.void,
+        ),
+      );
     }),
     setAutomationMode: Effect.fn("desktop.updates.setAutomationMode")(function* (
       mode: DesktopUpdateAutomationMode,
