@@ -100,7 +100,10 @@ const mcpRules = [
   { action: "t3-code-c26f2f1fb6fbbcc2_*", resource: "*", effect: "allow" },
   { action: "t3u-*", resource: "*", effect: "deny" },
 ];
-const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
+const browserDeny = { action: "browser", resource: "*", effect: "deny" };
+const externalRules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
+// Only a server T3 spawned is headless, so only its sessions deny OpenCode's desktop browser.
+const t3Rules = [...externalRules, browserDeny];
 const TITLE = "Prime check";
 const sessionInfo = (overrides: Record<string, unknown> = {}) => ({
   id: SESSION,
@@ -325,6 +328,7 @@ const supervisedRules = [
   { action: "external_directory", resource: "*", effect: "ask" },
   ...buildPaths,
   ...mcpRules,
+  browserDeny,
 ];
 
 const shellAsk = {
@@ -381,7 +385,10 @@ const resumed = (
       [
         ...opening,
         out("session.get", { sessionID: SESSION }),
-        replyData("session.get", sessionInfo()),
+        replyData(
+          "session.get",
+          sessionInfo(options?.external === true ? { permissions: externalRules } : {}),
+        ),
         ...noOpenRequests,
         ...(options?.version === "2.2.5" || options?.version === "2.2.6"
           ? [out("rpc.call", "<any>"), reply("rpc.call", { output: null })]
@@ -1426,7 +1433,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         reply("session.update", null),
         out("session.update", {
           sessionID: CHILD,
-          permissions: [...supervisedRules.slice(0, 3), ...mcpRules],
+          permissions: [...supervisedRules.slice(0, 3), ...mcpRules, browserDeny],
         }),
         reply("session.update", null),
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
@@ -3665,7 +3672,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     out("session.update", {
       sessionID: SESSION,
       permissions: [
-        ...t3Rules,
+        ...externalRules,
         ...[
           ...servers.map((name) => ({
             action: `${userMcpName(name)}_*`,
@@ -4821,6 +4828,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             { action: "t3-code-*", resource: "*", effect: "deny" },
             { action: "t3-code-7c81f4ba96860743_*", resource: "*", effect: "allow" },
             { action: "t3u-*", resource: "*", effect: "deny" },
+            browserDeny,
           ],
         }),
         reply("session.update", null),
