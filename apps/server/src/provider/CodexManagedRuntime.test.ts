@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - checks the host's default Codex directory without writing to it.
 import * as NodeURL from "node:url";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -120,18 +121,29 @@ it.live.each(
           assert.notStrictEqual(effective.config.homePath, ambient.CODEX_HOME);
           assert.equal(runtime.homeLayout.sharedHomePath, sharedHome);
           assert.include(effective.config.homePath, instanceId);
-          assert.include(effective.config.homePath, "userdata/providers/codex");
+          assert.include(effective.config.homePath, path.join("userdata", "providers", "codex"));
           assert.equal(runtime.homeLayout.mode, "configOverlay");
           assert.notEqual(runtime.homeLayout.continuationKey, `codex:home:${sharedHome}`);
           assert.equal(effective.environment.CODEX_SQLITE_HOME, effective.config.homePath);
-          assert.equal(
-            yield* fs.readLink(path.join(effective.config.homePath, "config.toml")),
-            path.join(sharedHome, "config.toml"),
-          );
-          assert.equal(
-            yield* fs.readLink(path.join(effective.config.homePath, "skills")),
-            path.join(sharedHome, "skills"),
-          );
+          if (symlinksSupported) {
+            assert.equal(
+              yield* fs.readLink(path.join(effective.config.homePath, "config.toml")),
+              path.join(sharedHome, "config.toml"),
+            );
+            assert.equal(
+              path.resolve(
+                effective.config.homePath,
+                yield* fs.readLink(path.join(effective.config.homePath, "skills")),
+              ),
+              path.resolve(sharedHome, "skills"),
+            );
+          } else {
+            assert.equal(
+              yield* fs.readFileString(path.join(effective.config.homePath, "config.toml")),
+              "# shared config\n",
+            );
+            assert.isTrue(yield* fs.exists(path.join(effective.config.homePath, "skills")));
+          }
           assert.isFalse(yield* fs.exists(path.join(effective.config.homePath, "sessions")));
           assert.isFalse(yield* fs.exists(path.join(sharedHome, "sessions")));
           assert.isFalse(yield* fs.exists(path.join(effective.config.homePath, "auth.json")));
