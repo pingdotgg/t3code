@@ -11389,7 +11389,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           function* (context: ActiveAcpTurn) {
             const hold = flavor.postSettleCommandHold;
             if (hold === undefined || context.commandHoldArmed || context.finalized) return;
-            // agy keeps the prompt itself open on a command it waits for, also after replying.
+            // A flavor may keep the prompt itself open on a command it waits for after replying.
             const turnHeld = () =>
               context.promptSettled ||
               (flavor.replyEndsWithUsageUpdate === true && !context.replyOpen);
