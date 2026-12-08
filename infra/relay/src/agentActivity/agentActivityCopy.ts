@@ -366,7 +366,7 @@ const COPY = {
   zh: {
     status: {
       starting: "正在连接",
-      running: "运行中",
+      running: "工作中",
       waiting_for_approval: "待批准",
       waiting_for_input: "待输入",
       completed: "完成",

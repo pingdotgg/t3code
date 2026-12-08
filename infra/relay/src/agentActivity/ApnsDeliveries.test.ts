@@ -608,7 +608,7 @@ describe("ApnsDeliveries", () => {
       if (request.body._tag === "Uint8Array") {
         const { aps } = JSON.parse(new TextDecoder().decode(request.body.body));
         const props = JSON.parse(aps["content-state"].props);
-        expect(props.activities[0].status).toBe("运行中");
+        expect(props.activities[0].status).toBe("工作中");
         expect(props.text).toMatchObject({
           workCompleted: "智能体工作已完成",
           activeAgents: { "1": "1 个活跃智能体" },
