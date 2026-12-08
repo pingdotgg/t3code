@@ -9571,6 +9571,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { trigger: "shutdown", started: false, resume: "manual" },
     { trigger: "startup", started: true, resume: "completed" },
     { trigger: "startup", started: true, resume: "completed", background: true },
+    { trigger: "startup", started: true, resume: "completed", wakeBeforeSettlement: true },
     { trigger: "shutdown", started: true, resume: "completed", background: true },
     { trigger: "startup", started: true, resume: "stopped" },
     { trigger: "startup", started: true, resume: "failed" },
@@ -9580,9 +9581,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       Effect.gen(function* () {
         const { trigger, started, resume: outcome } = scenario;
         const background = "background" in scenario;
+        const wakeBeforeSettlement = "wakeBeforeSettlement" in scenario;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
-        const threadId = ThreadId.make(`queue-hold-${trigger}-${started}-${outcome}-${background}`);
+        const threadId = ThreadId.make(
+          `queue-hold-${trigger}-${started}-${outcome}-${background}-${wakeBeforeSettlement}`,
+        );
         yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
@@ -9791,6 +9795,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               threadId,
             });
           } else {
+            const watchKey = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
+            if (wakeBeforeSettlement) {
+              yield* orchestrator.dispatch({
+                type: "thread.pull-request.watch",
+                commandId: CommandId.make(`${threadId}:watch`),
+                threadId,
+                ...watchKey,
+                watching: true,
+                link: { url: "https://github.com/pingdotgg/t3code/pull/7", source: "agent" },
+              });
+            }
             const changed = yield* events
               .stream({
                 threadId,
@@ -9810,6 +9825,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             yield* Effect.yieldNow;
             const now = yield* DateTime.now;
             yield* events.write({
+              ...(wakeBeforeSettlement
+                ? {
+                    commandId: CommandId.make(
+                      `command:runtime-reconcile:${threadId}:delay-settlement`,
+                    ),
+                  }
+                : {}),
               events: [
                 {
                   id: EventId.make(`${threadId}:continuation-turn`),
@@ -9839,6 +9861,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 },
               ],
             });
+            if (wakeBeforeSettlement) {
+              const watch = (yield* orchestrator.getThreadShell(threadId))!.pullRequests![0]!
+                .watch!;
+              const messageId = MessageId.make(`${threadId}:wake`);
+              yield* orchestrator.dispatch({
+                type: "thread.pull-request-watch.sync",
+                commandId: CommandId.make(`${threadId}:wake`),
+                threadId,
+                ...watchKey,
+                startedAt: watch.startedAt,
+                watch: { ...watch, headSha: "updated", wakes: 1 },
+                wake: {
+                  messageId,
+                  text: "Pull request updated.",
+                  notification: {
+                    source: { kind: "monitor" },
+                    outcome: "updated",
+                    summary: "Pull request updated",
+                  },
+                },
+              });
+              const woken = yield* orchestrator.getThreadProjection(threadId);
+              assert.equal(woken.runs.find((run) => run.id === first.id)?.status, "starting");
+              assert.equal(
+                woken.runs.find((run) => run.userMessageId === messageId)?.status,
+                "queued",
+              );
+            }
             yield* Fiber.join(changed);
           }
           const after = (yield* orchestrator.getThreadProjection(threadId)).runs;

@@ -7894,6 +7894,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    const completedBeforeSend = latestExecutedRun(projection.runs);
+    if (
+      command.restartContinuationOfRunId === undefined &&
+      command.steerFollowUpOfRunId === undefined &&
+      (command.dispatchMode.type === "start_immediately" ||
+        command.dispatchMode.type === "queue_after_active" ||
+        command.dispatchMode.type === "defer_start") &&
+      completedBeforeSend?.status === "completed" &&
+      projection.runs.some(
+        (run) =>
+          run.status === "queued" &&
+          run.queueHeld === true &&
+          run.queueHoldRecoveryOfRunId !== undefined,
+      )
+    ) {
+      yield* settleQueueHolds(command.threadId, completedBeforeSend.id);
+      yield* startNextQueuedRun(command.threadId, { endedRunId: completedBeforeSend.id });
+      projection = yield* getProjectionWithPendingEvents(command.threadId, events, {
+        keepRunIds,
+        keepMessageId: command.messageId,
+      });
+    }
     const activeProviderInstanceId = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     )?.providerInstanceId;
