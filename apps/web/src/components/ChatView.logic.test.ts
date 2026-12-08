@@ -1,3 +1,6 @@
+import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
+import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
@@ -17,6 +20,9 @@ import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
 import { ensureInlineContextReferences } from "../lib/composerContextReferences";
 import {
+  CheckpointId,
+  CheckpointScopeId,
+  ContextHandoffId,
   CommandId,
   EnvironmentId,
   MessageId,
@@ -524,12 +530,13 @@ describe("waitForRevertedMessage", () => {
   });
 
   it.each([
-    ["same", "streamed"],
-    ["replacement", "streamed"],
-    ["replacement", "refetched"],
+    ["same", "streamed", 0],
+    ["replacement", "streamed", 0],
+    ["replacement", "refetched", 0],
+    ["replacement", "streamed", 1],
   ] as const)(
-    "waits for the retained rollback suffix when the edited message and run are paged out (%s provider, %s)",
-    async (providerIdentity, projectionSource) => {
+    "waits for the retained rollback suffix when the edited message and run are paged out (%s provider, %s, ordinal %d)",
+    async (providerIdentity, projectionSource, turnCount) => {
       vi.useFakeTimers();
       const { state, projection } = projectionAtom();
       const latestRunId = RunId.make("latest-run-9");
@@ -545,6 +552,7 @@ describe("waitForRevertedMessage", () => {
         messages: [],
         providerThreads: projection.providerThreads.map((thread) => ({
           ...thread,
+          firstRunOrdinal: turnCount + 1,
           lastRunOrdinal: 9,
         })),
         runs: [
@@ -564,11 +572,11 @@ describe("waitForRevertedMessage", () => {
         ...(providerIdentity === "replacement"
           ? { id: ProviderThreadId.make("replacement-provider-thread"), firstRunOrdinal: null }
           : {}),
-        lastRunOrdinal: null,
+        lastRunOrdinal: turnCount || null,
       };
       appAtomRegistry.set(state, { data: Option.some(bounded) });
       let outcome = "pending";
-      const waiting = waitForRevertedMessage(threadRef, 0, requestId, async () => {}).then(
+      const waiting = waitForRevertedMessage(threadRef, turnCount, requestId, async () => {}).then(
         () => {
           outcome = "reverted";
         },
@@ -736,6 +744,11 @@ describe("deriveAvailableRevertTurnCounts", () => {
         },
       ],
       runs: [run(1), run(2), run(3)],
+      checkpoints: [1, 2, 3].map((ordinal) => ({
+        runId: run(ordinal).id,
+        appRunOrdinal: ordinal,
+        status: "ready",
+      })),
       attempts: [1, 2, 3].map((ordinal) => ({ id: `attempt-${ordinal}`, providerTurnId: null })),
       // Run 2's latest turn moved to another provider thread, so its checkpoint cannot restore
       // this conversation.
@@ -748,11 +761,111 @@ describe("deriveAvailableRevertTurnCounts", () => {
     } as unknown as ReturnType<typeof makeThreadProjectionFixture>;
   }
 
+  it.each([
+    [false, "inline"],
+    [true, "inline"],
+    [true, "injected"],
+  ] as const)(
+    "offers conversation-only edit after the failed source run (delivered=%s, handoff=%s)",
+    (delivered, handoffDelivery) => {
+      const base = projection({ providerSessionId: ProviderSessionId.make("session") });
+      const [a, b, c] = [base.runs[0]!, base.runs[1]!, base.runs[2]!];
+      const handoffId = ContextHandoffId.make("handoff");
+      const state: typeof base = {
+        ...base,
+        providerThreads: base.providerThreads.map((pt) => ({ ...pt, firstRunOrdinal: 2 })),
+        runs: [
+          { ...a, status: "failed", checkpointId: null, providerThreadId: otherProviderThreadId },
+          { ...b, status: "completed", contextHandoffId: handoffId },
+          { ...c, status: "completed" },
+        ],
+        providerTurns: base.providerTurns
+          .filter(
+            (turn) =>
+              turn.runAttemptId !== b.activeAttemptId || turn.providerThreadId === providerThreadId,
+          )
+          .flatMap((turn) =>
+            turn.runAttemptId === a.activeAttemptId
+              ? delivered
+                ? [{ ...turn, providerThreadId: otherProviderThreadId }]
+                : []
+              : [turn],
+          ),
+        checkpoints: [
+          {
+            ...base.checkpoints[0]!,
+            id: CheckpointId.make("before-b"),
+            scopeId: CheckpointScopeId.make("root"),
+            runId: null,
+            ordinalWithinScope: 1,
+            appRunOrdinal: null,
+            status: "ready",
+            conversationOnly: true,
+          },
+          ...base.checkpoints.slice(1),
+        ],
+        contextHandoffs: [
+          {
+            id: handoffId,
+            threadId: base.thread.id,
+            createdAt: base.updatedAt,
+            updatedAt: base.updatedAt,
+            createdByProviderInstanceId: null,
+            summaryMessageId: null,
+            summaryText: "",
+            targetRunId: b.id,
+            toProviderThreadId: providerThreadId,
+            fromProviderThreadIds: [otherProviderThreadId],
+            coveredRunOrdinals: { from: 1, to: 1 },
+            strategy: "full_thread_summary",
+            status: "ready",
+            delivery: { nativeThreadId: "native", status: handoffDelivery, itemIds: [] },
+          },
+        ],
+      };
+      const targets = deriveRevertTurnCountByUserMessageId({
+        timelineEntries: state.runs.map((run) => {
+          const id = MessageId.make(run.id);
+          return {
+            kind: "message",
+            id,
+            createdAt: now,
+            message: {
+              id,
+              role: "user",
+              runId: run.id,
+              inputIntent: "turn_start",
+              text: run.id,
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+          };
+        }),
+        checkpoints: [],
+        availableRevertTurnCounts: deriveAvailableRevertTurnCounts(state),
+        threadStartCheckpointAvailable: true,
+      });
+      // Only an inline handoff can be resent after the server rewinds the provider conversation.
+      expect(targets.get(MessageId.make(b.id))).toBe(handoffDelivery === "inline" ? 1 : undefined);
+      expect(targets.get(MessageId.make(c.id))).toBe(2);
+      const checkpoint = findRevertCheckpoint(state, 1);
+      expect(checkpoint?.id).toBe("before-b");
+      expect(
+        rewindFileRestore({
+          projection: state,
+          checkpoint,
+          taskFolder: { projectIsWorktree: false },
+        }),
+      ).toBeNull();
+    },
+  );
+
   it("offers the thread start and runs whose latest turn is on the active provider thread", () => {
     const available = deriveAvailableRevertTurnCounts(
       projection({ providerSessionId: ProviderSessionId.make("session") }),
     );
-    expect([...available].toSorted()).toEqual([0, 1, 3]);
+    expect([...available.values()].toSorted()).toEqual([0, 1, 3]);
   });
 });
 

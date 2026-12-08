@@ -165,7 +165,7 @@ const shortenResult = (result: Schema.Json): Schema.Json => {
     : { [label]: listedLine(text, room) };
 };
 
-export const resultPreviewJson = (json: string | null) =>
+const resultPreviewJson = (json: string | null) =>
   json === null || Buffer.byteLength(json) <= LISTED_RESULT_BYTES
     ? null
     : jsonText(shortenResult(jsonValue(json)));
@@ -385,6 +385,7 @@ export class WorkflowStore extends Context.Service<
     readonly children: (
       runId: string,
       state: "all" | "unfinished",
+      result?: "preview",
     ) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
     /** Close steps with no agent turn to stop, and steps whose turn is already stopped or ended. */
     readonly stepsCancelled: (
@@ -509,6 +510,10 @@ export class WorkflowStore extends Context.Service<
       readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
       /** Only skipped runs no other run invoked (true), or only the rest (false). */
       readonly skippedTopLevel?: boolean | undefined;
+      /** Only runs listed after this run, by id: older, or as old and started before it. */
+      readonly before?: string | undefined;
+      /** At most this many. Defaults to 500. */
+      readonly limit?: number | undefined;
     }) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
     readonly triggerNext: (triggerId: string) => Effect.Effect<string | undefined>;
     readonly triggerSet: (triggerId: string, nextAt: string) => Effect.Effect<void>;
@@ -1370,11 +1375,13 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       return Number(rows[0]?.count ?? 1);
     }),
-    children: Effect.fn("WorkflowStore.children")(function* (runId, state) {
-      return yield* sql<RunSummaryRow>`
-        SELECT ${summaryColumns} FROM workflow_runs WHERE parent_run_id = ${runId}
+    children: Effect.fn("WorkflowStore.children")(function* (runId, state, result) {
+      const columns = result === "preview" ? previewColumns : summaryColumns;
+      const rows = yield* sql<RunSummaryRow>`
+        SELECT ${columns} FROM workflow_runs WHERE parent_run_id = ${runId}
         ${state === "unfinished" ? sql`AND ended_at IS NULL` : sql``}
       `.pipe(Effect.orDie);
+      return result === "preview" ? yield* cacheResultPreviews(rows) : rows;
     }),
     stepsCancelled: Effect.fn("WorkflowStore.stepsCancelled")(
       function* (runId, except, stopped, closeAgentSteps) {
@@ -1775,6 +1782,13 @@ export const make = Effect.gen(function* () {
                   AND json_extract(w.request_json, '$.kind') = ${filter.kind}
               )`,
             ]),
+        ...(filter.before === undefined
+          ? []
+          : [
+              sql`(r.started_at, r.rowid) < (
+                SELECT b.started_at, b.rowid FROM workflow_runs b WHERE b.run_id = ${filter.before}
+              )`,
+            ]),
       ]);
       // SQLite picks workflow_runs_status_started, which reads every run of the status to get at
       // its tags; this index holds the tags itself, so only tagged runs are read.
@@ -1788,7 +1802,7 @@ export const make = Effect.gen(function* () {
       return yield* sql<RunSummaryRow>`
         SELECT ${summaryColumns} FROM workflow_runs r ${index}
         WHERE ${where}
-        ORDER BY started_at DESC, rowid DESC LIMIT 500
+        ORDER BY started_at DESC, rowid DESC LIMIT ${filter.limit ?? 500}
       `.pipe(Effect.orDie);
     }),
     runs: Effect.fn("WorkflowStore.runs")(function* (status, result) {

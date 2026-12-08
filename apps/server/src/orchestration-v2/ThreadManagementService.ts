@@ -138,6 +138,7 @@ function existingThreadIdsForCommand(
     case "delegated_task.completion-delivery.dispose":
     case "delegated_task.remote.request":
     case "delegated_task.remote.complete":
+    case "delegated_task.remote.start":
     case "delegated_task.remote.stop":
       return [command.parentThreadId];
     case "thread.created.record":
@@ -380,7 +381,13 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
   "ThreadManagementBackgroundWaitError",
   {
     threadId: ThreadId,
-    reason: Schema.Literals(["unsupported", "unavailable", "failed", "unmatched"]),
+    reason: Schema.Literals([
+      "unsupported",
+      "user_action_unsupported",
+      "unavailable",
+      "failed",
+      "unmatched",
+    ]),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -388,6 +395,8 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
     switch (this.reason) {
       case "unsupported":
         return "This provider cannot mark background work as awaited.";
+      case "user_action_unsupported":
+        return "This provider keeps the thread Working while it waits, so it cannot show that the wait needs the user. Nothing was marked. Tell the user in your message what they must do, then call again without `needsUserAction`.";
       case "unavailable":
         return "This thread has no live provider session.";
       case "failed":
@@ -547,6 +556,8 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly taskIds: ReadonlyArray<string>;
     readonly awaited: boolean;
+    /** Only a person can end the awaited work; ignored when unmarking. */
+    readonly needsUserAction?: boolean;
   }) => Effect.Effect<
     { readonly matched: ReadonlyArray<string>; readonly unmatched: ReadonlyArray<string> },
     ThreadManagementBackgroundWaitError
@@ -1165,11 +1176,53 @@ const make = Effect.gen(function* () {
     });
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     const delegatedWorkResult = Effect.gen(function* () {
-      const records = yield* getProjectThreadRecords(
+      const all = yield* getProjectThreadRecords(
         input,
         ["runs", "messages", "subagents", "providerThreads"],
         { messageRoles: ["user"], monitorNotificationsOnly: true },
       );
+      // A run's work is its own tasks and the wakes they lead to, not what a message sent to the
+      // thread after it started: that would hold it until the whole queue drains. A later run
+      // counts when it continues a counted run or received a counted run's task results; one a
+      // send or another run's results started does not. Notification wakes name no run and count.
+      const laterRuns = all.runs
+        .filter((run) => input.runId !== undefined && run.ordinal > selectedRun.ordinal)
+        .toSorted((a, b) => a.ordinal - b.ordinal);
+      const laterMessages =
+        laterRuns.length === 0
+          ? []
+          : (yield* getProjectThreadRecords(input, ["messages"], {
+              messageRoles: ["user"],
+              messageRunIds: laterRuns.map((run) => run.id),
+            })).messages;
+      const messagesByRun = Map.groupBy(laterMessages, (message) => message.runId);
+      const dropped = new Set<RunId>();
+      for (const run of laterRuns) {
+        if (run.restartContinuationOfRunId !== undefined) {
+          if (dropped.has(run.restartContinuationOfRunId)) dropped.add(run.id);
+          continue;
+        }
+        const own = messagesByRun.get(run.id) ?? [];
+        const wakes = own.flatMap((message) =>
+          message.delegatedCompletion === undefined
+            ? []
+            : [message.delegatedCompletion.parentRunId],
+        );
+        if (wakes.some((parentRunId) => !dropped.has(parentRunId))) continue;
+        if (wakes.length > 0 || own.some((message) => message.notification === undefined))
+          dropped.add(run.id);
+      }
+      const kept = (runId: RunId | null | undefined) => runId == null || !dropped.has(runId);
+      const records = {
+        ...all,
+        runs: all.runs.filter((run) => kept(run.id)),
+        messages: all.messages.filter((message) => kept(message.runId)),
+        subagents: all.subagents.filter((task) => kept(task.runId)),
+        providerThreads: all.providerThreads.map((thread) => ({
+          ...thread,
+          pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) => kept(task.runId)),
+        })),
+      };
       const progress = delegatedTaskProgress(records);
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
       if (
@@ -1178,10 +1231,15 @@ const make = Effect.gen(function* () {
       ) {
         return latestRun(records);
       }
-      if (progress.state !== "result_available") return undefined;
-      const pending = yield* orchestrator
-        .delegatedTaskResultPending(input.threadId)
-        .pipe(Effect.mapError(loadError));
+      if (progress.state !== "result_available" || progress.resultRun === undefined)
+        return undefined;
+      // The thread-wide check would count the runs left out above.
+      const pending =
+        dropped.size === 0
+          ? yield* orchestrator
+              .delegatedTaskResultPending(input.threadId)
+              .pipe(Effect.mapError(loadError))
+          : yield* orchestrator.restartContinuationPending(progress.resultRun);
       return pending ? undefined : progress.resultRun;
     });
     const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (
@@ -1793,8 +1851,20 @@ const make = Effect.gen(function* () {
         reason: "unsupported",
       });
     }
+    const needsUserAction = input.awaited && input.needsUserAction === true;
+    if (needsUserAction && runtime.value.holdsTurnForBackgroundWait === true) {
+      return yield* new ThreadManagementBackgroundWaitError({
+        threadId: input.threadId,
+        reason: "user_action_unsupported",
+      });
+    }
     const { matched } = yield* runtime.value
-      .awaitBackgroundTasks({ providerThread, taskIds: input.taskIds, awaited: input.awaited })
+      .awaitBackgroundTasks({
+        providerThread,
+        taskIds: input.taskIds,
+        awaited: input.awaited,
+        needsUserAction,
+      })
       .pipe(
         Effect.timeout("15 seconds"),
         Effect.mapError(

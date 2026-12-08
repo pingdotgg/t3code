@@ -50,6 +50,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       upgradeHeaders: NativeWebSocket.supportsUpgradeHeaders,
       omitKeybindings: true,
+      sparseSettings: true,
       usageLimitSources: true,
       hostPressure: true,
       usageLimitsCommand: true,

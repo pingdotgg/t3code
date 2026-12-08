@@ -419,7 +419,9 @@ describe("ConnectionDriver", () => {
             prepared: { label: "Validated Host", descriptor: { label: "Validated Host" } },
           },
         });
-        expect(validated).toEqual(["wss://host.example.test/ws?frameParts=1"]);
+        expect(validated).toEqual([
+          RpcSession.sessionSocketUrl("wss://host.example.test/ws"),
+        ]);
       }),
     );
 
