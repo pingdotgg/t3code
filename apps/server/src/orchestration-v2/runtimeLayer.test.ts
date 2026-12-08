@@ -10189,6 +10189,69 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("Send now releases a queued command held for editing", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-layer-queued-edit-hold-send-now");
+      const command = (key: string) => CommandId.make(`${threadId}:${key}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: command("create"),
+        threadId,
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Send a held command now",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: `/tmp/${threadId}`,
+      });
+      for (const [key, text, type] of [
+        ["active", "active text", "start_immediately"],
+        ["queued", "/review", "queue_after_active"],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: command(key),
+          threadId,
+          messageId: MessageId.make(`${threadId}:${key}`),
+          text,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type },
+        });
+      }
+      const initial = yield* orchestrator.getThreadProjection(threadId);
+      const active = initial.runs.find((run) => run.status !== "queued")!;
+      const queued = initial.runs.find((run) => run.status === "queued")!;
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit-hold",
+        commandId: command("hold"),
+        threadId,
+        runId: queued.id,
+        held: true,
+      });
+
+      // The command is already first, so Send now only has the hold left to release.
+      yield* orchestrator.dispatch({
+        type: "queued-message.promote-to-steer",
+        commandId: command("send-now"),
+        threadId,
+        queuedRunId: queued.id,
+        targetRunId: active.id,
+      });
+      const released = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.id === queued.id,
+      );
+      assert.equal(released?.status, "queued");
+      assert.isUndefined(released?.editHeld);
+    }),
+  );
+
   it.effect("edits and removes queued runs", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

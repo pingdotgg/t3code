@@ -13067,14 +13067,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is not active.`,
       });
     }
-    const queuedRun = projection.runs.find((candidate) => candidate.id === command.queuedRunId);
-    if (queuedRun === undefined || queuedRun.status !== "queued") {
+    const storedQueuedRun = projection.runs.find(
+      (candidate) => candidate.id === command.queuedRunId,
+    );
+    if (storedQueuedRun === undefined || storedQueuedRun.status !== "queued") {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
         cause: `Queued run ${command.queuedRunId} is not queued.`,
       });
     }
+    // Send now releases a hold for editing, so the run never stays held after it.
+    const { editHeld: _editHeld, ...queuedRun } = storedQueuedRun;
     const queuedRootNode =
       queuedRun.rootNodeId === null
         ? undefined
@@ -13205,7 +13209,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuedRunsInDeliveryOrder(projection).find(
           (run) => !isAutomaticCompletionRun(projection, run),
         )?.id === queuedRun.id;
-      if (!stops && alreadyFirst) {
+      if (!stops && alreadyFirst && storedQueuedRun.editHeld !== true) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -17880,6 +17884,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
    * subagents for a delete, side chats for an archive or unarchive.
    */
+  // A steer held for editing skipped its target's start, so it joins the target when released.
+  const deliverReleasedSteer = Effect.fn("Orchestrator.deliverReleasedSteer")(function* (
+    threadId: ThreadId,
+    queuedRunId: RunId,
+  ) {
+    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ["queued", "running"],
+    });
+    const queued = runs.find(
+      (run) => run.id === queuedRunId && run.status === "queued" && run.editHeld !== true,
+    );
+    const target = runs.find(
+      (run) => run.id === queued?.steerWhenReadyRunId && run.status === "running",
+    );
+    if (queued === undefined || target?.activeAttemptId == null) return;
+    const { providerTurns } = yield* projectionStore.getThreadRecords(threadId, ["providerTurns"], {
+      providerTurnAttemptIds: [target.activeAttemptId],
+    });
+    if (!providerTurns.some((turn) => turn.status === "running")) return;
+    yield* dispatchWithReceiptEffect({
+      type: "queued-message.promote-to-steer",
+      commandId: CommandId.make(
+        `command:deferred-steer:${queued.id}:${target.id}:${target.activeAttemptId}`,
+      ),
+      threadId,
+      queuedRunId: queued.id,
+      targetRunId: target.id,
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to deliver a deferred steer", {
+          threadId,
+          runId: queued.id,
+          cause,
+        }),
+      ),
+    );
+  });
+
   const dispatchCommandWithReceipt = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: DispatchCommand,
     cascadeIds: ReadonlyArray<ThreadId> = [],
@@ -18156,10 +18198,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (
+      (command.type === "queued-run.edit-hold" && !command.held) ||
+      command.type === "queued-run.edit"
+    ) {
+      yield* mapDispatchError(command)(deliverReleasedSteer(command.threadId, command.runId));
+    }
+    if (
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
       // The queue may have reached a message while it was held for editing.
       (command.type === "queued-run.edit-hold" && !command.held) ||
       command.type === "queued-run.edit" ||
+      command.type === "queued-message.promote-to-steer" ||
       (command.type === "queued-run.cancel" &&
         committed.storedEvents.some(
           ({ event }) =>

@@ -1176,6 +1176,85 @@ it.effect.each(
   }),
 );
 
+it.effect("delivers a deferred steer held for editing when its edit is cancelled", () =>
+  Effect.gen(function* () {
+    const { steered, layer, startFirstTurn, events } = yield* nextTurnSelectionHarness(
+      "deferred-steer-edit-hold",
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = yield* startFirstTurn;
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const run = before.runs[0]!;
+      const turn = before.providerTurns[0]!;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("held-steer:setup-turn"),
+            type: "provider-turn.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...turn, status: "pending" },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("held-steer:queue"),
+        threadId,
+        messageId: MessageId.make("message:held-steer"),
+        text: "held steer",
+        attachments: [],
+        deliveryIntent: "steer",
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (candidate) => candidate.userMessageId === MessageId.make("message:held-steer"),
+      )!;
+      assert.equal(queued.steerWhenReadyRunId, run.id);
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit-hold",
+        commandId: CommandId.make("held-steer:hold"),
+        threadId,
+        runId: queued.id,
+        held: true,
+      });
+      // The turn starts while the steer is held, so the steer waits for its edit to end.
+      const turnRunning = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      yield* Queue.offer(events, { type: "provider_turn.updated", driver, providerTurn: turn });
+      yield* Fiber.join(turnRunning);
+      assert.deepEqual(steered, []);
+
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit-hold",
+        commandId: CommandId.make("held-steer:release"),
+        threadId,
+        runId: queued.id,
+        held: false,
+      });
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.deepEqual(steered, ["held steer"]);
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(after.runs.find((candidate) => candidate.id === queued.id)?.status, "cancelled");
+      assert.equal(
+        after.messages.find((message) => message.id === queued.userMessageId)?.runId,
+        run.id,
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("force sends multiple queued messages and can force send a requeued message again", () =>
   Effect.gen(function* () {
     const { started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
