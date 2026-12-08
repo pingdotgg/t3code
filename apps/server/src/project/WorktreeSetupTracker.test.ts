@@ -45,6 +45,31 @@ describe("WorktreeSetupTracker", () => {
     }),
   );
 
+  it.effect("clamped details, tail lines, and errors never split a grapheme", () =>
+    Effect.gen(function* () {
+      const tracker = yield* WorktreeSetupTracker.make;
+      yield* tracker.begin({
+        threadId,
+        branch: null,
+        baseRef: null,
+        stages: ["fetch"],
+        fiber: null,
+      });
+      const family = "👨‍👩‍👧‍👦";
+      yield* tracker.stageStatus(threadId, "fetch", "running", `${"a".repeat(195)}${family}`);
+      yield* tracker.appendTail(threadId, "fetch", `${"a".repeat(397)}🇯🇵`);
+      yield* tracker.finish(threadId, "failed", `${"a".repeat(998)}e\u0301x`);
+
+      const snapshot = yield* tracker.get(threadId);
+      expect(snapshot?.stages[0]?.detail).toBe(`${"a".repeat(195)}…`);
+      expect(snapshot?.stages[0]?.tail).toEqual([`${"a".repeat(397)}…`]);
+      expect(snapshot?.error).toBe(`${"a".repeat(998)}…`);
+      expect(WorktreeSetupTracker.cutGraphemes(`a${"\u0301".repeat(100)}`, 50)).toBe(
+        `a${"\u0301".repeat(49)}`,
+      );
+    }),
+  );
+
   it.effect("stream emits the current snapshot first and then only newer ones", () =>
     Effect.gen(function* () {
       const tracker = yield* WorktreeSetupTracker.make;

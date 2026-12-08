@@ -91,6 +91,9 @@ const textGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
 const MARK = /^\p{M}/u;
 const MAX_GRAPHEME_UNITS = 32;
 
+// Cuts at a grapheme boundary, segmenting only near the cut since output lines can be huge.
+// Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter, so a cut never
+// lands before a mark. A cluster longer than MAX_GRAPHEME_UNITS falls back to a surrogate-safe cut.
 export function cutGraphemes(value: string, maxLength: number): string {
   if (value.length <= maxLength) return value;
   const probe = value.slice(0, maxLength + MAX_GRAPHEME_UNITS);
@@ -108,7 +111,7 @@ export function cutGraphemes(value: string, maxLength: number): string {
 
 function clampText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
-  return maxLength <= 1 ? "…".slice(0, maxLength) : `${cutGraphemes(text, maxLength - 1)}…`;
+  return `${cutGraphemes(text, maxLength - 1)}…`;
 }
 
 const clampDetail = (detail: string | null): string | null =>
