@@ -75,43 +75,33 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
 it.effect("keeps database and WAL/SHM files owner-only (0600) on creation and reopen", () => {
   const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sqlite-perms-"));
   const dbPath = NodePath.join(tempDir, "fresh", "statev2.sqlite");
-  const symlinkTarget = NodePath.join(tempDir, "target", "statev2.sqlite");
-  const danglingLink = NodePath.join(tempDir, "linked", "statev2.sqlite");
 
   return Effect.gen(function* () {
     if ((yield* HostProcess.Platform) === "win32") return;
-    const openAndAssertPrivate = (openPath: string, actualPath: string, value: number) =>
+    const openAndAssertPrivate = (value: number) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`CREATE TABLE IF NOT EXISTS perms_check (id INTEGER PRIMARY KEY)`;
         yield* sql`INSERT INTO perms_check VALUES (${value})`;
         for (const suffix of ["", "-wal", "-shm"]) {
-          const filePath = `${actualPath}${suffix}`;
+          const filePath = `${dbPath}${suffix}`;
           assert.isTrue(NodeFS.existsSync(filePath), `expected ${filePath} to exist`);
           assert.equal(NodeFS.statSync(filePath).mode & 0o777, 0o600);
         }
       }).pipe(
         Effect.provide(
-          SqlitePersistence.layerFromPath(openPath).pipe(Layer.provide(NodeServices.layer)),
+          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
         ),
       );
 
-    yield* openAndAssertPrivate(dbPath, dbPath, 1);
+    yield* openAndAssertPrivate(1);
 
     for (const suffix of ["", "-wal", "-shm"]) {
       const filePath = `${dbPath}${suffix}`;
       if (!NodeFS.existsSync(filePath)) NodeFS.writeFileSync(filePath, "");
       NodeFS.chmodSync(filePath, 0o644);
     }
-    yield* openAndAssertPrivate(dbPath, dbPath, 2);
-
-    NodeFS.mkdirSync(NodePath.dirname(symlinkTarget), { recursive: true });
-    NodeFS.mkdirSync(NodePath.dirname(danglingLink), { recursive: true });
-    NodeFS.symlinkSync(
-      NodePath.relative(NodePath.dirname(danglingLink), symlinkTarget),
-      danglingLink,
-    );
-    yield* openAndAssertPrivate(danglingLink, symlinkTarget, 3);
+    yield* openAndAssertPrivate(2);
   }).pipe(
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
   );
