@@ -2,6 +2,9 @@
 // traffic goes to a SOCKS5 listener here, and each connection rides one WebSocket to the
 // environment's /api/preview/tunnel. The page keeps its localhost origin. Forwarded ports take
 // the same route from a plain listener, for any client on this machine.
+import * as NodeDns from "node:dns";
+import type * as NodeNet from "node:net";
+
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import * as NodeWS from "@effect/platform-node/NodeWS";
@@ -58,7 +61,11 @@ const isUnspecifiedIp = (ip: NetAddress.IpAddress): boolean =>
 const normalizeHostLiteral = (typed: string): string => {
   const trimmed = typed.replace(/\.$/, "");
   const bracketed = /^\[([^\]]+)\]$/.exec(trimmed);
-  if (!bracketed) return trimmed;
+  if (!bracketed) {
+    // A resolver reads `127.1`, `0x7f.1`, and `2130706433` as 127.0.0.1, as the URL parser does.
+    const hostname = URL.parse(`http://${trimmed}`)?.hostname ?? "";
+    return Result.isSuccess(NetAddress.ipv4FromString(hostname)) ? hostname : trimmed;
+  }
   return Result.match(NetAddress.ipFromString(bracketed[1]!), {
     onSuccess: (ip) => (ip._tag === "Ipv6Address" ? NetAddress.formatIp(ip) : trimmed),
     onFailure: () => trimmed,
@@ -227,6 +234,19 @@ const parseSystemProxyChain = (proxyList: string): ReadonlyArray<SystemProxyDire
   }
   return directives;
 };
+
+// Runs inside the connect, so the addresses checked are the ones dialled. A name that resolves to
+// this machine would reach a listener here as this user's own connection.
+const lookupExternal: NodeNet.LookupFunction = (hostname, options, callback) =>
+  NodeDns.lookup(hostname, { ...options, all: true }, (error, addresses) => {
+    if (error !== null) return callback(error, "");
+    if (addresses.some(({ address }) => isLoopbackName(address) || isUnspecifiedName(address))) {
+      return callback(new Error(`${hostname} resolves to this machine.`), "");
+    }
+    if (options.all === true) return callback(null, addresses);
+    const [first] = addresses;
+    return callback(null, first?.address ?? "", first?.family);
+  });
 
 const resolveProxyUrl = (target: ExternalTarget): string => {
   const urlHost = NetAddress.formatUrlHostString(target.host);
@@ -787,6 +807,7 @@ const make = Effect.gen(function* () {
       const socket = yield* NodeSocket.makeNet({
         host: target.host,
         port: target.port,
+        lookup: lookupExternal,
         openTimeout: CONNECT_TIMEOUT,
       });
       return { pull: yield* Socket.readerBytes(socket), writer: yield* socket.writer };
@@ -840,8 +861,9 @@ const make = Effect.gen(function* () {
         const request = yield* readSocksRequest(pull, writer);
         if (request === undefined) return;
         if ("refusal" in request) return yield* writer.write(socksReply(request.refusal));
-        // Only the tunnel needs guarding: an external dial gives another user nothing they lack,
-        // and checking every external connection would spawn `lsof` per request on macOS.
+        // Only the tunnel needs guarding: a direct dial never lands on this machine's loopback, so
+        // an external request gives another user nothing they lack, and checking every external
+        // connection would spawn `lsof` per request on macOS.
         if (request.kind === "loopback" && !(yield* isOwnConnection())) {
           return yield* writer.write(socksReply(REPLY_NOT_ALLOWED));
         }

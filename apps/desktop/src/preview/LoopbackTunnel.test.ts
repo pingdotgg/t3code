@@ -5,6 +5,8 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { expect, it } from "@effect/vitest";
+import type * as NodeDns from "node:dns";
+import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -16,6 +18,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import { vi } from "vite-plus/test";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as BrowserSession from "./BrowserSession.ts";
@@ -195,6 +198,40 @@ const tcpTablesWithMovedAddress = (column: 1 | 2) =>
     }),
   ).pipe(Layer.provide(NodeFileSystem.layer));
 
+/**
+ * Makes this machine's resolver answer `name` with 127.0.0.1. It replaces the `lookup` Node's own
+ * connects read from the module object, so a dial that skips the tunnel's check resolves too.
+ */
+const resolveToLoopback = (name: string) => {
+  const dns = process.getBuiltinModule("node:dns");
+  const lookup = dns.lookup;
+  const answer = (
+    host: string,
+    options: NodeDns.LookupOptions,
+    callback: (
+      error: NodeJS.ErrnoException | null,
+      address: string | Array<NodeDns.LookupAddress>,
+      family?: number,
+    ) => void,
+  ) => {
+    if (host !== name) return lookup(host, options, callback);
+    if (options.all) return callback(null, [{ address: "127.0.0.1", family: 4 }]);
+    callback(null, "127.0.0.1", 4);
+  };
+  return Effect.acquireRelease(
+    Effect.sync(() => {
+      const spy = vi.spyOn(dns, "lookup").mockImplementation(answer as typeof lookup);
+      NodeModule.syncBuiltinESMExports();
+      return spy;
+    }),
+    (spy) =>
+      Effect.sync(() => {
+        spy.mockRestore();
+        NodeModule.syncBuiltinESMExports();
+      }),
+  );
+};
+
 /** Greets the SOCKS listener and sends a CONNECT for `host:port`; resolves with the reply. */
 const socksConnect = (proxyPort: number, host: string, port: number) =>
   Effect.acquireRelease(
@@ -235,7 +272,7 @@ const socksConnect = (proxyPort: number, host: string, port: number) =>
     ({ socket }) => Effect.sync(() => socket.destroy()),
   );
 
-it.effect.each(["localhost", "localhost.", "[::1]", "[::ffff:127.0.0.1]"])(
+it.effect.each(["localhost", "localhost.", "[::1]", "[::ffff:127.0.0.1]", "127.1"])(
   "carries a loopback CONNECT for %s over the tunnel WebSocket, not to local listeners",
   (host) =>
     Effect.gen(function* () {
@@ -282,6 +319,13 @@ it.effect.each([
     tunnel: "endpoint",
     proxyResolveError: true,
   },
+  {
+    case: "a direct dial of a name that resolves to loopback",
+    host: "rebound.test",
+    tunnel: "endpoint",
+    systemProxy: "DIRECT",
+    resolvesToLoopback: true,
+  },
   { case: "no tunnel URL", host: "127.0.0.1", tunnel: "none" },
   { case: "an unreachable tunnel endpoint", host: "localhost", tunnel: "unreachable" },
   { case: "another OS user's client", host: "localhost", tunnel: "other-user" },
@@ -298,6 +342,7 @@ it.effect.each([
         tunnel === "unreachable" ? yield* unusedPort : addressPort(endpoint.server);
       const systemProxy = "systemProxy" in rest ? rest.systemProxy : undefined;
       const proxyResolveError = "proxyResolveError" in rest && rest.proxyResolveError;
+      if ("resolvesToLoopback" in rest) yield* resolveToLoopback(host);
       const proxyPort = yield* routeThroughTunnel(
         tunnel === "none" ? null : `ws://127.0.0.1:${endpointPort}/api/preview/tunnel`,
         // This process owns the client, so a different user id here makes it another user's.
