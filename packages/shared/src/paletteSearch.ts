@@ -18,6 +18,7 @@ const COMBINING_MARKS = /\p{M}/gu;
 const COMBINING_ACCENTS = /[\u0300-\u036f]/g;
 // A decomposed accent ("e\u0301") stays in folded text; a query is folded composed, without it.
 const COMBINING_ACCENT = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/;
+const COMBINING_ACCENT_ALL = new RegExp(COMBINING_ACCENT.source, "g");
 // Emoji and other symbols can be searched for, so they start words too.
 const SYMBOL = /\p{So}/u;
 const JOIN_CONTROL = /[\u200C\u200D]/;
@@ -239,9 +240,9 @@ function exactPhrase(normalizedQuery: string): string | null {
 }
 
 function wordEnd(field: SearchField, index: number): number {
-  let end = index + 1;
+  let end = field.accented ? skipAccents(field.text, index + 1) : index + 1;
   while (end < field.text.length && !field.wordStarts[end] && ALPHANUMERIC.test(field.text[end]!)) {
-    end++;
+    end = field.accented ? skipAccents(field.text, end + 1) : end + 1;
   }
   return end;
 }
@@ -381,6 +382,17 @@ function matchToken(
  * Allow them at its start ("t3co"), before three letters ("gomod"), or a whole word ("vscode").
  */
 function matchJoinedWords(field: SearchField, token: string): TokenMatch | null {
+  const prefixEnd = (at: number, end: number, text: string) => {
+    if (!field.accented) {
+      return text.length <= end - at && field.text.startsWith(text, at) ? at + text.length : -1;
+    }
+    const matchEnd = wordEndAt(field.text, text, at);
+    return matchEnd !== -1 && matchEnd <= end ? matchEnd : -1;
+  };
+  const plainWord = (start: number, end: number) => {
+    const slice = field.text.slice(start, end);
+    return field.accented ? slice.replace(COMBINING_ACCENT_ALL, "") : slice;
+  };
   for (
     let start = field.text.indexOf(token[0]!);
     start !== -1;
@@ -392,19 +404,21 @@ function matchJoinedWords(field: SearchField, token: string): TokenMatch | null 
     let rest = token;
     while (rest.length > 0 && at < field.text.length) {
       const end = wordEnd(field, at);
-      if (rest.length <= end - at && field.text.startsWith(rest, at)) {
-        runs.push({ start: at, end: at + rest.length });
+      const matchEnd = prefixEnd(at, end, rest);
+      const word = matchEnd === -1 ? plainWord(at, end) : "";
+      if (matchEnd !== -1) {
+        runs.push({ start: at, end: matchEnd });
         rest = "";
-      } else if (rest.startsWith(field.text.slice(at, end))) {
+      } else if (rest.startsWith(word)) {
         runs.push({ start: at, end });
-        rest = rest.slice(end - at);
+        rest = rest.slice(word.length);
         at = end;
         // "dont" ends in the letters after the apostrophe of "Don't"; a longer query
         // ("vscodesettings" for "VS Code's settings") goes on at the next word.
         const endsAfterApostrophe =
           field.text[at] === "'" &&
-          rest.length <= wordEnd(field, at + 1) - at - 1 &&
-          field.text.startsWith(rest, at + 1);
+          at + 1 < field.text.length &&
+          prefixEnd(at + 1, wordEnd(field, at + 1), rest) !== -1;
         if (endsAfterApostrophe) at++;
         else while (at < field.text.length && !field.wordStarts[at]) at++;
       } else {
@@ -415,9 +429,9 @@ function matchJoinedWords(field: SearchField, token: string): TokenMatch | null 
     if (rest.length > 0 || last === undefined || runs.length < 2) continue;
     if (
       last.end === wordEnd(field, last.start) ||
-      last.end - last.start >= 3 ||
+      plainWord(last.start, last.end).length >= 3 ||
       start === field.wordStarts.indexOf(1) ||
-      runs.slice(0, -1).every((run) => run.end - run.start >= 3)
+      runs.slice(0, -1).every((run) => plainWord(run.start, run.end).length >= 3)
     ) {
       return { score: JOINED_WORDS, start, end: last.end, letters: runs };
     }
