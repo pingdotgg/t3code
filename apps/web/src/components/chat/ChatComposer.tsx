@@ -75,7 +75,6 @@ import {
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import {
   createModelSelection,
-  getProviderOptionDescriptors,
   normalizeModelSlug,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
@@ -2522,10 +2521,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
     const pinOptions = withImplicitFastModeDefault(pinCaps, pin.options);
     const nextModelSelection = createModelSelection(pin.provider, resolvedSlug, pinOptions);
-    const promptChange = getPinPromptChange(
-      getProviderOptionDescriptors({ caps: pinCaps, selections: pinOptions }),
-      promptRef.current,
-    );
+    const promptChange = getPinPromptChange(promptRef.current);
     if (!promptChange) {
       toastManager.add({
         type: "info",

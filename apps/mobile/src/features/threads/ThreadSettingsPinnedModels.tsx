@@ -655,7 +655,7 @@ export function ThreadSettingsPinnedModelsSection(props: {
   const activeSelection = props.displayedModelSelection
     ? createModelSelection(
         props.displayedModelSelection.instanceId,
-        props.displayedModelSelection.model,
+        props.displayedModel?.slug ?? props.displayedModelSelection.model,
         activeExplicitOptions,
       )
     : null;

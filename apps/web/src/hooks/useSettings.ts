@@ -43,7 +43,6 @@ import {
   themeAllowsSidebarArtwork,
 } from "~/themePalette";
 import {
-  modelPinsEqual,
   modelPreferencesMigrationPatch,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
@@ -567,92 +566,23 @@ export function useAddEnvironmentModelPin(environmentId: EnvironmentId | null) {
   };
 }
 
-/** Send the desired state so two clients adding a pin do not cancel each other. */
-export function useToggleEnvironmentModelPin(environmentId: EnvironmentId | null) {
-  const registry = use(RegistryContext);
-  const pendingPins = useRef(
-    new Map<string, { pin: boolean; settings: ServerSettings; pending: boolean }>(),
-  );
+/** Unpin is a removal, so it stays one when another client already removed the pin. */
+export function useRemoveEnvironmentModelPin(environmentId: EnvironmentId | null) {
   const save = useUpdateEnvironmentModelPreferences(environmentId);
-  return async (
-    provider: ProviderInstanceId,
-    model: string,
-    options?: ReadonlyArray<ProviderOptionSelection>,
-    id?: string,
-  ) => {
+  return async (pin: ModelPin) => {
     if (!environmentId) return;
-    const settingsAtom = serverEnvironment.settingsValueAtom(environmentId);
-    const settings = registry.get(settingsAtom);
-    if (!settings) return;
-    if (settings.pins === null) {
-      try {
-        await ensureClientSettingsHydrated();
-      } catch {
-        toastManager.add({
-          type: "error",
-          title: m(msg("Pins not saved")),
-          description: m(msg("Could not load saved model preferences. Try again.")),
-        });
-        return;
-      }
-    }
-    const currentSettings = registry.get(settingsAtom) ?? settings;
-    const pins = resolveModelPreferences(currentSettings, getClientSettings()).pins;
-    const normalizedOptions = options && options.length > 0 ? [...options] : undefined;
-    const targetPin: ModelPin = {
-      ...(id ? { id } : {}),
-      provider,
-      model,
-      ...(normalizedOptions ? { options: normalizedOptions } : {}),
-    };
-    const key = JSON.stringify([
-      environmentId,
-      id ?? null,
-      provider,
-      model,
-      normalizedOptions ?? [],
-    ]);
-    const previous = pendingPins.current.get(key);
-    // Keep the acknowledged choice until the config stream catches up with the RPC reply.
-    const previousPin =
-      previous && (previous.pending || previous.settings.pins === currentSettings.pins)
-        ? previous.pin
-        : pins.some((pin) => modelPinsEqual(pin, targetPin));
-    const pending = {
-      pin: !previousPin,
-      settings: currentSettings,
-      pending: true,
-    };
-    pendingPins.current.set(key, pending);
-    const result = await save({
+    const normalizedOptions = pin.options && pin.options.length > 0 ? [...pin.options] : undefined;
+    await save({
       setModelPins: [
         {
-          ...(id ? { id } : {}),
-          provider,
-          model,
+          ...(pin.id ? { id: pin.id } : {}),
+          provider: pin.provider,
+          model: pin.model,
           ...(normalizedOptions ? { options: normalizedOptions } : {}),
-          pin: pending.pin,
+          pin: false,
         },
       ],
     });
-    if (
-      result &&
-      AsyncResult.isSuccess(result) &&
-      registry.get(settingsAtom)?.pins === currentSettings.pins
-    ) {
-      pending.pending = false;
-    }
-    if (pending.pending && pendingPins.current.get(key) === pending) {
-      if (
-        previous &&
-        !previous.pending &&
-        registry.get(settingsAtom)?.pins === previous.settings.pins
-      ) {
-        pendingPins.current.set(key, previous);
-      } else {
-        pendingPins.current.delete(key);
-      }
-    }
   };
 }
 

@@ -86,15 +86,10 @@ export function getPromptControlledTraits(
 }
 
 /** A pin's effort replaces a typed leading Ultrathink; null when the prompt text itself owns the effort. */
-export function getPinPromptChange(
-  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
-  prompt: string,
-): { readonly prompt: string } | null {
-  const traits = getPromptControlledTraits(descriptors, prompt);
-  if (traits.ultrathinkInBodyText) return null;
-  return {
-    prompt: traits.ultrathinkPromptControlled ? prompt.replace(/^Ultrathink:\s*/i, "") : prompt,
-  };
+export function getPinPromptChange(prompt: string): { readonly prompt: string } | null {
+  if (!isClaudeUltrathinkPrompt(prompt)) return { prompt };
+  const withoutPrefix = prompt.replace(/^Ultrathink:\s*/i, "");
+  return isClaudeUltrathinkPrompt(withoutPrefix) ? null : { prompt: withoutPrefix };
 }
 
 export function getTraitSelectChange(

@@ -770,13 +770,7 @@ function ThreadSettingsSessionProvider(
       );
       return false;
     }
-    const promptChange = getPinPromptChange(
-      resolveProviderOptionDescriptors({
-        capabilities: item.option.capabilities,
-        selections: [...item.explicitOptions],
-      }),
-      props.prompt,
-    );
+    const promptChange = getPinPromptChange(props.prompt);
     if (!promptChange) {
       Dialog.alert(
         gt`Reasoning controlled by prompt`,

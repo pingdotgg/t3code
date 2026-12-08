@@ -8,7 +8,11 @@ import {
   type ResolvedKeybindingsConfig,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
-import { getProviderOptionDescriptors, resolveSelectableModel } from "@t3tools/shared/model";
+import {
+  getProviderOptionDescriptors,
+  resolveSelectableModel,
+  withImplicitFastModeDefault,
+} from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
@@ -623,9 +627,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           model.slug,
           entry.driverKind,
         );
+        const effectiveOptions = withImplicitFastModeDefault(caps, savedOptions);
         const descriptors = getProviderOptionDescriptors({
           caps,
-          selections: savedOptions,
+          selections: effectiveOptions,
         });
         const speedMode = !model.isUnavailable
           ? resolveModelSpeedMode({
@@ -633,7 +638,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               modelSelection: {
                 instanceId,
                 model: model.slug,
-                ...(savedOptions ? { options: savedOptions } : {}),
+                ...(effectiveOptions ? { options: effectiveOptions } : {}),
               },
             })
           : null;

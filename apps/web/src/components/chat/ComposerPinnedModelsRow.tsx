@@ -42,7 +42,7 @@ import {
   useEnvironmentModelPreferences,
   useRenameEnvironmentModelPin,
   useReorderEnvironmentModelPins,
-  useToggleEnvironmentModelPin,
+  useRemoveEnvironmentModelPin,
 } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
 import { cn, randomUUID } from "~/lib/utils";
@@ -328,7 +328,7 @@ export function ComposerPinnedModelsRow(props: {
   const gt = useGT();
   const resolveMessages = useMessages();
   const { pins } = useEnvironmentModelPreferences(environmentId);
-  const togglePin = useToggleEnvironmentModelPin(environmentId);
+  const removePin = useRemoveEnvironmentModelPin(environmentId);
   const renamePin = useRenameEnvironmentModelPin(environmentId);
   const reorderPins = useReorderEnvironmentModelPins(environmentId);
   const [renamingPinKey, setRenamingPinKey] = useState<string | null>(null);
@@ -366,7 +366,7 @@ export function ComposerPinnedModelsRow(props: {
         if (pendingPinnedModel && modelPinsEqual(pin, pendingPinnedModel.pin)) {
           onPendingPinnedModelEntered?.();
         }
-        void togglePin(pin.provider, pin.model, pin.options, pin.id);
+        void removePin(pin);
       }
     })();
   };
