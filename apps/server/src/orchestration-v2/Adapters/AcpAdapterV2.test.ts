@@ -4516,6 +4516,13 @@ describe("AcpAdapterV2", () => {
           { fileName: "src/b.ts", line: 9, preview: "needle();" },
         ],
       });
+      assert.deepEqual(fileSearch("structured-search-single-file"), {
+        pattern: "name",
+        results: [
+          { fileName: "package.json", line: 2, preview: '  "name": "t3",' },
+          { fileName: "package.json", line: 3, preview: '  "version": "0.0.0",' },
+        ],
+      });
       assert.deepEqual(fileSearch("structured-search-query-no-output"), {
         pattern: "FIXME",
         results: undefined,
@@ -6850,6 +6857,70 @@ describe("AcpAdapterV2", () => {
       assert.lengthOf(prompts, 2);
       // The mock agent reuses its session id, so only the rollback reset resends these notes.
       assert.include(prompts[1]?.at(-1)?.text ?? "", "<runtime_info>");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps the running agent process on a conversation rollback in the same thread", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const instanceId = ProviderInstanceId.make("acp-test-rollback-keeps-process");
+      const makeRuntime = makeMockRuntime({ childProcessSpawner, mockAgentPath });
+      let closedRuntimes = 0;
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: (runtimeInput) =>
+            Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                closedRuntimes += 1;
+              }),
+            ).pipe(Effect.andThen(makeRuntime(runtimeInput))),
+        },
+        selfInvocation,
+      });
+      const threadId = ThreadId.make("thread-acp-rollback-keeps-process");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-rollback-keeps-process"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+
+      const rolledBack = yield* runtime.rollbackThread({
+        providerThread,
+        providerThreadTurns: [],
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("checkpoint-acp-rollback-keeps-process"),
+          appRunOrdinal: 0,
+        },
+      });
+      // The next turn recovers the kept conversation in a fresh session.
+      yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+        existingProviderThread: { ...rolledBack.providerThread, nativeThreadRef: null },
+        forceNewNativeThread: true,
+      });
+
+      // Closing the agent's process closes the PTYs of the dev servers it started.
+      assert.equal(closedRuntimes, 0);
     }).pipe(Effect.provide(layerTest)),
   );
 
