@@ -37,7 +37,13 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     body?: Stream.Stream<Uint8Array, HttpClientError.HttpClientError>;
     downloadStatus?: number;
     baseDir?: string;
-    local?: { version: string; appServerFails?: boolean; versionFails?: boolean };
+    local?: {
+      version: string;
+      appServerFails?: boolean;
+      versionFails?: boolean;
+      /** Off PATH, in the folder the vendor's install script uses. */
+      fromVendorScript?: boolean;
+    };
     platform?: NodeJS.Platform;
     spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     runtimeRenameFailures?: number;
@@ -48,7 +54,10 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   const fs = yield* FileSystem.FileSystem;
   const baseDir =
     input.baseDir ?? (yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-install-test-" }));
-  const localDirectory = `${baseDir}/local`;
+  const homeDirectory = `${baseDir}/home`;
+  const localDirectory = input.local?.fromVendorScript
+    ? `${homeDirectory}/.local/bin`
+    : `${baseDir}/local`;
   const localBinaryPath = `${localDirectory}/codex${input.platform === "win32" ? ".exe" : ""}`;
   const probeLog = `${baseDir}/local-probes.txt`;
   // A restarted harness on the same baseDir keeps the existing binary, and with it its fingerprint.
@@ -102,8 +111,9 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     }),
     Effect.provideService(HostProcess.Platform, input.platform ?? "darwin"),
     Effect.provideService(HostProcess.Architecture, "arm64"),
+    Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
     Effect.provideService(HostProcess.Environment, {
-      PATH: input.local ? localDirectory : "",
+      PATH: input.local && !input.local.fromVendorScript ? localDirectory : "",
       SystemRoot: "C:\\Windows",
     }),
     Effect.provideService(FileSystem.FileSystem, lockingFs),
@@ -175,6 +185,16 @@ it.effect.each(["0.156.0"])(
       expect(yield* h.fs.exists(h.localBinaryPath)).toBe(true);
       expect((yield* h.installation.state).source).toBe("local");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+it.effect("reuses a Codex the vendor's install script put outside the server's PATH", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness({ local: { version: "0.156.1", fromVendorScript: true } });
+    expect(yield* h.installation.resolve()).toMatchObject({
+      source: "local",
+      executablePath: h.localBinaryPath,
+    });
+    expect(h.downloads()).toBe(0);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 it.effect.each([
   { version: "0.155.9" },
