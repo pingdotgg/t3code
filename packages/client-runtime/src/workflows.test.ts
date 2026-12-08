@@ -24,6 +24,7 @@ import {
   workflowRunChildren,
   workflowRunState,
   workflowOneLine,
+  workflowSaidStart,
   workflowTriggerLine,
 } from "./workflows.ts";
 
@@ -248,6 +249,16 @@ describe("workflowAgentSummary", () => {
   });
 });
 
+describe("workflowSaidStart", () => {
+  it("cuts at a paragraph whatever the line endings", () => {
+    const first = "Reproduced on main.";
+    const rest = "The fix normalizes line endings before it splits the reply.";
+    expect(workflowSaidStart(`${first}\n\n${rest}`, 30)).toBe(first);
+    expect(workflowSaidStart(`${first}\r\n\r\n${rest}`, 30)).toBe(first);
+    expect(workflowSaidStart(`${first}\r\r${rest}`, 30)).toBe(first);
+  });
+});
+
 describe("buildWorkflowTimeline", () => {
   it("keeps the beats of a run and folds the bookkeeping between them", () => {
     const parent = run("r", { startedAt: at(0), endedAt: at(10) });
@@ -419,7 +430,12 @@ describe("workflowOneLine", () => {
       "Fixed foo_bar and see x now.",
     );
     expect(workflowOneLine("#4512 is merged.\nTests pass.")).toBe("#4512 is merged.");
+    expect(workflowOneLine("Ran `vp test run a.ts b.ts` and `echo hi! done` once. More.")).toBe(
+      "Ran vp test run a.ts b.ts and echo hi! done once.",
+    );
     expect(workflowOneLine("> ## Summary\n\nAll good.")).toBe("All good.");
     expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
+    expect(workflowOneLine("我修复了这个错误。测试全部通过。")).toBe("我修复了这个错误。");
+    expect(workflowOneLine("「修正しました。」テストも通ります。")).toBe("「修正しました。」");
   });
 });

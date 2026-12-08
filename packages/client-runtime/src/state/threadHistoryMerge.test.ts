@@ -28,6 +28,7 @@ import {
   MAX_AUTO_CONTINUE_HISTORY_ITEMS,
   MAX_AUTO_CONTINUE_HISTORY_PAGES,
   mergeOlderHistoryIntoProjection,
+  mergeOlderMessagesIntoProjection,
   mergeOlderSubagentsIntoProjection,
   mergeRestoredHistoryMessagesIntoProjection,
   nextEarlierHistoryContinuationBudget,
@@ -1173,6 +1174,328 @@ describe("threadHistoryMerge", () => {
       }
     }
     expect(mergeRestoredHistoryMessagesIntoProjection(merged, pageRows)).toBe(merged);
+  });
+
+  it("merges deferred assistant messages in turn-item ordinal order while preserving held records", () => {
+    const makeMessage = (
+      id: string,
+      role: "user" | "assistant",
+      text: string,
+      seconds: number,
+    ): OrchestrationV2ConversationMessage => ({
+      id: id as never,
+      threadId: v2ThreadId,
+      runId: "run-1" as never,
+      nodeId: "node-1" as never,
+      role,
+      text,
+      attachments: [],
+      streaming: false,
+      createdAt: DateTime.makeUnsafe(`2026-06-20T00:00:${String(seconds).padStart(2, "0")}.000Z`),
+      updatedAt: DateTime.makeUnsafe(`2026-06-20T00:00:${String(seconds).padStart(2, "0")}.000Z`),
+      createdBy: role === "user" ? "user" : "agent",
+      creationSource: "web",
+    });
+    const makeMessageRow = (
+      ordinal: number,
+      id: string,
+      messageId: string,
+      role: "user" | "assistant",
+      text: string,
+    ): OrchestrationV2ProjectedTurnItem => ({
+      position: ordinal,
+      visibility: "local",
+      sourceThreadId: v2ThreadId,
+      sourceItemId: id as never,
+      item:
+        role === "user"
+          ? {
+              ...row(ordinal).item,
+              id: id as never,
+              type: "user_message",
+              createdBy: "user",
+              creationSource: "web",
+              inputIntent: "turn_start",
+              messageId: messageId as never,
+              text,
+              attachments: [],
+              ordinal,
+            }
+          : {
+              ...row(ordinal).item,
+              id: id as never,
+              type: "assistant_message",
+              messageId: messageId as never,
+              text,
+              streaming: false,
+              ordinal,
+            },
+    });
+
+    const userRow = makeMessageRow(1, "item-user", "msg-user", "user", "Do the refactor");
+    const anchorBase = row(1);
+    const anchorRow: OrchestrationV2ProjectedTurnItem = {
+      ...anchorBase,
+      sourceItemId: "item-work-1" as never,
+      item: {
+        ...anchorBase.item,
+        id: "item-work-1" as never,
+        ordinal: 2,
+        deferredWork: { cursor: "work-v2", itemCount: 3, lastOrdinal: 4, deferredTurn: true },
+      },
+    };
+    const midAssistantRow = makeMessageRow(
+      3,
+      "item-mid-1",
+      "msg-mid-1",
+      "assistant",
+      "Checking files...",
+    );
+    const midAssistantRow2 = makeMessageRow(
+      4,
+      "item-mid-2",
+      "msg-mid-2",
+      "assistant",
+      "Running checks...",
+    );
+    const finalAssistantRow = makeMessageRow(
+      5,
+      "item-final",
+      "msg-final",
+      "assistant",
+      "All done.",
+    );
+
+    const userMsg = makeMessage("msg-user", "user", "Do the refactor", 1);
+    const finalMsg = makeMessage("msg-final", "assistant", "All done (held).", 5);
+    const midMsg1 = makeMessage("msg-mid-1", "assistant", "Checking files...", 3);
+    const midMsg2 = makeMessage("msg-mid-2", "assistant", "Running checks...", 4);
+
+    const initial: OrchestrationV2ThreadProjection = {
+      ...v2Projection,
+      messages: [userMsg, finalMsg],
+      turnItems: [userRow.item, anchorRow.item, finalAssistantRow.item],
+      visibleTurnItems: [userRow, anchorRow, finalAssistantRow],
+    };
+
+    expect(mergeOlderMessagesIntoProjection(initial, undefined)).toBe(initial);
+    expect(mergeOlderMessagesIntoProjection(initial, [])).toBe(initial);
+    expect(mergeOlderMessagesIntoProjection(initial, [finalMsg])).toBe(initial);
+
+    // A downgraded server's non-deferred work page must not clear a deferred-turn anchor
+    // (whether marked via deferredWork.deferredTurn or a checkpoint-only cursor with dt=true).
+    expect(
+      mergeOlderHistoryIntoProjection(initial, [anchorRow], {
+        anchorId: anchorRow.sourceItemId,
+        nextCursor: null,
+      }),
+    ).toBe(initial);
+    const dtCursorOnlyAnchor: OrchestrationV2ProjectedTurnItem = {
+      ...anchorRow,
+      item: {
+        ...anchorRow.item,
+        deferredWork: {
+          cursor: Buffer.from(JSON.stringify({ v: 1, dt: true }), "utf8").toString("base64url"),
+          itemCount: 3,
+          lastOrdinal: 4,
+        },
+      },
+    };
+    const dtCursorOnlyInitial: OrchestrationV2ThreadProjection = {
+      ...initial,
+      turnItems: [userRow.item, dtCursorOnlyAnchor.item, finalAssistantRow.item],
+      visibleTurnItems: [userRow, dtCursorOnlyAnchor, finalAssistantRow],
+    };
+    expect(
+      mergeOlderHistoryIntoProjection(dtCursorOnlyInitial, [dtCursorOnlyAnchor], {
+        anchorId: dtCursorOnlyAnchor.sourceItemId,
+        nextCursor: null,
+      }),
+    ).toBe(dtCursorOnlyInitial);
+
+    const expandedItems = mergeOlderHistoryIntoProjection(
+      initial,
+      [anchorRow, midAssistantRow, midAssistantRow2],
+      { anchorId: anchorRow.sourceItemId, nextCursor: null, deferredTurn: true },
+    );
+    const expanded = mergeOlderMessagesIntoProjection(expandedItems, [
+      midMsg2,
+      makeMessage("msg-final", "assistant", "Stale duplicate", 5),
+      midMsg1,
+      midMsg1,
+    ]);
+
+    expect(expanded.messages.map((message) => String(message.id))).toEqual([
+      "msg-user",
+      "msg-mid-1",
+      "msg-mid-2",
+      "msg-final",
+    ]);
+    expect(expanded.messages[3]?.text).toBe("All done (held).");
+    expect(expanded.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual([
+      "item-user",
+      "item-work-1",
+      "item-mid-1",
+      "item-mid-2",
+      "item-final",
+    ]);
+    expect(expanded.visibleTurnItems[1]?.item.deferredWork).toBeUndefined();
+
+    // Messages from a rolled-back run are dropped if a history page raced with rollback.
+    const rolledBackProjection: OrchestrationV2ThreadProjection = {
+      ...initial,
+      runs: [
+        {
+          id: "run-rolled-back" as never,
+          threadId: v2ThreadId,
+          ordinal: 2,
+          providerInstanceId: "codex" as never,
+          modelSelection: { instanceId: "codex" as never, model: "gpt-5" },
+          providerThreadId: null,
+          userMessageId: "msg-user" as never,
+          rootNodeId: "node-rb" as never,
+          activeAttemptId: null,
+          status: "rolled_back",
+          requestedAt: NOW,
+          startedAt: NOW,
+          completedAt: NOW,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      ],
+    };
+    const rolledBackMsg: OrchestrationV2ConversationMessage = {
+      ...makeMessage("msg-rolled-back", "assistant", "Should stay hidden", 6),
+      runId: "run-rolled-back" as never,
+    };
+    const afterRollbackMerge = mergeOlderMessagesIntoProjection(rolledBackProjection, [
+      rolledBackMsg,
+    ]);
+    expect(afterRollbackMerge).toBe(rolledBackProjection);
+    expect(afterRollbackMerge.messages.some((message) => message.id === rolledBackMsg.id)).toBe(
+      false,
+    );
+  });
+
+  it("places older detached-page prompts before a held queued prompt with no visible row", () => {
+    const makeMessage = (
+      id: string,
+      text: string,
+      seconds: number,
+      runId: string,
+    ): OrchestrationV2ConversationMessage => ({
+      id: id as never,
+      threadId: v2ThreadId,
+      runId: runId as never,
+      nodeId: `node-${runId}` as never,
+      role: "user",
+      text,
+      attachments: [],
+      streaming: false,
+      createdAt: DateTime.makeUnsafe(`2026-06-20T00:00:${String(seconds).padStart(2, "0")}.000Z`),
+      updatedAt: DateTime.makeUnsafe(`2026-06-20T00:00:${String(seconds).padStart(2, "0")}.000Z`),
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const makeUserRow = (
+      ordinal: number,
+      id: string,
+      messageId: string,
+      text: string,
+      runId: string,
+    ): OrchestrationV2ProjectedTurnItem => ({
+      position: ordinal,
+      visibility: "local",
+      sourceThreadId: v2ThreadId,
+      sourceItemId: id as never,
+      item: {
+        ...row(ordinal).item,
+        id: id as never,
+        runId: runId as never,
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        messageId: messageId as never,
+        text,
+        attachments: [],
+        ordinal,
+      },
+    });
+
+    const workflowMsg: OrchestrationV2ConversationMessage = {
+      ...makeMessage("msg-workflow", "Workflow script", 1, "run-0"),
+      workflowScript: true,
+    };
+    const u1Row = makeUserRow(10, "item-u1", "msg-u1", "First prompt", "run-1");
+    const u1Msg = makeMessage("msg-u1", "First prompt", 10, "run-1");
+    const u2Row = makeUserRow(30, "item-u2", "msg-u2", "Older detached prompt", "run-2");
+    const u2Msg = makeMessage("msg-u2", "Older detached prompt", 30, "run-2");
+    const queuedMsg = makeMessage("msg-queued", "Queued follow-up", 50, "run-queued");
+
+    const holdingQueued: OrchestrationV2ThreadProjection = {
+      ...v2Projection,
+      runs: [
+        {
+          id: "run-queued" as never,
+          threadId: v2ThreadId,
+          ordinal: 4,
+          providerInstanceId: "codex" as never,
+          modelSelection: { instanceId: "codex" as never, model: "gpt-5" },
+          providerThreadId: null,
+          userMessageId: queuedMsg.id,
+          rootNodeId: "node-run-queued" as never,
+          activeAttemptId: null,
+          status: "queued",
+          requestedAt: queuedMsg.createdAt,
+          startedAt: null,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      ],
+      messages: [workflowMsg, u1Msg, queuedMsg],
+      turnItems: [u1Row.item],
+      visibleTurnItems: [u1Row],
+    };
+
+    const withDetachedRow = mergeOlderHistoryIntoProjection(
+      holdingQueued,
+      [u2Row],
+      undefined,
+      true,
+    );
+    const merged = mergeOlderMessagesIntoProjection(withDetachedRow, [u2Msg]);
+
+    expect(merged.messages.map((message) => String(message.id))).toEqual([
+      "msg-workflow",
+      "msg-u1",
+      "msg-u2",
+      "msg-queued",
+    ]);
+    expect(merged.messages.findLast((message) => message.role === "user")?.id).toBe(queuedMsg.id);
+
+    // Even when runs[] omits the queued run and timestamps tie, the older prompt stays before Q
+    // while an opening workflowScript message without an ordinal stays first on a timestamp tie.
+    const sameTimestampNoRuns: OrchestrationV2ThreadProjection = {
+      ...holdingQueued,
+      runs: [],
+      messages: [
+        { ...workflowMsg, createdAt: u2Msg.createdAt, updatedAt: u2Msg.createdAt },
+        u1Msg,
+        { ...queuedMsg, createdAt: u2Msg.createdAt, updatedAt: u2Msg.createdAt },
+      ],
+    };
+    const mergedTied = mergeOlderMessagesIntoProjection(
+      mergeOlderHistoryIntoProjection(sameTimestampNoRuns, [u2Row], undefined, true),
+      [u2Msg],
+    );
+    expect(mergedTied.messages.map((message) => String(message.id))).toEqual([
+      "msg-workflow",
+      "msg-u1",
+      "msg-u2",
+      "msg-queued",
+    ]);
   });
 });
 

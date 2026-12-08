@@ -1313,6 +1313,105 @@ describe("EnvironmentThreads", () => {
         expect(statuses(after)).toEqual(settledStatuses);
       }),
     );
+
+    it.effect(
+      "keeps an in-flight earlier-history load valid during reconcilePendingWork while replacement snapshots abort it",
+      () =>
+        Effect.gen(function* () {
+          const firstStarted = yield* Deferred.make<void>();
+          const releaseFirst = yield* Deferred.make<void>();
+          const secondStarted = yield* Deferred.make<void>();
+          const releaseSecond = yield* Deferred.make<void>();
+          const page1Prompt = message("turn_start", "user", "page-1-prompt", 0);
+          const page2Command = command("page-2-command", "completed", 0, 0);
+          const harness = yield* makeHarness({
+            cached,
+            cachedHistory,
+            historyHttpClient: HttpClient.make((request, url) => {
+              const cursor = url.searchParams.get("cursor");
+              if (cursor === "older") {
+                return Deferred.succeed(firstStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseFirst)),
+                  Effect.as(
+                    historyPage(
+                      request,
+                      [localRow(page1Prompt as OrchestrationV2TurnItem, 0)],
+                      "oldest",
+                    ),
+                  ),
+                );
+              }
+              return Deferred.succeed(secondStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseSecond)),
+                Effect.as(historyPage(request, [localRow(page2Command, 0)], null)),
+              );
+            }),
+            ...serverItems({ "cached-command": command("cached-command", "completed", 0) }),
+          });
+
+          const firstLoad = yield* harness.loadEarlier().pipe(Effect.forkChild);
+          yield* Deferred.await(firstStarted);
+          expect((yield* SubscriptionRef.get(harness.threadState)).history.loading).toBe(true);
+
+          yield* harness.reconcilePendingWork;
+          const midFetch = yield* SubscriptionRef.get(harness.threadState);
+          expect(statuses(midFetch)).toEqual(settledStatuses);
+          expect(midFetch.history.loading).toBe(true);
+
+          yield* Deferred.succeed(releaseFirst, undefined);
+          expect(yield* Fiber.join(firstLoad)).toEqual({ _tag: "loaded" });
+
+          const afterFirst = yield* SubscriptionRef.get(harness.threadState);
+          expect(afterFirst.history).toMatchObject({
+            historyCursor: "oldest",
+            hasMoreHistory: true,
+            loading: false,
+            error: null,
+          });
+          expect(
+            Option.getOrThrow(afterFirst.data).visibleTurnItems.some(
+              (row) => row.sourceItemId === page1Prompt.id,
+            ),
+          ).toBe(true);
+          expect(
+            Option.getOrThrow(afterFirst.data).turnItems.find(
+              (item) => item.id === TurnItemId.make("cached-command"),
+            )?.status,
+          ).toBe("completed");
+
+          // Subsequent non-work load is not stuck on busy, and a replacement snapshot sharing
+          // the same cursor still aborts the stale fetch and clears history.loading.
+          const secondLoad = yield* harness.loadEarlier().pipe(Effect.forkChild);
+          yield* Deferred.await(secondStarted);
+          expect((yield* SubscriptionRef.get(harness.threadState)).history.loading).toBe(true);
+
+          const replacement: OrchestrationV2ThreadProjection = {
+            ...BASE_PROJECTION,
+            thread: { ...BASE_PROJECTION.thread, title: "Replacement" },
+          };
+          yield* Queue.offer(harness.inputs, {
+            ...snapshot(replacement, CACHED_SNAPSHOT_SEQUENCE + 10),
+            historyCursor: "oldest",
+            hasMoreHistory: true,
+          });
+          yield* awaitThreadState(
+            harness.observed,
+            (value) => Option.getOrNull(value.data)?.thread.title === "Replacement",
+          );
+          expect((yield* SubscriptionRef.get(harness.threadState)).history.loading).toBe(false);
+
+          yield* Deferred.succeed(releaseSecond, undefined);
+          expect(yield* Fiber.join(secondLoad)).toEqual({ _tag: "noop" });
+          const afterReplace = yield* SubscriptionRef.get(harness.threadState);
+          expect(afterReplace.history).toMatchObject({
+            historyCursor: "oldest",
+            hasMoreHistory: true,
+            loading: false,
+            error: null,
+          });
+          expect(Option.getOrThrow(afterReplace.data).visibleTurnItems).toEqual([]);
+        }),
+    );
   });
 
   it.effect.each(["complete", "replacement snapshot", "retry"] as const)(

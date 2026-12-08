@@ -89,3 +89,21 @@ describe("project action editor keybinding capture", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("project action editor delete", () => {
+  it("names the saved action in the delete confirmation after the name was edited", async () => {
+    setup();
+    await using screen = await render(null);
+    await open(screen, {
+      scriptId: "test",
+      initial: { ...EMPTY_PROJECT_SCRIPT_INPUT, name: "Test", command: "bun test" },
+    });
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    const nameField = page.getByLabelText("Name");
+    await expect.element(nameField).toHaveValue("Test");
+    await nameField.fill("Lint");
+    (page.getByRole("button", { name: "Delete", exact: true }).element() as HTMLElement).click();
+
+    await expect.element(page.getByText('Delete action "Test"?')).toBeVisible();
+  });
+});

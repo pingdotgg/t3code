@@ -133,16 +133,18 @@ const LONG_TURN_RUNNING_BUDGET = {
   rows: 75,
 };
 
-// About 7% above the observed 393 KB. A finished turn defers its 770 work rows and stays whole:
-// 151 rows of messages, checkpoints and subagents, on both transports.
+// About 18% above the observed 84 KB. A finished turn defers its work rows, intermediate
+// replies, and mid-turn checkpoints while keeping earlier turns, latest-run subagents,
+// and the terminal answer inline: 30 rows on both transports (down from 151 / 393 KB).
 const LONG_TURN_FINISHED_BUDGET = {
-  decodedBytes: 420_000,
-  rows: 151,
+  decodedBytes: 100_000,
+  rows: 35,
 };
 
-// About 6% above the observed 193 KB: one older page of work, twice the cold-open row budget.
+// About 9% above the observed 220 KB: one older page of deferred turn expansion (150 rows
+// including restored intermediate replies and their backing message records).
 const LONG_TURN_WORK_PAGE_BUDGET = {
-  decodedBytes: 205_000,
+  decodedBytes: 240_000,
   rows: 150,
 };
 

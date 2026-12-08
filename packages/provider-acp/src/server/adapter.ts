@@ -551,6 +551,8 @@ export interface AcpAdapterV2Flavor {
    * is not inferred from the setup result.
    */
   readonly modelOptionArrivesLate?: boolean;
+  /** Reopen a session with `session/resume` when the agent offers both it and `session/load`. */
+  readonly preferResumeSession?: boolean;
   readonly getModelContextWindow?: (
     selection: ModelSelection,
     session: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -2403,6 +2405,7 @@ function buildAcpStandardToolTurnItem(input: {
   readonly rawOutput: unknown;
   readonly changes: ReturnType<typeof structuredFileChanges>;
   readonly path: string | undefined;
+  readonly searchedFile: boolean;
   readonly diffText: string | undefined;
   readonly monitorCommand: string | undefined;
   readonly projectAsCommandExecution: boolean;
@@ -2418,6 +2421,7 @@ function buildAcpStandardToolTurnItem(input: {
     rawOutput,
     changes,
     path,
+    searchedFile,
     diffText,
     monitorCommand,
     projectAsCommandExecution,
@@ -2474,7 +2478,7 @@ function buildAcpStandardToolTurnItem(input: {
       const grepResults =
         path === undefined || searchOutput === undefined
           ? undefined
-          : parseGrepOutput(searchOutput, path);
+          : parseGrepOutput(searchOutput, path, { searchedFile });
       const pattern = searchToolLabelParts({ input: rawInputRecord }).query ?? path;
       return {
         ...base,
@@ -2667,6 +2671,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 ) {
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
+  // ripgrep leaves out the filename when it searches one file, so grep output needs to know.
+  const isSearchedFile = (toolCall: AcpToolCallState, path: string | undefined, cwd?: string) => {
+    if (toolCall.kind !== "search" || path === undefined) return Effect.succeed(false);
+    const absolute = /^(?:[/\\]|[A-Za-z]:[/\\])/.test(path);
+    if (!absolute && cwd === undefined) return Effect.succeed(false);
+    return fileSystem.stat(absolute ? path : `${cwd}/${path}`).pipe(
+      Effect.map((info) => info.type === "File"),
+      Effect.orElseSucceed(() => false),
+    );
+  };
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const agentScope = yield* AgentScope;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -4970,6 +4984,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       rawOutput,
                       changes,
                       path,
+                      searchedFile: yield* isSearchedFile(toolCall, path),
                       diffText,
                       monitorCommand,
                       projectAsCommandExecution,
@@ -6745,6 +6760,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               rawOutput,
               changes,
               path,
+              searchedFile: yield* isSearchedFile(
+                toolCall,
+                path,
+                context.input.runtimePolicy.cwd ?? process.cwd(),
+              ),
               diffText,
               monitorCommand,
               projectAsCommandExecution,
@@ -9935,9 +9955,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               });
             }
             yield* reportStartupPhase("resume");
-            return canLoadSession
-              ? yield* runtime.loadSession(sessionId, activationOptions)
-              : yield* runtime.resumeSession(sessionId, activationOptions);
+            return canResumeSession && (flavor.preferResumeSession === true || !canLoadSession)
+              ? yield* runtime.resumeSession(sessionId, activationOptions)
+              : yield* runtime.loadSession(sessionId, activationOptions);
           }).pipe(
             Effect.onError(() => Ref.set(loadingSessionId, null)),
             Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
@@ -11522,7 +11542,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* Ref.set(activeSessionId, activated.sessionId);
               yield* Ref.set(loadingSessionId, null);
               yield* setActiveSessionSetup(activated);
-              yield* configureSession(activated, turnInput.modelSelection, turnInput.runtimePolicy);
+              // An activation reply can lack a usable model list. After a failed configure, the
+              // next send activates again instead of reusing that list.
+              yield* configureSession(
+                activated,
+                turnInput.modelSelection,
+                turnInput.runtimePolicy,
+              ).pipe(Effect.onError(() => Ref.set(activeSessionId, null)));
               yield* Ref.set(activeSelection, turnInput.modelSelection);
               yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
             } else {
@@ -12506,7 +12532,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* setActiveSessionSetup(activated);
                     const nextSelection = threadInput.modelSelection ?? input.modelSelection;
                     const nextRuntimePolicy = threadInput.runtimePolicy ?? input.runtimePolicy;
-                    yield* configureSession(activated, nextSelection, nextRuntimePolicy);
+                    yield* configureSession(activated, nextSelection, nextRuntimePolicy).pipe(
+                      Effect.onError(() => Ref.set(activeSessionId, null)),
+                    );
                     yield* Ref.set(activeSelection, nextSelection);
                     yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);
                   }
@@ -12674,6 +12702,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ...(flavor.toolOutlivesPrompt === undefined
             ? {}
             : {
+                holdsTurnForBackgroundWait: true as const,
                 awaitBackgroundTasks: Effect.fn("AcpAdapterV2.awaitBackgroundTasks")(function* ({
                   providerThread,
                   taskIds,
