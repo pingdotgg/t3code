@@ -47,9 +47,37 @@ function readDataUrlBlob(src: string): Blob {
   }
 }
 
-async function fetchMediaBlob(src: string): Promise<Blob> {
-  const response = await fetch(src).catch(() => null);
-  if (response?.ok) return response.blob();
+export type MediaReadProgress = { readonly loaded: number; readonly total: number | null };
+
+export type MediaReadOptions = {
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (progress: MediaReadProgress) => void;
+};
+
+async function readResponseBlob(
+  response: Response,
+  onProgress: MediaReadOptions["onProgress"],
+): Promise<Blob> {
+  if (!onProgress || !response.body) return response.blob();
+  const length = Number(response.headers.get("content-length"));
+  const total = Number.isSafeInteger(length) && length > 0 ? length : null;
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let loaded = 0;
+  const reader = response.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    loaded += value.byteLength;
+    onProgress({ loaded, total });
+  }
+  return new Blob(chunks, { type: response.headers.get("content-type") ?? "" });
+}
+
+async function fetchMediaBlob(src: string, options: MediaReadOptions = {}): Promise<Blob> {
+  const response = await fetch(src, { signal: options.signal ?? null }).catch(() => null);
+  options.signal?.throwIfAborted();
+  if (response?.ok) return readResponseBlob(response, options.onProgress);
   // An <img> can show media that fetch() may not read (CORS, CSP, cookies); desktop reads it natively.
   const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
   const native =
@@ -71,9 +99,9 @@ async function fetchMediaBlob(src: string): Promise<Blob> {
   );
 }
 
-export async function readMediaBlob(src: string): Promise<Blob> {
+export async function readMediaBlob(src: string, options?: MediaReadOptions): Promise<Blob> {
   if (/^data:/i.test(src)) return readDataUrlBlob(src);
-  const blob = await fetchMediaBlob(src);
+  const blob = await fetchMediaBlob(src, options);
   if (blob.type.split(";", 1)[0] === "text/html") {
     throw new Error(
       m(msg("This link returned a web page instead of media. Open the original URL.")),
@@ -82,8 +110,14 @@ export async function readMediaBlob(src: string): Promise<Blob> {
   return blob;
 }
 
-export async function downloadMedia(src: string, name: string): Promise<void> {
-  const url = URL.createObjectURL(await readMediaBlob(src));
+export async function downloadMedia(
+  src: string,
+  name: string,
+  options?: MediaReadOptions,
+): Promise<void> {
+  const blob = await readMediaBlob(src, options);
+  options?.signal?.throwIfAborted();
+  const url = URL.createObjectURL(blob);
   try {
     const anchor = document.createElement("a");
     anchor.href = url;
