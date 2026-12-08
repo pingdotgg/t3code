@@ -67,7 +67,8 @@ export function useSidebarLinkedIssueState(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
-  const mode = useLinkedIssueReadMode(environmentId, Boolean(links?.length));
+  const deferStatus = links && links.length > 1 && links.some((link) => link.tracker === "forgejo");
+  const mode = useLinkedIssueReadMode(environmentId, Boolean(links?.length) && !deferStatus);
   const aggregate =
     links?.length && mode
       ? Atom.make((get): IssueState | null => {
