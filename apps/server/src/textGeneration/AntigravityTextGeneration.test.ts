@@ -733,8 +733,8 @@ it.layer(NodeServices.layer)("Antigravity workstream JSON", (it) => {
           .filter((p) => p.type === "text")
           .map((p) => (p.type === "text" ? p.text : ""))
           .join("\n");
-        const expected = instructions.startsWith("Sort")
-          ? '{"placements":[{"key":"1","name":'
+        const expected = instructions.startsWith("Group")
+          ? '{"workstreams":[{"name":"Existing or new name","goal":"One-line goal","keys":['
           : '{"goal":"One-line goal","where":"One sentence","nextStep":"Next step","replies":[{"key":';
         expect(sent).toContain(expected);
         expect(sent).toContain(instructions);

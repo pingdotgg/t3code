@@ -37,13 +37,14 @@ import { readEvidence, readDigests } from "./WorkstreamEvidence.ts";
 import { cheapModelStatus, signedInAccounts } from "./cheapModels.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+// Group-shaped output: asking for groups makes the model cluster instead of labelling one thread at a time.
 const PlacementOutput = Schema.Struct({
-  placements: Schema.Array(
+  workstreams: Schema.Array(
     Schema.Struct({
-      key: Schema.String,
-      name: Schema.NullOr(Schema.String),
+      name: Schema.String,
       goal: Schema.String,
-    }).pipe(Schema.catchDecoding(() => Effect.succeedSome({ key: "", name: null, goal: "" }))),
+      keys: Schema.Array(Schema.String),
+    }).pipe(Schema.catchDecoding(() => Effect.succeedSome({ name: "", goal: "", keys: [] }))),
   ),
 });
 const BriefOutput = Schema.Struct({
@@ -202,23 +203,15 @@ export const make = Effect.gen(function* () {
         yield* store(() => db.placementResult(completedAt, generated._tag === "Success"));
         if (generated._tag === "Success") {
           const answered = batch.map((t, i) => {
-            const answer = generated.success.placements.find((p) => p.key === String(i + 1));
+            const group = generated.success.workstreams.find((w) => w.keys.includes(String(i + 1)));
             let name: string | null = null;
             let goal = "";
-            if (
-              answer &&
-              typeof answer === "object" &&
-              "name" in answer &&
-              typeof answer.name === "string"
-            ) {
-              const trimmed = answer.name.trim();
+            if (group) {
+              const trimmed = group.name.trim();
               const existing = names.find((n) => n.toLowerCase() === trimmed.toLowerCase());
               if (validWorkstreamName(trimmed) && (existing || trimmed.length <= 40)) {
                 name = existing ?? trimmed;
-                goal =
-                  "goal" in answer && typeof answer.goal === "string"
-                    ? answer.goal.slice(0, 400)
-                    : "";
+                goal = group.goal.slice(0, 400);
               }
             }
             return { t, name, goal };

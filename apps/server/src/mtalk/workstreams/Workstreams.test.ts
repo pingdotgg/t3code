@@ -334,10 +334,9 @@ it.effect(
       let stall = false;
       const stalled = yield* Deferred.make<void>();
       let placementReply = JSON.stringify({
-        placements: [
-          { key: "1", name: "Feature", goal: "Ship it" },
-          { key: "2", name: "Feature", goal: "Ship it" },
-          { key: "3", name: "Solo", goal: "Alone" },
+        workstreams: [
+          { name: "Feature", goal: "Ship it", keys: ["1", "2"] },
+          { name: "Solo", goal: "Alone", keys: ["3"] },
         ],
       });
       let gate: Deferred.Deferred<void> | undefined;
@@ -346,16 +345,16 @@ it.effect(
         "WorkstreamTest",
         Effect.fn(function* (request) {
           calls++;
-          if (request.prompt.startsWith("Sort"))
+          if (request.prompt.startsWith("Group"))
             expect(Schema.toJsonSchemaDocument(Schema.toType(request.outputSchema))).toMatchObject({
               schema: {
                 type: "object",
                 properties: {
-                  placements: {
+                  workstreams: {
                     type: "array",
                     items: {
                       type: "object",
-                      properties: { key: { type: "string" }, goal: { type: "string" } },
+                      properties: { name: { type: "string" }, goal: { type: "string" } },
                     },
                   },
                 },
@@ -377,7 +376,7 @@ it.effect(
           return yield* decodeJsonReply(
             request,
             "WorkstreamTest",
-            request.prompt.startsWith("Sort")
+            request.prompt.startsWith("Group")
               ? placementReply
               : '{"goal":"Ship it","where":"Ready","nextStep":"Review","replies":[]}',
           );
@@ -503,12 +502,11 @@ it.effect(
         makeThread("new2"),
       ];
       placementReply = JSON.stringify({
-        placements: [
-          { key: "1", name: " feature ", goal: "Existing goal" },
-          { key: "2", name: "ungrouped", goal: "Bad" },
-          { key: "4", name: 123, goal: "Bad" },
-          { key: "5", name: "New name", goal: "New goal" },
-          { key: "6", name: "New name", goal: "New goal" },
+        workstreams: [
+          { name: " feature ", goal: "Existing goal", keys: ["1"] },
+          { name: "ungrouped", goal: "Bad", keys: ["2"] },
+          { name: 123, goal: "Bad", keys: ["4"] },
+          { name: "New name", goal: "New goal", keys: ["5", "6"] },
         ],
       });
       const anchor = { ...t, threadId: ThreadId.make("anchor"), tags: ["ws:Feature"] };
@@ -565,7 +563,7 @@ it.effect(
       expect(calls).toBe(before + 3);
       yield* TestClock.adjust("50 minutes");
       fail = false;
-      placementReply = '{"placements":[]}';
+      placementReply = '{"workstreams":[]}';
       yield* service.place(inputPlace);
       expect(calls).toBe(before + 4);
       yield* TestClock.adjust("2 minutes");
