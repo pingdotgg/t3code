@@ -426,7 +426,9 @@ const make = Effect.gen(function* () {
         const realRoot = yield* realPathIfPresent(root);
         if (Option.isNone(realRoot)) continue;
         const relative = path.relative(realHome.value, realRoot.value);
-        if (relative.startsWith("..") || path.isAbsolute(relative)) continue;
+        const outsideHome =
+          relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+        if (outsideHome) continue;
         for (const project of yield* subdirectories(realRoot.value)) {
           if ((yield* subdirectories(project)).length > 0) return true;
         }

@@ -97,7 +97,7 @@ describe("DesktopProfiles.remove", () => {
 
         // A custom worktrees folder can sit inside the home too, under any project name.
         const inCustomFolder = yield* create("Custom folder");
-        const custom = path.join(inCustomFolder.homePath, "my-worktrees");
+        const custom = path.join(inCustomFolder.homePath, "..worktrees");
         yield* fs.makeDirectory(path.join(custom, ".app", "wt-1"), { recursive: true });
         yield* fs.writeFileString(
           path.join(inCustomFolder.homePath, "userdata", "settings.json"),
