@@ -801,6 +801,10 @@ describe("McpDesktopToolkit", () => {
               .pipe(Effect.flip);
             expect(blockedErr.code).toBe("stopped");
 
+            // A repeated stop has no active run left to interrupt.
+            expect(yield* actions.stopAll()).toEqual({ stoppedThreads: 0 });
+            expect(yield* Ref.get(harness.interruptedThreads)).toHaveLength(1);
+
             // A new run (next user turn) is not stopped.
             yield* Ref.set(harness.runsRef, [
               {

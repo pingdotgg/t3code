@@ -318,15 +318,15 @@ const make = Effect.gen(function* () {
   const failureStreaks = new Map<string, number>();
   let stopCommandSequence = 0;
 
-  const getThreadStopSignal = Effect.fn("DesktopActions.getThreadStopSignal")(function* (
-    threadId: ThreadId,
-  ) {
-    const existing = threadStopSignals.get(threadId);
-    if (existing !== undefined) return existing;
-    const fresh = yield* Deferred.make<void>();
-    threadStopSignals.set(threadId, fresh);
-    return fresh;
-  });
+  // Synchronous so two concurrent calls on one thread always share the signal desktop_stop completes.
+  const getThreadStopSignal = (threadId: ThreadId) =>
+    Effect.sync(() => {
+      const existing = threadStopSignals.get(threadId);
+      if (existing !== undefined) return existing;
+      const fresh = Deferred.makeUnsafe<void>();
+      threadStopSignals.set(threadId, fresh);
+      return fresh;
+    });
 
   const requireNotStopped = (runKey: string): Effect.Effect<void, DesktopToolError> =>
     stoppedRuns.has(runKey)
@@ -1058,10 +1058,15 @@ const make = Effect.gen(function* () {
         addBoundedSet(stoppedRuns, runKeyOf(threadId, runId));
       }
 
-      // Complete the previous global signal before forceStop so in-flight actions interrupt right away.
-      const nextGlobal = yield* Deferred.make<void>();
-      const prevGlobal = yield* Ref.getAndSet(globalStopSignal, nextGlobal);
+      // Complete the previous signals before forceStop so in-flight actions interrupt right away.
+      // A global stop covers every thread, so the per-thread signals are spent with it.
+      const prevGlobal = yield* Ref.getAndSet(globalStopSignal, Deferred.makeUnsafe<void>());
+      const prevThreadSignals = [...threadStopSignals.values()];
+      threadStopSignals.clear();
       yield* Deferred.succeed(prevGlobal, undefined);
+      yield* Effect.forEach(prevThreadSignals, (signal) => Deferred.succeed(signal, undefined), {
+        discard: true,
+      });
 
       const interruptThreadRun = Effect.fn("DesktopActions.interruptThreadRun")(
         function* ([threadId, runId]: readonly [ThreadId, RunId]) {
@@ -1108,6 +1113,8 @@ const make = Effect.gen(function* () {
       const stoppedThreads = interruptedFlags.filter(Boolean).length;
       return { stoppedThreads };
     },
+    // A caller that goes away (a closed WebSocket) must not leave a stop half applied.
+    Effect.uninterruptible,
   );
 
   const stopThread: DesktopActions["Service"]["stopThread"] = Effect.fn(
