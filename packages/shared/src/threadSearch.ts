@@ -31,7 +31,9 @@ function scanThreadSearchOccurrences(
   const words = foldedQuery.split(/\s+/);
   if (words.length > 1) {
     let count = 0;
-    const pattern = new RegExp(words.map(escapeRegExp).join("\\s+"), "g");
+    // A leading run starts only where whitespace starts, so a miss scans each run once, not from every offset in it.
+    const anchor = words[0] === "" ? "(?<!\\s)" : "";
+    const pattern = new RegExp(anchor + words.map(escapeRegExp).join("\\s+"), "g");
     for (const match of foldedText.matchAll(pattern)) {
       if (match[0].length === 0) continue;
       offsets?.push(match.index);
