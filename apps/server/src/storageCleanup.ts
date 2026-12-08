@@ -2011,22 +2011,27 @@ const make = Effect.gen(function* () {
           // A detached review checkout is often on no branch once its pull request merged, but the
           // forge keeps the head as refs/pull/<n>/head, which names the pull request to check.
           if (!eligible && detached && remote !== null) {
+            // A forge can hold more PR heads than one buffered read keeps, so match each line.
+            const numbers = new Set<string>();
             const heads = yield* git.execute({
               operation: "StorageCleanup.pullRequestHeads",
               cwd: repositoryCwd,
               args: ["ls-remote", "--", remote, "refs/pull/*/head"],
               timeoutMs: 20_000,
               allowNonZeroExit: true,
-            });
-            const numbers =
-              heads.exitCode === 0
-                ? heads.stdout.split(/\r?\n/).flatMap((line) => {
+              maxOutputBytes: 64 * 1024,
+              appendTruncationMarker: true,
+              keepLineCallbacksAfterTruncation: true,
+              progress: {
+                onStdoutLine: (line) =>
+                  Effect.sync(() => {
                     const match = /^([0-9a-f]{40,64})\trefs\/pull\/(\d+)\/head$/.exec(line);
-                    return match?.[1] === head.commitSha && match[2] !== undefined
-                      ? [match[2]]
-                      : [];
-                  })
-                : [];
+                    if (match?.[1] === head.commitSha && match[2] !== undefined)
+                      numbers.add(match[2]);
+                  }),
+              },
+            });
+            if (heads.exitCode !== 0) numbers.clear();
             for (const number of numbers) {
               const { pullRequest: resolved } = yield* gitManager.resolvePullRequest({
                 cwd: worktreePath,

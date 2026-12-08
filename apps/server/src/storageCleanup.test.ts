@@ -1692,6 +1692,16 @@ describe("subagent worktree ownership", () => {
         yield* command(remote, ["init", "--bare", "-b", "main"]);
         yield* command(repo, ["remote", "add", "origin", remote]);
         yield* command(repo, ["push", "origin", "main"]);
+        // More historical PR heads than one buffered ls-remote read holds; refs/pull/7 sorts last.
+        const base = (yield* command(repo, ["rev-parse", "HEAD"])).stdout.trim();
+        const historical = Array.from(
+          { length: 20_000 },
+          (_, index) => `${base} refs/pull/${10_000 + index}/head\n`,
+        );
+        yield* fs.writeFileString(
+          `${remote}/packed-refs`,
+          `# pack-refs with: peeled fully-peeled sorted\n${historical.join("")}`,
+        );
         yield* fs.writeFileString(`${worktree}/tracked.txt`, "pull request work\n");
         yield* command(worktree, ["commit", "-am", "pull request work"]);
         const prHead = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
@@ -1741,7 +1751,6 @@ describe("subagent worktree ownership", () => {
         fixture.setThreads([review, parent]);
 
         // A merged pull request whose head is another commit did not ship this one.
-        const base = (yield* command(repo, ["rev-parse", "HEAD~1"])).stdout.trim();
         fixture.setBranchPullRequests({ feature: mergedPullRequest(base) });
         const stale = yield* fixture.service.runNow;
         expect(stale.entries.find((entry) => entry.threadId === review.id)).toMatchObject({
