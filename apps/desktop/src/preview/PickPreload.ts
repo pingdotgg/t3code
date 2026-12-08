@@ -258,14 +258,6 @@ for (const type of ["keydown", "keypress", "keyup"] as const)
 
 // Registered before page scripts so page capture listeners (e.g. canvas/SVG editors) cannot
 // intercept clicks or drags while an annotation session is active.
-const PAGE_BLOCKED_MOUSE_EVENTS = [
-  "mousedown",
-  "mousemove",
-  "mouseup",
-  "click",
-  "dblclick",
-] as const;
-
 const isolatePageMouseEvent = (event: MouseEvent): void => {
   if (!activeSession) return;
   if (event.target instanceof Element && isAnnotationNode(event.target)) return;
@@ -273,7 +265,7 @@ const isolatePageMouseEvent = (event: MouseEvent): void => {
   event.stopImmediatePropagation();
 };
 
-for (const type of PAGE_BLOCKED_MOUSE_EVENTS)
+for (const type of ["mousedown", "mousemove", "mouseup", "click", "dblclick"] as const)
   window.addEventListener(type, isolatePageMouseEvent, { capture: true, passive: false });
 
 let replayedThumbPress: { readonly x: number; readonly y: number } | null = null;
