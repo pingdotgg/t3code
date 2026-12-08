@@ -1,4 +1,4 @@
-# Handover: Copilot fork, 2026-12-07
+# Handover: Copilot fork, 2026-12-08
 
 Read [FORK.md](FORK.md) first. It explains the fork, the branches and the recurring jobs. This file
 holds only what is in flight: the state at handover, the open work, and what the owner has decided.
@@ -9,9 +9,9 @@ fork-only: never include it in a pull request to another repository.
 
 | Thing                                 | State                                                     |
 | ------------------------------------- | --------------------------------------------------------- |
-| `feat/github-copilot-provider-stable` | On `v0.1.14`, the latest stable, rebuilt on 2026-12-07.   |
-| sensslen's branch                     | `b5737d1352`, carried squashed as the provider commit.    |
-| `@microsoft/copilot-sdk`              | Pinned 2.0.9, built for Copilot 1.0.122. Protocol 4.      |
+| `feat/github-copilot-provider-stable` | On `v0.1.15`, the latest stable, rebuilt on 2026-12-08.   |
+| sensslen's branch                     | `5664dbe203`, carried squashed as the provider commit.    |
+| `@microsoft/copilot-sdk`              | Pinned 2.0.10, built for Copilot 1.0.123. Protocol 4.     |
 | Copilot engine                        | The installed CLI. Nothing is shipped in the app anymore. |
 
 Refresh these with `node scripts/fork-check.ts status`.
@@ -20,21 +20,18 @@ Stable is the only working branch. The owner had the nightly branch (`5b1a02d133
 `copilot/cli-compat-update` (`ef104c4510`) and a leftover cloud branch (`48c60e039b`) deleted on
 2026-12-07; nothing on them was missing from stable.
 
-### The rebuild of 2026-12-07
+### The rebuild of 2026-12-08
 
-The branch was rebuilt to pick up sensslen's pull request 3 and to drop engine shipping:
+The branch was rebuilt to pick up sensslen's pull requests 4 and 5 and release `v0.1.15`:
 
-- sensslen's provider at `b5737d1352` went onto `v0.1.14` as one commit. Two things the release
-  needs and their branch lacks were added to that commit: Copilot's icon in `apps/mobile-nitro`
-  and a case in `threadSubagents.test.ts`.
-- Dropped, because sensslen's branch now does them: the read-only approval and its guards, the
-  incompatible-CLI error (theirs is `copilotProtocolMismatchMessage`), the launched binary's
-  version in Settings, the 2.0.8 pin, and the Windows fix to the investigation test.
-- Dropped by the owner's decision: Windows builds shipping Copilot's runtime (`0e0da64478` on the
-  old branch) and the raised payload file limit (`37287c10dd`).
-- Kept and ported onto their code: free-model thread titles, the Default / Long context choice,
-  on-demand MCP tools and its switch.
-- The old branch head was `f716495c8a`.
+- sensslen's provider at `5664dbe203` went onto `v0.1.15` as one commit, without conflicts. Two
+  things the release needs and their branch lacks were added to that commit again: Copilot's icon
+  in `apps/mobile-nitro` and a case in `threadSubagents.test.ts`.
+- Dropped, because sensslen merged them: free thread titles with its setting and time limit, and
+  the Default / Long context choice. `packages/provider-copilot` came out byte-identical to the
+  old branch head.
+- Still ours: on-demand MCP tools and its switch, the SDK pin, and the fork's scripts and docs.
+- The old branch head was `d5ead2546d`.
 
 ### Tested at the rebuild, on the owner's Windows machine
 
@@ -54,7 +51,7 @@ Not seen yet, by anyone:
   with the shipped runtime. See "Windows check for the next build".
 - The on-demand switch in Settings. It needs that build.
 - The Default / Long context choice with a real model. `auto` has no long-context tier, so only
-  unit tests cover it. SDK 2.0.9's typings still have `maxPromptTokens` and no `contextMax`, so
+  unit tests cover it. SDK 2.0.10's typings still have `maxPromptTokens` and no `contextMax`, so
   `copilotContextTiers` (`copilotSdkEvents.ts`) should keep its sizes.
 
 ### Read-only commands still ask for approval
@@ -93,17 +90,16 @@ from the old branch; `live` rechecks all rows but auto-accept edits.
   file was missing. The likeliest cause is the model answering without writing anything. A turn
   that makes no tool call is now asked once more, and a failure prints each turn's tool calls and
   prompts. The cause was not proven, so read that detail if it repeats.
+- `verify`'s knip step ran out of memory on the Windows machine on 2026-12-08 (15.6 GB RAM, under
+  4 GB free). Knip's export check crashed the same way on the old branch, so it is not the rebuild. The cause
+  is unproven: Node here is 26.11.1 and the repository wants 26.14.0.
+  Knip without the export check passed on the rebuilt branch. Rerun it with memory free.
 - `rebuild` stops at the first conflict. When sensslen's branch has taken over one of our
   commits, cherry-picking it conflicts widely; port what is left by hand and skip the commit.
 
 ## Open work
 
-1. **Two pull requests wait on sensslen** (opened 2026-12-08): 4, free thread titles, and 5, the
-   context window choice. On 4 they asked that the free model not use up the selected model's
-   time; that is fixed there and it became a setting, off by default, at the owner's request. The
-   same commits are on the working branch. The `gh` token cannot comment on their repository, so
-   give the owner reply text to paste.
-2. **Not seen in a running app:** the Free thread titles switch and its time limit, and whether
+1. **Not seen in a running app:** the Free thread titles switch and its time limit, and whether
    changing the reasoning level keeps a chosen Long context window.
 
 ### Declined or parked

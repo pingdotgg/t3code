@@ -50,11 +50,6 @@ the provider adds over upstream, diff that commit. Almost all of it is `packages
 ## What we changed on top of sensslen's provider
 
 - **SDK pin kept current.** `@microsoft/copilot-sdk` is an exact pin.
-- **Free thread titles** (setting, off by default, with a time limit): titles are first asked of a
-  free Copilot utility model, falling back to the selected model when that model fails, is too
-  slow, or its reply does not decode as a title. Only matters when Settings > Text generation is
-  set to a Copilot model.
-- **Context window choice** (Default / Long) for models Copilot offers with a long-context tier.
 - **MCP tools load on demand** (setting, on by default): Copilot's tool search is on again for the
   user's own MCP servers and only T3's `t3-code` server is pinned. sensslen's provider preloads
   everything, which put about 310k tokens into every request for the owner (about 108k in the
@@ -62,8 +57,10 @@ the provider adds over upstream, diff that commit. Almost all of it is `packages
 - Tests for the above, and additions to `docs/user/providers-copilot.md`.
 
 sensslen's own branch now covers what we used to carry besides: read-only shell commands skipping
-the approval prompt, an incompatible-CLI message that names which side to update, and Settings
-showing the version of the binary T3 Code starts.
+the approval prompt, an incompatible-CLI message that names which side to update, Settings
+showing the version of the binary T3 Code starts, free thread titles (a setting, off by default,
+with a time limit) and the Default / Long context window choice. The last two are our code, merged
+there.
 
 ## Why the SDK pin matters
 
@@ -154,16 +151,21 @@ do not run repo-wide checks, review whole commits, or re-test upstream's own cha
 ## Our fixes and sensslen
 
 Pull request 2 offered our commits back; sensslen closed it unmerged on 2026-12-07 and merged their
-own pull request 3, which covers the same ground their way. Two pull requests are open on their
-repository since 2026-12-08: 4 (free thread titles, branch `copilot/free-title-model`) and 5
-(context window choice, branch `copilot/context-tier-choice`). Each branch is sensslen's code plus
-our commits for that one change. A change sensslen asks for goes on that branch first and is then
+own pull request 3, which covers the same ground their way. They merged pull requests 4 (free
+thread titles) and 5 (context window choice) on 2026-12-08, so both now arrive with their branch.
+Nothing is open there. On-demand MCP loading has not been offered to them.
+
+To offer a change, push a branch that is sensslen's code plus our commits for that one change and
+hand the owner the link. A change sensslen asks for goes on that branch first and is then
 cherry-picked here. When their branch gains a fix we also carry, drop ours at the next rebuild.
 
 ## This machine (Windows)
 
 - `vp` is not installed globally. Install with `npx -y pnpm@<version from packageManager> install`,
   then use `node_modules/.bin/vp`.
+- `fork-check.ts verify` needs `pnpm` and `node_modules/.bin` on `PATH`, or its check:changed step
+  fails before checking anything. Its browser tests need Playwright's Chromium, which is not
+  installed here.
 - The `gh` token can push to `Swiftpaws/t3code` only. It cannot open or edit pull requests on other
   repositories; hand the owner a prefilled browser link instead.
 - `copilot` on `PATH` in an agent shell resolves to a VS Code shim, not the real CLI. Do not trust
