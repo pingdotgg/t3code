@@ -865,13 +865,16 @@ it.effect("a launch that fails because the project is gone records that reason",
 );
 
 it.effect.each([
-  { state: "departed", enabled: false },
-  { state: "departing", enabled: true },
+  { state: "departed", retarget: false, enabled: false },
+  { state: "departing", retarget: false, enabled: true },
+  { state: "departed", retarget: true, enabled: true },
 ] as const)(
-  "a run refused because its thread is $state leaves the task enabled: $enabled",
+  "a run refused because its thread is $state (retargeted mid-run: $retarget) leaves the task enabled: $enabled",
   (move) =>
     Effect.gen(function* () {
       const projectId = ProjectId.make("project:test");
+      const sending = yield* Deferred.make<void>();
+      const retargeted = yield* Deferred.make<void>();
       const layer = ScheduledTaskService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -880,13 +883,22 @@ it.effect.each([
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               getThreadShell: () => Effect.succeed(threadShell(projectId)),
               sendToThread: (input) =>
-                Effect.fail(
-                  new Orchestrator.OrchestratorThreadMovedError({
-                    commandId: input.commandId,
-                    threadId: input.threadId,
-                    label: "lenovolinux",
-                    state: move.state,
-                  }),
+                (move.retarget
+                  ? Deferred.succeed(sending, undefined).pipe(
+                      Effect.andThen(Deferred.await(retargeted)),
+                    )
+                  : Effect.void
+                ).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new Orchestrator.OrchestratorThreadMovedError({
+                        commandId: input.commandId,
+                        threadId: input.threadId,
+                        label: "lenovolinux",
+                        state: move.state,
+                      }),
+                    ),
+                  ),
                 ),
             }),
             Layer.mock(SecretRequests.SecretRequests)({}),
@@ -901,7 +913,7 @@ it.effect.each([
       );
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
-        const { task } = yield* service.upsert({
+        const input = {
           id: ScheduledTaskId.make("task:moved"),
           title: "Claim credits",
           prompt: "Claim the emailed credits",
@@ -913,12 +925,20 @@ it.effect.each([
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
           runtimeMode: "full-access",
           interactionMode: "default",
-        });
-        yield* service.runNow({ id: task.id });
+        } as const;
+        const { task } = yield* service.upsert(input);
+        const run = yield* service.runNow({ id: task.id }).pipe(Effect.forkChild);
+        if (move.retarget) {
+          yield* Deferred.await(sending);
+          yield* service.upsert({ ...input, threadId: ThreadId.make("thread:here") });
+          yield* Deferred.succeed(retargeted, undefined);
+        }
+        yield* Fiber.join(run);
 
         const [stored] = (yield* service.list()).tasks;
         assert.equal(stored?.lastRunStatus, "failed");
         assert.match(stored?.lastRunError ?? "", /lenovolinux/);
+        assert.equal(stored?.threadId, move.retarget ? "thread:here" : "thread:moved");
         assert.equal(stored?.enabled, move.enabled);
         assert.equal(stored?.nextRunAt === null, !move.enabled);
       }).pipe(Effect.provide(layer));
