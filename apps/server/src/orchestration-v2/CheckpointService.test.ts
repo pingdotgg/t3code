@@ -117,7 +117,7 @@ it.effect(
 );
 
 it.effect(
-  "bounds baseline lock waits and slow snapshots without cancelling the in-flight capture",
+  "bounds a slow baseline snapshot but waits for an in-flight capture of the same ref",
   () =>
     Effect.gen(function* () {
       const scope: OrchestrationV2CheckpointScope = {
@@ -176,16 +176,9 @@ it.effect(
         const waitingBaseline = yield* checkpoints
           .captureBaseline({ scope, ordinalWithinScope: 1 })
           .pipe(Effect.result, Effect.forkChild);
-        yield* TestClock.adjust("5 seconds");
-        const waitingResult = yield* Fiber.join(waitingBaseline);
-        assert.strictEqual(waitingResult._tag, "Failure");
-        if (waitingResult._tag === "Failure") {
-          assert.isTrue(Cause.isTimeoutError(waitingResult.failure.cause));
-        }
-        assert.isUndefined(postTurn.pollUnsafe());
-        yield* TestClock.adjust("5 seconds");
+        yield* TestClock.adjust("10 seconds");
         assert.strictEqual((yield* Fiber.join(postTurn)).status, "ready");
-        yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 1 });
+        assert.strictEqual((yield* Fiber.join(waitingBaseline))._tag, "Success");
 
         for (const ordinalWithinScope of [2, 3]) {
           const slowBaseline = yield* checkpoints

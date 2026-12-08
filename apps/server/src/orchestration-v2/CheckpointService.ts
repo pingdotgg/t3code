@@ -37,7 +37,7 @@ import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
 const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 // The provider turn waits on the baseline, so a workspace too slow for this starts without one.
-// One deadline covers the workspace lock wait, ref lookup/copy, and snapshot.
+// It bounds a copy and the snapshot each; waiting on the lock lets a capture finish the same ref.
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
@@ -397,10 +397,6 @@ export const layer: Layer.Layer<
       capacity: 128,
       lookup: () => Effect.succeed(0),
     });
-    const countCaptureTimeout = (cwd: string) =>
-      Effect.flatMap(Cache.get(captureTimeouts, cwd), (previous) =>
-        Cache.set(captureTimeouts, cwd, previous + 1),
-      );
     // Unlike the streak, a success never rewinds the count, so a waiter can order outcomes. A
     // baseline running out of its short budget is not a post-turn capture timing out.
     const lastCaptures = new Map<string, { readonly count: number; readonly timedOut: boolean }>();
@@ -419,7 +415,12 @@ export const layer: Layer.Layer<
     // Both callers hold the workspace lock; post-turn captures always probe for recovery.
     const captureWorkspaceCheckpoint = Effect.fn("CheckpointService.captureWorkspaceCheckpoint")(
       function* (input: CheckpointStore.CaptureCheckpointInput, baseline = false) {
-        return yield* checkpointStore.captureCheckpoint(input).pipe(
+        const capture = checkpointStore.captureCheckpoint(input);
+        const bounded: Effect.Effect<
+          CheckpointStore.CheckpointRange | null,
+          CheckpointStoreError | Cause.TimeoutError
+        > = baseline ? capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET)) : capture;
+        return yield* bounded.pipe(
           Effect.tap(() =>
             Effect.andThen(
               Cache.invalidate(captureTimeouts, input.cwd),
@@ -427,8 +428,12 @@ export const layer: Layer.Layer<
             ),
           ),
           Effect.tapError((error) =>
-            error._tag === "VcsProcessTimeoutError"
-              ? Effect.andThen(countCaptureTimeout(input.cwd), noteCapture(input.cwd, !baseline))
+            error._tag === "VcsProcessTimeoutError" || error._tag === "TimeoutError"
+              ? Effect.gen(function* () {
+                  const previous = yield* Cache.get(captureTimeouts, input.cwd);
+                  yield* Cache.set(captureTimeouts, input.cwd, previous + 1);
+                  yield* noteCapture(input.cwd, !baseline);
+                })
               : Effect.andThen(
                   Cache.invalidate(captureTimeouts, input.cwd),
                   noteCapture(input.cwd, false),
@@ -520,7 +525,10 @@ export const layer: Layer.Layer<
                 }),
                 toCheckpointRef: checkpointRef,
               })
-              .pipe(Effect.orElseSucceed(() => false)));
+              .pipe(
+                Effect.timeout(BASELINE_CAPTURE_BUDGET),
+                Effect.orElseSucceed(() => false),
+              ));
           if (copied) return;
 
           if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
@@ -539,10 +547,6 @@ export const layer: Layer.Layer<
           );
         }),
       ).pipe(
-        Effect.timeout(BASELINE_CAPTURE_BUDGET),
-        Effect.tapError((error) =>
-          error._tag === "TimeoutError" ? countCaptureTimeout(input.scope.cwd) : Effect.void,
-        ),
         Effect.mapError(
           (cause) =>
             new CheckpointBaselineCaptureError({
