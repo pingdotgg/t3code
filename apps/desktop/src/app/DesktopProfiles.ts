@@ -293,12 +293,41 @@ const make = Effect.gen(function* () {
     yield* fs.writeFileString(filePath, yield* encodeJson(value));
   });
 
-  const isRunning = (id: string) =>
-    id === currentProfileId
-      ? Effect.succeed(true)
-      : DesktopHomeOwner.isStateDirOwned(stateDirOf(id)).pipe(
-          Effect.provideService(Path.Path, path),
-        );
+  /** Whether an app process holds this Chromium profile's single-instance lock. */
+  const isUserDataLocked = Effect.fn("desktop.profiles.isUserDataLocked")(function* (
+    userData: string,
+  ) {
+    if (environment.platform === "win32") {
+      // Windows Chromium keeps `lockfile` open without sharing while the app runs.
+      return yield* fs.open(path.join(userData, "lockfile"), { flag: "r+" }).pipe(
+        Effect.as(false),
+        Effect.catchIf(
+          (error) => error.reason._tag === "Busy",
+          () => Effect.succeed(true),
+        ),
+        Effect.orElseSucceed(() => false),
+        Effect.scoped,
+      );
+    }
+    // POSIX Chromium links SingletonLock to `<hostname>-<pid>` and removes it on a clean exit.
+    const target = yield* fs.readLink(path.join(userData, "SingletonLock")).pipe(Effect.option);
+    return Option.isSome(target)
+      ? DesktopHomeOwner.isProcessAlive(
+          Number(target.value.slice(target.value.lastIndexOf("-") + 1)),
+        )
+      : false;
+  });
+
+  // A profile with its local environment off never takes the backend lock, so also probe the app's.
+  const isRunning = Effect.fn("desktop.profiles.isRunning")(function* (id: string) {
+    if (id === currentProfileId) return true;
+    const backendOwned = yield* DesktopHomeOwner.isStateDirOwned(stateDirOf(id)).pipe(
+      Effect.provideService(Path.Path, path),
+    );
+    if (backendOwned) return true;
+    const userData = yield* userDataPathOf(id).pipe(Effect.option);
+    return Option.isSome(userData) && (yield* isUserDataLocked(userData.value));
+  });
 
   const toProfile = (record: ProfileRecord) =>
     Effect.map(isRunning(record.id), (running): DesktopProfile => ({
