@@ -26,7 +26,7 @@ function worktreeKey(root: string, directory: string) {
   const id = NodeCrypto.createHash("sha256")
     .update(JSON.stringify([root, dev, ino, birthtimeMs]))
     .digest("hex");
-  const file = NodePath.join(directory, `${id}.${DESKTOP_FRONTEND_KEY_TYPE}.pem`);
+  const file = NodePath.join(directory, id + ".pem");
   NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (!NodeFS.existsSync(file)) {
     const { privateKey } = NodeCrypto.generateKeyPairSync(DESKTOP_FRONTEND_KEY_TYPE);
