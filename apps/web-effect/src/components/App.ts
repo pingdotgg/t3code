@@ -561,6 +561,7 @@ export const AppNoDeps = Html.component({
         overlayOpen: false,
         narrow: null,
         workflowsCollapsedSidebar: false,
+        sidebarCollapsePreview: false,
         unlistedThread: null,
         commandPaletteOpen: false,
         paletteOpened: false,
@@ -1065,6 +1066,8 @@ export const AppNoDeps = Html.component({
           ? $.evolve({ overlayOpen: !$.model.overlayOpen })
           : $.run(SidebarOpenPreference.set(!$.reads.sidebarOpenPreference));
       },
+      PreviewedSidebarCollapse: ($, { collapsing }) =>
+        $.evolve({ sidebarCollapsePreview: collapsing }),
       RequestedToggleDiffPanel: ($) => {
         const write = rightPanelToggle($.model, $.reads);
         return write === null ? $ : $.run(write);

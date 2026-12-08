@@ -461,14 +461,23 @@ describe("Sidebar", () => {
   });
 
   it("slides out while the edge is dragged past the collapse threshold", () => {
-    const s = story().send(SidebarMessage.DraggedSidebarPastCollapse());
+    // App marks its root with the preview, which the page headers follow.
+    const s = story()
+      .send(SidebarMessage.DraggedSidebarPastCollapse())
+      .emitted(SidebarEvents.PreviewedCollapse({ collapsing: true }));
     assert.isTrue(s.model.collapsePreview);
     // Back above the threshold, it shows again at the dragged width.
-    s.send(SidebarMessage.ResizedSidebar({ width: 300 }));
+    s.send(SidebarMessage.ResizedSidebar({ width: 300 })).emitted(
+      SidebarEvents.PreviewedCollapse({ collapsing: false }),
+    );
     assert.isFalse(s.model.collapsePreview);
     s.send(SidebarMessage.DraggedSidebarPastCollapse())
+      .emitted(SidebarEvents.PreviewedCollapse({ collapsing: true }))
       .send(SidebarMessage.ReleasedSidebarCollapse())
-      .emitted(SidebarEvents.RequestedCollapseSidebar());
+      .emitted(
+        SidebarEvents.PreviewedCollapse({ collapsing: false }),
+        SidebarEvents.RequestedCollapseSidebar(),
+      );
     assert.isFalse(s.model.collapsePreview);
   });
 

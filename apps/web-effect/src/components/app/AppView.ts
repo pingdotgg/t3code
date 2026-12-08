@@ -525,38 +525,326 @@ export function AppView(
     launchMessage,
   };
 
-  return h.div
-    .class("relative flex h-full w-full overflow-hidden bg-background text-foreground")
-    .attr("data-sidebar-state", model.sidebarOpen ? "expanded" : "collapsed")
-    .children(
-      // apps/web keeps the sidebar mounted while collapsed, so its shortcuts (next/previous thread,
-      // jump, settle, pin) still work; hidden, it also drops out of F6.
-      h.div
-        .key("sidebar")
-        .attr("hidden", model.sidebarOpen ? undefined : "")
-        .class("contents")
-        .children(
-          Sidebar(h, {
+  return (
+    h.div
+      .class("relative flex h-full w-full overflow-hidden bg-background text-foreground")
+      .attr("data-sidebar-state", model.sidebarOpen ? "expanded" : "collapsed")
+      // On the root, as apps/web's wrapper: a `:has()` reaching down for it restyled the whole app
+      // on every insertion anywhere below.
+      .attr("data-sidebar-drag-state", model.sidebarCollapsePreview ? "collapsed" : undefined)
+      .children(
+        // apps/web keeps the sidebar mounted while collapsed, so its shortcuts (next/previous thread,
+        // jump, settle, pin) still work; hidden, it also drops out of F6.
+        h.div
+          .key("sidebar")
+          .attr("hidden", model.sidebarOpen ? undefined : "")
+          .class("contents")
+          .children(
+            Sidebar(h, {
+              props: {
+                projects: rows.projects,
+                threads: rows.threads,
+                archivedThreads: rows.archivedThreads,
+                olderSettled: model.olderSettled,
+                olderSettledCuts: model.olderSettledCuts,
+                primaryEnvironmentId: primaryId,
+                homeEnvironmentId: page.homeId,
+                activeDraftKey:
+                  model.route._tag === "Draft" ? `draft:${model.route.params.draftId}` : null,
+                environmentLabel: model.serverSummary?.environmentLabel,
+                selectedThread: activeThread,
+                activeRouteTag: model.route._tag,
+                connectionStatus: model.connectionStatus,
+                theme: model.theme,
+                collapsed: !model.sidebarOpen,
+                advanceRequest: model.advanceRequest,
+              },
+              onEmit: (event) => {
+                switch (event._tag) {
+                  case "SelectedThread":
+                    return AppMessage.SelectedThread({
+                      thread: event.thread,
+                      ...(event.find === undefined ? {} : { find: event.find }),
+                    });
+                  case "RequestedCreateThread":
+                    return AppMessage.RequestedCreateThread({
+                      project: event.project,
+                    });
+                  case "AdvancedFromThread":
+                    return AppMessage.AdvancedFromThread({
+                      seq: event.seq,
+                      from: event.from,
+                      next: event.next,
+                    });
+                  case "RequestedSettleThread":
+                    return AppMessage.RequestedSettleThread({
+                      thread: event.thread,
+                      ...(event.nextThread !== undefined ? { nextThread: event.nextThread } : {}),
+                    });
+                  case "RequestedUnsettleThread":
+                    return AppMessage.RequestedUnsettleThread({
+                      thread: event.thread,
+                    });
+                  case "RequestedMarkThreadUnread":
+                    return AppMessage.RequestedMarkThreadUnread({
+                      thread: event.thread,
+                    });
+                  case "RequestedForkThread":
+                    return AppMessage.RequestedForkThread({ thread: event.thread });
+                  case "RequestedCreateThreadOnBranch":
+                    return AppMessage.RequestedNewThreadOnBranch({
+                      project: event.project,
+                      branch: event.branch,
+                    });
+                  case "RequestedOpenProjectSettings":
+                    return AppMessage.RequestedSettingsSection({ section: "projects" });
+                  case "RequestedArchiveThread":
+                    return AppMessage.RequestedArchiveThread({
+                      thread: event.thread,
+                    });
+                  case "RequestedUnarchiveThread":
+                    return AppMessage.RequestedUnarchiveThread({
+                      thread: event.thread,
+                      ...(event.reopen === undefined ? {} : { reopen: event.reopen }),
+                    });
+                  case "RequestedSnoozeThread":
+                    return AppMessage.RequestedSnoozeThread({ thread: event.thread });
+                  case "RequestedUnsnoozeThread":
+                    return AppMessage.RequestedUnsnoozeThread({
+                      thread: event.thread,
+                    });
+                  case "RequestedOpenPullRequest":
+                    return AppMessage.RequestedOpenPullRequestInThread({
+                      thread: event.thread,
+                      url: event.url,
+                    });
+                  case "RequestedDeleteThread":
+                    return AppMessage.RequestedDeleteThread({ thread: event.thread });
+                  case "RequestedDeleteThreads":
+                    return AppMessage.RequestedDeleteThreads({ threads: event.threads });
+                  case "RequestedTogglePinThread":
+                    return AppMessage.RequestedTogglePinThread({
+                      thread: event.thread,
+                      pinned: event.pinned,
+                    });
+                  case "RequestedToggleTheme":
+                    return AppMessage.RequestedToggleTheme();
+                  case "RequestedToggleSidebar":
+                  // A drag below the minimum collapses it; the sidebar is open while being dragged.
+                  case "RequestedCollapseSidebar":
+                    return AppMessage.RequestedToggleSidebar();
+                  case "PreviewedCollapse":
+                    return AppMessage.PreviewedSidebarCollapse({ collapsing: event.collapsing });
+                  case "RequestedOpenCommandPalette":
+                    return AppMessage.RequestedOpenCommandPalette();
+                  case "RequestedOpenSettings":
+                    return AppMessage.RequestedOpenSettings();
+                  case "RequestedSnoozeSettings":
+                    return AppMessage.RequestedSettingsSection({
+                      section: "threads",
+                      targetId: "snooze-options",
+                    });
+                  case "RequestedGoHome":
+                    return AppMessage.RequestedGoHome();
+                  case "RequestedNavigate":
+                    return AppMessage.RequestedNavigateWorkspace({ target: event.target });
+                  case "RequestedAddProject":
+                    return AppMessage.RequestedAddProject();
+                  case "RequestedMoveThreadWorkspace":
+                    return AppMessage.RequestedThreadWorkspace({
+                      thread: event.thread,
+                      mode: "project",
+                    });
+                  case "RequestedThreadHandoff":
+                    return AppMessage.RequestedThreadHandoff({ thread: event.thread });
+                  case "RequestedHistory":
+                    return AppMessage.PressedShortcut({
+                      command:
+                        event.direction === "back" ? "navigation.back" : "navigation.forward",
+                    });
+                  case "RequestedShowLinkedItems":
+                    return AppMessage.RequestedShowLinkedItems({ thread: event.thread });
+                  case "RequestedRevealTerminal":
+                    return AppMessage.RequestedRevealThreadTerminal({
+                      thread: event.thread,
+                      terminalId: event.terminalId,
+                    });
+                }
+              },
+            }),
+          ),
+
+        // apps/web's phone sidebar is a modal sheet: a backdrop that closes it, and the page behind
+        // it inert, so focus stays in the sidebar.
+        phoneOverlay &&
+          h.div
+            .key("sidebar-backdrop")
+            .attr("aria-hidden", "true")
+            .attr("data-slot", "sheet-backdrop")
+            .class("fixed inset-0 z-40 bg-background/60 backdrop-blur-xs md:hidden")
+            .on("click", () => AppMessage.RequestedToggleSidebar()),
+        h.main
+          .attr("inert", phoneOverlay ? "" : undefined)
+          .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden outline-none")
+          .attr("data-app-main", "")
+          // A page without a thread is one F6 stop; a thread's view marks its own areas.
+          .attr("data-workspace-area", activeThread === null ? "content" : undefined)
+          .attr("data-workspace-order", activeThread === null ? "1" : undefined)
+          .attr("tabindex", activeThread === null ? "-1" : undefined)
+          .children(
+            primaryEnvironment === undefined &&
+              ConnectionBanner(h, {
+                status: model.connectionStatus,
+                environmentLabel:
+                  model.serverSummary?.environmentLabel ?? m(msg("this environment")),
+                error: model.error,
+                resolve: m,
+              }),
+            model.error !== null &&
+              // Once the supervisor reports, transport trouble shows in the banners above.
+              h.div
+                .class("border-b border-error/30 bg-error-surface px-4 py-2 text-xs text-error")
+                .children(model.error),
+            // The shown thread's view, kept under Settings and Usage; the last few threads stay
+            // mounted off-screen, so switching back neither remounts nor resubscribes.
+            unreachable &&
+              h.div
+                .class("flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center")
+                .children(
+                  h.h2
+                    .class("text-base font-semibold text-foreground")
+                    .children(m(msg("Thread unavailable"))),
+                  h.p
+                    .class("text-sm text-muted-foreground")
+                    .children(
+                      m(msg("This thread is on an environment this app is not connected to.")),
+                    ),
+                  Button(h, {
+                    size: "sm",
+                    onPress: AppMessage.RequestedSettingsSection({ section: "connections" }),
+                  }).children(m(msg("Open Environments"))),
+                ),
+            loadFailure !== null &&
+              h.div
+                .class("flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center")
+                .children(
+                  h.h2
+                    .class("text-base font-semibold text-foreground")
+                    .children(m(msg("Could not load this thread"))),
+                  h.p
+                    .class("text-sm text-muted-foreground")
+                    .children(threadErrorText(loadFailure, m)),
+                ),
+            ThreadViews(h, {
+              props: {
+                views: Object.fromEntries(
+                  threadViewRefs.map((ref) => [threadKey(ref), threadViewPropsOf(ref)]),
+                ),
+                shown:
+                  shownThread !== null && !unreachable && loadFailure === null
+                    ? threadKey(shownThread)
+                    : null,
+              },
+              onEmit: ({ key, event }) => {
+                const ref = threadViewRefs.find((candidate) => threadKey(candidate) === key);
+                return ref === undefined ? undefined : threadViewMessageOf(ref, event);
+              },
+            }),
+            pageOf(h, model, page),
+          ),
+        // Electron builds drag regions in document order, ignoring z-index: this no-drag box must
+        // come after the page header's drag region or the window takes its clicks.
+        !model.sidebarOpen &&
+          h.div
+            .attr("data-sidebar-control", "")
+            .class(
+              "fixed left-[var(--workspace-controls-left)] top-3 z-30 flex items-center [-webkit-app-region:no-drag]",
+            )
+            .children(
+              Tooltip.Trigger(h, {
+                key: "sidebar-toggle",
+                label: sidebarToggleTitle(m, model.keybindings),
+                side: "bottom",
+                sideOffset: 4,
+                render: (trigger) =>
+                  trigger(
+                    SidebarToggle(h, {
+                      label: m(msg("Toggle main sidebar")),
+                      open: false,
+                      onBackdrop: false,
+                      onPress: AppMessage.RequestedToggleSidebar(),
+                    }),
+                  ),
+              }),
+            ),
+
+        ThreadNotifications(h, {
+          props: {
+            environments: shellArgs(model),
+            activeThread,
+            inAppNotifications: model.inAppNotifications,
+            notificationMode: model.notificationMode,
+          },
+          onEmit: (event) => AppMessage.SelectedThread({ thread: event.thread }),
+        }),
+
+        // Keyed: they hold state across sign-in, which changes the siblings before them.
+        hasCloudPublicConfig()
+          ? T3ConnectGlobalDialogs(h, { key: "t3-connect-dialogs", props: {} })
+          : null,
+        ConnectDeviceNotices(h, { key: "connect-device-notices" }),
+        GitHubStarPrompt(h, { key: "github-star-prompt" }),
+        PermissionUpdateNotices(h, { key: "permission-update-notices" }),
+        AppearanceShortcut(h, { props: { keybindings: model.keybindings } }),
+
+        ConfirmationsRelay(h, {}),
+        ImageLightboxRelay(h, {}),
+        threadWorkspaceDialog(h, model),
+        threadHandoffDialog(h, model),
+        useInAnotherAppDialog(h, model),
+        isElectron && SshPasswordPromptDialog(h, { props: {} }),
+
+        isElectron &&
+          DesktopWindowChrome(h, {
+            onEmit: (event) =>
+              AppMessage.PressedShortcut({
+                command: event.direction === "back" ? "navigation.back" : "navigation.forward",
+              }),
+          }),
+
+        model.paletteOpened &&
+          CommandPalette(h, {
             props: {
+              open: model.commandPaletteOpen,
+              mode: model.commandPaletteMode,
+              ...(model.commandPaletteMode === "workspace-folder"
+                ? { workspaceFolder: model.commandPaletteWorkspaceFolder }
+                : {}),
+              ...(model.commandPaletteQuery !== null
+                ? {
+                    initialQuery: model.commandPaletteQuery.query,
+                    ...(model.commandPaletteQuery.linkedThreads
+                      ? { linkedThreads: model.commandPaletteQuery.linkedThreads }
+                      : {}),
+                  }
+                : {}),
+              activeThread,
+              primaryEnvironmentId: primaryId,
+              palette: model.palette,
               projects: rows.projects,
               threads: rows.threads,
               archivedThreads: rows.archivedThreads,
+              projectSortOrder: model.projectSortOrder,
               olderSettled: model.olderSettled,
               olderSettledCuts: model.olderSettledCuts,
-              primaryEnvironmentId: primaryId,
-              homeEnvironmentId: page.homeId,
-              activeDraftKey:
-                model.route._tag === "Draft" ? `draft:${model.route.params.draftId}` : null,
-              environmentLabel: model.serverSummary?.environmentLabel,
-              selectedThread: activeThread,
-              activeRouteTag: model.route._tag,
-              connectionStatus: model.connectionStatus,
               theme: model.theme,
-              collapsed: !model.sidebarOpen,
-              advanceRequest: model.advanceRequest,
             },
             onEmit: (event) => {
               switch (event._tag) {
+                case "RequestedClose":
+                  return AppMessage.RequestedCloseCommandPalette();
+                case "RequestedFocusWorkspaceArea":
+                  return AppMessage.PressedWorkspaceFocusKey({ backward: event.backward });
                 case "SelectedThread":
                   return AppMessage.SelectedThread({
                     thread: event.thread,
@@ -566,84 +854,59 @@ export function AppView(
                   return AppMessage.RequestedCreateThread({
                     project: event.project,
                   });
-                case "AdvancedFromThread":
-                  return AppMessage.AdvancedFromThread({
-                    seq: event.seq,
-                    from: event.from,
-                    next: event.next,
-                  });
-                case "RequestedSettleThread":
-                  return AppMessage.RequestedSettleThread({
-                    thread: event.thread,
-                    ...(event.nextThread !== undefined ? { nextThread: event.nextThread } : {}),
-                  });
-                case "RequestedUnsettleThread":
-                  return AppMessage.RequestedUnsettleThread({
-                    thread: event.thread,
-                  });
-                case "RequestedMarkThreadUnread":
-                  return AppMessage.RequestedMarkThreadUnread({
-                    thread: event.thread,
-                  });
-                case "RequestedForkThread":
-                  return AppMessage.RequestedForkThread({ thread: event.thread });
                 case "RequestedCreateThreadOnBranch":
                   return AppMessage.RequestedNewThreadOnBranch({
                     project: event.project,
                     branch: event.branch,
                   });
-                case "RequestedOpenProjectSettings":
-                  return AppMessage.RequestedSettingsSection({ section: "projects" });
-                case "RequestedArchiveThread":
-                  return AppMessage.RequestedArchiveThread({
-                    thread: event.thread,
-                  });
-                case "RequestedUnarchiveThread":
-                  return AppMessage.RequestedUnarchiveThread({
-                    thread: event.thread,
-                    ...(event.reopen === undefined ? {} : { reopen: event.reopen }),
-                  });
-                case "RequestedSnoozeThread":
-                  return AppMessage.RequestedSnoozeThread({ thread: event.thread });
+                case "RequestedSelectTheme":
+                  return AppMessage.SelectedTheme({ theme: event.theme });
+                case "RequestedSelectPalette":
+                  return AppMessage.SelectedPalette({ palette: event.palette });
                 case "RequestedUnsnoozeThread":
-                  return AppMessage.RequestedUnsnoozeThread({
-                    thread: event.thread,
-                  });
-                case "RequestedOpenPullRequest":
-                  return AppMessage.RequestedOpenPullRequestInThread({
-                    thread: event.thread,
-                    url: event.url,
-                  });
-                case "RequestedDeleteThread":
-                  return AppMessage.RequestedDeleteThread({ thread: event.thread });
-                case "RequestedDeleteThreads":
-                  return AppMessage.RequestedDeleteThreads({ threads: event.threads });
+                  return AppMessage.RequestedUnsnoozeThread({ thread: event.thread });
                 case "RequestedTogglePinThread":
                   return AppMessage.RequestedTogglePinThread({
                     thread: event.thread,
                     pinned: event.pinned,
                   });
-                case "RequestedToggleTheme":
-                  return AppMessage.RequestedToggleTheme();
-                case "RequestedToggleSidebar":
-                // A drag below the minimum collapses it; the sidebar is open while being dragged.
-                case "RequestedCollapseSidebar":
-                  return AppMessage.RequestedToggleSidebar();
-                case "RequestedOpenCommandPalette":
-                  return AppMessage.RequestedOpenCommandPalette();
+                case "RequestedDeleteThread":
+                  return AppMessage.RequestedDeleteThread({ thread: event.thread });
                 case "RequestedOpenSettings":
                   return AppMessage.RequestedOpenSettings();
-                case "RequestedSnoozeSettings":
-                  return AppMessage.RequestedSettingsSection({
-                    section: "threads",
-                    targetId: "snooze-options",
+                case "RequestedUseInAnotherApp":
+                  return AppMessage.RequestedUseInAnotherApp({
+                    environmentId: event.environmentId,
                   });
-                case "RequestedGoHome":
-                  return AppMessage.RequestedGoHome();
+                case "RequestedOpenSettingsSection":
+                  return AppMessage.RequestedSettingsSection({
+                    section: event.section,
+                    ...(event.targetId === undefined ? {} : { targetId: event.targetId }),
+                  });
+                case "RequestedForkThread":
+                  return AppMessage.RequestedForkThread({ thread: event.thread });
+                case "RequestedSnoozeThread":
+                  return AppMessage.RequestedSnoozeThread({ thread: event.thread });
+                case "RequestedSettleThread":
+                  return AppMessage.RequestedSettleThread({ thread: event.thread });
+                case "RequestedUnsettleThread":
+                  return AppMessage.RequestedUnsettleThread({ thread: event.thread });
+                case "RequestedArchiveThread":
+                  return AppMessage.RequestedArchiveThread({ thread: event.thread });
+                case "RequestedMarkThreadUnread":
+                  return AppMessage.RequestedMarkThreadUnread({
+                    thread: event.thread,
+                  });
+                case "RequestedFindInThread":
+                  return AppMessage.RequestedFindInThread();
+                case "RequestedFindInPreview":
+                  return AppMessage.PressedShortcut({ command: "preview.find" });
+                case "RequestedOpenFile":
+                  return AppMessage.RequestedOpenFile({ path: event.path, line: event.line });
                 case "RequestedNavigate":
                   return AppMessage.RequestedNavigateWorkspace({ target: event.target });
-                case "RequestedAddProject":
-                  return AppMessage.RequestedAddProject();
+                case "RequestedShowLinkedItems":
+                  return AppMessage.RequestedShowLinkedItems({ thread: event.thread });
                 case "RequestedMoveThreadWorkspace":
                   return AppMessage.RequestedThreadWorkspace({
                     thread: event.thread,
@@ -651,263 +914,11 @@ export function AppView(
                   });
                 case "RequestedThreadHandoff":
                   return AppMessage.RequestedThreadHandoff({ thread: event.thread });
-                case "RequestedHistory":
-                  return AppMessage.PressedShortcut({
-                    command: event.direction === "back" ? "navigation.back" : "navigation.forward",
-                  });
-                case "RequestedShowLinkedItems":
-                  return AppMessage.RequestedShowLinkedItems({ thread: event.thread });
-                case "RequestedRevealTerminal":
-                  return AppMessage.RequestedRevealThreadTerminal({
-                    thread: event.thread,
-                    terminalId: event.terminalId,
-                  });
               }
             },
           }),
-        ),
-
-      // apps/web's phone sidebar is a modal sheet: a backdrop that closes it, and the page behind
-      // it inert, so focus stays in the sidebar.
-      phoneOverlay &&
-        h.div
-          .key("sidebar-backdrop")
-          .attr("aria-hidden", "true")
-          .attr("data-slot", "sheet-backdrop")
-          .class("fixed inset-0 z-40 bg-background/60 backdrop-blur-xs md:hidden")
-          .on("click", () => AppMessage.RequestedToggleSidebar()),
-      h.main
-        .attr("inert", phoneOverlay ? "" : undefined)
-        .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden outline-none")
-        .attr("data-app-main", "")
-        // A page without a thread is one F6 stop; a thread's view marks its own areas.
-        .attr("data-workspace-area", activeThread === null ? "content" : undefined)
-        .attr("data-workspace-order", activeThread === null ? "1" : undefined)
-        .attr("tabindex", activeThread === null ? "-1" : undefined)
-        .children(
-          primaryEnvironment === undefined &&
-            ConnectionBanner(h, {
-              status: model.connectionStatus,
-              environmentLabel: model.serverSummary?.environmentLabel ?? m(msg("this environment")),
-              error: model.error,
-              resolve: m,
-            }),
-          model.error !== null &&
-            // Once the supervisor reports, transport trouble shows in the banners above.
-            h.div
-              .class("border-b border-error/30 bg-error-surface px-4 py-2 text-xs text-error")
-              .children(model.error),
-          // The shown thread's view, kept under Settings and Usage; the last few threads stay
-          // mounted off-screen, so switching back neither remounts nor resubscribes.
-          unreachable &&
-            h.div
-              .class("flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center")
-              .children(
-                h.h2
-                  .class("text-base font-semibold text-foreground")
-                  .children(m(msg("Thread unavailable"))),
-                h.p
-                  .class("text-sm text-muted-foreground")
-                  .children(
-                    m(msg("This thread is on an environment this app is not connected to.")),
-                  ),
-                Button(h, {
-                  size: "sm",
-                  onPress: AppMessage.RequestedSettingsSection({ section: "connections" }),
-                }).children(m(msg("Open Environments"))),
-              ),
-          loadFailure !== null &&
-            h.div
-              .class("flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center")
-              .children(
-                h.h2
-                  .class("text-base font-semibold text-foreground")
-                  .children(m(msg("Could not load this thread"))),
-                h.p
-                  .class("text-sm text-muted-foreground")
-                  .children(threadErrorText(loadFailure, m)),
-              ),
-          ThreadViews(h, {
-            props: {
-              views: Object.fromEntries(
-                threadViewRefs.map((ref) => [threadKey(ref), threadViewPropsOf(ref)]),
-              ),
-              shown:
-                shownThread !== null && !unreachable && loadFailure === null
-                  ? threadKey(shownThread)
-                  : null,
-            },
-            onEmit: ({ key, event }) => {
-              const ref = threadViewRefs.find((candidate) => threadKey(candidate) === key);
-              return ref === undefined ? undefined : threadViewMessageOf(ref, event);
-            },
-          }),
-          pageOf(h, model, page),
-        ),
-      // Electron builds drag regions in document order, ignoring z-index: this no-drag box must
-      // come after the page header's drag region or the window takes its clicks.
-      !model.sidebarOpen &&
-        h.div
-          .attr("data-sidebar-control", "")
-          .class(
-            "fixed left-[var(--workspace-controls-left)] top-3 z-30 flex items-center [-webkit-app-region:no-drag]",
-          )
-          .children(
-            Tooltip.Trigger(h, {
-              key: "sidebar-toggle",
-              label: sidebarToggleTitle(m, model.keybindings),
-              side: "bottom",
-              sideOffset: 4,
-              render: (trigger) =>
-                trigger(
-                  SidebarToggle(h, {
-                    label: m(msg("Toggle main sidebar")),
-                    open: false,
-                    onBackdrop: false,
-                    onPress: AppMessage.RequestedToggleSidebar(),
-                  }),
-                ),
-            }),
-          ),
-
-      ThreadNotifications(h, {
-        props: {
-          environments: shellArgs(model),
-          activeThread,
-          inAppNotifications: model.inAppNotifications,
-          notificationMode: model.notificationMode,
-        },
-        onEmit: (event) => AppMessage.SelectedThread({ thread: event.thread }),
-      }),
-
-      // Keyed: they hold state across sign-in, which changes the siblings before them.
-      hasCloudPublicConfig()
-        ? T3ConnectGlobalDialogs(h, { key: "t3-connect-dialogs", props: {} })
-        : null,
-      ConnectDeviceNotices(h, { key: "connect-device-notices" }),
-      GitHubStarPrompt(h, { key: "github-star-prompt" }),
-      PermissionUpdateNotices(h, { key: "permission-update-notices" }),
-      AppearanceShortcut(h, { props: { keybindings: model.keybindings } }),
-
-      ConfirmationsRelay(h, {}),
-      ImageLightboxRelay(h, {}),
-      threadWorkspaceDialog(h, model),
-      threadHandoffDialog(h, model),
-      useInAnotherAppDialog(h, model),
-      isElectron && SshPasswordPromptDialog(h, { props: {} }),
-
-      isElectron &&
-        DesktopWindowChrome(h, {
-          onEmit: (event) =>
-            AppMessage.PressedShortcut({
-              command: event.direction === "back" ? "navigation.back" : "navigation.forward",
-            }),
-        }),
-
-      model.paletteOpened &&
-        CommandPalette(h, {
-          props: {
-            open: model.commandPaletteOpen,
-            mode: model.commandPaletteMode,
-            ...(model.commandPaletteMode === "workspace-folder"
-              ? { workspaceFolder: model.commandPaletteWorkspaceFolder }
-              : {}),
-            ...(model.commandPaletteQuery !== null
-              ? {
-                  initialQuery: model.commandPaletteQuery.query,
-                  ...(model.commandPaletteQuery.linkedThreads
-                    ? { linkedThreads: model.commandPaletteQuery.linkedThreads }
-                    : {}),
-                }
-              : {}),
-            activeThread,
-            primaryEnvironmentId: primaryId,
-            palette: model.palette,
-            projects: rows.projects,
-            threads: rows.threads,
-            archivedThreads: rows.archivedThreads,
-            projectSortOrder: model.projectSortOrder,
-            olderSettled: model.olderSettled,
-            olderSettledCuts: model.olderSettledCuts,
-            theme: model.theme,
-          },
-          onEmit: (event) => {
-            switch (event._tag) {
-              case "RequestedClose":
-                return AppMessage.RequestedCloseCommandPalette();
-              case "RequestedFocusWorkspaceArea":
-                return AppMessage.PressedWorkspaceFocusKey({ backward: event.backward });
-              case "SelectedThread":
-                return AppMessage.SelectedThread({
-                  thread: event.thread,
-                  ...(event.find === undefined ? {} : { find: event.find }),
-                });
-              case "RequestedCreateThread":
-                return AppMessage.RequestedCreateThread({
-                  project: event.project,
-                });
-              case "RequestedCreateThreadOnBranch":
-                return AppMessage.RequestedNewThreadOnBranch({
-                  project: event.project,
-                  branch: event.branch,
-                });
-              case "RequestedSelectTheme":
-                return AppMessage.SelectedTheme({ theme: event.theme });
-              case "RequestedSelectPalette":
-                return AppMessage.SelectedPalette({ palette: event.palette });
-              case "RequestedUnsnoozeThread":
-                return AppMessage.RequestedUnsnoozeThread({ thread: event.thread });
-              case "RequestedTogglePinThread":
-                return AppMessage.RequestedTogglePinThread({
-                  thread: event.thread,
-                  pinned: event.pinned,
-                });
-              case "RequestedDeleteThread":
-                return AppMessage.RequestedDeleteThread({ thread: event.thread });
-              case "RequestedOpenSettings":
-                return AppMessage.RequestedOpenSettings();
-              case "RequestedUseInAnotherApp":
-                return AppMessage.RequestedUseInAnotherApp({ environmentId: event.environmentId });
-              case "RequestedOpenSettingsSection":
-                return AppMessage.RequestedSettingsSection({
-                  section: event.section,
-                  ...(event.targetId === undefined ? {} : { targetId: event.targetId }),
-                });
-              case "RequestedForkThread":
-                return AppMessage.RequestedForkThread({ thread: event.thread });
-              case "RequestedSnoozeThread":
-                return AppMessage.RequestedSnoozeThread({ thread: event.thread });
-              case "RequestedSettleThread":
-                return AppMessage.RequestedSettleThread({ thread: event.thread });
-              case "RequestedUnsettleThread":
-                return AppMessage.RequestedUnsettleThread({ thread: event.thread });
-              case "RequestedArchiveThread":
-                return AppMessage.RequestedArchiveThread({ thread: event.thread });
-              case "RequestedMarkThreadUnread":
-                return AppMessage.RequestedMarkThreadUnread({
-                  thread: event.thread,
-                });
-              case "RequestedFindInThread":
-                return AppMessage.RequestedFindInThread();
-              case "RequestedFindInPreview":
-                return AppMessage.PressedShortcut({ command: "preview.find" });
-              case "RequestedOpenFile":
-                return AppMessage.RequestedOpenFile({ path: event.path, line: event.line });
-              case "RequestedNavigate":
-                return AppMessage.RequestedNavigateWorkspace({ target: event.target });
-              case "RequestedShowLinkedItems":
-                return AppMessage.RequestedShowLinkedItems({ thread: event.thread });
-              case "RequestedMoveThreadWorkspace":
-                return AppMessage.RequestedThreadWorkspace({
-                  thread: event.thread,
-                  mode: "project",
-                });
-              case "RequestedThreadHandoff":
-                return AppMessage.RequestedThreadHandoff({ thread: event.thread });
-            }
-          },
-        }),
-    );
+      )
+  );
 }
 
 /** What the routed page needs beyond the Model, derived once per render in `AppView`. */

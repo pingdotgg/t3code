@@ -96,6 +96,8 @@ export const AppModel = Schema.Struct({
   narrow: Schema.NullOr(Schema.Boolean),
   /** Workflows collapsed the open sidebar, which opens again when the page is left. */
   workflowsCollapsedSidebar: Schema.Boolean,
+  /** A drag of the sidebar's edge is past the collapse threshold, previewing the collapse. */
+  sidebarCollapsePreview: Schema.Boolean,
   /** The open thread's own load while the shells do not list it. */
   unlistedThread: Schema.NullOr(UnlistedThread),
   commandPaletteOpen: Schema.Boolean,
@@ -242,6 +244,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ResolvedTheme: { appearance: Schema.Literals(["dark", "light"]), palette: ThemePaletteId },
   SelectedPalette: { palette: ThemePaletteId },
   RequestedToggleSidebar: {},
+  PreviewedSidebarCollapse: { collapsing: Schema.Boolean },
   RequestedToggleDiffPanel: {},
   RequestedToggleTerminal: {},
   RequestedOpenTerminal: {},

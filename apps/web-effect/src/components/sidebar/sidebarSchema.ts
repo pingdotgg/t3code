@@ -594,6 +594,8 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   RequestedToggleSidebar: {},
   /** Dragging the edge past the minimum width closes the sidebar. */
   RequestedCollapseSidebar: {},
+  /** A drag of the edge started or stopped previewing the collapse; App marks its root, as apps/web. */
+  PreviewedCollapse: { collapsing: Schema.Boolean },
   RequestedOpenCommandPalette: {},
   /** Opens the command palette's add-project flow (`mode: "add-project"`). */
   RequestedAddProject: {},

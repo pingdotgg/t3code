@@ -812,6 +812,14 @@ const openedDraftMenu = (draft: string, x: number, y: number) =>
     return $.evolve({ menu }).run(...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu));
   });
 
+const endedCollapsePreview = SidebarDef.update(($) =>
+  $.model.collapsePreview
+    ? $.evolve({ collapsePreview: false }).emit(
+        SidebarEvents.PreviewedCollapse({ collapsing: false }),
+      )
+    : $,
+);
+
 const nav = (target: Parameters<typeof SidebarEvents.RequestedNavigate>[0]["target"]) =>
   SidebarEvents.RequestedNavigate({ target });
 
@@ -1110,24 +1118,31 @@ export const SidebarNoDeps = SidebarDef.make({
     DroppedOnThread: ($, input) => $.combine(droppedOnThread(input)),
     DroppedOnSection: ($, { section, dragged }) => $.combine(droppedOnSection(section, dragged)),
     ResizedSidebar: ($, { width }) =>
-      $.evolve({
+      $.combine(endedCollapsePreview).evolve({
         resizingWidth: clampWidth(
           width,
           minWidthOf($.model.titleWidth, $.model.settings.interfaceFontSize),
         ),
         collapsePreview: false,
       }),
-    DraggedSidebarPastCollapse: ($) => $.evolve({ collapsePreview: true }),
+    DraggedSidebarPastCollapse: ($) =>
+      $.model.collapsePreview
+        ? $
+        : $.evolve({ collapsePreview: true }).emit(
+            SidebarEvents.PreviewedCollapse({ collapsing: true }),
+          ),
     ReleasedSidebarResize: ($, { width }) =>
-      $.evolve({ resizingWidth: null, collapsePreview: false }).run(
-        StoredSidebarWidth.set(
-          clampWidth(width, minWidthOf($.model.titleWidth, $.model.settings.interfaceFontSize)),
+      $.combine(endedCollapsePreview)
+        .evolve({ resizingWidth: null, collapsePreview: false })
+        .run(
+          StoredSidebarWidth.set(
+            clampWidth(width, minWidthOf($.model.titleWidth, $.model.settings.interfaceFontSize)),
+          ),
         ),
-      ),
     ReleasedSidebarCollapse: ($) =>
-      $.evolve({ resizingWidth: null, collapsePreview: false }).emit(
-        SidebarEvents.RequestedCollapseSidebar(),
-      ),
+      $.combine(endedCollapsePreview)
+        .evolve({ resizingWidth: null, collapsePreview: false })
+        .emit(SidebarEvents.RequestedCollapseSidebar()),
     // apps/web forgets the saved width, so the sidebar opens at its default again.
     DoubleClickedResizeRail: ($) =>
       $.evolve({ resizingWidth: null }).run(StoredSidebarWidth.set(SIDEBAR_DEFAULT_WIDTH)),
@@ -1873,7 +1888,6 @@ export const SidebarNoDeps = SidebarDef.make({
             ? `width:${shownWidth};margin-left:calc(-1 * ${shownWidth})`
             : `width:${shownWidth}`,
         )
-        .attr("data-sidebar-drag-state", model.collapsePreview ? "collapsed" : undefined)
         .class(
           "relative flex h-full shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
           // At phone width the sidebar opens over the page, terminal drawer included, as apps/web's
