@@ -7035,7 +7035,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const continuationBlocked = Effect.gen(function* () {
           if (yield* Ref.get(stoppedRunQuarantine)) return true;
           if (yield* Ref.get(runtimeRestartRequired)) return true;
-          return !followsAgentWorkState && (yield* Ref.get(postSettleContinuationSuspended));
+          return yield* Ref.get(postSettleContinuationSuspended);
         });
 
         const offerContinuationRun = Effect.fnUntraced(function* (_sessionId: string) {
