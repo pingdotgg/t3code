@@ -1937,12 +1937,34 @@ it.effect(
         SET payload_json = json_set(payload_json, '$.output', printf('%.*c', ${PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1}, 'x'))
         WHERE turn_item_id = ${commandItem.id}
       `;
+      // Message-only export ignores oversized tool payloads without decoding them.
+      const msgOnlyWithHugeTool = yield* requestExport(thread.id, "?format=md");
+      expect(msgOnlyWithHugeTool.status).toBe(200);
+      const msgOnlyExport = yield* decodeThreadExport(
+        yield* Effect.promise(() => msgOnlyWithHugeTool.json()),
+      );
+      expect(msgOnlyExport.content).toContain("Hello export");
+
       const oversizedResponse = yield* requestExport(thread.id, "?format=json&includeTools=1");
       expect(oversizedResponse.status).toBe(400);
       expect(yield* Effect.promise(() => oversizedResponse.json())).toMatchObject({
         _tag: "EnvironmentRequestInvalidError",
         reason: "thread_export_too_large",
       });
+
+      // CRLF-heavy tool output exceeds 50 MiB raw (54 MB) but fits under 50 MiB after Markdown LF normalization (36 MB).
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(
+          payload_json,
+          '$.output',
+          replace(printf('%.*c', 18000000, 'x'), 'x', 'x' || char(13) || char(10))
+        )
+        WHERE turn_item_id = ${commandItem.id}
+      `;
+      expect((yield* requestExport(thread.id, "?format=md&includeTools=1")).status).toBe(200);
+      expect((yield* requestExport(thread.id, "?format=json&includeTools=1")).status).toBe(400);
+
       permitted = false;
       expect((yield* requestExport(thread.id)).status).toBe(403);
     }),

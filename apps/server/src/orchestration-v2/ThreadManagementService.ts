@@ -817,17 +817,15 @@ const make = Effect.gen(function* () {
     }) {
       const includeTools = input.includeTools === true;
       yield* ensureProjectionTranscript(input.threadId);
-      if (includeTools) {
-        const byteFloor = yield* orchestrator.getTranscriptByteFloor(
-          input.threadId,
-          PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-        );
-        if (byteFloor > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
-          return yield* new ThreadExportTooLargeError({ threadId: input.threadId });
-        }
+      const source = yield* orchestrator.getThreadExportProjection(input.threadId, {
+        includeTools,
+        format: input.format,
+        maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      });
+      if (source._tag === "too_large") {
+        return yield* new ThreadExportTooLargeError({ threadId: input.threadId });
       }
-      const { projection } = yield* orchestrator.getThreadSnapshot(input.threadId);
-      const exported = formatThreadExport(projection, {
+      const exported = formatThreadExport(source, {
         format: input.format,
         includeTools,
       });

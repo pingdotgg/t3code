@@ -934,6 +934,45 @@ it.effect(
       );
       assert.strictEqual(pendingLegacy._tag, "ThreadExportError");
       assert.include(pendingLegacy.message, "migrated V1 history");
+
+      // Also reject an unreconciled V1 thread whose shell row has not been migrated into V2 yet.
+      yield* SqlClient.SqlClient.pipe(
+        Effect.flatMap(
+          (sql) => sql`
+            INSERT INTO projection_threads (
+              thread_id,
+              project_id,
+              title,
+              model_selection_json,
+              runtime_mode,
+              interaction_mode,
+              created_at,
+              updated_at
+            )
+            VALUES (
+              ${"thread-v1-unreconciled"},
+              ${"project-export"},
+              ${"Unreconciled V1"},
+              ${JSON.stringify({ provider: "codex", model: "gpt-5.4" })},
+              ${"full-access"},
+              ${"default"},
+              ${"2026-07-01T12:00:00.000Z"},
+              ${"2026-07-01T12:00:00.000Z"}
+            )
+          `,
+        ),
+        Effect.provide(SqlitePersistence.layerFromPath(dbPath)),
+      );
+      const unreconciledLegacy = yield* Effect.flip(
+        Command.runWith(threadCommand, { version: "0.0.0" })([
+          "export",
+          "thread-v1-unreconciled",
+          "--base-dir",
+          baseDir,
+        ]),
+      );
+      assert.strictEqual(unreconciledLegacy._tag, "ThreadExportError");
+      assert.include(unreconciledLegacy.message, "migrated V1 history");
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),

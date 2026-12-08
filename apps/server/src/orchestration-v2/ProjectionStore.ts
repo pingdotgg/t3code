@@ -61,6 +61,7 @@ import type {
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
+  ThreadExportFormat,
 } from "@t3tools/contracts";
 import {
   IDLE_COMPACTION_TEXT,
@@ -1013,6 +1014,25 @@ export interface ProjectionStoreV2Shape {
       readonly snapshotSequence: number;
       readonly projection: OrchestrationV2ThreadProjection;
     },
+    ProjectionStoreV2Error
+  >;
+  readonly getThreadExportProjection: (
+    threadId: ThreadId,
+    options: {
+      readonly includeTools: boolean;
+      readonly format?: ThreadExportFormat;
+      readonly maxBytes?: number;
+    },
+  ) => Effect.Effect<
+    | {
+        readonly _tag: "ready";
+        readonly thread: OrchestrationV2AppThread;
+        readonly updatedAt: DateTime.Utc;
+        readonly visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+      }
+    | {
+        readonly _tag: "too_large";
+      },
     ProjectionStoreV2Error
   >;
   /** Context handoffs come without `history` and `delivery`; no window reader uses them. */
@@ -8482,6 +8502,202 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         );
 
+    const EXPORT_MESSAGE_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
+      "user_message",
+      "assistant_message",
+    ]);
+    const EXPORT_TOOL_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
+      "user_message",
+      "assistant_message",
+      "command_execution",
+      "file_change",
+      "file_search",
+      "web_search",
+      "dynamic_tool",
+      "checkpoint",
+      "subagent",
+      "proposed_plan",
+      "error",
+    ]);
+
+    const getThreadExportProjection: ProjectionStoreV2Shape["getThreadExportProjection"] = (
+      threadId,
+      options,
+    ) =>
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const { thread } = yield* readCanonicalProjection(threadId, undefined, []);
+            if (thread.deletedAt !== null) {
+              return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+            }
+            const index = yield* readSnapshotTimelineIndex(threadId, false);
+            const allowedTypes = options.includeTools
+              ? EXPORT_TOOL_ITEM_TYPES
+              : EXPORT_MESSAGE_ITEM_TYPES;
+            const selected = index.visible
+              .map((row, position) => ({ ...row, position }))
+              .filter((row) => allowedTypes.has(row.item.type));
+            const persistedRows = selected.filter((row) => row.synthetic === undefined);
+            const sources =
+              persistedRows.length === 0
+                ? "[]"
+                : yield* encodeTimelineSources(
+                    persistedRows.map((row) => ({
+                      threadId: row.sourceThreadId,
+                      id: row.sourceItemId,
+                    })),
+                  );
+
+            if (options.maxBytes !== undefined && persistedRows.length > 0) {
+              const rawRows = yield* sql<{ readonly bytes: number }>`
+                SELECT COALESCE(SUM(octet_length(item.payload_json)), 0) AS bytes
+                FROM orchestration_v2_projection_turn_items item
+                JOIN json_each(${sources}) wanted
+                  ON item.thread_id = json_extract(wanted.value, '$.threadId')
+                 AND item.turn_item_id = json_extract(wanted.value, '$.id')
+              `;
+              if ((rawRows[0]?.bytes ?? 0) > options.maxBytes) {
+                const normalizeMd = options.format !== "json";
+                const floorRows = normalizeMd
+                  ? yield* sql<{ readonly bytes: number }>`
+                      SELECT COALESCE(SUM(CASE WHEN json_valid(item.payload_json) THEN (
+                        COALESCE(octet_length(rtrim(
+                          replace(
+                            CASE WHEN json_type(item.payload_json, '$.text') = 'text'
+                              THEN json_extract(item.payload_json, '$.text') ELSE '' END,
+                            char(13) || char(10), char(10)
+                          ),
+                          ' ' || char(9) || char(10) || char(13)
+                        )), 0)
+                        + COALESCE(octet_length(replace(
+                            CASE WHEN json_type(item.payload_json, '$.diffStr') = 'text'
+                              THEN json_extract(item.payload_json, '$.diffStr') ELSE '' END,
+                            char(13) || char(10), char(10)
+                          )), 0)
+                        + COALESCE(octet_length(replace(
+                            CASE WHEN json_type(item.payload_json, '$.markdown') = 'text'
+                              THEN json_extract(item.payload_json, '$.markdown') ELSE '' END,
+                            char(13) || char(10), char(10)
+                          )), 0)
+                        + COALESCE((
+                            SELECT SUM(octet_length(replace(leaf.value, char(13) || char(10), char(10))))
+                            FROM json_tree(item.payload_json, '$.output') AS leaf
+                            WHERE leaf.type = 'text'
+                          ), 0)
+                        + COALESCE((
+                            SELECT SUM(octet_length(replace(leaf.value, char(13) || char(10), char(10))))
+                            FROM json_tree(item.payload_json, '$.input') AS leaf
+                            WHERE leaf.type = 'text'
+                          ), 0)
+                      ) ELSE 0 END), 0) AS bytes
+                      FROM orchestration_v2_projection_turn_items item
+                      JOIN json_each(${sources}) wanted
+                        ON item.thread_id = json_extract(wanted.value, '$.threadId')
+                       AND item.turn_item_id = json_extract(wanted.value, '$.id')
+                    `
+                  : yield* sql<{ readonly bytes: number }>`
+                      SELECT COALESCE(SUM(CASE WHEN json_valid(item.payload_json) THEN (
+                        COALESCE(octet_length(
+                          CASE WHEN json_type(item.payload_json, '$.text') = 'text'
+                            THEN json_extract(item.payload_json, '$.text') ELSE '' END
+                        ), 0)
+                        + COALESCE(octet_length(
+                          CASE WHEN json_type(item.payload_json, '$.diffStr') = 'text'
+                            THEN json_extract(item.payload_json, '$.diffStr') ELSE '' END
+                        ), 0)
+                        + COALESCE(octet_length(
+                          CASE WHEN json_type(item.payload_json, '$.markdown') = 'text'
+                            THEN json_extract(item.payload_json, '$.markdown') ELSE '' END
+                        ), 0)
+                        + COALESCE((
+                            SELECT SUM(octet_length(leaf.value))
+                            FROM json_tree(item.payload_json, '$.output') AS leaf
+                            WHERE leaf.type = 'text'
+                          ), 0)
+                        + COALESCE((
+                            SELECT SUM(octet_length(leaf.value))
+                            FROM json_tree(item.payload_json, '$.input') AS leaf
+                            WHERE leaf.type = 'text'
+                          ), 0)
+                      ) ELSE 0 END), 0) AS bytes
+                      FROM orchestration_v2_projection_turn_items item
+                      JOIN json_each(${sources}) wanted
+                        ON item.thread_id = json_extract(wanted.value, '$.threadId')
+                       AND item.turn_item_id = json_extract(wanted.value, '$.id')
+                    `;
+                if ((floorRows[0]?.bytes ?? 0) > options.maxBytes) {
+                  return { _tag: "too_large" as const };
+                }
+              }
+            }
+
+            const payloads =
+              persistedRows.length === 0
+                ? []
+                : yield* sql<{
+                    readonly thread_id: string;
+                    readonly turn_item_id: string;
+                    readonly payload_json: string;
+                  }>`
+                    SELECT item.thread_id, item.turn_item_id, item.payload_json
+                    FROM orchestration_v2_projection_turn_items item
+                    JOIN json_each(${sources}) wanted
+                      ON item.thread_id = json_extract(wanted.value, '$.threadId')
+                     AND item.turn_item_id = json_extract(wanted.value, '$.id')
+                  `;
+            const byIdentity = new Map(
+              payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
+            );
+            const visibleTurnItems = yield* Effect.forEach(selected, (row) =>
+              Effect.gen(function* () {
+                if (row.synthetic !== undefined) {
+                  return {
+                    position: row.position,
+                    sourceThreadId: row.sourceThreadId,
+                    sourceItemId: row.sourceItemId,
+                    visibility: row.visibility,
+                    item: row.synthetic,
+                  } satisfies OrchestrationV2ProjectedTurnItem;
+                }
+                const payload = byIdentity.get(`${row.sourceThreadId}:${row.sourceItemId}`);
+                if (payload === undefined) {
+                  return yield* new ProjectionStoreReadError({
+                    threadId,
+                    cause: "Timeline item disappeared during export",
+                  });
+                }
+                const item = yield* decodeTurnItemPayload(payload).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProjectionStoreReadError({ threadId: row.sourceThreadId, cause }),
+                  ),
+                );
+                return {
+                  position: row.position,
+                  sourceThreadId: row.sourceThreadId,
+                  sourceItemId: row.sourceItemId,
+                  visibility: row.visibility,
+                  item,
+                } satisfies OrchestrationV2ProjectedTurnItem;
+              }),
+            );
+            return {
+              _tag: "ready" as const,
+              thread,
+              updatedAt: thread.updatedAt,
+              visibleTurnItems,
+            };
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            isProjectionStoreThreadNotFoundError(cause) || isProjectionStoreReadError(cause)
+              ? cause
+              : new ProjectionStoreReadError({ threadId, cause }),
+          ),
+        );
+
     const timelineIndexCacheKey = (threadId: ThreadId, includeAttempts: boolean) =>
       `${includeAttempts ? "work" : "plain"}:${threadId}`;
 
@@ -12270,6 +12486,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
       getThreadSnapshot: readOnReader(getThreadSnapshot),
+      getThreadExportProjection: readOnReader(getThreadExportProjection),
       getThreadSnapshotWindow: readOnReader(getThreadSnapshotWindow),
       getTimelinePage: readOnReader(getTimelinePage),
       getThreadHistoryPage: readOnReader(getThreadHistoryPage),
