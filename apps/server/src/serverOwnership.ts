@@ -276,13 +276,14 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
     while (!lost) {
       yield* Effect.sleep("5 seconds");
       // Closing another descriptor for this inode releases SQLite's POSIX locks. Stat by path only.
-      const current = yield* Effect.sync(() => {
-        try {
-          return NodeFS.statSync(lockPath, { bigint: true, throwIfNoEntry: false });
-        } catch (cause) {
-          return cause instanceof Error && "code" in cause ? String(cause.code) : "unknown";
-        }
-      });
+      // Off the event loop: a synchronous stat freezes the server until the volume answers.
+      const current = yield* Effect.promise(() =>
+        NodeFS.promises.stat(lockPath, { bigint: true }).catch((cause: unknown) => {
+          const code = cause instanceof Error && "code" in cause ? String(cause.code) : "unknown";
+          // ENOTDIR: a file replaced the state directory, so the lock is gone too.
+          return code === "ENOENT" || code === "ENOTDIR" ? undefined : code;
+        }),
+      );
       if (typeof current === "string") {
         if (!statWarningLogged) {
           yield* Effect.logWarning(

@@ -174,7 +174,7 @@ async function prepareSandboxWorktreeBootstrap(input: {
       runAtomCommand(
         appAtomRegistry,
         vcsEnvironment.refreshLocalStatusForPicker,
-        { environmentId: prepared.environmentId, input: { cwd } },
+        { environmentId: prepared.environmentId, input: { cwd, omitResult: false } },
         { label: vcsEnvironment.refreshLocalStatusForPicker.label, reportFailure: false },
       ),
       signal,
@@ -202,7 +202,9 @@ async function prepareSandboxWorktreeBootstrap(input: {
 
   const sandboxRefs = refsResult._tag === "Success" ? refsResult.value.refs : [];
   const sandboxCurrentBranch =
-    statusResult._tag === "Success" ? (statusResult.value.refName ?? null) : null;
+    statusResult._tag === "Success" && !("omitted" in statusResult.value)
+      ? (statusResult.value.refName ?? null)
+      : null;
   const requestedBranchExistsInSandbox =
     trimmedBranch !== null &&
     requestedRefsResult !== null &&
@@ -233,13 +235,15 @@ async function switchSandboxBranchIfNeeded(input: {
     runAtomCommand(
       appAtomRegistry,
       vcsEnvironment.refreshLocalStatusForPicker,
-      { environmentId: prepared.environmentId, input: { cwd } },
+      { environmentId: prepared.environmentId, input: { cwd, omitResult: false } },
       { label: vcsEnvironment.refreshLocalStatusForPicker.label, reportFailure: false },
     ),
     signal,
   );
   const currentSandboxBranch =
-    statusResult._tag === "Success" ? (statusResult.value.refName ?? null) : null;
+    statusResult._tag === "Success" && !("omitted" in statusResult.value)
+      ? (statusResult.value.refName ?? null)
+      : null;
   if (
     currentSandboxBranch &&
     (currentSandboxBranch === trimmed ||

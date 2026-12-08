@@ -377,6 +377,7 @@ const migrateSavedEnvironmentRecords = Effect.fn(
     credentials,
     remoteDpopTokens: [],
     disabledEnvironmentIds: [],
+    pinnedEnvironmentIds: [],
   };
 });
 
@@ -474,6 +475,7 @@ export const make = Effect.gen(function* () {
       credentials: [],
       remoteDpopTokens: [],
       disabledEnvironmentIds: [...sshFallback.disabledEnvironmentIds],
+      pinnedEnvironmentIds: [],
     };
     const encoded = yield* encodeRuntimeConnectionCatalogDocumentJson(recoveredDocument).pipe(
       Effect.option,

@@ -36,12 +36,67 @@ export type ProviderGroup = {
 
 type Provider = ServerConfig["providers"][number];
 
+/** A saved selection can name a model by an alias, such as Antigravity's default. */
+function findSelectedModel(provider: Provider | undefined, model: string) {
+  return (
+    provider?.models.find((candidate) => candidate.slug === model) ??
+    provider?.models.find((candidate) => candidate.aliases?.includes(model))
+  );
+}
+
+/**
+ * The row `selection` sits on. A saved alias sits on the catalog row of its own instance. The
+ * row keeps its catalog slug, so compare with this and not with the row's selection.
+ */
+export function findModelOption(
+  config: ServerConfig | null,
+  options: ReadonlyArray<ModelOption>,
+  selection: ModelSelection | null,
+): ModelOption | null {
+  if (!selection) return null;
+  const provider = config?.providers.find(
+    (candidate) => candidate.instanceId === selection.instanceId,
+  );
+  const slug = findSelectedModel(provider, selection.model)?.slug ?? selection.model;
+  return (
+    options.find(
+      (option) =>
+        option.selection.instanceId === selection.instanceId && option.selection.model === slug,
+    ) ?? null
+  );
+}
+
 /**
  * The models a thread may switch to, as apps/mobile's buildModelOptions lists them: providers the
  * policy allows, enabled for the project, installed and signed in; hidden models left out unless
  * selected; each provider's saved order. The current selection is always listed.
  */
 export function buildModelOptions(
+  config: ServerConfig | null,
+  current: ModelSelection | null,
+  projectId: ProjectId | null,
+): ReadonlyArray<ModelOption> {
+  if (config === null) return computeModelOptions(config, current, projectId);
+  let byArguments = modelOptionsCache.get(config);
+  if (!byArguments) {
+    byArguments = new Map();
+    modelOptionsCache.set(config, byArguments);
+  }
+  const key = JSON.stringify([current?.instanceId ?? null, current?.model ?? null, projectId]);
+  let options = byArguments.get(key);
+  if (!options) {
+    options = computeModelOptions(config, current, projectId);
+    byArguments.set(key, options);
+  }
+  return options;
+}
+
+// A config is replaced, never changed, when the server pushes one. The composer, its menus and
+// the picker each rebuild options on every render for every model offered, hundreds with some
+// providers.
+const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+
+function computeModelOptions(
   config: ServerConfig | null,
   current: ModelSelection | null,
   projectId: ProjectId | null,
@@ -67,11 +122,12 @@ export function buildModelOptions(
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hidden = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
+    const selectedSlug =
+      current?.instanceId === provider.instanceId
+        ? findSelectedModel(provider, current.model)?.slug
+        : undefined;
     const models = provider.models.filter(
-      (model) =>
-        model.isCustom ||
-        !hidden.has(model.slug) ||
-        (current?.instanceId === provider.instanceId && current.model === model.slug),
+      (model) => model.isCustom || !hidden.has(model.slug) || model.slug === selectedSlug,
     );
     if (order.size > 0) {
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
@@ -178,6 +234,6 @@ export function isModelSelectionUnavailable(
       !provider.installed ||
       provider.auth.status === "unauthenticated" ||
       provider.availability === "unavailable" ||
-      !provider.models.some((model) => model.slug === selection.model))
+      !findSelectedModel(provider, selection.model))
   );
 }

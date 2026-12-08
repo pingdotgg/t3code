@@ -16,7 +16,50 @@ import { Icon } from "./Icon.tsx";
 import { MenuOverlay } from "./MenuButton.tsx";
 import type { FilterGroup } from "./NavigationBar.tsx";
 import { Pressable } from "./Pressable.tsx";
-import { useTheme } from "./theme.ts";
+import { type Theme, useTheme } from "./theme.ts";
+
+// apps/mobile's Chip: a 32 pt pill, footnote medium in the muted foreground.
+const CHIP_HEIGHT = 32;
+const CHIP_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 6,
+  height: CHIP_HEIGHT,
+  paddingLeft: 12,
+  paddingRight: 12,
+  borderWidth: 1,
+};
+
+const chipStyles = new WeakMap<Theme, ReturnType<typeof buildChipStyles>>();
+
+/**
+ * apps/mobile draws idle chips as glass. This is the theme's glass fallback with a rim: it stays
+ * visible on a split view's drawer, where the grouped-card fill is the drawer's own color, and
+ * costs no backdrop pass in a list's first cell.
+ */
+function buildChipStyles(theme: Theme) {
+  return {
+    active: {
+      background: theme.primary,
+      borderColor: theme.primary,
+      cornerRadius: CHIP_HEIGHT / 2,
+    },
+    idle: {
+      background: theme.glassFallback,
+      borderColor: theme.inputBorder,
+      cornerRadius: CHIP_HEIGHT / 2,
+    },
+  };
+}
+
+function chipStyle(theme: Theme, active: boolean) {
+  let styles = chipStyles.get(theme);
+  if (styles === undefined) {
+    styles = buildChipStyles(theme);
+    chipStyles.set(theme, styles);
+  }
+  return active ? styles.active : styles.idle;
+}
 
 /**
  * apps/mobile's ListFilterMenu: a pill with its label and a chevron (or a leading filter icon),
@@ -32,27 +75,19 @@ export function FilterMenuChip(props: {
 }) {
   const theme = useTheme();
   const active = props.active === true;
-  const tint = active ? theme.primaryForeground : theme.secondary;
+  const tint = active ? theme.primaryForeground : theme.iconMuted;
   const { onSelect } = props;
   return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 5,
-        height: 34,
-        paddingLeft: props.icon === true ? 12 : 14,
-        paddingRight: props.icon === true ? 14 : 12,
-      }}
-      style={{ background: active ? theme.primary : theme.groupedCard, cornerRadius: 17 }}
-    >
+    <View layout={CHIP_LAYOUT} style={chipStyle(theme, active)}>
       {props.icon === true ? (
-        <Icon name="line.3.horizontal.decrease" size={13} color={tint} />
+        <Icon name="line.3.horizontal.decrease" size={15} color={tint} />
       ) : null}
       <Text
-        fontSize={15}
-        color={active ? theme.primaryForeground : theme.foreground}
+        fontSize={13}
+        fontWeight="medium"
+        color={active ? theme.primaryForeground : theme.muted}
         numberOfLines={1}
+        iosRenderer="core-text"
       >
         {props.label}
       </Text>
@@ -82,43 +117,48 @@ function MenuChip(props: { readonly group: FilterGroup }) {
   );
 }
 
-/** A chip that opens a screen of its own (a searchable picker) instead of a menu. */
+/** A chip that opens a screen of its own (a searchable picker) or toggles an action. */
 export interface ChipButton {
   readonly id: string;
   readonly label: string;
   readonly onPress: () => void;
   /** Filled like an active FilterMenuChip. */
   readonly active?: boolean;
+  /** Optional leading SF Symbol; replaces the trailing chevron. */
+  readonly icon?: string;
+  /** Pressing removes what the chip shows, so it carries a cross where a picker has a chevron. */
+  readonly dismisses?: boolean;
 }
 
 export function ButtonChip(props: { readonly chip: ChipButton }) {
   const theme = useTheme();
   const active = props.chip.active === true;
+  const hasLeadingIcon = props.chip.icon !== undefined;
   return (
-    <Pressable
-      onPress={props.chip.onPress}
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 5,
-        height: 34,
-        paddingLeft: 14,
-        paddingRight: 12,
-      }}
-      style={{ background: active ? theme.primary : theme.groupedCard, cornerRadius: 17 }}
-    >
+    <Pressable onPress={props.chip.onPress} layout={CHIP_LAYOUT} style={chipStyle(theme, active)}>
+      {props.chip.icon ? (
+        <Icon
+          name={props.chip.icon}
+          size={14}
+          color={active ? theme.primaryForeground : theme.iconMuted}
+        />
+      ) : null}
       <Text
-        fontSize={15}
-        color={active ? theme.primaryForeground : theme.foreground}
+        fontSize={13}
+        fontWeight="medium"
+        color={active ? theme.primaryForeground : theme.muted}
         numberOfLines={1}
+        iosRenderer="core-text"
       >
         {props.chip.label}
       </Text>
-      <Icon
-        name="chevron.down"
-        size={11}
-        color={active ? theme.primaryForeground : theme.secondary}
-      />
+      {hasLeadingIcon && !props.chip.dismisses ? null : (
+        <Icon
+          name={props.chip.dismisses === true ? "xmark" : "chevron.down"}
+          size={11}
+          color={active ? theme.primaryForeground : theme.iconMuted}
+        />
+      )}
     </Pressable>
   );
 }
@@ -195,7 +235,7 @@ export function ChipRow(props: { readonly children: ReactNode; readonly inset?: 
         renderers={chipRenderers}
         estimatedItemSize={96}
         contentPadding={{ left: inset, right: inset }}
-        layout={{ flex: undefined, height: 34, marginTop: 2, marginBottom: 8 }}
+        layout={{ flex: undefined, height: CHIP_HEIGHT, marginTop: 2, marginBottom: 10 }}
       />
     </ChipNodesContext.Provider>
   );
@@ -204,11 +244,11 @@ export function ChipRow(props: { readonly children: ReactNode; readonly inset?: 
 /** A row of filter chips, one per exclusive group or picker button. */
 export function MenuChips(props: {
   readonly groups: ReadonlyArray<FilterGroup | ChipButton>;
-  /** False inside lists that already pad their rows. */
-  readonly inset?: boolean;
+  /** False inside lists that already pad their rows; a number sets the edge inset. */
+  readonly inset?: boolean | number;
 }) {
   return (
-    <ChipRow inset={props.inset === false ? 0 : 16}>
+    <ChipRow inset={props.inset === false ? 0 : typeof props.inset === "number" ? props.inset : 16}>
       {props.groups.map((group) =>
         "onPress" in group ? (
           <ButtonChip key={group.id} chip={group} />
