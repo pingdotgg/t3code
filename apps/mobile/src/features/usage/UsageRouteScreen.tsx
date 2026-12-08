@@ -26,7 +26,6 @@ import {
   formatPercent,
   formatTokens,
   formatUsd,
-  makeWindow,
 } from "@t3tools/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import {
@@ -76,6 +75,7 @@ import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { createShownBars, type ShownBars, UsageChartPaneContext } from "./usageChartPane";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
+import { currentUsageWindow } from "./usageWindowSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
@@ -168,8 +168,8 @@ function UsageScreen(props: {
   const [shownBars] = useState(createShownBars);
   // The screen's copy (refresh target, environment menu) catches up in a transition.
   const [windowDays, setWindowDays] = useState<WindowDays>(30);
-  const [windows, setWindows] = useState<WindowsByDays>(() => ({ 30: anchorWindow(30) }));
-  const window = (windows[windowDays] ?? anchorWindow(windowDays)).input;
+  const [windows, setWindows] = useState<WindowsByDays>(() => ({ 30: currentUsageWindow(30) }));
+  const window = windows[windowDays] ?? currentUsageWindow(windowDays);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const { environments, selectedEnvironments, refresh } = useUsage(
@@ -209,7 +209,7 @@ function UsageScreen(props: {
           const missing = WINDOW_OPTIONS.filter((option) => current[option.value] === undefined);
           if (missing.length === 0) return current;
           const next = { ...current };
-          for (const option of missing) next[option.value] = anchorWindow(option.value);
+          for (const option of missing) next[option.value] = currentUsageWindow(option.value);
           return next;
         }),
       ),
@@ -218,23 +218,16 @@ function UsageScreen(props: {
   }, [showingUsage]);
   const selectWindow = (days: WindowDays) => {
     shownWindow.set(days);
-    const anchored = windows[days];
-    if (anchored === undefined || Date.now() >= anchored.staleAt) {
-      setWindows((current) => ({ ...current, [days]: anchorWindow(days) }));
-    }
+    const retained = windows[days];
+    const next = currentUsageWindow(days, retained);
+    if (next !== retained) setWindows((current) => ({ ...current, [days]: next }));
     startTransition(() => setWindowDays(days));
   };
   const refreshWindow = () => {
     if (refreshingRef.current) return;
-    const next = anchorWindow(windowDays);
-    const nextWindow = next.input;
-    if (
-      nextWindow.sinceDay !== window.sinceDay ||
-      nextWindow.untilDay !== window.untilDay ||
-      nextWindow.sinceTime !== window.sinceTime ||
-      nextWindow.untilTime !== window.untilTime
-    ) {
-      setWindows((current) => ({ ...current, [windowDays]: next }));
+    const nextWindow = currentUsageWindow(windowDays, window);
+    if (nextWindow !== window) {
+      setWindows((current) => ({ ...current, [windowDays]: nextWindow }));
     }
     refreshingRef.current = true;
     setRefreshingUsage(true);
@@ -352,8 +345,8 @@ function UsageScreen(props: {
                   <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />
                   <View>
                     {WINDOW_OPTIONS.map(({ value: days }) => {
-                      const anchored = windows[days];
-                      return anchored === undefined ? null : (
+                      const input = windows[days];
+                      return input === undefined ? null : (
                         <WindowPaneSlot
                           key={days}
                           days={days}
@@ -361,7 +354,7 @@ function UsageScreen(props: {
                           shownBars={shownBars}
                         >
                           <UsageWindowPane
-                            input={anchored.input}
+                            input={input}
                             selectedEnvironmentIds={selectedEnvironmentIds}
                             metric={metric}
                             wide={wide}
@@ -602,25 +595,11 @@ const styles = StyleSheet.create({
   hiddenPane: { position: "absolute", top: 0, left: 0, right: 0 },
 });
 
-interface AnchoredWindow {
-  readonly input: UsageSummaryInput;
-  /** When a re-selected period re-anchors to now: the next local midnight, or 5 minutes for 24h. */
-  readonly staleAt: number;
-}
 type WindowDays = (typeof WINDOW_OPTIONS)[number]["value"];
-type WindowsByDays = Partial<Record<WindowDays, AnchoredWindow>>;
+type WindowsByDays = Partial<Record<WindowDays, UsageSummaryInput>>;
 
 function windowIndex(days: WindowDays): number {
   return WINDOW_OPTIONS.findIndex((option) => option.value === days);
-}
-
-function anchorWindow(days: WindowDays): AnchoredWindow {
-  const now = new Date();
-  if (days === 1) {
-    return { input: makeWindow(days, now, "hour"), staleAt: now.getTime() + 5 * 60_000 };
-  }
-  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
-  return { input: makeWindow(days, now, "day"), staleAt: midnight };
 }
 
 function UsageUpdating({
