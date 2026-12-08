@@ -1011,6 +1011,8 @@ describe("UsageService", () => {
           fx(first).map((bucket) => [bucket.model, totalTokens(bucket.totals), bucket.records]),
           [["google/gemini-test", 1_040, 1]],
         );
+        assert.strictEqual(fx(first)[0]?.costSource, "modelPriced");
+        assert.closeTo(fx(first)[0]?.costUsd ?? 0, 0.00216, 1e-12);
         assert.strictEqual(
           first.sources.filter((source) => source.fingerprint.provider === "fx").length,
           1,
@@ -1057,6 +1059,13 @@ describe("UsageService", () => {
             settings: {
               ...settings,
               providerInstances: { ...settings.providerInstances, ...instances("denied") },
+            },
+            ratesDocument: {
+              "gemini-test": {
+                input_cost_per_token: 0.000002,
+                output_cost_per_token: 0.000004,
+                cache_read_input_token_cost: 0.0000002,
+              },
             },
           }),
         ),

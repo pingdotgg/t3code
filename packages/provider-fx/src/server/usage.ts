@@ -69,6 +69,10 @@ const ModelCall = Schema.Struct({
 });
 const decodeModelCall = Schema.decodeUnknownOption(ModelCall);
 
+function fxRateModel(model: string): string {
+  return model.slice(model.indexOf("/") + 1);
+}
+
 export function initialFxScanState(): FxScanState {
   return { sessionId: "", cumulative: null, pending: null, malformedRecords: [] };
 }
@@ -145,6 +149,7 @@ function parseRecord(parsed: unknown, state: FxScanState): readonly UsageRecord[
       provider: "fx",
       timestampMs: call.at_ms,
       model: call.model,
+      rateModel: fxRateModel(call.model),
       sessionId: state.sessionId,
       totals,
       reportedCostUsd: null,
@@ -204,6 +209,7 @@ export const fxUsageReader: ProviderUsageReader<FxSettings, Path.Path> = {
   kind: "transcripts",
   provider: "fx",
   format: fxUsageFormat,
+  rateModel: fxRateModel,
   directories: Effect.fn("fxUsageReader.directories")(function* ({ environment }) {
     const path = yield* Path.Path;
     const hostHome = yield* HostProcess.HomeDirectory;

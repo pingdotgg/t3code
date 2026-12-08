@@ -85,6 +85,7 @@ describe("FX usage accounting", () => {
       provider: "fx",
       timestampMs: at + 7,
       model: "google/gemini-test",
+      rateModel: "gemini-test",
       sessionId: "session-a",
       totals: {
         uncachedInputTokens: 400,
