@@ -81,7 +81,8 @@ export interface ThreadSearchResultsState {
   }>;
 }
 
-const foldTitle = (text: string) => foldLatinDiacritics(text).toLocaleLowerCase();
+// Locale-free like the server: Turkish casing would turn the folded "I" of "İ" into "ı".
+const foldTitle = (text: string) => foldLatinDiacritics(text).toLowerCase();
 
 /**
  * Local title filter for pickers that also show server title search results.
