@@ -37,6 +37,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { NewProjectScriptInput } from "../projectScriptEditor";
 import { toastManager } from "../ui/toast";
 
+// A dialog can close after settings commit but before shortcut cleanup succeeds.
+// Retain that cleanup for the next hook instance in this client session.
+const pendingShortcutRemovals = new Map<string, Set<string>>();
+
 function reportScriptFailure(
   result: AtomCommandResult<unknown, unknown>,
   m: M,
@@ -77,7 +81,6 @@ export function useProjectScriptSettings(
   const projects = useProjects();
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
-  const pendingShortcutRemovals = useRef(new Map<string, Set<string>>());
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, "project actions update");
   const upsertKeybinding = useAtomCommand(
     serverEnvironment.upsertKeybinding,
@@ -169,12 +172,12 @@ export function useProjectScriptSettings(
       savedTargets.push(label);
       onSettingsSaved?.();
       const targetKey = JSON.stringify([environmentId, project?.id ?? null]);
-      const pendingRemovals = pendingShortcutRemovals.current.get(targetKey) ?? new Set<string>();
+      const pendingRemovals = pendingShortcutRemovals.get(targetKey) ?? new Set<string>();
       for (const script of current) {
         if (!effectiveScripts.some((next) => next.id === script.id)) pendingRemovals.add(script.id);
       }
       if (pendingRemovals.size > 0) {
-        pendingShortcutRemovals.current.set(targetKey, pendingRemovals);
+        pendingShortcutRemovals.set(targetKey, pendingRemovals);
       }
       const changedIds = new Set([...pendingRemovals, ...(scriptId ? [scriptId] : [])]);
       for (const id of changedIds) {
@@ -222,7 +225,12 @@ export function useProjectScriptSettings(
           return reportScriptFailure(bindingResult, m, savedTargets);
         pendingRemovals.delete(id);
       }
-      if (pendingRemovals.size === 0) pendingShortcutRemovals.current.delete(targetKey);
+      if (
+        pendingRemovals.size === 0 &&
+        pendingShortcutRemovals.get(targetKey) === pendingRemovals
+      ) {
+        pendingShortcutRemovals.delete(targetKey);
+      }
     }
     return AsyncResult.success(undefined);
   }
