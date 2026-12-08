@@ -285,11 +285,6 @@ export function createIssueEnvironmentAtoms<R, E>(
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
     staleTimeMs: 30_000,
-    refreshTrigger: ({ environmentId, input }) =>
-      statusRefreshes({
-        environmentId,
-        input: { tracker: input.tracker, key: input.key.toUpperCase() },
-      }),
     execute: Effect.fnUntraced(function* (
       input: IssueRef,
     ): Effect.fn.Return<
@@ -304,6 +299,21 @@ export function createIssueEnvironmentAtoms<R, E>(
         request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
       );
     }),
+    refreshTrigger: (target: {
+      readonly environmentId: EnvironmentId;
+      readonly input: IssueRef;
+    }) => {
+      const { environmentId, input } = target;
+      const signal = statusRefreshes({
+        environmentId,
+        input: { tracker: input.tracker, key: input.key.toUpperCase() },
+      });
+      return Atom.make((get) => {
+        const revision = get(signal);
+        if (revision._tag === "Success" && !revision.waiting) owe(get.registry, detail(target));
+        return revision;
+      });
+    },
   });
   const detailRef = ({ projectId, tracker, host, scope, key }: IssueRef): IssueRef => ({
     projectId,

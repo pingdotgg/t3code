@@ -157,7 +157,12 @@ it.effect("issue automation settles, snoozes until woken, and wakes like a timer
       assert.deepInclude(projection.thread, {
         settledOverride: action === "settle" ? "settled" : "active",
         // A wake ends the snooze at its time, as a timer would, so clients show it woke.
-        snoozedUntil: action === "wake" ? now : action === "snooze" ? DateTime.makeUnsafe(INDEFINITE_SNOOZE_UNTIL) : null,
+        snoozedUntil:
+          action === "wake"
+            ? now
+            : action === "snooze"
+              ? DateTime.makeUnsafe(INDEFINITE_SNOOZE_UNTIL)
+              : null,
         snoozedAt: action === "settle" ? null : snoozedAt,
       });
       if (action === "wake") {
@@ -286,7 +291,9 @@ it.effect("issue automation waits for a preparing run, then applies under a new 
       "OrchestratorCommandPreviouslyRejectedError",
     );
     yield* orchestrator.dispatch({ ...command, commandId: CommandId.make("automation:idle") });
-    assert.deepInclude(yield* projections.getThread(threadId), { snoozedUntil: DateTime.makeUnsafe(INDEFINITE_SNOOZE_UNTIL) });
+    assert.deepInclude(yield* projections.getThread(threadId), {
+      snoozedUntil: DateTime.makeUnsafe(INDEFINITE_SNOOZE_UNTIL),
+    });
     assert.isNotNull((yield* projections.getThread(threadId)).snoozedAt);
   }).pipe(Effect.provide(layerTest)),
 );

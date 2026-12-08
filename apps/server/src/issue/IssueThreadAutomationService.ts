@@ -17,6 +17,7 @@ import {
 import {
   IssueTrackerError,
   isStandaloneIssueTracker,
+  type IssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -97,17 +98,17 @@ const make = Effect.gen(function* () {
     Effect.map((id) => CommandId.make(`server:issue-automation:${id}`)),
   );
 
-  const automationOf = (tracker: IssueTrackerKind) => {
-    const api = registry.get(tracker);
-    return api !== null && isStandaloneIssueTracker(api) && api.automation !== undefined
-      ? { api, automation: api.automation }
-      : null;
-  };
-  /** A link belongs to a rule when it names an issue in the rule's tracker workspace. */
-  const matches = (rule: IssueAutomationRule, link: ThreadIssueLink) => {
-    if (rule.tracker !== link.tracker) return false;
-    const api = registry.get(link.tracker);
-    if (api === null || !isStandaloneIssueTracker(api) || !URL.canParse(link.url)) return false;
+  const automationOf = (api: IssueTrackerApi | null | undefined) =>
+    api != null && isStandaloneIssueTracker(api) ? api.automation : undefined;
+
+  const matches = (
+    api: IssueTrackerApi | null | undefined,
+    rule: IssueAutomationRule,
+    link: ThreadIssueLink,
+  ) => {
+    if (rule.tracker !== link.tracker || api == null || !isStandaloneIssueTracker(api))
+      return false;
+    if (!URL.canParse(link.url)) return false;
     const parsed = api.parseIssueUrl(new URL(link.url));
     return parsed !== null && sameWorkspace(parsed.workspace, rule.workspace);
   };
@@ -124,20 +125,20 @@ const make = Effect.gen(function* () {
 
   const catalog = Effect.fn("IssueThreadAutomationService.catalog")(
     function* (input: IssueAutomationCatalogInput) {
-      const found = automationOf(input.tracker);
-      if (found === null)
+      const automation = automationOf(yield* registry.get(input.tracker));
+      if (automation === undefined)
         return yield* new IssueAutomationError({
           operation: "catalog",
           detail: "This tracker has no status rules.",
         });
-      const listed = yield* found.automation.listContainers();
+      const listed = yield* automation.listContainers();
       if (input.containerId === undefined) return { ...listed, states: [] };
       if (!listed.containers.some((container) => container.id === input.containerId))
         return yield* new IssueAutomationError({
           operation: "catalog",
           detail: "The connected account cannot reach this team or board.",
         });
-      const states = yield* found.automation.listStates({
+      const states = yield* automation.listStates({
         workspace: listed.workspace,
         containerId: input.containerId,
       });
@@ -217,13 +218,14 @@ const make = Effect.gen(function* () {
 
   /** One read per rule: each issue's status id by key, or null when the read failed. */
   const readStatuses = Effect.fn("IssueThreadAutomationService.readStatuses")(function* (
+    api: IssueTrackerApi | null | undefined,
     rule: IssueAutomationRule,
     keys: ReadonlyArray<string>,
     now: number,
   ) {
-    const found = automationOf(rule.tracker);
+    const automation = automationOf(api);
     const read =
-      found === null
+      automation === undefined
         ? Effect.fail(
             new IssueTrackerError({
               tracker: rule.tracker,
@@ -232,7 +234,7 @@ const make = Effect.gen(function* () {
               detail: "This tracker has no status rules.",
             }),
           )
-        : found.automation.readStatuses({
+        : automation.readStatuses({
             workspace: rule.workspace,
             containerId: rule.containerId,
             keys,
@@ -276,13 +278,18 @@ const make = Effect.gen(function* () {
       return;
     }
     const rulesFingerprint = automationFingerprint(config.issueThreadAutomationRules);
+    const trackers = new Map(
+      yield* Effect.forEach(new Set(rules.map((rule) => rule.tracker)), (tracker) =>
+        registry.get(tracker).pipe(Effect.map((api) => [tracker, api] as const)),
+      ),
+    );
     const candidates = (yield* projections.getIssueAutomationCandidates()).flatMap(
       ({ thread, revision }) => {
         // Rules leave a thread with auto-settle off alone; pruning drops any action it waited on.
         if (thread.autoSettleDisabledAt != null) return [];
         const links = rules.flatMap((rule) =>
           (thread.issues ?? [])
-            .filter((link) => matches(rule, link))
+            .filter((link) => matches(trackers.get(rule.tracker), rule, link))
             .map((link) => ({ rule, link, key: observationKey(rule, link) })),
         );
         return links.length === 0 ? [] : [{ thread, revision, links }];
@@ -303,7 +310,9 @@ const make = Effect.gen(function* () {
       if (keys.length === 0) continue;
       batches.set(
         rule.id,
-        (retryAt.get(rule.id) ?? 0) > now ? null : yield* readStatuses(rule, keys, now),
+        (retryAt.get(rule.id) ?? 0) > now
+          ? null
+          : yield* readStatuses(trackers.get(rule.tracker), rule, keys, now),
       );
     }
     const refreshed = new Set<string>();

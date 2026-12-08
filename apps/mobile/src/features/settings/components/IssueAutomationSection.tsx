@@ -53,11 +53,11 @@ export function IssueAutomationSection({
     (option) => !rules.some((rule) => rule.containerId === option.id),
   );
   const team = container === "team";
-  const addLabel = team ? gt("Add team") : gt("Add board");
+  const addLabel = team ? gt`Add team` : gt`Add board`;
   return (
     <SettingsSection
-      title={team ? gt("Teams") : gt("Boards")}
-      footer={gt("Wake, snooze, or settle threads when a linked issue's status changes.")}
+      title={team ? gt`Teams` : gt`Boards`}
+      footer={gt`Wake, snooze, or settle threads when a linked issue's status changes.`}
       trailing={
         <Menu
           title={addLabel}
@@ -68,12 +68,12 @@ export function IssueAutomationSection({
                   {
                     id: "retry",
                     title: catalog.isPending
-                      ? gt("Loading…")
+                      ? gt`Loading…`
                       : catalog.error
-                        ? gt("Retry")
+                        ? gt`Retry`
                         : team
-                          ? gt("Every team already has a rule.")
-                          : gt("Every board already has a rule."),
+                          ? gt`Every team already has a rule.`
+                          : gt`Every board already has a rule.`,
                     attributes: { disabled: catalog.error === null },
                   },
                 ]
@@ -135,8 +135,8 @@ export function IssueAutomationSection({
       {rules.length === 0 && draft === null && !query.isPending ? (
         <Text className="px-4 py-3 text-sm text-foreground-muted">
           {team
-            ? gt("Add a team to organize the threads linked to its issues.")
-            : gt("Add a board to organize the threads linked to its issues.")}
+            ? gt`Add a team to organize the threads linked to its issues.`
+            : gt`Add a board to organize the threads linked to its issues.`}
         </Text>
       ) : null}
     </SettingsSection>
@@ -188,9 +188,9 @@ function RuleCard({
   const team = container === "team";
   const buckets: ReadonlyArray<{ readonly action: IssueAutomationAction; readonly label: string }> =
     [
-      { action: "wake", label: gt("Wake") },
-      { action: "snooze", label: gt("Snooze") },
-      { action: "settle", label: gt("Settle") },
+      { action: "wake", label: gt`Wake` },
+      { action: "snooze", label: gt`Snooze` },
+      { action: "settle", label: gt`Settle` },
     ];
   const submit = async (remove: boolean) => {
     setBusy(true);
@@ -201,15 +201,15 @@ function RuleCard({
     });
     setBusy(false);
     if (result._tag === "Success") onDone?.();
-    else setFailure(gt("The rule could not be saved."));
+    else setFailure(gt`The rule could not be saved.`);
   };
   const alert =
     failure ??
     workflow.error ??
     (otherWorkspace
-      ? gt("This rule belongs to another workspace. Add the team or board again to use it here.")
+      ? gt`This rule belongs to another workspace. Add the team or board again to use it here.`
       : lastReadFailed
-        ? gt("The last status check failed. Threads were left as they are.")
+        ? gt`The last status check failed. Threads were left as they are.`
         : null);
   return (
     <View className="gap-3 border-t border-border-subtle p-3">
@@ -218,14 +218,14 @@ function RuleCard({
           {rule.containerName}
         </Text>
         <ThemedSwitch
-          accessibilityLabel={gt("Enable rule")}
+          accessibilityLabel={gt`Enable rule`}
           value={enabled}
           onValueChange={setEnabled}
           disabled={locked}
         />
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={onDone ? gt("Cancel") : team ? gt("Remove team") : gt("Remove board")}
+          accessibilityLabel={onDone ? gt`Cancel` : team ? gt`Remove team` : gt`Remove board`}
           disabled={onDone ? busy : locked}
           onPress={() => (onDone ? onDone() : void submit(true))}
           className="min-h-9 min-w-9 items-center justify-center active:opacity-70"
@@ -239,22 +239,22 @@ function RuleCard({
       </View>
       <Text className="text-xs text-foreground-muted">
         {team
-          ? gt("Applies to threads linked to this team's issues, in every project.")
-          : gt("Applies to threads linked to this board's issues, in every project.")}
+          ? gt`Applies to threads linked to this team's issues, in every project.`
+          : gt`Applies to threads linked to this board's issues, in every project.`}
       </Text>
       {buckets.map(({ action, label }) => (
         <View key={action} className="gap-1 rounded-xl bg-subtle px-3 py-2">
           <View className="flex-row items-center justify-between gap-2">
             <Text className="text-sm font-t3-medium text-foreground">{label}</Text>
             <Menu
-              title={gt("Add a status to {bucket}", { bucket: label })}
+              title={gt`Add a status to ${{ bucket: label }}`}
               actions={
                 unsorted.length > 0
                   ? unsorted.map((state) => ({ id: state.id, title: state.name }))
                   : [
                       {
                         id: "empty",
-                        title: gt("Every status is in a bucket."),
+                        title: gt`Every status is in a bucket.`,
                         attributes: { disabled: true },
                       },
                     ]
@@ -266,7 +266,7 @@ function RuleCard({
             >
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Add a status to {bucket}", { bucket: label })}
+                accessibilityLabel={gt`Add a status to ${{ bucket: label }}`}
                 disabled={locked || workflow.data === null || otherWorkspace}
                 className="min-h-8 min-w-8 items-center justify-center active:opacity-70"
               >
@@ -286,7 +286,7 @@ function RuleCard({
                     trailingIcon="xmark"
                     size="small"
                     disabled={locked}
-                    accessibilityLabel={gt("Remove {status}", { status: name })}
+                    accessibilityLabel={gt`Remove ${{ status: name }}`}
                     onPress={() =>
                       setMappings((current) =>
                         Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)),
@@ -304,12 +304,12 @@ function RuleCard({
         </Text>
       ) : null}
       {workflow.error ? (
-        <Button label={gt("Retry")} size="compact" tone="text" onPress={workflow.refresh} />
+        <Button label={gt`Retry`} size="compact" tone="text" onPress={workflow.refresh} />
       ) : null}
       {dirty ? (
         <View className="flex-row gap-2">
           <Button
-            label={gt("Save")}
+            label={gt`Save`}
             tone="primary"
             size="compact"
             disabled={locked || (enabled && (workflow.data === null || otherWorkspace))}
@@ -317,7 +317,7 @@ function RuleCard({
           />
           {onDone ? null : (
             <Button
-              label={gt("Discard")}
+              label={gt`Discard`}
               size="compact"
               disabled={busy}
               onPress={() => {

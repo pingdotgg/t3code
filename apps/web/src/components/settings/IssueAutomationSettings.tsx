@@ -58,9 +58,9 @@ export function IssueAutomationSettings({
     <div className="space-y-3 pt-3">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-medium">{team ? gt("Teams") : gt("Boards")}</h3>
+          <h3 className="text-sm font-medium">{team ? gt`Teams` : gt`Boards`}</h3>
           <p className="text-xs text-muted-foreground">
-            {gt("Wake, snooze, or settle threads when a linked issue's status changes.")}
+            {gt`Wake, snooze, or settle threads when a linked issue's status changes.`}
           </p>
         </div>
         <Menu open={adding && draft === null} onOpenChange={setAdding}>
@@ -68,7 +68,7 @@ export function IssueAutomationSettings({
             render={<Button size="xs" variant="outline" disabled={!allowed || draft !== null} />}
           >
             <PlusIcon />
-            {team ? gt("Add team") : gt("Add board")}
+            {team ? gt`Add team` : gt`Add board`}
           </MenuTrigger>
           <MenuPopup align="end">
             {available.map((option) => (
@@ -91,13 +91,11 @@ export function IssueAutomationSettings({
                 {option.name}
               </MenuItem>
             ))}
-            {catalog.isPending ? <MenuItem disabled>{gt("Loading…")}</MenuItem> : null}
-            {catalog.error ? <MenuItem onClick={catalog.refresh}>{gt("Retry")}</MenuItem> : null}
+            {catalog.isPending ? <MenuItem disabled>{gt`Loading…`}</MenuItem> : null}
+            {catalog.error ? <MenuItem onClick={catalog.refresh}>{gt`Retry`}</MenuItem> : null}
             {!catalog.isPending && !catalog.error && available.length === 0 ? (
               <MenuItem disabled>
-                {team
-                  ? gt("Every team already has a rule.")
-                  : gt("Every board already has a rule.")}
+                {team ? gt`Every team already has a rule.` : gt`Every board already has a rule.`}
               </MenuItem>
             ) : null}
           </MenuPopup>
@@ -133,8 +131,8 @@ export function IssueAutomationSettings({
       {rules.length === 0 && draft === null && !query.isPending ? (
         <p className="text-xs text-muted-foreground">
           {team
-            ? gt("Add a team to organize the threads linked to its issues.")
-            : gt("Add a board to organize the threads linked to its issues.")}
+            ? gt`Add a team to organize the threads linked to its issues.`
+            : gt`Add a board to organize the threads linked to its issues.`}
         </p>
       ) : null}
     </div>
@@ -186,9 +184,9 @@ function RuleCard({
   const team = container === "team";
   const buckets: ReadonlyArray<{ readonly action: IssueAutomationAction; readonly label: string }> =
     [
-      { action: "wake", label: gt("Wake") },
-      { action: "snooze", label: gt("Snooze") },
-      { action: "settle", label: gt("Settle") },
+      { action: "wake", label: gt`Wake` },
+      { action: "snooze", label: gt`Snooze` },
+      { action: "settle", label: gt`Settle` },
     ];
   const submit = async (remove: boolean) => {
     setBusy(true);
@@ -203,15 +201,15 @@ function RuleCard({
       return;
     }
     const error = squashAtomCommandFailure(result);
-    setFailure(error instanceof Error ? error.message : gt("The rule could not be saved."));
+    setFailure(error instanceof Error ? error.message : gt`The rule could not be saved.`);
   };
   const alert =
     failure ??
     workflow.error ??
     (otherWorkspace
-      ? gt("This rule belongs to another workspace. Add the team or board again to use it here.")
+      ? gt`This rule belongs to another workspace. Add the team or board again to use it here.`
       : lastReadFailed
-        ? gt("The last status check failed. Threads were left as they are.")
+        ? gt`The last status check failed. Threads were left as they are.`
         : null);
   return (
     <section
@@ -223,12 +221,12 @@ function RuleCard({
           <h4 className="truncate text-sm font-medium">{rule.containerName}</h4>
           <p className="text-xs text-muted-foreground">
             {team
-              ? gt("Applies to threads linked to this team's issues, in every project.")
-              : gt("Applies to threads linked to this board's issues, in every project.")}
+              ? gt`Applies to threads linked to this team's issues, in every project.`
+              : gt`Applies to threads linked to this board's issues, in every project.`}
           </p>
         </div>
         <Switch
-          aria-label={gt("Enable rule")}
+          aria-label={gt`Enable rule`}
           checked={enabled}
           onCheckedChange={setEnabled}
           disabled={locked}
@@ -237,7 +235,7 @@ function RuleCard({
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Cancel")}
+            aria-label={gt`Cancel`}
             onClick={onDone}
             disabled={busy}
           >
@@ -247,7 +245,7 @@ function RuleCard({
           <Button
             size="icon-xs"
             variant="ghost-destructive"
-            aria-label={team ? gt("Remove team") : gt("Remove board")}
+            aria-label={team ? gt`Remove team` : gt`Remove board`}
             disabled={locked}
             onClick={() => void submit(true)}
           >
@@ -271,7 +269,7 @@ function RuleCard({
                     <Button
                       size="icon-xs"
                       variant="ghost"
-                      aria-label={gt("Add a status to {bucket}", { bucket: label })}
+                      aria-label={gt`Add a status to ${{ bucket: label }}`}
                       disabled={locked || workflow.data === null || otherWorkspace}
                     />
                   }
@@ -288,7 +286,7 @@ function RuleCard({
                     </MenuItem>
                   ))}
                   {unsorted.length === 0 ? (
-                    <MenuItem disabled>{gt("Every status is in a bucket.")}</MenuItem>
+                    <MenuItem disabled>{gt`Every status is in a bucket.`}</MenuItem>
                   ) : null}
                 </MenuPopup>
               </Menu>
@@ -304,7 +302,7 @@ function RuleCard({
                       <Button
                         size="icon-tiny"
                         variant="ghost-muted"
-                        aria-label={gt("Remove {status}", { status: name })}
+                        aria-label={gt`Remove ${{ status: name }}`}
                         disabled={locked}
                         onClick={() =>
                           setMappings((current) =>
@@ -331,7 +329,7 @@ function RuleCard({
       <div className="flex items-center gap-2">
         {workflow.error ? (
           <Button size="xs" variant="ghost" onClick={workflow.refresh}>
-            {gt("Retry")}
+            {gt`Retry`}
           </Button>
         ) : null}
         {dirty ? (
@@ -341,7 +339,7 @@ function RuleCard({
               disabled={locked || (enabled && (workflow.data === null || otherWorkspace))}
               onClick={() => void submit(false)}
             >
-              {gt("Save")}
+              {gt`Save`}
             </Button>
             {onDone ? null : (
               <Button
@@ -354,7 +352,7 @@ function RuleCard({
                   setFailure(null);
                 }}
               >
-                {gt("Discard")}
+                {gt`Discard`}
               </Button>
             )}
           </>

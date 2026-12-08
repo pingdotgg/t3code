@@ -1503,7 +1503,11 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       ...Array.from({ length: 25 }, (_, index) => shell(`recent-${index}`, null, null, 1)),
       shell("old", null, null, 30),
       // Snoozed with no wake time, it stays in the snoozed list however long ago it settled.
-      { ...shell("snoozed", null, null, 50), snoozedUntil: DateTime.makeUnsafe(INDEFINITE_SNOOZE_UNTIL), snoozedAt: DateTime.makeUnsafe(0) },
+      {
+        ...shell("snoozed", null, null, 50),
+        snoozedUntil: DateTime.makeUnsafe(INDEFINITE_SNOOZE_UNTIL),
+        snoozedAt: DateTime.makeUnsafe(0),
+      },
       shell("remote-parent", null, null, 40),
       shell("remote-child-parent", "parent", null),
       // A live grandchild keeps the idle subagent between it and its root.
@@ -1604,7 +1608,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       ],
     );
     assert.deepEqual(withoutOld?.olderSettled?.counts, [
-      { projectId: ProjectId.make("project"), count: 3 },
+      { projectId: ProjectId.make("project"), count: 4 },
     ]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );

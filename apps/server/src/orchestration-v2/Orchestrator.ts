@@ -9,14 +9,13 @@ import type {
   ThreadGroup,
 } from "@t3tools/contracts";
 import {
-  INDEFINITE_SNOOZE_UNTIL,
   latestExecutedRun,
   latestRootProviderFailure,
   orchestrationV2WorktreePending,
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { threadIssueKeysEqual } from "@t3tools/contracts";
+import { INDEFINITE_SNOOZE_UNTIL, threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -17375,7 +17374,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? { settledOverride: "active" as const, settledAt: null, unsettledAt: now }
             : {};
         if (command.action === "wake") {
-          const snoozed = thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs;
+          const snoozed =
+            thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs;
           if (!snoozed && thread.settledOverride !== "settled") break;
           // Ends a snooze the way its timer would, so clients show that the thread woke.
           yield* emit(
