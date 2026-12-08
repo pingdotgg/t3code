@@ -262,7 +262,6 @@ function harness(input?: {
             ? Layer.succeed(
                 EnvironmentWakeClient.EnvironmentWakeClient,
                 EnvironmentWakeClient.EnvironmentWakeClient.of({
-                  wake: () => Effect.succeed({ outcome: "noop" }),
                   retainIdleTunnel: (target) =>
                     Effect.succeed(input.retainEnvironmentIds?.has(target.environmentId) ?? false),
                 }),

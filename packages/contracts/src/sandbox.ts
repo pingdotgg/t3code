@@ -4,43 +4,11 @@ import * as Schema from "effect/Schema";
 
 import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
-export const EnvironmentWakeOutcome = Schema.Literals(["noop", "already_running", "woken"]);
-export type EnvironmentWakeOutcome = typeof EnvironmentWakeOutcome.Type;
-
-export const EnvironmentWakeErrorReason = Schema.Literals(["wake_failed", "wake_timed_out"]);
-export type EnvironmentWakeErrorReason = typeof EnvironmentWakeErrorReason.Type;
-
 export const EnvironmentWakeTarget = Schema.Struct({
   userId: TrimmedNonEmptyString,
   environmentId: TrimmedNonEmptyString,
 });
 export type EnvironmentWakeTarget = typeof EnvironmentWakeTarget.Type;
-
-export const EnvironmentWakeResult = Schema.Struct({
-  outcome: EnvironmentWakeOutcome,
-});
-export type EnvironmentWakeResult = typeof EnvironmentWakeResult.Type;
-
-export class EnvironmentWakeRpcError extends Schema.TaggedError<EnvironmentWakeRpcError>()(
-  "EnvironmentWakeRpcError",
-  {
-    environmentId: Schema.String,
-    reason: EnvironmentWakeErrorReason,
-    detail: Schema.optional(Schema.String),
-  },
-) {
-  override get message(): string {
-    return this.detail
-      ? `Environment '${this.environmentId}' wake failed (${this.reason}): ${this.detail}`
-      : `Environment '${this.environmentId}' wake failed: ${this.reason}`;
-  }
-}
-
-const wakeEnvironmentRpc = Rpc.make("wake", {
-  payload: EnvironmentWakeTarget,
-  success: EnvironmentWakeResult,
-  error: EnvironmentWakeRpcError,
-});
 
 const retainIdleTunnelRpc = Rpc.make("retainIdleTunnel", {
   payload: EnvironmentWakeTarget,
@@ -120,11 +88,10 @@ const restartSandboxRpc = Rpc.make("restartSandbox", {
 });
 
 /**
- * Provider-agnostic Effect RPC contract for Worker-to-Worker wake, idle-tunnel retention and
- * sandbox provisioning calls (consumed over Cloudflare Service Bindings via `Cloudflare.RpcWorker`).
+ * Provider-agnostic Effect RPC contract for Worker-to-Worker sandbox provisioning, wake, restart
+ * and idle-tunnel retention calls (consumed over Cloudflare Service Bindings via `Cloudflare.RpcWorker`).
  */
 export class EnvironmentWakeRpcs extends RpcGroup.make(
-  wakeEnvironmentRpc,
   retainIdleTunnelRpc,
   ensureSandboxRpc,
   restartSandboxRpc,

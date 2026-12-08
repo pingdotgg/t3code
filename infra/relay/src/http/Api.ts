@@ -72,6 +72,7 @@ import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
+import * as SandboxWake from "../environments/SandboxWake.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as LiveActivities from "../agentActivity/LiveActivities.ts";
@@ -178,6 +179,8 @@ export const layerDocsRedirectRoute = HttpRouter.add(
 const RELAY_REQUEST_DEADLINE_MS = 9_000;
 /** Allow body reading, upstream wait, and inbox hold; an API-sized deadline would drop held webhooks. */
 const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
+/** The home screen asks again every few seconds while the answer is `starting`. */
+const SANDBOX_ENSURE_WAKE_WAIT = Duration.seconds(5);
 
 const relayRequestDeadline = <E, R>(
   httpEffect: Effect.Effect<
@@ -1055,6 +1058,7 @@ export const layerClientApi = HttpApiBuilder.group(
     const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
     const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
     const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
+    const sandboxWake = yield* SandboxWake.SandboxWake;
     const hostRequests = yield* HostRequests.HostRequests;
     const accountAddresses = yield* HostRequests.AccountAddresses;
     return handlers
@@ -1065,11 +1069,20 @@ export const layerClientApi = HttpApiBuilder.group(
             // Only the caller's own account id reaches the wake worker, so a caller can create,
             // wake or re-link no sandbox but their own.
             const { userId } = yield* RelayClientPrincipal;
-            const link = yield* links.getForUser({
-              userId,
-              environmentId: sandboxEnvironmentIdForUser(userId),
-            });
-            if (link !== null) return yield* sandboxes.ensureSandbox({ userId, linked: true });
+            const environmentId = sandboxEnvironmentIdForUser(userId);
+            const link = yield* links.getForUser({ userId, environmentId });
+            if (link !== null) {
+              const readiness = yield* sandboxWake.awaitReady(
+                { userId, environmentId, httpBaseUrl: link.endpoint.httpBaseUrl },
+                SANDBOX_ENSURE_WAKE_WAIT,
+              );
+              if (readiness.status === "failed") {
+                return yield* new EnvironmentWakeClient.SandboxEnsureError({
+                  reason: readiness.reason,
+                });
+              }
+              return { status: readiness.status, environmentId };
+            }
             // The sandbox asks to join this address, so only this account can approve it.
             const email = yield* accountAddresses.verifiedAddress(userId);
             if (email === null) return { status: "unavailable" as const };

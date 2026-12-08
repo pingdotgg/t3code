@@ -76,10 +76,18 @@ directory with `vp test run <file>`.
   `apps/server/src/mcpApps/McpAppRequests.test.ts`, `apps/server/src/mcpApps/McpAppPages.test.ts`,
   `apps/web/src/components/chat/McpAppFrame.browser.test.tsx`,
   `packages/contracts/src/settings.test.ts` ("app pages settings").
-- **The relay wakes a user's sandbox.** A connect from the sandbox's owner wakes it, and the
-  client waits long enough for that. `infra/relay/src/environments/EnvironmentConnector.test.ts`,
+- **The relay wakes a user's sandbox.** Only the account's own sandbox environment
+  (`sandboxEnvironmentIdForUser`) is woken; other environments connect as upstream's do. One
+  per-account Durable Object runs each wake, so concurrent connects and ensure polls cause one
+  Daytona wake. The sandbox counts as ready only when its server answers the descriptor with the
+  sandbox's environment id; a running sandbox whose server never answers gets one restart, and
+  then a clear timeout. `infra/relay/src/environments/SandboxWake.test.ts`,
+  `infra/relay/src/environments/EnvironmentConnector.test.ts` ("waits for the account's own
+  sandbox, and no other environment, before minting", "fails a connect to a sandbox that is not
+  ready without minting"),
   `infra/relay/src/environments/EnvironmentWakeClient.test.ts`,
-  `infra/relay/src/http/Api.test.ts`, `packages/client-runtime/src/relay/managedRelay.test.ts`.
+  `infra/relay/src/http/Api.test.ts` ("answers ready for a linked sandbox only once its server
+  answers"), `packages/client-runtime/src/relay/managedRelay.test.ts`.
 - **Plana's own packages keep passing.** These packages don't exist upstream, so an upstream
   change can only break them through shared code. Run the tests in `infra/plana` and
   `packages/sandbox-core`.
@@ -103,7 +111,8 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
 - **MCP apps.** The client-runtime MCP app host (the postMessage bridge to an app's iframe),
   the web component that renders an app frame, and the server's MCP app request handlers.
 - **Relay.** The relay Worker's environment connector (where a client connects to an
-  environment) and its HTTP API. The fork binds a sandbox wake Worker there.
+  environment), its HTTP API and its Worker entry. The fork binds a sandbox wake Worker there and
+  adds a per-account Durable Object (`SandboxWakeObject`) next to upstream's hook inbox.
 - **Translations.** Each locale catalog in `apps/web/src/i18n/translations` carries the fork's
   strings next to upstream's.
 

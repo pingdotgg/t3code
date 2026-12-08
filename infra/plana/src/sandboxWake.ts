@@ -102,8 +102,9 @@ const makeProvisionerLayer = Effect.gen(function* () {
 });
 
 /**
- * Wakes paused Daytona sandboxes for the relay. The relay binds this Worker with
- * `RELAY_SANDBOX_WAKE_STACK=PlanaSandboxWake` and calls it on every environment connect.
+ * Creates, wakes and restarts an account's Daytona sandbox for the relay. The relay binds this
+ * Worker with `RELAY_SANDBOX_WAKE_STACK=PlanaSandboxWake` and calls it from the account's
+ * SandboxWakeObject, which waits in the background, so a wake may take Daytona's full deadline.
  */
 export const layer = SandboxWakeWorker.make(
   {
@@ -122,10 +123,7 @@ export const layer = SandboxWakeWorker.make(
       Layer.provide(provisioner),
       Layer.provide(DaytonaV2EnvironmentRegistry.layer(PROVIDER_INSTANCE_ID)),
       Layer.provide(DaytonaV2SandboxProvider.layer),
-      // Lookup (2 s) plus this wake fit the relay's 14 s wake deadline, which with its 10 s
-      // credential mint stays inside the client's 25 s connect deadline. A slow resume then
-      // reaches the client as a wake timeout.
-      Layer.provide(DaytonaV2SandboxProvider.layerConfig({ defaultWakeTimeoutMs: 11_000 })),
+      Layer.provide(DaytonaV2SandboxProvider.layerDefaultConfig),
       Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(sandboxes, runtimeContext)),
     );
     return makeSandboxWakeHttpEffect.pipe(Effect.provide(handlers));

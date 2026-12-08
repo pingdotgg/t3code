@@ -1,0 +1,172 @@
+import { makeEnvironmentHttpApiClient } from "@t3tools/client-runtime/rpc";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+
+/**
+ * Where an account's sandbox stands for a caller. `ready`: its server answers on the endpoint the
+ * relay's link names. `starting`: a wake is still under way. `failed`: the wake ended without a
+ * server; the next call starts another.
+ */
+export type SandboxReadiness =
+  | { readonly status: "ready" }
+  | { readonly status: "starting" }
+  | { readonly status: "failed"; readonly reason: "wake_failed" | "timed_out" };
+
+export interface SandboxWakeTarget {
+  readonly userId: string;
+  readonly environmentId: string;
+  /** The endpoint of the relay's link for the sandbox. */
+  readonly httpBaseUrl: string;
+}
+
+/** Wakes an account's linked sandbox. All callers for one account share one wake. */
+export class SandboxWake extends Context.Service<
+  SandboxWake,
+  {
+    /** Joins the account's wake, or starts one, and waits up to `wait` for how it ends. */
+    readonly awaitReady: (
+      target: SandboxWakeTarget,
+      wait: Duration.Duration,
+    ) => Effect.Effect<SandboxReadiness>;
+  }
+>()("t3code-relay/environments/SandboxWake") {}
+
+/** A relay without a sandbox wake Worker has nothing to wake. */
+export const layerNoop = Layer.succeed(
+  SandboxWake,
+  SandboxWake.of({
+    awaitReady: Effect.fn("SandboxWake.awaitReady")(() =>
+      Effect.succeed<SandboxReadiness>({ status: "ready" }),
+    ),
+  }),
+);
+
+export class SandboxWakeStepFailed extends Schema.TaggedError<SandboxWakeStepFailed>()(
+  "SandboxWakeStepFailed",
+  { step: Schema.Literals(["run", "restart"]), cause: Schema.Defect() },
+) {}
+
+export interface SandboxWakeOperations<R> {
+  /** Brings the sandbox to running: resumes, starts or creates it. */
+  readonly run: (userId: string) => Effect.Effect<void, SandboxWakeStepFailed, R>;
+  /** Reboots a running sandbox, which reruns its server. */
+  readonly restart: (userId: string) => Effect.Effect<void, SandboxWakeStepFailed, R>;
+  /** One check of whether the sandbox's server answers. */
+  readonly serverAnswers: (target: SandboxWakeTarget) => Effect.Effect<boolean, never, R>;
+  /**
+   * Set while a restart has not brought the server back. Kept durably, so a server that stays
+   * down is restarted once, not on every wake.
+   */
+  readonly restartPending: {
+    readonly get: Effect.Effect<boolean, never, R>;
+    readonly set: (pending: boolean) => Effect.Effect<void, never, R>;
+  };
+  /** Runs a wake past the call that started it. */
+  readonly background: (effect: Effect.Effect<void, never, R>) => Effect.Effect<void, never, R>;
+}
+
+/**
+ * How long a wake waits for the server once Daytona reports the sandbox running, before and after
+ * its one restart. A stopped sandbox reboots in about 4 s and its server listens about 10 s later.
+ */
+export const SERVER_ANSWER_TIMEOUT = Duration.seconds(30);
+const SERVER_PROBE_INTERVAL = Duration.seconds(1);
+const SERVER_PROBE_TIMEOUT = Duration.seconds(5);
+
+const STARTING: SandboxReadiness = { status: "starting" };
+const READY: SandboxReadiness = { status: "ready" };
+const failed = (reason: "wake_failed" | "timed_out"): SandboxReadiness => ({
+  status: "failed",
+  reason,
+});
+
+/** One account's wakes. A Durable Object per account holds it, so concurrent calls share a wake. */
+export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
+  let inflight: Deferred.Deferred<SandboxReadiness> | undefined;
+
+  const untilServerAnswers = (target: SandboxWakeTarget) =>
+    operations.serverAnswers(target).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced(SERVER_PROBE_INTERVAL),
+        until: (answers) => answers,
+      }),
+      Effect.timeoutOption(SERVER_ANSWER_TIMEOUT),
+      Effect.map(Option.isSome),
+    );
+
+  const wake = Effect.fnUntraced(function* (target: SandboxWakeTarget) {
+    const restartPending = yield* operations.restartPending.get;
+    const answered = operations.restartPending.set(false).pipe(Effect.as(READY));
+    const ran = yield* Effect.result(operations.run(target.userId));
+    if (Result.isFailure(ran)) {
+      yield* Effect.logWarning("Sandbox wake failed", { cause: ran.failure.cause });
+      return failed("wake_failed");
+    }
+    if (yield* untilServerAnswers(target)) {
+      return restartPending ? yield* answered : READY;
+    }
+    if (restartPending) return failed("timed_out");
+    yield* Effect.logWarning("Sandbox server did not answer; restarting the sandbox");
+    yield* operations.restartPending.set(true);
+    const restarted = yield* Effect.result(operations.restart(target.userId));
+    if (Result.isFailure(restarted)) {
+      yield* Effect.logWarning("Sandbox restart failed", { cause: restarted.failure.cause });
+      return failed("wake_failed");
+    }
+    return (yield* untilServerAnswers(target)) ? yield* answered : failed("timed_out");
+  });
+
+  const awaitReady = (target: SandboxWakeTarget, wait: Duration.Duration) =>
+    Effect.suspend(() => {
+      const joined = inflight;
+      if (joined !== undefined) return Effect.succeed(joined);
+      const started = Deferred.makeUnsafe<SandboxReadiness>();
+      inflight = started;
+      // Cleared before the result is published, so a call after it starts a fresh wake.
+      const release = Effect.sync(() => {
+        if (inflight === started) inflight = undefined;
+      });
+      return operations
+        .background(
+          wake(target).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logError("Sandbox wake crashed", { cause }).pipe(
+                Effect.as(failed("wake_failed")),
+              ),
+            ),
+            Effect.tap(() => release),
+            Effect.flatMap((readiness) => Deferred.succeed(started, readiness)),
+            Effect.ensuring(release),
+            Effect.asVoid,
+          ),
+        )
+        .pipe(Effect.as(started));
+    }).pipe(
+      Effect.flatMap((deferred) =>
+        Deferred.await(deferred).pipe(
+          Effect.timeoutOption(wait),
+          Effect.map(Option.getOrElse(() => STARTING)),
+        ),
+      ),
+    );
+
+  return { awaitReady };
+};
+
+/** The server answers when its public descriptor names the sandbox's environment. */
+export const serverAnswers = (target: SandboxWakeTarget) =>
+  makeEnvironmentHttpApiClient(target.httpBaseUrl).pipe(
+    Effect.flatMap((client) => client.metadata.descriptor()),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+    Effect.timeoutOption(SERVER_PROBE_TIMEOUT),
+    Effect.map(Option.exists((descriptor) => descriptor.environmentId === target.environmentId)),
+    Effect.orElseSucceed(() => false),
+  );

@@ -2,9 +2,9 @@ import type * as DaytonaV2 from "@alchemy.run/daytona-v2";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import {
-  EnvironmentWakeRpcError,
   EnvironmentWakeRpcs,
   type SandboxEnsureRequest,
+  SandboxEnsureRpcError,
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import type * as Alchemy from "alchemy";
@@ -32,7 +32,7 @@ const SANDBOX_REF: SandboxProvider.SandboxProviderRef = {
 };
 
 const FAKE_RUNTIME_CONTEXT = {} as Alchemy.BaseRuntimeContext;
-const isEnvironmentWakeRpcError = Schema.is(EnvironmentWakeRpcError);
+const isSandboxEnsureRpcError = Schema.is(SandboxEnsureRpcError);
 
 const layerStaticSandboxRegistry = (
   entries: Readonly<Record<string, SandboxProvider.SandboxProviderRef>>,
@@ -60,33 +60,25 @@ describe("SandboxWakeWorker", () => {
   it.effect(
     "round-trips EnvironmentWakeRpcs over RpcServer <-> RpcClient using DaytonaV2SandboxProvider",
     () => {
-      let resumed = false;
+      const restarted: Array<string> = [];
       const fakeCreateSandboxClient = {
-        get: (sandboxId: string) => {
-          if (sandboxId === "missing-sbx") {
-            return Effect.undefined;
-          }
-          return Effect.succeed({
+        get: (sandboxId: string) =>
+          Effect.succeed({
             sandboxId,
-            getSandbox: () =>
-              Effect.succeed({
-                id: sandboxId,
-                status: resumed ? "running" : "paused",
-              }),
-            resumeSandbox: () =>
+            getSandbox: () => Effect.succeed({ id: sandboxId, status: "running" }),
+            restartSandbox: () =>
               Effect.sync(() => {
-                resumed = true;
+                restarted.push(sandboxId);
                 return { id: sandboxId, status: "running" };
               }),
-          });
-        },
+          }),
       } as unknown as DaytonaV2.CreateSandboxClient;
 
       const serverLayer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
         Layer.provide(
           layerStaticSandboxRegistry({
             "env-sandbox": SANDBOX_REF,
-            "env-missing": { ...SANDBOX_REF, externalId: "missing-sbx" },
+            [sandboxEnvironmentIdForUser("user-1")]: SANDBOX_REF,
           }),
         ),
         Layer.provide(
@@ -139,37 +131,24 @@ describe("SandboxWakeWorker", () => {
           Effect.provide(clientProtocol),
         );
 
-        expect(yield* client.wake({ userId: "user-1", environmentId: "env-laptop" })).toEqual({
-          outcome: "noop",
-        });
         expect(
           yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-laptop" }),
         ).toBe(false);
-
-        expect(yield* client.wake({ userId: "user-1", environmentId: "env-lookup-fails" })).toEqual(
-          { outcome: "noop" },
-        );
-
         expect(
           yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-sandbox" }),
         ).toBe(true);
-        expect(yield* client.wake({ userId: "user-1", environmentId: "env-sandbox" })).toEqual({
-          outcome: "woken",
-        });
-        expect(yield* client.wake({ userId: "user-1", environmentId: "env-sandbox" })).toEqual({
-          outcome: "already_running",
-        });
+        expect(
+          yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-lookup-fails" }),
+        ).toBe(true);
 
-        const missingResult = yield* Effect.result(
-          client.wake({ userId: "user-1", environmentId: "env-missing" }),
-        );
-        expect(Result.isFailure(missingResult)).toBe(true);
-        if (Result.isFailure(missingResult)) {
-          expect(isEnvironmentWakeRpcError(missingResult.failure)).toBe(true);
-          expect(missingResult.failure).toMatchObject({
-            environmentId: "env-missing",
-            reason: "wake_failed",
-          });
+        yield* client.restartSandbox({ userId: "user-1" });
+        expect(restarted).toEqual([SANDBOX_REF.externalId]);
+
+        const noSandbox = yield* Effect.result(client.restartSandbox({ userId: "user-2" }));
+        expect(Result.isFailure(noSandbox)).toBe(true);
+        if (Result.isFailure(noSandbox)) {
+          expect(isSandboxEnsureRpcError(noSandbox.failure)).toBe(true);
+          expect(noSandbox.failure).toMatchObject({ reason: "restart_failed" });
         }
       }).pipe(Effect.scoped);
     },
