@@ -153,7 +153,6 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
           admin: Redacted.make("acme-admin-secret"),
         },
       },
-      allowedOrigins: ["https://app.plana.se"],
     };
     const { handler } = yield* Effect.acquireRelease(
       Effect.sync(() =>
@@ -213,16 +212,16 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     assert.equal(getFresh.headers.get("etag"), etag);
     assert.equal(getFresh.headers.get("x-policy-version"), "1");
     assert.equal(getFresh.headers.get("cache-control"), "no-cache");
-    assert.equal(getFresh.headers.get("access-control-allow-origin"), "https://app.plana.se");
+    assert.equal(getFresh.headers.get("access-control-allow-origin"), "*");
+    assert.include(getFresh.headers.get("access-control-expose-headers") ?? "", "etag");
     assert.deepEqual(yield* Effect.promise(() => getFresh.json()), document);
 
     const crossOrgDenied = yield* runRequest({
       method: "GET",
       url: "/v1/orgs/other-org/policy",
-      headers: { authorization: "Bearer acme-read-secret", origin: "https://evil.example" },
+      headers: { authorization: "Bearer acme-read-secret" },
     });
     assert.equal(crossOrgDenied.status, 403);
-    assert.isNull(crossOrgDenied.headers.get("access-control-allow-origin"));
 
     const malformedPath = yield* runRequest({
       method: "GET",
@@ -334,12 +333,10 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       headers: {
         authorization: "Bearer acme-admin-secret",
         "if-match": '"stale-etag"',
-        origin: "https://app.plana.se",
       },
       body: { schemaVersion: 1, organization: "Acme Stale" },
     });
     assert.equal(staleWrite.status, 412);
-    assert.equal(staleWrite.headers.get("access-control-allow-origin"), "https://app.plana.se");
 
     const matchingWrite = yield* runRequest({
       method: "PUT",

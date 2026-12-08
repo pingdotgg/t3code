@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Etag from "effect/http/Etag";
+import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -44,42 +45,18 @@ export interface PolicyHttpAuthConfig {
   readonly readToken?: Redacted.Redacted<string> | undefined;
   /** Per-org scoped tokens; a token listed here can only access its own `orgId`. */
   readonly orgTokens?: Readonly<Record<string, OrgScopedTokens>> | undefined;
-  /** Explicit browser CORS allowlist; omits `Access-Control-Allow-Origin` for unlisted origins. */
-  readonly allowedOrigins?: ReadonlyArray<string> | undefined;
 }
 
-const corsHeaders = (
-  origin: string | undefined,
-  allowedOrigins: ReadonlyArray<string> | undefined,
-): Record<string, string> => {
-  const base: Record<string, string> = {
-    "access-control-allow-methods": "GET, PUT, DELETE, OPTIONS",
-    "access-control-allow-headers": "authorization, content-type, if-match, if-none-match, x-actor",
-    "access-control-expose-headers": "etag, x-policy-version",
-  };
-  if (origin && allowedOrigins?.includes(origin)) {
-    base["access-control-allow-origin"] = origin;
-    base.vary = "Origin";
-  }
-  return base;
-};
+// Any origin, like the relay: every route needs a bearer token and none reads cookies. Desktop
+// strips its `Origin` on remote requests, so an origin allowlist would refuse it.
+const policyCorsMiddleware = HttpMiddleware.cors({
+  allowedMethods: ["GET", "PUT", "DELETE", "OPTIONS"],
+  allowedHeaders: ["authorization", "content-type", "if-match", "if-none-match", "x-actor"],
+  exposedHeaders: ["etag", "x-policy-version"],
+  maxAge: 86_400,
+});
 
-const layerCors = (allowedOrigins: ReadonlyArray<string> | undefined) =>
-  HttpRouter.middleware(
-    Effect.fnUntraced(function* <E, R>(
-      httpEffect: Effect.Effect<
-        HttpServerResponse.HttpServerResponse,
-        E,
-        HttpServerRequest.HttpServerRequest | R
-      >,
-    ) {
-      const request = yield* HttpServerRequest.HttpServerRequest;
-      const headers = corsHeaders(request.headers.origin, allowedOrigins);
-      if (request.method === "OPTIONS") return HttpServerResponse.empty({ status: 204, headers });
-      return HttpServerResponse.setHeaders(yield* httpEffect, headers);
-    }),
-    { global: true },
-  );
+const layerCors = HttpRouter.middleware(policyCorsMiddleware, { global: true });
 
 const layerNotFoundRoute = HttpRouter.add(
   "*",
@@ -393,11 +370,7 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
         layerHealthApi,
         layerOrgsApi.pipe(Layer.provide([layerOrgAccess(auth), layerRequestErrors])),
       ]),
-      Layer.provide([
-        Etag.layerWeak,
-        layerHttpPlatformNotSupported,
-        layerCors(auth.allowedOrigins),
-      ]),
+      Layer.provide([Etag.layerWeak, layerHttpPlatformNotSupported, layerCors]),
     ),
     layerNotFoundRoute,
   );

@@ -81,16 +81,6 @@ export const layer = PolicyApi.make(
     });
     const readToken = yield* Config.option(Config.Redacted("PLANA_POLICY_READ_TOKEN"));
     const orgTokensRaw = yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS"));
-    const allowedOriginsRaw = yield* Config.option(Config.String("PLANA_POLICY_ALLOWED_ORIGINS"));
-
-    const allowedOrigins = Option.match(allowedOriginsRaw, {
-      onNone: () => [] as ReadonlyArray<string>,
-      onSome: (value) =>
-        value
-          .split(",")
-          .map((origin) => origin.trim())
-          .filter((origin) => origin.length > 0),
-    });
 
     const dbLayer = Layer.succeed(PlanaDb, db);
     const appLayer = layerPostgres.pipe(
@@ -101,7 +91,6 @@ export const layer = PolicyApi.make(
       verifyClerkToken,
       readToken: Option.getOrUndefined(readToken),
       orgTokens: yield* parseOrgTokens(orgTokensRaw),
-      allowedOrigins,
     }).pipe(
       Layer.provide(appLayer),
       HttpRouter.toHttpEffect,
