@@ -1273,7 +1273,7 @@ describe("UsageService", () => {
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           for (const [instanceId, outputTokens] of [
-            ["cursor", 37],
+            ["cursor-work", 37],
             ["cursor-denied", 999],
           ] as const) {
             const threadId = `thread-${instanceId}`;
@@ -1282,7 +1282,8 @@ describe("UsageService", () => {
             yield* sql`INSERT INTO orchestration_v2_projection_provider_threads ${sql.insert({
               provider_thread_id: providerThreadId,
               thread_id: threadId,
-              provider: "cursor",
+              provider: instanceId,
+              driver: "cursor",
               provider_instance_id: instanceId,
               status: "active",
               updated_at: timestamp,
@@ -1351,6 +1352,10 @@ describe("UsageService", () => {
                 ...cursorSettings,
                 providerInstances: {
                   ...cursorSettings.providerInstances,
+                  [ProviderInstanceId.make("cursor-work")]: {
+                    driver: ProviderDriverKind.make("cursor"),
+                    usageAccess: "allowed",
+                  },
                   [ProviderInstanceId.make("cursor-denied")]: {
                     driver: ProviderDriverKind.make("cursor"),
                     usageAccess: "denied",
@@ -3014,7 +3019,7 @@ describe("UsageService", () => {
           assert.notInclude(persistedText, cursorSecret);
           assert.notInclude(persistedText, mcpSecret);
           assert.notInclude(persistedText, "--no-mcp");
-          assert.include(persistedText, encodeUnknownJsonString(piSessionDir).slice(1, -1));
+          assert.include(persistedText, piSessionDir);
           assert.include(persistedText, "sha256:");
 
           // Restart serves provisional directly from usage-summary-cache-v1.json with refreshing: true.

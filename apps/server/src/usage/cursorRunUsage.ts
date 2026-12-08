@@ -40,7 +40,7 @@ export const readCursorRunUsage = Effect.fn("readCursorRunUsage")(function* (inp
       AND attempt.thread_id = turn.thread_id
     LEFT JOIN orchestration_v2_projection_runs AS run
       ON run.run_id = attempt.run_id AND run.thread_id = attempt.thread_id
-    WHERE thread.provider = 'cursor'
+    WHERE thread.driver = 'cursor'
       AND thread.provider_instance_id IN (SELECT value FROM json_each(${encodeIds(input.instanceIds)}))
       AND coalesce(json_extract(attempt.payload_json, '$.providerInstanceId'), thread.provider_instance_id)
         = thread.provider_instance_id
