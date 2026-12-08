@@ -86,11 +86,15 @@ describe("claudeUsageResponseToLimits", () => {
       },
     },
   };
-  const monthlyWindow = {
+  const monthlyPercentWindow = {
     id: "monthly_spend",
     kind: "monthly",
     label: "Monthly spend",
     usedPercent: expect.closeTo(9.262, 10),
+  };
+  const monthlyWindow = {
+    ...monthlyPercentWindow,
+    spend: { usedMinor: 4_631, limitMinor: 50_000, currency: "USD", exponent: 2 },
   };
 
   it("maps the captured Enterprise budget precisely, preferring spend beside rolling windows", () => {
@@ -122,6 +126,47 @@ describe("claudeUsageResponseToLimits", () => {
       },
       monthlyWindow,
     ]);
+  });
+
+  it("falls back to enabled extra usage amounts or utilization when spend is unusable", () => {
+    const response = {
+      ...enterpriseResponse,
+      rate_limits: {
+        ...enterpriseResponse.rate_limits,
+        spend: {
+          ...enterpriseResponse.rate_limits.spend,
+          enabled: false,
+          used: { amount_minor: 30_000, currency: "USD", exponent: 2 },
+        },
+        extra_usage: { ...enterpriseResponse.rate_limits.extra_usage, utilization: 9 },
+      },
+    };
+    expect(claudeUsageResponseToLimits({ checkedAt, response }).limits.windows).toEqual([
+      monthlyWindow,
+    ]);
+    const utilizationOnly = {
+      ...response,
+      rate_limits: {
+        ...response.rate_limits,
+        spend: { enabled: true, used: null, limit: null, percent: 9 },
+        extra_usage: {
+          ...enterpriseResponse.rate_limits.extra_usage,
+          used_credits: null,
+          monthly_limit: null,
+        },
+      },
+    };
+    expect(
+      claudeUsageResponseToLimits({ checkedAt, response: utilizationOnly }).limits.windows,
+    ).toEqual([monthlyPercentWindow]);
+    const { decimal_places: _scale, ...unscaled } = enterpriseResponse.rate_limits.extra_usage;
+    const unscaledAmounts = {
+      ...response,
+      rate_limits: { ...response.rate_limits, extra_usage: unscaled },
+    };
+    expect(
+      claudeUsageResponseToLimits({ checkedAt, response: unscaledAmounts }).limits.windows,
+    ).toEqual([monthlyPercentWindow]);
   });
 });
 
