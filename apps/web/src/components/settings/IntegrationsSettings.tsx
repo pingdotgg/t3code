@@ -5,6 +5,7 @@ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings"
 import { ScopedSwitch } from "./ScopedSwitch";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
 import {
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   BrowserImportFailureReason,
   BROWSER_PROFILE_MAX_COUNT,
@@ -104,6 +105,8 @@ import {
   persistClientSettingsUpdate,
   useClientSettings,
   useClientSettingsHydrated,
+  useEnvironmentSettings,
+  useUpdateEnvironmentSettings,
   useUpdatePrimarySettings,
 } from "~/hooks/useSettings";
 
@@ -118,6 +121,7 @@ import { useSearchableSetting } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { BrowserImportWizard, type WizardTarget } from "./BrowserImportWizard";
 import type { ImportOutcome } from "./browserImportWizard.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -1132,6 +1136,92 @@ function AgentBrowserAccessSetting() {
   );
 }
 
+function StagehandBrowserControls({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const { enableStagehandBrowser, stagehandBrowserExecutablePath } =
+    useEnvironmentSettings(environmentId);
+  const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const permissionMessage = canManage
+    ? undefined
+    : gt`This connection lacks permission to manage the browser backend.`;
+
+  return (
+    <>
+      <SettingsRow
+        {...searchableSetting("stagehand-browser")}
+        serverScoped
+        managed={permissionMessage}
+        settingKeys={["enableStagehandBrowser"]}
+        description={gt`Use Stagehand for agent-controlled tabs in isolated browser profiles. Restart the T3 host to apply changes.`}
+        control={
+          <Switch
+            aria-label={gt`Stagehand browser`}
+            checked={enableStagehandBrowser}
+            onCheckedChange={(enabled) => updateSettings({ enableStagehandBrowser: enabled })}
+          />
+        }
+      />
+      {enableStagehandBrowser ? (
+        <SettingsRow
+          title={gt`Browser executable`}
+          serverScoped
+          managed={permissionMessage}
+          settingKeys={["stagehandBrowserExecutablePath"]}
+          description={gt`Leave blank to use Google Chrome installed on this host. If Chrome is missing, install it or enter the absolute executable path for a compatible Chromium browser.`}
+          control={
+            <DraftInput
+              nativeInput
+              size="sm"
+              className="w-full sm:w-64"
+              aria-label={gt`Browser executable`}
+              placeholder={gt`Installed Google Chrome`}
+              autoCapitalize="none"
+              spellCheck={false}
+              value={stagehandBrowserExecutablePath ?? ""}
+              onCommit={(value) =>
+                updateSettings({ stagehandBrowserExecutablePath: value.trim() || null })
+              }
+            />
+          }
+        />
+      ) : null}
+    </>
+  );
+}
+
+function StagehandBrowserSettings() {
+  const gt = useGT();
+  const { scope, environment } = useSettingsScope();
+  const { environments } = useEnvironments();
+  if (scope.kind === "environment" || (scope.kind === "all" && scope.environmentIds.length === 1)) {
+    return environment?.serverConfig?.environment.capabilities.stagehandBrowserSettings ? (
+      <StagehandBrowserControls
+        key={environment.environmentId}
+        environmentId={environment.environmentId}
+      />
+    ) : null;
+  }
+  const eligibleEnvironmentIds = environments
+    .filter(
+      (candidate) =>
+        candidate.connection.phase === "connected" &&
+        candidate.serverConfig?.environment.capabilities.stagehandBrowserSettings === true,
+    )
+    .map((candidate) => candidate.environmentId);
+  return eligibleEnvironmentIds.length > 0 ? (
+    <SettingsScopeNotice
+      inline
+      target="environment"
+      targetId="stagehand-browser"
+      eligibleEnvironmentIds={eligibleEnvironmentIds}
+    >
+      {gt`Choose one environment to configure Stagehand.`}
+    </SettingsScopeNotice>
+  ) : null;
+}
+
 function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -1682,6 +1772,7 @@ export function BrowserSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
         <AgentBrowserAccessSetting />
+        <StagehandBrowserSettings />
       </SettingsSection>
       <SettingsSection id="browser" title={gt`Browsing`}>
         <SettingsUnavailableGroup message={desktopOnlyMessage}>

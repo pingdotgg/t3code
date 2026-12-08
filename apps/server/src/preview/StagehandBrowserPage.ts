@@ -156,6 +156,10 @@ export class StagehandBrowserPage {
     return this.text(connection, signal, "run", { code }).then((result) => JSON.parse(result) as A);
   }
 
+  prepare(page: Page, cdp: CDPSession, deadline: number) {
+    return this.withTab(page, cdp, deadline, () => Promise.resolve());
+  }
+
   navigate(page: Page, cdp: CDPSession, url: string, deadline: number, dialog: AbortSignal) {
     return this.withTab(page, cdp, deadline, (connection, signal) =>
       connection.duringRun(dialog, () =>

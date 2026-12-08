@@ -1512,6 +1512,13 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
+        const customBrowser = patch.stagehandBrowserExecutablePath;
+        if (customBrowser != null && !pathService.isAbsolute(customBrowser)) {
+          return yield* new ServerSettingsError({
+            settingsPath,
+            operation: "invalid-stagehand-browser-path",
+          });
+        }
         const { settings: current, parseFailure } = yield* reloadSettings;
         if (Option.isSome(parseFailure)) {
           return yield* new ServerSettingsError({
