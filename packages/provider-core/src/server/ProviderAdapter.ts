@@ -873,6 +873,11 @@ export interface ProviderAdapterV2SessionRuntime {
     /** Only a person can end this work, so the thread asks for input instead of showing Working. */
     readonly needsUserAction?: boolean;
   }) => Effect.Effect<{ readonly matched: ReadonlyArray<string> }, ProviderAdapterV2Error>;
+  /**
+   * Set when an awaited task holds the provider turn open, so the run stays active and the
+   * thread cannot leave Working. Marks with `needsUserAction` are then refused.
+   */
+  readonly holdsTurnForBackgroundWait?: true;
   readonly interruptTurn: (
     input: ProviderAdapterV2InterruptInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;

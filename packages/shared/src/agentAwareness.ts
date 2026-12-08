@@ -4,7 +4,6 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
   type Project,
-  type RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -25,7 +24,8 @@ export type AgentAwarenessPhase =
   | "stale";
 
 export interface SubagentRequestAwareness {
-  readonly requestId: RuntimeRequestId;
+  /** Stable for one wait, so each wait alerts once. */
+  readonly requestId: string;
   /** The child's own update time, which moves whenever its request changes. */
   readonly updatedAt: DateTime.Utc;
   /** A card only the user can answer, rather than an approval. */
@@ -41,25 +41,39 @@ export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
   item.type === "secret_request" || item.type === "link_request" || item.type === "user_message";
 
 /**
- * Provider-native subagents ask on their parent. The coordinator answers child questions,
- * but not a card only the user can answer, such as a secret.
+ * What a T3 subagent waits on the user for, keyed so each wait alerts once. Provider-native
+ * subagents ask on their parent. The coordinator answers child questions, but not a card only
+ * the user can answer, such as a secret. A wait only the user can end has no card and outlives
+ * the child's run, so it skips the live-run gate.
  */
-export function subagentAwaitsUser(
+export function subagentUserWait(
   thread: Pick<
     OrchestrationV2ThreadShell,
-    "activityRunStatus" | "creationSource" | "lineage" | "pendingRuntimeRequest"
+    | "activityRunStatus"
+    | "creationSource"
+    | "lineage"
+    | "pendingBackgroundTasks"
+    | "pendingRuntimeRequest"
   >,
-): boolean {
-  const kind = thread.pendingRuntimeRequest?.kind;
-  return (
-    kind !== undefined &&
-    kind !== "auth_refresh" &&
-    (kind !== "user_input" || thread.pendingRuntimeRequest?.userOnly === true) &&
-    thread.lineage.relationshipToParent === "subagent" &&
-    !isProviderNativeSubagentThread(thread) &&
+): { readonly id: string; readonly waitsForInput: boolean } | null {
+  if (
+    thread.lineage.relationshipToParent !== "subagent" ||
+    isProviderNativeSubagentThread(thread)
+  ) {
+    return null;
+  }
+  const request = thread.pendingRuntimeRequest;
+  if (
+    request !== null &&
+    request.kind !== "auth_refresh" &&
+    (request.kind !== "user_input" || request.userOnly === true) &&
     // The activity run stays set when a follow-up is queued behind a blocked run.
     thread.activityRunStatus != null
-  );
+  ) {
+    return { id: request.id, waitsForInput: request.kind === "user_input" };
+  }
+  const task = thread.pendingBackgroundTasks?.find((candidate) => candidate.needsUserAction);
+  return task === undefined ? null : { id: `background:${task.taskId}`, waitsForInput: true };
 }
 
 export interface AgentAwarenessState {

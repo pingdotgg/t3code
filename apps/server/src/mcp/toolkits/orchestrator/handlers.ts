@@ -81,7 +81,7 @@ const handlers = {
                 code:
                   cause.reason === "unmatched"
                     ? "task_not_found"
-                    : cause.reason === "unsupported"
+                    : cause.reason === "unsupported" || cause.reason === "user_action_unsupported"
                       ? "invalid_request"
                       : "orchestration_error",
                 message: cause.message,

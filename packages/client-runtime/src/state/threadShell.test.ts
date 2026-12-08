@@ -17,6 +17,7 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
+import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
@@ -357,6 +358,76 @@ describe("v2 thread shell lists", () => {
     const login = waiting({ needsUserAction: true });
     expect(isThreadWorking(login)).toBe(false);
     expect(resolveThreadListStatus(login)).toBe("input");
+
+    // Snoozing a wait holds through roster updates; a later run that waits again wakes it.
+    const now = "2026-12-07T12:00:00.000Z";
+    const snoozed = (latestRunCompletedAt: string) => ({
+      ...presentThreadShell(environmentId, {
+        ...v2ThreadShell,
+        status: "completed",
+        latestRunId: RunId.make("login-run"),
+        latestRunCompletedAt: DateTime.makeUnsafe(latestRunCompletedAt),
+        updatedAt: DateTime.makeUnsafe(now),
+        pendingBackgroundTasks: [
+          { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+        ],
+      }),
+      snoozedAt: "2026-12-07T11:00:00.000Z",
+      snoozedUntil: "2026-12-07T13:00:00.000Z",
+    });
+    expect(canSnooze(snoozed("2026-12-07T10:00:00.000Z"), { now })).toBe(true);
+    expect(effectiveSnoozed(snoozed("2026-12-07T10:00:00.000Z"), { now })).toBe(true);
+    expect(effectiveSnoozed(snoozed("2026-12-07T11:30:00.000Z"), { now })).toBe(false);
+  });
+
+  it("brings a parent back from Working while a hidden child waits on the user to act", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const child = {
+      ...v2ThreadShell,
+      id: ThreadId.make("deploy"),
+      creationSource: "mcp" as const,
+      status: "completed" as const,
+      latestRunId: RunId.make("deploy-run"),
+      lineage: {
+        ...v2ThreadShell.lineage,
+        parentThreadId: v2ThreadShell.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const root = {
+      ...v2ThreadShell,
+      latestRunId: RunId.make("root-run"),
+      status: "completed" as const,
+      pendingBackgroundTasks: [
+        { taskId: "deploy", kind: "subagent" as const, childThreadId: child.id },
+      ],
+    };
+    const login = [
+      {
+        taskId: "login",
+        kind: "command" as const,
+        awaited: true as const,
+        needsUserAction: true as const,
+      },
+    ];
+    const parent = threads.threadShellAtom({ environmentId, threadId: root.id });
+    const inputs = threads.childThreadInputsAtom({ environmentId, threadId: root.id });
+    const disposeParent = registry.mount(parent);
+    const disposeInputs = registry.mount(inputs);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, { ...child, pendingBackgroundTasks: login }],
+    });
+    expect(registry.get(parent)?.pendingSubagentRequest).toBe("user_input");
+    expect(resolveThreadListStatus(registry.get(parent)!)).toBe("input");
+    expect(registry.get(inputs).map((thread) => thread.id)).toEqual([child.id]);
+
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, child] });
+    expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
+    expect(isThreadWorking(registry.get(parent)!)).toBe(true);
+    disposeInputs();
+    disposeParent();
+    registry.dispose();
   });
 
   it("brings a parent back from Working while a nested subagent waits for approval", () => {
