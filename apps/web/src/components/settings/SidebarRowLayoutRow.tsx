@@ -63,7 +63,6 @@ import { updateClientSettings, useClientSettings } from "../../hooks/useSettings
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
-  DEFAULT_SIDEBAR_ROW_LAYOUT,
   SIDEBAR_ROW_ITEMS,
   type SidebarRowItemForm,
   type SidebarRowItemId,
@@ -92,6 +91,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { Radio, RadioGroup } from "../ui/radio-group";
+import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   Dialog,
@@ -120,10 +120,15 @@ function useItemLabel() {
 export function SidebarRowLayoutRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const isDefault = isDefaultSidebarRowLayout(
-    resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
+  const groupedThreadRowsUseLayout = useClientSettings(
+    (settings) => settings.groupedThreadRowsUseLayout,
   );
-  const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
+  const isDefault =
+    isDefaultSidebarRowLayout(
+      resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
+    ) && !groupedThreadRowsUseLayout;
+  const reset = () =>
+    updateClientSettings({ sidebarRowLayout: {}, groupedThreadRowsUseLayout: false });
   const doneRef = useRef<HTMLButtonElement>(null);
   const sensorRef = useRef<SidebarPointerSensor | null>(null);
   return (
@@ -160,6 +165,15 @@ export function SidebarRowLayoutRow() {
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
+              <label className="mb-4 flex items-center gap-3 text-sm">
+                <Switch
+                  checked={groupedThreadRowsUseLayout}
+                  onCheckedChange={(checked) =>
+                    updateClientSettings({ groupedThreadRowsUseLayout: checked })
+                  }
+                />
+                <T>Use this layout for grouped threads</T>
+              </label>
               <SidebarRowLayoutEditor sensorRef={sensorRef} />
             </DialogPanel>
             <DialogFooter variant="bare">

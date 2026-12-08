@@ -50,6 +50,7 @@ import {
 import { resolveThreadProviderInstance } from "../threads/thread-provider-instance";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ThreadRowLayoutLanes } from "./ThreadRowLayoutLanes";
 
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("thread-rows-sample");
@@ -261,6 +262,8 @@ export function SettingsThreadRowsRouteScreen() {
       }),
     });
   };
+  const groupedThreadRowsUseLayout =
+    AsyncResult.isSuccess(preferences) && preferences.value.groupedThreadRowsUseLayout === true;
   const sameHeight = layout.keepLines.length > 0;
   const formItem = formKey ? findSidebarRowToken(layout, formKey) : null;
   const formToken = formItem?.token;
@@ -277,6 +280,15 @@ export function SettingsThreadRowsRouteScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         scrollEnabled={!dragging}
       >
+        <SettingsSection>
+          <SettingsSwitchRow
+            icon="square.grid.2x2"
+            label={gt`Use this layout for grouped threads`}
+            value={groupedThreadRowsUseLayout}
+            disabled={!ready}
+            onValueChange={(value) => void save({ groupedThreadRowsUseLayout: value })}
+          />
+        </SettingsSection>
         <View className="gap-2">
           <View className="flex-row items-center justify-between gap-2 px-2">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
@@ -461,9 +473,13 @@ export function SettingsThreadRowsRouteScreen() {
             label={gt`Reset to default`}
             tone="text"
             fullWidth
-            disabled={!ready || isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)}
+            disabled={
+              !ready ||
+              (!groupedThreadRowsUseLayout &&
+                isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT))
+            }
             onPress={() => {
-              void save({ threadRowLayout: {} });
+              void save({ threadRowLayout: {}, groupedThreadRowsUseLayout: false });
             }}
           />
         </View>

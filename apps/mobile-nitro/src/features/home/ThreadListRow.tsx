@@ -316,6 +316,7 @@ export interface ThreadRowContext {
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
   readonly searchQuery: string;
   readonly rowLayout: SidebarRowLayout;
+  readonly groupedThreadRowsUseLayout: boolean;
   readonly selected: boolean;
   readonly selectionMode: boolean;
   readonly multiSelected: boolean;
@@ -643,6 +644,7 @@ type CardContext = Pick<
   | "searchMatch"
   | "searchQuery"
   | "rowLayout"
+  | "groupedThreadRowsUseLayout"
   | "selected"
   | "syncing"
 >;
@@ -748,7 +750,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context.selected, context.syncing);
   const pr = threadPrBadge(thread);
-  const outline = props.outline;
+  const differences = context.groupedThreadRowsUseLayout ? undefined : props.outline?.differences;
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
@@ -760,7 +762,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
     (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
   return (
     <ThreadRowLines
-      layout={outline?.differences.layout ?? context.rowLayout}
+      layout={differences?.layout ?? context.rowLayout}
       content={{
         tone,
         environmentId: thread.environmentId,
@@ -794,11 +796,11 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         environmentLabel: context.environmentLabel,
         environmentMachine: context.machine,
         agents:
-          provider && outline
+          provider && differences
             ? {
                 ...provider,
                 historyDrivers: [],
-                ...(outline.differences.model
+                ...(differences.model
                   ? { nameLabel: formatModelSlugName(thread.modelSelection.model) }
                   : {}),
               }

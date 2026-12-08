@@ -40,7 +40,7 @@ import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { threadCardLines } from "../home/ThreadListRow.tsx";
-import { SettingsPage } from "./controls.tsx";
+import { SettingsPage, ToggleRow } from "./controls.tsx";
 
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("thread-rows-sample");
 const FALLBACK_PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
@@ -183,7 +183,9 @@ export function ThreadRowsScreen() {
   const preferences = useAtomValue(preferencesAtom);
   const layout = resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT);
   const rowLayout = withoutSidebarRowItem(layout, "terminals");
-  const isDefault = isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT);
+  const isDefault =
+    !preferences.groupedThreadRowsUseLayout &&
+    isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT);
   const sameHeight = layout.keepLines.length > 0;
 
   const edit = (change: (current: SidebarRowLayout) => SidebarRowLayout) => {
@@ -319,6 +321,13 @@ export function ThreadRowsScreen() {
 
   return (
     <SettingsPage>
+      <GroupedSection>
+        <ToggleRow
+          title={m(msg("Use this layout for grouped threads"))}
+          value={preferences.groupedThreadRowsUseLayout}
+          onChange={(value) => void savePreferences({ groupedThreadRowsUseLayout: value })}
+        />
+      </GroupedSection>
       <View layout={{ gap: 8 }}>
         <View
           layout={{
@@ -416,6 +425,7 @@ export function ThreadRowsScreen() {
                       searchMatch: undefined,
                       searchQuery: "",
                       rowLayout,
+                      groupedThreadRowsUseLayout: false,
                       selected,
                     },
                   },
@@ -561,7 +571,9 @@ export function ThreadRowsScreen() {
           label={m(msg("Reset to default"))}
           tone="secondary"
           disabled={isDefault}
-          onPress={() => void savePreferences({ threadRowLayout: {} })}
+          onPress={() =>
+            void savePreferences({ threadRowLayout: {}, groupedThreadRowsUseLayout: false })
+          }
         />
       </Fragment>
     </SettingsPage>

@@ -107,6 +107,45 @@ function project(id: string): Project {
   };
 }
 
+it("uses the configured card layout for grouped threads when enabled", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  const settings = {
+    ...DEFAULT_CLIENT_SETTINGS,
+    sidebarRowLayout: { top: ["title"], middle: ["branch"], bottom: ["projectName"] },
+  };
+  __setClientSettingsForTests(settings);
+  const workspace = project("grouped-project");
+  const group = { id: "grouped-rows", name: "Sidebar improvements" };
+  vi.mocked(useProjects).mockReturnValue([workspace]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(
+    ["Review layout", "Verify settings"].map((title, index) =>
+      makeThreadFixture({
+        id: ThreadId.make(`group-member-${index}`),
+        environmentId: workspace.environmentId,
+        projectId: workspace.id,
+        branch: "demo-branch",
+        title,
+        group,
+      }),
+    ),
+  );
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  const row = screen.getByTestId("sidebar-row-outline").first();
+  await expect.element(row.getByText("demo-branch")).not.toBeInTheDocument();
+
+  await act(() => __setClientSettingsForTests({ ...settings, groupedThreadRowsUseLayout: true }));
+  await expect.element(row.getByText("demo-branch")).toBeVisible();
+  await expect.element(row.getByText(workspace.title)).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /^Sidebar improvements/ })).toBeVisible();
+});
+
 describe("sidebar header new thread", () => {
   it.each([
     { mode: "normal", count: 2, shift: false, picker: true },

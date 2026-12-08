@@ -28,3 +28,11 @@ export function useThreadRowLayout() {
     [stored],
   );
 }
+
+export function useGroupedThreadRowsUseLayout() {
+  return useAtomValue(
+    mobilePreferencesAtom,
+    (preferences) =>
+      AsyncResult.isSuccess(preferences) && preferences.value.groupedThreadRowsUseLayout === true,
+  );
+}
