@@ -4,6 +4,8 @@ import * as Schema from "effect/Schema";
 
 import { FxScanState, fxUsageFormat, initialFxScanState } from "./usage.ts";
 
+const decodeState = Schema.decodeSync(FxScanState);
+const encodeState = Schema.encodeSync(FxScanState);
 const at = 1_796_750_000_000;
 const header = (id: string) => ({ v: 1, seq: 1, ts: at, kind: "session_created", id });
 const counters = (input: number, output: number, cached: number | null, reasoning: number) => ({
@@ -70,9 +72,7 @@ describe("FX usage accounting", () => {
       reasoningTokens: 20,
     });
 
-    const resumed = Schema.decodeSync(FxScanState)(
-      JSON.parse(JSON.stringify(Schema.encodeSync(FxScanState)(state))),
-    );
+    const resumed = decodeState(JSON.parse(JSON.stringify(encodeState(state))));
     const later = [
       call(12, "generation-b", 1_200, 60),
       call(13, "failed-generation", null, null, "failed"),
