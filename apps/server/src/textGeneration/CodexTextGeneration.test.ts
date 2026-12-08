@@ -422,33 +422,21 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     { cliVersion: null, strict: false, expected: true },
     { cliVersion: "0.160.0", strict: true, expected: false },
     { cliVersion: "0.161.0", strict: true, expected: true },
-    { cliVersion: null, strict: true, expected: true },
+    { cliVersion: null, cliProbeVersion: "0.174.0", strict: true, expected: true },
     { cliVersion: null, cliProbeVersion: "0.160.0", strict: true, expected: false },
-    { cliVersion: null, cliProbeVersion: null, strict: true, expected: null },
-    { cliVersion: "invalid", strict: true, expected: true },
-  ])("disables inherited Daybreak when supported ($cliVersion, strict=$strict)", (row) =>
+    { cliVersion: null, cliProbeVersion: null, strict: true, expected: false },
+  ])("turns off inherited Daybreak when the CLI accepts it ($cliVersion, strict=$strict)", (row) =>
     withFakeCodexEnv(
       {
         output: JSON.stringify({ title: "Background title" }),
         cliVersion: row.cliVersion,
-        cliProbeVersion: "cliProbeVersion" in row ? row.cliProbeVersion : undefined,
+        cliProbeVersion: row.cliProbeVersion,
         launchArgs: `${row.strict ? "--strict-config " : ""}${row.expected ? "--config daybreak=true" : ""}`,
-        requireDaybreakOff: row.expected === true,
+        requireDaybreakOff: row.expected,
         ...(row.expected ? {} : { forbidArg: "--config daybreak=false" }),
       },
       (textGeneration) =>
         Effect.gen(function* () {
-          if (row.expected === null) {
-            const error = yield* textGeneration
-              .generateThreadTitle({
-                cwd: process.cwd(),
-                message: "Describe this change",
-                modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-              })
-              .pipe(Effect.flip);
-            expect(error.detail).toContain("Could not determine Codex CLI version");
-            return;
-          }
           const result = yield* textGeneration.generateThreadTitle({
             cwd: process.cwd(),
             message: "Describe this change",

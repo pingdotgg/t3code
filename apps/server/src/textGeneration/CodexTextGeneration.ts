@@ -336,21 +336,21 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       });
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
+      // A user's daybreak=true fails models without Daybreak. Strict config rejects the key
+      // before Codex 0.161, so unknown versions leave it unset.
       const strictConfig = execLaunchArgs.includes("--strict-config");
       const snapshotVersion =
         snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
-      const version =
-        strictConfig && (snapshotVersion == null || parseSemver(snapshotVersion) === null)
-          ? yield* probeCodexCliVersion({ binaryPath: binary, cwd, environment: env })
-          : snapshotVersion;
-      if (strictConfig && (version == null || parseSemver(version) === null)) {
-        return yield* new TextGenerationError({
-          operation,
-          detail: "Could not determine Codex CLI version for strict-config text generation.",
-        });
-      }
+      const strictConfigVersion = !strictConfig
+        ? null
+        : snapshotVersion != null && parseSemver(snapshotVersion) !== null
+          ? snapshotVersion
+          : yield* probeCodexCliVersion({ binaryPath: binary, cwd, environment: env });
       const disableDaybreak =
-        !strictConfig || (version != null && compareSemverVersions(version, "0.161.0") >= 0);
+        !strictConfig ||
+        (strictConfigVersion != null &&
+          parseSemver(strictConfigVersion) !== null &&
+          compareSemverVersions(strictConfigVersion, "0.161.0") >= 0);
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
       const spawnCommand = yield* resolveSpawnCommand(
