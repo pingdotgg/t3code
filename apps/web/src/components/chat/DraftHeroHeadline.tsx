@@ -28,7 +28,7 @@ import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
 } from "~/sidebarProjectGrouping";
-import { useProjects } from "~/state/entities";
+import { useProjects, useThreadShells } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -78,9 +78,13 @@ export function DraftHeroHeadline({
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
   );
-  const groupName = useComposerDraftStore((store) =>
-    draftId ? (store.getDraftSession(draftId)?.group?.name ?? null) : null,
+  const draftGroupId = useComposerDraftStore((store) =>
+    draftId ? (store.getDraftSession(draftId)?.group?.id ?? null) : null,
   );
+  // Matches draftSendGroup: the group's current name, or none once it has no member left.
+  const groupName =
+    useThreadShells(draftGroupId !== null).find((thread) => thread.group?.id === draftGroupId)
+      ?.group?.name ?? null;
   // A machine with Thread groups off starts the thread ungrouped, so the draft names no group.
   const sendsToGroup =
     environments.find((entry) => entry.environmentId === activeProjectRef?.environmentId)
