@@ -145,13 +145,20 @@ function BranchRow(props: {
           fontWeight="medium"
           color={props.disabled ? theme.tertiary : theme.foreground}
           numberOfLines={1}
+          iosRenderer="label"
           ellipsizeMode="tail"
           layout={{ height: 24 }}
         >
           {props.branch.name}
         </Text>
         {props.subtitle === undefined ? null : (
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ height: 16 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ height: 16 }}
+          >
             {props.subtitle}
           </Text>
         )}
@@ -256,6 +263,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
                   fontWeight="medium"
                   color={theme.foreground}
                   numberOfLines={1}
+                  iosRenderer="label"
                   layout={{ flex: 1 }}
                 >
                   {m(msg("Start from remote"))}
