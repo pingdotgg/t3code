@@ -552,6 +552,10 @@
       "types": "./src/cliRelease.ts",
       "import": "./src/cliRelease.ts"
     },
+    "./sourceRepository": {
+      "types": "./src/sourceRepository.ts",
+      "import": "./src/sourceRepository.ts"
+    },
     "./diffCutLines": {
       "types": "./src/diffCutLines.ts",
       "import": "./src/diffCutLines.ts"
