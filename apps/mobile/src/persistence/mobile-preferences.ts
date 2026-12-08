@@ -523,6 +523,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   const secureStorage = yield* MobileSecureStorage.MobileSecureStorage;
   const lock = yield* Semaphore.make(1);
   const lastUpdatedAt = yield* Ref.make(0);
+  const cached = yield* Ref.make<Option.Option<Preferences>>(Option.none());
 
   const parsePayload = (raw: string | null): Preferences | null => {
     if (raw === null || !raw.trim()) return null;
@@ -610,7 +611,16 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   });
 
   const loadUnlocked = Effect.gen(function* () {
-    const databaseResult = yield* Effect.result(database.loadPreferencesJson);
+    const existing = yield* Ref.get(cached);
+    if (Option.isSome(existing)) return existing.value;
+
+    const [databaseResult, fallbackResult] = yield* Effect.all(
+      [
+        Effect.result(database.loadPreferencesJson),
+        Effect.result(secureStorage.getItem(PREFERENCES_FALLBACK_KEY)),
+      ],
+      { concurrency: "unbounded" },
+    );
     const databaseAvailable = databaseResult._tag === "Success";
     const storedJson = databaseAvailable
       ? databaseResult.success
@@ -621,7 +631,6 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       );
     }
 
-    const fallbackResult = yield* Effect.result(secureStorage.getItem(PREFERENCES_FALLBACK_KEY));
     let fallbackJson: string | null = null;
     if (fallbackResult._tag === "Success") {
       fallbackJson = fallbackResult.success;
@@ -681,7 +690,9 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
-    return parsed === null ? {} : sanitizePreferences(parsed);
+    const sanitized = parsed === null ? {} : sanitizePreferences(parsed);
+    yield* Ref.set(cached, Option.some(sanitized));
+    return sanitized;
   });
 
   const load = lock
@@ -701,6 +712,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
             const next: Preferences = { ...current, ...patch };
             const payload = yield* encode(PREFERENCES_KEY, next);
             yield* saveJson(payload);
+            yield* Ref.set(cached, Option.some(next));
             return next;
           }),
         )

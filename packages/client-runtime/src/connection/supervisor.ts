@@ -217,6 +217,7 @@ type EstablishmentEvent =
 
 export interface EnvironmentSupervisorOptions {
   readonly initiallyDesired?: boolean;
+  readonly initialNetworkStatus?: NetworkStatus;
   readonly learnRoutes?: (input: {
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
@@ -382,7 +383,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     network === "offline" && target._tag === "PrimaryConnectionTarget" ? "unknown" : network;
   const initialIntent: SupervisorIntent = {
     desired: options?.initiallyDesired ?? false,
-    network: targetNetwork(yield* connectivity.status),
+    network: targetNetwork(options?.initialNetworkStatus ?? (yield* connectivity.status)),
   };
   const intent = yield* Ref.make(initialIntent);
   const signals = yield* Queue.unbounded<SupervisorSignal>();
@@ -1011,7 +1012,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
     // A primary attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
-    let deviceOffline = (yield* connectivity.status) === "offline";
+    let deviceOffline =
+      target._tag === "PrimaryConnectionTarget" && (yield* connectivity.status) === "offline";
     for (;;) {
       const next = yield* Queue.take(signals);
       switch (next._tag) {
