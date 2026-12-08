@@ -12,6 +12,7 @@ import {
 import { create } from "zustand";
 import type { ThemeAppearance } from "~/themePalette";
 import { rightPanelHostRef } from "../../rightPanelStore";
+import { isThreadPoppedOut } from "../../threadPopoutStore";
 import type { ThreadFindPositionReader, ThreadFindStart } from "./threadFind";
 
 export interface ThreadFindLocalSelection {
@@ -159,8 +160,9 @@ export function closeThreadFindIn(threadKey: string): void {
 
 /**
  * Find belongs to the thread it was opened in: a route showing anything else
- * closes it. Settings and Usage draw over the thread, so they keep it, and a
- * side chat is shown by its parent's route while its pane is open there.
+ * closes it. Settings and Usage draw over the thread, so they keep it, a
+ * side chat is shown by its parent's route while its pane is open there, and a
+ * thread in its own window does not follow the main window's route.
  */
 export function retainThreadFindForRoute(route: {
   readonly modalPage: boolean;
@@ -171,6 +173,7 @@ export function retainThreadFindForRoute(route: {
   if (threadKey === null) return;
   const shownKey = route.threadRef ? scopedThreadKey(route.threadRef) : null;
   const findRef = parseScopedThreadKey(threadKey);
+  if (findRef && isThreadPoppedOut(findRef)) return;
   const hostKey = findRef ? scopedThreadKey(rightPanelHostRef(findRef)) : threadKey;
   if (threadKey !== shownKey && hostKey !== shownKey) closeThreadFind();
 }
