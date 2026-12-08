@@ -47,7 +47,7 @@ const PORTALLED_POPUP = `${OPEN_LAYER}:not([data-slot="sidebar"])`;
 
 // Popups portal out of the side chat pane, so DOM ancestry cannot name their chat;
 // the embedded pane that last took focus or a pointer press owns them instead.
-let popupOwner: Element | null = null;
+const popupOwners = new WeakMap<Document, Element>();
 const embeddedPanes = new Set<Element>();
 
 function isInsidePortalledPopup(target: Element): boolean {
@@ -58,7 +58,8 @@ function trackPopupOwner(target: EventTarget | null) {
   if (!isElementOfAnyWindow(target) || target.hasAttribute("data-base-ui-focus-guard")) return;
   const pane = target.closest("[data-side-chat-pane]");
   if (pane === null && isInsidePortalledPopup(target)) return;
-  popupOwner = pane && embeddedPanes.has(pane) ? pane : null;
+  if (pane && embeddedPanes.has(pane)) popupOwners.set(target.ownerDocument, pane);
+  else popupOwners.delete(target.ownerDocument);
 }
 
 const onPopupOwnerEvent = (event: Event) => trackPopupOwner(event.target);
@@ -88,6 +89,7 @@ function sideChatOwnerFor(target: EventTarget | null): Element | null {
   if (!isElementOfAnyWindow(target)) return null;
   const pane = target.closest("[data-side-chat-pane]");
   if (pane) return pane;
+  const popupOwner = popupOwners.get(target.ownerDocument);
   return popupOwner?.isConnected &&
     isInsidePortalledPopup(target) &&
     popupOwner.closest("[inert]") === null
@@ -199,7 +201,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??
       input.fallback(command);
     if (!run) return;
-    if (!inSideChatPane) popupOwner = null;
+    if (!inSideChatPane) popupOwners.delete(document);
     const handled = run({ event, terminalFocusOwner });
     if (
       handled === false &&
@@ -301,7 +303,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       dismissTarget.removeEventListener("keydown", onKeyDown);
       if (pane) {
         embeddedPanes.delete(pane);
-        if (popupOwner === pane) popupOwner = null;
+        if (popupOwners.get(pane.ownerDocument) === pane) popupOwners.delete(pane.ownerDocument);
         if (!hasPaneInWindow()) {
           paneWindow.removeEventListener("focusin", onPopupOwnerEvent, true);
           paneWindow.removeEventListener("pointerdown", onPopupOwnerEvent, true);
