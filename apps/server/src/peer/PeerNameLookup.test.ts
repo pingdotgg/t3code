@@ -69,8 +69,7 @@ const slowNames = (count: number) => Array.from({ length: count }, (_, i) => `sl
 const notFound = () => Object.assign(new Error("not found"), { code: "ENOTFOUND" });
 
 it("queues names past the limit instead of refusing them", async () => {
-  // Four lookups at once leave three for peer names.
-  const resolver = heldResolver(4);
+  const resolver = heldResolver(3);
   const hosts = Array.from({ length: 9 }, (_, i) => `peer-${i}.example`);
   const asked = hosts.map(resolver.ask);
   expect(resolver.started).toEqual(hosts.slice(0, 3));
@@ -91,8 +90,8 @@ it("looks a name up once however many connections wait on it, and passes its err
 });
 
 it("keeps lookups of names that never answer within the limit, and known slow names in few slots", async () => {
-  // 32 lookups at once: 28 for peer names, 7 of them for names known to be slow.
-  const resolver = heldResolver(32);
+  // 28 lookups at once, 7 of them for names known to be slow.
+  const resolver = heldResolver(28);
   const slow = slowNames(90);
   // Three listings ask for every name; their requests give up, the lookups cannot.
   for (let round = 0; round < 3; round += 1) {
@@ -114,24 +113,36 @@ it("keeps lookups of names that never answer within the limit, and known slow na
   expect(await healthy).toBe("127.0.0.1");
 });
 
-it("leaves a slot for a name that answers on Node's default pool, where two lookups run at once", async () => {
-  const resolver = heldResolver(2);
-  void resolver.ask("asleep.example");
-  // The first lookup of the slow name is still held when a healthy peer is called.
-  const first = resolver.ask("healthy.example");
-  expect(resolver.started).toEqual(["asleep.example", "healthy.example"]);
+it("looks a name up at once while the names of every other peer, never seen before, are held", async () => {
+  const resolver = heldResolver(PeerNameLookup.WORKER_CONCURRENT);
+  const slow = slowNames(90);
+  for (const host of slow) void resolver.ask(host);
+  const healthy = resolver.ask("healthy.example");
+  expect(resolver.started).toEqual([...slow, "healthy.example"]);
   await resolver.answer("healthy.example");
-  expect(await first).toBe("127.0.0.1");
+  expect(await healthy).toBe("127.0.0.1");
+});
 
-  resolver.advance(10_000);
-  await resolver.fail("asleep.example");
-  // Known to be slow now, its retry is held too and still leaves the other slot.
-  void resolver.ask("asleep.example");
-  resolver.advance(2_000);
-  const second = resolver.ask("healthy.example");
-  expect(resolver.started.slice(2)).toEqual(["asleep.example", "healthy.example"]);
-  await resolver.answer("healthy.example");
-  expect(await second).toBe("127.0.0.1");
+it("resolves names in a worker process, which is started again after it ends", async () => {
+  const resolver = PeerNameLookup.makeWorkerResolver({
+    executable: process.execPath,
+    isExecutable: false,
+    environment: process.env,
+  });
+  try {
+    const first = await resolver.lookup("localhost", { all: true });
+    expect(first.map((found) => found.address)).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^(127\.0\.0\.1|::1)$/)]),
+    );
+    resolver.close();
+    const again = await resolver.lookup("localhost", { all: true, family: 4 }).catch(() =>
+      // The first worker may end only now, taking this lookup with it; the next one starts anew.
+      resolver.lookup("localhost", { all: true, family: 4 }),
+    );
+    expect(again.map((found) => found.family)).toContain(4);
+  } finally {
+    resolver.close();
+  }
 });
 
 it("leaves a name to the proxy when the request goes through one", async () => {

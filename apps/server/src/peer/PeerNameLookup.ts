@@ -1,11 +1,15 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the lookup worker process is an external runtime boundary.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeDns from "node:dns";
 import type * as NodeNet from "node:net";
+import * as NodeReadline from "node:readline";
+import * as NodeURL from "node:url";
 
 import * as Context from "effect/Context";
 import type * as Undici from "undici";
 
-import { concurrentNameLookups } from "../nameLookupThreads.ts";
 import { loadUndici, makeHttp1Dispatcher } from "../outboundHttp.ts";
+import type { PeerNameLookupReply, PeerNameLookupRequest } from "./peerNameLookupWorker.ts";
 
 /** A lookup that took longer than this marks its name as slow. */
 const SLOW_AFTER_MS = 1_000;
@@ -20,17 +24,100 @@ export interface PeerNameResolver {
     host: string,
     options: NodeDns.LookupAllOptions,
   ) => Promise<ReadonlyArray<NodeDns.LookupAddress>>;
-  /** How many lookups the process can run at once, peer names and everything else together. */
+  /** How many lookups it runs at once. */
   readonly concurrent: number;
 }
 
-/** How peer names are resolved. Tests replace it to hold a lookup the way a slow resolver does. */
-export const Resolver = Context.Reference<PeerNameResolver>("t3/peer/PeerNameLookup/Resolver", {
-  defaultValue: () => ({
-    lookup: (host, options) => NodeDns.promises.lookup(host, options),
-    concurrent: concurrentNameLookups(),
-  }),
-});
+/** Replaces the worker process. Tests set it to hold a lookup the way a slow resolver does. */
+export const Resolver = Context.Reference<PeerNameResolver | undefined>(
+  "t3/peer/PeerNameLookup/Resolver",
+  { defaultValue: () => undefined },
+);
+
+// libuv runs name lookups on half of its threads.
+const WORKER_THREADS = 256;
+export const WORKER_CONCURRENT = WORKER_THREADS / 2;
+
+/**
+ * Resolves peer names in a process of its own. Node runs system lookups on a small pool that
+ * every outbound request of a process shares, and a lookup cannot be cancelled, so names the
+ * resolver does not answer would otherwise hold up requests to GitHub and everything else.
+ * The worker starts with the first name and is started again if it ends.
+ */
+export const makeWorkerResolver = (host: {
+  readonly executable: string;
+  readonly isExecutable: boolean;
+  readonly environment: NodeJS.ProcessEnv;
+}) => {
+  // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
+  const entry = NodeURL.fileURLToPath(
+    new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
+  );
+  const asked = new Map<
+    number,
+    {
+      readonly resolve: (addresses: ReadonlyArray<NodeDns.LookupAddress>) => void;
+      readonly reject: (error: Error) => void;
+    }
+  >();
+  let worker: NodeChildProcess.ChildProcess | undefined;
+  // Without a worker, names resolve in this process, as they did before there was one.
+  let cannotStart = false;
+  let nextId = 0;
+
+  const start = () => {
+    const started = NodeChildProcess.spawn(
+      host.executable,
+      [...(host.isExecutable ? [] : [entry]), "__peer-name-lookup"],
+      {
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
+        env: {
+          ...host.environment,
+          ELECTRON_RUN_AS_NODE: "1",
+          UV_THREADPOOL_SIZE: String(WORKER_THREADS),
+        },
+      },
+    );
+    const ended = () => {
+      if (worker === started) worker = undefined;
+      const error = Object.assign(new Error("The peer name lookup worker ended."), {
+        code: "EAI_AGAIN",
+      });
+      for (const waiting of asked.values()) waiting.reject(error);
+      asked.clear();
+    };
+    started.on("error", () => {
+      cannotStart = started.pid === undefined;
+      ended();
+    });
+    started.on("exit", ended);
+    // A write to a worker that just ended fails here; `exit` already settled its lookups.
+    started.stdin?.on("error", () => {});
+    if (started.stdout !== null) {
+      NodeReadline.createInterface({ input: started.stdout }).on("line", (line) => {
+        const reply = JSON.parse(line) as PeerNameLookupReply;
+        const waiting = asked.get(reply.id);
+        asked.delete(reply.id);
+        if ("addresses" in reply) waiting?.resolve(reply.addresses);
+        else waiting?.reject(Object.assign(new Error(reply.message), { code: reply.code }));
+      });
+    }
+    return started;
+  };
+
+  const lookup: PeerNameResolver["lookup"] = (name, options) =>
+    cannotStart
+      ? NodeDns.promises.lookup(name, options)
+      : new Promise((resolve, reject) => {
+          worker ??= start();
+          const request: PeerNameLookupRequest = { id: nextId++, host: name, options };
+          asked.set(request.id, { resolve, reject });
+          worker.stdin?.write(`${JSON.stringify(request)}\n`);
+        });
+
+  return { lookup, concurrent: WORKER_CONCURRENT, close: () => void worker?.kill() };
+};
 
 type Waiter = (
   error: NodeJS.ErrnoException | null,
@@ -44,14 +131,12 @@ interface Pending {
 }
 
 /**
- * The name lookup of connections to peers. System lookups share one pool with every outbound
- * request and cannot be cancelled, so each name has one at a time and the rest queue, never
- * refused. Names whose last lookup was slow go last and never hold every slot.
+ * The name lookup of connections to peers. A lookup cannot be cancelled when its request gives
+ * up, so each name has one at a time and the rest queue, never refused. Names whose last
+ * lookup was slow go last and share a quarter of the slots.
  */
 export const make = (resolver: PeerNameResolver, now: () => number) => {
-  // A small pool has nothing to spare: there, peer names may use all of it while they answer.
-  const reserved = resolver.concurrent < 4 ? 0 : Math.max(1, Math.floor(resolver.concurrent / 8));
-  const limit = Math.max(1, resolver.concurrent - reserved);
+  const limit = Math.max(1, resolver.concurrent);
   const slowLimit = Math.max(1, Math.floor(limit / 4));
   const pending = new Map<string, Pending>();
   const slowAt = new Map<string, number>();

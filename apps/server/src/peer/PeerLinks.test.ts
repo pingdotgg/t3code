@@ -408,24 +408,24 @@ it.effect("reaches a peer saved under a host name while other peers' names do no
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("reaches a peer by host name on Node's default pool while a slow name is held", () =>
+it.effect("reaches a peer by host name while unseen slow names are held and more names queue", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveB(box);
       const aliases = Array.from({ length: 8 }, (_, index) => `box-${index}.tailnet.ts.net`);
       const lookedUp: Array<string> = [];
-      let release = (_: typeof LOOPBACK) => {};
+      const sleepers = ["asleep-a.tailnet.ts.net", "asleep-b.tailnet.ts.net"];
+      const release: Array<(addresses: typeof LOOPBACK) => void> = [];
       const stalled = yield* Deferred.make<void>();
       const a = yield* makeA(laptop).pipe(
         Effect.provideService(PeerNameLookup.Resolver, {
-          // Node's default pool runs two lookups at once.
-          concurrent: 2,
+          concurrent: 3,
           lookup: (host) => {
             lookedUp.push(host);
-            if (host !== "asleep.tailnet.ts.net") return Promise.resolve(LOOPBACK);
+            if (!sleepers.includes(host)) return Promise.resolve(LOOPBACK);
             return new Promise((resolve) => {
-              release = resolve;
-              Deferred.doneUnsafe(stalled, Effect.void);
+              release.push(resolve);
+              if (release.length === sleepers.length) Deferred.doneUnsafe(stalled, Effect.void);
             });
           },
         }),
@@ -437,16 +437,22 @@ it.effect("reaches a peer by host name on Node's default pool while a slow name 
         UPDATE peer_environment_links
         SET urls_json = ${JSON.stringify([byHostName(b), ...aliases.map((host) => underName(b, host))])}
       `;
-      yield* linkAlso(a, underName(b, "asleep.tailnet.ts.net"), "A sleeper");
+      for (const [index, host] of sleepers.entries()) {
+        yield* linkAlso(a, underName(b, host), `A sleeper ${index}`);
+      }
 
       const listing = yield* a.links.list.pipe(Effect.forkScoped);
       yield* Deferred.await(stalled);
-      // The sleeper's lookup holds one of the two slots; the calls to Box queue for the other.
+      // The sleepers hold two of the three slots; the calls to Box queue for the third.
       expect((yield* probe(a)).caller).toContain("Laptop");
       expect(lookedUp).toEqual(expect.arrayContaining([...aliases, "localhost."]));
-      release(LOOPBACK);
+      for (const resolve of release) resolve(LOOPBACK);
       const listed = yield* Fiber.join(listing);
-      expect(listed.map((link) => link.status)).toEqual(["unreachable", "reachable"]);
+      expect(listed.map((link) => link.status)).toEqual([
+        "unreachable",
+        "unreachable",
+        "reachable",
+      ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
