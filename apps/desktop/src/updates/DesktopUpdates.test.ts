@@ -943,38 +943,39 @@ describe("DesktopUpdates under a managed policy", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect(
-    "installQuiet in ui-only mode writes quiet-relaunch marker and skips backend and tunnel shutdown",
-    () => {
-      const harness = makeHarness();
+  it.effect("installQuiet in ui-only mode defers when the live backend owner is unknown", () => {
+    // No readable server-runtime.json, so the owner lookup finds nothing to detach.
+    const harness = makeHarness();
 
-      return Effect.scoped(
-        Effect.gen(function* () {
-          const updates = yield* DesktopUpdates.DesktopUpdates;
-          yield* updates.configure;
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const desktopState = yield* DesktopState.DesktopState;
+        yield* updates.configure;
 
-          harness.emit("update-available", { version: "1.2.4" });
-          harness.emit("update-downloaded", { version: "1.2.4" });
-          yield* flushCallbacks;
+        harness.emit("update-available", { version: "1.2.4" });
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
 
-          const result = yield* updates.installQuiet({
-            mode: "ui-only",
-            expectedVersion: "1.2.4",
-            serverVersion: "1.2.3",
-            serverProtocolVersion: 2,
-          });
-          assert.isTrue(result.accepted);
-          assert.isFalse(result.failed);
-          // The ui-only swap closes no tunnels or backends itself; a tunnel's ssh process still
-          // dies with the outgoing shell, so the planner defers while any tunnel is open.
-          assert.deepEqual(harness.installSteps, ["quitAndInstall"]);
-          const quietMarker = harness.quietRelaunchMarker();
-          assert.isDefined(quietMarker);
-          assert.equal(JSON.parse(quietMarker ?? "{}").targetVersion, "1.2.4");
-        }),
-      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-    },
-  );
+        const result = yield* updates.installQuiet({
+          mode: "ui-only",
+          expectedVersion: "1.2.4",
+          serverVersion: "1.2.3",
+          serverProtocolVersion: 2,
+        });
+        assert.isFalse(result.accepted);
+        assert.isFalse(result.failed);
+        assert.equal(harness.detachRequests.length, 0);
+        assert.notInclude(harness.installSteps, "quitAndInstall");
+        assert.isUndefined(harness.quietRelaunchMarker());
+        assert.isFalse(yield* Ref.get(desktopState.quitting));
+
+        const normalInstall = yield* updates.install;
+        assert.isTrue(normalInstall.accepted);
+        assert.equal(harness.quitAndInstalls(), 1);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
 
   it.effect(
     "installQuiet in ui-only mode writes detached handoff and completes detach handshake before quitAndInstall",
@@ -1000,6 +1001,8 @@ describe("DesktopUpdates under a managed policy", () => {
           });
           assert.isTrue(result.accepted);
           assert.isFalse(result.failed);
+          // The ui-only swap closes no tunnels or backends itself; a tunnel's ssh process still
+          // dies with the outgoing shell, so the planner defers while any tunnel is open.
           assert.deepEqual(harness.installSteps, ["detachBackend", "quitAndInstall"]);
           assert.equal(harness.detachRequests.length, 1);
           assert.isTrue(harness.detachRequests[0]?.detached);
@@ -1017,6 +1020,7 @@ describe("DesktopUpdates under a managed policy", () => {
             DESKTOP_DETACHED_BACKEND_HANDOFF_TTL_MS,
           );
           const parsedQuietMarker = JSON.parse(harness.quietRelaunchMarker() ?? "{}");
+          assert.equal(parsedQuietMarker.targetVersion, "1.2.4");
           assert.equal(
             parsedQuietMarker.expiresAt - parsedQuietMarker.createdAt,
             DESKTOP_QUIET_RELAUNCH_TTL_MS,
@@ -1406,7 +1410,9 @@ describe("DesktopUpdates under a managed policy", () => {
           }),
         ),
       });
-      const uiOnlyHarness = makeHarness();
+      const uiOnlyHarness = makeHarness({
+        liveHomeOwner: { pid: process.pid, port: 3773, serverVersion: "1.2.3" },
+      });
 
       return Effect.gen(function* () {
         yield* Effect.scoped(
@@ -1495,6 +1501,57 @@ describe("DesktopUpdates under a managed policy", () => {
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
     },
   );
+
+  it.effect("cancelQuietRelaunch withdraws a manual Relaunch when idle request", () => {
+    const harness = makeHarness();
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+
+        const armed = yield* updates.armQuietRelaunch;
+        assert.isTrue(armed.quietRelaunch?.armed);
+        assert.isTrue(armed.quietRelaunch?.manual);
+
+        const cancelled = yield* updates.cancelQuietRelaunch;
+        assert.isFalse(yield* updates.isQuietRelaunchArmed);
+        assert.isFalse(cancelled.quietRelaunch?.armed);
+        assert.isFalse(cancelled.quietRelaunch?.manual);
+
+        // "Notify only" is a way out too.
+        yield* updates.armQuietRelaunch;
+        yield* updates.setAutomationMode("notify");
+        assert.isFalse(yield* updates.isQuietRelaunchArmed);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("a Relaunch when idle request does not carry over to a newer download", () => {
+    const harness = makeHarness();
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+        yield* updates.armQuietRelaunch;
+        assert.isTrue(yield* updates.isQuietRelaunchArmed);
+
+        harness.emit("update-available", { version: "1.2.5" });
+        harness.emit("update-downloaded", { version: "1.2.5" });
+        yield* flushCallbacks;
+        assert.equal((yield* updates.getState).downloadedVersion, "1.2.5");
+        assert.isFalse(yield* updates.isQuietRelaunchArmed);
+
+        yield* updates.armQuietRelaunch;
+        assert.isTrue(yield* updates.isQuietRelaunchArmed);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
 
   it.effect("retries an automatic download of the same offer after it failed", () => {
     let failNextDownload = true;

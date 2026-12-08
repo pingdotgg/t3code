@@ -30,6 +30,7 @@ export const UPDATE_GET_STATE_CHANNEL = "desktop:update-get-state";
 export const UPDATE_SET_CHANNEL_CHANNEL = "desktop:update-set-channel";
 export const UPDATE_SET_AUTOMATION_CHANNEL = "desktop:update-set-automation";
 export const UPDATE_ARM_QUIET_RELAUNCH_CHANNEL = "desktop:update-arm-quiet-relaunch";
+export const UPDATE_CANCEL_QUIET_RELAUNCH_CHANNEL = "desktop:update-cancel-quiet-relaunch";
 export const UPDATE_DOWNLOAD_CHANNEL = "desktop:update-download";
 export const UPDATE_INSTALL_CHANNEL = "desktop:update-install";
 export const UPDATE_CHECK_CHANNEL = "desktop:update-check";

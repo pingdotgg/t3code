@@ -318,6 +318,8 @@ export class QuietRestartDrainingError extends Schema.TaggedError<QuietRestartDr
 export interface DesktopQuietRelaunchStatus {
   readonly automation: DesktopUpdateAutomationMode;
   readonly armed: boolean;
+  /** True while a one-time "Relaunch when idle" request covers the downloaded version. */
+  readonly manual: boolean;
   readonly mode: DesktopQuietRestartMode | null;
   readonly blockers: ReadonlyArray<DesktopQuietRestartBlocker>;
   readonly detachedBackendVersion: string | null;
@@ -327,6 +329,7 @@ export interface DesktopQuietRelaunchStatus {
 export const DesktopQuietRelaunchStatusSchema = Schema.Struct({
   automation: DesktopUpdateAutomationModeSchema,
   armed: Schema.Boolean,
+  manual: Schema.Boolean,
   mode: Schema.NullOr(DesktopQuietRestartModeSchema),
   blockers: Schema.Array(DesktopQuietRestartBlockerSchema),
   detachedBackendVersion: Schema.NullOr(Schema.String),
@@ -1308,6 +1311,7 @@ export interface DesktopBridge {
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
   setUpdateAutomation?: (mode: DesktopUpdateAutomationMode) => Promise<DesktopUpdateState>;
   armQuietRelaunch?: () => Promise<DesktopUpdateState>;
+  cancelQuietRelaunch?: () => Promise<DesktopUpdateState>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;

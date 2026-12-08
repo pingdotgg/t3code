@@ -13,7 +13,10 @@ import type { MessageResolver } from "../../i18n/messages";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { openDesktopUpdateReleaseNotes } from "../desktopUpdate.toast";
 
-type DesktopUpdateShell = Pick<DesktopBridge, "openExternal" | "armQuietRelaunch">;
+type DesktopUpdateShell = Pick<
+  DesktopBridge,
+  "openExternal" | "armQuietRelaunch" | "cancelQuietRelaunch"
+>;
 
 function keyReleaseNoteItems(items: ReadonlyArray<string>) {
   const occurrences = new Map<string, number>();
@@ -75,6 +78,9 @@ export function SidebarUpdateReleaseNotes({
     state.status === "downloaded" &&
     Boolean(shell?.armQuietRelaunch) &&
     !state.quietRelaunch?.armed;
+  const canCancelQuietRelaunch =
+    Boolean(state.quietRelaunch?.armed && state.quietRelaunch.manual) &&
+    Boolean(shell?.cancelQuietRelaunch);
   const releasedAt = state.releaseNotes.find(
     (releaseNote) => releaseNote.version === version,
   )?.releasedAt;
@@ -89,7 +95,20 @@ export function SidebarUpdateReleaseNotes({
           </div>
         ) : null}
         {quietRelaunchSummary ? (
-          <div className="mt-1 text-xs leading-4 text-muted-foreground">{quietRelaunchSummary}</div>
+          <div className="mt-1 text-xs leading-4 text-muted-foreground">
+            {quietRelaunchSummary}
+            {canCancelQuietRelaunch ? (
+              <button
+                className="ml-2 inline cursor-pointer underline decoration-dotted underline-offset-4 transition-colors hover:text-foreground"
+                onClick={() => {
+                  void shell?.cancelQuietRelaunch?.();
+                }}
+                type="button"
+              >
+                <T>Cancel</T>
+              </button>
+            ) : null}
+          </div>
         ) : canArmQuietRelaunch ? (
           <button
             className="mt-1 inline cursor-pointer text-xs leading-4 text-muted-foreground underline decoration-dotted underline-offset-4 transition-colors hover:text-foreground"

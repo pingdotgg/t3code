@@ -9,7 +9,10 @@ import {
 import { m } from "../i18n/messages";
 import { toastManager } from "./ui/toast";
 
-type DesktopUpdateShell = Pick<DesktopBridge, "openExternal" | "armQuietRelaunch">;
+type DesktopUpdateShell = Pick<
+  DesktopBridge,
+  "openExternal" | "armQuietRelaunch" | "cancelQuietRelaunch"
+>;
 
 export async function openDesktopUpdateReleaseNotes(
   shell: DesktopUpdateShell | undefined,
@@ -53,10 +56,22 @@ function ArmQuietRelaunchButton({ shell }: { shell: DesktopUpdateShell }) {
       className="ml-2 inline cursor-pointer text-muted-foreground underline decoration-dotted underline-offset-4 transition-colors hover:text-foreground"
       onClick={() => {
         void shell.armQuietRelaunch?.().then(() => {
-          toastManager.add({
+          const cancelQuietRelaunch = shell.cancelQuietRelaunch;
+          const id = toastManager.add({
             type: "info",
             title: m(msg("Relaunch scheduled")),
             description: m(msg("T3 Code will relaunch quietly once hidden and idle.")),
+            ...(cancelQuietRelaunch
+              ? {
+                  actionProps: {
+                    children: m(msg("Cancel")),
+                    onClick: () => {
+                      toastManager.close(id);
+                      void cancelQuietRelaunch();
+                    },
+                  },
+                }
+              : {}),
           });
         });
       }}

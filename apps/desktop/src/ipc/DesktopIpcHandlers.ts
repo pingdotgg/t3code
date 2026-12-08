@@ -35,6 +35,7 @@ import {
 } from "./methods/sshEnvironment.ts";
 import {
   armQuietRelaunch,
+  cancelQuietRelaunch,
   checkForUpdate,
   downloadUpdate,
   getUpdateState,
@@ -185,6 +186,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setUpdateChannel);
   yield* ipc.handle(setUpdateAutomation);
   yield* ipc.handle(armQuietRelaunch);
+  yield* ipc.handle(cancelQuietRelaunch);
   yield* ipc.handle(downloadUpdate);
   yield* ipc.handle(installUpdate);
   yield* ipc.handle(checkForUpdate);

@@ -91,6 +91,7 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
     setChannel: () => Effect.die("unexpected setChannel"),
     setAutomationMode: () => Effect.die("unexpected setAutomationMode"),
     armQuietRelaunch: Effect.die("unexpected armQuietRelaunch"),
+    cancelQuietRelaunch: Effect.die("unexpected cancelQuietRelaunch"),
     isQuietRelaunchArmed: Effect.succeed(false),
     setQuietRelaunchStatus: () => Effect.void,
     check: () => (checkResult ? Effect.succeed(checkResult) : Effect.die("unexpected check")),

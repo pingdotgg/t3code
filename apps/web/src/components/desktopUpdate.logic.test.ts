@@ -102,6 +102,7 @@ describe("quiet relaunch status helpers", () => {
       quietRelaunch: {
         automation: "install-when-idle",
         armed: true,
+        manual: false,
         mode: null,
         blockers: ["window_visible"],
         detachedBackendVersion: null,
@@ -117,6 +118,7 @@ describe("quiet relaunch status helpers", () => {
       quietRelaunch: {
         automation: "install-when-idle",
         armed: false,
+        manual: false,
         mode: null,
         blockers: [],
         detachedBackendVersion: "1.0.0",

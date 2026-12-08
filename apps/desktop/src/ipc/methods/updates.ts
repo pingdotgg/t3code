@@ -55,6 +55,16 @@ export const armQuietRelaunch = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const cancelQuietRelaunch = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.UPDATE_CANCEL_QUIET_RELAUNCH_CHANNEL,
+  payload: Schema.Void,
+  result: DesktopUpdateStateSchema,
+  handler: Effect.fn("desktop.ipc.updates.cancelQuietRelaunch")(function* () {
+    const updates = yield* DesktopUpdates.DesktopUpdates;
+    return yield* updates.cancelQuietRelaunch;
+  }),
+});
+
 export const downloadUpdate = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.UPDATE_DOWNLOAD_CHANNEL,
   payload: Schema.Void,

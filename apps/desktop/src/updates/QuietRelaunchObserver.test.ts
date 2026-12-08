@@ -340,6 +340,7 @@ describe("makeQuietRelaunchController", () => {
             {
               automation: "install-when-idle",
               armed: true,
+              manual: false,
               mode: null,
               blockers: ["remote_client", "ssh_tunnel"],
               detachedBackendVersion: null,
@@ -555,6 +556,7 @@ describe("makeQuietRelaunchController", () => {
           {
             automation: "install-when-idle",
             armed: true,
+            manual: false,
             mode: null,
             blockers: ["remote_client", "protocol_incompatible"],
             detachedBackendVersion: null,

@@ -194,6 +194,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
     const publishState = (input: {
       readonly automation: DesktopUpdateAutomationMode;
       readonly armed: boolean;
+      readonly manual: boolean;
       readonly mode: DesktopQuietRestartMode | null;
       readonly blockers: ReadonlyArray<DesktopQuietRestartBlocker>;
       readonly detachedBackendVersion: string | null;
@@ -201,6 +202,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
       deps.publishStatus({
         automation: input.automation,
         armed: input.armed,
+        manual: input.manual,
         mode: input.mode,
         blockers: input.blockers,
         detachedBackendVersion: input.detachedBackendVersion,
@@ -234,6 +236,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         yield* FiberHandle.clear(tunnelRecheckHandle);
         yield* publishState({
           automation,
+          manual: manualArmed,
           armed: false,
           mode: null,
           blockers: [],
@@ -246,6 +249,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         yield* FiberHandle.clear(tunnelRecheckHandle);
         yield* publishState({
           automation,
+          manual: manualArmed,
           armed: true,
           mode: null,
           blockers: ["window_visible"],
@@ -273,8 +277,24 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
             })
           : Option.none<DesktopTelemetryQuietRestartProbeResult>();
 
-        // Re-verify occlusion and tunnels right before executing in case a window or tunnel
-        // appeared while the probe was awaiting the server.
+        // Re-verify the request, occlusion and tunnels right before executing in case the user
+        // cancelled, or a window or tunnel appeared, while the probe was awaiting the server.
+        const [currentAutomation, stillManualArmed] = yield* Effect.all([
+          deps.getAutomationMode,
+          deps.isManualArmed,
+        ]);
+        if (currentAutomation !== "install-when-idle" && !stillManualArmed) {
+          yield* FiberHandle.clear(tunnelRecheckHandle);
+          yield* publishState({
+            automation: currentAutomation,
+            armed: false,
+            manual: false,
+            mode: null,
+            blockers: [],
+            detachedBackendVersion,
+          });
+          return false;
+        }
         const stillOccluded = yield* deps.isOccluded;
         const currentTunnelCount = yield* deps.getActiveTunnelCount;
         const unprobedBackendCount = yield* getUnprobedBackendCount;
@@ -296,6 +316,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
           }
           yield* publishState({
             automation,
+            manual: manualArmed,
             armed: true,
             mode: null,
             blockers: plan.blockers,
@@ -307,6 +328,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         yield* FiberHandle.clear(tunnelRecheckHandle);
         yield* publishState({
           automation,
+          manual: manualArmed,
           armed: true,
           mode: plan.mode,
           blockers: plan.blockers,
@@ -363,6 +385,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         }
         yield* publishState({
           automation,
+          manual: manualArmed,
           armed: false,
           mode: null,
           blockers: [],
@@ -379,6 +402,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         }
         yield* publishState({
           automation,
+          manual: manualArmed,
           armed: true,
           mode: null,
           blockers: ["window_visible"],
@@ -424,6 +448,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
               );
               yield* publishState({
                 automation,
+                manual: manualArmed,
                 armed:
                   downloadedVersion !== null && (automation === "install-when-idle" || manualArmed),
                 mode: null,

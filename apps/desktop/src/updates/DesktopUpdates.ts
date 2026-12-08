@@ -242,6 +242,7 @@ export class DesktopUpdates extends Context.Service<
       mode: DesktopUpdateAutomationMode,
     ) => Effect.Effect<DesktopUpdateState, DesktopAppSettings.DesktopSettingsWriteError>;
     readonly armQuietRelaunch: Effect.Effect<DesktopUpdateState>;
+    readonly cancelQuietRelaunch: Effect.Effect<DesktopUpdateState>;
     readonly isQuietRelaunchArmed: Effect.Effect<boolean>;
     readonly setQuietRelaunchStatus: (status: DesktopQuietRelaunchStatus) => Effect.Effect<void>;
     /** `allowDowngrade` is for a guarded track switch, which checked that older release. */
@@ -446,10 +447,13 @@ export const make = Effect.gen(function* () {
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRefreshDepthRef = yield* Ref.make(0);
-  const manualQuietRelaunchArmedRef = yield* Ref.make(false);
+  // The downloaded version a one-time "Relaunch when idle" was requested for; a later download
+  // does not inherit it.
+  const manualQuietRelaunchVersionRef = yield* Ref.make(Option.none<string>());
   const quietRelaunchStatusRef = yield* Ref.make<DesktopQuietRelaunchStatus>({
     automation: environment.defaultDesktopSettings.updateAutomation,
     armed: false,
+    manual: false,
     mode: null,
     blockers: [],
     detachedBackendVersion: null,
@@ -523,6 +527,15 @@ export const make = Effect.gen(function* () {
       )
       .pipe(Effect.andThen(emitState));
 
+  const isManualQuietRelaunchArmed = Effect.all([
+    Ref.get(manualQuietRelaunchVersionRef),
+    Ref.get(updateStateRef),
+  ]).pipe(
+    Effect.map(
+      ([version, state]) => Option.isSome(version) && version.value === state.downloadedVersion,
+    ),
+  );
+
   const updateState = (
     f: (state: DesktopUpdateState) => DesktopUpdateState,
   ): Effect.Effect<DesktopUpdateState> =>
@@ -532,6 +545,23 @@ export const make = Effect.gen(function* () {
         return setState(nextState).pipe(Effect.as(nextState));
       }),
     );
+
+  const refreshQuietRelaunchStatus = Effect.fn("desktop.updates.refreshQuietRelaunchStatus")(
+    function* (automation?: DesktopUpdateAutomationMode) {
+      const currentStatus = yield* Ref.get(quietRelaunchStatusRef);
+      const nextAutomation = automation ?? currentStatus.automation;
+      const manual = yield* isManualQuietRelaunchArmed;
+      const { status } = yield* Ref.get(updateStateRef);
+      const nextStatus: DesktopQuietRelaunchStatus = {
+        ...currentStatus,
+        automation: nextAutomation,
+        manual,
+        armed: status === "downloaded" && (nextAutomation === "install-when-idle" || manual),
+      };
+      yield* Ref.set(quietRelaunchStatusRef, nextStatus);
+      return yield* updateState((current) => ({ ...current, quietRelaunch: nextStatus }));
+    },
+  );
 
   const readAppUpdateYml = fileSystem.readFileString(environment.appUpdateYmlPath, "utf-8").pipe(
     Effect.option,
@@ -1182,84 +1212,99 @@ export const make = Effect.gen(function* () {
             const liveOwner = yield* DesktopHomeOwner.readLiveHomeOwner().pipe(
               Effect.provideContext(markerServices),
             );
-            if (Option.isSome(liveOwner) && downloadedVersion !== null) {
-              const primaryConfig = yield* pool.primary.pipe(
-                Effect.flatMap((primary) => primary.currentConfig),
-              );
-              const existingHandoff = yield* Ref.get(desktopState.detachedBackendHandoff);
-              const desktopBootstrapSecret = Option.isSome(primaryConfig)
-                ? primaryConfig.value.bootstrap.desktopBootstrapSecret
-                : Option.getOrUndefined(existingHandoff)?.desktopBootstrapSecret;
-              const desktopBootstrapToken = Option.isSome(primaryConfig)
-                ? primaryConfig.value.bootstrap.desktopBootstrapToken
-                : Option.getOrUndefined(existingHandoff)?.desktopBootstrapToken;
-              if (!desktopBootstrapSecret && !desktopBootstrapToken) {
-                yield* logUpdaterWarning(
-                  "Local backend bootstrap credentials are unavailable; deferring the UI-only swap.",
-                  { pid: liveOwner.value.pid },
-                );
-                yield* resetInstallAction;
-                return { accepted: false, completed: false, failed: false };
-              }
-              const handoffWritten = yield* writeDetachedBackendHandoff(
-                environment.baseDir,
+            const primary = yield* pool.primary;
+            const spawnedPid = (yield* primary.snapshot).activePid;
+            // Without a confirmed detach the server's launcher watch stops the backend when this
+            // shell exits. A PID that differs from the one the primary spawned is a reused PID.
+            if (
+              Option.isNone(liveOwner) ||
+              downloadedVersion === null ||
+              (Option.isSome(spawnedPid) && spawnedPid.value !== liveOwner.value.pid)
+            ) {
+              yield* logUpdaterWarning(
+                "The live local backend owner is unknown; deferring the UI-only swap.",
                 {
-                  pid: liveOwner.value.pid,
-                  port: liveOwner.value.port,
-                  httpBaseUrl: `http://127.0.0.1:${liveOwner.value.port}`,
-                  serverVersion:
-                    quietOptions.serverVersion ??
-                    liveOwner.value.serverVersion ??
-                    environment.appVersion,
-                  protocolVersion:
-                    quietOptions.serverProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
-                  targetVersion: downloadedVersion,
-                  ...(desktopBootstrapSecret ? { desktopBootstrapSecret } : {}),
-                  ...(desktopBootstrapToken ? { desktopBootstrapToken } : {}),
+                  ownerPid: Option.isSome(liveOwner) ? liveOwner.value.pid : null,
+                  spawnedPid: Option.getOrNull(spawnedPid),
+                  version: downloadedVersion,
                 },
-                privilegedInstallTtlMs,
-              ).pipe(
-                Effect.provideContext(markerServices),
-                Effect.as(true),
-                Effect.catch((error) =>
-                  logUpdaterWarning(
-                    "Could not write the detached backend handoff record; deferring the UI-only swap.",
-                    { errorTag: error._tag },
-                  ).pipe(Effect.as(false)),
-                ),
               );
-              if (!handoffWritten) {
-                yield* resetInstallAction;
-                return { accepted: false, completed: false, failed: false };
-              }
-              const detachSeq = yield* Ref.updateAndGet(detachCounterRef, (n) => n + 1);
-              const detachRequestId = `quiet-detach-${detachSeq}`;
-              yield* Ref.set(detachedBackendRequestIdRef, Option.some(detachRequestId));
-              const detached = yield* requestBackendDetach(true, detachRequestId);
-              if (!detached) {
-                yield* logUpdaterWarning(
-                  "Local backend did not acknowledge detach before UI-only swap; deferring the quiet install.",
-                  { pid: liveOwner.value.pid, requestId: detachRequestId },
-                );
-                yield* resetInstallAction;
-                return { accepted: false, completed: false, failed: false };
-              }
-              if (
-                quietOptions.isStillOccluded !== undefined &&
-                !(yield* quietOptions.isStillOccluded)
-              ) {
-                yield* logUpdaterWarning(
-                  "A window became visible during backend detach; deferring the quiet install.",
-                  { pid: liveOwner.value.pid, requestId: detachRequestId },
-                );
-                yield* resetInstallAction;
-                return { accepted: false, completed: false, failed: false };
-              }
+              yield* resetInstallAction;
+              return { accepted: false, completed: false, failed: false };
             }
-            if (downloadedVersion !== null) yield* writeInstallRecord(downloadedVersion);
+            const owner = liveOwner.value;
+            const primaryConfig = yield* primary.currentConfig;
+            const existingHandoff = yield* Ref.get(desktopState.detachedBackendHandoff);
+            const desktopBootstrapSecret = Option.isSome(primaryConfig)
+              ? primaryConfig.value.bootstrap.desktopBootstrapSecret
+              : Option.getOrUndefined(existingHandoff)?.desktopBootstrapSecret;
+            const desktopBootstrapToken = Option.isSome(primaryConfig)
+              ? primaryConfig.value.bootstrap.desktopBootstrapToken
+              : Option.getOrUndefined(existingHandoff)?.desktopBootstrapToken;
+            if (!desktopBootstrapSecret && !desktopBootstrapToken) {
+              yield* logUpdaterWarning(
+                "Local backend bootstrap credentials are unavailable; deferring the UI-only swap.",
+                { pid: owner.pid },
+              );
+              yield* resetInstallAction;
+              return { accepted: false, completed: false, failed: false };
+            }
+            const handoffWritten = yield* writeDetachedBackendHandoff(
+              environment.baseDir,
+              {
+                pid: owner.pid,
+                port: owner.port,
+                httpBaseUrl: `http://127.0.0.1:${owner.port}`,
+                serverVersion:
+                  quietOptions.serverVersion ?? owner.serverVersion ?? environment.appVersion,
+                protocolVersion:
+                  quietOptions.serverProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
+                targetVersion: downloadedVersion,
+                ...(desktopBootstrapSecret ? { desktopBootstrapSecret } : {}),
+                ...(desktopBootstrapToken ? { desktopBootstrapToken } : {}),
+              },
+              privilegedInstallTtlMs,
+            ).pipe(
+              Effect.provideContext(markerServices),
+              Effect.as(true),
+              Effect.catch((error) =>
+                logUpdaterWarning(
+                  "Could not write the detached backend handoff record; deferring the UI-only swap.",
+                  { errorTag: error._tag },
+                ).pipe(Effect.as(false)),
+              ),
+            );
+            if (!handoffWritten) {
+              yield* resetInstallAction;
+              return { accepted: false, completed: false, failed: false };
+            }
+            const detachSeq = yield* Ref.updateAndGet(detachCounterRef, (n) => n + 1);
+            const detachRequestId = `quiet-detach-${detachSeq}`;
+            yield* Ref.set(detachedBackendRequestIdRef, Option.some(detachRequestId));
+            const detached = yield* requestBackendDetach(true, detachRequestId);
+            if (!detached) {
+              yield* logUpdaterWarning(
+                "Local backend did not acknowledge detach before UI-only swap; deferring the quiet install.",
+                { pid: owner.pid, requestId: detachRequestId },
+              );
+              yield* resetInstallAction;
+              return { accepted: false, completed: false, failed: false };
+            }
+            if (
+              quietOptions.isStillOccluded !== undefined &&
+              !(yield* quietOptions.isStillOccluded)
+            ) {
+              yield* logUpdaterWarning(
+                "A window became visible during backend detach; deferring the quiet install.",
+                { pid: owner.pid, requestId: detachRequestId },
+              );
+              yield* resetInstallAction;
+              return { accepted: false, completed: false, failed: false };
+            }
+            yield* writeInstallRecord(downloadedVersion);
             yield* logUpdaterInfo("swapping UI shell while preserving detached local backend", {
               targetVersion: downloadedVersion,
-              detachedPid: Option.isSome(liveOwner) ? liveOwner.value.pid : null,
+              detachedPid: owner.pid,
             });
           } else {
             yield* writeUpdateRestartMarker;
@@ -1780,6 +1825,7 @@ export const make = Effect.gen(function* () {
       yield* Ref.set(quietRelaunchStatusRef, {
         automation: settings.updateAutomation,
         armed: false,
+        manual: false,
         mode: null,
         blockers: [],
         detachedBackendVersion: Option.isSome(detachedHandoff)
@@ -1910,20 +1956,8 @@ export const make = Effect.gen(function* () {
       mode: DesktopUpdateAutomationMode,
     ) {
       yield* desktopSettings.setUpdateAutomation(mode);
-      const currentStatus = yield* Ref.get(quietRelaunchStatusRef);
-      const currentState = yield* Ref.get(updateStateRef);
-      const manualArmed = yield* Ref.get(manualQuietRelaunchArmedRef);
-      const nextStatus: DesktopQuietRelaunchStatus = {
-        ...currentStatus,
-        automation: mode,
-        armed:
-          currentState.status === "downloaded" && (mode === "install-when-idle" || manualArmed),
-      };
-      yield* Ref.set(quietRelaunchStatusRef, nextStatus);
-      const nextState = yield* updateState((current) => ({
-        ...current,
-        quietRelaunch: nextStatus,
-      }));
+      if (mode === "notify") yield* Ref.set(manualQuietRelaunchVersionRef, Option.none());
+      const nextState = yield* refreshQuietRelaunchStatus(mode);
       if (
         (mode === "download" || mode === "install-when-idle") &&
         nextState.status === "available"
@@ -1933,20 +1967,18 @@ export const make = Effect.gen(function* () {
       return nextState;
     }),
     armQuietRelaunch: Effect.gen(function* () {
-      yield* Ref.set(manualQuietRelaunchArmedRef, true);
-      const currentStatus = yield* Ref.get(quietRelaunchStatusRef);
-      const currentState = yield* Ref.get(updateStateRef);
-      const nextStatus: DesktopQuietRelaunchStatus = {
-        ...currentStatus,
-        armed: currentState.status === "downloaded",
-      };
-      yield* Ref.set(quietRelaunchStatusRef, nextStatus);
-      return yield* updateState((current) => ({
-        ...current,
-        quietRelaunch: nextStatus,
-      }));
+      const { status, downloadedVersion } = yield* Ref.get(updateStateRef);
+      if (status === "downloaded" && downloadedVersion !== null) {
+        yield* Ref.set(manualQuietRelaunchVersionRef, Option.some(downloadedVersion));
+      }
+      return yield* refreshQuietRelaunchStatus();
     }).pipe(Effect.withSpan("desktop.updates.armQuietRelaunch")),
-    isQuietRelaunchArmed: Ref.get(manualQuietRelaunchArmedRef),
+    // Publishing the new state reaches QuietRelaunchObserver, whose check clears a pending settle.
+    cancelQuietRelaunch: Ref.set(manualQuietRelaunchVersionRef, Option.none()).pipe(
+      Effect.andThen(refreshQuietRelaunchStatus()),
+      Effect.withSpan("desktop.updates.cancelQuietRelaunch"),
+    ),
+    isQuietRelaunchArmed: isManualQuietRelaunchArmed,
     setQuietRelaunchStatus: Effect.fn("desktop.updates.setQuietRelaunchStatus")(function* (
       status: DesktopQuietRelaunchStatus,
     ) {
@@ -1954,6 +1986,7 @@ export const make = Effect.gen(function* () {
       const unchanged =
         previous.automation === status.automation &&
         previous.armed === status.armed &&
+        previous.manual === status.manual &&
         previous.mode === status.mode &&
         previous.detachedBackendVersion === status.detachedBackendVersion &&
         previous.pendingBackendRollover === status.pendingBackendRollover &&
