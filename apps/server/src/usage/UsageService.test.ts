@@ -979,9 +979,15 @@ describe("UsageService", () => {
       yield* Effect.promise(async () => {
         await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
         await NodeFSP.mkdir(NodePath.join(dir, "copied"), { recursive: true });
+        await NodeFSP.mkdir(NodePath.join(dir, "forked"), { recursive: true });
         await NodeFSP.writeFile(file, initial);
         await NodeFSP.writeFile(NodePath.join(dir, "copied", "log.jsonl"), initial);
+        await NodeFSP.writeFile(
+          NodePath.join(dir, "forked", "log.jsonl"),
+          initial.replace('"fx-session"', '"forked-session"'),
+        );
       });
+      const realFile = yield* Effect.promise(() => NodeFSP.realpath(file));
       const instances = (usageAccess: "allowed" | "denied") =>
         Object.fromEntries(
           ["fx", "fx-alias"].map((id) => [
@@ -1036,7 +1042,41 @@ describe("UsageService", () => {
         );
         assert.deepStrictEqual(fx(yield* service.readSummary(WINDOW)), fx(first));
         yield* service.awaitPersisted;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cache = decodeUnknownJsonString(
+          yield* Effect.promise(() =>
+            NodeFSP.readFile(NodePath.join(stateDir, SCAN_CACHE_FILE_NAME), "utf8"),
+          ),
+        ) as {
+          files: Record<
+            string,
+            { o: number; cs: { pending: { counters: { input_tokens: number } } } }
+          >;
+        };
+        const saved = cache.files[realFile];
+        assert.ok(saved);
+        assert.strictEqual(saved.cs.pending.counters.input_tokens, 1_200);
+        assert.isAbove(saved.o, 0);
         const restarted = yield* UsageService.make;
+        using open = vi.spyOn(NodeFSP, "open");
+        open.mockClear();
+        assert.deepStrictEqual(fx(yield* restarted.readSummary(WINDOW)), fx(first));
+        assert.isFalse(open.mock.calls.some(([path]) => path === realFile));
+        const nativeFs = yield* Effect.promise(() =>
+          vi.importActual<typeof NodeFSP>("node:fs/promises"),
+        );
+        const reads: Array<{
+          readonly mock: { readonly calls: readonly (readonly unknown[])[] };
+          mockRestore(): void;
+        }> = [];
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => reads.forEach((read) => read.mockRestore())),
+        );
+        open.mockImplementation(async (...args) => {
+          const handle = await nativeFs.open(...args);
+          if (args[0] === realFile) reads.push(vi.spyOn(handle, "read"));
+          return handle;
+        });
         yield* Effect.promise(() =>
           NodeFSP.appendFile(
             file,
@@ -1050,6 +1090,11 @@ describe("UsageService", () => {
           ]),
           [[2_300, 2]],
         );
+        const positions = reads.flatMap((read) =>
+          read.mock.calls.map((args) => Number(args.at(-1))),
+        );
+        assert.include(positions, saved.o);
+        assert.notInclude(positions, 0);
       }).pipe(
         Effect.scoped,
         Effect.provide(

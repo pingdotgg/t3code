@@ -109,7 +109,6 @@ describe("FX usage accounting", () => {
       call(6, "generation-a", 1_000, 40),
     ].flatMap((entry) => fxUsageFormat.parseProjected(entry, copied));
     expect(copies[0]?.dedupeKey).toBe(initial[0]?.dedupeKey);
-    expect(fxUsageFormat.sharedSessionsAcrossFiles).toBe(true);
   });
 
   it("does not bill a mismatched cumulative update against another request", () => {
@@ -120,8 +119,19 @@ describe("FX usage accounting", () => {
       call(6, "generation-a", 900, 40),
       usage(7, counters(2_200, 100, 1_400, 45)),
       call(11, "generation-b", 1_200, 60),
+      usage(12, counters(3_200, 140, 4_200, 65)),
+      call(13, "invalid-generation", 1_000, 40),
+      {
+        v: 1,
+        seq: 14,
+        ts: at + 14,
+        kind: "snapshot",
+        state: { usage: counters(3_200, 140, 2_000, 65) },
+      },
+      usage(15, counters(4_200, 180, 2_600, 85)),
+      call(16, "generation-c", 1_000, 40),
     ].flatMap((entry) => fxUsageFormat.parseProjected(entry, state));
-    expect(records).toHaveLength(1);
+    expect(records).toHaveLength(2);
     expect(records[0]?.totals).toEqual({
       uncachedInputTokens: 400,
       cachedInputTokens: 800,
@@ -129,6 +139,13 @@ describe("FX usage accounting", () => {
       outputTokens: 60,
       reasoningTokens: 25,
     });
-    expect(fxUsageFormat.readMalformedRecords?.(state)).toEqual([at + 6]);
+    expect(records[1]?.totals).toEqual({
+      uncachedInputTokens: 400,
+      cachedInputTokens: 600,
+      cacheCreationTokens: 0,
+      outputTokens: 40,
+      reasoningTokens: 20,
+    });
+    expect(fxUsageFormat.readMalformedRecords?.(state)).toEqual([at + 6, at + 12, at + 13]);
   });
 });

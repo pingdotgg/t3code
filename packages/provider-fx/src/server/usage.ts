@@ -38,6 +38,7 @@ const RawCounters = Schema.Struct({
   reasoning_tokens: Schema.optional(Schema.NullOr(TokenCount)),
 });
 const decodeRawCounters = Schema.decodeUnknownOption(RawCounters);
+const decodeSnapshot = Schema.decodeUnknownOption(Schema.Struct({ usage: Schema.Unknown }));
 const PendingUsage = Schema.Struct({ timestampMs: TokenCount, counters: Counters });
 export const FxScanState = Schema.Struct({
   sessionId: Schema.mutableKey(Schema.String),
@@ -56,6 +57,7 @@ const Entry = Schema.Struct({
   type: Schema.optional(Schema.String),
   value: Schema.optional(Schema.Unknown),
   data: Schema.optional(Schema.Unknown),
+  state: Schema.optional(Schema.Unknown),
 });
 const decodeEntry = Schema.decodeUnknownOption(Entry);
 const ModelCall = Schema.Struct({
@@ -70,7 +72,20 @@ const ModelCall = Schema.Struct({
 const decodeModelCall = Schema.decodeUnknownOption(ModelCall);
 
 function fxRateModel(model: string): string {
+  // FX uses gateway maker prefixes; estimates use the canonical model's API rates.
   return model.slice(model.indexOf("/") + 1);
+}
+
+function normalizedCounters(value: unknown): Counters | null {
+  const raw = decodeRawCounters(value);
+  if (Option.isNone(raw)) return null;
+  const counters = decodeCounters({
+    ...raw.value,
+    cache_read_tokens: raw.value.cache_read_tokens ?? 0,
+    cache_write_tokens: raw.value.cache_write_tokens ?? 0,
+    reasoning_tokens: raw.value.reasoning_tokens ?? 0,
+  });
+  return Option.isNone(counters) ? null : counters.value;
 }
 
 export function initialFxScanState(): FxScanState {
@@ -90,29 +105,32 @@ function parseRecord(parsed: unknown, state: FxScanState): readonly UsageRecord[
   if (entry.kind === "set" && entry.key === "usage") {
     if (state.pending !== null) state.malformedRecords.push(state.pending.timestampMs);
     state.pending = null;
-    const raw = decodeRawCounters(entry.value);
-    if (Option.isNone(raw)) {
-      state.malformedRecords.push(entry.ts);
-      return [];
-    }
-    const cumulative = decodeCounters({
-      ...raw.value,
-      cache_read_tokens: raw.value.cache_read_tokens ?? 0,
-      cache_write_tokens: raw.value.cache_write_tokens ?? 0,
-      reasoning_tokens: raw.value.reasoning_tokens ?? 0,
-    });
-    if (Option.isNone(cumulative)) {
+    const cumulative = normalizedCounters(entry.value);
+    if (cumulative === null) {
       state.malformedRecords.push(entry.ts);
       return [];
     }
     const delta = decodeCounters(
       Object.fromEntries(
-        CounterFields.map((key) => [key, cumulative.value[key] - (state.cumulative?.[key] ?? 0)]),
+        CounterFields.map((key) => [key, cumulative[key] - (state.cumulative?.[key] ?? 0)]),
       ),
     );
-    state.cumulative = cumulative.value;
+    state.cumulative = cumulative;
     if (Option.isNone(delta)) state.malformedRecords.push(entry.ts);
     else state.pending = { timestampMs: entry.ts, counters: delta.value };
+    return [];
+  }
+  if (entry.kind === "snapshot") {
+    const snapshot = decodeSnapshot(entry.state);
+    if (Option.isNone(snapshot)) return [];
+    const cumulative = normalizedCounters(snapshot.value.usage);
+    if (cumulative !== null) {
+      if (CounterFields.some((key) => cumulative[key] !== state.cumulative?.[key])) {
+        state.pending = null;
+      }
+      // A valid snapshot repairs the baseline after an invalid set; it is never billed.
+      state.cumulative = cumulative;
+    }
     return [];
   }
   if (entry.kind !== "item" || entry.type !== "model_call") return [];
@@ -188,6 +206,7 @@ export const fxUsageFormat: TranscriptUsageFormat<FxScanState> = {
       input_tokens: true,
       output_tokens: true,
     },
+    state: { usage: true },
   },
   usageMarkers: ['"session_created"', '"usage"', '"model_call"'],
   parseLine: (line, state) => {
@@ -202,7 +221,6 @@ export const fxUsageFormat: TranscriptUsageFormat<FxScanState> = {
   parseProjected: parseRecord,
   readMalformedRecords: (state) => state.malformedRecords,
   state: { initial: initialFxScanState, schema: FxScanState },
-  sharedSessionsAcrossFiles: true,
 };
 
 export const fxUsageReader: ProviderUsageReader<FxSettings, Path.Path> = {
