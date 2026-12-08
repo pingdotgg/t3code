@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 import type * as PlatformError from "effect/PlatformError";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -78,6 +79,7 @@ const make = Effect.gen(function* () {
   const setupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
   // The administrator's limit, fixed for the server's life as it is where turns start.
   const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
 
@@ -480,24 +482,20 @@ const make = Effect.gen(function* () {
       yield* requireCapability(callerScope);
       const scope = yield* requireThreadScope(callerScope);
       // Acquire and register cleanup atomically so cancellation cannot strand the guard until restart.
-      return yield* Effect.uninterruptibleMask((restore) =>
-        Effect.suspend(() => {
-          if (handoffThreadsInFlight.has(scope.thread.threadId)) {
-            return Effect.fail(
-              failure(
-                "handoff_in_progress",
-                `A worktree handoff is already in progress for thread '${scope.thread.threadId}'.`,
-              ),
-            );
-          }
-          handoffThreadsInFlight.add(scope.thread.threadId);
-          return restore(performHandoff(scope, input)).pipe(
-            Effect.ensuring(
-              Effect.sync(() => handoffThreadsInFlight.delete(scope.thread.threadId)),
-            ),
+      return yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
+        if (handoffThreadsInFlight.has(scope.thread.threadId)) {
+          return yield* failure(
+            "handoff_in_progress",
+            `A worktree handoff is already in progress for thread '${scope.thread.threadId}'.`,
           );
-        }),
-      );
+        }
+        handoffThreadsInFlight.add(scope.thread.threadId);
+        const releaseWorkspace = yield* orchestrator.reserveWorkspace(scope.thread.threadId);
+        return yield* restore(performHandoff(scope, input)).pipe(
+          Effect.ensuring(releaseWorkspace),
+          Effect.ensuring(Effect.sync(() => handoffThreadsInFlight.delete(scope.thread.threadId))),
+        );
+      }));
     },
   );
 
@@ -547,4 +545,5 @@ export const layer: Layer.Layer<
   | ProjectSetupScriptRunner.ProjectSetupScriptRunner
   | VcsStatusBroadcaster.VcsStatusBroadcaster
   | TaskFolders.TaskFolders
+  | Orchestrator.OrchestratorV2
 > = Layer.effect(WorktreeMcpService, make);

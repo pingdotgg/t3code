@@ -1,3 +1,4 @@
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -280,6 +281,9 @@ const makeHarness = (options: HarnessOptions = {}) => {
   const layer = WorktreeMcpService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          reserveWorkspace: () => Effect.succeed(Effect.void),
+        }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           dispatch,
           getThreadRecords,

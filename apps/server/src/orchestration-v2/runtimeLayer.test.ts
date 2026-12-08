@@ -376,7 +376,7 @@ const layerTestServices = Layer.mergeAll(
   Layer.provide(McpProviderSessions.layer),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
@@ -9252,14 +9252,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect.each([false])(
-    "starts the queue before a send that arrives as the active run ends (worktree failed: %s)",
-    (worktreeFailed) =>
+  it.effect.each(["send", "late-steer"] as const)(
+    "starts the queue before a %s that arrives as the active run ends",
+    (incoming) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
         const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-        const threadId = ThreadId.make(`runtime-layer-send-after-run-end-${worktreeFailed}`);
+        const threadId = ThreadId.make(`runtime-layer-send-after-run-end-${incoming}`);
         const messageId = (key: string) => MessageId.make(`${threadId}:${key}`);
         yield* orchestrator.dispatch({
           type: "thread.create",
@@ -9330,21 +9330,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* Effect.gen(function* () {
           armed = true;
           const now = yield* DateTime.now;
-          const { thread } = yield* orchestrator.getThreadProjection(threadId);
           yield* eventSink.write({
             events: [
-              // A failed worktree setup leaves the thread without its worktree.
-              ...(worktreeFailed
-                ? [
-                    {
-                      id: EventId.make(`${threadId}:worktree-missing`),
-                      type: "thread.metadata-updated" as const,
-                      threadId,
-                      occurredAt: now,
-                      payload: { ...thread, worktreePath: null },
-                    },
-                  ]
-                : []),
               {
                 id: EventId.make(`${threadId}:active:completed`),
                 type: "run.updated",
@@ -9353,33 +9340,33 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 ...(active.rootNodeId === null ? {} : { nodeId: active.rootNodeId }),
                 providerInstanceId: active.providerInstanceId,
                 occurredAt: now,
-                payload: worktreeFailed
-                  ? {
-                      ...active,
-                      status: "failed",
-                      workspacePreparation: { type: "worktree", baseRef: "main" },
-                      startedAt: null,
-                      completedAt: now,
-                    }
-                  : { ...active, status: "completed", startedAt: now, completedAt: now },
+                payload: { ...active, status: "completed", startedAt: now, completedAt: now },
               },
             ],
           });
           yield* Deferred.await(handlerHeld);
-          yield* dispatch("newer", !worktreeFailed);
+          if (incoming === "late-steer") {
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make(`${threadId}:message:newer`),
+              threadId,
+              messageId: messageId("newer"),
+              text: "Late steer",
+              attachments: [],
+              dispatchMode: { type: "steer_active", targetRunId: active.id },
+            });
+          } else {
+            yield* dispatch("newer", true);
+          }
           // The thread is idle but has a queue, so the newer send waits behind it.
           assert.equal((yield* runFor("newer")).status, "queued");
 
           yield* Deferred.succeed(releaseHandler, undefined);
           yield* Deferred.await(releaseAttempted);
           const queued = yield* runFor("queued");
-          if (worktreeFailed) {
-            // Without a worktree the queue stays held instead of running in the project checkout.
-            assert.equal(queued.status, "queued");
-            assert.isTrue(queued.queueHeld);
-          } else {
-            assert.notEqual(queued.status, "queued");
-          }
+          assert.notEqual(queued.status, "queued");
         }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
       }),
   );
@@ -9388,15 +9375,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { stopped: false, maintenanceFirst: false },
     { stopped: true, maintenanceFirst: false },
     { stopped: false, maintenanceFirst: true },
+    { stopped: false, maintenanceFirst: true, decline: true },
   ])(
     "restarts a continuation that failed before its prompt, unless stopped ($stopped, maintenance first: $maintenanceFirst)",
-    ({ stopped, maintenanceFirst }) =>
+    (scenario) =>
       Effect.gen(function* () {
+        const { stopped, maintenanceFirst } = scenario;
+        const decline = "decline" in scenario;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const threadId = ThreadId.make(
-          `runtime-layer-continuation-start-retry-${stopped}-${maintenanceFirst}`,
+          `runtime-layer-continuation-start-retry-${stopped}-${maintenanceFirst}-${decline}`,
         );
         const messageId = (key: string) => MessageId.make(`${threadId}:${key}`);
         yield* orchestrator.dispatch({
@@ -9413,9 +9403,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           branch: null,
           worktreePath: process.cwd(),
         });
-        const runFor = (key: string) =>
+        const runFor = (key: string, id = messageId(key)) =>
           Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) =>
-            runs.find((candidate) => candidate.userMessageId === messageId(key)),
+            runs.find((candidate) => candidate.userMessageId === id),
           );
         const write = (
           key: string,
@@ -9459,6 +9449,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           dispatchMode: { type: "start_immediately" },
         });
         const cut = (yield* runFor("cut"))!;
+        const continuationMessageId = MessageId.make(`message:restart-continuation:${cut.id}`);
         yield* write("cut:cancelled", { ...cut, status: "cancelled" });
         yield* eventSink.writeWithEffects({
           events: [],
@@ -9481,7 +9472,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           creationSource: "server",
           commandId: CommandId.make(`${threadId}:message:continuation`),
           threadId,
-          messageId: messageId("continuation"),
+          messageId: continuationMessageId,
           text: "Continue where you left off.",
           attachments: [],
           modelSelection,
@@ -9500,73 +9491,93 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           modelSelection,
           dispatchMode: { type: "queue_after_active" },
         });
-        const continuation = (yield* runFor("continuation"))!;
+        const continuation = (yield* runFor("continuation", continuationMessageId))!;
         assert.isNotNull(continuation.rootNodeId);
         const queued = (yield* runFor("queued"))!;
-        if (maintenanceFirst)
-          yield* write("queued:recovery-held", {
-            ...queued,
-            queueHeld: true,
-            queueHoldRecoveryOfRunId: cut.id,
-          });
-        // The live row waits for the reactor; the historical row has no failure reaction.
-        const held = maintenanceFirst
-          ? undefined
-          : yield* eventSink
-              .stream({
-                threadId,
-                afterSequence: yield* orchestrator.getThreadEventSequence(threadId),
-              })
-              .pipe(
-                Stream.filter(
-                  (stored) =>
-                    stored.event.type === "run.updated" &&
-                    stored.event.payload.id === queued.id &&
-                    stored.event.payload.queueHeld === true,
-                ),
-                Stream.runHead,
-                Effect.forkScoped,
-              );
-        yield* Effect.yieldNow;
-        const now = yield* DateTime.now;
-        yield* write("continuation:failed", { ...continuation, status: "failed" }, [
-          {
-            id: EventId.make(`${threadId}:continuation:error`),
-            type: "turn-item.updated",
-            threadId,
-            runId: continuation.id,
-            nodeId: continuation.rootNodeId,
-            providerInstanceId: continuation.providerInstanceId,
-            occurredAt: now,
-            payload: {
-              id: TurnItemId.make(`${threadId}:continuation:error`),
-              type: "error",
+        if (!decline) yield* write("queued:recovery-held", {
+          ...queued,
+          queueHeld: true,
+          queueHoldRecoveryOfRunId: cut.id,
+        });
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const recorded = yield* Deferred.make<void>();
+        const enqueue = outbox.enqueue;
+        const enqueueSpy = vi.spyOn(outbox, "enqueue").mockImplementation((effects) =>
+          enqueue(effects).pipe(Effect.tap(() =>
+            effects.some((effect) => effect.id === `effect:restart-continuation:${continuation.id}`)
+              ? Deferred.succeed(recorded, undefined)
+              : Effect.void,
+          )),
+        );
+        yield* Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* write("continuation:failed", { ...continuation, status: "failed" }, [
+            {
+              id: EventId.make(`${threadId}:continuation:error`),
+              type: "turn-item.updated",
               threadId,
               runId: continuation.id,
-              nodeId: continuation.rootNodeId,
-              providerThreadId: continuation.providerThreadId,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 2,
-              status: "failed",
-              title: "Provider failure",
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-              failure: {
-                class: "provider_error",
-                message: "Claude timed out while registering its MCP tools.",
-                code: null,
-                retryable: null,
+              ...(continuation.rootNodeId === null ? {} : { nodeId: continuation.rootNodeId }),
+              providerInstanceId: continuation.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`${threadId}:continuation:error`),
+                type: "error",
+                threadId,
+                runId: continuation.id,
+                nodeId: continuation.rootNodeId,
+                providerThreadId: continuation.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: "Provider failure",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                failure: {
+                  class: "provider_error",
+                  message: "Claude timed out while registering its MCP tools.",
+                  code: null,
+                  retryable: null,
+                },
               },
             },
-          },
-        ]);
-        if (held !== undefined) yield* Fiber.join(held);
+          ]);
+          if (!maintenanceFirst) yield* Deferred.await(recorded);
+        }).pipe(Effect.ensuring(Effect.sync(() => enqueueSpy.mockRestore())));
         if (maintenanceFirst) {
-          yield* orchestrator.resumeQueuedRuns;
-          assert.equal((yield* runFor("queued"))?.queueHoldRecoveryOfRunId, cut.id);
+          const key = { host: "github.com", repository: "pingdotgg/t3code", number: 17 };
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}:watch`),
+            threadId,
+            ...key,
+            watching: true,
+            link: { url: "https://github.com/pingdotgg/t3code/pull/17", source: "agent" },
+          });
+          const watch = (yield* orchestrator.getThreadShell(threadId))!.pullRequests![0]!.watch!;
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make(`${threadId}:wake`),
+            threadId,
+            ...key,
+            startedAt: watch.startedAt,
+            watch: { ...watch, headSha: "updated", wakes: 1 },
+            wake: {
+              messageId: messageId("wake"),
+              text: "Pull request updated.",
+              notification: {
+                source: { kind: "monitor" },
+                outcome: "updated",
+                summary: "Pull request updated",
+              },
+            },
+          });
+          assert.equal((yield* runFor("wake"))?.status, "queued");
+          assert.notEqual((yield* runFor("wake"))?.queueHeld, true);
+          assert.equal((yield* runFor("queued"))?.queueHoldRecoveryOfRunId, decline ? undefined : cut.id);
         }
         const retriesOf = Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) =>
           runs.filter((run) => run.restartContinuationOfRunId === continuation.id),
@@ -9598,11 +9609,36 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             threadId,
           });
         }
-        yield* TestClock.adjust("61 seconds");
-        yield* worker.drain();
+        const wakeStarting = decline
+          ? yield* eventSink.stream({
+              threadId,
+              afterSequence: yield* orchestrator.getThreadEventSequence(threadId),
+            }).pipe(
+              Stream.filter((stored) => stored.event.type === "run.updated" &&
+                stored.event.payload.userMessageId === messageId("wake") &&
+                stored.event.payload.status === "starting"),
+              Stream.runHead,
+              Effect.forkScoped,
+            )
+          : undefined;
+        if (decline) {
+          const settings = yield* ServerSettings.ServerSettingsService;
+          yield* settings.updateSettings({ continueThreadsAfterServerUpdate: false });
+          yield* Effect.gen(function* () {
+            yield* TestClock.adjust("61 seconds");
+            yield* worker.drain();
+            assert.isTrue(Option.isSome(yield* Fiber.join(wakeStarting!)));
+          }).pipe(Effect.ensuring(settings.updateSettings({ continueThreadsAfterServerUpdate: true }).pipe(Effect.orDie)));
+          assert.equal(Option.getOrThrow(yield* outbox.get(`effect:restart-continuation:${continuation.id}`)).status, "succeeded");
+          assert.isTrue((yield* runFor("queued"))?.queueHeld);
+          assert.isUndefined((yield* runFor("queued"))?.queueHoldRecoveryOfRunId);
+        } else {
+          yield* TestClock.adjust("61 seconds");
+          yield* worker.drain();
+        }
         const retries = yield* retriesOf;
-        assert.lengthOf(retries, stopped ? 0 : 1);
-        if (maintenanceFirst) {
+        assert.lengthOf(retries, stopped || decline ? 0 : 1);
+        if (maintenanceFirst && !decline) {
           const starting = yield* eventSink
             .stream({
               threadId,
@@ -9647,6 +9683,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       historicalWorktree: true,
       restartAfterCompletion: true,
     },
+    { trigger: "startup", started: true, resume: "completed", workspaceBinding: true },
     { trigger: "startup", started: true, resume: "completed", background: true },
     { trigger: "startup", started: true, resume: "completed", wakeBeforeSettlement: true },
     { trigger: "startup", started: true, resume: "completed", restartAfterCompletion: true },
@@ -9681,6 +9718,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       Effect.gen(function* () {
         const { trigger, started, resume: outcome } = scenario;
         const historicalWorktree = "historicalWorktree" in scenario;
+        const workspaceBinding = "workspaceBinding" in scenario;
         const background = "background" in scenario;
         const wakeBeforeSettlement = "wakeBeforeSettlement" in scenario;
         const restartAfterCompletion = "restartAfterCompletion" in scenario;
@@ -9690,9 +9728,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
         const threadId = ThreadId.make(
-          `queue-hold-${trigger}-${started}-${outcome}-${background}-${wakeBeforeSettlement}-${promoted}-${restartAfterCompletion}-${pendingCheckpoint}-${captureFails}-${historicalWorktree}`,
+          `queue-hold-${trigger}-${started}-${outcome}-${background}-${wakeBeforeSettlement}-${promoted}-${restartAfterCompletion}-${pendingCheckpoint}-${captureFails}-${historicalWorktree}-${workspaceBinding}`,
         );
-        if (historicalWorktree)
+        if (historicalWorktree || workspaceBinding)
           yield* seedProject({
             projectId: ProjectId.make(`${threadId}:project`),
             title: "Project checkout recovery",
@@ -9712,13 +9750,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           runtimeMode: "full-access",
           interactionMode: "default",
           branch: null,
-          worktreePath: process.cwd(),
+          worktreePath: workspaceBinding ? null : process.cwd(),
         });
         for (const [index, text] of ["Active", "First queued", "Second queued"].entries()) {
           yield* orchestrator.dispatch({
             type: "message.dispatch",
-            createdBy: "user",
-            creationSource: "web",
+            createdBy: historicalWorktree && index === 2 ? "agent" : "user",
+            creationSource: historicalWorktree && index === 2 ? "server" : "web",
             commandId: CommandId.make(`${threadId}:message:${index}`),
             threadId,
             messageId: MessageId.make(`${threadId}:message:${index}`),
@@ -10063,7 +10101,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             } as const;
             const captureEffectId = `effect:checkpoint.capture:${continuation.id}`;
             yield* events.writeWithEffects({
-              ...(wakeBeforeSettlement || restartAfterCompletion
+              ...(wakeBeforeSettlement || restartAfterCompletion || workspaceBinding
                 ? {
                     commandId: CommandId.make(
                       `command:runtime-reconcile:${threadId}:delay-settlement`,
@@ -10115,12 +10153,47 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                     status: outcome,
                     startedAt: now,
                     completedAt: now,
-                    ...(restartAfterCompletion && !pendingCheckpoint ? { checkpointId } : {}),
+                    ...((restartAfterCompletion || workspaceBinding) && !pendingCheckpoint ? { checkpointId } : {}),
                   },
                 },
-                ...(restartAfterCompletion && !pendingCheckpoint ? [captureEvent] : []),
+                ...((restartAfterCompletion || workspaceBinding) && !pendingCheckpoint ? [captureEvent] : []),
               ],
             });
+            if (workspaceBinding) {
+              const worktreePath = `${process.cwd()}/.t3-proof-bound-worktree`;
+              const bind = {
+                type: "thread.metadata.update" as const,
+                commandId: CommandId.make(`${threadId}:bind`),
+                threadId,
+                expectedWorktreePath: null,
+                worktreePath,
+                branch: "binding-proof",
+                continuation: {
+                  messageId: MessageId.make(`${threadId}:handoff`),
+                  text: "Continue in the worktree.",
+                },
+              };
+              const release = yield* orchestrator.reserveWorkspace(threadId);
+              yield* Effect.gen(function* () {
+                yield* orchestrator.dispatch(bind);
+                const reserved = yield* orchestrator.getThreadProjection(threadId);
+                assert.equal(reserved.runs.find((run) => run.id === first.id)?.status, "queued");
+                assert.equal(reserved.runs.find((run) => run.userMessageId === bind.continuation.messageId)?.status, "queued");
+                assert.deepEqual(yield* (yield* EffectOutbox.EffectOutboxV2).listByCommandId(
+                  CommandId.make(`command:system:start-queued:${first.id}`),
+                ), []);
+              }).pipe(Effect.ensuring(release));
+              assert.isTrue(Option.isSome(yield* Fiber.join(changed!)));
+              const bound = yield* orchestrator.getThreadProjection(threadId);
+              const root = bound.nodes.find((node) => node.id === first.rootNodeId)!;
+              assert.equal(bound.checkpointScopes.find((scope) => scope.id === root.checkpointScopeId)?.cwd, worktreePath);
+              assert.equal(bound.runs.find((run) => run.userMessageId === bind.continuation.messageId)?.status, "queued");
+              assert.deepEqual(bound.runs.find((run) => run.id === queued[1]!.id), held.runs.find((run) => run.id === queued[1]!.id));
+              assert.isTrue((yield* orchestrator.dispatch(bind)).replayed);
+              const replay = yield* ProjectionReplay.ProjectionReplay;
+              assert.isTrue((yield* replay.rebuild).valid);
+              assert.deepEqual(yield* orchestrator.getThreadProjection(threadId), bound);
+            }
             if (restartAfterCompletion) {
               yield* Effect.gen(function* () {
                 const restarted = yield* Orchestrator.OrchestratorV2;
@@ -10225,7 +10298,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 assert.deepEqual(
                   recovered.runs.find((run) => run.id === queued[1]!.id),
                   historical.runs.find((run) => run.id === queued[1]!.id),
-                  "the unrelated prior manual hold must survive completed recovery",
+                  "the unrelated prior hold must survive completed recovery",
                 );
                 assert.equal(recovered.runs.find((run) => run.id === first.id)?.status, "starting");
                 if (!pendingCheckpoint) {

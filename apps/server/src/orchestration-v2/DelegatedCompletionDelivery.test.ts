@@ -1756,6 +1756,17 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
         // Awaiting that reaction proves its registration finished before the capture fails.
         const reactionExit = yield* Fiber.await(yield* Deferred.await(liveReaction));
         assert.equal(reactionExit._tag, "Success");
+        const beforeCaptureFailure = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          beforeCaptureFailure.subagents.find((task) => task.id === incomingTaskId)
+            ?.completionDelivery?.state,
+          "claimed",
+        );
+        assert.equal(
+          beforeCaptureFailure.subagents.find((task) => task.id === sibling.id)?.completionDelivery
+            ?.state,
+          "pending",
+        );
         getSpy.mockRestore();
         yield* orchestrator.dispatch({
           type: "queued-run.cancel",

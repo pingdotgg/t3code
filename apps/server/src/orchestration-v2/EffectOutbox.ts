@@ -821,7 +821,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         const cutoff = DateTime.formatIso(
           DateTime.subtractDuration(yield* DateTime.now, SETTLED_EFFECT_RETENTION),
         );
-        // Live continuations retain their preceding intent's cumulative crash budget.
+        // Live continuations retain their crash budget; the latest failed restart retains its no-replay guard.
         // Separate batch statements release the write lock between batches.
         const deleteBatch = sql<{ readonly effect_id: string }>`
           DELETE FROM orchestration_v2_effect_outbox
@@ -832,12 +832,29 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND completed_at < ${cutoff}
               AND NOT (
                 effect_type = 'provider-runtime.continue'
-                AND EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_runs AS recovery_run
-                  WHERE recovery_run.thread_id = orchestration_v2_effect_outbox.thread_id
-                    AND recovery_run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-                    AND json_extract(recovery_run.payload_json, '$.restartContinuationOfRunId') =
-                      json_extract(orchestration_v2_effect_outbox.payload_json, '$.sourceRunId')
+                AND (
+                  EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS recovery_run
+                    WHERE recovery_run.thread_id = orchestration_v2_effect_outbox.thread_id
+                      AND recovery_run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                      AND json_extract(recovery_run.payload_json, '$.restartContinuationOfRunId') =
+                        json_extract(orchestration_v2_effect_outbox.payload_json, '$.sourceRunId')
+                  )
+                  OR EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS source
+                    WHERE source.thread_id = orchestration_v2_effect_outbox.thread_id
+                      AND source.run_id = json_extract(orchestration_v2_effect_outbox.payload_json, '$.sourceRunId')
+                      AND source.status = 'failed'
+                      AND json_extract(source.payload_json, '$.restartContinuationOfRunId') IS NOT NULL
+                      AND source.run_id = (
+                        SELECT run_id FROM orchestration_v2_projection_runs
+                        WHERE thread_id = source.thread_id
+                          AND status <> 'queued'
+                          AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
+                        ORDER BY completed_at IS NULL DESC, completed_at DESC, ordinal DESC, run_id DESC
+                        LIMIT 1
+                      )
+                  )
                 )
               )
             LIMIT ${PRUNE_BATCH_SIZE}

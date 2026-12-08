@@ -2315,14 +2315,36 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       yield* insert("pending:", 1, "pending", null);
       yield* insert("running:", 1, "running", null);
 
-      assert.equal(yield* outbox.pruneSettled, 1_203);
+      const createdAt = DateTime.formatIso(now);
+      const completedAt = DateTime.formatIso(DateTime.subtractDuration(now, old));
+      const insertRun = (thread: string, id: string, ordinal: number, status: string, endedAt: string | null, source?: string) =>
+        sql`INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
+        ) VALUES (${id}, ${thread}, ${ordinal}, 'codex', ${status}, ${createdAt}, ${endedAt},
+          ${JSON.stringify({ startedAt: createdAt, ...(source === undefined ? {} : { restartContinuationOfRunId: source }) })})`;
+      const continuation = (thread: string, source: string, status: "succeeded" | "cancelled") =>
+        sql`INSERT INTO orchestration_v2_effect_outbox (
+          effect_id, command_id, thread_id, effect_type, payload_json, status,
+          available_at, created_at, updated_at, completed_at
+        ) VALUES (${`continue:${source}`}, 'command:prune', ${thread}, 'provider-runtime.continue',
+          ${JSON.stringify({ type: "provider-runtime.continue", sourceRunId: source, processLossCount: 2 })},
+          ${status}, ${createdAt}, ${createdAt}, ${createdAt}, ${completedAt})`;
+      yield* insertRun("prune:latest", "prune:latest-failed", 1, "failed", createdAt, "cut");
+      // Ordinal 2 ended earlier; completion order keeps ordinal 1's no-replay guard.
+      yield* insertRun("prune:latest", "prune:superseded", 2, "failed", completedAt, "older-cut");
+      yield* continuation("prune:latest", "prune:latest-failed", "succeeded");
+      yield* continuation("prune:latest", "prune:superseded", "cancelled");
+      yield* insertRun("prune:live", "prune:live-continuation", 1, "running", null, "live-cut");
+      yield* continuation("prune:live", "live-cut", "cancelled");
+
+      assert.equal(yield* outbox.pruneSettled, 1_204);
 
       const remaining = yield* sql<{ readonly effect_id: string }>`
         SELECT effect_id FROM orchestration_v2_effect_outbox ORDER BY effect_id
       `;
       assert.deepEqual(
         remaining.map((row) => row.effect_id),
-        ["failed-old:1", "pending:1", "running:1", "succeeded-recent:1"],
+        ["continue:live-cut", "continue:prune:latest-failed", "failed-old:1", "pending:1", "running:1", "succeeded-recent:1"],
       );
       assert.equal(yield* outbox.pruneSettled, 0);
     }).pipe(Effect.provide(layerIsolatedOutbox)),
