@@ -237,6 +237,9 @@ const SANDBOX_WAKING_BADGE_CLASS_NAME = SANDBOX_BADGE_CLASS_NAME;
 const SANDBOX_DELETED_BADGE_CLASS_NAME =
   "inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-error/30 bg-error-surface text-error-foreground";
 
+const SANDBOX_SETTLED_BADGE_CLASS_NAME =
+  "transition-colors group-[:not(:hover):not(:focus-within)]/sidebar-row:border-muted-foreground/20 group-[:not(:hover):not(:focus-within)]/sidebar-row:bg-muted-foreground/[0.06] dark:group-[:not(:hover):not(:focus-within)]/sidebar-row:bg-muted-foreground/[0.10] group-[:not(:hover):not(:focus-within)]/sidebar-row:text-secondary-label";
+
 export function sandboxBadgeClassName(sleepState: SandboxSleepState | null | undefined): string {
   switch (sleepState) {
     case "asleep":
@@ -802,6 +805,8 @@ type SidebarThreadRowProps = {
   environmentMachine: EnvironmentMachineKind;
   isSandbox?: boolean | undefined;
   sandboxSleepState?: SandboxSleepState | null | undefined;
+  /** Settled slim rows reserve the "Pending" column width while any sibling is pending sync. */
+  reservePendingStatusWidth?: boolean | undefined;
   project: EnvironmentProject | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   projectIconFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
@@ -1600,6 +1605,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {environmentIcon}
       </SharedTooltipTrigger>
     );
+  const muteSandboxIndicator = variantAction === "unsettle" && !props.isActive;
   const compactSandboxBadge = isSandbox ? (
     <SharedTooltipTrigger
       render={
@@ -1608,7 +1614,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           aria-label={environmentTooltipLabel ?? gt`Sandbox`}
           data-testid="sidebar-sandbox-badge"
           data-sandbox-status={sandboxSleepState ?? undefined}
-          className={sandboxBadgeClassName(sandboxSleepState)}
+          className={cn(
+            sandboxBadgeClassName(sandboxSleepState),
+            muteSandboxIndicator && SANDBOX_SETTLED_BADGE_CLASS_NAME,
+          )}
         />
       }
       side="top"
@@ -1937,6 +1946,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
     const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
+    const reservePendingStatusWidth =
+      props.reservePendingStatusWidth === true &&
+      variant === "slim" &&
+      variantAction === "unsettle";
     return (
       <li
         data-thread-item={threadKey}
@@ -2067,7 +2080,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               >
                 <span
                   className={cn(
-                    "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
+                    reservePendingStatusWidth
+                      ? "inline-grid items-center justify-items-end [&>*]:col-start-1 [&>*]:row-start-1"
+                      : "inline-flex justify-end",
+                    "tabular-nums text-secondary-label transition-opacity",
                     !isWoke && "group-any-hover/sidebar-row:opacity-0",
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
@@ -2079,8 +2095,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     snoozeMenuOpen && !isWoke && "pointer-events-none absolute right-0 opacity-0",
                   )}
                 >
+                  {reservePendingStatusWidth && !pendingSync ? (
+                    <span
+                      aria-hidden
+                      data-pending-label={gt`Pending`}
+                      className="pointer-events-none invisible whitespace-nowrap select-none text-xs before:content-[attr(data-pending-label)]"
+                    />
+                  ) : null}
                   {pendingSync ? (
-                    <span className="text-xs">
+                    <span className="whitespace-nowrap text-xs">
                       <PendingSyncLabel />
                     </span>
                   ) : variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
@@ -2665,7 +2688,13 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                     aria-label={searchSandboxTooltipLabel}
                     data-testid="sidebar-sandbox-badge"
                     data-sandbox-status={searchSandboxSleepState ?? undefined}
-                    className={sandboxBadgeClassName(searchSandboxSleepState)}
+                    className={cn(
+                      sandboxBadgeClassName(searchSandboxSleepState),
+                      props.isSettled &&
+                        !props.isRouteActive &&
+                        !props.isHighlighted &&
+                        SANDBOX_SETTLED_BADGE_CLASS_NAME,
+                    )}
                   />
                 }
                 side="top"

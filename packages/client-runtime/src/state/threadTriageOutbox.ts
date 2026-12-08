@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
+import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import {
   type PendingThreadTriage,
   type PendingThreadTriages,
@@ -204,6 +205,15 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     ),
   );
 
+  const pendingSyncKeysAtom = Atom.make(
+    (get): ReadonlySet<string> =>
+      new Set(
+        get(entriesAtom).map((entry) =>
+          scopedThreadKey(scopeThreadRef(entry.environmentId, entry.threadId)),
+        ),
+      ),
+  );
+
   const queue = Effect.fn("ThreadTriageOutbox.queue")(function* (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
@@ -326,5 +336,5 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     };
   }
 
-  return { snapshotAtom, pendingSyncAtom, queueWhenOffline, cancelQueued };
+  return { snapshotAtom, pendingSyncAtom, pendingSyncKeysAtom, queueWhenOffline, cancelQueued };
 }
