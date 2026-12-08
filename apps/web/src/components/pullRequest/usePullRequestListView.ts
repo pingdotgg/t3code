@@ -77,11 +77,16 @@ export function usePullRequestScope(
   const allProjects = useProjects();
   const projectsKnown = useAllEnvironmentShellsBootstrapped();
   const capableEnvironments = environments
-    .filter((environment) => environment.serverConfig !== null)
+    .filter((environment) => environment.entry.enabled && environment.serverConfig !== null)
     .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId));
+  const namedEnvironment = environments.find(
+    (environment) =>
+      environment.environmentId === search.environmentId && environment.serverConfig !== null,
+  );
+  // A server switched off in Settings stays named, so its project ids never match another server.
+  const namedTurnedOff = namedEnvironment !== undefined && !namedEnvironment.entry.enabled;
   const scopedEnvironmentId =
-    capableEnvironments.find((environment) => environment.environmentId === search.environmentId)
-      ?.environmentId ?? null;
+    namedEnvironment === undefined || namedTurnedOff ? null : namedEnvironment.environmentId;
   const knownEnvironmentIds = new Set(environments.map((environment) => environment.environmentId));
   const environmentIds = capableEnvironments
     .filter(
@@ -98,7 +103,9 @@ export function usePullRequestScope(
   const environmentLabels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
-  const scopedProjectId = resolveProjectScope(search.projectId, projects, projectsKnown);
+  const scopedProjectId = namedTurnedOff
+    ? undefined
+    : resolveProjectScope(search.projectId, projects, projectsKnown);
   const scopedProject = findScopedProject(projects, scopedEnvironmentId, scopedProjectId);
   const scopedProjects = pullRequestFilterProjects(projects, environmentLabels, scopedProject);
 
@@ -109,7 +116,7 @@ export function usePullRequestScope(
   const selectedEnvironmentId = resolveSelectedEnvironmentId(
     search.selectedEnvironmentId,
     knownEnvironmentIds,
-    scopedEnvironmentId,
+    namedEnvironment?.environmentId ?? null,
   );
   const projectForRepository =
     search.repository === undefined
@@ -122,10 +129,13 @@ export function usePullRequestScope(
           scopedEnvironmentId,
         });
   const linkedProjectId = resolveProjectScope(search.selectedProjectId, projects, projectsKnown);
+  // With no server named, a server switched off could be the one that held the project.
   const selectedProject =
-    linkedProjectId === undefined && search.repository !== undefined
-      ? projectForRepository
-      : findScopedProject(projects, selectedEnvironmentId, linkedProjectId ?? scopedProjectId);
+    selectedEnvironmentId === null && environments.some((environment) => !environment.entry.enabled)
+      ? undefined
+      : linkedProjectId === undefined && search.repository !== undefined
+        ? projectForRepository
+        : findScopedProject(projects, selectedEnvironmentId, linkedProjectId ?? scopedProjectId);
   const queryEnvironmentIds = resolveQueryEnvironmentIds(
     environmentIds,
     projects,

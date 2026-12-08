@@ -218,9 +218,10 @@ export function IssuesPage() {
   const issuesSupported = useIssuesSupported();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
 
-  const capableEnvironments = environments.filter(
+  const issueEnvironments = environments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
   );
+  const capableEnvironments = issueEnvironments.filter((environment) => environment.entry.enabled);
   const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
   const filterProjects = issueFilterProjects(
     projects.filter((project) =>
@@ -421,7 +422,7 @@ export function IssuesPage() {
   const renderedSurface = presence.value?.activeSurface ?? null;
   const panelEnvironmentId =
     (renderedSurface?.environmentId as EnvironmentId | undefined) ??
-    capableEnvironments[0]?.environmentId ??
+    issueEnvironments[0]?.environmentId ??
     null;
 
   const panelListEntry =
@@ -843,6 +844,9 @@ export function IssuesPage() {
         {presence.present &&
         renderedSurface &&
         panelEnvironmentId !== null &&
+        capableEnvironments.some(
+          (environment) => environment.environmentId === panelEnvironmentId,
+        ) &&
         rightPanelRef !== null ? (
           <RightPanelTabs
             ref={rightPanelTabsRef}

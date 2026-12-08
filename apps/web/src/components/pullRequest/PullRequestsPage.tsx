@@ -258,10 +258,15 @@ export function PullRequestsPage() {
   const rightPanelPresent = rightPanelPresence.present;
   const renderedPullRequestSurface = rightPanelPresence.value?.activeSurface ?? null;
   const renderedRightPanelSurfaces = rightPanelPresence.value?.surfaces ?? [];
-  const panelEnvironmentId =
+  const surfaceEnvironmentId =
     (renderedPullRequestSurface?.environmentId as EnvironmentId | undefined) ??
     selectedProject?.environmentId ??
     null;
+  const panelEnvironmentId = capableEnvironments.some(
+    (environment) => environment.environmentId === surfaceEnvironmentId,
+  )
+    ? surfaceEnvironmentId
+    : null;
   const panelSummary = useSharedPullRequestSummary(
     panelEnvironmentId,
     renderedPullRequestSurface === null

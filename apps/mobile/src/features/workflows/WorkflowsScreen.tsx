@@ -222,7 +222,8 @@ const needsYouSources = (snapshots: ReadonlyArray<WorkflowRunsSnapshot>) =>
 
 /** The Workflows tab: what waits on you first, in every environment this device is connected to. */
 export function WorkflowsScreen() {
-  const { environments, isReady } = useEnvironments();
+  const { environments: saved, isReady } = useEnvironments();
+  const environments = saved.filter((environment) => environment.entry.enabled);
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const insets = useSafeAreaInsets();
   const gt = useGT();

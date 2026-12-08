@@ -24,6 +24,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { environmentCatalog } from "../../state/environments.ts";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -278,7 +279,10 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   const insets = useSafeArea("bottom");
   const m = useMessages();
   const forgeTitle = useForgeListTitle("workflows");
-  const environments = useAtomValue(forgeEnvironmentsAtom);
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const environments = useAtomValue(forgeEnvironmentsAtom).filter(
+    (environment) => catalog.entries.get(environment.environmentId)?.enabled === true,
+  );
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const live = useAtomValue(
     serverEnvironment.workflowsLiveAcross(

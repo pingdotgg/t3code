@@ -43,6 +43,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
 
     const statuses: EnvironmentUsageStatus[] = [];
     for (const [environmentId, presentation] of presentations) {
+      if (!presentation.entry.enabled) continue;
       const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
       const access = resolveUsageAccess(
         {
@@ -98,16 +99,18 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
 
 /** Every environment usage can come from, without asking any of them for usage. */
 const usageEnvironmentsAtom = Atom.make((get): readonly EnvironmentUsageStatus[] =>
-  [...get(environmentPresentations.presentationsAtom)].map(([environmentId, presentation]) => ({
-    environmentId,
-    label: presentation.entry.target.label,
-    isPending: true,
-    isConnected: presentation.connection.phase === "connected",
-    canReadDiagnostics: false,
-    accessRequests: [],
-    error: null,
-    summary: null,
-  })),
+  [...get(environmentPresentations.presentationsAtom)]
+    .filter(([, presentation]) => presentation.entry.enabled)
+    .map(([environmentId, presentation]) => ({
+      environmentId,
+      label: presentation.entry.target.label,
+      isPending: true,
+      isConnected: presentation.connection.phase === "connected",
+      canReadDiagnostics: false,
+      accessRequests: [],
+      error: null,
+      summary: null,
+    })),
 ).pipe(Atom.withLabel("mobile-usage:environments"));
 
 export interface UsageView {

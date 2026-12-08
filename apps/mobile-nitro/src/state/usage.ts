@@ -33,6 +33,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
     const input = JSON.parse(windowKey) as UsageSummaryInput;
     const statuses: EnvironmentUsageStatus[] = [];
     for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+      if (!presentation.entry.enabled) continue;
       const label = presentation.entry.target.label;
       const isConnected = presentation.connection.phase === "connected";
       const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
