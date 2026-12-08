@@ -135,13 +135,6 @@ it.effect(
 
         const audit = yield* plane.listAuditLog("acme");
         assert.notInclude(JSON.stringify(audit), secretValue);
-
-        const resolved = yield* plane.resolveSecretPlaintext({
-          orgId: "acme",
-          name: "OPENAI_API_KEY",
-        });
-        assert.isNotNull(resolved);
-        assert.equal(Redacted.value(resolved!), secretValue);
       }).pipe(Effect.provide(layer));
     }),
 );

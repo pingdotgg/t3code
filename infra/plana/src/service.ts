@@ -13,12 +13,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
-import {
-  computePolicyEtag,
-  decryptSecret,
-  encryptSecret,
-  type SecretCryptoError,
-} from "./crypto.ts";
+import { computePolicyEtag, encryptSecret, type SecretCryptoError } from "./crypto.ts";
 import { configAuditLog, orgPolicies, scopedSecrets, userSettings } from "./persistence/schema.ts";
 import {
   PolicyValidationError,
@@ -141,11 +136,6 @@ export class PolicyControlPlane extends Context.Service<
       SecretMetadata,
       PolicyValidationError | SecretCryptoError | PolicyStoreError
     >;
-    readonly resolveSecretPlaintext: (input: {
-      readonly orgId: string;
-      readonly userId?: string | null;
-      readonly name: string;
-    }) => Effect.Effect<Redacted.Redacted<string> | null, SecretCryptoError | PolicyStoreError>;
     readonly deleteSecret: (input: {
       readonly orgId: string;
       readonly userId?: string | null;
@@ -522,38 +512,6 @@ export const layerPostgres = Layer.effect(
       } satisfies SecretMetadata;
     });
 
-    const resolveSecretPlaintext = Effect.fn("PolicyControlPlane.resolveSecretPlaintext")(
-      function* (input: {
-        readonly orgId: string;
-        readonly userId?: string | null;
-        readonly name: string;
-      }) {
-        const scopeUser = normalizeUserId(input.userId);
-        const rows = yield* db
-          .select()
-          .from(scopedSecrets)
-          .where(
-            and(
-              eq(scopedSecrets.orgId, input.orgId),
-              eq(scopedSecrets.userId, scopeUser),
-              eq(scopedSecrets.name, input.name),
-            ),
-          )
-          .limit(1)
-          .pipe(Effect.mapError(queryErr("resolveSecretPlaintext")));
-        const row = rows[0];
-        if (row === undefined || row.kind !== "encrypted" || !row.ciphertext || !row.iv) {
-          return null;
-        }
-        return yield* decryptSecret({
-          kek,
-          ciphertext: row.ciphertext,
-          iv: row.iv,
-          aad: secretAad(input.orgId, scopeUser, input.name),
-        });
-      },
-    );
-
     const deleteSecret = Effect.fn("PolicyControlPlane.deleteSecret")(function* (input: {
       readonly orgId: string;
       readonly userId?: string | null;
@@ -624,7 +582,6 @@ export const layerPostgres = Layer.effect(
       getEffectiveConfig,
       listSecrets,
       putSecret,
-      resolveSecretPlaintext,
       deleteSecret,
       listAuditLog,
     });
@@ -783,19 +740,6 @@ export const layerMemory = Layer.effect(
         });
         return meta;
       }),
-      resolveSecretPlaintext: Effect.fn("PolicyControlPlane.memory.resolveSecretPlaintext")(
-        function* (input) {
-          const scopeUser = normalizeUserId(input.userId);
-          const entry = secrets.get(secretKey(input.orgId, scopeUser, input.name));
-          if (!entry || entry.kind !== "encrypted" || !entry.ciphertext || !entry.iv) return null;
-          return yield* decryptSecret({
-            kek,
-            ciphertext: entry.ciphertext,
-            iv: entry.iv,
-            aad: secretAad(input.orgId, scopeUser, input.name),
-          });
-        },
-      ),
       deleteSecret: Effect.fn("PolicyControlPlane.memory.deleteSecret")(function* (input) {
         const scopeUser = normalizeUserId(input.userId);
         const removed = secrets.delete(secretKey(input.orgId, scopeUser, input.name));
