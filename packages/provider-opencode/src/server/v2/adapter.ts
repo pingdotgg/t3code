@@ -534,6 +534,10 @@ const sessionRules = (
     resource: name,
     effect: "deny",
   })),
+  // T3 threads run OpenCode headless, so the OpenCode desktop browser can never
+  // attach. Denying it last removes its tools and the Browser skill that points
+  // at them, instead of leaving agents to pick a namespace whose calls all fail.
+  rule("browser", "deny"),
 ];
 
 const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<Rule>) =>
