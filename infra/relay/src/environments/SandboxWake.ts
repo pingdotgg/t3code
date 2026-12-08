@@ -1,4 +1,5 @@
 import { makeEnvironmentHttpApiClient } from "@t3tools/client-runtime/rpc";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -78,8 +79,10 @@ export interface SandboxWakeOperations<R> {
  * its one restart. A stopped sandbox reboots in about 4 s and its server listens about 10 s later.
  */
 export const SERVER_ANSWER_TIMEOUT = Duration.seconds(30);
-const SERVER_PROBE_INTERVAL = Duration.seconds(1);
+const SERVER_PROBE_INTERVAL = Duration.millis(250);
 const SERVER_PROBE_TIMEOUT = Duration.seconds(5);
+// A client's retry often lands just after the wake it was waiting on. Far below the idle pause.
+const READY_KEPT = Duration.seconds(10);
 
 const STARTING: SandboxReadiness = { status: "starting" };
 const READY: SandboxReadiness = { status: "ready" };
@@ -91,6 +94,7 @@ const failed = (reason: "wake_failed" | "timed_out"): SandboxReadiness => ({
 /** One account's wakes. A Durable Object per account holds it, so concurrent calls share a wake. */
 export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
   let inflight: Deferred.Deferred<SandboxReadiness> | undefined;
+  let readyUntilMillis = 0;
 
   const untilServerAnswers = (target: SandboxWakeTarget) =>
     operations.serverAnswers(target).pipe(
@@ -124,39 +128,47 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     return (yield* untilServerAnswers(target)) ? yield* answered : failed("timed_out");
   });
 
-  const awaitReady = (target: SandboxWakeTarget, wait: Duration.Duration) =>
-    Effect.suspend(() => {
-      const joined = inflight;
-      if (joined !== undefined) return Effect.succeed(joined);
-      const started = Deferred.makeUnsafe<SandboxReadiness>();
-      inflight = started;
-      // Cleared before the result is published, so a call after it starts a fresh wake.
-      const release = Effect.sync(() => {
-        if (inflight === started) inflight = undefined;
-      });
-      return operations
-        .background(
-          wake(target).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logError("Sandbox wake crashed", { cause }).pipe(
-                Effect.as(failed("wake_failed")),
-              ),
-            ),
-            Effect.tap(() => release),
-            Effect.flatMap((readiness) => Deferred.succeed(started, readiness)),
-            Effect.ensuring(release),
-            Effect.asVoid,
-          ),
-        )
-        .pipe(Effect.as(started));
-    }).pipe(
-      Effect.flatMap((deferred) =>
-        Deferred.await(deferred).pipe(
-          Effect.timeoutOption(wait),
-          Effect.map(Option.getOrElse(() => STARTING)),
+  const startWake = Effect.fnUntraced(function* (target: SandboxWakeTarget) {
+    const started = Deferred.makeUnsafe<SandboxReadiness>();
+    inflight = started;
+    // Cleared before the result is published, so a call after it starts a fresh wake.
+    const release = Effect.sync(() => {
+      if (inflight === started) inflight = undefined;
+    });
+    yield* operations.background(
+      wake(target).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError("Sandbox wake crashed", { cause }).pipe(Effect.as(failed("wake_failed"))),
         ),
+        Effect.tap((readiness) =>
+          readiness.status === "ready"
+            ? Clock.currentTimeMillis.pipe(
+                Effect.map((now) => {
+                  readyUntilMillis = now + Duration.toMillis(READY_KEPT);
+                }),
+              )
+            : Effect.void,
+        ),
+        Effect.tap(() => release),
+        Effect.flatMap((readiness) => Deferred.succeed(started, readiness)),
+        Effect.ensuring(release),
+        Effect.asVoid,
       ),
     );
+    return started;
+  });
+
+  const awaitReady = Effect.fnUntraced(function* (
+    target: SandboxWakeTarget,
+    wait: Duration.Duration,
+  ) {
+    if ((yield* Clock.currentTimeMillis) < readyUntilMillis) return READY;
+    const wakeResult = inflight ?? (yield* startWake(target));
+    return yield* Deferred.await(wakeResult).pipe(
+      Effect.timeoutOption(wait),
+      Effect.map(Option.getOrElse(() => STARTING)),
+    );
+  });
 
   return { awaitReady };
 };

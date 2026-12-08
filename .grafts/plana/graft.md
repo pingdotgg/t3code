@@ -96,7 +96,15 @@ directory with `vp test run <file>`.
   ready without minting"),
   `infra/relay/src/environments/EnvironmentWakeClient.test.ts`,
   `infra/relay/src/http/Api.test.ts` ("answers ready for a linked sandbox only once its server
-  answers"), `packages/client-runtime/src/relay/managedRelay.test.ts`.
+  answers"), `packages/client-runtime/src/relay/managedRelay.test.ts`. The Durable Object
+  probes every 250 ms and remembers a ready sandbox for 10 s, so a client's retry right after a
+  wake answers at once. `SandboxWake.test.ts` ("concurrent calls for one account share one
+  Daytona wake").
+- **A resumed sandbox reconnects its tunnel at once.** A paused VM's tunnel connections are
+  dead when it resumes. The server notices the wall clock jump and restarts the relay client
+  with SIGKILL, because SIGTERM waits for connections that will never drain.
+  `apps/server/src/cloud/ManagedEndpointRuntime.test.ts` ("restarts the relay client as soon as
+  the host wakes from sleep").
 - **One sandbox per account, by name.** The wake Worker gets the account's sandbox with
   Daytona's `getOrCreate`, named after its environment id, so concurrent first-time ensures make
   one sandbox. A restart reboots it and waits through Daytona's transient `stopped` with the same

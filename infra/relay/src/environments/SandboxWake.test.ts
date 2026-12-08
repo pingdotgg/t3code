@@ -63,7 +63,11 @@ describe("SandboxWake.makeSandboxWaker", () => {
       expect(yield* Fiber.join(second)).toEqual({ status: "ready" });
       expect(sandbox.runs).toBe(1);
 
+      // A retry just after the wake finds it ready; a later call wakes the sandbox again.
       sandbox.runGate = undefined;
+      expect(yield* awaitReady(TARGET, LONG_WAIT)).toEqual({ status: "ready" });
+      expect(sandbox.runs).toBe(1);
+      yield* TestClock.adjust("10 seconds");
       expect(yield* awaitReady(TARGET, LONG_WAIT)).toEqual({ status: "ready" });
       expect(sandbox.runs).toBe(2);
     }),
@@ -120,6 +124,7 @@ describe("SandboxWake.makeSandboxWaker", () => {
         sandbox.serverUp = true;
         expect(yield* awaitReady(TARGET, LONG_WAIT)).toEqual({ status: "ready" });
         sandbox.serverUp = false;
+        yield* TestClock.adjust("10 seconds");
         const third = yield* Effect.forkChild(awaitReady(TARGET, LONG_WAIT));
         yield* TestClock.adjust(
           Duration.sum(SandboxWake.SERVER_ANSWER_TIMEOUT, SandboxWake.SERVER_ANSWER_TIMEOUT),
