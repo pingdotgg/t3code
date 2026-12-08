@@ -871,14 +871,18 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     const expiresAt = reported?.loginExpiresAt
       ? Option.getOrUndefined(DateTime.make(reported.loginExpiresAt))
       : undefined;
-    const reason =
-      expiresAt && DateTime.toEpochMillis(expiresAt) <= DateTime.toEpochMillis(now)
-        ? "Claude Code reported that the saved sign-in has passed its expiration date."
-        : reported?.loggedIn
-          ? "The Claude Code CLI reports a sign-in, but Claude Code could not use it when T3 Code initialized a session. The cause is unknown."
-          : reported?.authMethod === "none"
-            ? "Claude Code reported no sign-in on this host. It did not report why."
-            : "Claude Code reported no usable sign-in. The check could not tell whether the login is missing or expired.";
+    const expired = expiresAt && DateTime.toEpochMillis(expiresAt) <= DateTime.toEpochMillis(now);
+    const reason = expired
+      ? `Claude Code reported that the saved sign-in expired at ${DateTime.formatIso(expiresAt)}.`
+      : reported?.loggedIn
+        ? "The Claude Code CLI reports a sign-in, but Claude Code could not use it when T3 Code initialized a session. The cause is unknown."
+        : reported?.authMethod === "none"
+          ? "Claude Code reported no sign-in on this host. It did not report why."
+          : "Claude Code reported no usable sign-in. The check could not tell whether the login is missing or expired.";
+    const expiration =
+      expiresAt && !expired
+        ? ` Claude Code reports that the saved sign-in expires at ${DateTime.formatIso(expiresAt)}.`
+        : "";
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
@@ -892,7 +896,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         version: parsedVersion,
         status: "error",
         auth: { status: "unauthenticated" },
-        message: `${reason} ${yield* authRecovery}`,
+        message: `${reason}${expiration} ${yield* authRecovery}`,
       },
     });
   }

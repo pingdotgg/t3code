@@ -298,21 +298,20 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       stateDir,
       processEnv,
     );
-    // A probe holds the organization ID only if access was allowed, so a changed answer probes again.
     const invalidateCapabilities = Ref.set(lastGoodCapabilities, undefined).pipe(
       Effect.andThen(Cache.invalidateAll(capabilitiesProbeCache)),
     );
-    const resolveCapabilities = Effect.gen(function* () {
-      if (yield* FreshProviderCheck) yield* invalidateCapabilities;
-      return yield* usageAccess;
-    }).pipe(
+    // A probe holds the organization ID only if access was allowed, so a changed answer probes again.
+    const resolveCapabilities = usageAccess.pipe(
       Effect.flatMap((allowed) =>
         Cache.get(capabilitiesProbeCache, `${capabilitiesCacheKey}\0${allowed}`),
       ),
       Effect.map((result) => result.capabilities),
     );
 
-    const checkProvider = catalogService.refreshInBackground.pipe(
+    const checkProvider = FreshProviderCheck.pipe(
+      Effect.flatMap((fresh) => (fresh ? invalidateCapabilities : Effect.void)),
+      Effect.andThen(catalogService.refreshInBackground),
       Effect.andThen(
         modelCatalog.pipe(
           Effect.flatMap((catalog) =>

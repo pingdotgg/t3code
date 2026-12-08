@@ -7,10 +7,16 @@ if (requiredCwd && process.cwd() !== NodeFS.realpathSync(requiredCwd)) {
   process.exit(1);
 }
 if (process.argv.includes("--version")) {
+  const failVersion = process.env.T3_CLAUDE_VERSION_FAILURE_MARKER;
+  if (failVersion && NodeFS.existsSync(failVersion)) process.exit(1);
   process.stdout.write("claude 2.1.219\n");
   process.exit(0);
 }
 const loginMarker = process.env.T3_CLAUDE_LOGIN_MARKER;
+if (loginMarker && process.argv.includes("auth") && process.argv.includes("logout")) {
+  NodeFS.rmSync(loginMarker, { force: true });
+  process.exit(0);
+}
 const signedOut = loginMarker !== undefined && !NodeFS.existsSync(loginMarker);
 if (process.argv.includes("auth") && process.argv.includes("status")) {
   process.stdout.write(

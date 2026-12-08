@@ -737,6 +737,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     const path = yield* Path.Path;
     const fixtures = yield* makeTildeProviderFixtures();
     const recovered = path.join(fixtures.claudeHomePath, "recovered");
+    const versionFailure = path.join(fixtures.claudeHomePath, "version-failure");
     const instanceId = ProviderInstanceId.make("claude_cache");
     const { registry } = yield* makeProviderInstanceRegistry({
       drivers: [ClaudeDriver],
@@ -745,6 +746,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           driver: ProviderDriverKind.make("claudeAgent"),
           enabled: true,
           environment: [
+            { name: "T3_CLAUDE_VERSION_FAILURE_MARKER", value: versionFailure, sensitive: false },
             {
               name:
                 state === "signed-out" ? "T3_CLAUDE_LOGIN_MARKER" : "T3_CLAUDE_USAGE_FAILS_UNTIL",
@@ -764,9 +766,13 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     expect(instance).toBeDefined();
     return {
       refresh: instance!.snapshot.refresh,
+      getSnapshot: instance!.snapshot.getSnapshot,
+      logout: instance!.auth!.logout(Effect.void),
       recheck: instance!.snapshot.refresh.pipe(Effect.provideService(FreshProviderCheck, true)),
       recover: fs.writeFileString(recovered, ""),
       signOut: fs.remove(recovered),
+      failVersion: fs.writeFileString(versionFailure, ""),
+      restoreVersion: fs.remove(versionFailure),
     };
   });
 
@@ -815,6 +821,26 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(recovered).toMatchObject({ status: "ready", auth: { status: "authenticated" } });
       expect(recovered.message).not.toContain("Recheck authentication");
     }).pipe(Effect.provideService(HostProcess.Hostname, "Mac-Fixture"), Effect.provide(layerTest)),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "clears Claude's cached account when the sign-out refresh fails",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeClaudeCacheFixture("signed-out");
+        yield* fixture.recover;
+        expect((yield* fixture.refresh).auth.status).toBe("authenticated");
+
+        yield* fixture.failVersion;
+        yield* fixture.logout;
+        expect(yield* fixture.getSnapshot).toMatchObject({
+          status: "error",
+          auth: { status: "unknown" },
+        });
+
+        yield* fixture.restoreVersion;
+        expect((yield* fixture.refresh).auth.status).toBe("unauthenticated");
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect(

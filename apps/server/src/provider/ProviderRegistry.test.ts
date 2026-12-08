@@ -3270,11 +3270,16 @@ it.layer(
           authMethod: "claude.ai",
           loginExpiresAt: "1960-01-01T00:00:00.000Z",
         },
-        message: "passed its expiration date",
+        message: "expired at 1960-01-01T00:00:00.000Z",
       },
       {
-        cli: { loggedIn: true, authMethod: "claude.ai" },
-        message: "CLI reports a sign-in",
+        cli: {
+          loggedIn: true,
+          authMethod: "claude.ai",
+          loginExpiresAt: "2100-01-01T00:00:00.000Z",
+        },
+        message:
+          "The cause is unknown. Claude Code reports that the saved sign-in expires at 2100-01-01T00:00:00.000Z.",
       },
     ])("explains why Claude initialization sees no sign-in: $message", ({ cli, message }) =>
       Effect.gen(function* () {
