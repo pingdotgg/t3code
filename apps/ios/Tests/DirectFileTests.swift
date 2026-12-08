@@ -10,7 +10,7 @@ final class DirectFileTests: XCTestCase {
         let workspace = WorkspaceController(environment: environment)
         defer { workspace.stop() }
         let tools = ThreadTools(workspace: workspace)
-        let context = ThreadTools.Context(thread: "one", directory: "/project")
+        let context = ThreadTools.Context(target: .thread("one"), directory: "/project")
         func select(_ path: String, resume: Bool = false) -> FilesViewController {
             let files = FilesViewController(rpc: workspace.rpc, environment: environment, cwd: context.directory)
             files.open(path: path, line: 7, resumeEdit: resume)

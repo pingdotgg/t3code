@@ -156,11 +156,11 @@ final class SourceKeys: UIScrollView {
     @objc func update() {
         guard let container = superview, let editor else { return }
         let keyboard = container.keyboardLayoutGuide.layoutFrame
-        // On the cover, the guide can extend below the pane even with the keyboard closed.
-        // A hardware keyboard can also leave a short strip above the bottom edge.
-        let keyboardVisible = keyboard.height > 100 && keyboard.minY < container.safeAreaLayoutGuide.layoutFrame.maxY
-        let typing = editor.isEditable && editor.isFirstResponder && keyboardVisible
-        let canResume = editor.isEditable && !editor.isFirstResponder && !keyboardVisible
+        // A reattached cover pane can follow the top of the keyboard even
+        // while its guide reports no height. Focus owns the shortcut row.
+        let typing = editor.isEditable && editor.isFirstResponder
+        let otherKeyboard = keyboard.minY < container.safeAreaLayoutGuide.layoutFrame.maxY - 1
+        let canResume = editor.isEditable && !typing && !otherKeyboard
         // Settle the stack before the keyboard animates it onscreen. Otherwise
         // hidden keys slide through the buttons that replaced them.
         if editor.isEditable {

@@ -110,7 +110,7 @@ final class InspectorTests: XCTestCase {
         let workspace = WorkspaceController(environment: environment)
         defer { workspace.stop() }
         let nav = ThreadTools(workspace: workspace)
-        let context = ThreadTools.Context(thread: "one", directory: "/first")
+        let context = ThreadTools.Context(target: .thread("one"), directory: "/first")
         nav.select(.files, context: context, replacing: false) { UIViewController() }
         nav.pushViewController(UIViewController(), animated: false)
         let link = UIViewController()
@@ -118,7 +118,7 @@ final class InspectorTests: XCTestCase {
         XCTAssertEqual(nav.viewControllers, [link])
         nav.select(.changes, context: context, replacing: false) { UIViewController() }
         let next = UIViewController()
-        nav.select(.files, context: .init(thread: "one", directory: "/second"), replacing: false) { next }
+        nav.select(.files, context: .init(target: .thread("one"), directory: "/second"), replacing: false) { next }
         XCTAssertEqual(nav.viewControllers, [next])
     }
 }

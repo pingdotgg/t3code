@@ -30,11 +30,11 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     }
 
     struct Context: Equatable {
-        let thread: String?
+        let target: RecentChatID.Target
         let directory: String
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.thread == rhs.thread && lhs.directory.utf8.elementsEqual(rhs.directory.utf8)
+            lhs.target == rhs.target && lhs.directory.utf8.elementsEqual(rhs.directory.utf8)
         }
     }
 
@@ -67,8 +67,8 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     func promote(from draft: ChatController) {
         guard source === draft, let thread = draft.thread, thread.projectId == draft.project.id,
-              context == Context(thread: nil, directory: draft.cwd) else { return }
-        context = Context(thread: thread.id, directory: draft.cwd)
+              let context, case .draft = context.target, context.directory.utf8.elementsEqual(draft.cwd.utf8) else { return }
+        self.context = Context(target: .thread(thread.id), directory: draft.cwd)
         git?.promote(to: thread)
         updateButtons()
     }
@@ -111,10 +111,13 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         action == selected ? viewControllers : saved[action] ?? []
     }
 
-    var hasFileDraft: Bool {
-        [WorkspaceAction.files, .changes].contains { action in
-            stack(action).contains { ($0 as? SourceFileViewController)?.hasFileDraft == true }
+    var draftFilePath: String? {
+        for action in [WorkspaceAction.files, .changes] {
+            for case let file as SourceFileViewController in stack(action).reversed() where file.hasFileDraft {
+                return file.recentFilePath
+            }
         }
+        return nil
     }
 
     private static func startsVisit(_ page: UIViewController) -> Bool {
@@ -173,7 +176,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     func revealEditor(_ editor: SourceFileViewController, from chat: ChatController) -> Bool {
         guard source === chat, let workspace, workspace.chat === chat,
-              context == Context(thread: chat.threadID, directory: chat.cwd),
+              context == Context(target: .init(chat), directory: chat.cwd),
               let action = tool(containing: editor) else { return false }
         workspace.showTool(action, from: chat) { editor }
         return takeEditor(editor, from: self, action: action, replacingReader: false)
@@ -181,7 +184,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     func resumeEditor(path: String, from chat: ChatController) -> Bool {
         guard source === chat, let workspace, workspace.chat === chat,
-              context == Context(thread: chat.threadID, directory: chat.cwd) else { return false }
+              context == Context(target: .init(chat), directory: chat.cwd) else { return false }
         // Files and Changes can both own an editor. Reopening the draft loses its Undo stack.
         for action in Self.tools {
             guard let editor = stack(action).compactMap({ $0 as? SourceFileViewController })

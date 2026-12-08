@@ -108,6 +108,8 @@ final class ToolPane: UIViewController {
             tools.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tools.view.topAnchor.constraint(equalTo: view.topAnchor)
         ])
+        // Detaching the stack removes this constraint even when the tabs stay the same.
+        bottom?.isActive = true
         tools.didMove(toParent: self)
     }
 

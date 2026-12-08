@@ -102,8 +102,19 @@ extension WorkspaceController {
 
     var recentChatID: RecentChatID? {
         guard let chat else { return nil }
-        let target = chat.threadID.map(RecentChatID.Target.thread) ?? .draft(chat.draftID)
-        return RecentChatID(machine: environment.id, target: target)
+        return RecentChatID(machine: environment.id, target: .init(chat))
+    }
+
+    func recentDraft(_ id: String) -> SavedDraft? {
+        guard let draft = ComposerDrafts.readIfValid(id) else { return nil }
+        let tools = retainedTools.first { $0.context?.target == .draft(id) }
+        var file: String?
+        if let tools, let projectID = retainedProject(for: tools), let project = project(projectID),
+           tools.context == .init(target: .draft(id), directory: draft.workspace?["worktreePath"].string ?? project.workspaceRoot) {
+            file = tools.draftFilePath
+        }
+        guard draft.hasContent || draft.pendingSend != nil || file != nil else { return nil }
+        return SavedDraft.read(id, environmentID: environment.id, value: draft, file: file)
     }
 
     // The header lays out during streaming. Check the shell and tag filters only on demand.
@@ -120,7 +131,13 @@ extension WorkspaceController {
     private struct RecentChat {
         enum Content: Equatable {
             case thread(ThreadSummary)
-            case draft(SidebarDraft)
+            case draft(SidebarDraft, ObjectIdentifier?)
+
+            func matches(_ other: Self) -> Bool {
+                // A thread can update. A discarded draft slot can belong to another editor.
+                if case .thread = self, case .thread = other { return true }
+                return self == other
+            }
         }
 
         let id: RecentChatID
@@ -136,7 +153,7 @@ extension WorkspaceController {
         return project
     }
 
-    private func recentThreads(_ ids: [RecentChatID]) -> [RecentChat] {
+    private func recentThreads(_ ids: [RecentChatID], includeHidden: Bool = false) -> [RecentChat] {
         var rows: [RecentChatID: RecentChat] = [:]
         for (host, group) in Dictionary(grouping: ids, by: \.machine) {
             guard let machine = sessions?.machine(host), machine.receivedShell,
@@ -147,23 +164,23 @@ extension WorkspaceController {
                 switch id.target {
                 case .thread(let thread): wanted.insert(thread)
                 case .draft(let key):
-                    guard machine.sidebar.canDraft, let draft = id.draft,
-                          let preview = SavedDraft.read(key, environmentID: host, value: draft)?.preview,
-                          case .project(let projectID, _) = preview.target,
+                    guard machine.sidebar.canDraft, let draft = machine.recentDraft(key),
+                          case .project(let projectID, _) = draft.preview.target,
                           let project = machine.project(projectID), project.raw["archivedAt"] == .null,
                           shell.projects.contains(where: { $0.id == projectID && $0.raw["archivedAt"] == .null }) else { continue }
-                    let directory = draft.workspace?["worktreePath"].string ?? project.workspaceRoot
-                    rows[id] = RecentChat(id: id, content: .draft(preview), project: project,
-                                          context: .init(thread: nil, directory: directory))
+                    let context = ThreadTools.Context(target: id.target, directory: draft.worktreePath ?? project.workspaceRoot)
+                    let tools = machine.retainedTools.first { $0.context == context }
+                    rows[id] = RecentChat(id: id, content: .draft(draft.preview, tools.map(ObjectIdentifier.init)),
+                                          project: project, context: context)
                 }
             }
             guard !wanted.isEmpty else { continue }
             let matches = shell.threads.filter { wanted.contains($0.id) }
-            for thread in machine.sidebar.visibleThreads(matches) {
+            for thread in includeHidden ? matches : machine.sidebar.visibleThreads(matches) {
                 guard let project = machine.availableProject(for: thread, in: shell) else { continue }
                 let id = RecentChatID(machine: host, target: .thread(thread.id))
                 rows[id] = RecentChat(id: id, content: .thread(thread), project: project,
-                                      context: .init(thread: thread.id, directory: thread.worktreePath ?? project.workspaceRoot))
+                                      context: .init(target: id.target, directory: thread.worktreePath ?? project.workspaceRoot))
             }
         }
         return ids.compactMap { rows[$0] }
@@ -179,7 +196,7 @@ extension WorkspaceController {
             let offline = machine.sidebar.displayedShell.isCached
             let title: String, status: String?, draft: Bool, path: String?, symbol: String
             switch row.content {
-            case .draft(let preview):
+            case .draft(let preview, _):
                 title = preview.title
                 status = offline ? String(localized: "Offline") : nil
                 draft = true
@@ -189,7 +206,7 @@ extension WorkspaceController {
                 title = thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title
                 status = offline ? String(localized: "Offline") : thread.sidebarState(at: Date()).appearance.label
                 let tools = machine.retainedTools.first { $0.context == row.context }
-                draft = machine.sidebar.hasReplyDraft(thread.id) || tools?.hasFileDraft == true
+                draft = machine.sidebar.hasReplyDraft(thread.id) || tools?.draftFilePath != nil
                 let file = tools?.viewControllers.last { $0 is SourceFileViewController || $0 is FilesViewController }
                 path = (file as? SourceFileViewController)?.recentFilePath
                 symbol = tools?.selected?.label.symbol ?? "bubble.left"
@@ -219,30 +236,30 @@ extension WorkspaceController {
         // A menu can outlive a tag change, a disconnect or a move to another checkout.
         guard let sessions, sessions.active?.visibleWorkspace === self, sessions.recentThreads.contains(row.id) else { return }
         func current(in machine: WorkspaceController) -> RecentChat.Content? {
-            // A discarded local slot can be reused while its old menu is still open.
             guard let latest = machine.recentThreads([row.id]).first, latest.project.id == row.project.id,
-                  latest.context == row.context, row.context.thread != nil || latest.content == row.content else {
+                  latest.context == row.context, latest.content.matches(row.content) else {
                 machine.reportFailure(RPCError(String(localized: "This thread is no longer available.")))
                 return nil
             }
             return latest.content
         }
-        func show(_ content: RecentChat.Content, in machine: WorkspaceController) {
-            switch content {
-            case .thread(let thread): machine.open(thread)
-            case .draft(let preview):
-                // The clock can beat the debounced update to the sidebar's draft index.
-                ComposerDrafts.persist()
-                machine.openDraft(preview.id)
-            }
-        }
         guard let content = current(in: self) else { return }
-        if environment.id == row.id.machine { show(content, in: self) }
+        if environment.id == row.id.machine { showRecent(content) }
         else {
             sessions.select(row.id.machine) { machine in
                 guard sessions.active === machine, sessions.machine(row.id.machine) === machine else { return }
-                if let content = current(in: machine) { show(content, in: machine) }
+                if let content = current(in: machine) { machine.showRecent(content) }
             }
+        }
+    }
+
+    private func showRecent(_ content: RecentChat.Content) {
+        switch content {
+        case .thread(let thread): open(thread)
+        case .draft(let preview, _):
+            // The clock can beat the debounced update to the sidebar's draft index.
+            ComposerDrafts.persist()
+            openDraft(preview.id)
         }
     }
 
@@ -255,33 +272,43 @@ extension WorkspaceController {
     func offerEditorThread(_ editor: SourceFileViewController, from reader: SourceFileViewController) -> Bool {
         guard let source = reader.navigationController as? ThreadTools, let fileID = editor.editingFileID,
               let owner = retainedTools.first(where: { $0 !== source && $0.tool(containing: editor) != nil }),
-              let context = owner.context, let thread = context.thread,
+              let context = owner.context,
               let project = retainedProject(for: owner), reader.presentedViewController == nil else { return false }
-        func destination() -> ThreadSummary? {
-            let shell = sidebar.displayedShell
+        let id = RecentChatID(machine: environment.id, target: context.target)
+        func destination() -> RecentChat.Content? {
             guard sessions?.active?.visibleWorkspace === self, sessions?.machine(environment.id) === self, source.activeSource != nil,
                   source.topViewController === reader, reader.viewIfLoaded?.window != nil,
                   editor.editingFileID == fileID, owner.tool(containing: editor) != nil,
                   owner.viewIfLoaded?.window == nil, owner.presentedViewController == nil,
                   owner.context == context, retainedProject(for: owner) == project,
-                  let row = shell.threads.first(where: { $0.id == thread }),
-                  let current = availableProject(for: row, in: shell), current.id == project,
-                  context == .init(thread: thread, directory: row.worktreePath ?? current.workspaceRoot) else { return nil }
-            return row
+                  let row = recentThreads([id], includeHidden: true).first,
+                  row.context == context, row.project.id == project else { return nil }
+            return row.content
         }
         guard let row = destination() else { return false }
         // Tags filter discovery, but an existing editor can still return to its owner.
-        let title = row.title.isEmpty ? String(localized: "Untitled thread") : row.title
+        let title: String?
+        switch row {
+        case .thread(let thread):
+            title = sidebar.visibleThreads([thread]).isEmpty ? nil :
+                (thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title)
+        case .draft(let draft, _):
+            title = draft.title == editor.recentFilePath ? String(localized: "Draft") : draft.title
+        }
         let folder = context.directory.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? context.directory
-        let detail = [sidebar.visibleThreads([row]).isEmpty ? nil : title,
-                      "\(source.machineName(for: environment)) · \(folder)", editor.recentFilePath]
+        let detail = [title, "\(source.machineName(for: environment)) · \(folder)", editor.recentFilePath]
             .compactMap { $0 }.joined(separator: "\n")
         let alert = UIAlertController(title: String(localized: "This file is already open for editing."),
                                       message: detail, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(UIAlertAction(title: String(localized: "Open thread"), style: .default) { [weak alert] _ in
             let resume = {
-                guard let row = destination(), let chat = self.open(row), chat.threadTools === owner,
+                guard let current = destination(), current.matches(row) else {
+                    self.reportFailure(RPCError(String(localized: "This thread is no longer available.")))
+                    return
+                }
+                self.showRecent(current)
+                guard let chat = self.chat, chat.threadTools === owner,
                       owner.revealEditor(editor, from: chat) else {
                     self.reportFailure(RPCError(String(localized: "This thread is no longer available.")))
                     return

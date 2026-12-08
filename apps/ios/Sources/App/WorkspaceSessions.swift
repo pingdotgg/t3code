@@ -4,16 +4,14 @@ struct RecentChatID: Hashable {
     enum Target: Hashable {
         case thread(String)
         case draft(String)
+
+        @MainActor init(_ chat: ChatController) {
+            self = chat.threadID.map(Self.thread) ?? .draft(chat.draftID)
+        }
     }
 
     let machine: String
     let target: Target
-
-    @MainActor var draft: ComposerDraft? {
-        guard case .draft(let id) = target, let value = ComposerDrafts.readIfValid(id),
-              value.hasContent || value.pendingSend != nil else { return nil }
-        return value
-    }
 }
 
 /// A scene owns one connection and navigation stack per enabled machine.
@@ -134,13 +132,24 @@ final class WorkspaceSessions {
         recentThreads.removeAll()
     }
 
+    func finishDraft(_ id: String, sentTo thread: String? = nil) {
+        guard let index = recentThreads.firstIndex(where: { $0.target == .draft(id) }) else { return }
+        let draft = recentThreads.remove(at: index)
+        if let thread {
+            let next = RecentChatID(machine: draft.machine, target: .thread(thread))
+            if !recentThreads.contains(next) { recentThreads.insert(next, at: index) }
+        }
+        active?.visibleWorkspace.chat?.viewIfLoaded?.setNeedsLayout()
+    }
+
     func recordSelection(in workspace: WorkspaceController) {
         // Each machine restores its own chat, even when another machine is on screen.
         guard active?.visibleWorkspace === workspace, machine(workspace.environment.id) === workspace else { return }
         let id = workspace.recentChatID
         guard recentThreads.first != id else { return }
-        // A new chat starts empty. Check for a message when leaving it, including after its first send.
-        if let previous = recentThreads.first, case .draft = previous.target, previous.draft == nil {
+        // A new chat can have an edited file before it has a message.
+        if let previous = recentThreads.first, case .draft(let key) = previous.target,
+           machine(previous.machine)?.recentDraft(key) == nil {
             recentThreads.removeFirst()
         }
         guard let id else { return }

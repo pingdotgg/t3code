@@ -14,7 +14,7 @@ extension RPCClient.Status {
         switch self {
         case .connecting: String(localized: "Connecting…")
         case .connected: String(localized: "Connected")
-        case .disconnected(_, true): String(localized: "Check sign-in or pairing")
+        case .disconnected(_, .signIn): String(localized: "Check sign-in or pairing")
         case .disconnected, .closed: String(localized: "Disconnected")
         }
     }

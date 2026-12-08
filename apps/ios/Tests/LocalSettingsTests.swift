@@ -63,7 +63,7 @@ final class LocalSettingsTests: XCTestCase {
         let saved = environment("https://example.com:8443/private?ticket=hidden#hidden")
         XCTAssertEqual(saved.settingsOrigin, "https://example.com:8443/")
         XCTAssertNil(environment("https://user:password@example.com/").settingsOrigin)
-        let status = RPCClient.Status.disconnected("hidden", needsAccount: false)
+        let status = RPCClient.Status.disconnected("hidden", .error)
         XCTAssertFalse(status.settingsLabel.contains("hidden"))
     }
 
@@ -72,7 +72,7 @@ final class LocalSettingsTests: XCTestCase {
         let machine = SavedEnvironment(id: "private-id", name: "private-name",
                                        baseURL: URL(string: "https://private-host.example/?ticket=private-ticket")!,
                                        isCloud: true, permissions: ["orchestration:read"])
-        let disconnected = RPCClient.Status.disconnected("private-error", needsAccount: true)
+        let disconnected = RPCClient.Status.disconnected("private-error", .signIn)
         let report = DeviceReport(environment: machine, status: disconnected, previewBytes: nil)
         XCTAssertTrue(report.text.contains(disconnected.settingsLabel))
         XCTAssertTrue(report.text.contains("T3 Connect"))

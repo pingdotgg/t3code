@@ -10,7 +10,7 @@ final class FilesTests: XCTestCase {
         defer { UserDefaults.standard.removeObject(forKey: "fileReplacement/" + id) }
         let write: JSON = ["cwd": "/shared", "relativePath": "app/a", "contents": "replacement", "expectedContentSha256": "hash"]
         let repair: JSON = ["cwd": "/shared", "relativePath": "app/a", "repair": ["contents": "repair", "expectedBytesSha256": "hash"]]
-        let copy: JSON = ["cwd": "/shared", "relativePath": "b", "create": ["contents": "copy"]]
+        let copy: JSON = ["cwd": "/shared", "relativePath": "app/b", "create": ["contents": "copy"]]
         let once = FileEdits.Key(environment: machine, cwd: "/shared", path: "app/a")
         XCTAssertNoThrow(try FileEdits.checkWrite(write, environment: machine, savingOnce: once))
         XCTAssertThrowsError(try FileEdits.checkWrite(write, environment: machine))
@@ -18,12 +18,12 @@ final class FilesTests: XCTestCase {
         var otherFile = write
         otherFile["relativePath"] = "app/b"
         XCTAssertThrowsError(try FileEdits.checkWrite(otherFile, environment: machine, savingOnce: once))
-        XCTAssertNoThrow(try FileEdits.checkWrite(copy, environment: machine))
         FileEdits.allowReplacement(true, environment: machine, cwd: "/shared")
         XCTAssertNoThrow(try FileEdits.checkWrite(write, environment: machine))
         XCTAssertNoThrow(try FileEdits.checkWrite(repair, environment: machine))
         XCTAssertThrowsError(try FileEdits.checkWrite(write, environment: UUID().uuidString))
         FileEdits.allowReplacement(false, environment: machine, cwd: "/shared/app/")
+        XCTAssertNoThrow(try FileEdits.checkWrite(copy, environment: machine))
         XCTAssertThrowsError(try FileEdits.checkWrite(write, environment: machine))
         XCTAssertThrowsError(try FileEdits.checkWrite(repair, environment: machine))
         XCTAssertThrowsError(try FileEdits.checkWrite(write, environment: machine, savingOnce: once))

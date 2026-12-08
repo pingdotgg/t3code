@@ -11,8 +11,9 @@ struct RPCSubscription: Equatable, Sendable {
 }
 
 actor RPCClient {
+    enum DisconnectReason: Sendable { case reconnecting, signIn, error }
     enum Status: Equatable, Sendable {
-        case connecting, connected, disconnected(String, needsAccount: Bool), closed
+        case connecting, connected, disconnected(String, DisconnectReason), closed
     }
 
     private let environmentID: String
@@ -163,7 +164,7 @@ actor RPCClient {
 
     func wake() {
         guard status != .closed else { return }
-        if case .disconnected(_, true) = status { return }
+        if case .disconnected(_, .signIn) = status { return }
         if let socket {
             guard probe == nil else { return }
             lastFrame = .now
@@ -349,6 +350,7 @@ actor RPCClient {
     private func disconnected(_ error: Error) {
         // Never surface a URLSession error's userInfo. The failed URL can contain a socket ticket.
         let message: String
+        var reason = DisconnectReason.error
         switch error {
         case let error as EnvironmentAuthError: message = error.localizedDescription
         case let error as ConnectError: message = error.localizedDescription
@@ -357,21 +359,22 @@ actor RPCClient {
             .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot, .secureConnectionFailed,
             .appTransportSecurityRequiresSecureConnection].contains(error.code):
             message = URLError(error.code).localizedDescription
-        default: message = String(localized: "Reconnecting…")
+        default:
+            message = String(localized: "Reconnecting…")
+            reason = .reconnecting
         }
-        let needsAccount: Bool
         switch error {
         case ConnectError.signedOut, ConnectError.unavailable, EnvironmentAuthError.unauthorized,
              EnvironmentAuthError.approvalPending, EnvironmentAuthError.notPaired:
-            needsAccount = true
-        default: needsAccount = false
+            reason = .signIn
+        default: break
         }
-        status = .disconnected(message, needsAccount: needsAccount)
+        status = .disconnected(message, reason)
         for (id, request) in requests where !request.canResume {
             requests[id] = nil
             request.results.finish(throwing: RPCError(message))
         }
-        if needsAccount { return }
+        if reason == .signIn { return }
         if let authError = error as? EnvironmentAuthError {
             switch authError {
             case .differentEnvironment, .incompatibleServer: return

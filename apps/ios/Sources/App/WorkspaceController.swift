@@ -74,6 +74,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             ?? recentTools.first { $0.tools === tools }?.project
     }
 
+    func forgetDraft(_ id: String) {
+        recentTools.removeAll { $0.tools.context?.target == .draft(id) }
+        sessions?.finishDraft(id)
+    }
+
     var hiddenTool: WorkspaceAction? {
         if let columns { return columns.hiddenTool }
         return parkedTool?.source === chat ? parkedTool?.selected : nil
@@ -137,8 +142,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var pendingCompose = false
     var pendingThread: ThreadDestination?
     var projects: [Project] { snapshot.projects }
-    private var needsAccount = false
-    var requiresSignIn: Bool { needsAccount }
+    private var disconnectReason: RPCClient.DisconnectReason?
+    var requiresSignIn: Bool { disconnectReason == .signIn }
+    var isReconnecting: Bool { disconnectReason == .reconnecting }
     private var pendingProject: String?
     private var pendingPin: (id: String, key: String)?
     private var restoredSelection = false
@@ -325,7 +331,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             switch action {
             case .archive(let archive):
                 try await commands.setArchived(threadID: thread.id, archived: archive)
-                if archive { self?.recentTools.removeAll { $0.tools.context?.thread == thread.id } }
+                if archive { self?.recentTools.removeAll { $0.tools.context?.target == .thread(thread.id) } }
                 if archive, self?.chat?.threadID == thread.id { self?.showPlaceholder(); self?.recordSelection(nil) }
             case .pin(let value): try await self?.pin(thread, pinned: value)
             case .settle(let value): try await commands.setSettled(thread, settled: value)
@@ -440,14 +446,17 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             tools.reopenOnReturn = inspector === tools || parkedTool === tools
             parkedTool = nil
         }
-        // A draft can still be waiting for its first send. Leave it attached until it has a thread ID.
-        guard detached, !stopped, let thread = page.thread, thread.archivedAt == nil, tools.context?.thread == thread.id else { return }
-        recentTools.removeAll { $0.tools.context?.thread == thread.id }
+        let target = RecentChatID.Target(page)
+        guard detached, !stopped, page.thread?.archivedAt == nil,
+              tools.context == .init(target: target, directory: page.cwd) else { return }
+        if case .draft(let id) = target, recentDraft(id) == nil { return }
+        recentTools.removeAll { $0.tools.context?.target == target }
         recentTools.insert((page.project.id, tools), at: 0)
         if recentTools.count > 3 { recentTools.removeLast() }
         page.threadTools = nil
         page.git = nil
-        tools.source = nil
+        // A first send can complete after navigation. Keep its weak source for promotion.
+        if page.thread != nil { tools.source = nil }
     }
 
     func showChat(_ controller: ChatController, linked: Bool) {
@@ -459,13 +468,14 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             revealChat()
             return
         }
-        let previous = recentTools.firstIndex { $0.tools.context?.thread == controller.threadID }
+        let target = RecentChatID.Target(controller)
+        let previous = recentTools.firstIndex { $0.tools.context?.target == target }
             .map { recentTools.remove(at: $0) }
         // Linked pages below the destination stay on UIKit's Back stack and keep their own tools.
         var removing = !linked
         for page in openChats {
             if page === controller { removing = true; continue }
-            if let id = controller.threadID, page.threadID == id { continue }
+            if RecentChatID.Target(page) == target { continue }
             rememberTools(page, detached: removing)
         }
         closeInspector()
@@ -482,15 +492,16 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         showing(controller)
         if !linked || !visible { revealChat() }
         // showing() refreshes the project root. Check it before reattaching an editor or terminal.
-        if let previous, let thread = controller.thread, chat === controller, controller.threadTools == nil,
-           previous.tools.source == nil, previous.tools.viewIfLoaded?.window == nil, thread.archivedAt == nil,
-           previous.project == thread.projectId, previous.project == controller.project.id,
+        if previous != nil, controller.thread == nil { controller.loadViewIfNeeded() }
+        if let previous, chat === controller, controller.threadTools == nil,
+           previous.tools.viewIfLoaded?.window == nil, controller.thread?.archivedAt == nil,
+           previous.project == controller.project.id, controller.thread == nil || controller.thread?.projectId == previous.project,
            controller.project.raw["archivedAt"] == .null,
-           previous.tools.context == .init(thread: thread.id, directory: controller.cwd) {
+           previous.tools.context == .init(target: target, directory: controller.cwd) {
             previous.tools.source = controller
             controller.threadTools = previous.tools
             controller.git = previous.tools.git
-            controller.git?.isRunning = thread.isRunning
+            controller.git?.isRunning = controller.thread?.isRunning == true
             parkReturningTools(controller)
         }
         if canShowInspector, !linked, let parkedTool, parkedTool.source === controller {
@@ -516,7 +527,12 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         recordSelection(controller.threadID)
     }
 
-    func selectCreated(_ id: String, from controller: ChatController) {
+    func selectCreated(_ id: String, replacing draftID: String, from controller: ChatController) {
+        guard !stopped else { return }
+        sessions?.finishDraft(draftID, sentTo: id)
+        if controller.threadTools == nil, let index = recentTools.firstIndex(where: { $0.tools.source === controller }) {
+            controller.threadTools = recentTools.remove(at: index).tools
+        }
         controller.threadTools?.promote(from: controller)
         if chat === controller { recordSelection(id) }
         else if !openChats.contains(controller) { rememberTools(controller) }
@@ -579,7 +595,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let nav = source.threadTools ?? ThreadTools(workspace: self)
         source.threadTools = nav
         nav.source = source
-        nav.select(action, context: .init(thread: source.threadID, directory: source.cwd), replacing: replacing, make: make)
+        nav.select(action, context: .init(target: .init(source), directory: source.cwd), replacing: replacing, make: make)
         presentInspector(nav)
     }
 
@@ -680,7 +696,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             Task { [weak self, rpc] in
                 for await status in await rpc.statusUpdates() {
                     guard !Task.isCancelled, let self else { return }
-                    needsAccount = false
+                    disconnectReason = nil
                     switch status {
                     case .connected:
                         let current = await rpc.connectedSocketID
@@ -688,9 +704,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                         socketID = current
                         transportError = nil
                     case .connecting: socketID = nil; transportError = String(localized: "Connecting…")
-                    case .disconnected(let message, let signIn):
+                    case .disconnected(let message, let reason):
                         socketID = nil
-                        needsAccount = signIn
+                        disconnectReason = reason
                         transportError = message
                     case .closed: return
                     }
@@ -818,7 +834,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var showingCache: Bool { snapshot.isCached }
 
     func retry() {
-        if needsAccount { onReconnect?(); return }
+        if requiresSignIn { onReconnect?(); return }
         wake()
         if shellError != nil || catalogError != nil { subscribe(); updateStatus() }
         chat?.retryIfNeeded()

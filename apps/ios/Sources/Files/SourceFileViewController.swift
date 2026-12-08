@@ -1339,10 +1339,18 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func placeEditorAction(_ button: UIBarButtonItem) {
-        // Two actions beside the cover clock push the filename into More.
-        let cover = (navigationController as? ThreadTools)?.source?.workspace?.hasHinge == true
-            && (view.window?.bounds.width ?? view.bounds.width) < 600
-        let showDone = !cover && (button === saveButton || button === copiesButton)
+        // Both the cover and a narrow inner pane share the bar with the clock.
+        let sharesBar = (navigationController as? ThreadTools)?.source?.workspace?.hasHinge == true
+            && view.bounds.width < 560
+        if button === saveButton {
+            let cover = sharesBar && (view.window?.bounds.width ?? view.bounds.width) < 600
+            let useIcon = cover && policy != .ask && policy != .replace
+            if (saveButton.image != nil) != useIcon {
+                saveButton.image = useIcon ? UIImage(systemName: "plus.square.on.square") : nil
+            }
+            saveButton.accessibilityLabel = saveButton.title
+        }
+        let showDone = !sharesBar && (button === saveButton || button === copiesButton)
         let pinned = navigationItem.pinnedTrailingGroup?.barButtonItems
         if pinned?.last !== button || pinned?.count != (showDone ? 2 : 1) {
             if showDone {

@@ -137,6 +137,7 @@ struct SidebarDraft: Equatable, Sendable {
 @MainActor struct SavedDraft {
     let preview: SidebarDraft
     private let draft: ComposerDraft
+    var worktreePath: String? { draft.workspace?["worktreePath"].string }
 
     var pending: Bool { draft.pendingSend != nil }
     var canCopy: Bool { !pending && draft.hasContent }
@@ -165,9 +166,10 @@ struct SidebarDraft: Equatable, Sendable {
         }
     }
 
-    static func read(_ id: String, environmentID: String, value: ComposerDraft? = nil) -> Self? {
+    static func read(_ id: String, environmentID: String, value: ComposerDraft? = nil, file: String? = nil) -> Self? {
         let prefix = environmentID + "/"
-        guard id.hasPrefix(prefix), let draft = value ?? ComposerDrafts.readIfValid(id), !draft.untouched else { return nil }
+        guard id.hasPrefix(prefix), let draft = value ?? ComposerDrafts.readIfValid(id),
+              file != nil || !draft.untouched else { return nil }
         let path = id.dropFirst(prefix.count)
         let target: SidebarDraft.Target
         if path.hasPrefix("new/") {
@@ -184,7 +186,7 @@ struct SidebarDraft: Equatable, Sendable {
         let message = draft.hasContent ? draft.message : draft.pendingSend?.message ?? draft.message
         let text = message.text.prefix(120).trimmingCharacters(in: .whitespacesAndNewlines)
         let checkout = draft.workspace.map(NewWorkspacePicker.title(for:))
-        let fallback = message.attachments.first?.name ?? draft.choice?.model ?? checkout ?? String(localized: "Draft")
+        let fallback = message.attachments.first?.name ?? file ?? draft.choice?.model ?? checkout ?? String(localized: "Draft")
         let title = text.isEmpty ? fallback : text
         return Self(preview: SidebarDraft(id: id, target: target, title: title,
                                           checkout: checkout == title ? nil : checkout), draft: draft)
@@ -205,7 +207,7 @@ struct SidebarDraft: Equatable, Sendable {
             throw ComposerProblem("This item is no longer available.")
         }
         let environment = target.environment.id
-        let key = Self.start(environmentID: environment, projectID: projectID, open: target.openDraftIDs)
+        let key = Self.start(environmentID: environment, projectID: projectID, open: target.reservedDraftIDs)
         let id = environment + "/" + (key ?? "new/" + projectID)
         ComposerDrafts.save(copy, for: id)
         ComposerDrafts.persist()
@@ -264,6 +266,14 @@ extension WorkspaceController {
         ComposerViewController.openDraftIDs.union(openChats.map(\.draftID))
     }
 
+    // An inactive editor can own an otherwise empty slot. A fresh chat must not reuse it.
+    fileprivate var reservedDraftIDs: Set<String> {
+        openDraftIDs.union(retainedTools.compactMap {
+            guard case .draft(let id) = $0.context?.target else { return nil }
+            return id
+        })
+    }
+
     func draftProject(_ id: String) -> Project? {
         guard sidebar.canDraft, let project = project(id),
               project.allowsDraft(offline: !sidebar.canWrite, scratchRoot: sidebar.scratchWorkspaceRoot) else { return nil }
@@ -279,12 +289,13 @@ extension WorkspaceController {
         cancelOpening()
         let next = ChatController(workspace: self, project: project, thread: nil)
         next.newDraftKey = SavedDraft.start(environmentID: environment.id, projectID: project.id,
-                                           checkout: checkout, open: openDraftIDs)
+                                           checkout: checkout, open: reservedDraftIDs)
         showChat(next, linked: false)
     }
 
     func draftRoute(_ id: String) -> SidebarDraft.Route? {
-        guard sidebar.canDraft, let preview = sidebar.drafts.first(where: { $0.id == id }) else { return nil }
+        guard sidebar.canDraft,
+              let preview = sidebar.drafts.first(where: { $0.id == id }) ?? recentDraft(id)?.preview else { return nil }
         return SidebarDraft.routes([preview], shell: sidebar.displayedShell, tags: sidebar.tagVisibility).first?.route
     }
 
@@ -296,7 +307,8 @@ extension WorkspaceController {
         case .project(let selected, let key):
             let existing = openChats.first { $0.draftID == id && $0.threadID == nil }
             guard let project = project(selected.id), project.raw["archivedAt"] == .null,
-                  existing != nil || SavedDraft.read(id, environmentID: environment.id) != nil else { return fail(unavailable) }
+                  existing != nil || SavedDraft.read(id, environmentID: environment.id) != nil || recentDraft(id) != nil
+            else { return fail(unavailable) }
             cancelOpening()
             let page = existing ?? ChatController(workspace: self, project: project, thread: nil)
             page.newDraftKey = key
@@ -351,6 +363,7 @@ extension SavedDraft {
                 presenter?.reportFailure(ComposerProblem("Couldn’t discard this draft."))
                 return
             }
+            workspace.forgetDraft(preview.id)
             completion()
         })
         presenter.frontController.present(alert, animated: true)

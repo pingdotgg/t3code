@@ -304,7 +304,8 @@ final class ChatController: UIViewController {
         if filesButton.isSelected != open { filesButton.isSelected = open }
         let closeVisit = workspace?.isMainRoot(self) == true ? visitReturnButton : nil
         var leading = [closeVisit ?? (workspace?.hasInspector == true ? showList : nil)].compactMap { $0 }
-        if workspace?.hasThreadHistory == true { leading.append(previousThread) }
+        // On the cover, Recents is the first item in the title menu.
+        if !cover, workspace?.hasThreadHistory == true { leading.append(previousThread) }
         if (navigationItem.leftBarButtonItems ?? []) != leading {
             navigationItem.leftItemsSupplementBackButton = closeVisit == nil
             navigationItem.leftBarButtonItems = leading
@@ -549,10 +550,11 @@ final class ChatController: UIViewController {
             guard selectedWorkspace == attempt.workspace else {
                 throw ComposerProblem("The previous message was sent. Check the new workspace before sending again.")
             }
+            let previousDraftID = draftID
             thread = created
             composer.promoteDraft(to: draftID)
             linkReviewAfterSend(attempt.message.text)
-            workspace?.selectCreated(created.id, from: self)
+            workspace?.selectCreated(created.id, replacing: previousDraftID, from: self)
             updateHeading()
             refreshComposer()
             if viewIfLoaded?.window != nil { subscribeIfNeeded() }
@@ -764,7 +766,7 @@ final class ChatController: UIViewController {
         goal.update()
         updateBarButtons()
         var message = bannerMessage
-        if streamError == nil, message == String(localized: "Reconnecting…") {
+        if streamError == nil, workspace?.isReconnecting == true {
             message = String(localized: "Reconnecting… Retry now")
         }
         guard (banner.isHidden ? nil : banner.configuration?.title) != message else { return }

@@ -64,6 +64,10 @@ extension TimelineItem {
             kind = .tool
             title = title ?? String(localized: "Checkpoint")
             text = (row["files"].array ?? []).compactMap { $0["path"].string }.joined(separator: "\n")
+        case "run_interrupt_result":
+            kind = .system
+            text = row["message"].string ?? ""
+            title = text.isEmpty ? title ?? String(localized: "Interrupted") : nil
         case "error":
             kind = .system
             title = title ?? String(localized: "Error")

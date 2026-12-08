@@ -35,7 +35,11 @@ final class TerminalKeyboard: UITextField, UITextFieldDelegate {
 
     func textFieldDidBeginEditing(_ textField: UITextField) {
         reset()
-        keys.isHidden = false
+        // Expand the prepared rows before the keyboard animates the stack upward.
+        UIView.performWithoutAnimation {
+            keys.isHidden = false
+            keys.superview?.layoutIfNeeded()
+        }
     }
 
     func textFieldDidEndEditing(_ textField: UITextField) {
@@ -130,7 +134,7 @@ final class TerminalKeyboard: UITextField, UITextFieldDelegate {
     private var toolKeys: (tools: UIButton, thread: UIButton, shortcuts: [(WorkspaceAction, UIButton)], keys: [UIView])?
 
     func fitKeys(width: CGFloat, page: UIViewController) {
-        guard !keys.isHidden, let nav = page.navigationController as? ThreadTools else { return }
+        guard width > 0, let nav = page.navigationController as? ThreadTools else { return }
         if toolKeys == nil {
             let current = { [weak page] in page }
             let buttons = ThreadTools.keyboardButtons("terminal", page: current)
