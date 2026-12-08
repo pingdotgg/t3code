@@ -654,6 +654,7 @@ export function ThreadLinkBadge({
   Icon,
   toneClassName,
   text,
+  capText = true,
   side = "top",
   children,
 }: {
@@ -661,6 +662,8 @@ export function ThreadLinkBadge({
   Icon: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
   toneClassName: string;
   text: string | number;
+  /** Issue keys show in full; they are what tells neighbouring issues apart. */
+  capText?: boolean | undefined;
   side?: ThreadLinkBadgeSide | undefined;
   children: ReactNode;
 }) {
@@ -681,7 +684,7 @@ export function ThreadLinkBadge({
     >
       <span className={cn("contents font-normal text-xs tabular-nums", toneClassName)}>
         <Icon aria-hidden className="size-3 shrink-0" />
-        <span className="max-w-16 truncate">{text}</span>
+        <span className={cn("truncate", capText && "max-w-16")}>{text}</span>
       </span>
     </SharedTooltipTrigger>
   );
