@@ -82,7 +82,7 @@ export interface AppBarProps {
   /** Android: replaces the title text, such as the brand title. iOS ignores it. */
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
-  /** Android: draws the subtitle in the accent color. The iOS system header has no subtitle color. */
+  /** Draws the subtitle in the accent color. */
   readonly subtitleAccent?: boolean;
   readonly actions?: ReadonlyArray<AppBarAction>;
   /**

@@ -110,6 +110,11 @@ interface SteadyShell {
    * that died or stalled in the background reads live until it is replaced.
    */
   readonly unconfirmed: boolean;
+  /**
+   * Not ready since the app came back: no probe answer and no fresh rows yet. Unlike
+   * `unconfirmed`, it stays set while a socket that missed its probe is replaced.
+   */
+  readonly stale: boolean;
   /** The `rowActions` count when the rows last showed while live. */
   readonly rowActions: number;
   /** The input's `confirmedResumes` at the last step. */
@@ -148,6 +153,7 @@ function sameShell(a: SteadyShell, b: SteadyShell): boolean {
     a.mode === b.mode &&
     a.caughtUp === b.caughtUp &&
     a.unconfirmed === b.unconfirmed &&
+    a.stale === b.stale &&
     a.rowActions === b.rowActions &&
     a.confirmedResumes === b.confirmedResumes
   );
@@ -308,7 +314,13 @@ export function stepSteadyShells(
       owed ||= mode === "waiting" && catchingUp(input, releaseBy);
       put(
         input.environmentId,
-        show(input, { mode, caughtUp: false, unconfirmed: false, rowActions: input.rowActions }),
+        show(input, {
+          mode,
+          caughtUp: false,
+          unconfirmed: false,
+          stale: false,
+          rowActions: input.rowActions,
+        }),
       );
       continue;
     }
@@ -322,6 +334,9 @@ export function stepSteadyShells(
     const live = input.status === "live" && !unconfirmed;
     const caughtUp = input.status === "synchronizing" && (current.caughtUp || newSnapshot);
     const isReady = live || caughtUp;
+    // Rows from before the resume stay in doubt until the socket answers or fresh rows come,
+    // even while the connection drops and is replaced. Whether to show it is checked elsewhere.
+    const stale = !isReady && (resumed || current.stale);
     // Replayed events are complete only when the environment is live or a server snapshot came.
     const complete = input.status !== "synchronizing" || caughtUp;
     // Without new server data the change is local (cached links, rows loaded on demand), and
@@ -341,11 +356,11 @@ export function stepSteadyShells(
     let next: SteadyShell;
     if (userActed) {
       if (live) mode = "following";
-      next = show(input, { mode, caughtUp, unconfirmed, rowActions });
+      next = show(input, { mode, caughtUp, unconfirmed, stale, rowActions });
     } else if (late && !local && signals.onScreen) {
       next = show(
         input,
-        { mode, caughtUp, unconfirmed, rowActions },
+        { mode, caughtUp, unconfirmed, stale, rowActions },
         holdChangedRows(current.shown, input.snapshot),
       );
     } else if (local || (mode === "following" && live)) {
@@ -355,12 +370,12 @@ export function stepSteadyShells(
           : current.held.source === input.snapshot
             ? { shown: current.shown, held: current.held }
             : showHeldRows(current.held.threads, input.snapshot);
-      next = show(input, { mode, caughtUp, unconfirmed, rowActions }, view);
+      next = show(input, { mode, caughtUp, unconfirmed, stale, rowActions }, view);
       // Held rows show with the next update, such as the one after a resume.
       waitingRows ||= mode === "waiting" && next.held !== null;
     } else if (!signals.onScreen && complete) {
       mode = isReady ? "following" : "waiting";
-      next = show(input, { mode, caughtUp, unconfirmed, rowActions });
+      next = show(input, { mode, caughtUp, unconfirmed, stale, rowActions });
     } else {
       // This includes a following environment finishing a sync it already showed: it holds the
       // replayed events until it is live, like any other replay.
@@ -372,6 +387,7 @@ export function stepSteadyShells(
         mode,
         caughtUp,
         unconfirmed,
+        stale,
         confirmedResumes: input.confirmedResumes,
       };
     }
@@ -397,8 +413,8 @@ export function stepSteadyShells(
       const rowActions = input.status === "live" ? input.rowActions : shell.rowActions;
       if (shell.mode === "following") {
         if (shell.held !== null && input.status === "live") {
-          const { mode, caughtUp, unconfirmed } = shell;
-          put(input.environmentId, show(input, { mode, caughtUp, unconfirmed, rowActions }));
+          const { mode, caughtUp, unconfirmed, stale } = shell;
+          put(input.environmentId, show(input, { mode, caughtUp, unconfirmed, stale, rowActions }));
         }
         continue;
       }
@@ -407,7 +423,12 @@ export function stepSteadyShells(
       // Set once: a later update does not move the trailing one.
       if (mode === "parked") trailingAt = trailingBy ?? now + STEADY_SHELL_TRAILING_WINDOW_MS;
       // A socket that has still not shown it works stays unconfirmed, so it parks until it does.
-      const rest = { mode, caughtUp: shell.caughtUp, unconfirmed: shell.unconfirmed };
+      const rest = {
+        mode,
+        caughtUp: shell.caughtUp,
+        unconfirmed: shell.unconfirmed,
+        stale: shell.stale,
+      };
       const complete = isReady || input.status !== "synchronizing";
       put(
         input.environmentId,
@@ -447,13 +468,16 @@ function activeConnection(connection: SupervisorConnectionState, alwaysOn: boole
 }
 
 /**
- * The connection is checking in: connected, or on a first attempt. Retries after a failure are
- * not, so the reconnect and error statuses stay the only ones a failing machine shows.
+ * The connection is checking in: connected, or on its first attempt since it last worked, which
+ * includes replacing a socket that missed its probe. Later retries are not, so a machine that is
+ * down shows only the reconnect and error statuses.
  */
 function checkingIn(connection: SupervisorConnectionState): boolean {
   return (
     connection.phase === "connected" ||
-    (connection.phase === "connecting" && connection.lastFailure === null)
+    (connection.phase === "connecting" &&
+      connection.attempt <= 1 &&
+      connection.lastFailure?.reason !== "approval-pending")
   );
 }
 
@@ -585,7 +609,7 @@ export function createSteadyShellAtoms<E>(input: {
       }
       const status = get(input.shellStateAtom(environmentId)).status;
       if (
-        shell.unconfirmed ||
+        shell.stale ||
         (status === "synchronizing" && !shell.caughtUp) ||
         shell.shown !== get(input.snapshotAtom(environmentId))
       ) {
@@ -630,7 +654,8 @@ export function createSteadyShellAtoms<E>(input: {
     latestRequestsAtom,
     /**
      * The environments whose listed rows may be out of date while they check in: the socket has
-     * not answered since the app came back, a replay is not complete, or newer rows wait. Empty
+     * not answered since the app came back (including while a replacement for it connects), a
+     * replay is not complete, or newer rows wait. Empty
      * until that has lasted `SYNCING_SHOW_DELAY_MS`, so a quick resume shows nothing.
      */
     syncingEnvironmentIdsAtom,

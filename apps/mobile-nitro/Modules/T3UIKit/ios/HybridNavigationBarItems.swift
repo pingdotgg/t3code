@@ -1219,7 +1219,9 @@ private final class StatusTitleView: UIView {
 
   override var intrinsicContentSize: CGSize {
     let fitted = stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-    return CGSize(width: ceil(fitted.width), height: max(32, ceil(fitted.height)))
+    // 44pt where the bar has room, so the status is a full-size tap target; the label stays
+    // centered, and the 32pt minimum above still holds in compact bars.
+    return CGSize(width: ceil(fitted.width), height: max(44, ceil(fitted.height)))
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

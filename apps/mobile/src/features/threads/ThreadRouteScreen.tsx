@@ -1393,10 +1393,13 @@ function ThreadRouteContent(
     environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
   );
   const syncError = Option.isSome(selectedThreadDetailState.error);
-  // A thread this client is creating has nothing older to sync. One that reads live can still be
-  // behind while its socket has not answered since the app came back.
+  // A thread this client is creating has nothing older to sync, and cached messages only sync on
+  // a connected host. One that reads live can still be behind while its socket has not answered
+  // since the app came back.
   const threadSyncLabel =
-    creationState === null && connectionStatusLabel === null
+    creationState === null &&
+    connectionStatusLabel === null &&
+    (routeConnectionState === "connected" || contentPresentation.kind !== "ready" || syncError)
       ? threadSyncStatusLabel(
           environmentUnconfirmed && selectedThreadDetailState.status === "live"
             ? "synchronizing"

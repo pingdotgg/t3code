@@ -603,7 +603,7 @@ describe("createSteadyShellAtoms", () => {
     release();
   });
 
-  it("marks only a resumed environment whose socket has not answered as syncing, after a delay", () => {
+  it("marks a resumed environment syncing until it answers or reconnects, after a delay", () => {
     const catalog = Atom.make<EnvironmentCatalogState>({
       isReady: true,
       entries: new Map([
@@ -616,15 +616,16 @@ describe("createSteadyShellAtoms", () => {
       [B, snapshot(2)],
     ]);
     const connections = Atom.family((_: EnvironmentId) => Atom.make(connected));
+    const shellStates = Atom.family((_: EnvironmentId) =>
+      Atom.make<EnvironmentShellState>({ ...EMPTY_SHELL_STATE, status: "live" }),
+    );
     const foreground = Atom.make(0);
     const steady = createSteadyShellAtoms({
       catalogValueAtom: catalog,
       snapshotAtom: Atom.family((environmentId: EnvironmentId) =>
         Atom.make<OrchestrationV2ShellSnapshot | null>(cached.get(environmentId) ?? null),
       ),
-      shellStateAtom: Atom.family((_: EnvironmentId) =>
-        Atom.make<EnvironmentShellState>({ ...EMPTY_SHELL_STATE, status: "live" }),
-      ),
+      shellStateAtom: shellStates,
       rowActionsAtom: Atom.family((_: EnvironmentId) => Atom.make(0)),
       connectionStateAtom: connections,
       serverConfigValueAtom: Atom.family((_: EnvironmentId) => Atom.make(null)),
@@ -632,6 +633,7 @@ describe("createSteadyShellAtoms", () => {
     });
     const registry = AtomRegistry.make();
     const release = registry.mount(steady.syncingEnvironmentIdsAtom);
+    const syncing = () => [...registry.get(steady.syncingEnvironmentIdsAtom)];
     const answered = AsyncResult.success<SupervisorConnectionState>({
       ...AVAILABLE_CONNECTION_STATE,
       desired: true,
@@ -643,13 +645,34 @@ describe("createSteadyShellAtoms", () => {
     registry.set(foreground, 1);
     registry.set(connections(B), answered);
     expect(registry.get(steady.unconfirmedAtom(A))).toBe(true);
-    expect(registry.get(steady.syncingEnvironmentIdsAtom).size).toBe(0);
+    expect(registry.get(steady.unconfirmedAtom(B))).toBe(false);
+    expect(syncing()).toEqual([]);
     vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
-    expect([...registry.get(steady.syncingEnvironmentIdsAtom)]).toEqual([A]);
+    expect(syncing()).toEqual([A]);
 
-    registry.set(connections(A), answered);
-    expect(registry.get(steady.syncingEnvironmentIdsAtom).size).toBe(0);
-    expect(registry.get(steady.unconfirmedAtom(A))).toBe(false);
+    // A's probe times out and its replacement connects: the cached rows are still in doubt.
+    const timedOut = new ConnectionTransientError({ reason: "timeout", detail: "no answer" });
+    registry.set(
+      connections(A),
+      AsyncResult.success<SupervisorConnectionState>({
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        phase: "connecting",
+        attempt: 1,
+        lastFailure: timedOut,
+      }),
+    );
+    registry.set(shellStates(A), { ...EMPTY_SHELL_STATE, status: "cached" });
+    expect(syncing()).toEqual([A]);
+
+    // A machine that stays down falls back to the reconnect statuses.
+    registry.set(connections(A), AsyncResult.success(retry("backoff")));
+    expect(syncing()).toEqual([]);
+
+    // Fresh rows from the new socket end the doubt.
+    registry.set(connections(A), connected);
+    registry.set(shellStates(A), { ...EMPTY_SHELL_STATE, status: "live" });
+    expect(syncing()).toEqual([]);
     release();
   });
 });
