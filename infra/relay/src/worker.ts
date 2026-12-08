@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import * as Unify from "effect/Unify";
 import * as Etag from "effect/http/Etag";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpPlatform from "effect/http/HttpPlatform";
@@ -561,16 +562,29 @@ export const layer = Api.make(
     yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
       Effect.all(
         [
-          Effect.gen(function* () {
-            yield* (yield* DpopProofs.DpopProofReplay).pruneExpired;
-            yield* (yield* AgentActivityRows.AgentActivityRows).prune;
-            yield* (yield* DeliveryAttempts.DeliveryAttempts).pruneExpired;
-            yield* (yield* HostRequests.HostRequests).pruneExpired;
-            yield* (yield* LiveActivities.LiveActivities).clearExpiredAggregates;
-            yield* (yield* Devices.Devices).pruneTokenless;
-            yield* (yield* EnvironmentLinks.EnvironmentLinks).pruneRevoked;
-            yield* (yield* EnvironmentCredentials.EnvironmentCredentials).pruneRevoked;
-          }).pipe(
+          Effect.partition(
+            [
+              DpopProofs.DpopProofReplay.use((proofs) => proofs.pruneExpired),
+              AgentActivityRows.AgentActivityRows.use((rows) => rows.prune),
+              DeliveryAttempts.DeliveryAttempts.use((attempts) => attempts.pruneExpired),
+              HostRequests.HostRequests.use((requests) => requests.pruneExpired),
+              LiveActivities.LiveActivities.use((activities) => activities.clearExpiredAggregates),
+              Devices.Devices.use((devices) => devices.pruneTokenless),
+              EnvironmentLinks.EnvironmentLinks.use((links) => links.pruneRevoked),
+              EnvironmentCredentials.EnvironmentCredentials.use(
+                (credentials) => credentials.pruneRevoked,
+              ),
+            ],
+            (cleanup) => Unify.unify(cleanup),
+            { concurrency: "unbounded" },
+          ).pipe(
+            Effect.flatMap(([, failures]) =>
+              failures.length > 0
+                ? Effect.logWarning("Failed to prune expired relay state", {
+                    failures: failures.map((failure) => failure._tag),
+                  })
+                : Effect.void,
+            ),
             Effect.catchCause((cause) =>
               Cause.hasInterrupts(cause)
                 ? Effect.interrupt
