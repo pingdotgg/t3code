@@ -100,19 +100,23 @@ const readDesktopEntries = Effect.fn("NativeAppIconResolver.linux.readDesktopEnt
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const entries: DesktopEntry[] = [];
+  // The first launcher with a desktop-file ID shadows later ones, even a hidden one.
+  const seenIds = new Set<string>();
   for (const directory of directories) {
     const fileNames = yield* fileSystem
-      .readDirectory(directory)
+      .glob("**/*.desktop", { root: directory })
       .pipe(Effect.orElseSucceed((): string[] => []));
     for (const fileName of fileNames) {
-      if (!fileName.endsWith(".desktop")) continue;
+      const fileId = fileName.replaceAll("/", "-");
+      if (seenIds.has(fileId)) continue;
+      seenIds.add(fileId);
       const filePath = path.join(directory, fileName);
       const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
       if (info._tag === "None" || info.value.type !== "File") continue;
       if (info.value.size > MAX_DESKTOP_FILE_BYTES) continue;
       const contents = yield* fileSystem.readFileString(filePath).pipe(Effect.option);
       if (contents._tag === "None") continue;
-      const entry = parseDesktopEntry(contents.value, path.basename(fileName, ".desktop"));
+      const entry = parseDesktopEntry(contents.value, fileId.slice(0, -".desktop".length));
       if (entry) entries.push(entry);
     }
   }
