@@ -10724,6 +10724,7 @@
   "7f7d9cafe0ef59ce": "Tornar uma conversa normal",
   "25acf871e04fd9e1": ["Será movida para ", ["machine"], " quando este turno terminar"],
   "baf64071cc2e04c5": "Enviar uma mensagem a mantém aqui.",
+  "64e89360436e3b17": "As mensagens que você colocar na fila vão junto e são executadas lá.",
   "a7035bda0397843c": "Não foi possível cancelar a movimentação",
   "7741c39a6118bd1b": "Manter aqui",
   "9fc74d4e879282e0": ["Movendo para ", ["machine"], "…"],

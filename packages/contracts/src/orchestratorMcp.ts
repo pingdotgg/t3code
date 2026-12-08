@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
+import { ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "./chatAttachment.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -732,6 +733,22 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
+  /**
+   * The user's messages still queued there, in order; they run here as the thread's queue.
+   * Their attachments are uploads prepared here with t3_attachment_prepare_upload.
+   */
+  queuedMessages: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        text: Schema.String.check(Schema.isMaxLength(120_000)),
+        attachments: Schema.Array(ChatAttachment).check(
+          Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
+        ),
+      }),
+    ).check(Schema.isMaxLength(100)),
+  ),
+  /** Stop held the queue there, so the queued messages wait here until the user resumes them. */
+  queuedMessagesHeld: Schema.optional(Schema.Literal(true)),
   /** Auto machine selection placed the thread where it came from, so it stays Auto-placed here. */
   autoPlaced: Schema.optional(Schema.Boolean),
 });
