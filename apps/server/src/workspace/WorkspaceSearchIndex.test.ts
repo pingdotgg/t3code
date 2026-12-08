@@ -416,18 +416,38 @@ it.live("finds indexed whole-word hits past the line preview", () =>
         // The preview is cut right after these hits, and inside the é.
         `${" ".repeat(505)}needle\u00e9`,
         `${" ".repeat(506)}needle ${"x".repeat(100)}`,
+        // Rust's `\b` takes `²` for a boundary; the JS word check does not.
+        `${" ".repeat(600)}needle²`,
+        "needleé x",
       ].join("\n"),
     );
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
-    const search = (options: { wholeWord: boolean; useRegex: boolean }) =>
+    const search = (options: { query?: string; wholeWord: boolean; useRegex: boolean }) =>
       searchIndex
         .searchContents({ query: "needle", limit: 10, caseSensitive: true, ...options })
         .pipe(Effect.map((result) => result.matches.map((match) => match.lineNumber)));
 
-    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual([1, 2, 3, 4]);
+    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual([1, 2, 3, 4, 5, 6]);
     expect(yield* search({ wholeWord: true, useRegex: false })).toEqual([1, 4]);
     expect(yield* search({ wholeWord: true, useRegex: true })).toEqual([1, 4]);
+    // An empty alternative matches beside any space, which must not confirm a long line.
+    expect(yield* search({ query: "needle|^", wholeWord: true, useRegex: true })).toEqual([1, 4]);
+    expect(yield* search({ query: "ne+dle", wholeWord: true, useRegex: true })).toEqual([1, 4]);
+    // The shorter alternative must not hide the whole word that starts with it.
+    const alternatives = yield* searchIndex.searchContents({
+      query: "needle|needleé",
+      limit: 10,
+      caseSensitive: true,
+      wholeWord: true,
+      useRegex: true,
+    });
+    expect(alternatives.matches.map((match) => [match.lineNumber, match.matchRanges])).toEqual([
+      [1, []],
+      [3, []],
+      [4, [{ start: 506, end: 512 }]],
+      [6, [{ start: 0, end: 7 }]],
+    ]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
