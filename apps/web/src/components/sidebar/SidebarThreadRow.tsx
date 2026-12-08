@@ -255,8 +255,9 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
 // A clipped line ending in it keeps that much room past its right edge without moving its items.
 const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
 // A wrapped title grows its line downward, so the other items center on its first line, as they
-// do on a one-line title's h-5 line.
-const WRAPPED_TITLE_LINE_CLASS_NAME = "items-start *:min-h-5 *:content-center";
+// do on a one-line title's h-5 line. A translate keeps each item's own size.
+const WRAPPED_TITLE_LINE_CLASS_NAME =
+  "items-start [&>:not([data-row-title])]:translate-y-[calc(0.625rem-50%)]";
 
 function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
@@ -1292,6 +1293,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               ),
       )}
       dir={textDirection(thread.title)}
+      data-row-title
     >
       {thread.title}
       {isRegeneratingTitle ? (
