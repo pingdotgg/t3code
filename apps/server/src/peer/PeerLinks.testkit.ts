@@ -173,6 +173,8 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       auth,
       /** Its settings, as for turning its Linked environments beta off. */
       settings: Context.get(authContext, ServerSettings.ServerSettingsService),
+      /** Where its tools and upload route keep attachments. */
+      config: Context.get(authContext, ServerConfig.ServerConfig),
       descriptor,
       bearers,
       /** How often its descriptor was asked for, as a probe of whether it answers. */

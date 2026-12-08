@@ -191,6 +191,12 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     continuationPrompt: Schema.optional(Schema.String),
     /** When the user accepted, as ISO text; a message after it keeps the thread here. */
     acceptedAt: Schema.optional(Schema.String),
+    autoPlaced: Schema.optionalKey(Schema.Literal(true)),
+    /**
+     * The user's own move, not an agent's request: messages sent meanwhile go with the thread,
+     * and queued ones run there.
+     */
+    idle: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     state: Schema.Literal("departing"),
@@ -3807,6 +3813,8 @@ export const OrchestrationV2Command = Schema.Union([
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
+    /** Queues it held, as Stop leaves a queue, even when nothing runs. */
+    queueHeld: Schema.optional(Schema.Literal(true)),
     explicitQueue: Schema.optional(Schema.Literal(true)),
     delegatedCompletion: Schema.optional(
       Schema.Struct({
@@ -4124,10 +4132,9 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
   }),
   /**
-   * Sets where a thread is in a move to a linked environment, or clears it
-   * (`handoff: null`). Moving to `pending` or `departing` requires none in
-   * progress, and `departing` requires no live or queued run, so a turn and
-   * a move never overlap. `expected` is the state this transition is from.
+   * Sets or clears (`handoff: null`) a thread's move; `expected` is the state it is from.
+   * `pending` and `departing` require none in progress; `departing` requires no live run,
+   * and queued runs only for the user's own (`idle`) move, which takes them along.
    */
   Schema.Struct({
     type: Schema.Literal("thread.handoff.update"),

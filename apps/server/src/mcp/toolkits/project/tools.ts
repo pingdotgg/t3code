@@ -216,6 +216,8 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
     HandoffImport.HandoffImport,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,
+    ServerConfig.ServerConfig,
+    DocumentText.DocumentText,
   ],
 })
   .annotate(Tool.Destructive, true)

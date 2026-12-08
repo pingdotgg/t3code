@@ -106,7 +106,7 @@ Open a delegated task or thread link on a linked machine to follow it live (read
 
 ### Continue a thread on another machine
 
-A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle, and it arrives idle: nothing runs there until you send the next message.
+A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine, or pick the machine in the composer's machine picker. It arrives idle: nothing runs there until you send the next message. Picked while a turn runs, the move waits for that turn to end, the way a model change applies from the next turn; stop the turn to move sooner. Messages you queue meanwhile go with it, attachments included, and run there. If you stopped the turn, they arrive paused, as Stop leaves them, until you resume them there.
 
 You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. Once you accept, the agent finishes its reply, then the thread moves and picks up where it said it would. Sending a message before then cancels the move.
 

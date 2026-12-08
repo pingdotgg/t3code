@@ -194,7 +194,9 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
           : m(msg`Could not move to ${{ machine }}`);
   const detail =
     handoff.state === "pending"
-      ? m(msg("Sending a message keeps it here instead."))
+      ? handoff.idle === true
+        ? m(msg("Messages you queue go with it and run there."))
+        : m(msg("Sending a message keeps it here instead."))
       : handoff.state === "departed"
         ? m(msg("This copy is read-only."))
         : handoff.state === "failed"

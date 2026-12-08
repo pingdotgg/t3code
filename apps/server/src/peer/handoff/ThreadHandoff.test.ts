@@ -388,6 +388,7 @@ const makeLaptop = (
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
+      config: Context.get(core, ServerConfig.ServerConfig),
     };
   });
 
@@ -912,11 +913,6 @@ it.live(
           environmentId: box.environmentId,
           projectId: ProjectId.make("project:box"),
         });
-        // A move nobody asked for waits for the turn, and says so for a client that retries.
-        expect(yield* Effect.flip(moveByHand)).toMatchObject({
-          reason: "refused",
-          refusal: "busy",
-        });
         expect((yield* accept).state).toBe("pending");
         // A second move while this one is under way, as from another tab, is told it is moving.
         expect(yield* Effect.flip(moveByHand)).toMatchObject({
@@ -1063,4 +1059,109 @@ it.live(
         expect((yield* Ref.get(turns)).at(-1)?.text).toContain("SELF_HANDOFF_CONTINUE");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+/** A move picked mid-turn, with a message and its image queued before the turn ends or is stopped. */
+const moveMidTurn = (stop: boolean) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { root, laptopRepo, boxRepo } = yield* makeRepos;
+    const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+    const releases = yield* Queue.unbounded<void>();
+    const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+    yield* linkTo(a.links, b, "full-access");
+    yield* a.handoff.start_();
+    yield* createThread(a, laptopRepo);
+    const image = {
+      type: "image" as const,
+      id: "queued-image",
+      name: "failure.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    };
+    yield* fs.makeDirectory(a.config.attachmentsDir, { recursive: true });
+    yield* fs.writeFile(
+      path.join(a.config.attachmentsDir, "queued-image.png"),
+      new Uint8Array([1, 2, 3, 4]),
+    );
+    const send = (id: string, text: string, queue: boolean) =>
+      a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`command:send:${id}`),
+        threadId,
+        messageId: MessageId.make(`message:${id}`),
+        text,
+        attachments: queue ? [image] : [],
+        dispatchMode: queue ? { type: "queue_after_active" } : { type: "start_immediately" },
+      });
+    yield* send("working", "Fix the flaky login test.", false);
+    yield* until(a.orchestrator, threadId, (projection) =>
+      projection.runs.some((run) => run.status === "running"),
+    );
+
+    const move = yield* a.handoff.start({
+      threadId,
+      environmentId: box.environmentId,
+      projectId: ProjectId.make("project:box"),
+    });
+    expect(move).toMatchObject({ state: "pending", idle: true });
+    yield* send("queued", "QUEUED_THERE: now run the e2e suite.", true);
+    if (stop) {
+      yield* a.orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("command:stop"),
+        threadId,
+      });
+    }
+    yield* Queue.offer(releases, undefined);
+
+    const moved = (yield* until(
+      a.orchestrator,
+      threadId,
+      (projection) => projection.thread.handoff?.state === "departed",
+    )).thread.handoff;
+    if (moved?.state !== "departed") return yield* Effect.die("not departed");
+    const here = yield* a.orchestrator.getThreadProjection(threadId);
+    expect(here.runs.find((run) => run.userMessageId === "message:queued")?.status).toBe(
+      "cancelled",
+    );
+    const there = stop
+      ? yield* until(b.orchestrator, moved.threadId, (projection) =>
+          projection.runs.some((run) => run.status === "queued"),
+        )
+      : yield* idle(b.orchestrator, moved.threadId);
+    const carried = there.messages.filter((message) => message.text.includes("QUEUED_THERE"));
+    expect(carried).toHaveLength(1);
+    const [attachment] = carried[0]?.attachments ?? [];
+    expect(attachment).toMatchObject({ type: "image", name: "failure.png" });
+    expect(attachment?.id.startsWith("pending-")).toBe(false);
+    const bytes = yield* fs.readFile(path.join(b.config.attachmentsDir, `${attachment?.id}.png`));
+    expect([...bytes]).toEqual([1, 2, 3, 4]);
+    return { turns: yield* Ref.get(turns), there };
+  });
+
+it.live(
+  "the user's move mid-turn waits for the turn to end, and a message queued meanwhile runs there with its image",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { turns } = yield* moveMidTurn(false);
+        // It ran there once, as a turn of its own, and not again here.
+        expect(turns.at(-1)?.text).toContain("QUEUED_THERE");
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a queue stopped while its thread waits to move arrives held", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { turns, there } = yield* moveMidTurn(true);
+      expect(turns.some((turn) => turn.text.includes("QUEUED_THERE"))).toBe(false);
+      expect(there.runs).toMatchObject([{ status: "queued", queueHeld: true }]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );

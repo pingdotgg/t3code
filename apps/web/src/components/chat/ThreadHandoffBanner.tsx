@@ -147,7 +147,10 @@ export function useThreadHandoffBannerItem(
         variant: "info",
         icon,
         title: gt`Moving to ${{ machine }} when this turn ends`,
-        description: gt`Sending a message keeps it here instead.`,
+        description:
+          handoff.idle === true
+            ? gt`Messages you queue go with it and run there.`
+            : gt`Sending a message keeps it here instead.`,
         actions: (
           <Button
             size="xs"
