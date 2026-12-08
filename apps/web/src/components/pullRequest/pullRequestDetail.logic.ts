@@ -837,8 +837,8 @@ export function buildPullRequestTimeline(
       reviewState: null,
       reactions: [],
     },
-    // Forges list commits oldest first and git keeps commit times to the second, so commits
-    // made in the same second keep the newest first only when they go in that way round.
+    // Activity commits come oldest first and git keeps times to the second; reversing them
+    // keeps same-second commits newest first through the stable sort below.
     ...detail.commits.toReversed().map((commit) => ({
       id: commit.oid,
       at: commit.committedDate,

@@ -547,11 +547,14 @@ export function toActivity(input: {
     commentCount: input.comments.items.length + input.reviews.items.length,
     commentsTruncated: input.comments.next !== null || input.reviews.next !== null,
     reviewThreads,
-    commits: input.commits.items.map((commit) => ({
-      oid: commit.oid,
-      messageHeadline: commit.summary,
-      committedDate: DateTime.formatIso(DateTime.makeUnsafe(commit.time * 1_000)),
-    })),
+    // git.cafe lists commits newest first, like `git log`; the activity reads oldest first.
+    commits: input.commits.items
+      .map((commit) => ({
+        oid: commit.oid,
+        messageHeadline: commit.summary,
+        committedDate: DateTime.formatIso(DateTime.makeUnsafe(commit.time * 1_000)),
+      }))
+      .toReversed(),
     ...(reactions === undefined ? {} : { reactions: reactions.reactions }),
   };
 }

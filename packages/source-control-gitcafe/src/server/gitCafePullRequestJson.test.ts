@@ -65,6 +65,25 @@ describe("toActivity", () => {
     assert.isTrue(result.commentsTruncated);
   });
 
+  it("lists commits oldest first", () => {
+    // git.cafe lists a pull request's commits newest first, like `git log`.
+    const result = GitCafePullRequestJson.toActivity({
+      comments: decodeComments({ items: [], next: null }),
+      reviews: noReviews,
+      commits: decodeCommits({
+        items: ["second", "first"].map((oid) => ({ oid, summary: oid, time: 1_770_628_266 })),
+        headOid: "second",
+        truncated: false,
+        next: null,
+      }),
+      host: "git.cafe",
+    });
+    assert.deepStrictEqual(
+      result.commits.map((commit) => commit.oid),
+      ["first", "second"],
+    );
+  });
+
   it.each([timestamp])("takes the thread's resolution from its root: %s", (resolvedAt) => {
     const result = activity([
       { ...lineComment, id: "root", threadId: "root", resolvedAt },
