@@ -256,6 +256,26 @@ const isolateOverlayKey = (event: KeyboardEvent): void => {
 for (const type of ["keydown", "keypress", "keyup"] as const)
   window.addEventListener(type, isolateOverlayKey, true);
 
+// Registered before page scripts so page capture listeners (e.g. canvas/SVG editors) cannot
+// intercept clicks or drags while an annotation session is active.
+const PAGE_BLOCKED_MOUSE_EVENTS = [
+  "mousedown",
+  "mousemove",
+  "mouseup",
+  "click",
+  "dblclick",
+] as const;
+
+const isolatePageMouseEvent = (event: MouseEvent): void => {
+  if (!activeSession) return;
+  if (event.target instanceof Element && isAnnotationNode(event.target)) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+};
+
+for (const type of PAGE_BLOCKED_MOUSE_EVENTS)
+  window.addEventListener(type, isolatePageMouseEvent, { capture: true, passive: false });
+
 let replayedThumbPress: { readonly x: number; readonly y: number } | null = null;
 ipcRenderer.on(
   THUMB_PRESS_CHANNEL,
@@ -391,13 +411,16 @@ function visibleElementRect(element: Element): PreviewAnnotationRect {
       if (ancestor === document.body || ancestor === document.documentElement) break;
       const style = getComputedStyle(ancestor);
       const bounds = ancestor.getBoundingClientRect();
-      // SVG ancestors (such as <svg>, whose UA default is overflow: hidden) report 0
-      // clientWidth/clientHeight in Chromium, so clip against their bounding box instead.
+      // SVG ancestors without a CSS layout box (such as nested <svg> or <g> with overflow: hidden)
+      // report 0 for clientWidth/clientHeight in Chromium; keep valid client dimensions when
+      // present (e.g. outer <svg> with borders) and fall back to bounding-box dimensions otherwise.
       const isSvg = ancestor instanceof SVGElement;
-      const clipLeft = bounds.left + (isSvg ? 0 : ancestor.clientLeft);
-      const clipTop = bounds.top + (isSvg ? 0 : ancestor.clientTop);
-      const clipWidth = isSvg ? bounds.width : ancestor.clientWidth;
-      const clipHeight = isSvg ? bounds.height : ancestor.clientHeight;
+      const useBoundsWidth = isSvg && ancestor.clientWidth === 0;
+      const useBoundsHeight = isSvg && ancestor.clientHeight === 0;
+      const clipLeft = bounds.left + (useBoundsWidth ? 0 : ancestor.clientLeft);
+      const clipTop = bounds.top + (useBoundsHeight ? 0 : ancestor.clientTop);
+      const clipWidth = useBoundsWidth ? bounds.width : ancestor.clientWidth;
+      const clipHeight = useBoundsHeight ? bounds.height : ancestor.clientHeight;
       if (style.overflowX !== "visible") {
         left = Math.max(left, clipLeft);
         right = Math.min(right, clipLeft + clipWidth);
@@ -1750,19 +1773,6 @@ function startAnnotation(
     updateStatus();
   };
 
-  const onPageMouseEvent = (event: MouseEvent): void => {
-    if (isAnnotationNode(event.target as Element)) return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  const PAGE_BLOCKED_MOUSE_EVENTS = [
-    "mousedown",
-    "mousemove",
-    "mouseup",
-    "click",
-    "dblclick",
-  ] as const;
-
   const stopAtOverlay = (event: Event): void => event.stopPropagation();
   // Focus moving from the page into the overlay targets the page element, so the host never sees it.
   const onFocusOutToOverlay = (event: FocusEvent): void => {
@@ -1829,8 +1839,6 @@ function startAnnotation(
     window.removeEventListener("pointerdown", onPointerDown, true);
     window.removeEventListener("pointerup", onPointerUp, true);
     window.removeEventListener("pointerout", onPointerOut, true);
-    for (const type of PAGE_BLOCKED_MOUSE_EVENTS)
-      window.removeEventListener(type, onPageMouseEvent, true);
     window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("focus", onWindowFocus);
     window.removeEventListener("keydown", onKeyDown, true);
@@ -1997,8 +2005,6 @@ function startAnnotation(
   window.addEventListener("pointerdown", onPointerDown, { capture: true, passive: false });
   window.addEventListener("pointerup", onPointerUp, { capture: true, passive: false });
   window.addEventListener("pointerout", onPointerOut, { capture: true, passive: true });
-  for (const type of PAGE_BLOCKED_MOUSE_EVENTS)
-    window.addEventListener(type, onPageMouseEvent, { capture: true, passive: false });
   window.addEventListener("blur", onWindowBlur);
   window.addEventListener("focus", onWindowFocus);
   window.addEventListener("keydown", onKeyDown, { capture: true });

@@ -313,6 +313,40 @@ it("clips SVG descendants to an ancestor <svg> viewport when clientWidth/clientH
       node.style.height === "120px",
   );
   expect(outline).toBeDefined();
+
+  // Outer <svg> with valid non-zero client dimensions preserves border offsets (clientLeft/clientTop).
+  const borderedSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  borderedSvg.style.overflow = "hidden";
+  borderedSvg.style.overflowX = "hidden";
+  borderedSvg.style.overflowY = "hidden";
+  const innerShape = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  borderedSvg.appendChild(innerShape);
+  document.body.appendChild(borderedSvg);
+
+  using _bcw = vi.spyOn(borderedSvg, "clientWidth", "get").mockReturnValue(200);
+  using _bch = vi.spyOn(borderedSvg, "clientHeight", "get").mockReturnValue(120);
+  using _bcl = vi.spyOn(borderedSvg, "clientLeft", "get").mockReturnValue(10);
+  using _bct = vi.spyOn(borderedSvg, "clientTop", "get").mockReturnValue(10);
+  using _bSvgRect = vi
+    .spyOn(borderedSvg, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(100, 80, 220, 140));
+  using _bShapeRect = vi
+    .spyOn(innerShape, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(100, 80, 220, 140));
+  document.elementsFromPoint = () => [innerShape, borderedSvg];
+
+  const shadowRoot2 = startAnnotation();
+  innerShape.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 150, clientY: 120, bubbles: true }),
+  );
+  const borderedOutline = Array.from(shadowRoot2.querySelectorAll("div")).find(
+    (node) =>
+      node.style.display === "block" &&
+      node.style.transform === "translate(110px, 90px)" &&
+      node.style.width === "200px" &&
+      node.style.height === "120px",
+  );
+  expect(borderedOutline).toBeDefined();
 });
 
 it("still marquee-selects wide HTML buttons centered inside the marquee", async () => {
@@ -405,39 +439,47 @@ it("blocks page mouse events during annotation while keeping overlay controls wo
   const slideSurface = document.body.appendChild(document.createElement("div"));
   const pageMouseDown = vi.fn();
   const pageMouseUp = vi.fn();
+  const windowCaptureMouseDown = vi.fn();
   slideSurface.addEventListener("mousedown", pageMouseDown);
   slideSurface.addEventListener("mouseup", pageMouseUp);
+  window.addEventListener("mousedown", windowCaptureMouseDown, true);
 
-  const shadowRoot = startAnnotation();
+  try {
+    const shadowRoot = startAnnotation();
 
-  // Page mouse listeners are suppressed while annotating.
-  const down = new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true });
-  const up = new MouseEvent("mouseup", { button: 0, bubbles: true, cancelable: true });
-  slideSurface.dispatchEvent(down);
-  slideSurface.dispatchEvent(up);
-  expect(pageMouseDown).not.toHaveBeenCalled();
-  expect(pageMouseUp).not.toHaveBeenCalled();
-  expect(down.defaultPrevented).toBe(true);
-  expect(up.defaultPrevented).toBe(true);
+    // Page mouse listeners (including pre-registered window capture handlers) are suppressed.
+    const down = new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true });
+    const up = new MouseEvent("mouseup", { button: 0, bubbles: true, cancelable: true });
+    slideSurface.dispatchEvent(down);
+    slideSurface.dispatchEvent(up);
+    expect(pageMouseDown).not.toHaveBeenCalled();
+    expect(pageMouseUp).not.toHaveBeenCalled();
+    expect(windowCaptureMouseDown).not.toHaveBeenCalled();
+    expect(down.defaultPrevented).toBe(true);
+    expect(up.defaultPrevented).toBe(true);
 
-  // Overlay toolbar controls still receive clicks normally.
-  const regionButton = Array.from(shadowRoot.querySelectorAll("button")).find(
-    (button) => button.textContent === "Region",
-  );
-  if (!regionButton) throw new Error("Region toolbar button not found");
-  regionButton.click();
-  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("marquee");
+    // Overlay toolbar controls still receive clicks normally.
+    const regionButton = Array.from(shadowRoot.querySelectorAll("button")).find(
+      (button) => button.textContent === "Region",
+    );
+    if (!regionButton) throw new Error("Region toolbar button not found");
+    regionButton.click();
+    expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("marquee");
 
-  // Cancelling annotation tears down mouse blockers so page listeners fire again.
-  window.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-  );
-  const afterDown = new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true });
-  const afterUp = new MouseEvent("mouseup", { button: 0, bubbles: true, cancelable: true });
-  slideSurface.dispatchEvent(afterDown);
-  slideSurface.dispatchEvent(afterUp);
-  expect(pageMouseDown).toHaveBeenCalledTimes(1);
-  expect(pageMouseUp).toHaveBeenCalledTimes(1);
-  expect(afterDown.defaultPrevented).toBe(false);
-  expect(afterUp.defaultPrevented).toBe(false);
+    // Cancelling annotation tears down mouse blockers so page listeners fire again.
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    const afterDown = new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true });
+    const afterUp = new MouseEvent("mouseup", { button: 0, bubbles: true, cancelable: true });
+    slideSurface.dispatchEvent(afterDown);
+    slideSurface.dispatchEvent(afterUp);
+    expect(pageMouseDown).toHaveBeenCalledTimes(1);
+    expect(pageMouseUp).toHaveBeenCalledTimes(1);
+    expect(windowCaptureMouseDown).toHaveBeenCalledTimes(1);
+    expect(afterDown.defaultPrevented).toBe(false);
+    expect(afterUp.defaultPrevented).toBe(false);
+  } finally {
+    window.removeEventListener("mousedown", windowCaptureMouseDown, true);
+  }
 });
