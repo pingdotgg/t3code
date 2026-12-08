@@ -7490,7 +7490,7 @@
   "061db4286660c980": "Dieses Gerät ist offline",
   "7ada273df5553bca": "Dieses Gerät lädt noch seine T3-Connect-Anmeldung",
   "bc1e9f13486ec3a5": [["host"], " wartet darauf, dass jemand dieses Gerät genehmigt"],
-  "d5c9b1d11692b6e1": [["host"], " verwendet eine ältere T3-Code-Version"],
+  "d5c9b1d11692b6e1": [["host"], " verwendet eine ältere Context-Agent-Version"],
   "1264a8595d7f54c0": "Die Uhr dieses Geräts geht falsch",
   "7f1fbbeca06af652": [["host"], " ist nicht mit deinem T3-Connect-Konto verknüpft"],
   "a74cb03733de05dd": "T3 Connect hat einen Fehler zurückgegeben",
@@ -7514,10 +7514,10 @@
   "5ec39810fe974f5c": ["T3 Connect konnte den Tunnel von ", ["host"], " nicht erreichen"],
   "4fdc11e784b5c9c3": ["Context Agent auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
   "7170952b6e407924": ["Context Agent auf ", ["host"], " hat nicht geantwortet"],
-  "bb54c41bcdcd711b": [
+  "3538e6dd047b229c": [
     "Prüfe auf ",
     ["host"],
-    " Einstellungen > Freigabe & Zugriff oder führe `t3 connect status` aus."
+    " Einstellungen > Freigabe & Zugriff oder führe `ca-desktop connect status` aus."
   ],
   "eac9c8fc7a73aad0": "Verbinde dieses Gerät mit dem Internet. Context Agent verbindet sich von selbst neu.",
   "cc84d1fa0f64efa9": "Warte einen Moment. Context Agent versucht es von selbst erneut.",
@@ -7534,8 +7534,8 @@
     ["host"],
     " verbunden ist, Einstellungen > Freigabe & Zugriff und genehmige dieses Gerät."
   ],
-  "f3e316ff9ac84c8f": [
-    "Oder führe `t3 auth connect-device approve ",
+  "2071412308a14f28": [
+    "Oder führe `ca-desktop auth connect-device approve ",
     ["code"],
     "` auf ",
     ["host"],
@@ -7648,7 +7648,7 @@
   ],
   "cf00bf1fbd5af5c4": [
     ["host"],
-    " ist nicht mit einer kompatiblen T3-Code-Version zurückgekommen."
+    " ist nicht mit einer kompatiblen Context-Agent-Version zurückgekommen."
   ],
   "967e098b5f1cd486": "Verfügbar",
   "e5178e2feb17b236": "Verbinde...",
@@ -7807,7 +7807,7 @@
   "95690dfe04bff138": ["Im Relay ist ein interner Fehler aufgetreten (", ["reason"], ")."],
   "451052f59781a678": "Zeitüberschreitung des Relays vor Abschluss der Anfrage (HTTP 504). Versuche es in ein paar Minuten erneut. Wenn es weiter fehlschlägt, kopiere beim Melden die Trace-ID.",
   "cd1b7f7fe4209f60": ["Das Relay hat unerwartet HTTP ", ["status"], " zurückgegeben."],
-  "9aaa21da01497d8d": "Eine Weile offline, daher wurde der T3-Connect-Tunnel entfernt. Starte T3 Code auf diesem Computer und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
+  "bb09c998d185a0e4": "Eine Weile offline, daher wurde der T3-Connect-Tunnel entfernt. Starte Context Agent auf diesem Computer und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
   "2047a3b7ca77f365": "Der DPoP-Nachweisschlüssel des Relays konnte nicht geladen werden.",
   "9516251633488486": "Zeitüberschreitung beim Austausch des DPoP-Zugriffstokens des Relays.",
   "1860144bdea16f13": "Zeitüberschreitung beim Auflisten der Relay-Umgebungen.",
@@ -8222,20 +8222,20 @@
   "bc5b3e98befaf0e5": ["Umgebung ", ["environmentId"], " ist offline."],
   "a73d2c3ed489108b": ["Umgebung ", ["environmentId"], " ist blockiert."],
   "c1600e511e771dce": ["Umgebung ", ["environmentId"], " ist nicht verbunden."],
-  "90164b8a5bf68c9f": [
-    "Es konnte nicht bestätigt werden, dass der Server mit t3@",
+  "cf0f2cd00135bc93": [
+    "Es konnte nicht bestätigt werden, dass der Server mit ca-desktop@",
     ["version"],
     " weiterläuft. Verbinde dich erneut, um das Ergebnis des Updates zu prüfen."
   ],
-  "0c081aa150cccda2": [
-    "Das Update auf t3@",
+  "7e3d80e5f98c4130": [
+    "Das Update auf ca-desktop@",
     ["version"],
     " wurde beendet, bevor der Server den Neustart angenommen hat."
   ],
   "a21dc78925a16ea3": "Die Desktop-App wurde fortgesetzt, ohne das vorbereitete Update zu installieren.",
-  "a39fc2719a7760d6": ["Das Update auf t3@", ["version"], " wurde übernommen."],
-  "94a4108f41bb9fa7": ["Das Update auf t3@", ["version"], " wurde zurückgerollt."],
-  "b0e78051d0f50f7d": ["Das Update auf t3@", ["version"], " ist fehlgeschlagen."],
+  "62f876957a6a6bf3": ["Das Update auf ca-desktop@", ["version"], " wurde übernommen."],
+  "51f7b524cbfd07f0": ["Das Update auf ca-desktop@", ["version"], " wurde zurückgerollt."],
+  "4cfd4b1766ca9ee4": ["Das Update auf ca-desktop@", ["version"], " ist fehlgeschlagen."],
   "271334d88b8554f9": "Server-Update fehlgeschlagen.",
   "65a0c52354e19a48": [
     "Dieser ",
@@ -11503,10 +11503,10 @@
   "ce40c21be0818962": "Kopiert die Trace-ID",
   "c084c4ddc415080e": ["Trace-ID ", ["traceId"], " kopieren"],
   "5cfe84c84ebab779": ["Mit ", ["environment"], " verbinden"],
-  "063bcb497a48e505": [
+  "6af8082870ac3ea1": [
     "Erstelle auf ",
     ["environment"],
-    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `t3 auth pairing create`, und gib ihn hier ein."
+    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `ca-desktop auth pairing create`, und gib ihn hier ein."
   ],
   "7faad0b047fe4aa9": "QR-Code scannen",
   "b39cfcc77695cca9": "Oder gib ihn ein",

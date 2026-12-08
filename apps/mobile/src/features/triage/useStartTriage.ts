@@ -7,6 +7,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
+import { CLI_COMMAND_NAME } from "@t3tools/shared/cliCommand";
 import { useGT } from "gt-react-native";
 import { m } from "../../i18n/messages";
 
@@ -21,10 +22,10 @@ import {
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { usePrepareTriage } from "./usePrepareTriage";
 
-const CLI_COMMAND = "npx t3 triage";
+const CLI_COMMAND = `${CLI_COMMAND_NAME} triage`;
 
 /**
- * In-app `t3 triage`, as on web: the server writes the session files and
+ * In-app `ca-desktop triage`, as on web: the server writes the session files and
  * clones the matching source, then a No project draft opens with the prompt.
  */
 export function useStartTriage() {

@@ -43,25 +43,25 @@
   "eb2ce7d5b0fa3cb5": "Context Agent använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
   "ba001602af10aafc": "Faller tillbaka på Windows-backend så att Context Agent kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
-  "08ed7619ff86d606": "En annan Context Agent-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd `npx t3@latest` om `t3` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens T3-hemkatalog till varje kommando. Öppna sedan Context Agent igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs.",
-  "1d7b53e9731ec298": [
+  "570aefb994e5ccb8": "En annan Context Agent-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `ca-desktop update`. Om den äldre startaren inte kan uppdatera kör du `ca-desktop service uninstall` och installerar eventuellt om med `ca-desktop service install` från ett aktuellt CLI. Kör installationsskriptet för Context Agent om `ca-desktop` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens T3-hemkatalog till varje kommando. Öppna sedan Context Agent igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs.",
+  "d6792b2d0859a95a": [
     "Context Agents bakgrundstjänst använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stoppa den med `t3 service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna Context Agent igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Stoppa den med `ca-desktop service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna Context Agent igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
-  "10d715f6ccaa9017": [
+  "1d1804142ddd7ffb": [
     "Context Agents bakgrundstjänst använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stoppa den med `t3 service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna Context Agent igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Stoppa den med `ca-desktop service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna Context Agent igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
-  "3468c374b54b44fd": [
-    "En annan Context Agent-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
+  "804d0933984ea29b": [
+    "En annan Context Agent-server (till exempel `ca-desktop serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
@@ -69,8 +69,8 @@
     ["version"],
     "). Om en Context Agent-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna Context Agent igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
-  "9e1fa6b8a3d302bd": [
-    "En annan Context Agent-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
+  "333067d32fe1b0c5": [
+    "En annan Context Agent-server (till exempel `ca-desktop serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],

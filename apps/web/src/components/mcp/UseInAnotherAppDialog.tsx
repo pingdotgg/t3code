@@ -20,6 +20,7 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { CLI_COMMAND_NAME } from "@t3tools/shared/cliCommand";
 import { m } from "~/i18n/messages";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
@@ -474,7 +475,7 @@ function GateScreen({
             <p className="text-sm text-muted-foreground">{turnOnHere.reason}</p>
           ) : (
             <div className="space-y-2 text-sm">
-              <CommandBlock command="t3 connect link" />
+              <CommandBlock command={`${CLI_COMMAND_NAME} connect link`} />
               <p>
                 <T>
                   Restart Context Agent on <Var>{name}</Var>.

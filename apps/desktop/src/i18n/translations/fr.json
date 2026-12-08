@@ -43,25 +43,25 @@
   "eb2ce7d5b0fa3cb5": "Context Agent utilisera le backend Windows pour ce lancement et réessaiera WSL au prochain démarrage de l’app.",
   "1d2cdba7f33a334f": "Le backend WSL n’a pas pu démarrer",
   "ba001602af10aafc": "Retour au backend Windows pour que Context Agent puisse s’ouvrir. Réactivez le backend WSL depuis Paramètres > Partage et accès une fois la distribution WSL réparée.",
-  "08ed7619ff86d606": "Un autre serveur Context Agent, comme le service en arrière-plan, utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou essayez `t3 update`. Si l’ancien lanceur ne peut pas se mettre à jour, exécutez `t3 service uninstall` puis, si besoin, réinstallez avec `t3 service install` depuis une CLI à jour. Utilisez `npx t3@latest` si `t3` est absent ou obsolète, et passez `--base-dir` avec le home T3 du service à chaque commande. Rouvrez ensuite Context Agent. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution.",
-  "1d7b53e9731ec298": [
+  "570aefb994e5ccb8": "Un autre serveur Context Agent, comme le service en arrière-plan, utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou essayez `ca-desktop update`. Si l’ancien lanceur ne peut pas se mettre à jour, exécutez `ca-desktop service uninstall` puis, si besoin, réinstallez avec `ca-desktop service install` depuis une CLI à jour. Exécutez le script d’installation de Context Agent si `ca-desktop` est absent ou obsolète, et passez `--base-dir` avec le home T3 du service à chaque commande. Rouvrez ensuite Context Agent. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution.",
+  "d6792b2d0859a95a": [
     "Le service en arrière-plan de Context Agent utilise ce home T3 (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Arrêtez-le avec `t3 service uninstall` en passant `--base-dir` avec ce home T3, puis rouvrez Context Agent. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+    "). Arrêtez-le avec `ca-desktop service uninstall` en passant `--base-dir` avec ce home T3, puis rouvrez Context Agent. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
   ],
-  "10d715f6ccaa9017": [
+  "1d1804142ddd7ffb": [
     "Le service en arrière-plan de Context Agent utilise ce home T3 (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Arrêtez-le avec `t3 service uninstall` en passant `--base-dir` avec ce home T3, puis rouvrez Context Agent. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+    "). Arrêtez-le avec `ca-desktop service uninstall` en passant `--base-dir` avec ce home T3, puis rouvrez Context Agent. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
   ],
-  "3468c374b54b44fd": [
-    "Un autre serveur Context Agent (par exemple `t3 serve`, ou un serveur démarré via SSH) utilise ce home T3 (PID ",
+  "804d0933984ea29b": [
+    "Un autre serveur Context Agent (par exemple `ca-desktop serve`, ou un serveur démarré via SSH) utilise ce home T3 (PID ",
     ["pid"],
     ", port ",
     ["port"],
@@ -69,8 +69,8 @@
     ["version"],
     "). Si une app Context Agent sur une autre machine l’a démarré via SSH, cette app le redémarre : supprimez ou déconnectez-y cet environnement SSH, ou quittez cette app. Arrêtez ensuite le serveur et rouvrez Context Agent. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
   ],
-  "9e1fa6b8a3d302bd": [
-    "Un autre serveur Context Agent (par exemple `t3 serve`, ou un serveur démarré via SSH) utilise ce home T3 (PID ",
+  "333067d32fe1b0c5": [
+    "Un autre serveur Context Agent (par exemple `ca-desktop serve`, ou un serveur démarré via SSH) utilise ce home T3 (PID ",
     ["pid"],
     ", port ",
     ["port"],

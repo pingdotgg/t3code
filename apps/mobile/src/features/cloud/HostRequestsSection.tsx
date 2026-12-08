@@ -23,7 +23,7 @@ import {
   useManagedRelayHostRequests,
 } from "./managedRelayState";
 
-/** Machines asking to join this account through `t3 connect --for`. Hidden when there are none. */
+/** Machines asking to join this account through `ca-desktop connect --for`. Hidden when there are none. */
 export function HostRequestsSection() {
   const gt = useGT();
   const m = useMessages();

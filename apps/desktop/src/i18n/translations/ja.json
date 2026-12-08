@@ -41,25 +41,25 @@
   "eb2ce7d5b0fa3cb5": "今回の起動では Windows バックエンドを使用し、次回アプリの起動時に WSL を再試行します。",
   "1d2cdba7f33a334f": "WSL バックエンドを起動できませんでした",
   "ba001602af10aafc": "Context Agent を開けるように Windows バックエンドに切り替えます。WSL ディストリビューションを修正したら、設定 > 共有とアクセスで WSL バックエンドを再度有効にしてください。",
-  "08ed7619ff86d606": "バックグラウンドサービスなどの別の Context Agent サーバーがこのデータディレクトリを使用しているか、古いバックグラウンドサービスがこのディレクトリ用に設定されています。そのサーバーを停止するか、`t3 update` を試してください。古いランチャーが更新できない場合は、`t3 service uninstall` を実行し、必要に応じて最新の CLI から `t3 service install` で再インストールしてください。`t3` がない、または古い場合は `npx t3@latest` を使い、各コマンドにサービスの T3 ホームを指定した `--base-dir` を渡してください。その後、Context Agent を開き直してください。別の T3CODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。",
-  "1d7b53e9731ec298": [
+  "570aefb994e5ccb8": "バックグラウンドサービスなどの別の Context Agent サーバーがこのデータディレクトリを使用しているか、古いバックグラウンドサービスがこのディレクトリ用に設定されています。そのサーバーを停止するか、`ca-desktop update` を試してください。古いランチャーが更新できない場合は、`ca-desktop service uninstall` を実行し、必要に応じて最新の CLI から `ca-desktop service install` で再インストールしてください。`ca-desktop` がない、または古い場合は Context Agent のインストールスクリプトを実行し、各コマンドにサービスの T3 ホームを指定した `--base-dir` を渡してください。その後、Context Agent を開き直してください。別の T3CODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。",
+  "d6792b2d0859a95a": [
     "Context Agent のバックグラウンドサービスがこの T3 ホームを使用しています (PID ",
     ["pid"],
     "、ポート ",
     ["port"],
     "、バージョン ",
     ["version"],
-    ")。この T3 ホームを指定した `--base-dir` を付けて `t3 service uninstall` で停止し、Context Agent を開き直してください。別の T3CODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
+    ")。この T3 ホームを指定した `--base-dir` を付けて `ca-desktop service uninstall` で停止し、Context Agent を開き直してください。別の T3CODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
   ],
-  "10d715f6ccaa9017": [
+  "1d1804142ddd7ffb": [
     "Context Agent のバックグラウンドサービスがこの T3 ホームを使用しています (PID ",
     ["pid"],
     "、ポート ",
     ["port"],
-    ")。この T3 ホームを指定した `--base-dir` を付けて `t3 service uninstall` で停止し、Context Agent を開き直してください。別の T3CODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
+    ")。この T3 ホームを指定した `--base-dir` を付けて `ca-desktop service uninstall` で停止し、Context Agent を開き直してください。別の T3CODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
   ],
-  "3468c374b54b44fd": [
-    "別の Context Agent サーバー (`t3 serve` や SSH 経由で起動したものなど) がこの T3 ホームを使用しています (PID ",
+  "804d0933984ea29b": [
+    "別の Context Agent サーバー (`ca-desktop serve` や SSH 経由で起動したものなど) がこの T3 ホームを使用しています (PID ",
     ["pid"],
     "、ポート ",
     ["port"],
@@ -67,8 +67,8 @@
     ["version"],
     ")。別のマシンの Context Agent アプリが SSH 経由で起動した場合、そのアプリが再起動します。そのアプリで SSH 環境を削除するか切断するか、アプリを終了してください。その後サーバーを停止し、Context Agent を開き直してください。別の T3CODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
   ],
-  "9e1fa6b8a3d302bd": [
-    "別の Context Agent サーバー (`t3 serve` や SSH 経由で起動したものなど) がこの T3 ホームを使用しています (PID ",
+  "333067d32fe1b0c5": [
+    "別の Context Agent サーバー (`ca-desktop serve` や SSH 経由で起動したものなど) がこの T3 ホームを使用しています (PID ",
     ["pid"],
     "、ポート ",
     ["port"],

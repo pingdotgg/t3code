@@ -43,25 +43,25 @@
   "eb2ce7d5b0fa3cb5": "Context Agent usará el backend de Windows en este inicio y volverá a intentar WSL la próxima vez que se abra la app.",
   "1d2cdba7f33a334f": "No se pudo iniciar el backend de WSL",
   "ba001602af10aafc": "Se usa el backend de Windows para que Context Agent pueda abrirse. Vuelve a activar el backend de WSL en Ajustes > Compartir y acceso cuando la distro de WSL esté arreglada.",
-  "08ed7619ff86d606": "Otro servidor de Context Agent, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `t3 update`. Si el lanzador antiguo no puede actualizarse, ejecuta `t3 service uninstall` y, si quieres, reinstálalo con `t3 service install` desde una CLI actual. Usa `npx t3@latest` si falta `t3` o está desactualizado, y pasa `--base-dir` con el directorio de T3 del servicio a cada comando. Después vuelve a abrir Context Agent. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución.",
-  "1d7b53e9731ec298": [
+  "570aefb994e5ccb8": "Otro servidor de Context Agent, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `ca-desktop update`. Si el lanzador antiguo no puede actualizarse, ejecuta `ca-desktop service uninstall` y, si quieres, reinstálalo con `ca-desktop service install` desde una CLI actual. Ejecuta el script de instalación de Context Agent si falta `ca-desktop` o está desactualizado, y pasa `--base-dir` con el directorio de T3 del servicio a cada comando. Después vuelve a abrir Context Agent. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución.",
+  "d6792b2d0859a95a": [
     "El servicio en segundo plano de Context Agent está usando este directorio de T3 (PID ",
     ["pid"],
     ", puerto ",
     ["port"],
     ", versión ",
     ["version"],
-    "). Detenlo con `t3 service uninstall`, pasando `--base-dir` con este directorio de T3, y vuelve a abrir Context Agent. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+    "). Detenlo con `ca-desktop service uninstall`, pasando `--base-dir` con este directorio de T3, y vuelve a abrir Context Agent. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
-  "10d715f6ccaa9017": [
+  "1d1804142ddd7ffb": [
     "El servicio en segundo plano de Context Agent está usando este directorio de T3 (PID ",
     ["pid"],
     ", puerto ",
     ["port"],
-    "). Detenlo con `t3 service uninstall`, pasando `--base-dir` con este directorio de T3, y vuelve a abrir Context Agent. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+    "). Detenlo con `ca-desktop service uninstall`, pasando `--base-dir` con este directorio de T3, y vuelve a abrir Context Agent. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
-  "3468c374b54b44fd": [
-    "Otro servidor de Context Agent (por ejemplo, `t3 serve` o uno iniciado por SSH) está usando este directorio de T3 (PID ",
+  "804d0933984ea29b": [
+    "Otro servidor de Context Agent (por ejemplo, `ca-desktop serve` o uno iniciado por SSH) está usando este directorio de T3 (PID ",
     ["pid"],
     ", puerto ",
     ["port"],
@@ -69,8 +69,8 @@
     ["version"],
     "). Si lo inició por SSH una app de Context Agent en otra máquina, esa app lo reinicia: quita o desconecta allí ese entorno SSH, o cierra esa app. Después detén el servidor y vuelve a abrir Context Agent. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
-  "9e1fa6b8a3d302bd": [
-    "Otro servidor de Context Agent (por ejemplo, `t3 serve` o uno iniciado por SSH) está usando este directorio de T3 (PID ",
+  "333067d32fe1b0c5": [
+    "Otro servidor de Context Agent (por ejemplo, `ca-desktop serve` o uno iniciado por SSH) está usando este directorio de T3 (PID ",
     ["pid"],
     ", puerto ",
     ["port"],
