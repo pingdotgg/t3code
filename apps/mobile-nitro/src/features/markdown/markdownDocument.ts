@@ -82,7 +82,7 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
   }
   // Track fenced code block byte ranges so multiline spans inside fenced code are never rewritten.
   const fencedRanges: Array<readonly [number, number]> = [];
-  let fence: string | null = null;
+  let fence: OpenFence | null = null;
   let fenceStart = 0;
   let offset = 0;
   while (offset <= markdown.length) {
@@ -91,9 +91,13 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
       lineEnd += 1;
     }
     const line = markdown.slice(offset, lineEnd);
+    if (fence !== null && fenceSurvives(line, fence) === null) {
+      fencedRanges.push([fenceStart, offset]);
+      fence = null;
+    }
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
+      if (marker !== undefined) {
         fencedRanges.push([fenceStart, lineEnd]);
         fence = null;
       }
@@ -224,15 +228,48 @@ export type MarkdownPart =
       readonly image: MarkdownImage;
     };
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
-const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+// A backtick fence's info string can't hold backticks, else the line is an inline code span.
+const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(?:(`{3,})(?=[^`]*$)|(~{3,}))/;
+const CLOSING_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
 const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
 const HTML_IMG_TAG = /<img\b([^>]*?)\/?>/gi;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 
-function fenceMarker(line: string, fence: string | null) {
-  return (fence === null ? FENCE : CLOSING_FENCE).exec(line)?.[1];
+/** `indent` is the content column of the list item a fence opened in. */
+interface OpenFence {
+  readonly marker: string;
+  readonly indent: number;
+}
+
+/** Tabs advance to the next multiple of four, as CommonMark measures indentation. */
+function columnWidth(text: string): number {
+  let column = 0;
+  for (const char of text) column = char === "\t" ? column + 4 - (column % 4) : column + 1;
+  return column;
+}
+
+/** A nonblank line left of a list fence's content column ends its list item, and the fence with it. */
+function fenceSurvives(line: string, fence: OpenFence | null): OpenFence | null {
+  if (fence === null || fence.indent === 0 || line.trim().length === 0) return fence;
+  return columnWidth(/^[ \t]*/.exec(line)![0]) < fence.indent ? null : fence;
+}
+
+/** The fence `line` opens when none is open, or `fence` itself when `line` closes it. */
+function fenceMarker(line: string, fence: OpenFence | null): OpenFence | undefined {
+  if (fence === null) {
+    const open = FENCE.exec(line);
+    if (open === null) return undefined;
+    const marker = open[2] ?? open[3]!;
+    return { marker, indent: open[1] ? columnWidth(open[0].slice(0, -marker.length)) : 0 };
+  }
+  const close = CLOSING_FENCE.exec(line);
+  return close !== null &&
+    close[1]!.length <= fence.indent + 3 &&
+    close[2]![0] === fence.marker[0] &&
+    close[2]!.length >= fence.marker.length
+    ? fence
+    : undefined;
 }
 
 function normalizeRefLabel(label: string): string {
@@ -453,11 +490,12 @@ function parseMarkdownImageAt(
 /** Collects link reference definitions outside fenced code blocks. */
 function collectReferenceDefinitions(lines: ReadonlyArray<string>): Map<string, string> {
   const definitions = new Map<string, string>();
-  let fence: string | null = null;
+  let fence: OpenFence | null = null;
   for (const line of lines) {
+    fence = fenceSurvives(line, fence);
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
+      if (marker !== undefined) {
         fence = null;
       }
       continue;
@@ -588,7 +626,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const parts: MarkdownPart[] = [];
   let lines: string[] = [];
   let start = 0;
-  let fence: string | null = null;
+  let fence: OpenFence | null = null;
   const flush = () => {
     const text = lines.join("\n");
     if (text.trim().length > 0) parts.push({ kind: "markdown", line: start, text });
@@ -596,9 +634,10 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   };
   for (const [index, line] of rawLines.entries()) {
     if (lines.length === 0) start = index;
+    fence = fenceSurvives(line, fence);
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
+      if (marker !== undefined) {
         fence = null;
       }
     } else if (marker !== undefined) {
@@ -639,11 +678,12 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
     : new Map<string, string>();
   const urls: string[] = [];
   const seen = new Set<string>();
-  let fence: string | null = null;
+  let fence: OpenFence | null = null;
   for (const line of rawLines) {
+    fence = fenceSurvives(line, fence);
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
+      if (marker !== undefined) {
         fence = null;
       }
       continue;
@@ -677,12 +717,13 @@ export function rewriteInlineMarkdownImageUrls(
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(rawLines)
     : new Map<string, string>();
-  let fence: string | null = null;
+  let fence: OpenFence | null = null;
   let changed = false;
   const rewritten = rawLines.map((line) => {
+    fence = fenceSurvives(line, fence);
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
+      if (marker !== undefined) {
         fence = null;
       }
       return line;
