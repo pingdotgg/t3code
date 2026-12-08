@@ -75,6 +75,7 @@ import {
   MCP_DIRECT_TOOLS_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
+  STAGEHAND_BROWSER_TOOL_NAMES,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
@@ -100,6 +101,12 @@ import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import * as PreviewHandlers from "./toolkits/preview/handlers.ts";
+import * as BrowserHandlers from "./toolkits/browser/handlers.ts";
+import { BrowserToolkit } from "./toolkits/browser/tools.ts";
+import {
+  PreviewScreenshotSaveError,
+  saveScreenshot,
+} from "./toolkits/browser/screenshotArtifact.ts";
 import {
   PreviewSnapshotTool,
   PreviewSnapshotToolkit,
@@ -617,50 +624,6 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
   }
   return { value: value(), text, omitted };
 };
-
-export class PreviewScreenshotSaveError extends Schema.TaggedError<PreviewScreenshotSaveError>()(
-  "PreviewScreenshotSaveError",
-  { screenshotPath: Schema.String, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return `Could not save preview screenshot to ${this.screenshotPath}.`;
-  }
-}
-
-const MAX_SCREENSHOT_SITE_SLUG_LENGTH = 40;
-
-const screenshotSiteSlug = (rawUrl: string): string => {
-  try {
-    const slug = new URL(rawUrl).hostname
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, MAX_SCREENSHOT_SITE_SLUG_LENGTH)
-      .replace(/-+$/g, "");
-    return slug || "site";
-  } catch {
-    return "site";
-  }
-};
-
-const saveScreenshot = Effect.fn("McpHttpServer.saveScreenshot")(function* (
-  pageUrl: string,
-  data: Uint8Array,
-) {
-  const config = yield* ServerConfig.ServerConfig;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const millis = yield* Clock.currentTimeMillis;
-  const random = yield* SecureRandom.SecureRandom;
-  const unique = (yield* random.uuidV4()).slice(0, 8);
-  const fileName = `browser-screenshot-${screenshotSiteSlug(pageUrl)}-${millis.toString(36)}-${unique}.png`;
-  const screenshotPath = path.join(config.browserArtifactsDir, fileName);
-  yield* fileSystem.makeDirectory(config.browserArtifactsDir, { recursive: true }).pipe(
-    Effect.andThen(fileSystem.writeFile(screenshotPath, data)),
-    Effect.mapError((cause) => new PreviewScreenshotSaveError({ screenshotPath, cause })),
-  );
-  return screenshotPath;
-});
 
 const MAX_NAMED_ARGUMENTS = 5;
 const MAX_ARGUMENT_NAME_CHARS = 64;
@@ -1310,6 +1273,7 @@ const withToolAnalytics =
 
 const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "preview_snapshot",
+  "browser_screenshot",
   "device_screenshot",
   "html_preview",
 ]);
@@ -1317,7 +1281,22 @@ const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
 /** A screenshot tool's images and details, in the shape an MCP result takes on a tool item. */
 const isCallToolResult = Schema.is(McpSchema.CallToolResult);
 
-function screenshotToolOutput(result: unknown): Record<string, unknown> | undefined {
+const decodeBrowserScreenshotMetadata = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      tabId: Schema.String,
+      url: Schema.String,
+      screenshotPath: Schema.optional(Schema.String),
+      width: Schema.optional(Schema.Int),
+      height: Schema.optional(Schema.Int),
+    }),
+  ),
+);
+
+function screenshotToolOutput(
+  result: unknown,
+  hasTextMetadata: boolean,
+): Record<string, unknown> | undefined {
   if (!isCallToolResult(result) || result.isError === true) return undefined;
   const images = result.content.flatMap((block) => {
     if (block.type !== "image") return [];
@@ -1326,9 +1305,12 @@ function screenshotToolOutput(result: unknown): Record<string, unknown> | undefi
       ? [{ type: "image", mimeType: block.mimeType, data }]
       : [];
   });
+  const text = result.content[0];
   const details = Predicate.isObject(result.structuredContent)
     ? (result.structuredContent as Record<string, unknown>)
-    : undefined;
+    : hasTextMetadata && text?.type === "text"
+      ? Option.getOrUndefined(decodeBrowserScreenshotMetadata(text.text))
+      : undefined;
   if (images.length === 0) return details;
   return {
     content: images.slice(0, MAX_TOOL_OUTPUT_IMAGES),
@@ -1383,7 +1365,7 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
                   exit._tag === "Success" &&
                   SCREENSHOT_TOOLS.has(resolveT3McpToolId(toolName) ?? toolName) &&
                   (yield* mcpSessions.value.areToolResultImagesRecovered(thread.providerInstanceId))
-                    ? screenshotToolOutput(exit.value)
+                    ? screenshotToolOutput(exit.value, toolName === "browser_screenshot")
                     : undefined;
                 const output =
                   exit._tag === "Success"
@@ -1518,13 +1500,17 @@ const provideRegistrationServices = <Services>() =>
 export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, RX>(
   toolkit: Toolkit.Toolkit<Tools>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
+  options?: Parameters<typeof McpServer.registerToolkit<Tools>>[1],
 ) =>
   Layer.effectDiscard(
     withToolAnalytics(
       withToolResultCapture(
         withToolSpans(
           withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+            withAdvertisedSchemas(
+              toolkit,
+              McpServer.registerToolkit(decodeAsAdvertised(toolkit), options),
+            ),
           ),
         ),
       ),
@@ -1585,6 +1571,51 @@ const layerWorktreeToolkitRegistration = toolkitRegistration(
 const layerPreviewControlsRegistration = toolkitRegistration(
   PreviewControlsToolkit,
   PreviewControlsHandlers.layer,
+);
+
+const layerStagehandBrowserToolkit = toolkitRegistration(BrowserToolkit, BrowserHandlers.layer, {
+  content: {
+    browser_run: (result) => [{ type: "text", text: encodeJsonText(result) }],
+    browser_snapshot: ({ tabId, url, tree }) => [
+      {
+        type: "text",
+        text: `${url} (tab ${tabId})\n${tree}`,
+      },
+    ],
+    browser_screenshot: ({ screenshot, ...page }) => [
+      {
+        type: "text",
+        text: encodeJsonText(
+          screenshot === undefined
+            ? page
+            : {
+                ...page,
+                width: screenshot.width,
+                height: screenshot.height,
+              },
+        ),
+      },
+      ...(screenshot === undefined
+        ? []
+        : [
+            {
+              type: "image" as const,
+              mimeType: screenshot.mimeType,
+              data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
+            },
+          ]),
+    ],
+  },
+});
+
+const layerLegacyBrowserToolkit = Layer.mergeAll(
+  layerPreviewToolkit,
+  layerPreviewControlsRegistration,
+);
+const layerBrowserToolkit = Layer.unwrap(
+  Effect.map(ServerConfig.ServerConfig, (config) =>
+    config.stagehandBrowser === true ? layerStagehandBrowserToolkit : layerLegacyBrowserToolkit,
+  ),
 );
 
 const layerEnvironmentToolkit = toolkitRegistration(
@@ -1667,7 +1698,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
 
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
-  layerPreviewToolkit,
+  layerBrowserToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,
   layerWorkflowToolkit,
@@ -1676,7 +1707,6 @@ export const layerTools = Layer.mergeAll(
   layerFeedbackToolkit,
   layerEnvironmentToolkit,
   layerThemeToolkit,
-  layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
   layerIssuesToolkit,
@@ -1705,6 +1735,13 @@ const isToolRegistrationEnabled = (
   return enabledWhen(client?.initializePayload ?? enabledWhenFallbackClient);
 };
 
+const stagehandBrowserToolNames: ReadonlySet<string> = new Set(STAGEHAND_BROWSER_TOOL_NAMES);
+
+const stagehandBrowserToolAllowed = (
+  name: string,
+  scope: McpInvocationContext.McpInvocationScope | undefined,
+) => !stagehandBrowserToolNames.has(name) || scope?.capabilities.has("preview") === true;
+
 const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
@@ -1715,7 +1752,16 @@ const layerToolExposure = Layer.effect(
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
-          isEnabled: () => isToolRegistrationEnabled(annotations),
+          isEnabled: () => {
+            const fiber = Fiber.getCurrent();
+            const scope =
+              fiber &&
+              Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
+            return (
+              stagehandBrowserToolAllowed(tool.name, scope) &&
+              isToolRegistrationEnabled(annotations)
+            );
+          },
         })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
@@ -1862,14 +1908,13 @@ const layerDeferredListing = McpServer.visibility(
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
-      const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
-      if (
-        providerSessionId !== undefined &&
-        headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1" &&
-        !CODEX_DIRECT_ONLY_T3_TOOL_SET.has(target)
-      ) {
-        return false;
+      const scope = Option.getOrUndefined(
+        yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+      );
+      if (!stagehandBrowserToolAllowed(target, scope)) return false;
+      const providerSessionId = scope?.thread?.providerSessionId;
+      if (providerSessionId !== undefined && headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1") {
+        return CODEX_DIRECT_ONLY_T3_TOOL_SET.has(target) || stagehandBrowserToolNames.has(target);
       }
       const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
       if (mode === undefined || providerSessionId === undefined) {

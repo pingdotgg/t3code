@@ -41,6 +41,15 @@ const CURSOR_RUNTIME_DEPENDENCIES = [
   "@fastify/busboy",
 ] as const;
 
+// Loaded from disk along with the Chrome extension and the browser worker's WASM.
+const STAGEHAND_RUNTIME_PACKAGES = [
+  "@browserbasehq/stagehand",
+  "@jitl/quickjs-wasmfile-release-sync",
+  "@modelcontextprotocol/sdk",
+  "quickjs-emscripten-core",
+  "stagehand-middleware",
+] as const;
+
 export function isRuntimeExternalCliDependency(id: string): boolean {
   return (
     CLI_RUNTIME_EXTERNAL_PREFIXES.some((prefix) => id.startsWith(prefix)) ||
@@ -50,7 +59,10 @@ export function isRuntimeExternalCliDependency(id: string): boolean {
 
 /** Use neverBundle: false from alwaysBundle means no opinion and leaves transitive packages bundled. */
 export function isExternalCliDependency(id: string): boolean {
-  return isRuntimeExternalCliDependency(id);
+  return (
+    isRuntimeExternalCliDependency(id) ||
+    STAGEHAND_RUNTIME_PACKAGES.some((name) => id === name || id.startsWith(`${name}/`))
+  );
 }
 
 export function shouldBundleCliDependency(id: string): boolean {
@@ -62,7 +74,7 @@ export function selectCliRuntimeExternalDependencies(
   dependencies: Readonly<Record<string, string>>,
 ): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(dependencies).filter(([name]) => isRuntimeExternalCliDependency(name)),
+    Object.entries(dependencies).filter(([name]) => isExternalCliDependency(name)),
   );
 }
 

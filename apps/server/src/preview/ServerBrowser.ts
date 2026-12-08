@@ -15,6 +15,8 @@ import {
   type PreviewReportProfilesInput,
   type PreviewReportStatusInput,
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
+  PREVIEW_AUTOMATION_STAGEHAND_OPERATIONS,
+  type StagehandBrowserRunInput,
   PreviewViewportSetting as PreviewViewportSettingSchema,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAutomationActionEvent,
@@ -56,6 +58,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -96,6 +99,7 @@ import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
+import { StagehandBrowserPage } from "./StagehandBrowserPage.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 
@@ -289,6 +293,7 @@ export class ServerBrowserTabNotFoundError extends Schema.TaggedError<ServerBrow
 }
 
 const isTabNotFound = Schema.is(ServerBrowserTabNotFoundError);
+const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 const isHostSetupError = Schema.is(
   Schema.Union([
     PreviewBrowserHost.PreviewBrowserSandboxError,
@@ -584,6 +589,9 @@ const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new 
   "status",
   "snapshot",
   "waitFor",
+  "stagehandSnapshot",
+  "stagehandScreenshot",
+  "stagehandDiagnostics",
 ]);
 
 const AGENT_TAB_LIMIT = 8;
@@ -785,10 +793,41 @@ const make = Effect.gen(function* () {
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
 
+  const fullChrome = config.experimentalChromePath;
+  const stagehand = config.stagehandBrowser
+    ? new StagehandBrowserPage(config.browserArtifactsDir)
+    : undefined;
+  const chromeVersion = NodeUtil.promisify(NodeChildProcess.execFile);
+  const executable = async () => {
+    if (!fullChrome) {
+      if (stagehand) throw new Error("Set T3_PREVIEW_CHROME_PATH to Chrome for Testing.");
+      return runPromise(previewBrowser.executable);
+    }
+    if (!NodePath.isAbsolute(fullChrome))
+      throw new Error("Use an absolute Chrome executable path.");
+    const { stdout } =
+      host.platform === "win32"
+        ? await chromeVersion(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "[System.Diagnostics.FileVersionInfo]::GetVersionInfo($env:T3_PREVIEW_VERSION_CHECK).ProductVersion",
+            ],
+            { timeout: 5_000, env: { ...process.env, T3_PREVIEW_VERSION_CHECK: fullChrome } },
+          )
+        : await chromeVersion(fullChrome, ["--version"], { timeout: 5_000 });
+    if (stdout.trim().split(/\s+/).at(-1) !== PreviewBrowser.VERSION) {
+      throw new Error(`Experimental preview requires full Chrome ${PreviewBrowser.VERSION}.`);
+    }
+    return fullChrome;
+  };
   const contexts = new ServerBrowserContexts({
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
     idleBrowserMs: 5 * 60_000,
-    executable: () => runPromise(previewBrowser.executable),
+    executable,
+    fullChrome: fullChrome !== undefined,
     chrome: { version: PreviewBrowser.VERSION, platform: host.platform },
     // An agent scope keeps Chrome out of the server's memory protection and OOM score.
     launcher: async (executable) => {
@@ -1288,6 +1327,7 @@ const make = Effect.gen(function* () {
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
     tab.closing = true;
+    void stagehand?.revoke(tab.page);
     tab.viewerAttached?.resolve();
     clearAbortedNavigation(tab);
     // A desktop page outlives the connection unless its session closed with it.
@@ -1322,7 +1362,9 @@ const make = Effect.gen(function* () {
   };
 
   const desktopRenders = (snapshot: PreviewSessionSnapshot) =>
-    desktopChannel.available && !snapshot.headless
+    desktopChannel.available &&
+    !snapshot.headless &&
+    !(fullChrome !== undefined && snapshot.automationOwner !== undefined)
       ? runPromise(
           Effect.gen(function* () {
             const key = { threadId: snapshot.threadId, tabId: snapshot.tabId };
@@ -1416,9 +1458,10 @@ const make = Effect.gen(function* () {
     const cdp = await context.newCDPSession(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
-    const control = new SessionControl(snapshot.automationOwner ?? null, () =>
-      ServerBrowserPage.invalidateRefs(page),
-    );
+    const control = new SessionControl(snapshot.automationOwner ?? null, () => {
+      ServerBrowserPage.invalidateRefs(page);
+      void stagehand?.revoke(page);
+    });
     let pendingFileChooserOffer = Promise.resolve();
     const tab: ServerTab = {
       threadId: ThreadId.make(snapshot.threadId),
@@ -1445,7 +1488,9 @@ const make = Effect.gen(function* () {
       },
       isolatedContext,
       desktop: desktop === null ? null : { close: desktop.close },
-      desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
+      desktopMissed:
+        adopted?.desktopMissed ??
+        (fullChrome === undefined && desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
       downloads: [],
@@ -3021,7 +3066,18 @@ const make = Effect.gen(function* () {
             ? found
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
-        const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
+        const profileId = existing
+          ? undefined
+          : stagehand && open.profileId === undefined
+            ? INCOGNITO_BROWSER_PROFILE_ID
+            : resolveOpenProfile(open.profileId);
+        if (stagehand && !existing && profileId !== INCOGNITO_BROWSER_PROFILE_ID) {
+          throw new ServerBrowserPage.ServerBrowserOperationError({
+            tag: "PreviewAutomationExecutionError",
+            message: "Stagehand uses isolated incognito tabs. Omit profileId or use incognito.",
+          });
+        }
+        if (stagehand && existing) assertStagehandTab(existing);
         if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
@@ -3029,7 +3085,7 @@ const make = Effect.gen(function* () {
             openTab(
               {
                 threadId: request.threadId,
-                ...(url ? { url } : {}),
+                ...(url && !stagehand ? { url } : {}),
                 ...(profileId === undefined ? {} : { profileId }),
                 runtime: "server",
                 reveal: false,
@@ -3054,7 +3110,26 @@ const make = Effect.gen(function* () {
                   "A browser dialog is pending. Read preview_status and use preview_dialog first.",
                 reason: "dialogPending",
               });
-            if (existing) {
+            if (stagehand) {
+              const generation = tab.control.generation;
+              try {
+                if (url)
+                  await navigateAgent(
+                    tab,
+                    url,
+                    "load",
+                    Math.min(deadlineMs, performance.now() + navigationTimeout),
+                  );
+              } catch (cause) {
+                if (generation !== tab.control.generation) throw new BrowserControlInterrupted();
+                const pendingDownload = tab.abortedNavigation !== null || tab.downloads.length > 0;
+                if (!existing && !pendingDownload && !tab.dialog) {
+                  await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
+                  dropTab(tab, false);
+                }
+                throw cause;
+              }
+            } else if (existing) {
               if (url) await navigate(tab, url, "load", navigationTimeout);
             } else {
               // A failed open returns no tabId; a leftover hidden tab would block later reuse.
@@ -3202,6 +3277,9 @@ const make = Effect.gen(function* () {
         updateFileChooserInterception(tab);
         try {
           return await executeTabOperation(tab, request, deadlineMs);
+        } catch (cause) {
+          if (generation !== tab.control.generation) throw new BrowserControlInterrupted();
+          throw cause;
         } finally {
           tab.agentOperating = false;
           updateFileChooserInterception(tab);
@@ -3210,6 +3288,83 @@ const make = Effect.gen(function* () {
       },
       deadlineMs,
     );
+  };
+
+  const assertStagehandTab = (tab: ServerTab) => {
+    if (tab.desktop || !tab.isolatedContext) {
+      throw new Error(
+        "Stagehand requires an isolated streamed Chrome tab. Open one with browser_run.",
+      );
+    }
+  };
+
+  const settleOnBrowserDialog = async <A>(
+    tab: ServerTab,
+    run: (dialog: AbortSignal) => Promise<A>,
+  ) => {
+    const pending = Symbol();
+    const dialog = Promise.withResolvers<typeof pending>();
+    const suspended = new AbortController();
+    const onDialog = () => {
+      dialog.resolve(pending);
+      suspended.abort();
+    };
+    tab.page.once("dialog", onDialog);
+    try {
+      const running = run(suspended.signal);
+      const value = await Promise.race([running, dialog.promise]);
+      if (value === pending) {
+        tab.control.track(running);
+        throw new BrowserControlInterrupted({ reason: "dialogPending" });
+      }
+      return value;
+    } finally {
+      tab.page.off("dialog", onDialog);
+    }
+  };
+
+  const navigateAgent = async (
+    tab: ServerTab,
+    url: string,
+    readiness: "load" | "domContentLoaded" | "none",
+    deadline: number,
+  ) => {
+    assertStagehandTab(tab);
+    if (!stagehand) throw new Error("Stagehand browser is disabled.");
+    const navigation = settleOnBrowserDialog(tab, (dialog) =>
+      settleOnAuth(tab, () => stagehand.navigate(tab.page, tab.cdp, url, deadline, dialog)),
+    ).catch((cause: unknown) => {
+      if (isBrowserControlInterrupted(cause)) throw cause;
+      const message = cause instanceof Error ? cause.message : String(cause);
+      if (message.includes("Download is starting")) {
+        throw new ServerBrowserPage.ServerBrowserOperationError({
+          tag: "PreviewAutomationExecutionError",
+          message: `${url} downloaded. Check browser_run control status for the download.`,
+        });
+      }
+      if (/ERR_[A-Z_]+/.test(message)) {
+        throw new ServerBrowserPage.ServerBrowserOperationError({
+          tag: "PreviewAutomationExecutionError",
+          message: `Navigation to ${url} failed: ${ServerBrowserPage.parseNetError(message).description}`,
+        });
+      }
+      throw cause;
+    });
+    if (readiness === "none") {
+      tab.control.track(navigation);
+      return;
+    }
+    await navigation;
+    if (tab.dialog?.type !== "auth") {
+      await settleOnAuth(tab, () =>
+        tab.page.waitForLoadState(readiness === "domContentLoaded" ? "domcontentloaded" : "load", {
+          timeout: Math.max(1, deadline - performance.now()),
+        }),
+      ).catch((cause: unknown) => {
+        if (!(cause instanceof Error && cause.name === "TimeoutError")) throw cause;
+      });
+    }
+    assertNavigationSucceeded(tab);
   };
 
   const executeTabOperation = async (
@@ -3221,13 +3376,13 @@ const make = Effect.gen(function* () {
     switch (request.operation) {
       case "navigate": {
         const navigateInput = input as PreviewAutomationNavigateInput;
+        const url = resolveNavigationUrl(navigateInput);
+        const readiness = navigateInput.readiness ?? "load";
+        const timeout = navigateInput.timeoutMs ?? request.timeoutMs;
         await recordAction(tab, "navigate", () =>
-          navigate(
-            tab,
-            resolveNavigationUrl(navigateInput),
-            navigateInput.readiness ?? "load",
-            navigateInput.timeoutMs ?? request.timeoutMs,
-          ),
+          stagehand
+            ? navigateAgent(tab, url, readiness, Math.min(deadlineMs, performance.now() + timeout))
+            : navigate(tab, url, readiness, timeout),
         );
         return statusWithTitle(tab, request.agentSessionId);
       }
@@ -3308,6 +3463,62 @@ const make = Effect.gen(function* () {
         );
         await applyRendering(tab, snapshot);
         return { tabId: tab.tabId, colorScheme };
+      }
+      case "stagehandRun": {
+        assertStagehandTab(tab);
+        if (!stagehand) throw new Error("Stagehand browser is disabled.");
+        const value = await settleOnBrowserDialog(tab, (dialog) =>
+          recordAction(tab, "run", () =>
+            stagehand.runNative(
+              tab.page,
+              tab.cdp,
+              input as StagehandBrowserRunInput,
+              deadlineMs,
+              dialog,
+            ),
+          ),
+        );
+        return { tabId: tab.tabId, value };
+      }
+      case "stagehandSnapshot": {
+        assertStagehandTab(tab);
+        if (!stagehand) throw new Error("Stagehand browser is disabled.");
+        const observing = !tab.control.agentCanActNow(request.agentSessionId ?? "");
+        const { includeIframes = true } = input as { includeIframes?: boolean };
+        const tree = await ServerBrowserPage.stagehandTree(
+          tab.page,
+          tab.cdp,
+          includeIframes,
+          (frames) => stagehand.snapshot(tab.page, tab.cdp, frames, deadlineMs, observing),
+        );
+        return {
+          tabId: tab.tabId,
+          url: ServerBrowserPage.withoutDataPayload(tab.page.url()),
+          tree,
+        };
+      }
+      case "stagehandDiagnostics": {
+        const { limit = 15 } = input as { limit?: number };
+        return {
+          tabId: tab.tabId,
+          console: tab.consoleEntries.slice(-limit),
+          network: tab.networkEntries.slice(-limit),
+          actions: tab.actionTimeline.slice(-limit),
+        };
+      }
+      case "stagehandScreenshot": {
+        assertStagehandTab(tab);
+        if (!stagehand) throw new Error("Stagehand browser is disabled.");
+        const observing = !tab.control.agentCanActNow(request.agentSessionId ?? "");
+        const { fullPage = false } = input as { fullPage?: boolean };
+        const screenshot = await withScreencastsPaused(tab, () =>
+          stagehand.screenshot(tab.page, tab.cdp, fullPage, deadlineMs, observing),
+        );
+        return {
+          tabId: tab.tabId,
+          url: ServerBrowserPage.withoutDataPayload(tab.page.url()),
+          screenshot,
+        };
       }
       case "snapshot": {
         const snapshotInput = input as PreviewAutomationSnapshotInput | undefined;
@@ -4228,7 +4439,10 @@ const make = Effect.gen(function* () {
       {
         clientId: SERVER_HOST_CLIENT_ID,
         environmentId,
-        supportedOperations: [...PREVIEW_AUTOMATION_SERVER_OPERATIONS],
+        supportedOperations: [
+          ...PREVIEW_AUTOMATION_SERVER_OPERATIONS,
+          ...(stagehand ? PREVIEW_AUTOMATION_STAGEHAND_OPERATIONS : []),
+        ],
       },
       { preferred: true },
     )

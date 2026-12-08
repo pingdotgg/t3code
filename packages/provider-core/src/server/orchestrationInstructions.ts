@@ -2,7 +2,10 @@ import type { ProviderInteractionMode } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
-export const t3CodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [
+export const t3CodeOrchestrationSections = (
+  nativeSubagents = true,
+  stagehandBrowser = false,
+): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
 Ordinary coding tasks need no T3 tools.
@@ -27,13 +30,19 @@ Ordinary coding tasks need no T3 tools.
   `### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.
-- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+- ${
+    stagehandBrowser
+      ? "Use the shared Browser panel when the current request asks for browser work, including recordings, or names a page or tab. Do not use it unasked to verify or show your edits. For public pages, use web fetch or search unless the request calls for browser work. Use the Browser panel for requested browser work."
+      : "Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it."
+  }`,
 ];
 
-export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `
+export const t3CodeOrchestrationInstructions = (stagehandBrowser = false) => `
 
-${t3CodeOrchestrationSections().join("\n\n")}
+${t3CodeOrchestrationSections(true, stagehandBrowser).join("\n\n")}
 `;
+
+export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = t3CodeOrchestrationInstructions();
 
 export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
@@ -41,6 +50,18 @@ export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
 When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_status\` first, then \`preview_open\` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or \`preview_open\` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
 `;
+
+export const T3_CODE_STAGEHAND_BROWSER_TOOL_INSTRUCTIONS = `
+
+## T3 Code browser
+
+Start with \`browser_run\` for requested browser work. Pass \`url\` and \`code\` together to navigate and work on a shared Browser panel tab. Batch steps using Playwright-style \`page\` and return just the evidence you need. Use \`browser_snapshot\` to discover IDs for \`actions\` with \`op\` and \`id\`. Use \`browser_screenshot\` for pixels. Add \`close: true\` to the last run for a tab you opened, unless the user wants it kept or is using it.
+`;
+
+const browserToolInstructions = (stagehandBrowser = false) =>
+  stagehandBrowser
+    ? T3_CODE_STAGEHAND_BROWSER_TOOL_INSTRUCTIONS
+    : T3_CODE_BROWSER_TOOL_INSTRUCTIONS;
 
 const T3_CODE_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];
 
@@ -81,6 +102,7 @@ export interface T3AcpInstructionState {
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
+  readonly stagehandBrowser?: boolean | undefined;
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
@@ -97,21 +119,28 @@ export function t3AcpPromptWithInstructions(input: {
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
+    input.previousState.stagehandBrowser === input.state.stagehandBrowser &&
     input.previousState.toolExposure === input.state.toolExposure
   ) {
     return input.prompt;
   }
+  const stagehandBrowser = input.state.stagehandBrowser === true;
+  const browserInstructions = browserToolInstructions(stagehandBrowser);
   const instructions = [
     input.state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(input.state.hasT3Mcp
       ? [
-          ...(input.state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
+          ...(input.state.hasBrowserTools ? [browserInstructions.trim()] : []),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          t3CodeOrchestrationInstructions(stagehandBrowser).trim(),
           ...(input.state.toolExposure === "deferred-proxy"
-            ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
+            ? [
+                stagehandBrowser
+                  ? T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS.replace("preview_*", "browser_*")
+                  : T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS,
+              ]
             : []),
           T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
         ]
@@ -120,9 +149,13 @@ export function t3AcpPromptWithInstructions(input: {
   return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS +
-  (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
+const orchestrationInstructions = (
+  hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
+  stagehandBrowser = false,
+) =>
+  t3CodeOrchestrationInstructions(stagehandBrowser) +
+  (hasBrowserTools ? `\n${browserToolInstructions(stagehandBrowser).trim()}\n` : "") +
   (hasDeviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
 
 function prependT3OrchestrationInstructions(prompt: string, instructions: string): string {
@@ -135,6 +168,7 @@ export function t3OrchestrationPrompt(input: {
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
+  readonly stagehandBrowser?: boolean | undefined;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
   readonly browserInstructionsDelivered: boolean;
@@ -147,13 +181,19 @@ export function t3OrchestrationPrompt(input: {
     ...(input.orchestrationDelivered
       ? [
           input.hasBrowserTools && !input.browserInstructionsDelivered
-            ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS
+            ? browserToolInstructions(input.stagehandBrowser)
             : undefined,
           input.hasDeviceTools && !input.deviceInstructionsDelivered
             ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
         ]
-      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
+      : [
+          orchestrationInstructions(
+            input.hasDeviceTools,
+            input.hasBrowserTools,
+            input.stagehandBrowser,
+          ),
+        ]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -165,6 +205,9 @@ export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
+  stagehandBrowser = false,
 ): string | undefined {
-  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
+  return hasT3Mcp
+    ? orchestrationInstructions(hasDeviceTools, hasBrowserTools, stagehandBrowser)
+    : undefined;
 }

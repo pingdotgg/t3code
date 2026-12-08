@@ -1018,6 +1018,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly hasT3Mcp?: boolean;
     readonly agentFeedback?: AgentFeedbackMode;
     readonly browserToolsAvailable?: boolean;
+    readonly stagehandBrowser?: boolean;
     readonly deviceToolsAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
@@ -1062,6 +1063,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
             },
             {
               browser: input.browserToolsAvailable ?? true,
+              stagehandBrowser: input.stagehandBrowser === true,
               device: input.deviceToolsAvailable ?? false,
               nativeSubagents: input.subscriptionSharing !== true,
             },
@@ -1861,6 +1863,10 @@ function codexThreadRuntimeParams(input: {
           http_headers: { Authorization: mcpSession.authorizationHeader },
         };
   const tools = mcpSession?.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
+  const directTools =
+    mcpSession?.stagehandBrowser === true && mcpSession.browserToolsAvailable
+      ? [...CODEX_DIRECT_ONLY_T3_TOOLS, ...McpProviderSession.STAGEHAND_BROWSER_TOOL_NAMES]
+      : CODEX_DIRECT_ONLY_T3_TOOLS;
   const mcpServerConfig: Record<string, Schema.Json> =
     t3Server === undefined
       ? {}
@@ -1870,17 +1876,16 @@ function codexThreadRuntimeParams(input: {
           ...codexUserMcpServers(tools.servers, input.threadId),
           [`mcp_servers.${CODEX_T3_MCP_SERVER}`]: {
             ...t3Server,
-            disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
+            disabled_tools: directTools,
           },
-          // Code Mode runs a blocking wait or delegate wait as a nested call, and the model
-          // keeps polling it. A second, direct-only registration makes it a plain tool call.
+          // Direct waits avoid Code Mode polling; direct browser calls avoid tool discovery.
           [`mcp_servers.${CODEX_T3_DIRECT_MCP_SERVER}`]: {
             ...t3Server,
             http_headers: {
               ...t3Server.http_headers,
               [McpProviderSession.MCP_DIRECT_TOOLS_HEADER]: "1",
             },
-            enabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
+            enabled_tools: directTools,
             omit_tools_from: ["code_mode", "deferred"],
           },
         };
@@ -8730,6 +8735,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               hasT3Mcp: mcpSession !== undefined,
               agentFeedback: turnInput.agentFeedback ?? "off",
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
+              stagehandBrowser: mcpSession?.stagehandBrowser === true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),

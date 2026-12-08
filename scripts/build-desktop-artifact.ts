@@ -1032,7 +1032,10 @@ export const WINDOWS_SERVER_ASAR_RESOURCE = "server.asar";
 // Native modules and executables need real paths, so place them in ASAR's .unpacked sibling.
 export const WINDOWS_NATIVE_ASAR_UNPACK_GLOB =
   "{**/*.node,**/*.dll,**/*.exe,**/*.so,**/*.so.*,**/*.dylib}";
+const STAGEHAND_EXTENSION_ASAR_UNPACK_GLOB =
+  "**/node_modules/@browserbasehq/stagehand/dist/extension/**/*";
 export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
+  STAGEHAND_EXTENSION_ASAR_UNPACK_GLOB,
   "**/*.dll",
   "**/*.exe",
   "**/*.so",
@@ -2857,6 +2860,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ? { asar: { smartUnpack: false }, asarUnpack: [WINDOWS_NATIVE_ASAR_UNPACK_GLOB] }
       : {
           asarUnpack: [
+            STAGEHAND_EXTENSION_ASAR_UNPACK_GLOB,
             "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
             // Independent ZIP entries let the Mac updater reuse these assets across ASAR changes.
             ...(platform === "mac"

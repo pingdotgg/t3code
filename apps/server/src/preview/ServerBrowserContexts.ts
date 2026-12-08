@@ -53,6 +53,7 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
 
 interface Options {
   readonly profilesDir: string;
+  readonly fullChrome?: boolean;
   readonly executable: () => Promise<string>;
   /**
    * A path that starts `executable`, such as one that moves Chrome out of the server's cgroup.
@@ -156,11 +157,14 @@ export class ServerBrowserContexts {
       env,
       args: [
         "--disable-gpu",
+        ...(this.options.fullChrome ? ["--enable-unsafe-extension-debugging"] : []),
         "--force-device-scale-factor=2",
         "--disable-blink-features=AutomationControlled",
         ...(userAgent ? [`--user-agent=${userAgent}`] : []),
       ],
-      ignoreDefaultArgs: ["--enable-automation"],
+      ignoreDefaultArgs: this.options.fullChrome
+        ? ["--enable-automation", "--disable-extensions"]
+        : ["--enable-automation"],
       headless: true,
       // Only an explicit operator opt-out disables sandboxing. Launch errors never do.
       chromiumSandbox: !sandboxDisabled(env),
@@ -264,20 +268,33 @@ export class ServerBrowserContexts {
 
   private async createContext(profileId: string, isolationKey?: string) {
     const contextOptions = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 };
-    if (isolationKey !== undefined || profileId === INCOGNITO_BROWSER_PROFILE_ID) {
+    const isolated = isolationKey !== undefined || profileId === INCOGNITO_BROWSER_PROFILE_ID;
+    if (isolated && !this.options.fullChrome) {
       return this.sharedContext(contextOptions);
     }
-    const directory = this.profileDirectory(profileId);
-    await NodeFSP.mkdir(directory, { recursive: true });
     const { executable, ...options } = await this.launchOptions();
     const { chromium } = loadPlaywright();
+    const directory = isolated
+      ? await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-preview-chrome-"))
+      : this.profileDirectory(profileId);
+    const remove = () => NodeFSP.rm(directory, { recursive: true, force: true, maxRetries: 3 });
+    if (!isolated) await NodeFSP.mkdir(directory, { recursive: true });
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
         ...options,
         ...contextOptions,
         executablePath,
       }),
-    );
+    ).catch(async (cause: unknown) => {
+      if (isolated) await remove().catch(constVoid);
+      throw cause;
+    });
+    if (isolated)
+      context.once("close", () => {
+        const cleanup = remove().catch(constVoid);
+        this.profileRemovals.add(cleanup);
+        void cleanup.then(() => this.profileRemovals.delete(cleanup));
+      });
     stubWorkerBadges(context);
     return context;
   }
@@ -342,6 +359,8 @@ export class ServerBrowserContexts {
     return this.closing;
   }
 
+  private readonly profileRemovals = new Set<Promise<void>>();
+
   private async dispose() {
     clearTimeout(this.idleTimer);
     await Promise.allSettled([
@@ -351,5 +370,6 @@ export class ServerBrowserContexts {
     const browser = await this.browser?.catch(() => undefined);
     await browser?.close().catch(constVoid);
     this.contexts.clear();
+    await Promise.all(this.profileRemovals);
   }
 }
