@@ -136,8 +136,9 @@ export function WorkstreamBrief({ workstream }: { workstream: Workstream }) {
                     {r.suggestions.slice(0, 3).map((text) => (
                       <Button
                         key={text}
-                        size="sm"
+                        size="sm-multiline"
                         variant="outline"
+                        className="max-w-full shrink text-left"
                         onClick={() =>
                           fillReply(
                             workstream.name,
