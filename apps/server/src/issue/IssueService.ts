@@ -220,10 +220,9 @@ export class IssueService extends Context.Service<
       select?: { readonly key?: string | undefined; readonly scope?: string | undefined },
     ) => Effect.Effect<IssueScopeRef & { readonly host: string }, IssueError>;
     /**
-     * Resolve through a matching project, preferring `preferredProjectId`; other scopes are read-only.
-     * A standalone link with no project bound to its tracker resolves through `preferredProjectId`,
-     * and must match the workspace in the issue's canonical URL from the connected tracker; that
-     * read comes back as `issue`, so callers need not read it again.
+     * Resolve through a matching project, preferring `preferredProjectId`; other scopes are
+     * read-only. Public-host trackers without checkouts and unbound standalone trackers resolve
+     * through `preferredProjectId`; standalone reads return `issue` to avoid a second read.
      */
     readonly resolveUrl: (
       url: string,
@@ -372,6 +371,28 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const getProjectShell = (projectId: ProjectId) =>
+    projects.getShell(projectId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new IssueOperationError({
+            operation: "listProjects",
+            detail: "The project list could not be read.",
+            cause,
+          }),
+      ),
+    );
+
+  const publicHostOf = (tracker: IssueTrackerKind, host: string | undefined) => {
+    if (host === undefined) return undefined;
+    const definition = sourceControlDefinitions.findByPublicHost(host);
+    return definition !== undefined &&
+      IssueTrackerKind.make(definition.kind) === tracker &&
+      definition.publicHost === host
+      ? definition.publicHost
+      : undefined;
+  };
+
   /**
    * A project with no binding for a standalone tracker, the No project included, serves its
    * references with the environment's credential. The tracker decides what the account may change.
@@ -384,15 +405,7 @@ const make = Effect.gen(function* () {
     if (host !== undefined && host !== api.standalone.host) {
       return Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }));
     }
-    return projects.getShell(ref.projectId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new IssueOperationError({
-            operation: "listProjects",
-            detail: "The project list could not be read.",
-            cause,
-          }),
-      ),
+    return getProjectShell(ref.projectId).pipe(
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" })),
@@ -413,10 +426,32 @@ const make = Effect.gen(function* () {
   };
 
   /**
-   * The project whose checkout and credentials serve a reference, and whether the reference is
-   * one of the project's own scopes. A reference naming another scope on the same tracker and
-   * host is served by the project but marked read-only. A project with two trackers serves the
-   * one the reference names, and one with no binding for a standalone tracker still serves it.
+   * A project without a checkout on a public git host, the No project included, can still read
+   * references on that host read-only when the tracker authenticates by host alone.
+   */
+  const findPublicHostProject = (
+    ref: IssueScopeRef,
+    api: IssueTrackerApi,
+    host: string,
+  ): Effect.Effect<Option.Option<SupportedProject & { readonly writable: boolean }>, IssueError> =>
+    getProjectShell(ref.projectId).pipe(
+      Effect.map(
+        Option.map((project) => ({
+          project,
+          api,
+          accountId: null,
+          tracker: ref.tracker,
+          host,
+          scope: ref.scope.trim(),
+          writable: false,
+        })),
+      ),
+    );
+
+  /**
+   * The project serving a reference and whether it owns the scope. Other scopes on the same host
+   * and public-host fallbacks are read-only; unbound standalone trackers serve with the
+   * environment credential.
    */
   const requireProject = (
     ref: IssueScopeRef,
@@ -439,6 +474,14 @@ const make = Effect.gen(function* () {
           );
           const served = own ?? onHost[0];
           if (served === undefined) {
+            const publicHost =
+              api?.readsPublicHostWithoutCheckout === true
+                ? publicHostOf(ref.tracker, host)
+                : undefined;
+            if (api !== null && publicHost !== undefined) {
+              const fallback = yield* findPublicHostProject(ref, api, publicHost);
+              if (Option.isSome(fallback)) return fallback.value;
+            }
             return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
           }
           return { ...served, scope, writable: own !== undefined };
@@ -956,6 +999,36 @@ const make = Effect.gen(function* () {
       };
       if (standalone === null) {
         const found = serve(onTracker);
+        if (
+          found !== null &&
+          (found.resolved.writable || found.resolved.projectId === preferredProjectId)
+        ) {
+          return found.resolved;
+        }
+        if (preferredProjectId !== undefined) {
+          const publicHost = publicHostOf(tracker, link.host);
+          const api =
+            publicHost !== undefined && authority === publicHost
+              ? yield* registry.get(tracker)
+              : null;
+          if (api?.readsPublicHostWithoutCheckout === true && publicHost !== undefined) {
+            const fallback = yield* findPublicHostProject(
+              { projectId: preferredProjectId, tracker, host: publicHost, scope: link.scope },
+              api,
+              publicHost,
+            );
+            if (Option.isSome(fallback)) {
+              return {
+                projectId: fallback.value.project.id,
+                tracker: fallback.value.tracker,
+                host: fallback.value.host,
+                scope: fallback.value.scope,
+                key: link.key,
+                writable: fallback.value.writable,
+              };
+            }
+          }
+        }
         if (found === null) {
           return yield* new IssueOperationError({
             operation: "resolveUrl",

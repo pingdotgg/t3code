@@ -12,6 +12,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import {
   IssueTrackerError,
+  type IssueTrackerApi,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import * as Effect from "effect/Effect";
@@ -76,11 +77,11 @@ const project: OrchestrationProjectShell = {
   updatedAt: "2026-08-01T00:00:00.000Z",
 };
 
-function makeThread(issues: ReadonlyArray<ThreadIssueLink>) {
+function makeThread(issues: ReadonlyArray<ThreadIssueLink>, projectId: ProjectId = PROJECT_ID) {
   return {
     ...v2PullRequestThread({
       id: THREAD_ID,
-      projectId: PROJECT_ID,
+      projectId,
       title: "Thread",
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
       runtimeMode: "full-access",
@@ -148,12 +149,28 @@ const projectLayer = Layer.mock(ProjectService.ProjectService)({
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   issues: ReadonlyArray<ThreadIssueLink> = [],
   issueLayer?: Layer.Layer<IssueService.IssueService>,
+  options?: {
+    readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
+    readonly threadProjectId?: ProjectId;
+  },
 ) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
+  const threadIssues = yield* Ref.make<ReadonlyArray<ThreadIssueLink>>(issues);
+  const shells = options?.projects ?? [project];
+  const threadProjectId = options?.threadProjectId ?? PROJECT_ID;
+  const projectsLayer = Layer.mock(ProjectService.ProjectService)({
+    getShell: (id) => Effect.succeed(Option.fromNullishOr(shells.find((shell) => shell.id === id))),
+    listShells: () => Effect.succeed(shells),
+  });
   const layerDependencies = Layer.mergeAll(
-    projectLayer,
+    projectsLayer,
     Layer.mock(Orchestrator.OrchestratorV2)({
-      getThreadShell: (id) => Effect.succeed(id === THREAD_ID ? makeThread(issues) : null),
+      getThreadShell: (id) =>
+        id === THREAD_ID
+          ? Ref.get(threadIssues).pipe(
+              Effect.map((current) => makeThread(current, threadProjectId)),
+            )
+          : Effect.succeed(null),
     }),
     issueLayer ??
       Layer.mock(IssueService.IssueService)({
@@ -178,10 +195,34 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
       }),
     Layer.mock(ThreadIssueService.ThreadIssueService)({
       link: (input) =>
-        Ref.update(links, (recorded) => [...recorded, input]).pipe(
-          Effect.as({ alreadyLinked: false }),
-        ),
-      unlink: () => Effect.succeed({ wasLinked: true }),
+        Effect.gen(function* () {
+          yield* Ref.update(links, (recorded) => [...recorded, input]);
+          yield* Ref.update(threadIssues, (current) => [
+            ...current,
+            {
+              ...input.ref,
+              url: input.url,
+              source: input.source,
+              linkedAt: "2026-08-10T00:00:00.000Z",
+              displayKey: input.displayKey,
+              title: input.title,
+            },
+          ]);
+          return { alreadyLinked: false };
+        }),
+      unlink: (input) =>
+        Ref.modify(threadIssues, (current) => {
+          const next = current.filter(
+            (link) =>
+              !(
+                link.tracker === input.key.tracker &&
+                link.host === input.key.host &&
+                link.scope.toLowerCase() === input.key.scope.toLowerCase() &&
+                link.key === input.key.key
+              ),
+          );
+          return [{ wasLinked: next.length !== current.length }, next];
+        }),
     }),
     McpToolAccessTestkit.liveThreadsLayer,
   );
@@ -435,6 +476,151 @@ describe("issue toolkit handlers", () => {
       }
       expect(yield* Ref.get(harness.links)).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "links and unlinks a public-host issue URL on a scratch thread without borrowing another project",
+    () =>
+      Effect.gen(function* () {
+        const scratchId = ProjectId.make("scratch");
+        const scratchProject: OrchestrationProjectShell = {
+          id: scratchId,
+          title: "No project",
+          workspaceRoot: "/workspace/scratch",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-08-01T00:00:00.000Z",
+          updatedAt: "2026-08-01T00:00:00.000Z",
+        };
+        const gheProject: OrchestrationProjectShell = {
+          id: ProjectId.make("ghe"),
+          title: "Enterprise",
+          workspaceRoot: "/workspace/ghe",
+          defaultModelSelection: null,
+          scripts: [],
+          repositoryIdentity: {
+            canonicalKey: "ghe.example.test/acme/web",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "https://ghe.example.test/acme/web.git",
+            },
+            provider: SourceControlProviderKind.make("github"),
+            displayName: "acme/web",
+            owner: "acme",
+            name: "web",
+          },
+          createdAt: "2026-08-01T00:00:00.000Z",
+          updatedAt: "2026-08-01T00:00:00.000Z",
+        };
+        const github: IssueTrackerApi = {
+          kind: GITHUB,
+          capabilities: detail.capabilities,
+          readsPublicHostWithoutCheckout: true,
+          getViewer: () => Effect.succeed("user"),
+          listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
+          getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+          getIssueLink: ({ host, scope, key }) =>
+            Effect.succeed({
+              displayKey: `#${key}`,
+              title: `Issue ${key}`,
+              url: `https://${host}/${scope}/issues/${key}`,
+            }),
+          getIssue: ({ host, scope, key }) =>
+            Effect.succeed({
+              ...detail,
+              reactions: [],
+              key,
+              displayKey: `#${key}`,
+              title: `Issue ${key}`,
+              url: `https://${host}/${scope}/issues/${key}`,
+            }),
+          comment: () => Effect.void,
+        };
+        const makeScratchHarness = (projects: ReadonlyArray<OrchestrationProjectShell>) =>
+          makeHarness(
+            [],
+            IssueService.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.mock(ProjectService.ProjectService)({
+                    getShell: (id) =>
+                      Effect.succeed(
+                        Option.fromNullishOr(projects.find((shell) => shell.id === id)),
+                      ),
+                    listShells: () => Effect.succeed(projects),
+                  }),
+                  Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+                    resolve: () => Effect.succeed(null),
+                  }),
+                  Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+                    list: () => Effect.succeed(new Map()),
+                  }),
+                  Layer.succeed(
+                    IssueTrackerRegistry.IssueTrackerRegistry,
+                    IssueTrackerRegistry.fromTrackers([github]),
+                  ),
+                ),
+              ),
+            ),
+            { projects, threadProjectId: scratchId },
+          );
+
+        const url = "https://github.com/pingdotgg/t3code/issues/51232";
+        for (const projects of [[project, gheProject, scratchProject], [scratchProject]]) {
+          const harness = yield* makeScratchHarness(projects);
+          expect(yield* harness.call("link_issue", { url })).toEqual({
+            projectId: scratchId,
+            tracker: "github",
+            host: "github.com",
+            scope: "pingdotgg/t3code",
+            key: "51232",
+            url,
+            alreadyLinked: false,
+          });
+          expect(yield* Ref.get(harness.links)).toEqual([
+            {
+              threadId: THREAD_ID,
+              ref: {
+                projectId: scratchId,
+                tracker: "github",
+                host: "github.com",
+                scope: "pingdotgg/t3code",
+                key: "51232",
+              },
+              url,
+              displayKey: "#51232",
+              title: "Issue 51232",
+              source: "agent",
+            },
+          ]);
+          expect(yield* harness.call("read_issue", { url })).toMatchObject({
+            projectId: scratchId,
+            key: "51232",
+            writable: false,
+          });
+          expect(
+            yield* harness.call("comment_on_issue", { url, body: "nope" }).pipe(Effect.flip),
+          ).toMatchObject({ _tag: "IssueOperationError", reason: "read-only" });
+          expect(yield* harness.call("unlink_issue", { url })).toMatchObject({
+            projectId: scratchId,
+            wasLinked: true,
+          });
+          // Key-only calls still require a bound tracker on the thread's project.
+          expect(
+            yield* harness.call("link_issue", { key: "51232" }).pipe(Effect.flip),
+          ).toMatchObject({ _tag: "IssueProjectNotFoundError", projectId: scratchId });
+        }
+
+        // Enterprise hosts still refuse lending an unrelated project's tracker to link on scratch.
+        const enterpriseHarness = yield* makeScratchHarness([gheProject, scratchProject]);
+        expect(
+          yield* enterpriseHarness
+            .call("link_issue", { url: "https://ghe.example.test/acme/api/issues/5" })
+            .pipe(Effect.flip),
+        ).toMatchObject({ _tag: "IssueOperationError", operation: "link" });
+        expect(yield* Ref.get(enterpriseHarness.links)).toEqual([]);
+      }),
   );
 
   it.effect("lists linked issues from the thread shell as they were named when linked", () =>

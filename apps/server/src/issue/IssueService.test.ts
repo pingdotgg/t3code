@@ -342,6 +342,144 @@ describe("IssueService", () => {
     }),
   );
 
+  it.effect(
+    "resolves and reads public-host issue URLs on a trackerless project without borrowing another project",
+    () =>
+      Effect.gen(function* () {
+        const publicTracker = fakeTracker({
+          readsPublicHostWithoutCheckout: true,
+          getIssueLink: (input) =>
+            Effect.succeed({
+              displayKey: `#${input.key}`,
+              title: `Issue ${input.key}`,
+              url: `https://${input.host}/${input.scope}/issues/${input.key}`,
+            }),
+        });
+        const withUnrelated = yield* makeService({
+          projects: [
+            project({ id: "web", repository: "acme/web" }),
+            project({ id: "ghe", repository: "acme/ghe", host: "ghe.example.test" }),
+            project({ id: "scratch" }),
+          ],
+          trackers: [publicTracker],
+        });
+
+        // With an unrelated github.com project present, a trackerless project keeps the link on itself.
+        const resolved = yield* withUnrelated.resolveUrl(
+          "https://github.com/pingdotgg/t3code/issues/51232",
+          "scratch" as ProjectId,
+        );
+        expect(resolved).toEqual({
+          projectId: "scratch",
+          tracker: GITHUB,
+          host: "github.com",
+          scope: "pingdotgg/t3code",
+          key: "51232",
+          writable: false,
+        });
+        expect(yield* withUnrelated.detail(resolved)).toMatchObject({
+          projectId: "scratch",
+          host: "github.com",
+          scope: "pingdotgg/t3code",
+          key: "51232",
+          writable: false,
+        });
+        expect(yield* withUnrelated.linkMetadata(resolved)).toEqual({
+          displayKey: "#51232",
+          title: "Issue 51232",
+          url: "https://github.com/pingdotgg/t3code/issues/51232",
+        });
+        expect(yield* withUnrelated.comments({ ...resolved, cursor: "c1" })).toEqual({
+          comments: [],
+          nextCursor: null,
+        });
+        expect(
+          yield* Effect.flip(withUnrelated.comment({ ...resolved, body: "nope" })),
+        ).toMatchObject({ _tag: "IssueOperationError", reason: "read-only" });
+        expect(
+          yield* Effect.flip(withUnrelated.setState({ ...resolved, state: "closed" })),
+        ).toMatchObject({ _tag: "IssueOperationError", reason: "read-only" });
+
+        // Listing and key-only project scopes still ignore the trackerless project.
+        const listed = yield* withUnrelated.list({ state: "open" });
+        expect((listed.scopes ?? []).map((scope) => scope.projectId).sort()).toEqual([
+          "ghe",
+          "web",
+        ]);
+        expect(
+          yield* Effect.flip(withUnrelated.projectScope("scratch" as ProjectId)),
+        ).toMatchObject({ _tag: "IssueUnavailableError", reason: "tracker-unsupported" });
+
+        // An owning project still wins and stays writable even when called from scratch.
+        expect(
+          yield* withUnrelated.resolveUrl(
+            "https://github.com/acme/web/issues/9",
+            "scratch" as ProjectId,
+          ),
+        ).toMatchObject({ projectId: "web", scope: "acme/web", key: "9", writable: true });
+
+        // A non-existent preferred project is never fabricated as a public-host target.
+        expect(
+          yield* withUnrelated.resolveUrl(
+            "https://github.com/pingdotgg/t3code/issues/51232",
+            "missing" as ProjectId,
+          ),
+        ).toMatchObject({ projectId: "web", writable: false });
+
+        // Non-public enterprise hosts and ported authorities never use the public-host fallback.
+        expect(
+          yield* withUnrelated.resolveUrl(
+            "https://ghe.example.test/acme/api/issues/5",
+            "scratch" as ProjectId,
+          ),
+        ).toMatchObject({ projectId: "ghe", host: "ghe.example.test", writable: false });
+        expect(
+          yield* Effect.flip(
+            withUnrelated.detail({
+              projectId: "scratch" as ProjectId,
+              tracker: GITHUB,
+              host: "ghe.example.test",
+              scope: "acme/api",
+              key: "5",
+            }),
+          ),
+        ).toMatchObject({ _tag: "IssueUnavailableError", reason: "tracker-unsupported" });
+        expect(
+          yield* withUnrelated.resolveUrl(
+            "https://github.com:8443/pingdotgg/t3code/issues/51232",
+            "scratch" as ProjectId,
+          ),
+        ).toMatchObject({ projectId: "web", writable: false });
+
+        // Works with zero github.com projects in the environment too.
+        const scratchOnly = yield* makeService({
+          projects: [project({ id: "scratch" })],
+          trackers: [publicTracker],
+        });
+        const alone = yield* scratchOnly.resolveUrl(
+          "https://github.com/pingdotgg/t3code/issues/51232",
+          "scratch" as ProjectId,
+        );
+        expect(alone).toMatchObject({
+          projectId: "scratch",
+          host: "github.com",
+          scope: "pingdotgg/t3code",
+          key: "51232",
+          writable: false,
+        });
+        expect(yield* scratchOnly.detail(alone)).toMatchObject({
+          projectId: "scratch",
+          key: "51232",
+          writable: false,
+        });
+        expect(
+          yield* Effect.flip(
+            scratchOnly.resolveUrl("https://github.com/pingdotgg/t3code/issues/51232"),
+          ),
+        ).toMatchObject({ _tag: "IssueOperationError", operation: "resolveUrl" });
+      }),
+  );
+
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
     Effect.gen(function* () {
       let reads = 0;

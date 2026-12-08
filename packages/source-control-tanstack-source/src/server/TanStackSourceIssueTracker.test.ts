@@ -57,6 +57,7 @@ describe("TanStackSourceIssueTracker", () => {
     });
     return Effect.gen(function* () {
       const issues = yield* tracker;
+      assert.strictEqual(issues.readsPublicHostWithoutCheckout, true);
       const first = yield* issues.listIssues({
         ...target,
         involvement: "all",
