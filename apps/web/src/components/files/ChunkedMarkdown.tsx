@@ -126,14 +126,13 @@ function renderedMarkdownText(
         text += chip;
         return;
       }
-      const start = text.length;
-      for (const child of node.children) visit(child, inPre);
-      const label = text.slice(start);
       const href = node.type === "element" ? String(node.properties.href) : "";
       // A link labelled with its own path shows only the chip; any other label precedes it.
-      text = isMarkdownFileLinkLabel(label, normalizeMarkdownLinkHrefKey(href))
-        ? text.slice(0, start) + chip
-        : `${text} ${chip}`;
+      if (!isMarkdownFileLinkLabel(plainText(node), normalizeMarkdownLinkHrefKey(href))) {
+        for (const child of node.children) visit(child, inPre);
+        text += " ";
+      }
+      text += chip;
       return;
     }
     const block = THREAD_FIND_BLOCK_TAGS.has(tag);
