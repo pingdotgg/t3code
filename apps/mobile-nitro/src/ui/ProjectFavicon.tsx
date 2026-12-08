@@ -15,6 +15,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { projectFaviconUrlAtom } from "../state/assets.ts";
+import { Icon } from "./Icon.tsx";
 import { appAtomRegistry } from "../state/registry.ts";
 import { projectChipColors, useTheme } from "./theme.ts";
 import { rasterizeSvg } from "./uikit.ts";
@@ -24,6 +25,9 @@ const IDLE_TTL_MS = 60 * 60_000;
 const SVG_PIXEL_SIZE = 144;
 
 type ProjectIcon = NonNullable<EnvironmentProject["projectIcon"]>;
+
+// apps/mobile's resolveProjectIconSymbol: the lucide icons it draws as a symbol, not a monogram.
+const SYMBOL_BY_LUCIDE_NAME = new Map([["message-square-dashed", "text.bubble"]]);
 
 class FaviconLoadError extends Schema.TaggedError<FaviconLoadError>()("FaviconLoadError", {
   cause: Schema.Defect(),
@@ -290,6 +294,17 @@ function ProjectGlyph(props: {
     props.title,
     icon !== null && "color" in icon ? icon.color : undefined,
   );
+  const symbol = icon?.kind === "lucide" ? SYMBOL_BY_LUCIDE_NAME.get(icon.name) : undefined;
+  if (symbol !== undefined) {
+    return (
+      <Icon
+        name={symbol}
+        size={size}
+        color={colors.foreground}
+        {...(opacity === undefined ? {} : { opacity })}
+      />
+    );
+  }
   if (icon?.kind === "emoji") {
     return (
       <View layout={layout}>
@@ -310,6 +325,7 @@ function ProjectGlyph(props: {
         fontWeight="bold"
         color={colors.foreground}
         numberOfLines={1}
+        iosRenderer="label"
         {...(textOpacityStyle === undefined ? {} : { style: textOpacityStyle })}
       >
         {text}

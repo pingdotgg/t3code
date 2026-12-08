@@ -59,9 +59,16 @@ function ChatsEmptyDetail() {
   );
 }
 
+function useDuoEmptyDetailCompose() {
+  const environments = useAtomValue(workspaceConnections.environmentsAtom);
+  const posture = useIOSChromePosture();
+  return Platform.OS === "ios" && isDuoUnfoldedPosture(posture) && environments.length > 0;
+}
+
 function ForgeEmptyDetail() {
   const m = useMessages();
   const list = useAtomValue(forgeListAtom);
+  const railCompose = useDuoEmptyDetailCompose();
   if (list === "workflows") {
     return (
       <EmptyDetailFrame
@@ -69,6 +76,7 @@ function ForgeEmptyDetail() {
         icon="sidebar.left"
         title={m(msg("Select a workflow run"))}
         detail={m(msg("Choose a workflow run from the sidebar to inspect it."))}
+        railCompose={railCompose}
       />
     );
   }
@@ -81,12 +89,14 @@ function ForgeEmptyDetail() {
       icon="sidebar.left"
       title={m(msg("Select a pull request"))}
       detail={m(msg("Choose a pull request from the sidebar to review it."))}
+      railCompose={railCompose}
     />
   );
 }
 
 function SimpleEmptyDetail(props: { readonly kind: "issues" | "settings" }) {
   const m = useMessages();
+  const railCompose = useDuoEmptyDetailCompose();
   if (props.kind === "settings") {
     return (
       <EmptyDetailFrame
@@ -94,6 +104,7 @@ function SimpleEmptyDetail(props: { readonly kind: "issues" | "settings" }) {
         icon="sidebar.left"
         title={m(msg("Select a setting"))}
         detail={m(msg("Choose a page from the sidebar."))}
+        railCompose={railCompose}
       />
     );
   }
@@ -103,6 +114,7 @@ function SimpleEmptyDetail(props: { readonly kind: "issues" | "settings" }) {
       icon="sidebar.left"
       title={m(msg("Select an issue"))}
       detail={m(msg("Choose an issue from the sidebar to read it."))}
+      railCompose={railCompose}
     />
   );
 }
