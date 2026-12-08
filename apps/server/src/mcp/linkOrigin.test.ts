@@ -16,7 +16,9 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
@@ -580,6 +582,22 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         "environment:laptop:thread:old-peer",
       );
       assert.equal(yield* groupOf(parent), null);
+      // A launch that joins the new group while the refusal is on its way keeps the parent in it.
+      const asked = yield* Deferred.make<void>();
+      const refusal = yield* Deferred.make<void, string>();
+      const refused = yield* SpawnGroup.groupSpawnedThread(
+        agent(true),
+        threads,
+        parent,
+        () => Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(refusal))),
+        "environment:laptop:thread:slow-peer",
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(asked);
+      const beside = yield* launch(agent(true), "Worker beside a refusal");
+      yield* Deferred.fail(refusal, "unsupported");
+      yield* Fiber.join(refused);
+      assert.isNotNull(yield* groupOf(parent));
+      assert.deepEqual(yield* groupOf(beside), yield* groupOf(parent));
       yield* setGroup(parent, shared);
 
       // Off again: the threads keep their group, and no result shows it.

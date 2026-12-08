@@ -24,8 +24,15 @@ export const joinSpawnGroup = (threads: Threads, threadId: ThreadId, group: Thre
   });
 
 /**
+ * New groups whose first thread has not joined yet, by group id. The parent leaves a new group
+ * only when the last launch that uses it ends and none of them joined a thread. A launch that
+ * succeeds beside one that fails keeps the parent with its thread.
+ */
+const unjoinedGroups = new Map<string, { launches: number; joined: boolean }>();
+
+/**
  * Groups a thread that `parentId` just launched, while Thread groups is on. An ungrouped parent
- * joins a new group first, so racing launches share it, and leaves it if `joinChild` fails.
+ * joins a new group first, so racing launches share it, and leaves it if no thread joins.
  * Never call it for a retry. A linked launch cannot tell, so it passes `once`, a key that lets
  * the parent's command run one time per launched thread.
  */
@@ -69,11 +76,23 @@ export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(fun
     if (group === undefined) return;
     madeHere = claim === "claimed" && made !== undefined;
   }
+  // The launch that made the group tracks it here, and each launch that uses it meanwhile counts.
+  const use = madeHere ? { launches: 0, joined: false } : unjoinedGroups.get(group.id);
+  if (use === undefined) {
+    yield* joinChild(group).pipe(Effect.ignore);
+    return;
+  }
+  if (madeHere) unjoinedGroups.set(group.id, use);
+  use.launches += 1;
   const joined = yield* joinChild(group).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   );
-  if (!joined && madeHere)
+  use.launches -= 1;
+  use.joined ||= joined;
+  if (use.launches > 0) return;
+  unjoinedGroups.delete(group.id);
+  if (!use.joined)
     yield* threads
       .dispatch({
         type: "thread.group.set",

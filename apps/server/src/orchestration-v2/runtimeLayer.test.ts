@@ -3753,13 +3753,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       );
 
       const group = { id: "handoff", name: "Remote work" };
-      const setGroup = (commandId: string) =>
+      const setGroup = (commandId: string, expectedGroup: typeof group | null = null) =>
         orchestrator.dispatch({
           type: "thread.group.set",
           commandId: CommandId.make(commandId),
           threadId,
           group,
-          expectedGroup: null,
+          expectedGroup,
         });
       // Clients hide groups while the Labs setting is off. One that still writes is refused.
       assert.instanceOf(
@@ -3769,6 +3769,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const settings = yield* ServerSettings.ServerSettingsService;
       yield* settings.updateSettings({ threadGroupsEnabled: true });
       yield* setGroup("lifecycle-group");
+      // The group the thread already has is accepted and changes nothing. Its retry replays.
+      const sequence = (yield* orchestrator.getShellSnapshot()).snapshotSequence;
+      assert.isUndefined((yield* setGroup("lifecycle-same-group", group)).replayed);
+      assert.isTrue((yield* setGroup("lifecycle-same-group", group)).replayed);
+      assert.equal((yield* orchestrator.getShellSnapshot()).snapshotSequence, sequence);
       const staleEdit = yield* orchestrator
         .dispatch({
           type: "thread.group.set",

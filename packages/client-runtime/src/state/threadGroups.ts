@@ -77,8 +77,11 @@ export function placeInboxGroups<T extends InboxMember>(pinned: T[], active: T[]
     if (thread.group && !pinnedGroups.has(thread.group.id)) workingGroups.add(thread.group.id);
   }
   if (pinnedGroups.size === 0 && workingGroups.size === 0) return;
-  for (const thread of active) {
-    if (thread.group && needsAttention(thread)) workingGroups.delete(thread.group.id);
+  // A member can ask while it still works: a guest message waits on a running thread.
+  for (const shelf of [active, working]) {
+    for (const thread of shelf) {
+      if (thread.group && needsAttention(thread)) workingGroups.delete(thread.group.id);
+    }
   }
   const shelves = [pinned, active, working];
   for (const [index, threads] of shelves.map((shelf) => shelf.splice(0)).entries()) {
