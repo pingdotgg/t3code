@@ -279,6 +279,14 @@ function mayEncloseMarkdown(html: string) {
   );
 }
 
+function videoOpeningLine(source: string, start: number, end: number) {
+  let opener: number | undefined;
+  for (const match of source.slice(start, end).matchAll(/^[ \t]*<video(?=[\t\r\n >])/gimu)) {
+    opener = start + match.index + match[0].indexOf("<");
+  }
+  return opener;
+}
+
 function mediaRanges(
   source: string,
   tree: Root,
@@ -304,17 +312,19 @@ function mediaRanges(
         let htmlStart = start;
         // An unquoted HTML attribute can contain "=" even when CommonMark rejects the opener.
         if (/^<\/video[\t >]/iu.test(child.value)) {
-          let lineStart = start;
-          while (lineStart > 0 && source[lineStart - 1] !== "\n" && source[lineStart - 1] !== "\r")
-            lineStart -= 1;
-          const opener = start - source.slice(lineStart, start).trimStart().length;
+          const opener = videoOpeningLine(source, opaqueThrough, start);
+          opaqueThrough = end;
           if (
-            opener >= opaqueThrough &&
-            /^<video[\t >]/iu.test(source.slice(opener, opener + 7)) &&
+            opener !== undefined &&
             standalonePullRequestMediaRange(source, opener, end) !== null
           ) {
-            htmlStart = opener;
-            while (htmlRanges.at(-1) && htmlRanges.at(-1)!.start >= opener) htmlRanges.pop();
+            let first = htmlRanges.length;
+            while (first > 0 && htmlRanges[first - 1]!.start >= opener) first -= 1;
+            // A matching line inside another raw HTML node is that node's content.
+            if (first === 0 || htmlRanges[first - 1]!.end <= opener) {
+              htmlStart = opener;
+              htmlRanges.length = first;
+            }
           }
         }
         htmlRanges.push({ start: htmlStart, end });

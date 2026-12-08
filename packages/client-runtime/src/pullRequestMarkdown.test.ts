@@ -92,6 +92,7 @@ describe("pull request body segmentation", () => {
     }
     for (const body of [
       "<video src=https://example.org/demo.mp4?token=abc></video>",
+      "<video src=https://example.org/demo.mp4?token=abc\ncontrols>\n</video>",
       "<video><source src=https://example.org/demo.mp4?token=abc></video>",
     ]) {
       expect(splitPullRequestBody(body)).toEqual([
