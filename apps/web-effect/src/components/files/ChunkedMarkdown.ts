@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ResolvedKeybindingsConfig, ThreadId } from "@t3tools/contracts";
 import {
   buildMarkdownFootnotesSection,
   findFootnoteRefChunkIndex,
@@ -298,6 +298,8 @@ export const ChunkedMarkdown = Html.component({
     positionKey: Schema.String,
     /** Bumped by each find shortcut the preview takes. */
     findRequest: Schema.Number,
+    /** The keymap that names the find shortcut. */
+    keybindings: Schema.optional(ResolvedKeybindingsConfig),
   }),
   model: Schema.Struct({
     /** Where the file was left last time, read once as it opens. */
@@ -409,7 +411,12 @@ export const ChunkedMarkdown = Html.component({
     });
     return RenderedMarkdownFind(h, {
       key: `find:${props.positionKey}`,
-      props: { request: props.findRequest, loading: props.loading, rows: pieces.find },
+      props: {
+        request: props.findRequest,
+        loading: props.loading,
+        rows: pieces.find,
+        ...(props.keybindings ? { keybindings: props.keybindings } : {}),
+      },
       slots: { content: h.div.class("flex min-h-0 min-w-0 flex-1 flex-col").children(list) },
       onEmit: (event) => ChunkedMarkdownMessage.RequestedPiece({ index: event.row }),
     });

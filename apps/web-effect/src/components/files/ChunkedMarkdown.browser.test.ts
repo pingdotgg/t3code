@@ -176,3 +176,35 @@ it.live("a #heading link scrolls to its heading, in a piece not drawn too, as ap
     expect(location.hash).toBe(hash);
   }).pipe(Effect.provide(TestLayer)),
 );
+
+it.live(
+  "Cmd/Ctrl+F in the text takes an open find's focus and selects its query, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const { paragraph } = yield* mountPreview(text);
+      const focusText = () => {
+        const viewport = paragraph(0)?.closest<HTMLElement>("[data-virtual-list-viewport]");
+        viewport?.focus();
+        expect(document.activeElement).toBe(viewport);
+      };
+      focusText();
+      yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
+      const find = page.getByRole("searchbox", { name: "Find in file" });
+      yield* Effect.promise(() => expectElement.element(find).toHaveFocus());
+      yield* Effect.promise(() => userEvent.keyboard("zanzibar"));
+
+      focusText();
+      yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
+      yield* Effect.promise(() => expectElement.element(find).toHaveFocus());
+      const input = find.element();
+      const selected = () =>
+        input instanceof HTMLInputElement ? [input.selectionStart, input.selectionEnd] : null;
+      expect(selected()).toEqual([0, "zanzibar".length]);
+
+      // In the field too, the shortcut selects the query again.
+      yield* Effect.promise(() => userEvent.keyboard("{ArrowRight}"));
+      expect(selected()).toEqual(["zanzibar".length, "zanzibar".length]);
+      yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
+      yield* Effect.promise(() => expectElement.poll(selected).toEqual([0, "zanzibar".length]));
+    }).pipe(Effect.provide(TestLayer)),
+);

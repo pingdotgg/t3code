@@ -1,6 +1,6 @@
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { ThreadId } from "@t3tools/contracts";
+import { ResolvedKeybindingsConfig, ThreadId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
@@ -61,6 +61,8 @@ const LargeTextPreviewProps = Schema.Struct({
   positionKey: Schema.optional(Schema.String),
   /** Bumped by each find shortcut the preview takes, for rendered Markdown. */
   findRequest: Schema.optional(Schema.Number),
+  /** The keymap that names the find shortcut. */
+  keybindings: Schema.optional(ResolvedKeybindingsConfig),
 });
 
 const LargeTextPreviewModel = Schema.Struct({
@@ -382,6 +384,7 @@ const LargeTextPreviewNoDeps = Html.component({
           cwd: props.markdownCwd,
           positionKey: props.positionKey ?? props.url,
           findRequest: props.findRequest ?? 0,
+          ...(props.keybindings ? { keybindings: props.keybindings } : {}),
           ...(props.threadId ? { threadId: props.threadId } : {}),
         },
       });

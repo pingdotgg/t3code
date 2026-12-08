@@ -2,6 +2,7 @@ import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
 } from "@t3tools/shared/threadSearch";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -13,6 +14,7 @@ import { ChevronDown, ChevronUp, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { DEFAULT_RESOLVED_KEYBINDINGS, resolveShortcutCommand } from "../../lib/keybindings.ts";
 import { collectFindRuns, type FindRun, findRunRange, revealFolded } from "../../lib/findRuns.ts";
 import { Button, InputGroup, LucideIcon } from "../../ui/index.ts";
 import {
@@ -404,6 +406,8 @@ const FindInput = Html.ref("RenderedMarkdownFindInput", "input");
 
 const RenderedMarkdownFindMessage = UiSchema.TaggedEnum({
   ReceivedFindRequest: { seq: Schema.Number },
+  /** The find shortcut, pressed inside the open find, where the preview never hears it. */
+  PressedFindShortcut: {},
   ChangedQuery: { value: Schema.String },
   PressedNext: {},
   PressedPrevious: {},
@@ -465,6 +469,8 @@ export const RenderedMarkdownFind = Html.component({
     loading: Schema.optional(Schema.Boolean),
     /** Rows that can be outside the DOM; without it the content is one row, always mounted. */
     rows: Schema.optional(FindRowsSchema),
+    /** The keymap that names the preview's find shortcut; the defaults without it. */
+    keybindings: Schema.optional(ResolvedKeybindingsConfig),
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
@@ -495,6 +501,14 @@ export const RenderedMarkdownFind = Html.component({
             HtmlCommand.focus(FindInput, () => Component.noop),
             HtmlCommand.select(FindInput, () => Component.noop),
           ),
+    // apps/web's focusId: each press takes focus and selects the query again.
+    PressedFindShortcut: ($) =>
+      $.model.open
+        ? $.run(
+            HtmlCommand.focus(FindInput, () => Component.noop),
+            HtmlCommand.select(FindInput, () => Component.noop),
+          )
+        : $.model,
     ChangedQuery: ($, { value }) =>
       $.evolve({
         query: value,
@@ -563,6 +577,12 @@ export const RenderedMarkdownFind = Html.component({
     for (let row = 0; row < activeRow; row++) activeIndex += findCountAt(search, row);
     const cannotStep = counting || total === 0;
     const label = m(msg("Find in file"));
+    const keybindings = h.props.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
+    const findKey = (press: Html.KeyPayload) =>
+      resolveShortcutCommand(press, { keybindings, context: { previewFocus: true } }) ===
+      "preview.find"
+        ? RenderedMarkdownFindMessage.PressedFindShortcut()
+        : undefined;
     const bar = h.div
       .attr("data-markdown-find-bar", "")
       // In the layout, not over it: a narrow panel's bar would cover matches in the first lines.
@@ -588,10 +608,11 @@ export const RenderedMarkdownFind = Html.component({
               .on("input", ({ value }) => RenderedMarkdownFindMessage.ChangedQuery({ value }))
               .on(
                 "keydown",
-                ({ key, shift, composing }) => {
+                (press) => {
+                  const { key, shift, composing } = press;
                   if (composing) return undefined;
                   if (key === "Escape") return RenderedMarkdownFindMessage.PressedClose();
-                  if (key !== "Enter") return undefined;
+                  if (key !== "Enter") return findKey(press);
                   return shift
                     ? RenderedMarkdownFindMessage.PressedPrevious()
                     : RenderedMarkdownFindMessage.PressedNext();
@@ -646,15 +667,17 @@ export const RenderedMarkdownFind = Html.component({
       .class("flex min-h-0 min-w-0 flex-1 flex-col")
       .onMount(RestoreFocus({ open: model.open }));
     // The innermost keydown handler takes every key, so a closed find leaves the preview's find
-    // shortcut to the preview.
+    // shortcut to the preview, and an open one answers it itself.
     return (
       model.open
         ? root.on(
             "keydown",
-            ({ key, composing }) =>
-              key === "Escape" && !composing
-                ? RenderedMarkdownFindMessage.PressedClose()
-                : undefined,
+            (press) =>
+              press.composing
+                ? undefined
+                : press.key === "Escape"
+                  ? RenderedMarkdownFindMessage.PressedClose()
+                  : findKey(press),
             { preventDefault: true },
           )
         : root

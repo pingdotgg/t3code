@@ -560,7 +560,7 @@ export const AttachmentPreviewNoDeps = Html.component({
       if (rendered && mode === "markdown") {
         return RenderedMarkdownFind(h, {
           key: `find:${attachment.attachmentId}`,
-          props: { request: model.findRequest },
+          props: { request: model.findRequest, keybindings: keybindingsOf(h.queries.config) },
           slots: { content: markdown(text) },
         });
       }

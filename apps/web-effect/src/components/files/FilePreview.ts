@@ -1268,7 +1268,7 @@ export const FilePreviewNoDeps = Html.component({
     const withFind = <R>(content: View.Content<FilePreviewMessage, R>) =>
       RenderedMarkdownFind(h, {
         key: `find:${props.relativePath}`,
-        props: { request: model.findRequest },
+        props: { request: model.findRequest, keybindings },
         slots: { content },
       });
     // apps/web's file subheader, inline in the right panel: path, then the file's actions.
@@ -1466,6 +1466,7 @@ export const FilePreviewNoDeps = Html.component({
           ...(largeMarkdown
             ? {
                 findRequest: model.findRequest,
+                keybindings,
                 positionKey: JSON.stringify([
                   props.environmentId,
                   props.threadId ?? "",
