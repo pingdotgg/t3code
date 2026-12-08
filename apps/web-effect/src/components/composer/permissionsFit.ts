@@ -126,7 +126,8 @@ export const MeasurePermissionsFit = Mount.makeStream(
             if (label !== null) resize.observe(label);
             const chipLabel = node.querySelector("[data-composer-control-label]");
             if (chipLabel !== null) resize.observe(chipLabel);
-            measure();
+            // Each newly observed element reports after layout, before paint; measuring here would
+            // force a layout of the composer while it is being built.
           };
           // A new model name or mode swaps the row's elements, which the observer must follow.
           const mutations = new view.MutationObserver(observe);

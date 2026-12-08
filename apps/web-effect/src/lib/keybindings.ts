@@ -198,16 +198,31 @@ function conflictKey(shortcut: KeybindingShortcut, platform: string): string {
   ].join("|");
 }
 
-/** apps/web's effectiveShortcutsForCommand: every shortcut that runs `command` now. */
-export function shortcutsForCommand(
-  command: KeybindingCommand,
+// Views ask for many commands' shortcuts on every render; each keymap and context resolves once.
+const effectiveByKeymap = new WeakMap<
+  ResolvedKeybindingsConfig,
+  Map<string, ReadonlyMap<KeybindingCommand, ReadonlyArray<KeybindingShortcut>>>
+>();
+
+function effectiveShortcuts(
   options: ShortcutOptions,
-): Array<KeybindingShortcut> {
+): ReadonlyMap<KeybindingCommand, ReadonlyArray<KeybindingShortcut>> {
   const keybindings = options.keybindings;
   const platform = options.platform ?? currentPlatform();
   const context = resolveContext(options);
+  const contextKey = `${platform}\n${Object.keys(context)
+    .sort()
+    .map((name) => `${name}=${context[name]}`)
+    .join(",")}`;
+  let byContext = effectiveByKeymap.get(keybindings);
+  if (byContext === undefined) {
+    byContext = new Map();
+    effectiveByKeymap.set(keybindings, byContext);
+  }
+  const cached = byContext.get(contextKey);
+  if (cached !== undefined) return cached;
   const claimed = new Set<string>();
-  const effective: Array<KeybindingShortcut> = [];
+  const effective = new Map<KeybindingCommand, Array<KeybindingShortcut>>();
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
     if (!binding || !evaluateWhen(binding.whenAst, context)) continue;
@@ -218,9 +233,20 @@ export function shortcutsForCommand(
     const key = conflictKey(shortcut, platform);
     if (claimed.has(key)) continue;
     claimed.add(key);
-    if (binding.command === command) effective.push(shortcut);
+    const shortcuts = effective.get(binding.command);
+    if (shortcuts === undefined) effective.set(binding.command, [shortcut]);
+    else shortcuts.push(shortcut);
   }
+  byContext.set(contextKey, effective);
   return effective;
+}
+
+/** apps/web's effectiveShortcutsForCommand: every shortcut that runs `command` now. */
+export function shortcutsForCommand(
+  command: KeybindingCommand,
+  options: ShortcutOptions,
+): Array<KeybindingShortcut> {
+  return [...(effectiveShortcuts(options).get(command) ?? [])];
 }
 
 /** The shortcut that runs `command` now, skipping ones a later rule took over. */

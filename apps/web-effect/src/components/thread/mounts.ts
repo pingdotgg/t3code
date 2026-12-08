@@ -979,7 +979,8 @@ export const TrackChatCanvas = Mount.makeStream(
               Queue.offerUnsafe(queue, { fits, tall });
             }
           };
-          measure();
+          // The observer's first report comes after layout, before paint, so the mount doesn't force
+          // a layout of the view it is still building.
           const observer = new view.ResizeObserver(measure);
           observer.observe(node);
           const preview = new MutationObserver(measure);
@@ -1218,8 +1219,12 @@ export const PrefetchEarlierHistory = Mount.makeStream(
               scroller.ownerDocument.removeEventListener("keydown", onKey);
             }),
         );
-        dispatch("sync");
-        settleLater();
+        // A frame later, once the new view is laid out, so the mount doesn't force that layout.
+        frame = requestAnimationFrame(() => {
+          frame = null;
+          dispatch("sync");
+          settleLater();
+        });
         yield* Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
             if (next.threadId !== args.threadId) {

@@ -92,8 +92,9 @@ export const FitDetailsDensity = Mount.makeStream(
             const preview = new MutationObserver(measure);
             const area = canvas();
             if (area) preview.observe(area, { attributes: true, attributeFilter: ["style"] });
+            // No measure here: the observer's first report comes after layout, before paint,
+            // instead of forcing a layout of the card while the view is still being built.
             watch();
-            measure();
             return () => {
               sizes.disconnect();
               rows.disconnect();
