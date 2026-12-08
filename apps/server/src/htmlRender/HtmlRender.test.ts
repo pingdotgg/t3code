@@ -373,6 +373,25 @@ describe("HtmlRender", () => {
       expect(yield* mcpSessions.takeHtmlRender(threadId, { ...page, html: null })).toEqual(first);
       expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toEqual(second);
       expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toBe(undefined);
+
+      const commented = path.join(directory, "commented.html");
+      yield* fileSystem.writeFileString(
+        commented,
+        "<!-- Generated -->\n<!doctype html><p>Chart</p>",
+      );
+      const fromCommented = yield* htmlRender.publish({
+        localImages: true,
+        threadId,
+        ...page,
+        path: commented,
+      });
+      const storedCommented = yield* fileSystem.readFileString(
+        resolveAttachmentPathById({
+          attachmentsDir: config.attachmentsDir,
+          attachmentId: fromCommented.attachmentId,
+        }) ?? "",
+      );
+      expect(storedCommented).toContain("<p>Chart</p>");
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -393,6 +412,8 @@ describe("HtmlRender", () => {
       // `mv .env renamed.html` keeps one link and an .html name; only its bytes give it away.
       const renamed = path.join(directory, "renamed.html");
       yield* fileSystem.writeFileString(renamed, "API_KEY=abc123\n");
+      const commentedSecret = path.join(directory, "commented-secret.html");
+      yield* fileSystem.writeFileString(commentedSecret, "<!-- note -->\nAPI_KEY=abc123\n");
       const folder = path.join(directory, "folder.html");
       yield* fileSystem.makeDirectory(folder);
       const internal = path.join(config.secretsDir, "page.html");
@@ -406,6 +427,7 @@ describe("HtmlRender", () => {
         secret,
         hardLinked,
         renamed,
+        commentedSecret,
         folder,
         internal,
       ]) {
