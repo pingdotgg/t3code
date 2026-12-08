@@ -902,6 +902,116 @@ const environmentLinkErrorCases = {
     }),
 } as const;
 
+const agentActivityPublishErrorCases = {
+  AgentActivityPublishRateLimited: (_error: unknown, traceId: string) =>
+    new RelayAgentActivityPublishRateLimitedError({
+      code: "agent_activity_publish_rate_limited",
+      retryAfterSeconds: AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds,
+      traceId,
+    }),
+  EnvironmentPublishSignatureExpired: (_error: unknown, traceId: string) =>
+    new RelayAgentActivityPublishProofExpiredError({
+      code: "agent_activity_publish_proof_expired",
+      traceId,
+    }),
+  EnvironmentPublishSignatureInvalid: (_error: unknown, traceId: string) =>
+    new RelayAgentActivityPublishProofInvalidError({
+      code: "agent_activity_publish_proof_invalid",
+      reason: "invalid_signature_or_payload",
+      traceId,
+    }),
+  DpopProofReplayPersistenceError: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "persistence_failed",
+      traceId,
+    }),
+  ApnsDeliveryJobQueuePayloadInvalid: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "internal_error",
+      traceId,
+    }),
+  ApnsDeliveryJobLiveActivityAggregateMissing: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "internal_error",
+      traceId,
+    }),
+  ApnsDeliveryJobLiveActivityNotificationUnexpected: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "internal_error",
+      traceId,
+    }),
+  ApnsDeliveryJobPushNotificationMissing: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "internal_error",
+      traceId,
+    }),
+  ApnsDeliveryJobPushNotificationAggregateUnexpected: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "internal_error",
+      traceId,
+    }),
+  ApnsDeliveryJobCreatedAtInvalid: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "internal_error",
+      traceId,
+    }),
+  ApnsDeliveryJobExpiresAtInvalid: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "internal_error",
+      traceId,
+    }),
+  ApnsDeliveryJobTimeWindowInvalid: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "internal_error",
+      traceId,
+    }),
+  ApnsDeliveryJobTimeWindowTooLong: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "internal_error",
+      traceId,
+    }),
+  ApnsDeliveryJobSignatureInvalid: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "internal_error",
+      traceId,
+    }),
+  ApnsDeliveryJobExpired: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "internal_error",
+      traceId,
+    }),
+  ApnsDeliveryJobClaimInFlight: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "internal_error",
+      traceId,
+    }),
+  ApnsDeliveryQueueSendError: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "upstream_unavailable",
+      traceId,
+    }),
+  FcmDeliveryError: (_error: unknown, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "upstream_unavailable",
+      traceId,
+    }),
+} as const;
+
 const hostRequestErrorCases = {
   HostRequestInvalid: (error: HostRequests.HostRequestInvalid, traceId: string) =>
     new RelayHostRequestInvalidError({
@@ -1430,153 +1540,71 @@ export const layerServerApi = HttpApiBuilder.group(
           return yield* new HttpApiError.Unauthorized({});
         }
       });
-    const activityHandlers = handlers.handle(
-      "publishAgentActivity",
-      Effect.fn("relay.api.server.publishAgentActivity")(
-        function* (args) {
-          const { params, payload } = args;
-          const principal = yield* RelayEnvironmentPrincipal;
-          if (principal.environmentId !== params.environmentId) {
-            return yield* new HttpApiError.Unauthorized({});
-          }
-          if (!(yield* publishRateLimiter.allow(params.environmentId))) {
-            yield* HttpEffect.appendPreResponseHandler((_request, response) =>
-              Effect.succeed(
-                HttpServerResponse.setHeader(
-                  response,
-                  "retry-after",
-                  String(AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds),
-                ),
-              ),
-            );
-            return yield* new AgentActivityPublisher.AgentActivityPublishRateLimited({});
-          }
-          yield* publishSignatures.verify({
-            environmentId: params.environmentId,
-            environmentPublicKey: principal.environmentPublicKey,
-            threadId: params.threadId,
-            request: payload,
-          });
-          return yield* publisher.publish({
-            environmentId: params.environmentId,
-            environmentPublicKey: principal.environmentPublicKey,
-            threadId: params.threadId,
-            state: payload.state,
-          });
-        },
-        mapErrorTags({
-          AgentActivityPublishRateLimited: (_error, traceId) =>
-            new RelayAgentActivityPublishRateLimitedError({
-              code: "agent_activity_publish_rate_limited",
-              retryAfterSeconds:
-                AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds,
-              traceId,
-            }),
-          EnvironmentPublishSignatureExpired: (_error, traceId) =>
-            new RelayAgentActivityPublishProofExpiredError({
-              code: "agent_activity_publish_proof_expired",
-              traceId,
-            }),
-          EnvironmentPublishSignatureInvalid: (_error, traceId) =>
-            new RelayAgentActivityPublishProofInvalidError({
-              code: "agent_activity_publish_proof_invalid",
-              reason: "invalid_signature_or_payload",
-              traceId,
-            }),
-          DpopProofReplayPersistenceError: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "persistence_failed",
-              traceId,
-            }),
-          ApnsDeliveryJobQueuePayloadInvalid: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "internal_error",
-              traceId,
-            }),
-          ApnsDeliveryJobLiveActivityAggregateMissing: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "internal_error",
-              traceId,
-            }),
-          ApnsDeliveryJobLiveActivityNotificationUnexpected: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "internal_error",
-              traceId,
-            }),
-          ApnsDeliveryJobPushNotificationMissing: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "internal_error",
-              traceId,
-            }),
-          ApnsDeliveryJobPushNotificationAggregateUnexpected: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "internal_error",
-              traceId,
-            }),
-          ApnsDeliveryJobCreatedAtInvalid: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "internal_error",
-              traceId,
-            }),
-          ApnsDeliveryJobExpiresAtInvalid: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "internal_error",
-              traceId,
-            }),
-          ApnsDeliveryJobTimeWindowInvalid: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "internal_error",
-              traceId,
-            }),
-          ApnsDeliveryJobTimeWindowTooLong: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "internal_error",
-              traceId,
-            }),
-          ApnsDeliveryJobSignatureInvalid: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "internal_error",
-              traceId,
-            }),
-          ApnsDeliveryJobExpired: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "internal_error",
-              traceId,
-            }),
-          ApnsDeliveryJobClaimInFlight: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "internal_error",
-              traceId,
-            }),
-          ApnsDeliveryQueueSendError: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "upstream_unavailable",
-              traceId,
-            }),
-          FcmDeliveryError: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "upstream_unavailable",
-              traceId,
-            }),
-        }),
-        mapRelayCommonApiErrors("not_authorized"),
-      ),
-    );
+    // Runs after authentication, so only the environment itself can spend its budget.
+    const requirePublishBudget = Effect.fnUntraced(function* (environmentId: string) {
+      if (yield* publishRateLimiter.allow(environmentId)) return;
+      yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+        Effect.succeed(
+          HttpServerResponse.setHeader(
+            response,
+            "retry-after",
+            String(AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds),
+          ),
+        ),
+      );
+      return yield* new AgentActivityPublisher.AgentActivityPublishRateLimited({});
+    });
+    const activityHandlers = handlers
+      .handle(
+        "publishAgentActivity",
+        Effect.fn("relay.api.server.publishAgentActivity")(
+          function* (args) {
+            const { params, payload } = args;
+            const principal = yield* RelayEnvironmentPrincipal;
+            if (principal.environmentId !== params.environmentId) {
+              return yield* new HttpApiError.Unauthorized({});
+            }
+            yield* requirePublishBudget(params.environmentId);
+            yield* publishSignatures.verify({
+              environmentId: params.environmentId,
+              environmentPublicKey: principal.environmentPublicKey,
+              threadId: params.threadId,
+              request: payload,
+            });
+            return yield* publisher.publish({
+              environmentId: params.environmentId,
+              environmentPublicKey: principal.environmentPublicKey,
+              updates: [{ threadId: params.threadId, state: payload.state }],
+            });
+          },
+          mapErrorTags(agentActivityPublishErrorCases),
+          mapRelayCommonApiErrors("not_authorized"),
+        ),
+      )
+      .handle(
+        "publishAgentActivityBatch",
+        Effect.fn("relay.api.server.publishAgentActivityBatch")(
+          function* ({ params, payload }) {
+            const principal = yield* RelayEnvironmentPrincipal;
+            if (principal.environmentId !== params.environmentId) {
+              return yield* new HttpApiError.Unauthorized({});
+            }
+            yield* requirePublishBudget(params.environmentId);
+            const updates = yield* publishSignatures.verifyBatch({
+              environmentId: params.environmentId,
+              environmentPublicKey: principal.environmentPublicKey,
+              request: payload,
+            });
+            return yield* publisher.publish({
+              environmentId: params.environmentId,
+              environmentPublicKey: principal.environmentPublicKey,
+              updates,
+            });
+          },
+          mapErrorTags(agentActivityPublishErrorCases),
+          mapRelayCommonApiErrors("not_authorized"),
+        ),
+      );
 
     return activityHandlers
       .handle(

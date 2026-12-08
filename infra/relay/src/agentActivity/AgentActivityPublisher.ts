@@ -4,6 +4,7 @@ import {
 } from "./agentActivityAggregate.ts";
 import type {
   RelayAgentActivityState,
+  RelayAgentActivityUpdate,
   RelayDeliveryResult,
   RelayPublishResponse,
 } from "@t3tools/contracts/relay";
@@ -56,8 +57,7 @@ export class AgentActivityPublisher extends Context.Service<
     readonly publish: (input: {
       readonly environmentId: string;
       readonly environmentPublicKey: string;
-      readonly threadId: string;
-      readonly state: RelayAgentActivityState | null;
+      readonly updates: ReadonlyArray<RelayAgentActivityUpdate>;
     }) => Effect.Effect<RelayPublishResponse, AgentActivityPublishError>;
     readonly replayForLiveActivityRegistration: (input: {
       readonly userId: string;
@@ -79,10 +79,16 @@ const make = Effect.gen(function* () {
   const publishForDeliveryUser = Effect.fnUntraced(function* (input: {
     readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
     readonly targets: ReadonlyArray<LiveActivities.TargetRow>;
-    readonly state: RelayAgentActivityState | null;
+    readonly states: ReadonlyArray<RelayAgentActivityState | null>;
     readonly nowMs: number;
   }) {
     const { targets } = input;
+    const newestTerminal =
+      input.states
+        .filter(
+          (state): state is RelayAgentActivityState => state !== null && isTerminalPhase(state),
+        )
+        .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? null;
     // Only iOS targets with a running Live Activity read the aggregate, and few users have one,
     // so skip the per-user activity query otherwise.
     const liveActivityAggregate =
@@ -90,25 +96,44 @@ const make = Effect.gen(function* () {
       targets.some((target) => target.platform !== "android" && target.activity_push_token)
         ? makeAggregateState({
             activeStates: yield* rows.listForUser({ userId: input.deliveryUser.userId }),
-            terminalState: input.state && isTerminalPhase(input.state) ? input.state : null,
+            terminalState: newestTerminal,
             nowMs: input.nowMs,
           })
         : null;
-    return yield* Effect.forEach(
+    const notified = (state: RelayAgentActivityState | null) =>
+      input.deliveryUser.notificationsEnabled ? state : null;
+    const deliveries = yield* Effect.forEach(
       targets,
       Effect.fnUntraced(function* (target) {
         if (target.platform === "android") {
-          return yield* fcmDeliveries.enqueue({ target, state: input.state });
+          return yield* Effect.forEach(input.states, (state) =>
+            fcmDeliveries.enqueue({ target, state }),
+          );
         }
-        return yield* apnsDeliveries.sendForTarget({
-          target,
-          aggregate: liveActivityAggregate,
-          state: input.deliveryUser.notificationsEnabled ? input.state : null,
-          nowMs: input.nowMs,
-        });
+        // A Live Activity shows the user's aggregate, so one update per batch carries every
+        // thread's change; its end alert speaks for the newest finished thread.
+        if (target.activity_push_token) {
+          return [
+            yield* apnsDeliveries.sendForTarget({
+              target,
+              aggregate: liveActivityAggregate,
+              state: notified(newestTerminal ?? input.states.at(-1) ?? null),
+              nowMs: input.nowMs,
+            }),
+          ];
+        }
+        return yield* Effect.forEach(input.states, (state) =>
+          apnsDeliveries.sendForTarget({
+            target,
+            aggregate: liveActivityAggregate,
+            state: notified(state),
+            nowMs: input.nowMs,
+          }),
+        );
       }),
       { concurrency: 4 },
     );
+    return deliveries.flat();
   });
 
   return AgentActivityPublisher.of({
@@ -202,22 +227,25 @@ const make = Effect.gen(function* () {
     publish: Effect.fn("relay.agent_activity_publisher.publish")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": input.environmentId,
-        "relay.thread_id": input.threadId,
-        "relay.agent_activity.phase": input.state?.phase ?? "deleted",
+        "relay.agent_activity.batch_size": input.updates.length,
+        ...(input.updates.length === 1 && input.updates[0]
+          ? {
+              "relay.thread_id": input.updates[0].threadId,
+              "relay.agent_activity.phase": input.updates[0].state?.phase ?? "deleted",
+            }
+          : {}),
       });
-      if (input.state) {
-        // Retain terminal rows until cron pruning so completed threads remain visible alongside active ones.
-        yield* rows.upsert({
-          environmentPublicKey: input.environmentPublicKey,
-          state: input.state,
-        });
-      } else {
-        yield* rows.remove({
-          environmentId: input.environmentId,
-          environmentPublicKey: input.environmentPublicKey,
-          threadId: input.threadId,
-        });
-      }
+      // Retain terminal rows until cron pruning so completed threads remain visible alongside active ones.
+      yield* rows.upsert({
+        environmentId: input.environmentId,
+        environmentPublicKey: input.environmentPublicKey,
+        states: input.updates.flatMap((update) => (update.state ? [update.state] : [])),
+      });
+      yield* rows.remove({
+        environmentId: input.environmentId,
+        environmentPublicKey: input.environmentPublicKey,
+        threadIds: input.updates.flatMap((update) => (update.state ? [] : [update.threadId])),
+      });
 
       const deliveryTargets = yield* liveActivities.listDeliveryTargetsForEnvironment({
         environmentId: input.environmentId,
@@ -230,17 +258,16 @@ const make = Effect.gen(function* () {
           publishForDeliveryUser({
             deliveryUser,
             targets,
-            state: input.state,
+            states: input.updates.map((update) => update.state),
             nowMs: now.epochMilliseconds,
           }),
         { concurrency: 4 },
       );
-      const deliveries = deliveriesByUser.flat();
       return {
         ok: true,
-        deliveries: deliveries.filter(
-          (delivery): delivery is RelayDeliveryResult => delivery !== null,
-        ),
+        deliveries: deliveriesByUser
+          .flat()
+          .filter((delivery): delivery is RelayDeliveryResult => delivery !== null),
       };
     }),
   });

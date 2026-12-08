@@ -292,6 +292,38 @@ export const RelayAgentActivityPublishRequest = Schema.Struct({
 }).annotate({ description: "Publishes a signed agent-awareness update from an environment." });
 export type RelayAgentActivityPublishRequest = typeof RelayAgentActivityPublishRequest.Type;
 
+export const RELAY_AGENT_ACTIVITY_BATCH_MAX_UPDATES = 50;
+
+export const RelayAgentActivityUpdate = Schema.Struct({
+  threadId: ThreadId,
+  state: Schema.NullOr(RelayAgentActivityState).annotate({
+    description: "Current agent-awareness state, or null to remove the published state.",
+  }),
+});
+export type RelayAgentActivityUpdate = typeof RelayAgentActivityUpdate.Type;
+
+export const RelayAgentActivityBatchPublishProofPayload = Schema.Struct({
+  ...RelaySignedJwtRegisteredClaims,
+  environmentId: EnvironmentId,
+  updates: Schema.Array(RelayAgentActivityUpdate).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(RELAY_AGENT_ACTIVITY_BATCH_MAX_UPDATES),
+  ),
+});
+export type RelayAgentActivityBatchPublishProofPayload =
+  typeof RelayAgentActivityBatchPublishProofPayload.Type;
+
+export const RelayAgentActivityBatchPublishRequest = Schema.Struct({
+  proof: TrimmedNonEmptyString.annotate({
+    description:
+      "Environment-signed JWT carrying the updates; the relay reads them from the verified proof.",
+  }),
+}).annotate({
+  description: "Publishes signed agent-awareness updates for several threads at once.",
+});
+export type RelayAgentActivityBatchPublishRequest =
+  typeof RelayAgentActivityBatchPublishRequest.Type;
+
 export const RelayEnvironmentLinkScope = Schema.Literals([
   "agent_activity_notifications",
   "managed_tunnels",
@@ -1318,6 +1350,18 @@ const RelayServerGroup = HttpApiGroup.make("server")
         error: RelayAgentActivityPublishErrors,
       },
     ).annotate(OpenApi.Summary, "Publish agent activity"),
+    HttpApiEndpoint.post(
+      "publishAgentActivityBatch",
+      "/v1/environments/:environmentId/agent-activity",
+      {
+        params: Schema.Struct({
+          environmentId: EnvironmentId,
+        }),
+        payload: RelayAgentActivityBatchPublishRequest,
+        success: RelayPublishResponse,
+        error: RelayAgentActivityPublishErrors,
+      },
+    ).annotate(OpenApi.Summary, "Publish agent activity for several threads"),
     HttpApiEndpoint.post(
       "updateLinkPreferences",
       "/v1/environments/:environmentId/link-preferences",
