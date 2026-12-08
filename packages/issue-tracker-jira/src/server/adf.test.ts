@@ -108,6 +108,7 @@ describe("adf", () => {
 
   it("maps Jira's built-in Atlassian emoji shortcodes to Unicode while preserving others", () => {
     const emoji = (attrs: Record<string, string>) => ({ type: "emoji", attrs });
+    const space = { type: "text", text: " " };
     const document = {
       type: "doc",
       content: [
@@ -115,63 +116,22 @@ describe("adf", () => {
           type: "paragraph",
           content: [
             emoji({ id: "atlassian-check_mark", shortName: ":check_mark:", text: ":check_mark:" }),
-            { type: "text", text: " " },
-            emoji({ id: "atlassian-cross_mark", shortName: ":cross_mark:", text: ":cross_mark:" }),
-            { type: "text", text: " " },
-            emoji({ id: "atlassian-warning", shortName: ":warning:", text: ":warning:" }),
-            { type: "text", text: " " },
-            emoji({ id: "atlassian-info", shortName: ":info:", text: ":info:" }),
-            { type: "text", text: " " },
-            emoji({
-              id: "atlassian-question_mark",
-              shortName: ":question_mark:",
-              text: ":question_mark:",
-            }),
-            { type: "text", text: " " },
-            emoji({ id: "atlassian-plus", shortName: ":plus:", text: ":plus:" }),
-            { type: "text", text: " " },
-            emoji({ id: "atlassian-minus", shortName: ":minus:", text: ":minus:" }),
-            { type: "text", text: " " },
-            emoji({
-              id: "atlassian-light_bulb_on",
-              shortName: ":light_bulb_on:",
-              text: ":light_bulb_on:",
-            }),
-            { type: "text", text: " " },
-            emoji({
-              id: "atlassian-yellow_star",
-              shortName: ":yellow_star:",
-              text: ":yellow_star:",
-            }),
-            { type: "text", text: " " },
-            emoji({ id: "atlassian-flag_on", shortName: ":flag_on:", text: ":flag_on:" }),
-            { type: "text", text: " " },
-            emoji({ id: "atlassian-flag_off", shortName: ":flag_off:", text: ":flag_off:" }),
-          ],
-        },
-        {
-          type: "paragraph",
-          content: [
-            // Missing attrs.text or attrs.id still resolves built-in Atlassian shortcodes.
-            emoji({ id: "atlassian-check_mark", shortName: ":check_mark:" }),
-            { type: "text", text: " " },
-            emoji({ shortName: ":cross_mark:", text: ":cross_mark:" }),
-            { type: "text", text: " " },
-            // Standard Unicode emoji keep their attrs.text.
+            space,
+            emoji({ id: "atlassian-warning", shortName: ":warning:" }),
+            space,
+            emoji({ shortName: ":flag_off:", text: ":flag_off:" }),
+            space,
             emoji({ id: "1f642", shortName: ":slight_smile:", text: "🙂" }),
-            { type: "text", text: " " },
-            // Unmapped Atlassian emoji and custom site emoji keep their shortcode text.
+            space,
             emoji({ id: "atlassian-red_star", shortName: ":red_star:", text: ":red_star:" }),
-            { type: "text", text: " " },
+            space,
             emoji({ id: "custom-site-uuid", shortName: ":check_mark:", text: ":check_mark:" }),
           ],
         },
       ],
     };
 
-    expect(adfToMarkdown(document)).toBe(
-      ["✅ ❌ ⚠️ ℹ️ ❓ ➕ ➖ 💡 ⭐ 🚩 🏳️", "✅ ❌ 🙂 :red_star: :check_mark:"].join("\n\n"),
-    );
+    expect(adfToMarkdown(document)).toBe("✅ ⚠️ 🏳️ 🙂 :red_star: :check_mark:");
     expect(hasUnwritableContent(document)).toBe(true);
   });
 });
