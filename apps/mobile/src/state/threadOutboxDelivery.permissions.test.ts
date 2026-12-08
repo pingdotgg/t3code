@@ -217,6 +217,7 @@ function openDeleteConfirmation(queued: QueuedThreadMessage): () => void {
       operableEnvironmentIds: new Set(),
       shellStatuses: new Map(),
       retryingMessageIds: {},
+      heldMessageIds: {},
     },
   });
   if (!task) throw new Error("Missing pending task");
