@@ -492,6 +492,14 @@ import {
   DesktopApprovalAnswerInput,
   DesktopApprovalRequestError,
 } from "./desktopApprovalRequest.ts";
+import {
+  DesktopConsentSetInput,
+  DesktopPolicyError,
+  DesktopPolicyGetInput,
+  DesktopPolicyGetResult,
+  DesktopPolicySetLevelInput,
+  DesktopPolicySetListsInput,
+} from "./desktopPolicy.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
   ProjectCloneActionInput,
@@ -706,6 +714,10 @@ export const WS_METHODS = {
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
   secretsAnswerRequest: "secrets.answerRequest",
   desktopApprovalAnswerRequest: "desktopApproval.answerRequest",
+  desktopPolicyGet: "desktop.policy.get",
+  desktopPolicySetLevel: "desktop.policy.setLevel",
+  desktopPolicySetLists: "desktop.policy.setLists",
+  desktopConsentSet: "desktop.consent.set",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
@@ -2666,6 +2678,27 @@ const WsDesktopApprovalAnswerRequestRpc = Rpc.make(WS_METHODS.desktopApprovalAns
   error: Schema.Union([DesktopApprovalRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsDesktopPolicyGetRpc = Rpc.make(WS_METHODS.desktopPolicyGet, {
+  payload: DesktopPolicyGetInput,
+  success: DesktopPolicyGetResult,
+  error: Schema.Union([DesktopPolicyError, EnvironmentAuthorizationError]),
+});
+
+const WsDesktopPolicySetLevelRpc = Rpc.make(WS_METHODS.desktopPolicySetLevel, {
+  payload: DesktopPolicySetLevelInput,
+  error: Schema.Union([DesktopPolicyError, EnvironmentAuthorizationError]),
+});
+
+const WsDesktopPolicySetListsRpc = Rpc.make(WS_METHODS.desktopPolicySetLists, {
+  payload: DesktopPolicySetListsInput,
+  error: Schema.Union([DesktopPolicyError, EnvironmentAuthorizationError]),
+});
+
+const WsDesktopConsentSetRpc = Rpc.make(WS_METHODS.desktopConsentSet, {
+  payload: DesktopConsentSetInput,
+  error: Schema.Union([DesktopPolicyError, EnvironmentAuthorizationError]),
+});
+
 const WsAgentFeedbackAnswerRequestRpc = Rpc.make(WS_METHODS.agentFeedbackAnswerRequest, {
   payload: AgentFeedbackAnswerInput,
   error: Schema.Union([AgentFeedbackRequestError, EnvironmentAuthorizationError]),
@@ -2816,6 +2849,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksRotateWebhookTokenRpc,
   WsSecretsAnswerRequestRpc,
   WsDesktopApprovalAnswerRequestRpc,
+  WsDesktopPolicyGetRpc,
+  WsDesktopPolicySetLevelRpc,
+  WsDesktopPolicySetListsRpc,
+  WsDesktopConsentSetRpc,
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,

@@ -2632,6 +2632,22 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
     }),
+    getDesktopPolicy: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:desktop-policy:get",
+      tag: WS_METHODS.desktopPolicyGet,
+    }),
+    setDesktopPolicyLevel: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:desktop-policy:set-level",
+      tag: WS_METHODS.desktopPolicySetLevel,
+    }),
+    setDesktopPolicyLists: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:desktop-policy:set-lists",
+      tag: WS_METHODS.desktopPolicySetLists,
+    }),
+    setDesktopConsent: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:desktop-consent:set",
+      tag: WS_METHODS.desktopConsentSet,
+    }),
     answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agent-feedback:answer-request",
       tag: WS_METHODS.agentFeedbackAnswerRequest,
