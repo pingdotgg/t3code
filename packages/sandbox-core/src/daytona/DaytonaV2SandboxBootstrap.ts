@@ -6,12 +6,10 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import {
   PLANA_SHARED_MOUNT_PATH,
-  buildArchilMountArgv,
   buildPlanaDaytonaCreateRequest,
   buildSandboxContainerEnv,
   buildT3ConnectRequestArgv,
@@ -20,7 +18,6 @@ import {
   buildT3ServerCheckArgv,
   decodeConnectRequestOutput,
   sandboxStateBaseDir,
-  type ArchilDiskMountConfig,
   type SandboxContainerEnvInput,
 } from "../bootstrap/sandboxBlueprint.ts";
 import { SandboxProvisioner } from "../wake/SandboxWakeWorker.ts";
@@ -30,7 +27,6 @@ export const DaytonaV2BootstrapStep = Schema.Literals([
   "resolve_sandbox",
   "create_dirs",
   "write_environment_id",
-  "mount_archil",
   "start_t3",
   "connect_request",
 ]);
@@ -61,8 +57,6 @@ export interface DaytonaV2SandboxTarget {
 
 export interface DaytonaV2SandboxServeRequest extends SandboxContainerEnvInput {
   readonly target: DaytonaV2SandboxTarget;
-  readonly archil?: ArchilDiskMountConfig;
-  readonly archilMountTimeoutMs?: number;
   /**
    * A verified address of the sandbox's account. Unless the sandbox is linked or about to be, it
    * asks to join that account with `t3 connect --for`, once per request.
@@ -79,7 +73,6 @@ export interface DaytonaV2SandboxApproval {
 export interface DaytonaV2SandboxServeResult {
   readonly environmentId: EnvironmentId;
   readonly externalId: string;
-  readonly archilMounted: boolean;
   /** `null` without `requestLinkFor`, or when the sandbox needs no approval. */
   readonly approval: DaytonaV2SandboxApproval | null;
 }
@@ -160,15 +153,13 @@ const makeBootstrap = Effect.gen(function* () {
     return { sandbox, runtimeContext };
   });
 
-  const prepareDirsAndMountArchil = Effect.fnUntraced(function* (input: {
+  const prepareDirs = Effect.fnUntraced(function* (input: {
     readonly target: DaytonaV2SandboxTarget;
     readonly sandbox: DaytonaV2.ScopedDaytonaV2Sandbox;
     readonly runtimeContext: Alchemy.BaseRuntimeContext;
     readonly environmentId: EnvironmentId;
     readonly localStateRoot?: string;
     readonly sharedMountPath?: string;
-    readonly archil?: ArchilDiskMountConfig;
-    readonly archilMountTimeoutMs?: number;
   }) {
     const { providerInstanceId, externalId } = input.target;
     const run = <A, E>(
@@ -189,7 +180,7 @@ const makeBootstrap = Effect.gen(function* () {
       );
 
     const stateDir = `${sandboxStateBaseDir(input.environmentId, input.localStateRoot)}/userdata`;
-    const mountPath = input.archil?.mountPath ?? input.sharedMountPath ?? PLANA_SHARED_MOUNT_PATH;
+    const mountPath = input.sharedMountPath ?? PLANA_SHARED_MOUNT_PATH;
 
     yield* run(
       "create_dirs",
@@ -218,55 +209,20 @@ const makeBootstrap = Effect.gen(function* () {
         detail: `${environmentIdPath} holds environment id '${persistedEnvironmentId}', expected '${input.environmentId}'`,
       });
     }
-
-    if (input.archil === undefined) {
-      return { mountPath, archilMounted: false };
-    }
-
-    const mountCheck = yield* run(
-      "mount_archil",
-      input.sandbox.exec(["mountpoint", "-q", mountPath]),
-    );
-    if (mountCheck.exitCode === 0) {
-      return { mountPath, archilMounted: true };
-    }
-
-    const mountArgv = buildArchilMountArgv({ ...input.archil, mountPath });
-    const mountResult = yield* run(
-      "mount_archil",
-      input.sandbox.exec(mountArgv, {
-        env: {
-          ARCHIL_MOUNT_TOKEN: Redacted.value(input.archil.mountToken),
-        },
-        timeout: Duration.millis(input.archilMountTimeoutMs ?? 30_000),
-      }),
-    );
-    if (mountResult.exitCode !== 0) {
-      return yield* new DaytonaV2BootstrapError({
-        step: "mount_archil",
-        providerInstanceId,
-        externalId,
-        detail: `archil mount exited with code ${mountResult.exitCode}`,
-      });
-    }
-    return { mountPath, archilMounted: true };
+    return mountPath;
   });
 
   return DaytonaV2SandboxBootstrap.of({
     bootstrapAndServe: Effect.fn("DaytonaV2SandboxBootstrap.bootstrapAndServe")(function* (input) {
       const { providerInstanceId, externalId } = input.target;
       const { sandbox, runtimeContext } = yield* resolveSandboxHandle(input.target);
-      const { mountPath, archilMounted } = yield* prepareDirsAndMountArchil({
+      const mountPath = yield* prepareDirs({
         target: input.target,
         sandbox,
         runtimeContext,
         environmentId: input.environmentId,
         ...(input.localStateRoot === undefined ? {} : { localStateRoot: input.localStateRoot }),
         ...(input.sharedMountPath === undefined ? {} : { sharedMountPath: input.sharedMountPath }),
-        ...(input.archil === undefined ? {} : { archil: input.archil }),
-        ...(input.archilMountTimeoutMs === undefined
-          ? {}
-          : { archilMountTimeoutMs: input.archilMountTimeoutMs }),
       });
       const run = <A, E>(
         step: DaytonaV2BootstrapStep,
@@ -295,7 +251,7 @@ const makeBootstrap = Effect.gen(function* () {
         );
       }
 
-      const base = { environmentId: input.environmentId, externalId, archilMounted };
+      const base = { environmentId: input.environmentId, externalId };
       if (input.requestLinkFor === undefined) {
         return { ...base, approval: null };
       }

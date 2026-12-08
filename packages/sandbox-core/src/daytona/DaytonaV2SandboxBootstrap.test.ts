@@ -4,7 +4,6 @@ import { EnvironmentId } from "@t3tools/contracts";
 import type * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 
 import * as DaytonaV2SandboxBootstrap from "./DaytonaV2SandboxBootstrap.ts";
@@ -35,7 +34,6 @@ interface Exec {
 const makeFakeSandbox = () => {
   const state = {
     serverRunning: false,
-    archilMounted: false,
     linkedLocally: false,
     request: null as { requestId: string; status: string; code: string } | null,
     requestFails: false,
@@ -62,11 +60,6 @@ const makeFakeSandbox = () => {
     exec: (command: ReadonlyArray<string>, options?: { readonly env?: Record<string, string> }) =>
       Effect.sync(() => {
         state.execs.push({ command, ...(options?.env === undefined ? {} : { env: options.env }) });
-        if (command[0] === "mountpoint") return state.archilMounted ? ok() : failed("");
-        if (command[0] === "archil") {
-          state.archilMounted = true;
-          return ok();
-        }
         if (command[0] === "bash") return state.serverRunning ? ok() : failed("");
         if (command[2] === "request") {
           return state.request === null
@@ -123,58 +116,50 @@ const serve = (requestLinkFor?: string) =>
   );
 
 describe("DaytonaV2SandboxBootstrap", () => {
-  it.effect(
-    "mounts Archil, starts t3 and asks to join the account once, without pre-seeded secrets",
-    () => {
-      const { state, layer } = makeFakeSandbox();
-      return Effect.gen(function* () {
-        const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
-        const served = yield* bootstrapper.bootstrapAndServe({
-          target: { providerInstanceId: "plana-prod-acme", externalId: "sbx_acme_1" },
-          environmentId: EnvironmentId.make("env-acme-1"),
-          orgId: "org_acme",
-          relayUrl: "https://relay.planasolutions.ai",
-          archil: { diskId: "dsk-acme-1", mountToken: Redacted.make("archil-mount-secret") },
-          requestLinkFor: "owner@example.com",
-        });
-        expect(served).toEqual({
-          environmentId: EnvironmentId.make("env-acme-1"),
-          externalId: "sbx_acme_1",
-          archilMounted: true,
-          approval: { requestId: "hr_1", code: "CODE-0001" },
-        });
-        expect(state.files).toEqual(
-          new Map([[`${BASE_DIR}/userdata/environment-id`, "env-acme-1\n"]]),
-        );
-        expect(state.execs.map((exec) => exec.command.slice(0, 3))).toEqual([
-          ["mountpoint", "-q", "/mnt/plana"],
-          ["archil", "mount", "dsk-acme-1"],
-          ["bash", "-c", expect.stringContaining(`${BASE_DIR}/userdata/server-runtime.json`)],
-          ["t3", "connect", "request"],
-          ["t3", "connect", "--for"],
-        ]);
-        expect(state.execs[4]?.command).toEqual([
-          "t3",
-          "connect",
-          "--for",
-          "owner@example.com",
-          "--json",
-          "--base-dir",
-          BASE_DIR,
-        ]);
-        expect(state.execs[4]?.env).toMatchObject({
-          T3CODE_RELAY_URL: "https://relay.planasolutions.ai",
-          T3CODE_HOME: BASE_DIR,
-        });
-        expect(state.starts).toHaveLength(1);
-        expect(state.starts[0]?.command).toEqual(T3_SERVER);
-        for (const exec of [...state.starts, ...state.execs.slice(3)]) {
-          expect(exec.env).not.toHaveProperty("ARCHIL_MOUNT_TOKEN");
-          expect(exec.env).not.toHaveProperty("CLOUDFLARED_TUNNEL_TOKEN");
-        }
-      }).pipe(Effect.provide(layer));
-    },
-  );
+  it.effect("starts t3 and asks to join the account once, without pre-seeded secrets", () => {
+    const { state, layer } = makeFakeSandbox();
+    return Effect.gen(function* () {
+      const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
+      const served = yield* bootstrapper.bootstrapAndServe({
+        target: { providerInstanceId: "plana-prod-acme", externalId: "sbx_acme_1" },
+        environmentId: EnvironmentId.make("env-acme-1"),
+        orgId: "org_acme",
+        relayUrl: "https://relay.planasolutions.ai",
+        requestLinkFor: "owner@example.com",
+      });
+      expect(served).toEqual({
+        environmentId: EnvironmentId.make("env-acme-1"),
+        externalId: "sbx_acme_1",
+        approval: { requestId: "hr_1", code: "CODE-0001" },
+      });
+      expect(state.files).toEqual(
+        new Map([[`${BASE_DIR}/userdata/environment-id`, "env-acme-1\n"]]),
+      );
+      expect(state.execs.map((exec) => exec.command.slice(0, 3))).toEqual([
+        ["bash", "-c", expect.stringContaining(`${BASE_DIR}/userdata/server-runtime.json`)],
+        ["t3", "connect", "request"],
+        ["t3", "connect", "--for"],
+      ]);
+      expect(state.execs[2]?.command).toEqual([
+        "t3",
+        "connect",
+        "--for",
+        "owner@example.com",
+        "--json",
+        "--base-dir",
+        BASE_DIR,
+      ]);
+      expect(state.execs[2]?.env).toMatchObject({
+        T3CODE_RELAY_URL: "https://relay.planasolutions.ai",
+        T3CODE_HOME: BASE_DIR,
+      });
+      expect(state.starts).toHaveLength(1);
+      expect(state.starts[0]?.command).toEqual(T3_SERVER);
+      for (const exec of [...state.starts, ...state.execs.slice(1)]) {
+        expect(exec.env).not.toHaveProperty("CLOUDFLARED_TUNNEL_TOKEN");
+      }
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect(
     "answers the same request while it waits and files a new one only after it ends",
@@ -228,48 +213,6 @@ describe("DaytonaV2SandboxBootstrap", () => {
           _tag: "DaytonaV2BootstrapError",
           step: "connect_request",
           detail: "t3 connect --for exited with code 1: Could not reach T3 Connect.",
-        });
-      }
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("fails with DaytonaV2BootstrapError when archil mount exits non-zero", () => {
-    const fakeSandbox = {
-      sandboxId: "sbx_acme_1",
-      files: {
-        makeDir: () => Effect.undefined,
-        readText: () => Effect.fail({ _tag: "FileNotFound" }),
-        write: () => Effect.undefined,
-      },
-      exec: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "mount failed", result: "" }),
-    } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
-    const fakeClient = {
-      get: () => Effect.succeed(fakeSandbox),
-    } as unknown as DaytonaV2.CreateSandboxClient;
-
-    const layer = DaytonaV2SandboxBootstrap.layer.pipe(
-      Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
-    );
-
-    return Effect.gen(function* () {
-      const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
-      const result = yield* Effect.result(
-        bootstrapper.bootstrapAndServe({
-          target: { providerInstanceId: "plana-prod-acme", externalId: "sbx_acme_1" },
-          environmentId: EnvironmentId.make("env-acme-1"),
-          orgId: "org_acme",
-          relayUrl: "https://relay.planasolutions.ai",
-          archil: {
-            diskId: "dsk-acme-1",
-            mountToken: Redacted.make("archil-mount-secret"),
-          },
-        }),
-      );
-      expect(Result.isFailure(result)).toBe(true);
-      if (Result.isFailure(result)) {
-        expect(result.failure).toMatchObject({
-          _tag: "DaytonaV2BootstrapError",
-          step: "mount_archil",
         });
       }
     }).pipe(Effect.provide(layer));

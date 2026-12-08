@@ -1,6 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { SandboxCreateRequest, SandboxStorageMount } from "@t3tools/contracts/sandbox";
-import type * as Redacted from "effect/Redacted";
+import type { SandboxCreateRequest } from "@t3tools/contracts/sandbox";
 import * as Schema from "effect/Schema";
 
 import {
@@ -15,19 +14,6 @@ export const SANDBOX_DEFAULT_PORT = 3773;
 export const SANDBOX_LOCAL_STATE_ROOT = "/var/lib/t3";
 export const SANDBOX_CLOUDFLARED_PATH = "/usr/local/bin/cloudflared";
 export const PLANA_SHARED_MOUNT_PATH = "/mnt/plana";
-export const ARCHIL_DEFAULT_REGION = "aws-us-east-1";
-export const ARCHIL_DEFAULT_MOUNT_MODE = "conditional" as const;
-
-export type ArchilMountMode = "exclusive" | "conditional" | "shared" | "read-only";
-
-export interface ArchilDiskMountConfig {
-  readonly diskId: string;
-  readonly mountToken: Redacted.Redacted<string>;
-  readonly region?: string;
-  readonly mode?: ArchilMountMode;
-  readonly subdirectory?: string;
-  readonly mountPath?: string;
-}
 
 export interface SandboxContainerEnvInput {
   readonly environmentId: EnvironmentId;
@@ -53,7 +39,7 @@ export interface PlanaDaytonaSandboxRequestInput extends SandboxContainerEnvInpu
 
 /**
  * Derives the per-sandbox state directory on local persistent sandbox disk
- * (`<baseDir>/userdata/statev2.sqlite`), never on `/mnt/plana` (Archil FUSE).
+ * (`<baseDir>/userdata/statev2.sqlite`), never on the shared mount `/mnt/plana`.
  * Litestream -> R2 replication is tracked separately in Plana-Solutions/t3-plana#2.
  */
 export function sandboxStateBaseDir(
@@ -87,29 +73,6 @@ export function buildSandboxContainerEnv(
     PLANA_ENVIRONMENT_ID: input.environmentId,
     PLANA_ORG_ID: input.orgId,
   };
-}
-
-/**
- * Builds the `archil mount` argv matching `@alchemy.run/archil`'s `MountDisk` CLI contract.
- */
-export function buildArchilMountArgv(
-  input: ArchilDiskMountConfig,
-): readonly [string, ...Array<string>] {
-  const mountPath = input.mountPath ?? PLANA_SHARED_MOUNT_PATH;
-  const region = input.region ?? ARCHIL_DEFAULT_REGION;
-  const mode = input.mode ?? ARCHIL_DEFAULT_MOUNT_MODE;
-  const target = input.subdirectory
-    ? `${input.diskId}:/${input.subdirectory.replace(/^\/+/u, "")}`
-    : input.diskId;
-  const modeFlag =
-    mode === "shared"
-      ? ["--shared"]
-      : mode === "conditional"
-        ? ["--conditional"]
-        : mode === "read-only"
-          ? ["--read-only"]
-          : [];
-  return ["archil", "mount", target, mountPath, "--region", region, ...modeFlag];
 }
 
 export function buildT3ServerArgv(input: {
@@ -204,8 +167,6 @@ export const decodeConnectRequestOutput = Schema.decodeUnknownOption(
 export function buildPlanaDaytonaCreateRequest(
   input: PlanaDaytonaSandboxRequestInput,
 ): SandboxCreateRequest {
-  const sharedMountPath = input.sharedMountPath ?? PLANA_SHARED_MOUNT_PATH;
-  const storageMounts: ReadonlyArray<SandboxStorageMount> = [{ mountPath: sharedMountPath }];
   return {
     environmentId: input.environmentId,
     providerKind: DAYTONA_V2_PROVIDER_KIND,
@@ -214,7 +175,6 @@ export function buildPlanaDaytonaCreateRequest(
     ...(input.image === undefined ? {} : { image: input.image }),
     persistent: true,
     idleTimeoutSeconds: input.idleTimeoutSeconds ?? DAYTONA_V2_DEFAULT_IDLE_TIMEOUT_SECONDS,
-    storageMounts,
     env: buildSandboxContainerEnv(input),
     labels: {
       ...input.labels,

@@ -1,16 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 
 import {
-  ARCHIL_DEFAULT_REGION,
   PLANA_SHARED_MOUNT_PATH,
   SANDBOX_CLOUDFLARED_PATH,
   SANDBOX_DEFAULT_PORT,
   SANDBOX_LOCAL_STATE_ROOT,
   SANDBOX_LOOPBACK_HOST,
-  buildArchilMountArgv,
   buildPlanaDaytonaCreateRequest,
   buildSandboxContainerEnv,
   buildT3ConnectRequestArgv,
@@ -21,7 +18,7 @@ import {
 } from "./sandboxBlueprint.ts";
 
 describe("sandbox blueprint", () => {
-  it("builds container env, Archil/t3 argv, and the t3 connect --for request", () => {
+  it("builds container env, t3 argv, and the t3 connect --for request", () => {
     const environmentId = EnvironmentId.make("env-user-sandbox-1");
     const expectedHome = sandboxStateBaseDir(environmentId, SANDBOX_LOCAL_STATE_ROOT);
     expect(expectedHome).toBe("/var/lib/t3/env-user-sandbox-1");
@@ -43,21 +40,6 @@ describe("sandbox blueprint", () => {
       PLANA_ENVIRONMENT_ID: "env-user-sandbox-1",
       PLANA_ORG_ID: "org_123",
     });
-
-    expect(
-      buildArchilMountArgv({
-        diskId: "dsk-org-acme",
-        mountToken: Redacted.make("archil_tok_123"),
-      }),
-    ).toEqual([
-      "archil",
-      "mount",
-      "dsk-org-acme",
-      "/mnt/plana",
-      "--region",
-      ARCHIL_DEFAULT_REGION,
-      "--conditional",
-    ]);
 
     expect(buildT3ConnectRequestArgv({ environmentId, email: "owner@example.com" })).toEqual([
       "t3",
@@ -93,7 +75,6 @@ describe("sandbox blueprint", () => {
       providerInstanceId: "plana-prod-acme",
       region: "us-east-ash-1",
       persistent: true,
-      storageMounts: [{ mountPath: "/mnt/plana" }],
       labels: {
         "plana.org_id": "org_123",
         "t3.environment_id": "env-user-sandbox-1",
