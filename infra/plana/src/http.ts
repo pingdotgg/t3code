@@ -25,11 +25,11 @@ import {
 } from "./api.ts";
 import { CLERK_ORG_ADMIN_ROLE, type ClerkTokenVerifier } from "./clerkAuth.ts";
 import { timingSafeEqual, type SecretCryptoError } from "./crypto.ts";
-import type { PolicyValidationError } from "./policyResolution.ts";
 import {
   PolicyControlPlane,
   type PolicyConflictError,
   type PolicyStoreError,
+  type PolicyValidationError,
   type PutSecretInput,
 } from "./service.ts";
 import { getOrStartOrgPolicy } from "./startingPolicy.ts";
@@ -184,19 +184,6 @@ const toHttpError = (
   }
 };
 
-const requireUserIdSegment = (userId: string) =>
-  userId.trim().length === 0
-    ? Effect.fail(new PolicyBadRequest({ error: "Malformed userId path segment" }))
-    : Effect.succeed(userId);
-
-const optionalUserId = (raw: string | null | undefined) => {
-  if (raw === null || raw === undefined) return Effect.succeed(null);
-  const trimmed = raw.trim();
-  return trimmed.length === 0
-    ? Effect.fail(new PolicyBadRequest({ error: "userId must be non-empty when specified" }))
-    : Effect.succeed(trimmed);
-};
-
 const layerHealthApi = HttpApiBuilder.group(PolicyHttpApi, "health", (handlers) =>
   handlers.handle("health", () => Effect.succeed({ ok: true })),
 );
@@ -246,60 +233,22 @@ const layerOrgsApi = HttpApiBuilder.group(
         }),
       )
       .handle(
-        "getUserSettings",
-        Effect.fn("PolicyHttp.getUserSettings")(function* ({ params }) {
-          const userId = yield* requireUserIdSegment(params.userId);
-          const settings = yield* service
-            .getUserSettings(params.orgId, userId)
-            .pipe(Effect.mapError(toHttpError));
-          return { orgId: params.orgId, userId, settings: settings ?? {} };
-        }),
-      )
-      .handle(
-        "putUserSettings",
-        Effect.fn("PolicyHttp.putUserSettings")(function* ({ params, payload }) {
-          const userId = yield* requireUserIdSegment(params.userId);
-          const settings = yield* service
-            .putUserSettings({
-              orgId: params.orgId,
-              userId,
-              settings: payload,
-              actor: yield* PolicyActor,
-            })
-            .pipe(Effect.mapError(toHttpError));
-          return { orgId: params.orgId, userId, settings };
-        }),
-      )
-      .handle(
-        "getEffectiveConfig",
-        Effect.fn("PolicyHttp.getEffectiveConfig")(function* ({ params }) {
-          const userId = yield* requireUserIdSegment(params.userId);
-          return yield* service
-            .getEffectiveConfig(params.orgId, userId)
-            .pipe(Effect.mapError(toHttpError));
-        }),
-      )
-      .handle(
         "listSecrets",
-        Effect.fn("PolicyHttp.listSecrets")(function* ({ params, query }) {
-          const userId = yield* optionalUserId(query.userId);
+        Effect.fn("PolicyHttp.listSecrets")(function* ({ params }) {
           const secrets = yield* service
-            .listSecrets(params.orgId, userId)
+            .listSecrets(params.orgId)
             .pipe(Effect.mapError(toHttpError));
           return { secrets };
         }),
       )
       .handle(
         "putSecret",
-        Effect.fn("PolicyHttp.putSecret")(function* ({ params, query, payload }) {
-          const queryUserId = yield* optionalUserId(query.userId);
-          const userId = yield* optionalUserId(payload.userId ?? queryUserId);
+        Effect.fn("PolicyHttp.putSecret")(function* ({ params, payload }) {
           const actor = yield* PolicyActor;
           const input: PutSecretInput =
             payload.kind === "reference"
               ? {
                   orgId: params.orgId,
-                  userId,
                   name: payload.name,
                   kind: "reference",
                   providerRef: payload.providerRef,
@@ -307,7 +256,6 @@ const layerOrgsApi = HttpApiBuilder.group(
                 }
               : {
                   orgId: params.orgId,
-                  userId,
                   name: payload.name,
                   kind: "encrypted",
                   value: Redacted.make(payload.value),
@@ -320,14 +268,12 @@ const layerOrgsApi = HttpApiBuilder.group(
       .handle(
         "deleteSecret",
         Effect.fn("PolicyHttp.deleteSecret")(function* ({ params, query }) {
-          const userId = yield* optionalUserId(query.userId);
           if (!query.name) {
             return yield* new PolicyBadRequest({ error: "name query parameter is required" });
           }
           const removed = yield* service
             .deleteSecret({
               orgId: params.orgId,
-              userId,
               name: query.name,
               actor: yield* PolicyActor,
             })

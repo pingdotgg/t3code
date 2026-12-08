@@ -64,8 +64,6 @@ export class PolicyRequestErrors extends HttpApiMiddleware.Service<PolicyRequest
 export const orgPolicyPath = (orgId: string) => `/v1/orgs/${encodeURIComponent(orgId)}/policy`;
 
 const OrgParams = { orgId: Schema.String };
-const UserParams = { orgId: Schema.String, userId: Schema.String };
-const UserScopeQuery = { userId: Schema.optional(Schema.String) };
 const serviceErrors = [PolicyBadRequest, PolicyPreconditionFailed, PolicyInternalError];
 
 const PolicyVersionHeaders = { etag: Schema.String, "x-policy-version": Schema.FiniteFromString };
@@ -75,13 +73,11 @@ export const PutSecretPayload = Schema.Union([
     name: Schema.String,
     kind: Schema.Literal("encrypted"),
     value: Schema.String.check(Schema.isMinLength(1)),
-    userId: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   Schema.Struct({
     name: Schema.String,
     kind: Schema.Literal("reference"),
     providerRef: SecretReference,
-    userId: Schema.optional(Schema.NullOr(Schema.String)),
   }),
 ]);
 
@@ -114,39 +110,13 @@ const OrgsGroup = HttpApiGroup.make("orgs")
       success: HttpApiSchema.WithHeaders(Schema.Unknown, PolicyVersionHeaders),
       error: serviceErrors,
     }).middleware(PolicyAdminAccess),
-    HttpApiEndpoint.get("getUserSettings", "/v1/orgs/:orgId/users/:userId/settings", {
-      params: UserParams,
-      success: Schema.Struct({
-        orgId: Schema.String,
-        userId: Schema.String,
-        settings: Schema.Unknown,
-      }),
-      error: serviceErrors,
-    }).middleware(PolicyReadAccess),
-    HttpApiEndpoint.put("putUserSettings", "/v1/orgs/:orgId/users/:userId/settings", {
-      params: UserParams,
-      payload: Schema.Json,
-      success: Schema.Struct({
-        orgId: Schema.String,
-        userId: Schema.String,
-        settings: Schema.Unknown,
-      }),
-      error: serviceErrors,
-    }).middleware(PolicyAdminAccess),
-    HttpApiEndpoint.get("getEffectiveConfig", "/v1/orgs/:orgId/effective/:userId", {
-      params: UserParams,
-      success: Schema.Unknown,
-      error: serviceErrors,
-    }).middleware(PolicyReadAccess),
     HttpApiEndpoint.get("listSecrets", "/v1/orgs/:orgId/secrets", {
       params: OrgParams,
-      query: UserScopeQuery,
       success: Schema.Struct({ secrets: Schema.Array(Schema.Unknown) }),
       error: serviceErrors,
     }).middleware(PolicyAdminAccess),
     HttpApiEndpoint.put("putSecret", "/v1/orgs/:orgId/secrets", {
       params: OrgParams,
-      query: UserScopeQuery,
       payload: PutSecretPayload,
       success: Schema.Struct({ secret: Schema.Unknown }),
       error: serviceErrors,
@@ -155,7 +125,7 @@ const OrgsGroup = HttpApiGroup.make("orgs")
       .middleware(PolicyAdminAccess),
     HttpApiEndpoint.delete("deleteSecret", "/v1/orgs/:orgId/secrets", {
       params: OrgParams,
-      query: { ...UserScopeQuery, name: Schema.optional(Schema.String) },
+      query: { name: Schema.optional(Schema.String) },
       success: Schema.Struct({ removed: Schema.Boolean }),
       error: serviceErrors,
     }).middleware(PolicyAdminAccess),
@@ -168,5 +138,5 @@ const OrgsGroup = HttpApiGroup.make("orgs")
   )
   .middleware(PolicyRequestErrors);
 
-/** Org policies (ETag/304), synced user settings, effective previews, write-only secrets, and the audit log. */
+/** Org policies (ETag/304), write-only org secrets, and the audit log. */
 export const PolicyHttpApi = HttpApi.make("PlanaPolicyApi").add(HealthGroup, OrgsGroup);

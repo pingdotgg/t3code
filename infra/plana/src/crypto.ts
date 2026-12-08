@@ -44,7 +44,7 @@ export interface EncryptedSecretPayload {
   readonly iv: string;
 }
 
-/** Encrypt a plaintext secret with AES-256-GCM bound to its `(orgId, userId, name)` AAD. */
+/** Encrypt a plaintext secret with AES-256-GCM bound to its `(orgId, name)` AAD. */
 export const encryptSecret = Effect.fn("PlanaCrypto.encryptSecret")(function* (input: {
   readonly kek: Redacted.Redacted<string>;
   readonly plaintext: Redacted.Redacted<string>;

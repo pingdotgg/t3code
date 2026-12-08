@@ -305,7 +305,6 @@ export interface RemoteSecretMeta {
   readonly id: string;
   readonly name: string;
   readonly kind: "encrypted" | "reference";
-  readonly userId: string | null;
   readonly providerRef: { readonly provider: string; readonly reference: string } | null;
   readonly updatedBy: string;
   readonly updatedAt: string;
@@ -462,13 +461,12 @@ export async function saveControlPlaneSecret(input: {
         ? {
             name: input.name,
             kind: "reference",
-            userId: null,
             providerRef: {
               provider: input.provider.trim(),
               reference: input.reference.trim(),
             },
           }
-        : { name: input.name, kind: "encrypted", userId: null, value: input.value };
+        : { name: input.name, kind: "encrypted", value: input.value };
     const res = await fetch(orgUrl(input.conn, "/secrets"), {
       method: "PUT",
       headers,

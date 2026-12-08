@@ -1,27 +1,30 @@
 import {
   ManagedPolicyDocument,
-  type ClientSettingsPatch,
+  validateManagedClientSettings,
+  validateManagedServerSettings,
   type SecretReference,
 } from "@t3tools/contracts";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { EffectPgDatabase } from "drizzle-orm/effect-postgres";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { computePolicyEtag, encryptSecret, type SecretCryptoError } from "./crypto.ts";
-import { configAuditLog, orgPolicies, scopedSecrets, userSettings } from "./persistence/schema.ts";
-import {
-  PolicyValidationError,
-  resolveEffectiveUserConfig,
-  validateOrgPolicyDocument,
-  validateUserClientSettingsPatch,
-  type EffectiveUserConfig,
-} from "./policyResolution.ts";
+import { configAuditLog, orgPolicies, scopedSecrets } from "./persistence/schema.ts";
+
+export class PolicyValidationError extends Schema.TaggedError<PolicyValidationError>()(
+  "PolicyValidationError",
+  {
+    message: Schema.String,
+  },
+) {}
 
 export class PolicyStoreError extends Schema.TaggedError<PolicyStoreError>()("PolicyStoreError", {
   operation: Schema.String,
@@ -48,7 +51,6 @@ export interface StoredOrgPolicy {
 export interface SecretMetadata {
   readonly id: string;
   readonly orgId: string;
-  readonly userId: string | null;
   readonly name: string;
   readonly kind: "encrypted" | "reference";
   readonly providerRef: SecretReference | null;
@@ -60,8 +62,7 @@ export interface SecretMetadata {
 export interface AuditLogEntry {
   readonly id: string;
   readonly orgId: string;
-  readonly userId: string | null;
-  readonly scope: "org_policy" | "user_settings" | "org_secret" | "user_secret";
+  readonly scope: "org_policy" | "org_secret";
   readonly action: string;
   readonly key: string;
   readonly actor: string;
@@ -72,7 +73,6 @@ export interface AuditLogEntry {
 export type PutSecretInput =
   | {
       readonly orgId: string;
-      readonly userId?: string | null;
       readonly name: string;
       readonly kind: "encrypted";
       readonly value: Redacted.Redacted<string>;
@@ -80,7 +80,6 @@ export type PutSecretInput =
     }
   | {
       readonly orgId: string;
-      readonly userId?: string | null;
       readonly name: string;
       readonly kind: "reference";
       readonly providerRef: SecretReference;
@@ -112,23 +111,8 @@ export class PolicyControlPlane extends Context.Service<
       StoredOrgPolicy,
       PolicyValidationError | PolicyConflictError | SecretCryptoError | PolicyStoreError
     >;
-    readonly getUserSettings: (
-      orgId: string,
-      userId: string,
-    ) => Effect.Effect<ClientSettingsPatch | null, PolicyStoreError>;
-    readonly putUserSettings: (input: {
-      readonly orgId: string;
-      readonly userId: string;
-      readonly settings: unknown;
-      readonly actor: string;
-    }) => Effect.Effect<ClientSettingsPatch, PolicyValidationError | PolicyStoreError>;
-    readonly getEffectiveConfig: (
-      orgId: string,
-      userId: string,
-    ) => Effect.Effect<EffectiveUserConfig, PolicyStoreError>;
     readonly listSecrets: (
       orgId: string,
-      userId?: string | null,
     ) => Effect.Effect<ReadonlyArray<SecretMetadata>, PolicyStoreError>;
     readonly putSecret: (
       input: PutSecretInput,
@@ -138,7 +122,6 @@ export class PolicyControlPlane extends Context.Service<
     >;
     readonly deleteSecret: (input: {
       readonly orgId: string;
-      readonly userId?: string | null;
       readonly name: string;
       readonly actor: string;
     }) => Effect.Effect<boolean, PolicyStoreError>;
@@ -153,10 +136,42 @@ const encodePolicyJson = Schema.encodeEffect(Schema.fromJsonString(ManagedPolicy
 const isPolicyConflictError = Schema.is(PolicyConflictError);
 const isPolicyStoreError = Schema.is(PolicyStoreError);
 
-const secretAad = (orgId: string, userId: string, name: string) =>
-  JSON.stringify(["plana:secret:v1", orgId, userId, name]);
+// The empty slot was a user scope; stored ciphertexts stay bound to it.
+const secretAad = (orgId: string, name: string) =>
+  JSON.stringify(["plana:secret:v1", orgId, "", name]);
 
-const normalizeUserId = (userId: string | null | undefined): string => userId?.trim() ?? "";
+const decodePolicyStrictExit = Schema.decodeUnknownExit(ManagedPolicyDocument, {
+  onExcessProperty: "error",
+});
+
+/** Strictly decode an org policy and run the managed-settings validators clients run. */
+export const validateOrgPolicyDocument = Effect.fn("PolicyControlPlane.validateOrgPolicyDocument")(
+  function* (raw: unknown) {
+    const decoded = decodePolicyStrictExit(raw);
+    if (Exit.isFailure(decoded)) {
+      const err = Cause.squash(decoded.cause);
+      const detail = Schema.isSchemaError(err)
+        ? err.message.replace(/\s*\n\s*/g, " ")
+        : String(err);
+      return yield* new PolicyValidationError({
+        message: `Invalid ManagedPolicyDocument: ${detail}`,
+      });
+    }
+    const document = decoded.value;
+    const serverValidation = validateManagedServerSettings(
+      document.settings ?? {},
+      document.limits?.maxRuntimeMode,
+    );
+    if (serverValidation._tag === "Invalid") {
+      return yield* new PolicyValidationError({ message: serverValidation.reason });
+    }
+    const clientValidation = validateManagedClientSettings(document.clientSettings ?? {});
+    if (clientValidation._tag === "Invalid") {
+      return yield* new PolicyValidationError({ message: clientValidation.reason });
+    }
+    return document;
+  },
+);
 
 const validateSecretName = (name: string) =>
   /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(name)
@@ -294,7 +309,6 @@ export const layerPostgres = Layer.effect(
               .values({
                 id: auditId,
                 orgId: input.orgId,
-                userId: null,
                 scope: "org_policy",
                 action: persisted.version === 1 ? "create" : "update",
                 key: "policy",
@@ -325,104 +339,15 @@ export const layerPostgres = Layer.effect(
       return stored;
     });
 
-    const getUserSettings = Effect.fn("PolicyControlPlane.getUserSettings")(function* (
-      orgId: string,
-      userId: string,
-    ) {
-      const rows = yield* db
-        .select()
-        .from(userSettings)
-        .where(and(eq(userSettings.orgId, orgId), eq(userSettings.userId, userId)))
-        .limit(1)
-        .pipe(Effect.mapError(queryErr("getUserSettings")));
-      return rows[0]?.settingsJson ?? null;
-    });
-
-    const putUserSettings = Effect.fn("PolicyControlPlane.putUserSettings")(function* (input: {
-      readonly orgId: string;
-      readonly userId: string;
-      readonly settings: unknown;
-      readonly actor: string;
-    }) {
-      const validated = yield* validateUserClientSettingsPatch(input.settings);
-      const timestamp = yield* nowIso;
-      const auditId = yield* newId;
-      yield* db
-        .transaction(
-          Effect.fn("PolicyControlPlane.putUserSettings.tx")(function* (tx) {
-            yield* tx
-              .insert(userSettings)
-              .values({
-                orgId: input.orgId,
-                userId: input.userId,
-                settingsJson: validated,
-                updatedBy: input.actor,
-                updatedAt: timestamp,
-              })
-              .onConflictDoUpdate({
-                target: [userSettings.orgId, userSettings.userId],
-                set: {
-                  settingsJson: validated,
-                  updatedBy: input.actor,
-                  updatedAt: timestamp,
-                },
-              })
-              .pipe(Effect.mapError(queryErr("putUserSettings")));
-            yield* tx
-              .insert(configAuditLog)
-              .values({
-                id: auditId,
-                orgId: input.orgId,
-                userId: input.userId,
-                scope: "user_settings",
-                action: "update",
-                key: Object.keys(validated).join(",") || "settings",
-                actor: input.actor,
-                summary: `Updated ${Object.keys(validated).length} synced client setting(s).`,
-                createdAt: timestamp,
-              })
-              .pipe(Effect.mapError(queryErr("putUserSettings.audit")));
-          }),
-        )
-        .pipe(
-          Effect.mapError((error) =>
-            isPolicyStoreError(error) ? error : queryErr("putUserSettings")(error),
-          ),
-        );
-      return validated;
-    });
-
-    const getEffectiveConfig = Effect.fn("PolicyControlPlane.getEffectiveConfig")(function* (
-      orgId: string,
-      userId: string,
-    ) {
-      const [orgPolicy, user] = yield* Effect.all([
-        getOrgPolicy(orgId),
-        getUserSettings(orgId, userId),
-      ]);
-      return resolveEffectiveUserConfig({
-        orgId,
-        userId,
-        orgPolicy: orgPolicy?.document ?? null,
-        policyVersion: orgPolicy?.version ?? null,
-        userSettings: user,
-      });
-    });
-
-    const listSecrets = Effect.fn("PolicyControlPlane.listSecrets")(function* (
-      orgId: string,
-      userId?: string | null,
-    ) {
-      const scopeUser = normalizeUserId(userId);
+    const listSecrets = Effect.fn("PolicyControlPlane.listSecrets")(function* (orgId: string) {
       const rows = yield* db
         .select()
         .from(scopedSecrets)
-        .where(and(eq(scopedSecrets.orgId, orgId), eq(scopedSecrets.userId, scopeUser)))
+        .where(eq(scopedSecrets.orgId, orgId))
         .pipe(Effect.mapError(queryErr("listSecrets")));
       return rows.map((row): SecretMetadata => ({
         id: row.id,
         orgId: row.orgId,
-        userId: row.userId === "" ? null : row.userId,
         name: row.name,
         kind: row.kind,
         providerRef: row.providerRefJson ?? null,
@@ -434,7 +359,6 @@ export const layerPostgres = Layer.effect(
 
     const putSecret = Effect.fn("PolicyControlPlane.putSecret")(function* (input: PutSecretInput) {
       const name = yield* validateSecretName(input.name);
-      const scopeUser = normalizeUserId(input.userId);
       const timestamp = yield* nowIso;
       const id = yield* newId;
       const encrypted =
@@ -442,7 +366,7 @@ export const layerPostgres = Layer.effect(
           ? yield* encryptSecret({
               kek,
               plaintext: input.value,
-              aad: secretAad(input.orgId, scopeUser, name),
+              aad: secretAad(input.orgId, name),
             })
           : null;
       const providerRef = input.kind === "reference" ? input.providerRef : null;
@@ -456,7 +380,6 @@ export const layerPostgres = Layer.effect(
               .values({
                 id,
                 orgId: input.orgId,
-                userId: scopeUser,
                 name,
                 kind: input.kind,
                 ciphertext: encrypted?.ciphertext ?? null,
@@ -468,7 +391,7 @@ export const layerPostgres = Layer.effect(
                 updatedAt: timestamp,
               })
               .onConflictDoUpdate({
-                target: [scopedSecrets.orgId, scopedSecrets.userId, scopedSecrets.name],
+                target: [scopedSecrets.orgId, scopedSecrets.name],
                 set: {
                   kind: input.kind,
                   ciphertext: encrypted?.ciphertext ?? null,
@@ -483,8 +406,7 @@ export const layerPostgres = Layer.effect(
             yield* tx.insert(configAuditLog).values({
               id: auditId,
               orgId: input.orgId,
-              userId: scopeUser === "" ? null : scopeUser,
-              scope: scopeUser === "" ? "org_secret" : "user_secret",
+              scope: "org_secret",
               action: "rotate",
               key: name,
               actor: input.actor,
@@ -502,7 +424,6 @@ export const layerPostgres = Layer.effect(
       return {
         id: persisted.id,
         orgId: persisted.orgId,
-        userId: persisted.userId === "" ? null : persisted.userId,
         name: persisted.name,
         kind: persisted.kind,
         providerRef: persisted.providerRefJson ?? null,
@@ -514,11 +435,9 @@ export const layerPostgres = Layer.effect(
 
     const deleteSecret = Effect.fn("PolicyControlPlane.deleteSecret")(function* (input: {
       readonly orgId: string;
-      readonly userId?: string | null;
       readonly name: string;
       readonly actor: string;
     }) {
-      const scopeUser = normalizeUserId(input.userId);
       const timestamp = yield* nowIso;
       const auditId = yield* newId;
       return yield* db
@@ -526,13 +445,7 @@ export const layerPostgres = Layer.effect(
           Effect.fn("PolicyControlPlane.deleteSecret.tx")(function* (tx) {
             const deleted = yield* tx
               .delete(scopedSecrets)
-              .where(
-                and(
-                  eq(scopedSecrets.orgId, input.orgId),
-                  eq(scopedSecrets.userId, scopeUser),
-                  eq(scopedSecrets.name, input.name),
-                ),
-              )
+              .where(and(eq(scopedSecrets.orgId, input.orgId), eq(scopedSecrets.name, input.name)))
               .returning({ id: scopedSecrets.id })
               .pipe(Effect.mapError(queryErr("deleteSecret")));
             if (deleted.length === 0) return false;
@@ -541,8 +454,7 @@ export const layerPostgres = Layer.effect(
               .values({
                 id: auditId,
                 orgId: input.orgId,
-                userId: scopeUser === "" ? null : scopeUser,
-                scope: scopeUser === "" ? "org_secret" : "user_secret",
+                scope: "org_secret",
                 action: "delete",
                 key: input.name,
                 actor: input.actor,
@@ -577,9 +489,6 @@ export const layerPostgres = Layer.effect(
     return PolicyControlPlane.of({
       getOrgPolicy,
       putOrgPolicy,
-      getUserSettings,
-      putUserSettings,
-      getEffectiveConfig,
       listSecrets,
       putSecret,
       deleteSecret,
@@ -595,16 +504,13 @@ export const layerMemory = Layer.effect(
     const { kek, keyVersion } = yield* PolicyKek;
 
     const policies = new Map<string, StoredOrgPolicy>();
-    const users = new Map<string, ClientSettingsPatch>();
     const secrets = new Map<
       string,
       SecretMetadata & { readonly ciphertext?: string; readonly iv?: string }
     >();
     const audit: Array<AuditLogEntry> = [];
 
-    const userKey = (orgId: string, userId: string) => `${orgId}::${userId}`;
-    const secretKey = (orgId: string, userId: string, name: string) =>
-      `${orgId}::${userId}::${name}`;
+    const secretKey = (orgId: string, name: string) => `${orgId}::${name}`;
 
     const recordAudit = Effect.fn("PolicyControlPlane.memory.recordAudit")(function* (
       entry: Omit<AuditLogEntry, "id" | "createdAt">,
@@ -651,7 +557,6 @@ export const layerMemory = Layer.effect(
         policies.set(input.orgId, stored);
         yield* recordAudit({
           orgId: input.orgId,
-          userId: null,
           scope: "org_policy",
           action: previous ? "update" : "create",
           key: "policy",
@@ -660,61 +565,26 @@ export const layerMemory = Layer.effect(
         });
         return stored;
       }),
-      getUserSettings: Effect.fn("PolicyControlPlane.memory.getUserSettings")(
-        (orgId: string, userId: string) =>
-          Effect.sync(() => users.get(userKey(orgId, userId)) ?? null),
-      ),
-      putUserSettings: Effect.fn("PolicyControlPlane.memory.putUserSettings")(function* (input) {
-        const validated = yield* validateUserClientSettingsPatch(input.settings);
-        users.set(userKey(input.orgId, input.userId), validated);
-        yield* recordAudit({
-          orgId: input.orgId,
-          userId: input.userId,
-          scope: "user_settings",
-          action: "update",
-          key: Object.keys(validated).join(",") || "settings",
-          actor: input.actor,
-          summary: `Updated ${Object.keys(validated).length} synced client setting(s).`,
-        });
-        return validated;
-      }),
-      getEffectiveConfig: Effect.fn("PolicyControlPlane.memory.getEffectiveConfig")(
-        function* (orgId, userId) {
-          const orgPolicy = yield* getOrgPolicy(orgId);
-          const user = users.get(userKey(orgId, userId)) ?? null;
-          return resolveEffectiveUserConfig({
-            orgId,
-            userId,
-            orgPolicy: orgPolicy?.document ?? null,
-            policyVersion: orgPolicy?.version ?? null,
-            userSettings: user,
-          });
-        },
-      ),
-      listSecrets: Effect.fn("PolicyControlPlane.memory.listSecrets")(
-        (orgId: string, userId?: string | null) =>
-          Effect.sync(() => {
-            const scopeUser = normalizeUserId(userId);
-            return [...secrets.values()]
-              .filter((entry) => entry.orgId === orgId && (entry.userId ?? "") === scopeUser)
-              .map(({ ciphertext: _c, iv: _iv, ...meta }) => meta);
-          }),
+      listSecrets: Effect.fn("PolicyControlPlane.memory.listSecrets")((orgId: string) =>
+        Effect.sync(() =>
+          [...secrets.values()]
+            .filter((entry) => entry.orgId === orgId)
+            .map(({ ciphertext: _c, iv: _iv, ...meta }) => meta),
+        ),
       ),
       putSecret: Effect.fn("PolicyControlPlane.memory.putSecret")(function* (input) {
         const name = yield* validateSecretName(input.name);
-        const scopeUser = normalizeUserId(input.userId);
         const encrypted =
           input.kind === "encrypted"
             ? yield* encryptSecret({
                 kek,
                 plaintext: input.value,
-                aad: secretAad(input.orgId, scopeUser, name),
+                aad: secretAad(input.orgId, name),
               })
             : null;
         const meta: SecretMetadata = {
           id: yield* newId,
           orgId: input.orgId,
-          userId: scopeUser === "" ? null : scopeUser,
           name,
           kind: input.kind,
           providerRef: input.kind === "reference" ? input.providerRef : null,
@@ -722,14 +592,13 @@ export const layerMemory = Layer.effect(
           updatedBy: input.actor,
           updatedAt: yield* nowIso,
         };
-        secrets.set(secretKey(input.orgId, scopeUser, name), {
+        secrets.set(secretKey(input.orgId, name), {
           ...meta,
           ...(encrypted ? { ciphertext: encrypted.ciphertext, iv: encrypted.iv } : {}),
         });
         yield* recordAudit({
           orgId: input.orgId,
-          userId: scopeUser === "" ? null : scopeUser,
-          scope: scopeUser === "" ? "org_secret" : "user_secret",
+          scope: "org_secret",
           action: "rotate",
           key: name,
           actor: input.actor,
@@ -741,13 +610,11 @@ export const layerMemory = Layer.effect(
         return meta;
       }),
       deleteSecret: Effect.fn("PolicyControlPlane.memory.deleteSecret")(function* (input) {
-        const scopeUser = normalizeUserId(input.userId);
-        const removed = secrets.delete(secretKey(input.orgId, scopeUser, input.name));
+        const removed = secrets.delete(secretKey(input.orgId, input.name));
         if (removed) {
           yield* recordAudit({
             orgId: input.orgId,
-            userId: scopeUser === "" ? null : scopeUser,
-            scope: scopeUser === "" ? "org_secret" : "user_secret",
+            scope: "org_secret",
             action: "delete",
             key: input.name,
             actor: input.actor,

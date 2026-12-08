@@ -1,18 +1,5 @@
-import type {
-  ClientSettingsPatch,
-  ManagedPolicyDocument,
-  SecretReference,
-} from "@t3tools/contracts";
-import {
-  index,
-  integer,
-  jsonb,
-  pgTable,
-  primaryKey,
-  text,
-  uniqueIndex,
-  varchar,
-} from "drizzle-orm/pg-core";
+import type { ManagedPolicyDocument, SecretReference } from "@t3tools/contracts";
+import { index, integer, jsonb, pgTable, text, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 
 export const orgPolicies = pgTable("plana_org_policies", {
   orgId: varchar("org_id", { length: 128 }).primaryKey(),
@@ -24,29 +11,15 @@ export const orgPolicies = pgTable("plana_org_policies", {
   updatedAt: varchar("updated_at", { length: 64 }).notNull(),
 });
 
-export const userSettings = pgTable(
-  "plana_user_settings",
-  {
-    orgId: varchar("org_id", { length: 128 }).notNull(),
-    userId: varchar("user_id", { length: 255 }).notNull(),
-    settingsJson: jsonb("settings_json").notNull().$type<ClientSettingsPatch>(),
-    updatedBy: varchar("updated_by", { length: 255 }).notNull(),
-    updatedAt: varchar("updated_at", { length: 64 }).notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.orgId, table.userId] })],
-);
-
 /**
- * Per-org (`userId` = `""`) and per-user (`userId` = user id) secrets.
- * Ciphertext is AES-256-GCM encrypted with the control-plane key bound to `(orgId, userId, name)` AAD, or omitted when
- * `kind === "reference"` delegates resolution to an external `SecretReference` (e.g. 1Password).
+ * An org's secrets. Ciphertext is AES-256-GCM encrypted with the control-plane key bound to `(orgId, name)` AAD, or
+ * omitted when `kind === "reference"` delegates resolution to an external `SecretReference` (e.g. 1Password).
  */
 export const scopedSecrets = pgTable(
   "plana_scoped_secrets",
   {
     id: varchar("id", { length: 128 }).primaryKey(),
     orgId: varchar("org_id", { length: 128 }).notNull(),
-    userId: varchar("user_id", { length: 255 }).notNull().default(""),
     name: varchar("name", { length: 128 }).notNull(),
     kind: varchar("kind", { length: 16 }).notNull().$type<"encrypted" | "reference">(),
     ciphertext: text("ciphertext"),
@@ -58,7 +31,7 @@ export const scopedSecrets = pgTable(
     updatedAt: varchar("updated_at", { length: 64 }).notNull(),
   },
   (table) => [
-    uniqueIndex("idx_plana_scoped_secrets_scope_name").on(table.orgId, table.userId, table.name),
+    uniqueIndex("idx_plana_scoped_secrets_org_name").on(table.orgId, table.name),
     index("idx_plana_scoped_secrets_org").on(table.orgId),
   ],
 );
@@ -68,10 +41,7 @@ export const configAuditLog = pgTable(
   {
     id: varchar("id", { length: 128 }).primaryKey(),
     orgId: varchar("org_id", { length: 128 }).notNull(),
-    userId: varchar("user_id", { length: 255 }),
-    scope: varchar("scope", { length: 32 })
-      .notNull()
-      .$type<"org_policy" | "user_settings" | "org_secret" | "user_secret">(),
+    scope: varchar("scope", { length: 32 }).notNull().$type<"org_policy" | "org_secret">(),
     action: varchar("action", { length: 32 }).notNull(),
     key: varchar("key", { length: 255 }).notNull(),
     actor: varchar("actor", { length: 255 }).notNull(),

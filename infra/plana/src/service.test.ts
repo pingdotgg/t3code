@@ -21,7 +21,7 @@ const makeTestLayer = () => {
   };
 };
 
-it.effect("validates policies and resolves the settings cascade per user", () =>
+it.effect("validates org policies", () =>
   Effect.gen(function* () {
     const { layer } = makeTestLayer();
     yield* Effect.gen(function* () {
@@ -66,36 +66,6 @@ it.effect("validates policies and resolves the settings cascade per user", () =>
         }),
       );
       assert.isTrue(Exit.isFailure(repeated));
-
-      yield* plane.putUserSettings({
-        orgId: "acme",
-        userId: "anna@acme.se",
-        actor: "anna@acme.se",
-        settings: {
-          toolCallVisibility: "hideSuccessful",
-          language: "en",
-        },
-      });
-
-      const effective = yield* plane.getEffectiveConfig("acme", "anna@acme.se");
-      assert.equal(effective.shell, "plana");
-      assert.deepEqual(effective.hiddenSurfaces, ["git", "dev", "modelPicker"]);
-      // Unlocked org default yields to user override; locked org setting wins.
-      assert.equal(effective.clientSettings.toolCallVisibility, "hideSuccessful");
-      assert.equal(effective.origins.toolCallVisibility?.origin, "user");
-      assert.equal(effective.clientSettings.language, "sv");
-      assert.equal(effective.origins.language?.origin, "org_locked");
-      assert.isTrue(effective.origins.language?.locked);
-
-      const legacy = yield* plane.putUserSettings({
-        orgId: "acme",
-        userId: "bo@acme.se",
-        actor: "bo@acme.se",
-        settings: { confirmQuit: false },
-      });
-      assert.deepEqual(legacy, { confirmQuit: "direct" });
-      const legacyEffective = yield* plane.getEffectiveConfig("acme", "bo@acme.se");
-      assert.equal(legacyEffective.clientSettings.confirmQuit, "direct");
 
       // Invalid client setting key is rejected before saving.
       yield* plane
@@ -282,14 +252,6 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       body: { name: "API_KEY", kind: "encrypted" },
     });
     assert.equal(badSecretMissingValue.status, 400);
-
-    const badSecretBlankUserId = yield* runRequest({
-      method: "PUT",
-      url: "/v1/orgs/acme/secrets?userId=%20",
-      headers: { authorization: "Bearer acme-admin-secret" },
-      body: { name: "API_KEY", kind: "encrypted", value: "abc" },
-    });
-    assert.equal(badSecretBlankUserId.status, 400);
 
     const badNestedServerSetting = yield* runRequest({
       method: "PUT",
