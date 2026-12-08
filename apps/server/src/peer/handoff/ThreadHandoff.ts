@@ -1199,19 +1199,26 @@ const make = Effect.gen(function* () {
   const start_: ThreadHandoff["Service"]["start_"] = () =>
     forkParked(
       Effect.gen(function* () {
+        const snapshot = yield* projections.getShellSnapshot().pipe(Effect.option);
         // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
-        const shells = yield* projections.getShellSnapshot().pipe(
-          Effect.map((snapshot) => snapshot.threads),
-          Effect.orElseSucceed(() => []),
-        );
         yield* Effect.forEach(
-          shells.filter(
-            (shell) => shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
-          ),
-          (shell) => settle(shell.id),
+          Option.match(snapshot, {
+            onNone: () => [],
+            onSome: (shells) =>
+              shells.threads.filter(
+                (shell) =>
+                  shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
+              ),
+          }),
+          (shell) => settle(shell.id).pipe(Effect.forkIn(handoffs)),
           { discard: true },
         );
-        yield* threads.streamDomainEvents.pipe(
+        // Turns that ended from the snapshot on, during that sweep included, still settle.
+        const ended = Option.match(snapshot, {
+          onNone: () => threads.streamDomainEvents,
+          onSome: ({ snapshotSequence }) => threads.streamDomainEventsFrom(snapshotSequence),
+        });
+        yield* ended.pipe(
           Stream.filter(
             (event) =>
               event.type === "run.updated" &&
@@ -1225,7 +1232,8 @@ const make = Effect.gen(function* () {
               Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
             ),
           ),
-          Stream.runForEach(settle),
+          // Each thread settles on its own fiber: one stalled move must not hold up the others.
+          Stream.runForEach((threadId) => settle(threadId).pipe(Effect.forkIn(handoffs))),
         );
       }).pipe(Effect.ignoreCause({ log: true })),
     );
