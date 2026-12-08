@@ -22905,5 +22905,7 @@
   "b04d07a7e53f477b": "OpenRouter-modellen som transkriberar din diktering.",
   "e7099a2abf7a2773": "tts text till tal uppläsning läs upp röst uppspelning Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
-  "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön."
+  "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön.",
+  "28802448438c2f76": "Kör en gång om missad",
+  "cb6a9fca98dcf52b": "Om T3 Code var avstängt eller i viloläge vid den tiden körs uppgiften en gång när det är tillbaka i stället för att vänta till nästa gång."
 }

@@ -13905,5 +13905,11 @@
   "ee904ce2d9eb12e8": "No se pudo cargar esta imagen.",
   "3b4425712658dc07": "Permite que T3 Code añada fotos en Ajustes.",
   "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
-  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno."
+  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno.",
+  "c3b0cbe2d8f3bd88": "Ejecutar una vez si se omitió",
+  "28802448438c2f76": "Ejecutar una vez si se omitió",
+  "08be609613f1be70": [
+    " ",
+    "«Ejecutar una vez si se omitió» recupera la ejecución si el entorno estaba apagado o en reposo a esa hora."
+  ]
 }

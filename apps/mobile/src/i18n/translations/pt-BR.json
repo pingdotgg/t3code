@@ -13893,5 +13893,11 @@
   "ee904ce2d9eb12e8": "Não foi possível carregar esta imagem.",
   "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes.",
   "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
-  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente."
+  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente.",
+  "c3b0cbe2d8f3bd88": "Executar uma vez se perdido",
+  "28802448438c2f76": "Executar uma vez se perdido",
+  "08be609613f1be70": [
+    " ",
+    "“Executar uma vez se perdido” recupera a execução se o ambiente estava desligado ou em suspensão nesse horário."
+  ]
 }
