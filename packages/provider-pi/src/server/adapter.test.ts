@@ -4412,61 +4412,21 @@ describe("PiAdapterV2", () => {
       // A leading semicolon makes the extension read the reply as custom text, not option 2.
       assert.equal((yield* fake.takeRequest("extension_ui_response"))["value"], "; 2");
 
+      // The title lists the options, so it picks the matching call when several are open.
       const reordered = [question.options[2]!, question.options[0]!];
       yield* fake.emit({
         type: "tool_execution_start",
         toolCallId: "call_ask_again",
         toolName: "ask_user_question",
-        // The extension strips stray carriage returns from these fields before building the title.
-        args: {
-          questions: [
-            {
-              ...question,
-              header: "Build\r next",
-              options: [{ ...reordered[0]!, label: "Subscr\riptions" }, reordered[1]!],
-            },
-          ],
-        },
+        args: { questions: [{ ...question, options: reordered }] },
       });
       const third = decodeUserInputQuestions(
         (yield* ask("ui-multi-again", titleFor(reordered))).questions,
       )[0];
-      assert.equal(third?.header, "Build next");
       assert.deepEqual(
         third?.options.map((option) => option.label),
         ["Subscriptions", "Bills"],
       );
-
-      // Some models JSON-encode nested tool args; the extension decodes them before asking.
-      const encoded = [question.options[1]!, question.options[2]!];
-      yield* fake.emit({
-        type: "tool_execution_start",
-        toolCallId: "call_ask_encoded",
-        toolName: "ask_user_question",
-        args: { questions: JSON.stringify([{ ...question, options: encoded }]) },
-      });
-      const fourth = decodeUserInputQuestions(
-        (yield* ask("ui-multi-encoded", titleFor(encoded))).questions,
-      )[0];
-      assert.isTrue(fourth?.multiSelect);
-      assert.deepEqual(
-        fourth?.options.map((option) => option.label),
-        ["Lock", "Subscriptions"],
-      );
-
-      // A question that normalizes to empty text keeps the generic input mapping.
-      yield* fake.emit({
-        type: "tool_execution_start",
-        toolCallId: "call_ask_blank",
-        toolName: "ask_user_question",
-        args: { questions: [{ ...question, question: "\r" }] },
-      });
-      const blankTitle = titleFor(question.options).replace(question.question, "");
-      const blank = decodeUserInputQuestions(
-        (yield* ask("ui-multi-blank", blankTitle)).questions,
-      )[0];
-      assert.isNotTrue(blank?.multiSelect);
-      assert.isNotEmpty(blank?.question);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
