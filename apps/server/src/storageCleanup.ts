@@ -1889,74 +1889,102 @@ const make = Effect.gen(function* () {
           return keep("repository or branch changed");
         }
         const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
+        const repositoryCwd = path.resolve(project.workspaceRoot);
+        const isSubagent = thread.lineage.relationshipToParent === "subagent";
+        const parentBranchEligible =
+          settings.worktreeOnMerge &&
+          isSubagent &&
+          (settledThread !== undefined || thread.archivedAt !== null);
+        const gitCommonDir = (cwd: string) =>
+          git
+            .execute({
+              operation: "StorageCleanup.gitCommonDir",
+              cwd,
+              args: ["rev-parse", "--git-common-dir"],
+            })
+            .pipe(
+              Effect.flatMap((result) => canonical(path.resolve(cwd, result.stdout.trim()))),
+              Effect.orElseSucceed(() => null),
+            );
+        const hasMatchingParentBranch = Effect.gen(function* () {
+          if (!parentBranchEligible) return false;
+          const [worktreeCommonDir, projectCommonDir] = yield* Effect.all([
+            gitCommonDir(worktreePath),
+            gitCommonDir(repositoryCwd),
+          ]);
+          if (
+            worktreeCommonDir === null ||
+            projectCommonDir === null ||
+            worktreeCommonDir !== projectCommonDir
+          )
+            return false;
+          const seen = new Set<ThreadId>([thread.id]);
+          const checkedBranches = new Set<string>();
+          let child = thread;
+          while (child.lineage.relationshipToParent === "subagent") {
+            const parent = threadsById.get(child.lineage.parentThreadId!);
+            if (parent === undefined || seen.has(parent.id)) break;
+            seen.add(parent.id);
+            child = parent;
+            if (
+              parent.branch === null ||
+              parent.branch === thread.branch ||
+              checkedBranches.has(parent.branch) ||
+              parent.projectId !== thread.projectId ||
+              parent.lineage.rootThreadId !== thread.lineage.rootThreadId
+            )
+              continue;
+            checkedBranches.add(parent.branch);
+            const parentRef = yield* git
+              .execute({
+                operation: "StorageCleanup.resolveParentBranch",
+                cwd: worktreePath,
+                args: ["show-ref", "--verify", "--hash", "--", `refs/heads/${parent.branch}`],
+                allowNonZeroExit: true,
+              })
+              .pipe(Effect.orElseSucceed(() => null));
+            const parentHead = parentRef?.exitCode === 0 ? parentRef.stdout.trim() : "";
+            if (!parentHead) continue;
+            const ancestry = yield* git.execute({
+              operation: "StorageCleanup.parentBranchContainsHead",
+              cwd: worktreePath,
+              args: ["merge-base", "--is-ancestor", head.commitSha, parentHead],
+              allowNonZeroExit: true,
+            });
+            if (ancestry.exitCode === 0) return true;
+          }
+          return false;
+        });
+        let matchedParentBranch = false;
+        const checkParentBranches = hasMatchingParentBranch.pipe(
+          Effect.tap((matched) =>
+            Effect.sync(() => {
+              if (matched) {
+                eligible = true;
+                matchedParentBranch = true;
+                removalReason = "work is on the parent branch";
+              }
+            }),
+          ),
+        );
         if (!eligible) {
-          const isSubagent = thread.lineage.relationshipToParent === "subagent";
           const subagentFinished =
             settings.worktreeOnMerge && isSubagent && settledThread !== undefined;
-          const parentBranchEligible =
-            settings.worktreeOnMerge &&
-            isSubagent &&
-            (settledThread !== undefined || thread.archivedAt !== null);
-          const repositoryCwd = path.resolve(project.workspaceRoot);
-          const checkParentBranches = Effect.gen(function* () {
-            if (!parentBranchEligible) return false;
-            const [worktreeRepo, projectRepo] = yield* Effect.all([
-              worktreeRepository(worktreePath).pipe(
-                Effect.flatMap(canonical),
-                Effect.orElseSucceed(() => null),
-              ),
-              worktreeRepository(repositoryCwd).pipe(
-                Effect.flatMap(canonical),
-                Effect.orElseSucceed(() => null),
-              ),
-            ]);
-            if (worktreeRepo === null || projectRepo === null || worktreeRepo !== projectRepo)
-              return false;
-            const seen = new Set<ThreadId>([thread.id]);
-            const checkedBranches = new Set<string>();
-            let child = thread;
-            while (child.lineage.relationshipToParent === "subagent") {
-              const parent = threadsById.get(child.lineage.parentThreadId!);
-              if (parent === undefined || seen.has(parent.id)) break;
-              seen.add(parent.id);
-              child = parent;
-              if (
-                parent.branch === null ||
-                parent.branch === thread.branch ||
-                checkedBranches.has(parent.branch) ||
-                parent.projectId !== thread.projectId ||
-                parent.lineage.rootThreadId !== thread.lineage.rootThreadId
-              )
-                continue;
-              checkedBranches.add(parent.branch);
-              const parentHead = yield* git
-                .resolveCommit({ cwd: worktreePath, revision: `refs/heads/${parent.branch}` })
-                .pipe(Effect.orElseSucceed(() => null));
-              if (parentHead === null) continue;
-              const ancestry = yield* git.execute({
-                operation: "StorageCleanup.parentBranchContainsHead",
-                cwd: worktreePath,
-                args: ["merge-base", "--is-ancestor", head.commitSha, parentHead.commitSha],
-                allowNonZeroExit: true,
-              });
-              if (ancestry.exitCode === 0) {
-                eligible = true;
-                removalReason = "work is on the parent branch";
-                return true;
-              }
-            }
-            return false;
-          });
           const remotes = yield* git.execute({
             operation: "StorageCleanup.listRemotes",
             cwd: repositoryCwd,
             args: ["remote"],
           });
-          const remote =
-            remotes.stdout.trim() === ""
-              ? null
-              : yield* git.resolvePrimaryRemoteName(repositoryCwd);
-          if (remote === null && !unchangedApplies) {
+          let remote: string | null = null;
+          if (remotes.stdout.trim() !== "") {
+            const remoteExit = yield* Effect.exit(git.resolvePrimaryRemoteName(repositoryCwd));
+            if (Exit.isFailure(remoteExit)) {
+              if (!(yield* checkParentBranches)) yield* remoteExit;
+            } else {
+              remote = remoteExit.value;
+            }
+          }
+          if (!eligible && remote === null && !unchangedApplies) {
             if (!(yield* checkParentBranches))
               return keep(
                 settings.worktreeUnchanged
@@ -2168,6 +2196,8 @@ const make = Effect.gen(function* () {
               head.commitSha
             )
               return keep("commit changed since check");
+            if (matchedParentBranch && !(yield* hasMatchingParentBranch))
+              return keep("parent branch changed since check");
             const finalChanges = yield* localChangesReason(worktreePath, settings);
             if (finalChanges !== null) return keep(finalChanges);
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
