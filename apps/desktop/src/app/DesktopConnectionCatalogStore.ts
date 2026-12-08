@@ -13,7 +13,7 @@ import {
   ConnectionCatalogDocument as RuntimeConnectionCatalogDocument,
   type ConnectionCatalogDocument as RuntimeConnectionCatalogDocumentType,
 } from "@t3tools/client-runtime/platform";
-import type { PersistedSavedEnvironmentRecord } from "@t3tools/contracts";
+import { EnvironmentId, type PersistedSavedEnvironmentRecord } from "@t3tools/contracts";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -30,9 +30,20 @@ import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as DesktopSavedEnvironments from "../settings/DesktopSavedEnvironments.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
+const SshCatalogFallback = Schema.Struct({
+  targets: Schema.Array(SshConnectionTarget),
+  profiles: Schema.Array(SshConnectionProfile),
+  disabledEnvironmentIds: Schema.Array(EnvironmentId).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
+});
+type SshCatalogFallback = typeof SshCatalogFallback.Type;
+
 const EncryptedConnectionCatalogDocument = Schema.Struct({
   version: Schema.Literal(1),
   encryptedCatalog: Schema.String,
+  // Non-secret SSH targets/profiles survive safeStorage key loss so sandboxes re-pair via SSH.
+  sshFallback: Schema.optionalKey(SshCatalogFallback),
 });
 type EncryptedConnectionCatalogDocument = typeof EncryptedConnectionCatalogDocument.Type;
 
@@ -407,6 +418,75 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  const extractSshCatalogFallback = Effect.fn(
+    "desktop.connectionCatalogStore.extractSshCatalogFallback",
+  )(function* (catalog: string): Effect.fn.Return<Option.Option<SshCatalogFallback>> {
+    const decoded = yield* decodeRuntimeConnectionCatalogDocumentJson(catalog).pipe(Effect.option);
+    if (Option.isNone(decoded)) {
+      return Option.none();
+    }
+    const targets = decoded.value.targets.filter(
+      (target): target is SshConnectionTarget => target._tag === "SshConnectionTarget",
+    );
+    if (targets.length === 0) {
+      return Option.none();
+    }
+    const targetKeys = new Set(
+      targets.map((target) => `${target.environmentId}:${target.connectionId}`),
+    );
+    const profiles = decoded.value.profiles.filter(
+      (profile): profile is SshConnectionProfile =>
+        profile._tag === "SshConnectionProfile" &&
+        targetKeys.has(`${profile.environmentId}:${profile.connectionId}`),
+    );
+    if (profiles.length === 0) {
+      return Option.none();
+    }
+    const profileKeys = new Set(
+      profiles.map((profile) => `${profile.environmentId}:${profile.connectionId}`),
+    );
+    const matchedTargets = targets.filter((target) =>
+      profileKeys.has(`${target.environmentId}:${target.connectionId}`),
+    );
+    const sshEnvIds = new Set(matchedTargets.map((target) => target.environmentId));
+    const disabledEnvironmentIds = decoded.value.disabledEnvironmentIds.filter((id) =>
+      sshEnvIds.has(id),
+    );
+    return Option.some({
+      targets: matchedTargets,
+      profiles,
+      disabledEnvironmentIds,
+    });
+  });
+
+  const recoverSshCatalogFallback = Effect.fn(
+    "desktop.connectionCatalogStore.recoverSshCatalogFallback",
+  )(function* (
+    sshFallback: SshCatalogFallback | undefined,
+  ): Effect.fn.Return<Option.Option<string>> {
+    if (!sshFallback || sshFallback.targets.length === 0 || sshFallback.profiles.length === 0) {
+      return Option.none();
+    }
+    const recoveredDocument: RuntimeConnectionCatalogDocumentType = {
+      schemaVersion: 1,
+      targets: [...sshFallback.targets],
+      profiles: [...sshFallback.profiles],
+      credentials: [],
+      remoteDpopTokens: [],
+      disabledEnvironmentIds: [...sshFallback.disabledEnvironmentIds],
+    };
+    const encoded = yield* encodeRuntimeConnectionCatalogDocumentJson(recoveredDocument).pipe(
+      Effect.option,
+    );
+    if (Option.isSome(encoded)) {
+      yield* Effect.logInfo(
+        "Recovered non-secret SSH connections from undecryptable connection catalog.",
+        { catalogPath, sshTargetCount: sshFallback.targets.length },
+      );
+    }
+    return encoded;
+  });
+
   const writeCatalog = Effect.fn("desktop.connectionCatalogStore.writeCatalog")(function* (
     catalog: string,
   ) {
@@ -422,9 +502,11 @@ export const make = Effect.gen(function* () {
         ),
       ),
     );
+    const sshFallback = yield* extractSshCatalogFallback(catalog);
     const encoded = yield* encodeEncryptedConnectionCatalogDocumentJson({
       version: 1,
       encryptedCatalog,
+      ...(Option.isSome(sshFallback) ? { sshFallback: sshFallback.value } : {}),
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -492,7 +574,7 @@ export const make = Effect.gen(function* () {
         Effect.catchTags({
           ElectronSafeStorageDecryptError: (error) =>
             preserveUndecryptableCatalog(snapshot.raw, encryptedCatalog, error).pipe(
-              Effect.as(Option.none<string>()),
+              Effect.andThen(() => recoverSshCatalogFallback(snapshot.document.sshFallback)),
             ),
         }),
       );

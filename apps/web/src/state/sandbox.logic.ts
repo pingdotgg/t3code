@@ -157,6 +157,29 @@ export function findDeletedSandboxEnvironmentIds(input: {
   return deleted;
 }
 
+/**
+ * Selects sandboxes that can be connected (`hasSshPlugin` or `hasT3Plugin`) and do not yet
+ * have a matching connection entry in the client's catalog, preserving input order.
+ */
+export function selectDisconnectedConnectableSandboxes<
+  T extends Pick<SandboxEntry, "name" | "sshHost" | "hasSshPlugin" | "hasT3Plugin">,
+>(input: {
+  readonly sandboxes: ReadonlyArray<T>;
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly hostEnvironmentId?: EnvironmentId | null;
+}): T[] {
+  return input.sandboxes.filter(
+    (sandbox) =>
+      (sandbox.hasSshPlugin || sandbox.hasT3Plugin) &&
+      findMatchingSandboxEnvironmentIds({
+        sandboxName: sandbox.name,
+        sshHost: sandbox.sshHost ?? null,
+        catalogEntries: input.catalogEntries,
+        hostEnvironmentId: input.hostEnvironmentId ?? null,
+      }).length === 0,
+  );
+}
+
 export function collectSandboxEnvironmentIds(input: {
   readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   readonly persistedSandboxIds: Iterable<EnvironmentId>;

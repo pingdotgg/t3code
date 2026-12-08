@@ -495,4 +495,228 @@ describe("DesktopConnectionCatalogStore", () => {
       assert.deepStrictEqual(yield* store.get, Option.some(emptyCatalog));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "recovers non-secret SSH targets after safeStorage key loss without leaking credentials or non-SSH connections",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-desktop-connection-catalog-test-",
+        });
+        const key = yield* Ref.make("original-key");
+        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+          Effect.provide(layerFor(baseDir, true, key)),
+        );
+        const stateDir = path.join(baseDir, "userdata");
+        const catalogPath = path.join(stateDir, "connection-catalog.json");
+
+        const mixedCatalog = JSON.stringify({
+          schemaVersion: 1,
+          targets: [
+            {
+              _tag: "SshConnectionTarget",
+              environmentId: "env-sbx-1",
+              label: "sbx sbxctl-10b7",
+              connectionId: "ssh:env-sbx-1",
+            },
+            {
+              _tag: "BearerConnectionTarget",
+              environmentId: "env-bearer-1",
+              label: "LAN Box",
+              connectionId: "bearer:env-bearer-1",
+            },
+            {
+              _tag: "RelayConnectionTarget",
+              environmentId: "env-relay-1",
+              label: "Relay Box",
+            },
+          ],
+          profiles: [
+            {
+              _tag: "SshConnectionProfile",
+              connectionId: "ssh:env-sbx-1",
+              environmentId: "env-sbx-1",
+              label: "sbx sbxctl-10b7",
+              target: {
+                alias: "sbx-sbxctl-10b7",
+                hostname: "sbx-sbxctl-10b7",
+                username: "colechristini",
+                port: 22,
+              },
+            },
+            {
+              _tag: "BearerConnectionProfile",
+              connectionId: "bearer:env-bearer-1",
+              environmentId: "env-bearer-1",
+              label: "LAN Box",
+              httpBaseUrl: "http://10.0.0.5:3773",
+              wsBaseUrl: "ws://10.0.0.5:3773",
+            },
+          ],
+          credentials: [
+            {
+              connectionId: "ssh:env-sbx-1",
+              credential: { _tag: "BearerConnectionCredential", token: "secret-ssh-token" },
+            },
+            {
+              connectionId: "bearer:env-bearer-1",
+              credential: { _tag: "BearerConnectionCredential", token: "secret-bearer-token" },
+            },
+          ],
+          remoteDpopTokens: [
+            {
+              environmentId: "env-relay-1",
+              label: "Relay Box",
+              endpoint: {
+                httpBaseUrl: "https://remote.example.test",
+                wsBaseUrl: "wss://remote.example.test",
+                providerKind: "cloudflare_tunnel",
+              },
+              accessToken: "secret-dpop-access-token",
+              expiresAtEpochMs: 1_900_000_000_000,
+              dpopThumbprint: "secret-dpop-thumbprint",
+            },
+          ],
+          disabledEnvironmentIds: ["env-sbx-1", "env-bearer-1", "env-relay-1"],
+        });
+
+        assert.isTrue(yield* store.set(mixedCatalog));
+        const rawStored = yield* fileSystem.readFileString(catalogPath);
+        const parsedStored = JSON.parse(rawStored) as {
+          sshFallback?: {
+            targets: ReadonlyArray<{ environmentId: string }>;
+            profiles: ReadonlyArray<{ connectionId: string }>;
+            disabledEnvironmentIds: ReadonlyArray<string>;
+          };
+        };
+        assert.isDefined(parsedStored.sshFallback);
+        assert.notInclude(rawStored, "secret-ssh-token");
+        assert.notInclude(rawStored, "secret-bearer-token");
+        assert.notInclude(rawStored, "secret-dpop-access-token");
+        assert.notInclude(rawStored, "secret-dpop-thumbprint");
+        assert.notInclude(rawStored, "remote.example.test");
+        assert.notInclude(rawStored, "BearerConnection");
+        assert.notInclude(rawStored, "RelayConnection");
+        assert.notInclude(rawStored, "10.0.0.5");
+
+        yield* Ref.set(key, "regenerated-key");
+        const recoveredOption = yield* store.get;
+        assert.isTrue(Option.isSome(recoveredOption));
+        if (Option.isNone(recoveredOption)) return;
+
+        const recovered = yield* decodeConnectionCatalog(recoveredOption.value);
+        assert.equal(recovered.targets.length, 1);
+        assert.deepInclude(recovered.targets[0], {
+          _tag: "SshConnectionTarget",
+          environmentId: EnvironmentId.make("env-sbx-1"),
+          label: "sbx sbxctl-10b7",
+          connectionId: "ssh:env-sbx-1",
+        });
+        assert.equal(recovered.profiles.length, 1);
+        assert.deepInclude(recovered.profiles[0], {
+          _tag: "SshConnectionProfile",
+          connectionId: "ssh:env-sbx-1",
+          environmentId: EnvironmentId.make("env-sbx-1"),
+          label: "sbx sbxctl-10b7",
+          target: {
+            alias: "sbx-sbxctl-10b7",
+            hostname: "sbx-sbxctl-10b7",
+            username: "colechristini",
+            port: 22,
+          },
+        });
+        assert.deepStrictEqual(recovered.credentials, []);
+        assert.deepStrictEqual(recovered.remoteDpopTokens, []);
+        assert.deepStrictEqual(recovered.disabledEnvironmentIds, [EnvironmentId.make("env-sbx-1")]);
+
+        const backups = (yield* fileSystem.readDirectory(stateDir)).filter((name) =>
+          name.endsWith(".undecryptable"),
+        );
+        assert.equal(backups.length, 1);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("still fails if undecryptable backup fails even when sshFallback is present", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-connection-catalog-test-",
+      });
+      const key = yield* Ref.make("original-key");
+      const writable = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+        Effect.provide(layerFor(baseDir, true, key)),
+      );
+      const catalogPath = path.join(baseDir, "userdata", "connection-catalog.json");
+      const sshOnlyCatalog = JSON.stringify({
+        schemaVersion: 1,
+        targets: [
+          {
+            _tag: "SshConnectionTarget",
+            environmentId: "env-sbx-1",
+            label: "sbx sbxctl-10b7",
+            connectionId: "ssh:env-sbx-1",
+          },
+        ],
+        profiles: [
+          {
+            _tag: "SshConnectionProfile",
+            connectionId: "ssh:env-sbx-1",
+            environmentId: "env-sbx-1",
+            label: "sbx sbxctl-10b7",
+            target: {
+              alias: "sbx-sbxctl-10b7",
+              hostname: "sbx-sbxctl-10b7",
+              username: "colechristini",
+              port: 22,
+            },
+          },
+        ],
+        credentials: [],
+        remoteDpopTokens: [],
+        disabledEnvironmentIds: [],
+      });
+      assert.isTrue(yield* writable.set(sshOnlyCatalog));
+      const original = yield* fileSystem.readFileString(catalogPath);
+      const writeFailure = (method: string) =>
+        Effect.fail(
+          PlatformError.systemError({
+            _tag: "PermissionDenied",
+            module: "FileSystem",
+            method,
+            pathOrDescriptor: catalogPath,
+          }),
+        );
+      const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+        Effect.provide(
+          layerFor(
+            baseDir,
+            true,
+            key,
+            Layer.succeed(FileSystem.FileSystem, {
+              ...fileSystem,
+              copy: () => writeFailure("copy"),
+              copyFile: () => writeFailure("copyFile"),
+              link: () => writeFailure("link"),
+              remove: () => writeFailure("remove"),
+              rename: () => writeFailure("rename"),
+              writeFile: () => writeFailure("writeFile"),
+              writeFileString: () => writeFailure("writeFileString"),
+            }),
+          ),
+        ),
+      );
+      yield* Ref.set(key, "regenerated-key");
+
+      const error = yield* store.get.pipe(Effect.flip);
+      assert.instanceOf(
+        error,
+        DesktopConnectionCatalogStore.DesktopConnectionCatalogStoreWriteError,
+      );
+      assert.equal(error.operation, "preserve-undecryptable-catalog");
+      assert.equal(yield* fileSystem.readFileString(catalogPath), original);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

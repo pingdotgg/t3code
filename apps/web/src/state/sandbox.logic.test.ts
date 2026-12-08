@@ -34,6 +34,7 @@ import {
   resolveDraftSandboxIndicator,
   resolvePreferredNewThreadProjectRef,
   resolveSandboxSleepState,
+  selectDisconnectedConnectableSandboxes,
   type SandboxAutoSleepThreadLike,
   type SandboxConnectedChatThreadLike,
   shouldForgetDeletedSandboxEnvironment,
@@ -227,6 +228,52 @@ describe("sandbox.logic", () => {
         hostEnvironmentId: macEnv,
       }),
     ).toEqual([deletedSshSandboxEnv, pairedDeletedEnv]);
+  });
+
+  it("selects disconnected connectable sandboxes while excluding connected, disabled, and unconnectable ones", () => {
+    const connectedEnv = EnvironmentId.make("env-connected-sbx");
+    const disabledEnv = EnvironmentId.make("env-disabled-sbx");
+    const disabledEntry = makeSshEntry({
+      environmentId: disabledEnv,
+      label: "sbx disabled-box",
+      alias: "sbx-disabled-box",
+    });
+
+    const catalog = new Map<EnvironmentId, ConnectionCatalogEntry>([
+      [
+        connectedEnv,
+        makeSshEntry({
+          environmentId: connectedEnv,
+          label: "sbx connected-box",
+          alias: "sbx-connected-box",
+        }),
+      ],
+      [disabledEnv, { ...disabledEntry, enabled: false }],
+    ]);
+
+    const selected = selectDisconnectedConnectableSandboxes({
+      sandboxes: [
+        {
+          name: "connected-box",
+          sshHost: "sbx-connected-box",
+          hasSshPlugin: true,
+          hasT3Plugin: false,
+        },
+        {
+          name: "disabled-box",
+          sshHost: "sbx-disabled-box",
+          hasSshPlugin: true,
+          hasT3Plugin: false,
+        },
+        { name: "no-plugin-box", sshHost: null, hasSshPlugin: false, hasT3Plugin: false },
+        { name: "asleep-ssh", sshHost: "sbx-asleep-ssh", hasSshPlugin: true, hasT3Plugin: false },
+        { name: "awake-t3", sshHost: null, hasSshPlugin: false, hasT3Plugin: true },
+      ],
+      catalogEntries: catalog,
+      hostEnvironmentId: macEnv,
+    });
+
+    expect(selected.map((sandbox) => sandbox.name)).toEqual(["asleep-ssh", "awake-t3"]);
   });
 
   it("collects persisted, catalog-detected, and matched sandbox IDs while pruning removed entries and protecting local", () => {

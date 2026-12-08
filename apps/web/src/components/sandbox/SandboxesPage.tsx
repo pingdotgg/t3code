@@ -57,6 +57,7 @@ import {
 } from "~/state/sandbox";
 import {
   collectConnectedChatsForSandbox,
+  selectDisconnectedConnectableSandboxes,
   type SandboxConnectedChat,
   type SandboxConnectedChatDraftLike,
 } from "~/state/sandbox.logic";
@@ -100,6 +101,7 @@ interface ActiveSandboxOperation {
 }
 
 const MAX_LOG_LINES = 80;
+const CONNECT_ALL_CONCURRENCY = 3;
 const DEFAULT_VISIBLE_CONNECTED_CHATS = 3;
 const EMPTY_SANDBOX_STATUS_INPUT = {};
 const NO_SANDBOX_STATUS_ATOM = Atom.make<AsyncResult.AsyncResult<SandboxStatusResult, unknown>>(
@@ -209,6 +211,134 @@ async function executeOpenSandboxFlow(input: {
       error: message,
       running: false,
     }));
+  } finally {
+    if (abortControllerRef.current === controller) {
+      abortControllerRef.current = null;
+    }
+  }
+}
+
+async function executeConnectAllSandboxesFlow(input: {
+  readonly hostEnvironmentId: EnvironmentId;
+  readonly sandboxes: ReadonlyArray<SandboxEntry>;
+  readonly abortControllerRef: { current: AbortController | null };
+  readonly setOperation: Dispatch<SetStateAction<ActiveSandboxOperation | null>>;
+  readonly targetLabel: string;
+  readonly initialStageLabel: string;
+  readonly formatProgressLabel: (completed: number, total: number) => string;
+  readonly formatFailureStageLabel: (failedCount: number, total: number) => string;
+  readonly formatSuccessTitle: (count: number) => string;
+  readonly fallbackErrorLabel: string;
+}) {
+  const { hostEnvironmentId, sandboxes, abortControllerRef, setOperation } = input;
+  if (sandboxes.length === 0) return;
+
+  const controller = new AbortController();
+  abortControllerRef.current = controller;
+  setOperation({
+    targetLabel: input.targetLabel,
+    stageLabel: input.initialStageLabel,
+    logs: [],
+    error: null,
+    running: true,
+  });
+
+  const total = sandboxes.length;
+  let nextIndex = 0;
+  let completed = 0;
+  let connectedCount = 0;
+  const failures: Array<{ readonly name: string; readonly message: string }> = [];
+
+  const appendProgress = (line: string) => {
+    setOperation((previous) => ({
+      targetLabel: previous?.targetLabel ?? input.targetLabel,
+      stageLabel: input.formatProgressLabel(completed, total),
+      logs: appendLogLine(previous?.logs ?? [], line),
+      error: null,
+      running: true,
+    }));
+  };
+
+  const runWorker = async () => {
+    while (!controller.signal.aborted) {
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= sandboxes.length) return;
+      const sandbox = sandboxes[index]!;
+      let lastStageMessage = "";
+      try {
+        const ensureEvent = await streamSandboxEnsure({
+          environmentId: hostEnvironmentId,
+          rpcInput: {
+            mode: "existing",
+            name: sandbox.name,
+            profile: sandbox.profile,
+          },
+          signal: controller.signal,
+          onEvent: (event) => {
+            if (controller.signal.aborted) return;
+            if (event.message && event.message !== lastStageMessage) {
+              lastStageMessage = event.message;
+              appendProgress(`[${sandbox.name}] ${event.message}`);
+            }
+          },
+        });
+        await connectAndPrepareSandboxEnvironment({
+          connection: ensureEvent.connection!,
+          sandboxName: ensureEvent.sandboxName ?? sandbox.name,
+          sourceEnvironmentId: hostEnvironmentId,
+          signal: controller.signal,
+          onStage: (_stage, message) => {
+            if (controller.signal.aborted) return;
+            if (message && message !== lastStageMessage) {
+              lastStageMessage = message;
+              appendProgress(`[${sandbox.name}] ${message}`);
+            }
+          },
+        });
+        connectedCount += 1;
+        completed += 1;
+        appendProgress(m(msg`[${{ sandbox: sandbox.name }}] Connected`));
+      } catch (error) {
+        if (isSandboxCancelledError(error) || controller.signal.aborted) {
+          return;
+        }
+        const message = error instanceof Error ? error.message : input.fallbackErrorLabel;
+        failures.push({ name: sandbox.name, message });
+        completed += 1;
+        appendProgress(m(msg`[${{ sandbox: sandbox.name }}] Failed: ${{ message }}`));
+      }
+    }
+  };
+
+  try {
+    const workerCount = Math.min(CONNECT_ALL_CONCURRENCY, sandboxes.length);
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+    if (controller.signal.aborted) {
+      setOperation(null);
+      return;
+    }
+
+    invalidateSandboxStatus(hostEnvironmentId, true);
+    if (failures.length === 0) {
+      setOperation(null);
+      toastManager.add({
+        type: "success",
+        title: input.formatSuccessTitle(connectedCount),
+      });
+    } else {
+      const errorSummary = failures
+        .map((failure) => `${failure.name}: ${failure.message}`)
+        .join("; ");
+      setOperation((previous) => ({
+        targetLabel: previous?.targetLabel ?? input.targetLabel,
+        stageLabel: input.formatFailureStageLabel(failures.length, total),
+        logs: previous?.logs ?? [],
+        error: errorSummary,
+        running: false,
+      }));
+    }
   } finally {
     if (abortControllerRef.current === controller) {
       abortControllerRef.current = null;
@@ -367,6 +497,14 @@ export function SandboxesPage({
   });
 
   const awakeCount = sandboxes.filter((sandbox) => sandbox.status === "awake").length;
+  const disconnectedSandboxes = selectDisconnectedConnectableSandboxes({
+    sandboxes: filteredSandboxes,
+    catalogEntries,
+    hostEnvironmentId,
+  });
+  const disconnectedAsleepCount = disconnectedSandboxes.filter(
+    (sandbox) => sandbox.status !== "awake",
+  ).length;
   const isBusyOpening = Boolean(operation?.running);
 
   const cancelOperation = () => {
@@ -406,6 +544,35 @@ export function SandboxesPage({
         setCreateBranch("");
         setCreateBaseImage("");
       },
+    });
+  };
+
+  const handleConnectAllDisconnected = async () => {
+    if (!hostEnvironmentId || isBusyOpening || disconnectedSandboxes.length === 0) return;
+    const total = disconnectedSandboxes.length;
+    await executeConnectAllSandboxesFlow({
+      hostEnvironmentId,
+      sandboxes: disconnectedSandboxes,
+      abortControllerRef,
+      setOperation,
+      targetLabel:
+        disconnectedAsleepCount > 0
+          ? gt`Waking & connecting ${{ count: total }} sandboxes`
+          : gt`Connecting ${{ count: total }} sandboxes`,
+      initialStageLabel: gt`0 of ${{ total }} completed…`,
+      formatProgressLabel: (completed, totalCount) =>
+        gt`${{ completed }} of ${{ totalCount }} completed…`,
+      formatFailureStageLabel: (failedCount, totalCount) =>
+        gt`Finished with ${{ failedCount }} of ${{ totalCount }} failures`,
+      formatSuccessTitle: (count) =>
+        gt`${plural(
+          { count },
+          {
+            one: part`Connected ${{ count }} sandbox`,
+            other: part`Connected ${{ count }} sandboxes`,
+          },
+        )}`,
+      fallbackErrorLabel: gt`Could not connect sandbox in S3 Code.`,
     });
   };
 
@@ -564,6 +731,19 @@ export function SandboxesPage({
       className={cn("flex items-center gap-1.5", mode === "page" && "[-webkit-app-region:no-drag]")}
       {...(mode === "page" ? { "data-workspace-titlebar-controls": "" } : {})}
     >
+      {hostEnvironmentId && statusData?.available && disconnectedSandboxes.length > 0 ? (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={isBusyOpening || mutatingSandbox !== null}
+          onClick={() => void handleConnectAllDisconnected()}
+        >
+          <PlayIcon className="size-3.5" aria-hidden="true" />
+          {disconnectedAsleepCount > 0
+            ? gt`Wake & connect all (${{ count: disconnectedSandboxes.length }})`
+            : gt`Connect all (${{ count: disconnectedSandboxes.length }})`}
+        </Button>
+      ) : null}
       {hostEnvironmentId && statusData?.available ? (
         <Button
           size="xs"
