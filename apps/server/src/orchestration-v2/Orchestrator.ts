@@ -17904,7 +17904,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // Every running turn is checked: an edit can turn the released steer into a command, which
   // drops its target but no longer blocks the steers behind it.
   const deliverReleasedSteers = Effect.fn("Orchestrator.deliverReleasedSteers")(
-    function* (threadId: ThreadId) {
+    function* (threadId: ThreadId, releasedBy: CommandId) {
       const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
         runStatuses: ["queued", "running"],
       });
@@ -17921,8 +17921,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         for (const queued of steers) {
           yield* dispatchWithReceiptEffect({
             type: "queued-message.promote-to-steer",
+            // Each release gets its own delivery, so a steer rejected for its text can retry once
+            // an edit corrects it. A delivered steer leaves the queue, so it is not sent twice.
             commandId: CommandId.make(
-              `command:deferred-steer:${queued.id}:${target.id}:${target.activeAttemptId}`,
+              `command:deferred-steer:${queued.id}:${target.id}:${target.activeAttemptId}:${releasedBy}`,
             ),
             threadId,
             queuedRunId: queued.id,
@@ -18232,7 +18234,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.type === "queued-message.promote-to-steer" &&
         !command.commandId.startsWith("command:deferred-steer:"))
     ) {
-      yield* deliverReleasedSteers(command.threadId);
+      yield* deliverReleasedSteers(command.threadId, command.commandId);
     }
     if (
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||

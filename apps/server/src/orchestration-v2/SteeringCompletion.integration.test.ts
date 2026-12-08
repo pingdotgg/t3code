@@ -1176,7 +1176,7 @@ it.effect.each(
   }),
 );
 
-it.effect.each(["cancel", "save as a command"] as const)(
+it.effect.each(["cancel", "save as a command", "save too long, then fix"] as const)(
   "delivers deferred steers held behind an edit in order once the edit ends (%s)",
   (ending) =>
     Effect.gen(function* () {
@@ -1274,7 +1274,7 @@ it.effect.each(["cancel", "save as a command"] as const)(
             runId: queued.id,
             held: false,
           });
-        } else {
+        } else if (ending === "save as a command") {
           // A command does not steer, so saving one drops its target; the steer behind it joins.
           yield* orchestrator.dispatch({
             type: "queued-run.edit",
@@ -1283,6 +1283,20 @@ it.effect.each(["cancel", "save as a command"] as const)(
             runId: queued.id,
             text: "/review",
           });
+        } else {
+          // The turn refuses the long text, so the steer stays queued until an edit fixes it.
+          for (const [key, text] of [
+            ["too-long", "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1)],
+            ["fixed", "fixed steer"],
+          ] as const) {
+            yield* orchestrator.dispatch({
+              type: "queued-run.edit",
+              commandId: CommandId.make(`held-steer:save-${key}`),
+              threadId,
+              runId: queued.id,
+              text,
+            });
+          }
         }
         yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
         const after = yield* orchestrator.getThreadProjection(threadId);
@@ -1294,10 +1308,13 @@ it.effect.each(["cancel", "save as a command"] as const)(
             after.messages.find((message) => message.id === queued.userMessageId)?.runId,
             run.id,
           );
-        } else {
+        } else if (ending === "save as a command") {
           assert.deepEqual(steered, ["later steer"]);
           assert.equal(edited?.status, "queued");
           assert.isUndefined(edited?.steerWhenReadyRunId);
+        } else {
+          assert.deepEqual(steered, ["later steer", "fixed steer"]);
+          assert.equal(edited?.status, "cancelled");
         }
       }).pipe(Effect.provide(layer));
     }),
