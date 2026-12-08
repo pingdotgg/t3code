@@ -1,4 +1,3 @@
-import type * as DaytonaV2 from "@alchemy.run/daytona-v2";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import {
@@ -7,10 +6,8 @@ import {
   SandboxEnsureRpcError,
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
-import type * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -20,27 +17,19 @@ import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Schema from "effect/Schema";
 
-import * as DaytonaV2SandboxPool from "../daytona/DaytonaV2SandboxPool.ts";
-import * as DaytonaV2SandboxProvider from "../daytona/DaytonaV2SandboxProvider.ts";
-import * as SandboxProvider from "../SandboxProvider.ts";
 import * as SandboxWakeWorker from "./SandboxWakeWorker.ts";
 
-const SANDBOX_REF: SandboxProvider.SandboxProviderRef = {
-  providerKind: "daytona_v2",
-  providerInstanceId: "plana-prod-acme",
-  externalId: "daytona-sbx-99",
-};
-
-const FAKE_RUNTIME_CONTEXT = {} as Alchemy.BaseRuntimeContext;
 const isSandboxEnsureRpcError = Schema.is(SandboxEnsureRpcError);
 
-const layerStaticSandboxRegistry = (
-  entries: Readonly<Record<string, SandboxProvider.SandboxProviderRef>>,
-) =>
+class DaytonaFailed extends Schema.TaggedError<DaytonaFailed>()("DaytonaFailed", {
+  message: Schema.String,
+}) {}
+
+const layerStaticSandboxRegistry = (environmentIds: ReadonlyArray<string>) =>
   Layer.succeed(
     SandboxWakeWorker.EnvironmentSandboxRegistry,
     SandboxWakeWorker.EnvironmentSandboxRegistry.of({
-      findByEnvironment: (target) =>
+      hasSandbox: (target) =>
         target.environmentId === "env-lookup-fails"
           ? Effect.fail(
               new SandboxWakeWorker.EnvironmentSandboxRegistryError({
@@ -48,111 +37,90 @@ const layerStaticSandboxRegistry = (
                 cause: "daytona unavailable",
               }),
             )
-          : Effect.succeed(
-              Object.hasOwn(entries, target.environmentId)
-                ? Option.some(entries[target.environmentId]!)
-                : Option.none(),
-            ),
+          : Effect.succeed(environmentIds.includes(target.environmentId)),
     }),
   );
 
 describe("SandboxWakeWorker", () => {
-  it.effect(
-    "round-trips EnvironmentWakeRpcs over RpcServer <-> RpcClient using DaytonaV2SandboxProvider",
-    () => {
-      const restarted: Array<string> = [];
-      const fakeCreateSandboxClient = {
-        get: (sandboxId: string) =>
-          Effect.succeed({
-            sandboxId,
-            getSandbox: () => Effect.succeed({ id: sandboxId, status: "running" }),
-            restartSandbox: () =>
-              Effect.sync(() => {
-                restarted.push(sandboxId);
-                return { id: sandboxId, status: "running" };
-              }),
+  it.effect("round-trips EnvironmentWakeRpcs over RpcServer <-> RpcClient", () => {
+    const restarted: Array<string> = [];
+    const serverLayer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
+      Layer.provide(layerStaticSandboxRegistry(["env-sandbox"])),
+      Layer.provide(
+        Layer.succeed(
+          SandboxWakeWorker.SandboxProvisioner,
+          SandboxWakeWorker.SandboxProvisioner.of({
+            ensure: () => Effect.succeed({ requestLink: () => Effect.succeed(null) }),
+            restart: ({ userId, environmentId }) =>
+              userId === "user-1"
+                ? Effect.sync(() => void restarted.push(environmentId))
+                : Effect.fail(new DaytonaFailed({ message: "Daytona refused the restart" })),
           }),
-      } as unknown as DaytonaV2.CreateSandboxClient;
+        ),
+      ),
+    );
 
-      const serverLayer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
-        Layer.provide(
-          layerStaticSandboxRegistry({
-            "env-sandbox": SANDBOX_REF,
-            [sandboxEnvironmentIdForUser("user-1")]: SANDBOX_REF,
-          }),
-        ),
-        Layer.provide(
-          DaytonaV2SandboxProvider.layer.pipe(
-            Layer.provide(
-              DaytonaV2SandboxPool.layerCreateSandbox(
-                fakeCreateSandboxClient,
-                FAKE_RUNTIME_CONTEXT,
-              ),
-            ),
-            Layer.provide(DaytonaV2SandboxProvider.layerDefaultConfig),
-          ),
-        ),
+    return Effect.gen(function* () {
+      const httpHandler = yield* SandboxWakeWorker.makeSandboxWakeHttpEffect.pipe(
+        Effect.provide(serverLayer),
       );
 
-      return Effect.gen(function* () {
-        const httpHandler = yield* SandboxWakeWorker.makeSandboxWakeHttpEffect.pipe(
-          Effect.provide(serverLayer),
-        );
+      const inMemoryHttpClient = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          const body =
+            request.body._tag === "Uint8Array" ? new Uint8Array(request.body.body) : undefined;
+          const webRequest = new Request(request.url, {
+            method: request.method,
+            headers: request.headers,
+            ...(body === undefined ? {} : { body }),
+          });
+          const serverResponse = yield* httpHandler.pipe(
+            Effect.provideService(
+              HttpServerRequest.HttpServerRequest,
+              HttpServerRequest.fromWeb(webRequest),
+            ),
+            Effect.scoped,
+          );
+          return HttpClientResponse.fromWeb(request, HttpServerResponse.toWeb(serverResponse));
+        }),
+      );
 
-        const inMemoryHttpClient = HttpClient.make((request) =>
-          Effect.gen(function* () {
-            const body =
-              request.body._tag === "Uint8Array" ? new Uint8Array(request.body.body) : undefined;
-            const webRequest = new Request(request.url, {
-              method: request.method,
-              headers: request.headers,
-              ...(body === undefined ? {} : { body }),
-            });
-            const serverResponse = yield* httpHandler.pipe(
-              Effect.provideService(
-                HttpServerRequest.HttpServerRequest,
-                HttpServerRequest.fromWeb(webRequest),
-              ),
-              Effect.scoped,
-            );
-            return HttpClientResponse.fromWeb(request, HttpServerResponse.toWeb(serverResponse));
-          }),
-        );
+      const clientProtocol = RpcClient.layerProtocolHttp({
+        url: "https://sandbox-wake.internal/rpc",
+      }).pipe(
+        Layer.provide(Layer.succeed(HttpClient.HttpClient, inMemoryHttpClient)),
+        // Same serialization as `Cloudflare.RpcWorker.bind`, the relay's real client.
+        Layer.provide(RpcSerialization.layerNdjson),
+      );
 
-        const clientProtocol = RpcClient.layerProtocolHttp({
-          url: "https://sandbox-wake.internal/rpc",
-        }).pipe(
-          Layer.provide(Layer.succeed(HttpClient.HttpClient, inMemoryHttpClient)),
-          // Same serialization as `Cloudflare.RpcWorker.bind`, the relay's real client.
-          Layer.provide(RpcSerialization.layerNdjson),
-        );
+      const client = yield* RpcClient.make(EnvironmentWakeRpcs).pipe(
+        Effect.provide(clientProtocol),
+      );
 
-        const client = yield* RpcClient.make(EnvironmentWakeRpcs).pipe(
-          Effect.provide(clientProtocol),
-        );
+      expect(
+        yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-laptop" }),
+      ).toBe(false);
+      expect(
+        yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-sandbox" }),
+      ).toBe(true);
+      expect(
+        yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-lookup-fails" }),
+      ).toBe(true);
 
-        expect(
-          yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-laptop" }),
-        ).toBe(false);
-        expect(
-          yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-sandbox" }),
-        ).toBe(true);
-        expect(
-          yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-lookup-fails" }),
-        ).toBe(true);
+      yield* client.restartSandbox({ userId: "user-1" });
+      expect(restarted).toEqual([sandboxEnvironmentIdForUser("user-1")]);
 
-        yield* client.restartSandbox({ userId: "user-1" });
-        expect(restarted).toEqual([SANDBOX_REF.externalId]);
-
-        const noSandbox = yield* Effect.result(client.restartSandbox({ userId: "user-2" }));
-        expect(Result.isFailure(noSandbox)).toBe(true);
-        if (Result.isFailure(noSandbox)) {
-          expect(isSandboxEnsureRpcError(noSandbox.failure)).toBe(true);
-          expect(noSandbox.failure).toMatchObject({ reason: "restart_failed" });
-        }
-      }).pipe(Effect.scoped);
-    },
-  );
+      const refused = yield* Effect.result(client.restartSandbox({ userId: "user-2" }));
+      expect(Result.isFailure(refused)).toBe(true);
+      if (Result.isFailure(refused)) {
+        expect(isSandboxEnsureRpcError(refused.failure)).toBe(true);
+        expect(refused.failure).toMatchObject({
+          reason: "restart_failed",
+          detail: "Daytona refused the restart",
+        });
+      }
+    }).pipe(Effect.scoped);
+  });
 });
 
 const USER_ID = "user_1";
@@ -160,96 +128,41 @@ const USER_ENVIRONMENT_ID = sandboxEnvironmentIdForUser(USER_ID);
 const EMAIL = "owner@example.com";
 const APPROVAL = { requestId: "hr_1", code: "ABCD-EFGH" };
 
-/** One Daytona project: sandboxes found by owner and environment labels, names unique. */
+/** One Daytona project, where every account's ensures converge on its one named sandbox. */
 const makeEnsureHarness = (options: {
-  readonly sandboxes?: ReadonlyArray<{ readonly userId: string; readonly paused?: boolean }>;
+  readonly sandboxes?: ReadonlyArray<string>;
   readonly provisioning?: boolean;
-  /** The create loses to another call, whose sandbox the search then shows. */
-  readonly createConflict?: boolean;
   /** The sandbox is linked or approved, so it needs no approval. */
   readonly approved?: boolean;
+  readonly ensureFails?: boolean;
 }) => {
-  const sandboxes = new Map(
-    (options.sandboxes ?? []).map((sandbox) => [
-      sandbox.userId,
-      { ref: { ...SANDBOX_REF, externalId: `sbx-${sandbox.userId}` }, paused: !!sandbox.paused },
-    ]),
-  );
+  const sandboxes = new Set(options.sandboxes ?? []);
   const calls: Array<string> = [];
-  const provider = SandboxProvider.SandboxProvider.of({
-    create: (request) => {
-      const userId = request.labels?.["t3.user_id"] ?? "";
-      calls.push(`create:${userId}:${request.environmentId}`);
-      sandboxes.set(userId, {
-        ref: { ...SANDBOX_REF, externalId: `sbx-${userId}` },
-        paused: false,
-      });
-      return options.createConflict
-        ? Effect.fail(
-            new SandboxProvider.SandboxProvisionError({
-              environmentId: request.environmentId,
-              providerKind: "daytona_v2",
-              operation: "create",
-              reason: "provider_failure",
-            }),
-          )
-        : Effect.succeed({
-            environmentId: request.environmentId,
-            ref: sandboxes.get(userId)!.ref,
-            state: "running",
-            createdAt: "2026-12-04T00:00:00.000Z",
-          });
-    },
-    wake: (request) => {
-      const sandbox = [...sandboxes.values()].find(
-        (entry) => entry.ref.externalId === request.ref.externalId,
-      )!;
-      calls.push(`wake:${request.ref.externalId}`);
-      const outcome = sandbox.paused ? ("woken" as const) : ("already_running" as const);
-      sandbox.paused = false;
-      return Effect.succeed({
-        environmentId: request.environmentId,
-        ref: request.ref,
-        state: "running",
-        outcome,
-        wokeAt: "2026-12-04T00:00:00.000Z",
-      });
-    },
-    restart: (request) => Effect.sync(() => void calls.push(`restart:${request.ref.externalId}`)),
-  });
   const layer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
-    Layer.provide(
-      Layer.succeed(
-        SandboxWakeWorker.EnvironmentSandboxRegistry,
-        SandboxWakeWorker.EnvironmentSandboxRegistry.of({
-          findByEnvironment: (target) =>
-            Effect.sync(() => {
-              const sandbox = sandboxes.get(target.userId);
-              return sandbox !== undefined &&
-                target.environmentId === sandboxEnvironmentIdForUser(target.userId)
-                ? Option.some(sandbox.ref)
-                : Option.none();
-            }),
-        }),
-      ),
-    ),
-    Layer.provide(Layer.succeed(SandboxProvider.SandboxProvider, provider)),
+    Layer.provide(layerStaticSandboxRegistry([])),
     Layer.provide(
       options.provisioning === false
         ? Layer.empty
         : Layer.succeed(
             SandboxWakeWorker.SandboxProvisioner,
             SandboxWakeWorker.SandboxProvisioner.of({
-              createRequest: ({ userId, environmentId }) => ({
-                environmentId,
-                providerKind: "daytona_v2",
-                providerInstanceId: SANDBOX_REF.providerInstanceId,
-                labels: { "t3.user_id": userId },
-              }),
-              requestLink: ({ environmentId, ref, email }) => {
-                calls.push(`link:${ref.externalId}:${environmentId}:${email}`);
-                return Effect.succeed(options.approved ? null : APPROVAL);
+              ensure: ({ userId, environmentId }) => {
+                if (options.ensureFails) {
+                  return Effect.fail(
+                    new DaytonaFailed({ message: "Daytona v2 sandbox did not reach running" }),
+                  );
+                }
+                calls.push(`${sandboxes.has(userId) ? "wake" : "create"}:${environmentId}`);
+                sandboxes.add(userId);
+                return Effect.succeed({
+                  requestLink: (email) => {
+                    calls.push(`link:${environmentId}:${email}`);
+                    return Effect.succeed(options.approved ? null : APPROVAL);
+                  },
+                });
               },
+              restart: ({ environmentId }) =>
+                Effect.sync(() => void calls.push(`restart:${environmentId}`)),
             }),
           ),
     ),
@@ -277,32 +190,29 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
 
   it.effect("creates the account's sandbox when it has none and asks to join the account", () =>
     Effect.gen(function* () {
-      // Another account's sandbox is in the same project and stays untouched.
-      const { calls, ensure } = makeEnsureHarness({ sandboxes: [{ userId: "user_2" }] });
+      const { calls, ensure } = makeEnsureHarness({ sandboxes: ["user_2"] });
       expect(yield* ensure(unlinked)).toEqual(needsApproval);
       expect(calls).toEqual([
-        `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
-        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${EMAIL}`,
+        `create:${USER_ENVIRONMENT_ID}`,
+        `link:${USER_ENVIRONMENT_ID}:${EMAIL}`,
       ]);
     }),
   );
 
-  it.effect("wakes a paused linked sandbox and answers ready", () =>
+  it.effect("wakes a linked sandbox and answers ready without asking to join", () =>
     Effect.gen(function* () {
-      const { calls, ensure } = makeEnsureHarness({
-        sandboxes: [{ userId: USER_ID, paused: true }],
-      });
+      const { calls, ensure } = makeEnsureHarness({ sandboxes: [USER_ID] });
       expect(yield* ensure({ userId: USER_ID, linked: true })).toEqual({
         status: "ready",
         environmentId: USER_ENVIRONMENT_ID,
       });
-      expect(calls).toEqual([`wake:sbx-${USER_ID}`]);
+      expect(calls).toEqual([`wake:${USER_ENVIRONMENT_ID}`]);
     }),
   );
 
   it.effect("answers starting while an approved sandbox is not linked at the relay yet", () =>
     Effect.gen(function* () {
-      const { ensure } = makeEnsureHarness({ sandboxes: [{ userId: USER_ID }], approved: true });
+      const { ensure } = makeEnsureHarness({ sandboxes: [USER_ID], approved: true });
       expect(yield* ensure(unlinked)).toEqual({
         status: "starting",
         environmentId: USER_ENVIRONMENT_ID,
@@ -310,55 +220,36 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
     }),
   );
 
-  it.effect("asks to join again for a sandbox that is not linked", () =>
+  it.effect("reports a sandbox Daytona could not bring up as ensure_failed", () =>
     Effect.gen(function* () {
-      const { calls, ensure } = makeEnsureHarness({ sandboxes: [{ userId: USER_ID }] });
-      expect(yield* ensure(unlinked)).toEqual(needsApproval);
-      expect(calls).toEqual([
-        `wake:sbx-${USER_ID}`,
-        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${EMAIL}`,
-      ]);
-    }),
-  );
-
-  it.effect("uses the sandbox another call created when its own create conflicts", () =>
-    Effect.gen(function* () {
-      const { calls, ensure } = makeEnsureHarness({ createConflict: true });
-      expect(yield* ensure(unlinked)).toEqual(needsApproval);
-      expect(calls).toEqual([
-        `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
-        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${EMAIL}`,
-      ]);
+      const { ensure } = makeEnsureHarness({ ensureFails: true });
+      const result = yield* Effect.result(ensure(unlinked));
+      expect(Result.isFailure(result) && result.failure).toMatchObject({
+        _tag: "SandboxEnsureRpcError",
+        environmentId: USER_ENVIRONMENT_ID,
+        reason: "ensure_failed",
+        detail: "Daytona v2 sandbox did not reach running",
+      });
     }),
   );
 
   it.effect("answers unavailable and touches nothing when provisioning is off", () =>
     Effect.gen(function* () {
-      const { calls, ensure } = makeEnsureHarness({
+      const { calls, ensure, restart } = makeEnsureHarness({
         provisioning: false,
-        sandboxes: [{ userId: USER_ID, paused: true }],
+        sandboxes: [USER_ID],
       });
-      expect(yield* ensure(unlinked)).toEqual({
-        status: "unavailable",
-      });
+      expect(yield* ensure(unlinked)).toEqual({ status: "unavailable" });
+      expect(Result.isFailure(yield* Effect.result(restart(USER_ID)))).toBe(true);
       expect(calls).toEqual([]);
     }),
   );
 
   it.effect("restarts only the account's own sandbox", () =>
     Effect.gen(function* () {
-      const { calls, restart } = makeEnsureHarness({
-        sandboxes: [{ userId: USER_ID }, { userId: "user_2" }],
-      });
+      const { calls, restart } = makeEnsureHarness({ sandboxes: [USER_ID, "user_2"] });
       yield* restart(USER_ID);
-      expect(calls).toEqual([`restart:sbx-${USER_ID}`]);
-
-      const missing = yield* Effect.result(restart("user_3"));
-      expect(Result.isFailure(missing) && missing.failure).toMatchObject({
-        _tag: "SandboxEnsureRpcError",
-        reason: "restart_failed",
-      });
-      expect(calls).toEqual([`restart:sbx-${USER_ID}`]);
+      expect(calls).toEqual([`restart:${USER_ENVIRONMENT_ID}`]);
     }),
   );
 

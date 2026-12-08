@@ -10,12 +10,11 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
-    "@alchemy.run/daytona-v2": "file:../../packages/sandbox-core/deps/alchemy-daytona-v2-pr3982.tgz",
+    "@alchemy.run/daytona": "file:../../packages/sandbox-core/deps/alchemy-daytona-pr3982-969b35a8f8.tgz",
     "@alchemy.run/drizzle": "catalog:",
     "@alchemy.run/infisical": "catalog:",
     "@alchemy.run/planetscale": "catalog:",
     "@clerk/backend": "catalog:",
-    "@distilled.cloud/daytona-v2": "file:../../packages/sandbox-core/deps/distilled-daytona-v2-pr2047.tgz",
     "@effect/sql-pg": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/sandbox-core": "workspace:*",

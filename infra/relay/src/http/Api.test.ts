@@ -371,7 +371,7 @@ describe("sandbox ensure", () => {
           [],
           Effect.fail(
             new EnvironmentWakeClient.SandboxEnsureError({
-              reason: "create_failed",
+              reason: "ensure_failed",
               cause: "daytona quota for org plana",
             }),
           ),

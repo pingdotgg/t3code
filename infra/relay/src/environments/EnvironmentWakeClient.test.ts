@@ -44,7 +44,7 @@ describe("EnvironmentWakeClient.layerRpc", () => {
           ? Effect.fail(
               new SandboxEnsureRpcError({
                 environmentId: "env-1",
-                reason: "create_failed",
+                reason: "ensure_failed",
                 detail: "quota",
               }),
             )
@@ -77,7 +77,7 @@ describe("EnvironmentWakeClient.layerRpc", () => {
         environmentId: "env-1",
       });
       for (const [userId, reason] of [
-        ["user-create-fails", "create_failed"],
+        ["user-create-fails", "ensure_failed"],
         ["user-binding-rejects", "rpc_failed"],
       ] as const) {
         const failed = yield* Effect.result(

@@ -1,10 +1,8 @@
 // @effect-diagnostics anyUnknownInErrorContext:off - Cloudflare.RpcWorker exposes framework-owned requirements.
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as DaytonaV2 from "@alchemy.run/daytona-v2";
-import * as DaytonaV2SandboxBootstrap from "@t3tools/sandbox-core/daytona/DaytonaV2SandboxBootstrap";
+import * as DaytonaV2 from "@alchemy.run/daytona/v2";
 import * as DaytonaV2EnvironmentRegistry from "@t3tools/sandbox-core/daytona/DaytonaV2EnvironmentRegistry";
-import * as DaytonaV2SandboxPool from "@t3tools/sandbox-core/daytona/DaytonaV2SandboxPool";
-import * as DaytonaV2SandboxProvider from "@t3tools/sandbox-core/daytona/DaytonaV2SandboxProvider";
+import * as DaytonaV2SandboxProvisioner from "@t3tools/sandbox-core/daytona/DaytonaV2SandboxProvisioner";
 import {
   SandboxWakeWorker,
   layerEnvironmentWakeRpcHandlers,
@@ -18,12 +16,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
 import { orgPolicyPath } from "./api.ts";
-
-/** Every sandbox this worker wakes lives in the Daytona project its API key belongs to. */
-const PROVIDER_INSTANCE_ID = "plana-daytona";
-
-/** The `DaytonaV2.Image` this stack builds; new sandboxes boot from it. */
-export const SANDBOX_IMAGE_ID = "PlanaSandboxImage";
+import { PlanaSandboxImage } from "./sandboxImage.ts";
 
 /** Set in a new sandbox's env when set here. Values are never logged. */
 const SANDBOX_ENV_NAMES = [
@@ -45,7 +38,9 @@ const SANDBOX_ENV_NAMES = [
  * Every sandbox it creates polls `PLANA_SANDBOX_ORG_ID`'s policy from the PlanaPolicy Worker of
  * this stage, whose URL resolves at runtime.
  */
-const makeProvisionerLayer = Effect.gen(function* () {
+const makeProvisionerLayer = Effect.fn(function* (
+  sandboxes: DaytonaV2SandboxProvisioner.DaytonaV2Sandboxes,
+) {
   const provisioning = yield* Config.option(Config.String("PLANA_SANDBOX_PROVISIONING"));
   const relayUrl = yield* Config.option(Config.NonEmptyString("T3CODE_RELAY_URL"));
   if (Option.getOrUndefined(provisioning) !== "on") {
@@ -68,7 +63,6 @@ const makeProvisionerLayer = Effect.gen(function* () {
   const policyApiUrl = yield* (yield* Cloudflare.Worker.ref("PlanaPolicyApi", {
     stack: "PlanaPolicy",
   })).url;
-  const imageName = yield* (yield* DaytonaV2.Image.ref(SANDBOX_IMAGE_ID)).name;
   const env: Record<string, string> = {
     T3CODE_POLICY_TOKEN: Redacted.value(policyToken.value),
   };
@@ -81,24 +75,22 @@ const makeProvisionerLayer = Effect.gen(function* () {
   return Layer.unwrap(
     Effect.gen(function* () {
       const baseUrl = yield* policyApiUrl;
-      const image = yield* imageName;
       if (baseUrl === undefined) {
         return yield* Effect.die(
           "The PlanaPolicy Worker of this stage has no URL; deploy PlanaPolicy first",
         );
       }
-      return DaytonaV2SandboxBootstrap.layerProvisioner({
-        providerInstanceId: PROVIDER_INSTANCE_ID,
+      return DaytonaV2SandboxProvisioner.layerProvisioner({
+        sandboxes,
         orgId: orgId.value,
         relayUrl: relayUrl.value,
         env: {
           ...env,
           T3CODE_POLICY_URL: new URL(orgPolicyPath(orgId.value), baseUrl).href,
         },
-        image,
       });
     }),
-  ).pipe(Layer.provide(DaytonaV2SandboxBootstrap.layer));
+  );
 });
 
 /**
@@ -116,15 +108,13 @@ export const layer = SandboxWakeWorker.make(
   Effect.gen(function* () {
     // A key held as a secret rather than one Alchemy mints, so deploys need no Daytona user session.
     const apiKey = yield* Config.Redacted("DAYTONA_SANDBOX_WAKE_API_KEY");
-    const sandboxes = yield* DaytonaV2.CreateSandbox({ apiKey });
+    // Every sandbox lives in the Daytona project this key belongs to and boots from the image.
+    const client = yield* DaytonaV2.CreateSandbox(PlanaSandboxImage, { apiKey });
     const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
-    const provisioner = yield* makeProvisionerLayer;
+    const sandboxes = { client, runtimeContext };
     const handlers = layerEnvironmentWakeRpcHandlers.pipe(
-      Layer.provide(provisioner),
-      Layer.provide(DaytonaV2EnvironmentRegistry.layer(PROVIDER_INSTANCE_ID)),
-      Layer.provide(DaytonaV2SandboxProvider.layer),
-      Layer.provide(DaytonaV2SandboxProvider.layerDefaultConfig),
-      Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(sandboxes, runtimeContext)),
+      Layer.provide(yield* makeProvisionerLayer(sandboxes)),
+      Layer.provide(DaytonaV2EnvironmentRegistry.layer(sandboxes)),
     );
     return makeSandboxWakeHttpEffect.pipe(Effect.provide(handlers));
   }).pipe(Effect.provide(DaytonaV2.CreateSandboxHttp)),

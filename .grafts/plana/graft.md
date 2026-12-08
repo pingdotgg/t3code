@@ -88,6 +88,13 @@ directory with `vp test run <file>`.
   `infra/relay/src/environments/EnvironmentWakeClient.test.ts`,
   `infra/relay/src/http/Api.test.ts` ("answers ready for a linked sandbox only once its server
   answers"), `packages/client-runtime/src/relay/managedRelay.test.ts`.
+- **One sandbox per account, by name.** The wake Worker gets the account's sandbox with
+  Daytona's `getOrCreate`, named after its environment id, so concurrent first-time ensures make
+  one sandbox. A restart reboots it and waits through Daytona's transient `stopped` with the same
+  call. A sandbox Daytona can't bring up fails the ensure as `ensure_failed`.
+  `packages/sandbox-core/src/daytona/DaytonaV2SandboxProvisioner.test.ts`,
+  `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
+  `infra/relay/src/environments/EnvironmentWakeClient.test.ts`.
 - **Plana's own packages keep passing.** These packages don't exist upstream, so an upstream
   change can only break them through shared code. Run the tests in `infra/plana` and
   `packages/sandbox-core`.
@@ -127,7 +134,9 @@ Expect misses in shared lists that both sides append to. The translation catalog
 usual case, because both sides add keys in the same place. Resolve them by keeping both sides'
 keys; `vp run i18n:check` confirms the catalogs. `pnpm-lock.yaml` misses whenever upstream
 changes dependencies near the fork's. Don't resolve the lockfile by hand: take upstream's
-version and run `vp i`.
+version and run `vp i`. Keep the fork's `pnpm-workspace.yaml` overrides of `@distilled.cloud/core`
+and `@distilled.cloud/daytona`: they point at tarballs packed from alchemy#3982's pinned distilled
+submodule, because npm's build of the same version lacks Daytona v2.
 
 ## History
 

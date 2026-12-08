@@ -7,10 +7,10 @@ import {
   SANDBOX_DEFAULT_PORT,
   SANDBOX_LOCAL_STATE_ROOT,
   SANDBOX_LOOPBACK_HOST,
-  buildPlanaDaytonaCreateRequest,
   buildSandboxContainerEnv,
   buildT3ConnectRequestArgv,
   decodeConnectRequestOutput,
+  planaSandboxInput,
   sandboxStateBaseDir,
 } from "./sandboxBlueprint.ts";
 
@@ -46,19 +46,17 @@ describe("sandbox blueprint", () => {
       "/var/lib/t3/env-user-sandbox-1",
     ]);
 
-    const createRequest = buildPlanaDaytonaCreateRequest({
+    const sandboxInput = planaSandboxInput({
       environmentId,
       orgId: "org_123",
       ownerUserId: "user_123",
-      providerInstanceId: "plana-prod-acme",
       relayUrl: "https://relay.planasolutions.ai",
     });
-    expect(createRequest).toMatchObject({
-      environmentId,
-      providerKind: "daytona_v2",
-      providerInstanceId: "plana-prod-acme",
-      region: "us-east-ash-1",
+    expect(sandboxInput).toMatchObject({
+      regionId: "us-east-ash-1",
       persistent: true,
+      lifecyclePolicy: { onIdleTimeout: "pause", onTimeout: "pause", wakeOnRequest: false },
+      env,
       labels: {
         "plana.org_id": "org_123",
         "t3.environment_id": "env-user-sandbox-1",

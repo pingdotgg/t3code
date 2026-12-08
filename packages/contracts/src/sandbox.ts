@@ -49,9 +49,7 @@ export const SandboxEnsureResult = Schema.Union([
 export type SandboxEnsureResult = typeof SandboxEnsureResult.Type;
 
 export const SandboxEnsureErrorReason = Schema.Literals([
-  "lookup_failed",
-  "create_failed",
-  "wake_failed",
+  "ensure_failed",
   "link_failed",
   "restart_failed",
 ]);

@@ -11,15 +11,11 @@ import {
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Context from "effect/Context";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-
-import * as SandboxProvider from "../SandboxProvider.ts";
 
 export class EnvironmentSandboxRegistryError extends Schema.TaggedError<EnvironmentSandboxRegistryError>()(
   "EnvironmentSandboxRegistryError",
@@ -34,42 +30,48 @@ export class EnvironmentSandboxRegistryError extends Schema.TaggedError<Environm
 }
 
 /**
- * Resolves whether a T3 Connect environment is backed by a cloud sandbox.
- * Non-sandbox environments (laptops / self-hosted servers) return `Option.none()`.
+ * Whether a T3 Connect environment is an account's cloud sandbox, without waking or creating it.
+ * Laptops and self-hosted servers are not.
  */
 export class EnvironmentSandboxRegistry extends Context.Service<
   EnvironmentSandboxRegistry,
   {
-    readonly findByEnvironment: (
+    readonly hasSandbox: (
       target: EnvironmentWakeTarget,
-    ) => Effect.Effect<
-      Option.Option<SandboxProvider.SandboxProviderRef>,
-      EnvironmentSandboxRegistryError
-    >;
+    ) => Effect.Effect<boolean, EnvironmentSandboxRegistryError>;
   }
 >()("@t3tools/sandbox-core/wake/SandboxWakeWorker/EnvironmentSandboxRegistry") {}
 
+/** An account's sandbox, running. */
+export interface RunningSandbox {
+  /**
+   * Asks the sandbox to join the account with `email`, a verified address of it
+   * (`t3 connect --for`), unless it is linked or about to be. Answers the request that waits for
+   * approval, if any; repeated calls answer the same one.
+   */
+  readonly requestLink: (
+    email: string,
+  ) => Effect.Effect<{ readonly requestId: string; readonly code: string } | null, Error>;
+}
+
 /**
- * Creates and links an account's own sandbox. A worker without this service answers
- * `unavailable` to `ensureSandbox`.
+ * Creates, wakes and restarts an account's own sandbox. Every call converges on the one sandbox
+ * named after the account's environment id. A worker without this service answers `unavailable`
+ * to `ensureSandbox`.
  */
 export class SandboxProvisioner extends Context.Service<
   SandboxProvisioner,
   {
-    readonly createRequest: (input: {
+    /** Finds the sandbox and wakes it, or creates it, and waits until it runs. */
+    readonly ensure: (input: {
       readonly userId: string;
       readonly environmentId: EnvironmentId;
-    }) => SandboxProvider.SandboxCreateRequest;
-    /**
-     * Asks the sandbox to join the account with `email`, a verified address of it
-     * (`t3 connect --for`), unless it is linked or about to be. Answers the request that waits
-     * for approval, if any; repeated calls answer the same one.
-     */
-    readonly requestLink: (input: {
+    }) => Effect.Effect<RunningSandbox, Error>;
+    /** Reboots the sandbox, which reruns its server, and waits until it runs again. */
+    readonly restart: (input: {
+      readonly userId: string;
       readonly environmentId: EnvironmentId;
-      readonly ref: SandboxProvider.SandboxProviderRef;
-      readonly email: string;
-    }) => Effect.Effect<{ readonly requestId: string; readonly code: string } | null, Error>;
+    }) => Effect.Effect<void, Error>;
   }
 >()("@t3tools/sandbox-core/wake/SandboxWakeWorker/SandboxProvisioner") {}
 
@@ -83,15 +85,20 @@ export class SandboxWakeWorker extends Cloudflare.RpcWorker<SandboxWakeWorker>()
   schema: EnvironmentWakeRpcs,
 }) {}
 
-/**
- * Implements `EnvironmentWakeRpcs` handlers on top of `SandboxProvider` and
- * `EnvironmentSandboxRegistry`.
- */
+/** Implements `EnvironmentWakeRpcs` on `SandboxProvisioner` and `EnvironmentSandboxRegistry`. */
 export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
   Effect.gen(function* () {
     const registry = yield* EnvironmentSandboxRegistry;
-    const provider = yield* SandboxProvider.SandboxProvider;
     const provisioner = yield* Effect.serviceOption(SandboxProvisioner);
+    // The environment id and the sandbox both come from the caller's account id, so no call
+    // reaches another account's sandbox.
+    const failedFor =
+      (userId: string, reason: SandboxEnsureErrorReason) => (error: { readonly message: string }) =>
+        new SandboxEnsureRpcError({
+          environmentId: sandboxEnvironmentIdForUser(userId),
+          reason,
+          detail: error.message,
+        });
 
     return {
       ensureSandbox: Effect.fn("SandboxWakeWorker.ensureSandbox")(function* (
@@ -100,45 +107,17 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
         if (Option.isNone(provisioner)) {
           return { status: "unavailable" as const };
         }
-        // The id and the sandbox both come from the caller's account id, and the lookup matches
-        // the owner label, so no call reaches another account's sandbox.
         const environmentId = sandboxEnvironmentIdForUser(request.userId);
-        const failed = (reason: SandboxEnsureErrorReason) => (error: Error) =>
-          new SandboxEnsureRpcError({ environmentId, reason, detail: error.message });
-        const find = registry
-          .findByEnvironment({ userId: request.userId, environmentId })
-          .pipe(Effect.mapError(failed("lookup_failed")));
-
-        const existing = yield* find;
-        const ref = Option.isSome(existing)
-          ? existing.value
-          : yield* provider
-              .create(provisioner.value.createRequest({ userId: request.userId, environmentId }))
-              .pipe(
-                Effect.map((created) => created.ref),
-                // The sandbox is named after the environment id, so a second create for the
-                // account fails. The first one's sandbox is then used; a label search can lag a
-                // create by a few seconds.
-                Effect.catch((createError) =>
-                  find.pipe(
-                    Effect.filterOrFail(Option.isSome, () => createError),
-                    Effect.retry({ times: 5, schedule: Schedule.spaced(Duration.seconds(1)) }),
-                    Effect.map((found) => found.value),
-                    Effect.mapError(() => failed("create_failed")(createError)),
-                  ),
-                ),
-              );
-
-        if (Option.isSome(existing)) {
-          yield* provider.wake({ environmentId, ref }).pipe(Effect.mapError(failed("wake_failed")));
-        }
+        const sandbox = yield* provisioner.value
+          .ensure({ userId: request.userId, environmentId })
+          .pipe(Effect.mapError(failedFor(request.userId, "ensure_failed")));
         // Running is all this answers; whether its server has registered is the relay's call.
         if (request.linked) {
           return { status: "ready" as const, environmentId };
         }
-        const approval = yield* provisioner.value
-          .requestLink({ environmentId, ref, email: request.email })
-          .pipe(Effect.mapError(failed("link_failed")));
+        const approval = yield* sandbox
+          .requestLink(request.email)
+          .pipe(Effect.mapError(failedFor(request.userId, "link_failed")));
         if (approval === null) {
           // Without the relay's link the server is still registering; the caller asks again.
           return { status: "starting" as const, environmentId };
@@ -148,25 +127,21 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
       restartSandbox: Effect.fn("SandboxWakeWorker.restartSandbox")(function* (
         request: SandboxRestartRequest,
       ) {
-        const environmentId = sandboxEnvironmentIdForUser(request.userId);
-        const failed =
-          (reason: SandboxEnsureErrorReason) => (error: { readonly message: string }) =>
-            new SandboxEnsureRpcError({ environmentId, reason, detail: error.message });
-        const existing = yield* registry
-          .findByEnvironment({ userId: request.userId, environmentId })
-          .pipe(Effect.mapError(failed("lookup_failed")));
-        if (Option.isNone(existing)) {
-          return yield* failed("restart_failed")({ message: "the account has no sandbox" });
+        const failed = failedFor(request.userId, "restart_failed");
+        if (Option.isNone(provisioner)) {
+          return yield* failed({ message: "this deployment runs no sandboxes" });
         }
-        yield* provider
-          .restart({ environmentId, ref: existing.value })
-          .pipe(Effect.mapError(failed("restart_failed")));
+        yield* provisioner.value
+          .restart({
+            userId: request.userId,
+            environmentId: sandboxEnvironmentIdForUser(request.userId),
+          })
+          .pipe(Effect.mapError(failed));
       }),
       retainIdleTunnel: Effect.fn("SandboxWakeWorker.retainIdleTunnel")(function* (
         target: EnvironmentWakeTarget,
       ) {
-        return yield* registry.findByEnvironment(target).pipe(
-          Effect.map(Option.isSome),
+        return yield* registry.hasSandbox(target).pipe(
           // Fail safe: retain the tunnel if the registry lookup fails transiently.
           Effect.orElseSucceed(() => true),
         );

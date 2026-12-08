@@ -1,18 +1,18 @@
+import type * as DaytonaV2 from "@alchemy.run/daytona/v2";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-
-import {
-  DAYTONA_V2_DEFAULT_IDLE_TIMEOUT_SECONDS,
-  DAYTONA_V2_DEFAULT_REGION,
-  DAYTONA_V2_OWNER_LABEL,
-  DAYTONA_V2_PROVIDER_KIND,
-} from "../daytona/DaytonaV2SandboxProvider.ts";
-import type { SandboxCreateRequest } from "../SandboxProvider.ts";
 
 export const SANDBOX_LOOPBACK_HOST = "127.0.0.1";
 export const SANDBOX_DEFAULT_PORT = 3773;
 export const SANDBOX_LOCAL_STATE_ROOT = "/var/lib/t3";
 export const SANDBOX_CLOUDFLARED_PATH = "/usr/local/bin/cloudflared";
+export const SANDBOX_REGION = "us-east-ash-1";
+/**
+ * The relay account that may wake the sandbox. An environment id is self-asserted when an
+ * account links an environment, so the id alone does not prove who owns the sandbox.
+ */
+export const SANDBOX_OWNER_LABEL = "t3.user_id";
+export const SANDBOX_ENVIRONMENT_LABEL = "t3.environment_id";
 
 export interface SandboxContainerEnvInput {
   readonly environmentId: EnvironmentId;
@@ -24,15 +24,9 @@ export interface SandboxContainerEnvInput {
   readonly extraEnv?: Readonly<Record<string, string>>;
 }
 
-export interface PlanaDaytonaSandboxRequestInput extends SandboxContainerEnvInput {
-  /** Org-scoped Daytona v2 Project or pool identifier. */
-  readonly providerInstanceId: string;
+export interface PlanaSandboxInput extends SandboxContainerEnvInput {
   /** The relay account id of the sandbox's user. Only this account's connects wake it. */
   readonly ownerUserId: string;
-  readonly image?: string;
-  readonly region?: string;
-  readonly idleTimeoutSeconds?: number;
-  readonly labels?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -124,23 +118,29 @@ export const decodeConnectRequestOutput = Schema.decodeUnknownOption(
   Schema.fromJsonString(ConnectRequestOutput),
 );
 
-export function buildPlanaDaytonaCreateRequest(
-  input: PlanaDaytonaSandboxRequestInput,
-): SandboxCreateRequest {
+/**
+ * What `getOrCreate` creates an account's sandbox from, under the name `environmentId`. Every
+ * caller for one account must build the same input, since it is part of the create's
+ * idempotency key: nothing per request belongs in it.
+ */
+export function planaSandboxInput(
+  input: PlanaSandboxInput,
+): Omit<DaytonaV2.CreateSandboxInput, "name" | "wait" | "idempotencyKey"> {
   return {
-    environmentId: input.environmentId,
-    providerKind: DAYTONA_V2_PROVIDER_KIND,
-    providerInstanceId: input.providerInstanceId,
-    region: input.region ?? DAYTONA_V2_DEFAULT_REGION,
-    ...(input.image === undefined ? {} : { image: input.image }),
+    regionId: SANDBOX_REGION,
     persistent: true,
-    idleTimeoutSeconds: input.idleTimeoutSeconds ?? DAYTONA_V2_DEFAULT_IDLE_TIMEOUT_SECONDS,
-    env: buildSandboxContainerEnv(input),
+    lifecyclePolicy: {
+      idleExpiry: "5 minutes",
+      onIdleTimeout: "pause",
+      timeout: "24 hours",
+      onTimeout: "pause",
+      wakeOnRequest: false,
+    },
+    env: { ...buildSandboxContainerEnv(input) },
     labels: {
-      ...input.labels,
       "plana.org_id": input.orgId,
-      "t3.environment_id": input.environmentId,
-      [DAYTONA_V2_OWNER_LABEL]: input.ownerUserId,
+      [SANDBOX_ENVIRONMENT_LABEL]: input.environmentId,
+      [SANDBOX_OWNER_LABEL]: input.ownerUserId,
     },
   };
 }
