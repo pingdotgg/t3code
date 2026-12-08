@@ -64,7 +64,7 @@ The fork has no CI of its own (upstream's runs on runners the fork does not have
 
 ```sh
 vp i
-vp run typecheck --concurrency-limit 2
+vp run -r --cache --concurrency-limit 2 typecheck   # the root script, with its limit of 4 lowered
 vp run check:changed          # against origin/main: format, lint, knip, i18n, the affected tests
 vp run --filter <package> test   # every package that has tests, one at a time
 vp run --filter t3 build      # the server and web client the release will build
