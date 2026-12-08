@@ -5,6 +5,12 @@ import { useEffect, useState } from "react";
 
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
+import {
+  decodeVaultCredential,
+  encodeVaultCredential,
+  type VaultCredential,
+} from "../../vaultCredential";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 type VaultListing = Awaited<ReturnType<DesktopVaultBridge["list"]>>;
@@ -35,10 +41,13 @@ function LocalVault(props: { readonly vault: DesktopVaultBridge }) {
   const gt = useGT();
   const [listing, setListing] = useState<VaultListing | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [revealed, setRevealed] = useState<Readonly<Record<string, string>>>({});
+  const [revealed, setRevealed] = useState<Readonly<Record<string, VaultCredential>>>({});
   const [confirming, setConfirming] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [value, setValue] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [url, setUrl] = useState("");
+  const [notes, setNotes] = useState("");
 
   const report = (cause: unknown) =>
     setError(cause instanceof Error ? cause.message : gt`The local vault failed.`);
@@ -54,11 +63,20 @@ function LocalVault(props: { readonly vault: DesktopVaultBridge }) {
 
   const save = () => {
     const trimmed = name.trim();
-    if (trimmed.length === 0 || value.length === 0) return;
+    if (trimmed.length === 0 || password.length === 0) return;
     setError(null);
+    const value = encodeVaultCredential({
+      username: username.trim(),
+      password,
+      url: url.trim(),
+      notes: notes.trim(),
+    });
     void vault.set(trimmed, value).then(() => {
       setName("");
-      setValue("");
+      setUsername("");
+      setPassword("");
+      setUrl("");
+      setNotes("");
       setRevealed(({ [trimmed]: _stale, ...rest }) => rest);
       return refresh();
     }, report);
@@ -70,7 +88,9 @@ function LocalVault(props: { readonly vault: DesktopVaultBridge }) {
       return;
     }
     void vault.reveal(entry).then((secret) => {
-      if (secret !== null) setRevealed((current) => ({ ...current, [entry]: secret }));
+      if (secret !== null) {
+        setRevealed((current) => ({ ...current, [entry]: decodeVaultCredential(secret) }));
+      }
     }, report);
   };
 
@@ -88,11 +108,24 @@ function LocalVault(props: { readonly vault: DesktopVaultBridge }) {
       title={gt`Local vault`}
       description={
         <T>
-          Secrets saved on this computer only. Each value is encrypted with the system keychain and
-          is never written to disk in the clear.
+          Logins and keys saved on this computer only, encrypted with the system keychain and never
+          written to disk in the clear. Values stay hidden until you reveal one.
         </T>
       }
     >
+      <div className="space-y-1.5 px-4 py-3 text-xs text-muted-foreground">
+        <p className="font-medium text-foreground">
+          <T>How an agent uses a saved login</T>
+        </p>
+        <p>
+          <T>
+            Agents cannot read the vault. Ask the agent to request the login, for example: “Sign in
+            to the Infomaniak manager; ask me for the credentials with request_secret.” A private
+            card appears in the thread. Click Fill from vault, pick the entry, then Save securely.
+            The values reach the agent's tools without entering the chat.
+          </T>
+        </p>
+      </div>
       {listing !== null && !listing.encryptionAvailable ? (
         <p className="px-4 py-3 text-sm text-destructive-foreground">
           <T>This system offers no encryption, so the vault cannot save secrets.</T>
@@ -108,7 +141,11 @@ function LocalVault(props: { readonly vault: DesktopVaultBridge }) {
             key={entry.name}
             title={entry.name}
             description={
-              <span className="font-mono break-all">{shown === undefined ? MASK : shown}</span>
+              shown === undefined ? (
+                <span className="font-mono">{MASK}</span>
+              ) : (
+                <RevealedCredential credential={shown} />
+              )
             }
             control={
               <div className="flex items-center gap-1">
@@ -123,13 +160,15 @@ function LocalVault(props: { readonly vault: DesktopVaultBridge }) {
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  aria-label={gt`Copy`}
+                  aria-label={gt`Copy password`}
                   onClick={() =>
                     void vault
                       .reveal(entry.name)
                       .then(
                         (secret) =>
-                          secret === null ? undefined : navigator.clipboard.writeText(secret),
+                          secret === null
+                            ? undefined
+                            : navigator.clipboard.writeText(decodeVaultCredential(secret).password),
                         report,
                       )
                   }
@@ -156,7 +195,7 @@ function LocalVault(props: { readonly vault: DesktopVaultBridge }) {
         );
       })}
       <form
-        className="flex flex-wrap items-center gap-2 px-4 py-3"
+        className="grid gap-2 px-4 py-3 sm:grid-cols-2"
         onSubmit={(event) => {
           event.preventDefault();
           save();
@@ -165,33 +204,70 @@ function LocalVault(props: { readonly vault: DesktopVaultBridge }) {
         <Input
           value={name}
           onChange={(event) => setName(event.target.value)}
-          placeholder={gt`Name`}
-          aria-label={gt`Secret name`}
-          className="w-48"
+          placeholder={gt`Name, e.g. Infomaniak manager`}
+          aria-label={gt`Entry name`}
           autoComplete="off"
         />
         <Input
+          value={url}
+          onChange={(event) => setUrl(event.target.value)}
+          placeholder={gt`Website (optional)`}
+          aria-label={gt`Website`}
+          autoComplete="off"
+        />
+        <Input
+          value={username}
+          onChange={(event) => setUsername(event.target.value)}
+          placeholder={gt`Username or email (optional)`}
+          aria-label={gt`Username`}
+          autoComplete="off"
+          data-1p-ignore
+          data-lpignore="true"
+        />
+        <Input
           type="password"
-          value={value}
-          onChange={(event) => setValue(event.target.value)}
-          placeholder={gt`Value`}
-          aria-label={gt`Secret value`}
-          className="min-w-48 flex-1"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          placeholder={gt`Password, token or key`}
+          aria-label={gt`Password`}
           autoComplete="new-password"
         />
-        <Button
-          type="submit"
-          size="sm"
-          disabled={
-            name.trim().length === 0 ||
-            value.length === 0 ||
-            (listing !== null && !listing.encryptionAvailable)
-          }
-        >
-          <PlusIcon />
-          <T>Save</T>
-        </Button>
+        <div className="sm:col-span-2">
+          <Textarea
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            placeholder={gt`Notes (optional)`}
+            aria-label={gt`Notes`}
+            rows={2}
+          />
+        </div>
+        <div className="flex justify-end sm:col-span-2">
+          <Button
+            type="submit"
+            size="sm"
+            disabled={
+              name.trim().length === 0 ||
+              password.length === 0 ||
+              (listing !== null && !listing.encryptionAvailable)
+            }
+          >
+            <PlusIcon />
+            <T>Save</T>
+          </Button>
+        </div>
       </form>
     </SettingsSection>
+  );
+}
+
+function RevealedCredential(props: { readonly credential: VaultCredential }) {
+  const { credential } = props;
+  return (
+    <span className="flex flex-col gap-0.5 break-all">
+      {credential.url ? <span>{credential.url}</span> : null}
+      {credential.username ? <span className="font-mono">{credential.username}</span> : null}
+      <span className="font-mono">{credential.password}</span>
+      {credential.notes ? <span className="whitespace-pre-wrap">{credential.notes}</span> : null}
+    </span>
   );
 }

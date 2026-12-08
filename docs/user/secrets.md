@@ -8,6 +8,10 @@ Keep credentials in 1Password instead of storing raw values in T3 Code, and let 
 
 **Settings → Secrets → Local vault** keeps secrets on your computer only. Each value is encrypted with the system keychain (the macOS keychain, Windows DPAPI, or the Linux secret service) and is never written to disk in the clear. Values stay masked until you reveal or copy one. The vault refuses to save when the system offers no encryption.
 
+An entry is a whole login: a name, an optional website and username, the password (or token, or key) and optional notes.
+
+Agents cannot read the vault. To let one sign in somewhere, ask it to request the login, for example "sign in to the Infomaniak manager and ask me for the credentials with request_secret". When the private card appears in the thread, click **Fill from vault**, pick the entry, then **Save securely**. The card's fields are filled by name: a username or email field gets the username, any other secret field the password.
+
 ## Connect 1Password
 
 Install and sign in to the [1Password CLI](https://developer.1password.com/docs/cli/) (`op`) on the **T3 Code server machine**. On headless or remote servers, use a [1Password service account](./secrets-1password-service-account.md) or [1Password Connect](./secrets-1password-connect.md) so `op` doesn't wait for desktop approval.

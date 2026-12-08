@@ -32,6 +32,7 @@ import {
   ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
+  KeyRoundIcon,
   LockIcon,
   MinusIcon,
   ShieldCheckIcon,
@@ -45,6 +46,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { decodeVaultCredential, vaultCredentialValues } from "../../vaultCredential";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
 import { WorkLogRow } from "./WorkLog";
 
@@ -288,6 +291,16 @@ function PendingSecretRequestForm(props: {
           {secretRequestPrivacyNote(item, messages)}
         </p>
         <div className="ms-auto flex shrink-0 items-center gap-2">
+          {source === null ? (
+            <VaultFillMenu
+              disabled={submitting}
+              onPick={(secret) => {
+                setValues(vaultCredentialValues(inputs, decodeVaultCredential(secret)));
+                setError(null);
+              }}
+              onError={setError}
+            />
+          ) : null}
           <Button
             type="button"
             size="xs"
@@ -377,5 +390,55 @@ function SecretRequestField(props: {
       </label>
       {control}
     </div>
+  );
+}
+
+/** Fills the card from the desktop app's local vault; the values stay masked in the inputs. */
+function VaultFillMenu(props: {
+  readonly disabled: boolean;
+  readonly onPick: (secret: string) => void;
+  readonly onError: (message: string) => void;
+}) {
+  const vault = window.desktopBridge?.vault;
+  const gt = useGT();
+  const [names, setNames] = useState<ReadonlyArray<string> | null>(null);
+  if (vault === undefined) return null;
+  const fail = () => props.onError(gt`The local vault could not be read.`);
+  return (
+    <Menu
+      onOpenChange={(open) => {
+        if (!open) return;
+        void vault
+          .list()
+          .then((listing) => setNames(listing.entries.map((entry) => entry.name)), fail);
+      }}
+    >
+      <MenuTrigger
+        render={<Button type="button" size="xs" variant="ghost-muted" disabled={props.disabled} />}
+      >
+        <KeyRoundIcon aria-hidden />
+        <T>Fill from vault</T>
+      </MenuTrigger>
+      <MenuPopup align="end" className="max-h-72">
+        {names !== null && names.length === 0 ? (
+          <MenuItem disabled>
+            <T>The vault is empty. Add logins in Settings → Secrets.</T>
+          </MenuItem>
+        ) : (
+          (names ?? []).map((name) => (
+            <MenuItem
+              key={name}
+              onClick={() =>
+                void vault.reveal(name).then((secret) => {
+                  if (secret !== null) props.onPick(secret);
+                }, fail)
+              }
+            >
+              {name}
+            </MenuItem>
+          ))
+        )}
+      </MenuPopup>
+    </Menu>
   );
 }
