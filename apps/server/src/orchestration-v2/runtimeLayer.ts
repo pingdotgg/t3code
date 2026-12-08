@@ -1,5 +1,6 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
+import * as GoalWatchdogService from "../goalWatchdog/GoalWatchdogService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
@@ -464,6 +465,9 @@ export const layerProduction = Layer.mergeAll(
   layerFeedbackStoreProvided,
   GuestShareService.layer.pipe(
     Layer.provide(Layer.merge(layerOrchestratorProvided, layerCommandOutputHubProvided)),
+  ),
+  GoalWatchdogService.layer.pipe(
+    Layer.provide(Layer.merge(layerOrchestratorProvided, layerThreadManagementProvided)),
   ),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(

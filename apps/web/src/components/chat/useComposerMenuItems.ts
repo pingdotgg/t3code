@@ -76,6 +76,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  goalWatchdogAvailable,
   compactSlashCommandAvailable,
   selectedProvider,
   selectedProviderSkills,
@@ -96,6 +97,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly goalWatchdogAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
@@ -299,6 +301,17 @@ export function useComposerMenuItems({
                 command: "clear",
                 label: "/clear",
                 description: gt`Start a fresh session; earlier messages stay visible`,
+              },
+            ] as const)
+          : []),
+        ...(goalWatchdogAvailable
+          ? ([
+              {
+                id: "slash:goal",
+                type: "slash-command",
+                command: "goal",
+                label: "/goal",
+                description: gt`Toggle goal watchdog for this thread`,
               },
             ] as const)
           : []),
