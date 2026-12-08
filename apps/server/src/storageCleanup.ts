@@ -12,6 +12,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type {
+  GitManagerServiceError,
   OrchestrationV2ThreadShell,
   ProjectId,
   ServerSettings,
@@ -1694,6 +1695,7 @@ const make = Effect.gen(function* () {
               return (
                 previous === undefined ||
                 shell.branch !== thread.branch ||
+                !Equal.equals(shell.archivedAt, previous.archivedAt) ||
                 !Equal.equals(shell.settledAt, previous.settledAt) ||
                 (shell.settledAt !== null && !Equal.equals(shell.updatedAt, previous.updatedAt)) ||
                 !storageCleanupThreadIdle(shell, now, serverSettings) ||
@@ -1887,154 +1889,298 @@ const make = Effect.gen(function* () {
           return keep("repository or branch changed");
         }
         const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
+        const repositoryCwd = path.resolve(project.workspaceRoot);
+        const isSubagent = thread.lineage.relationshipToParent === "subagent";
+        const parentBranchEligible =
+          settings.worktreeOnMerge &&
+          isSubagent &&
+          (settledThread !== undefined || thread.archivedAt !== null);
+        const gitCommonDir = (cwd: string) =>
+          git
+            .execute({
+              operation: "StorageCleanup.gitCommonDir",
+              cwd,
+              args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            })
+            .pipe(
+              Effect.flatMap((result) => canonical(path.resolve(cwd, result.stdout.trim()))),
+              Effect.orElseSucceed(() => null),
+            );
+        const hasMatchingParentBranch = Effect.gen(function* () {
+          if (!parentBranchEligible) return false;
+          const [worktreeCommonDir, projectCommonDir] = yield* Effect.all([
+            gitCommonDir(worktreePath),
+            gitCommonDir(repositoryCwd),
+          ]);
+          if (
+            worktreeCommonDir === null ||
+            projectCommonDir === null ||
+            worktreeCommonDir !== projectCommonDir
+          )
+            return false;
+          const seen = new Set<ThreadId>([thread.id]);
+          const checkedBranches = new Set<string>();
+          let child = thread;
+          while (child.lineage.relationshipToParent === "subagent") {
+            const parent = threadsById.get(child.lineage.parentThreadId!);
+            if (parent === undefined || seen.has(parent.id)) break;
+            seen.add(parent.id);
+            child = parent;
+            if (
+              parent.branch === null ||
+              parent.branch === thread.branch ||
+              checkedBranches.has(parent.branch) ||
+              parent.projectId !== thread.projectId ||
+              parent.lineage.rootThreadId !== thread.lineage.rootThreadId
+            )
+              continue;
+            checkedBranches.add(parent.branch);
+            const parentRef = yield* git
+              .execute({
+                operation: "StorageCleanup.resolveParentBranch",
+                cwd: worktreePath,
+                args: ["show-ref", "--verify", "--hash", "--", `refs/heads/${parent.branch}`],
+                allowNonZeroExit: true,
+              })
+              .pipe(Effect.orElseSucceed(() => null));
+            const parentHead = parentRef?.exitCode === 0 ? parentRef.stdout.trim() : "";
+            if (!parentHead) continue;
+            const ancestry = yield* git
+              .execute({
+                operation: "StorageCleanup.parentBranchContainsHead",
+                cwd: worktreePath,
+                args: ["merge-base", "--is-ancestor", head.commitSha, parentHead],
+                allowNonZeroExit: true,
+              })
+              .pipe(Effect.orElseSucceed(() => null));
+            if (ancestry?.exitCode === 0) return true;
+          }
+          return false;
+        });
+        let matchedParentBranch = false;
+        const checkParentBranches = hasMatchingParentBranch.pipe(
+          Effect.tap((matched) =>
+            Effect.sync(() => {
+              if (matched) {
+                eligible = true;
+                matchedParentBranch = true;
+                removalReason = "work is on the parent branch";
+              }
+            }),
+          ),
+        );
         if (!eligible) {
-          const repositoryCwd = path.resolve(project.workspaceRoot);
+          const subagentFinished =
+            settings.worktreeOnMerge && isSubagent && settledThread !== undefined;
           const remotes = yield* git.execute({
             operation: "StorageCleanup.listRemotes",
             cwd: repositoryCwd,
             args: ["remote"],
           });
-          const remote =
-            remotes.stdout.trim() === ""
-              ? null
-              : yield* git.resolvePrimaryRemoteName(repositoryCwd);
-          let branch: string | null | undefined;
-          let defaultRef: string;
-          if (remote === null) {
-            if (!unchangedApplies)
+          let remote: string | null = null;
+          if (remotes.stdout.trim() !== "") {
+            const remoteExit = yield* Effect.exit(git.resolvePrimaryRemoteName(repositoryCwd));
+            if (Exit.isFailure(remoteExit)) {
+              if (!(yield* checkParentBranches)) yield* remoteExit;
+            } else {
+              remote = remoteExit.value;
+            }
+          }
+          if (!eligible && remote === null && !unchangedApplies) {
+            if (!(yield* checkParentBranches))
               return keep(
                 settings.worktreeUnchanged
                   ? notDueReason
                   : "no remote is configured for merged-worktree cleanup",
               );
-            const projectHead = yield* git.execute({
-              operation: "StorageCleanup.resolveProjectBranch",
-              cwd: repositoryCwd,
-              args: ["symbolic-ref", "--quiet", "HEAD"],
-              allowNonZeroExit: true,
-            });
-            if (projectHead.exitCode !== 0) return keep("project branch is unavailable");
-            defaultRef = trimAsciiWhitespace(projectHead.stdout);
-            branch = defaultRef.slice("refs/heads/".length);
-          } else {
-            const defaultBranchKey = `${repositoryCwd}\0${remote}`;
-            branch = defaultBranches.get(defaultBranchKey);
-            if (branch === undefined) {
-              branch = yield* git.resolveDefaultBranchName(repositoryCwd, remote);
-              // Without a local HEAD ref, only the remote can identify its default;
-              // a conventional name may be a feature branch.
-              if (branch === null) {
-                branch = yield* git
-                  .execute({
-                    operation: "StorageCleanup.resolveDefaultBranch",
-                    cwd: repositoryCwd,
-                    args: ["ls-remote", "--symref", "--", remote, "HEAD"],
-                    timeoutMs: 20_000,
-                  })
-                  .pipe(
-                    Effect.map(
-                      (result) =>
-                        /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(result.stdout)?.[1] ?? null,
-                    ),
-                    Effect.orElseSucceed(() => null),
-                  );
-              }
-              defaultBranches.set(defaultBranchKey, branch);
-            }
-            if (branch === null) return keep("default branch is unavailable");
-            defaultRef = `refs/remotes/${remote}/${branch}`;
-            const refreshed =
-              refreshedDefaultRefs.get(repositoryCwd) ??
-              new Map<string, Exit.Exit<void, GitCommandError>>();
-            let refresh = refreshed.get(defaultRef);
-            if (refresh === undefined) {
-              refresh = yield* Effect.exit(
-                git.fetchRemoteTrackingBranch({
-                  cwd: repositoryCwd,
-                  remoteName: remote,
-                  remoteBranch: branch,
-                }),
-              );
-              refreshed.set(defaultRef, refresh);
-              refreshedDefaultRefs.set(repositoryCwd, refreshed);
-            }
-            yield* refresh;
           }
-          const base = yield* git.resolveCommit({
-            cwd: worktreePath,
-            revision: defaultRef,
-          });
-          const ancestor = yield* git.execute({
-            operation: "StorageCleanup.integratedBranch",
-            cwd: worktreePath,
-            args: ["merge-base", "--is-ancestor", head.commitSha, base.commitSha],
-            allowNonZeroExit: true,
-          });
-          const integrated = ancestor.exitCode === 0;
-          eligible = integrated && unchangedApplies;
-          if (eligible)
-            removalReason =
-              remote === null
-                ? "no commits beyond the project branch"
-                : "no commits beyond the default branch";
-          // A subagent's isolated branch ships through its parent's pull request or a direct
-          // merge, never a pull request of its own, so a finished one counts once on the default.
-          const subagentFinished =
-            settings.worktreeOnMerge &&
-            thread.lineage.relationshipToParent === "subagent" &&
-            settledThread !== undefined;
-          if (!eligible && integrated && remote !== null && subagentFinished) {
-            eligible = true;
-            removalReason = "work is on the default branch";
-          }
-          if (!eligible && remote !== null && settings.worktreeOnMerge && thread.branch !== null) {
-            const pullRequest = yield* gitManager.branchPullRequest(
-              { cwd: worktreePath, branch: thread.branch },
-              { refresh: true, retryFailure: trigger === "manual", includeHeadRepository: true },
-            );
-            eligible = storageCleanupPullRequestMerged(pullRequest, {
-              branch: thread.branch,
-              defaultBranch: branch,
-              headSha: head.commitSha,
-              integrated,
-            });
-            if (eligible) removalReason = "pull request was merged";
-          }
-          // Squash and rebase merges leave a subagent's commits off the default branch, so
-          // its work counts as shipped when a parent's merged pull request head contains it.
-          if (!eligible && subagentFinished && remote !== null) {
-            const seen = new Set<string>([thread.id]);
-            let child: Pick<OrchestrationV2ThreadShell, "lineage"> = thread;
-            while (!eligible && child.lineage.relationshipToParent === "subagent") {
-              const parent = threadsById.get(child.lineage.parentThreadId!);
-              if (parent === undefined || seen.has(parent.id)) break;
-              seen.add(parent.id);
-              child = parent;
-              if (parent.branch === null || parent.branch === thread.branch) continue;
-              const pullRequest = yield* gitManager.branchPullRequest(
-                { cwd: worktreePath, branch: parent.branch },
-                { refresh: true, retryFailure: trigger === "manual", includeHeadRepository: true },
-              );
-              const headSha = pullRequest?.headSha;
-              if (
-                pullRequest?.state !== "merged" ||
-                pullRequest.baseRef !== branch ||
-                typeof headSha !== "string" ||
-                !/^[0-9a-f]{40,64}$/i.test(headSha)
-              )
-                continue;
-              const shipped = yield* git.execute({
-                operation: "StorageCleanup.shippedThroughParent",
-                cwd: worktreePath,
-                args: ["merge-base", "--is-ancestor", head.commitSha, headSha],
+          if (!eligible) {
+            let branch: string | null | undefined;
+            let defaultRef: string | undefined;
+            if (remote === null) {
+              const projectHead = yield* git.execute({
+                operation: "StorageCleanup.resolveProjectBranch",
+                cwd: repositoryCwd,
+                args: ["symbolic-ref", "--quiet", "HEAD"],
                 allowNonZeroExit: true,
               });
-              eligible = shipped.exitCode === 0;
-              if (eligible) removalReason = "parent's pull request was merged";
+              if (projectHead.exitCode !== 0) {
+                if (!(yield* checkParentBranches)) return keep("project branch is unavailable");
+              } else {
+                defaultRef = trimAsciiWhitespace(projectHead.stdout);
+                branch = defaultRef.slice("refs/heads/".length);
+              }
+            } else {
+              const defaultBranchKey = `${repositoryCwd}\0${remote}`;
+              branch = defaultBranches.get(defaultBranchKey);
+              if (branch === undefined) {
+                const defaultBranchExit = yield* Effect.exit(
+                  git.resolveDefaultBranchName(repositoryCwd, remote),
+                );
+                if (Exit.isFailure(defaultBranchExit)) {
+                  if (!(yield* checkParentBranches)) yield* defaultBranchExit;
+                } else {
+                  branch = defaultBranchExit.value;
+                  // Without a local HEAD ref, only the remote can identify its default;
+                  // a conventional name may be a feature branch.
+                  if (branch === null) {
+                    branch = yield* git
+                      .execute({
+                        operation: "StorageCleanup.resolveDefaultBranch",
+                        cwd: repositoryCwd,
+                        args: ["ls-remote", "--symref", "--", remote, "HEAD"],
+                        timeoutMs: 20_000,
+                      })
+                      .pipe(
+                        Effect.map(
+                          (result) =>
+                            /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(result.stdout)?.[1] ?? null,
+                        ),
+                        Effect.orElseSucceed(() => null),
+                      );
+                  }
+                  defaultBranches.set(defaultBranchKey, branch);
+                }
+              }
+              if (!eligible) {
+                if (branch == null) {
+                  if (!(yield* checkParentBranches)) return keep("default branch is unavailable");
+                } else {
+                  defaultRef = `refs/remotes/${remote}/${branch}`;
+                  const refreshed =
+                    refreshedDefaultRefs.get(repositoryCwd) ??
+                    new Map<string, Exit.Exit<void, GitCommandError>>();
+                  let refresh = refreshed.get(defaultRef);
+                  if (refresh === undefined) {
+                    refresh = yield* Effect.exit(
+                      git.fetchRemoteTrackingBranch({
+                        cwd: repositoryCwd,
+                        remoteName: remote,
+                        remoteBranch: branch,
+                      }),
+                    );
+                    refreshed.set(defaultRef, refresh);
+                    refreshedDefaultRefs.set(repositoryCwd, refreshed);
+                  }
+                  if (Exit.isFailure(refresh)) {
+                    if (!(yield* checkParentBranches)) yield* refresh;
+                  }
+                }
+              }
+            }
+            if (!eligible && defaultRef !== undefined && branch != null) {
+              const baseExit = yield* Effect.exit(
+                git.resolveCommit({
+                  cwd: worktreePath,
+                  revision: defaultRef,
+                }),
+              );
+              if (Exit.isFailure(baseExit)) {
+                if (!(yield* checkParentBranches)) yield* baseExit;
+              } else {
+                const base = baseExit.value;
+                const ancestor = yield* git.execute({
+                  operation: "StorageCleanup.integratedBranch",
+                  cwd: worktreePath,
+                  args: ["merge-base", "--is-ancestor", head.commitSha, base.commitSha],
+                  allowNonZeroExit: true,
+                });
+                const integrated = ancestor.exitCode === 0;
+                eligible = integrated && unchangedApplies;
+                if (eligible)
+                  removalReason =
+                    remote === null
+                      ? "no commits beyond the project branch"
+                      : "no commits beyond the default branch";
+                // A subagent's isolated branch ships through its parent's pull request or a direct
+                // merge, never a pull request of its own, so a finished one counts once on the default.
+                if (!eligible && integrated && remote !== null && subagentFinished) {
+                  eligible = true;
+                  removalReason = "work is on the default branch";
+                }
+                let prFailure: Exit.Exit<
+                  GitManager.GitBranchPullRequest | null,
+                  GitManagerServiceError
+                > | null = null;
+                if (
+                  !eligible &&
+                  remote !== null &&
+                  settings.worktreeOnMerge &&
+                  thread.branch !== null
+                ) {
+                  const prExit = yield* Effect.exit(
+                    gitManager.branchPullRequest(
+                      { cwd: worktreePath, branch: thread.branch },
+                      {
+                        refresh: true,
+                        retryFailure: trigger === "manual",
+                        includeHeadRepository: true,
+                      },
+                    ),
+                  );
+                  if (Exit.isFailure(prExit)) {
+                    prFailure ??= prExit;
+                  } else {
+                    eligible = storageCleanupPullRequestMerged(prExit.value, {
+                      branch: thread.branch,
+                      defaultBranch: branch,
+                      headSha: head.commitSha,
+                      integrated,
+                    });
+                    if (eligible) removalReason = "pull request was merged";
+                  }
+                }
+                // Squash and rebase merges leave a subagent's commits off the default branch, so
+                // its work counts as shipped when a parent's merged pull request head contains it.
+                if (!eligible && subagentFinished && remote !== null) {
+                  const seen = new Set<string>([thread.id]);
+                  let child: Pick<OrchestrationV2ThreadShell, "lineage"> = thread;
+                  while (!eligible && child.lineage.relationshipToParent === "subagent") {
+                    const parent = threadsById.get(child.lineage.parentThreadId!);
+                    if (parent === undefined || seen.has(parent.id)) break;
+                    seen.add(parent.id);
+                    child = parent;
+                    if (parent.branch === null || parent.branch === thread.branch) continue;
+                    const prExit = yield* Effect.exit(
+                      gitManager.branchPullRequest(
+                        { cwd: worktreePath, branch: parent.branch },
+                        {
+                          refresh: true,
+                          retryFailure: trigger === "manual",
+                          includeHeadRepository: true,
+                        },
+                      ),
+                    );
+                    if (Exit.isFailure(prExit)) {
+                      prFailure ??= prExit;
+                      continue;
+                    }
+                    const pullRequest = prExit.value;
+                    const headSha = pullRequest?.headSha;
+                    if (
+                      pullRequest?.state !== "merged" ||
+                      pullRequest.baseRef !== branch ||
+                      typeof headSha !== "string" ||
+                      !/^[0-9a-f]{40,64}$/i.test(headSha)
+                    )
+                      continue;
+                    const shipped = yield* git.execute({
+                      operation: "StorageCleanup.shippedThroughParent",
+                      cwd: worktreePath,
+                      args: ["merge-base", "--is-ancestor", head.commitSha, headSha],
+                      allowNonZeroExit: true,
+                    });
+                    eligible = shipped.exitCode === 0;
+                    if (eligible) removalReason = "parent's pull request was merged";
+                  }
+                }
+                if (!eligible) yield* checkParentBranches;
+                if (!eligible && prFailure !== null) yield* prFailure;
+                if (!eligible && remote === null)
+                  return keep(integrated ? notDueReason : "has commits beyond the project branch");
+              }
             }
           }
-          if (!eligible && remote === null)
-            return keep(integrated ? notDueReason : "has commits beyond the project branch");
         }
         if (!eligible) return keep(notDueReason);
         if (taskFolder !== null) return yield* removeTaskFolder(taskFolder, head.commitSha);
@@ -2061,6 +2207,8 @@ const make = Effect.gen(function* () {
               head.commitSha
             )
               return keep("commit changed since check");
+            if (matchedParentBranch && !(yield* hasMatchingParentBranch))
+              return keep("parent branch changed since check");
             const finalChanges = yield* localChangesReason(worktreePath, settings);
             if (finalChanges !== null) return keep(finalChanges);
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
