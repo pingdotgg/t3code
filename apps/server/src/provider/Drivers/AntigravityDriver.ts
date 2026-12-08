@@ -75,6 +75,7 @@ import {
   legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
   OPEN_MODEL_ACCESS_RELEASE,
+  readAntigravityProfileMcpNames,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -635,11 +636,11 @@ export const AntigravityDriver: ProviderDriver<
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       appDataMode: AppDataMode,
+      profileMcpLogFile?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
         readonly spawn: AcpSessionRuntime.AcpSpawnInput;
-        readonly appDataDir: string;
         readonly bindSessionId: (sessionId: string) => Effect.Effect<void, AcpErrors.AcpError>;
       },
       AcpErrors.AcpError | ProviderSetupError,
@@ -751,10 +752,24 @@ export const AntigravityDriver: ProviderDriver<
         }
       }
 
+      const logFile =
+        profileMcpLogFile === undefined
+          ? undefined
+          : yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.flatMap((names) =>
+                names.length === 0
+                  ? Effect.undefined
+                  : fileSystem
+                      .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
+                      .pipe(Effect.as(profileMcpLogFile)),
+              ),
+              Effect.orElseSucceed(() => undefined),
+            );
       return {
         executable,
         bindSessionId,
-        appDataDir,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
           profile,
@@ -762,6 +777,7 @@ export const AntigravityDriver: ProviderDriver<
           baseEnv,
           auth,
           appDataDir,
+          logFile,
         }),
       };
     });
@@ -821,19 +837,20 @@ export const AntigravityDriver: ProviderDriver<
       input: AntigravityAdapterV2RuntimeInput,
       appDataMode: AppDataMode = { kind: "session", resumeSessionId: input.resumeSessionId },
     ): Effect.fn.Return<
-      AcpSessionRuntime.AcpSessionRuntime["Service"] & { readonly appDataDir: string },
+      AcpSessionRuntime.AcpSessionRuntime["Service"],
       AcpErrors.AcpError | ProviderSetupError,
       Scope.Scope
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, ...runtimeInput } = input;
-      const { executable, spawn, bindSessionId, appDataDir } = yield* prepareSpawn(
+      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
+      const { executable, spawn, bindSessionId } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         appDataMode,
+        profileMcpLogFile,
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
@@ -862,7 +879,6 @@ export const AntigravityDriver: ProviderDriver<
       });
       return {
         ...runtime,
-        appDataDir,
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>
